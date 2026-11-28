@@ -417464,6 +417464,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1795886552996,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5fd31d7fade33055af58f62e313519edf99c7c71",
+          "message": "feat(identitybroker): AS-2 trusts the hosted AS-1 in production (#3018)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-28T17:42:23Z",
+          "tree_id": "8f0b9690af23e953b052f0ad243c2a1f687b8fae",
+          "url": "https://github.com/stacklok/mecatl/commit/5fd31d7fade33055af58f62e313519edf99c7c71"
+        },
+        "date": 1795888484701,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -602136,6 +602170,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1795888481239,
+  "lastUpdate": 1795888485430,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
