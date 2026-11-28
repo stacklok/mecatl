@@ -789,7 +789,7 @@ func (p *Process) Close() error {
 // call's observed outcome is still recorded on the client side, as mecak8s
 // reports it to the broker (#2731), and a call-binding refusal is still
 // recorded as denied. Recording the error code without the message needs a
-// ToolHive option.
+// ToolHive option (stacklok/toolhive#7371).
 func vmcpAuditConfig(a ToolHiveAudit) *audit.Config {
 	detectErrors := false
 	return &audit.Config{
