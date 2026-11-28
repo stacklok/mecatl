@@ -249,7 +249,7 @@ identityBroker:
 
 |Value|Flag|Meaning|
 |-|-|-|
-|`identityBroker.enabled`|`--enable-identity-broker`|Starts the identity broker. Requires `trustDomain`, `audience`, and `keys.agentIssuer` below. Also requires `replicaCount: 1`, `oidc.ownerIdentity: sub_id` when OIDC is enabled, an empty `workspace` (see [Keep the broker's keys out of sessions](#keep-the-brokers-keys-out-of-sessions)), and no shell in the process: `--no-shell` in `extraArgs`, or `--shell=` with `execution.enabled` to keep the remote Shell. The chart refuses to render without one. The Deployment rolls out with `Recreate`. This value is the only way to start the broker: the chart refuses `--enable-identity-broker` in `extraArgs`. With protected MCP servers configured, adding or removing a [gateway entry](#declare-the-embedded-gateway) changes the audience of the MCP gateway's tokens, so those servers must be [enrolled](/features/security-and-execution/mcp-oauth-and-credentials.md) again. Each session's main agent gets its own agent identity, and so does each [subagent and team member](/features/agent-behavior/subagents-and-teams.md) it starts. Agents call the MCP gateway's tools under their own identity. A helper that runs no named agent gets all of them. A helper running a named agent, and the main agent of a session created with one (`agent_definition_name`), get the tools of each server its `mcpServers` names by reference, minus each tool its `disallowedTools` names as `mcp__<server>__<tool>`; an inline server entry and the `tools` list add no gateway tools. These agents never get another MCP broker tool, and team members of such a session get no gateway tools. A session created with a named agent cannot [enroll](/features/security-and-execution/mcp-oauth-and-credentials.md), so its main agent gets only the tools a server declares in `mcp.servers[].auth.oauth.tools`. The broker refuses a gateway call outside an agent's limit: the tools its agent allows, as above, narrowed by the limit of the agent that started it. These gateway calls need a gateway the broker routes, which the chart doesn't configure yet, so for now agents get no gateway tools. The broker accepts only built-in agents or a [named agent](/features/agent-behavior/named-agents.md#choose-where-definitions-are-discovered) from a directory passed with `--agents-dir` in `extraArgs` and mounted with `extraVolumes` and `extraVolumeMounts`. A session that uses a named agent from any other location cannot run, a subagent or team member that names one cannot start, and a `--agents-dir` directory that does not exist stops startup. With an operator [`harness_context`](/operating/settings.md#select-harness-context-sources) policy, which can let another source win an agent name, only built-in agents can run.|
+|`identityBroker.enabled`|`--enable-identity-broker`|Starts the identity broker. Requires `trustDomain`, `audience`, and `keys.agentIssuer` below. Also requires `replicaCount: 1`, `oidc.ownerIdentity: sub_id` when OIDC is enabled, an empty `workspace` (see [Keep the broker's keys out of sessions](#keep-the-brokers-keys-out-of-sessions)), and no shell in the process: `--no-shell` in `extraArgs`, or `--shell=` with `execution.enabled` to keep the remote Shell. The chart refuses to render without one. The Deployment rolls out with `Recreate`. This value is the only way to start the broker: the chart refuses `--enable-identity-broker` in `extraArgs`. With protected MCP servers configured, adding or removing a [gateway entry](#declare-the-embedded-gateway) changes the audience of the MCP gateway's tokens, so those servers must be [enrolled](/features/security-and-execution/mcp-oauth-and-credentials.md) again. Each session's main agent gets its own agent identity, and so does each [subagent and team member](/features/agent-behavior/subagents-and-teams.md) it starts. Agents call the MCP gateway's tools under their own identity. A helper that runs no named agent gets all of them. A helper running a named agent, and the main agent of a session created with one (`agent_definition_name`), get the tools of each server its `mcpServers` names by reference, minus each tool its `disallowedTools` names as `mcp__<server>__<tool>`; an inline server entry and the `tools` list add no gateway tools. These agents never get another MCP broker tool, and team members of such a session get no gateway tools. A session created with a named agent cannot [enroll](/features/security-and-execution/mcp-oauth-and-credentials.md), so its main agent gets only the tools a server declares in `mcp.servers[].auth.oauth.tools`. The broker refuses a gateway call outside an agent's limit: the tools its agent allows, as above, narrowed by the limit of the agent that started it. Gateway tools come only from the servers a [gateway entry](#declare-the-embedded-gateway) routes, and calls to them do not run yet; see [Route servers through the gateway](#route-servers-through-the-gateway). The broker accepts only built-in agents or a [named agent](/features/agent-behavior/named-agents.md#choose-where-definitions-are-discovered) from a directory passed with `--agents-dir` in `extraArgs` and mounted with `extraVolumes` and `extraVolumeMounts`. A session that uses a named agent from any other location cannot run, a subagent or team member that names one cannot start, and a `--agents-dir` directory that does not exist stops startup. With an operator [`harness_context`](/operating/settings.md#select-harness-context-sources) policy, which can let another source win an agent name, only built-in agents can run.|
 |`identityBroker.trustDomain`|`--identity-broker-config`|The agent trust domain, such as `agents.example.com`. It names every agent the broker vouches for, so keep it once agents act.|
 |`identityBroker.audience`|`--identity-broker-config`|The broker audience every agent credential names.|
 |`identityBroker.keys.agentIssuer`|`--identity-broker-config`|Secret key holding the PEM EC P-256 private key that signs agent credentials.|
@@ -265,6 +265,10 @@ identityBroker:
 |`identityBroker.as1.upstream.clientSecret`|`--identity-broker-as1-upstream-client-secret-file`|_Optional._ Secret key holding AS-1's client secret at the company IdP. Without it, AS-1 is a public client there.|
 |`identityBroker.as1.upstream.caSecret`|`--identity-broker-as1-upstream-ca-file`|_Optional._ Secret key holding a PEM CA bundle AS-1 trusts for the company IdP's certificate, beside the system roots. It does not admit a private address. Required with `identityBroker.as1.upstream.allowPrivateAddresses`.|
 |`identityBroker.as1.upstream.allowPrivateAddresses`|`--identity-broker-as1-upstream-allow-private-addresses`|_Optional._ Lets AS-1 reach a company IdP at a private or link-local address, such as an in-cluster Service. It applies to every request AS-1 makes to the company IdP, including discovery, the endpoints discovery returns, and redirects, not just the issuer host. Requires `identityBroker.as1.upstream.caSecret`.|
+|`identityBroker.as2.upstream.clientID`|`--identity-broker-as2-upstream-client-id`|_Optional._ The client ID of the embedded MCP gateway's authorization server (AS-2) at the company IdP. Makes AS-2 trust AS-1, which a gateway entry that lists `servers` requires. Requires `identityBroker.as1.issuer` and an `identityBroker.gateways` entry, and every other `identityBroker.as2` value requires it.|
+|`identityBroker.as2.upstream.clientSecret`|`--identity-broker-as2-upstream-client-secret-file`|_Optional._ Secret key holding AS-2's client secret at the company IdP. Without it, AS-2 is a public client there.|
+|`identityBroker.as2.as1.caSecret`|`--identity-broker-as2-as1-ca-file`|_Optional._ Secret key holding a PEM CA bundle AS-2 trusts for AS-1's certificate when it fetches AS-1's signing keys, beside the system roots. It does not admit a private address. Required with `identityBroker.as2.as1.allowPrivateAddresses`.|
+|`identityBroker.as2.as1.allowPrivateAddresses`|`--identity-broker-as2-as1-allow-private-addresses`|_Optional._ Lets AS-2 fetch AS-1's signing keys from a private or loopback address, such as an in-cluster Service. Requires `identityBroker.as2.as1.caSecret`.|
 
 Create the Secrets before installing; the chart mounts each key read-only and
 writes the trust domain, audience, and key paths to the identity broker's
@@ -457,7 +461,7 @@ file's names; the chart names `as2_issuer` and `token_endpoint` as
 |`as2_issuer`|The issuer of the gateway's authorization server: the scheme and host of `mcp.broker.callback_url` followed by `/v1/mcp/broker`. It must differ from AS-1's issuer, comparing the path too, because the broker authenticates to both with the same key.|
 |`token_endpoint`|That issuer followed by `/oauth/token`, as the authorization server advertises it.|
 |`resource`|That issuer followed by `/mcp`.|
-|`servers`|MCP server names, matched exactly, each with `auth.mode: oauth`. Leave it empty for now.|
+|`servers`|MCP server names, matched exactly, each with `auth.mode: oauth`. Listing any requires a hosted AS-1 and AS-2's client at the company IdP; see [Route servers through the gateway](#route-servers-through-the-gateway).|
 
 `mecak8s` derives the embedded gateway's issuer, token endpoint, and resource
 from `mcp.broker.callback_url` and refuses to start when the entry names
@@ -471,11 +475,9 @@ without an entry it is the gateway's issuer, and with one it is the entry's
 users must [enroll](/features/security-and-execution/mcp-oauth-and-credentials.md)
 their protected MCP servers again.
 
-An entry that lists servers is refused until the gateway's authorization
-server accepts AS-1's tokens, which is not available yet. An entry with no
-servers routes no calls through the gateway: it registers the broker as a
-client of the gateway's authorization server and keeps that server's signing
-key across restarts.
+An entry with no servers routes no calls through the gateway: it registers the
+broker as a client of the gateway's authorization server and keeps that
+server's signing key across restarts.
 
 #### Set the gateway's signing key
 
@@ -492,6 +494,71 @@ the chart projects them read-only and renders the setting. See the
 
 `mecak8s` reads the key at startup, so restart the Deployment after changing it
 in a Secret.
+
+#### Route servers through the gateway
+
+To route servers through the gateway, the gateway's authorization server
+(AS-2) must trust the grants AS-1 issues for each call. AS-2 signs each user in
+at the same company IdP as AS-1 and matches them by the same `subjectClaim`.
+`mecak8s` refuses to start when the entry lists `servers` without a hosted
+AS-1 and AS-2's client ID, and the chart refuses to render.
+
+```yaml
+identityBroker:
+  gateways:
+    - kind: embedded
+      as2Issuer: https://mecatl.example.com/v1/mcp/broker
+      tokenEndpoint: https://mecatl.example.com/v1/mcp/broker/oauth/token
+      resource: https://mecatl.example.com/v1/mcp/broker/mcp
+      servers: [<SERVER_NAME>]
+  as2:
+    upstream:
+      clientID: <AS2_CLIENT_ID>
+      clientSecret:
+        secretName: mecak8s-as2
+        key: upstream-client-secret
+```
+
+Ask the IdP administrator to register a second web application, for AS-2, at
+the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
+`<AS2_ISSUER>/oauth/callback`, where `<AS2_ISSUER>` is the entry's
+`as2Issuer`. AS-2 reaches the IdP with AS-1's `upstream.caSecret` and
+`upstream.allowPrivateAddresses` settings. AS-2 requests the `openid` and
+`offline_access` scopes and forces no prompt, so the IdP must issue it a
+refresh token without showing a consent screen. Otherwise, a user's gateway
+sign-in stops working when the IdP's access token expires.
+
+With AS-2's client set, every sign-in at the gateway starts at the company IdP,
+including [enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
+of protected servers. The step is silent while the user's IdP session is live.
+AS-2 then keys users by their company identity, so after you set the client on
+a running deployment, users must enroll again and connect their providers
+again. Expect these effects of IdP policy at the gateway sign-in:
+
+- The IdP shows a consent screen the first time each user signs in, unless an
+  administrator has consented for the organization. In Microsoft Entra ID,
+  grant admin consent to AS-2's application.
+- A user signed in to several accounts in the browser sees the IdP's account
+  picker and must choose the account they sign in to Mecatl with. AS-2 treats
+  any other account as a different user.
+- A conditional access or MFA policy that targets AS-2's application can
+  prompt users during the gateway sign-in.
+
+AS-2 verifies AS-1's grants with the keys AS-1 publishes at
+`<ISSUER>/.well-known/jwks.json`, where `<ISSUER>` is
+`identityBroker.as1.issuer`. AS-2 fetches them over HTTPS from the `mecak8s`
+pod, so the pod must reach that URL. When the certificate served there comes
+from a private CA, name the CA in `identityBroker.as2.as1.caSecret`.
+When the issuer's host is a private or loopback address from the pod, such as
+an in-cluster Service, also set `identityBroker.as2.as1.allowPrivateAddresses`.
+Without it, `mecak8s` refuses to start when the issuer names a private IP
+address. When the issuer's hostname resolves to a private address, `mecak8s`
+starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
+
+The gateway does not yet read the provider accounts users connect there, so
+agent calls to the listed servers fail without reaching them. During a user's
+first gateway sign-in, AS-2 asks them to approve each provider after the
+company IdP; canceling any provider fails the whole sign-in.
 
 ### Keep the broker's keys out of sessions
 

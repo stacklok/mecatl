@@ -49,9 +49,26 @@ func (c ConfiguredMCPBroker) selectsConfiguredMCPBroker() bool {
 		len(c.MCPBrokerDiscovered) != 0 || len(c.MCPBrokerOptions) != 0
 }
 
-// as1Trust names the MCP broker adapter's AS-2 trust in AS-1 for
-// Config.IdentityBrokerAS2Trust, so only this file imports the adapter.
+// as1Trust names the MCP broker adapter's AS-2 trust in AS-1, so only this
+// file imports the adapter.
 type as1Trust = mcpbroker.AS1Trust
+
+// hostedAS1Trust is AS-2's trust in the hosted AS-1 at issuer, which serves
+// its keys at jwksURL and names the agent trust domain actorIssuer in act.iss,
+// configured by as1, whose AS2 is set. The company IdP's issuer, subject
+// claim, CA file, and private-address setting are AS-1's upstream's, so AS-2
+// resolves the users AS-1's ID-JAGs name; only AS-2's client there is its own.
+func hostedAS1Trust(issuer, jwksURL, actorIssuer string, as1 *IdentityBrokerAS1Config) *as1Trust {
+	as2 := as1.AS2
+	return &as1Trust{
+		Issuer: issuer, JWKSURL: jwksURL, CAFile: as2.AS1CAFile, AllowPrivateAddresses: as2.AS1AllowPrivateAddresses,
+		ActorIssuer: actorIssuer,
+		CompanyIdP: mcpbroker.AS2CompanyIdP{
+			Issuer: as1.UpstreamIssuer, ClientID: as2.UpstreamClientID, ClientSecretFile: as2.UpstreamClientSecretFile,
+			SubjectClaim: as1.SubjectClaim, CAFile: as1.UpstreamCAFile, AllowPrivateAddresses: as1.UpstreamAllowPrivateAddresses,
+		},
+	}
+}
 
 // mcpBrokerTestSeam names the MCP broker adapter's test seam for
 // Config.MCPBrokerTestSeam, so only this file imports the adapter.
@@ -95,6 +112,8 @@ type mcpBrokerIdentity struct {
 	// as2RequestTimeout bounds each request the identity broker makes at
 	// AS-2; set with entry.
 	as2RequestTimeout time.Duration
+	// as1Trust is the AS-1 the AS-2 set up for entry trusts; nil trusts none.
+	as1Trust *as1Trust
 	// gatewayCalls is nil when the identity broker has no gateway path.
 	gatewayCalls *mcpBrokerGatewayCalls
 }
@@ -212,10 +231,11 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 	if identity.entry != nil && identity.clientKeySetFile != "" {
 		config.BrokerClient = &mcpbroker.ToolHiveBrokerClient{ID: identitybroker.BrokerClientID, KeySetFile: identity.clientKeySetFile}
 	}
-	config.AS1Trust = cfg.IdentityBrokerAS2Trust
+	config.AS1Trust = identity.as1Trust
 	config.TestSeam = cfg.MCPBrokerTestSeam
 	if calls := identity.gatewayCalls; calls != nil && config.BrokerClient != nil {
-		// Shortcut: only servers the identity broker's gateway entry routes use the gateway path, and production's routes none until AS-2 trusts AS-1, so production is unchanged; removed by #2533.
+		// Only servers the identity broker's gateway entry routes use the
+		// gateway path.
 		config.GatewayCalls = &mcpbroker.GatewayCalls{
 			Authorizer:  calls.service,
 			Credentials: calls.credentials,
