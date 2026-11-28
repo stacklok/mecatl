@@ -870,6 +870,8 @@ client_assertion=<private_key_jwt for mecatl>
 
 **Output.** A broker refresh token for `A57`, with the same response shape as session open. It expires no later than the schedule grant, and it names the schedule grant as its parent. AS-1 checks the parent on every use, so revoking the schedule grant stops the run's refresh token too. The broker stores it under `A57`. From here the run is an ordinary session: instances register to `A57`, and steps (6) to (9) apply unchanged. When the run ends, mecak8s closes `A57`, which revokes its refresh token.
 
+**Evidence.** The broker records the consent facts the run relies on: the schedule ID, the owner, the definition reference (source, name, and revision), the grant's horizon, and the `AuditID` of the schedule's current grant record. An investigator can read who authorized the run and until when from that one record, even after the grant record expires.
+
 **Failures.**
 
 | Check | Response | Retry |
