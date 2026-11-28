@@ -41,6 +41,7 @@ type IdP struct {
 	clients map[string]idpClient
 	codes   map[string]idpCode
 	offline map[string]int // refresh tokens issued, by subject
+	authz   []url.Values   // authorization request queries, oldest first
 }
 
 type idpClient struct {
@@ -123,6 +124,22 @@ func (p *IdP) RefreshTokensIssued(subject string) int {
 	return p.offline[subject]
 }
 
+// AuthorizeRequests returns a copy of the query of every authorization
+// request the IdP received, refused ones included, oldest first, which
+// shows what a client such as AS-1 or AS-2 asked the IdP for.
+func (p *IdP) AuthorizeRequests() []url.Values {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	requests := make([]url.Values, len(p.authz))
+	for i, q := range p.authz {
+		requests[i] = make(url.Values, len(q))
+		for k, v := range q {
+			requests[i][k] = slices.Clone(v)
+		}
+	}
+	return requests
+}
+
 func (p *IdP) discovery(w http.ResponseWriter, _ *http.Request) {
 	base := p.server.URL
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -148,6 +165,7 @@ func (p *IdP) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	clientID, redirectURI, state := q.Get(paramClientID), q.Get("redirect_uri"), q.Get("state")
 	p.mu.Lock()
+	p.authz = append(p.authz, q)
 	client, ok := p.clients[clientID]
 	p.mu.Unlock()
 	// An unknown client or redirect URI is never redirected to (RFC 6749
