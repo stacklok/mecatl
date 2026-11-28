@@ -51,7 +51,7 @@ func (r *MemoryRecorder) Record(_ context.Context, rec Record) error {
 	case *OutcomeRecord:
 		r.outcomes = appendBounded(r.outcomes, rec.clone())
 	case *ReportRejectedRecord:
-		r.rejected = appendBounded(r.rejected, *rec)
+		r.rejected = appendBounded(r.rejected, rec.clone())
 	}
 	return nil
 }
@@ -105,9 +105,9 @@ func (r *MemoryRecorder) Dispatches() []DispatchRecord { return cloneLocked(&r.m
 // first.
 func (r *MemoryRecorder) Outcomes() []OutcomeRecord { return cloneLocked(&r.mu, &r.outcomes) }
 
-// RejectedReports returns a copy of the rejected call report records,
+// ReportRejections returns a copy of the rejected call report records,
 // oldest first.
-func (r *MemoryRecorder) RejectedReports() []ReportRejectedRecord {
+func (r *MemoryRecorder) ReportRejections() []ReportRejectedRecord {
 	return cloneLocked(&r.mu, &r.rejected)
 }
 
