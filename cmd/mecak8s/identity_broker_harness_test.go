@@ -38,6 +38,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
 // TestIdentityBrokerOwnsSessionsAgainstRealAS1 starts mecak8s with the
@@ -350,13 +351,13 @@ const gatewaySettings = `mcp:
 // TestIdentityBrokerSessionToolCallThroughGateway:
 //
 //	stand-in                                       retired by
-//	AS-2's trust in AS-1, which a gateway entry    #2533
-//	  routing servers requires, is set on the
-//	  application configuration
-//	  (IdentityBrokerAS2Trust), not by flags,
-//	  for the real AS-1 run outside mecak8s
-//	  rather than the one mecak8s hosts
-//	Alice signs in at AS-2 in process, through     #2533
+//	the real AS-1 runs outside mecak8s, so the     none: kept for AS-1's
+//	  test points the broker at it                   fault injection and
+//	  (IdentityBrokerAS1) and sets AS-2's trust      the movable broker
+//	  in it (IdentityBrokerAS1.AS2Trust), where      clock;
+//	  production trusts the AS-1 mecak8s hosts       TestHostedAS1GatewayCallFromFlags
+//	                                                 runs the hosted path
+//	Alice signs in at AS-2 in process, through     none: a test seam
 //	  a sign-in client only tests register
 //	  (MCPBrokerTestSeam) and the company IdP
 //	  only, not through the gateway's login
@@ -761,14 +762,14 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 		// The broker's client assertions stay on wall time, which AS-1 checks
 		// them against.
 		Now: func() time.Time { return time.Now().Add(time.Duration(gw.clockOffset.Load())) },
+		AS2Trust: mcpbrokertest.Trust(t, mcpbrokertest.AS1{
+			Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h,
+		}, gatewayAS2Issuer),
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
 		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(gatewayAS2Issuer, "calendar")},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
-			cfg.IdentityBrokerAS2Trust = mcpbrokertest.Trust(t, mcpbrokertest.AS1{
-				Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h,
-			}, gatewayAS2Issuer)
 			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
 			if edit != nil {
 				edit(cfg)
@@ -786,6 +787,164 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 	gw.api, gw.built, gw.as1, gw.alice = api, built, faults, alice.Value()
 	return gw
 }
+
+// TestHostedAS1GatewayCallFromFlags starts mecak8s from its flags alone, with
+// the identity broker beside the AS-1 it hosts and served on loopback TLS,
+// and a gateway entry routing calendar: no test sets AS-1 or AS-2's trust.
+// AS-2, registered at the company IdP by the --identity-broker-as2-* flags,
+// trusts the hosted AS-1, fetching its keys over the listener. Alice signs in
+// at the hosted AS-1; a call in her broker session gets an ID-JAG there,
+// which AS-2 refuses as subject_unknown until she signs in at AS-2
+// (MCPBrokerTestSeam). The next call redeems its ID-JAG at AS-2 for a
+// delegated-access gateway token naming her AS-2 user, the call's agent, and
+// the vMCP, which the served vMCP accepts.
+//
+// It is not parallel: the protected route's client secret is read from an
+// environment variable.
+func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
+	h := identityharness.New(t, identityharness.Options{})
+	dir := t.TempDir()
+	certFile, keyFile := h.WriteServerKeyPair(t, dir)
+	caFile := h.WriteCACert(t, dir)
+	listeners := boundListeners{}
+	httpAddr := listeners.bind(t)
+	issuer := "https://" + httpAddr + "/as1"
+	as1Secret := h.RegisterAS1Upstream(t, t.TempDir(), "mecak8s-as1", issuer)
+	as2ClientID, as2Secret, _ := mcpbrokertest.RegisterAtIdP(t, h, gatewayAS2Issuer)
+	t.Setenv(gatewayClientSecretEnv, "construction-only-secret")
+	settings := filepath.Join(dir, "settings.yaml")
+	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(dir, "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
+	if err := os.WriteFile(settings, []byte(strings.Replace(gatewaySettings, gatewaySigningKeyPlaceholder, signingKey, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	brokerFile := brokerconfigtest.Write(t, brokerconfigtest.Options{
+		HostedAS1: true, Gateways: []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(gatewayAS2Issuer, "calendar")},
+	}).Path
+	cfg, err := parseFlags([]string{
+		"--mock",
+		"--enable-identity-broker", "--no-shell",
+		"--identity-broker-config", brokerFile,
+		"--permission-mode=yolo", "--guardrails=off",
+		"--permission-config", settings,
+		"--grpc-addr", listeners.bind(t),
+		"--http-addr", httpAddr,
+		"--drain-addr", listeners.bind(t),
+		"--session-lease-k8s-namespace", "",
+		"--tls-cert", certFile, "--tls-key", keyFile,
+		"--identity-broker-as1-issuer", issuer,
+		"--identity-broker-as1-tui-client-id", identityharness.DefaultClientID,
+		"--identity-broker-as1-upstream-issuer", h.IdP.Issuer(),
+		"--identity-broker-as1-upstream-client-id", "mecak8s-as1",
+		"--identity-broker-as1-upstream-client-secret-file", as1Secret,
+		"--identity-broker-as1-upstream-ca-file", caFile,
+		"--identity-broker-as1-upstream-allow-private-addresses",
+		"--identity-broker-subject-claim", "sub",
+		"--identity-broker-as2-upstream-client-id", as2ClientID,
+		"--identity-broker-as2-upstream-client-secret-file", as2Secret,
+		"--identity-broker-as2-as1-ca-file", caFile,
+		"--identity-broker-as2-as1-allow-private-addresses",
+		"--oidc-audience", identityharness.DefaultAudience,
+		"--oidc-resource", "https://mecatl.test",
+		"--oidc-owner-identity=sub_id",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	cfg.diagnostics = port.NopDiagnostics{}
+	cfg.listen = listeners.listen
+	composition := appConfig(cfg, port.NopDiagnostics{}, observability{})
+	composition.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
+	built, err := buildIsolated(t, context.Background(), composition)
+	if err != nil {
+		t.Fatalf("app.Build: %v", err)
+	}
+	t.Cleanup(built.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- serveWithDrainWait(ctx, cfg, built.Service, observability{}, func(time.Duration) {}, builtServing{
+			brokerHandlers: built.MCPBrokerHandlers, brokerCallbackPath: built.MCPBrokerCallbackPath, as1: built.IdentityBrokerHostedAS1,
+		})
+	}()
+	// Runs before built.Close: serving stops first.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-serveErr:
+			if err != nil {
+				t.Errorf("serve: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("serve did not stop after cancellation")
+		}
+	})
+	waitForHTTPStatus(t, h.HTTPClient(), "https://"+httpAddr+"/readyz", http.StatusOK)
+
+	access := as1servertest.SignInAt(t, h, issuer, as1servertest.SignIn{
+		User:     identityharness.Alice,
+		Client:   as1server.PublicClient{ID: identityharness.DefaultClientID, RedirectURIs: []string{oauthlogin.ExactRedirectURL}},
+		Resource: identityharness.DefaultAudience,
+	})
+	owner := identitybroker.Owner{Issuer: h.IdP.Issuer(), Subject: identityharness.Alice}
+	opened, err := built.IdentityBroker.OpenSession(t.Context(), identitybroker.OpenSessionRequest{
+		HostSessionID: "hostS1", Incarnation: string(session.NewIncarnationID()), Owner: owner, AccessToken: access,
+	})
+	if err != nil || !opened.HoldsRefreshToken {
+		t.Fatalf("OpenSession = %+v, %v; want a session holding a grant from the hosted AS-1", opened, err)
+	}
+	reg, err := built.IdentityBroker.RegisterAgent(t.Context(), identitybroker.RegisterAgentRequest{
+		SessionID: opened.ID, HostSessionID: opened.HostSessionID, Owner: owner, Incarnation: opened.Incarnation,
+		Definition: builtinMainDefinition(),
+	})
+	if err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	call := func(operation string) (identitybroker.Authorization, error) {
+		return built.IdentityBroker.AuthorizeCall(t.Context(), identitybroker.AuthorizeCallRequest{
+			SessionID: opened.ID, Credential: reg.Credential, OperationID: operation, RunID: "R1", RunOwner: owner,
+			Method: identitybroker.MethodToolsCall, Server: "calendar", Tool: "calendar.echo", ArgumentsSHA256: strings.Repeat("ab", 32),
+		})
+	}
+	// AS-2 resolves only users signed in at it, so it refuses the ID-JAG
+	// (subject_unknown) until Alice signs in there: AS-2 trusted the hosted
+	// AS-1's ID-JAG, and only the user is unknown. The broker reports the
+	// refusal as INTERNAL, naming it in the detail.
+	var refused *identitybroker.Error
+	if _, err := call("op-1"); !errors.As(err, &refused) || refused.Code != identitybroker.CodeInternal ||
+		refused.Detail != identitybroker.NewServerRefusal(http.StatusBadRequest, "access_denied", "subject_unknown").Error() {
+		t.Fatalf("AuthorizeCall before Alice signed in at AS-2 = %v, want AS-2's 400 access_denied (subject_unknown)", err)
+	}
+	// Through the company IdP only, so AS-2 holds no calendar credential for
+	// her and the calendar's provider is never contacted.
+	mux := http.NewServeMux()
+	if err := built.MountMCPBrokerHandlers(mux); err != nil {
+		t.Fatalf("MountMCPBrokerHandlers: %v", err)
+	}
+	mcpbrokertest.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	auth, err := call("op-2")
+	if err != nil {
+		t.Fatalf("AuthorizeCall after Alice signed in at AS-2: %v", err)
+	}
+	actIssuer := identitybroker.ActorIssuer(brokerTrustDomain)
+	claims := gatewayTokenClaims(t, auth)
+	act, _ := claims["act"].(map[string]any)
+	aliceAtAS2, _ := claims["sub"].(string)
+	if aliceAtAS2 == "" || aliceAtAS2 == identityharness.Alice || claims["client_id"] != identitybroker.BrokerClientID || !reflect.DeepEqual(claims["aud"], []any{gatewayResource}) ||
+		act["iss"] != actIssuer || act["sub"] != reg.Agent.Subject || !strings.HasPrefix(reg.Agent.Subject, actIssuer+"/agent/ag_") {
+		t.Fatalf("gateway token claims = %v; want sub Alice's AS-2 user, client_id %s, aud the vMCP, and act naming agent %s", claims, identitybroker.BrokerClientID, reg.Agent.Subject)
+	}
+	// AS-2 marks the tokens it redeems ID-JAGs for as delegated access.
+	if claims[delegatedAccessClaim] != true {
+		t.Fatalf("gateway token %s = %v, want true", delegatedAccessClaim, claims[delegatedAccessClaim])
+	}
+	// The served vMCP accepts the token.
+	if status := vmcpInitializeWith(t, h.HTTPClient(), "https://"+httpAddr, auth.GatewayToken.Value()); status != http.StatusOK {
+		t.Fatalf("served vMCP initialize with the gateway token: status %d, want 200", status)
+	}
+}
+
+// delegatedAccessClaim marks the gateway tokens AS-2 redeems ID-JAGs for.
+const delegatedAccessClaim = "https://toolhive.dev/claims/delegated_access"
 
 // TestGatewaySigningKeySettingNeedsAnEmbeddedGatewayEntry: mecak8s reads the
 // embedded gateway's signing key from settings.yaml and refuses it without
@@ -1099,9 +1258,16 @@ func (d *gatewayCallDiagnostics) operations(sessionID string) []string {
 // backend go.
 func vmcpInitialize(t *testing.T, api, token string) int {
 	t.Helper()
-	sessionID, status, body := servedVMCP(t, http.MethodPost, api, token, "", mcpInitialize)
+	return vmcpInitializeWith(t, http.DefaultClient, api, token)
+}
+
+// vmcpInitializeWith is vmcpInitialize sent with client, such as one trusting
+// a test's TLS listener.
+func vmcpInitializeWith(t *testing.T, client *http.Client, api, token string) int {
+	t.Helper()
+	sessionID, status, body := servedVMCPWith(t, client, http.MethodPost, api, token, "", mcpInitialize)
 	if sessionID != "" {
-		servedVMCP(t, http.MethodDelete, api, token, sessionID, "")
+		servedVMCPWith(t, client, http.MethodDelete, api, token, sessionID, "")
 	}
 	if status == http.StatusOK && !identityharness.HasJSONRPCResult([]byte(body)) {
 		t.Fatal("served vMCP initialize answered 200 without a JSON-RPC result")
@@ -1117,6 +1283,12 @@ const mcpInitialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"
 // returns the session the answer names, its status, and its body.
 func servedVMCP(t *testing.T, method, api, token, sessionID, body string) (string, int, string) {
 	t.Helper()
+	return servedVMCPWith(t, http.DefaultClient, method, api, token, sessionID, body)
+}
+
+// servedVMCPWith is servedVMCP sent with client.
+func servedVMCPWith(t *testing.T, client *http.Client, method, api, token, sessionID, body string) (string, int, string) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, api+gatewayVMCPPath, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -1129,7 +1301,7 @@ func servedVMCP(t *testing.T, method, api, token, sessionID, body string) (strin
 	if sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("served vMCP %s: %v", method, err)
 	}

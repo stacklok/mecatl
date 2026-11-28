@@ -14,6 +14,7 @@
 {{- $mcpOAuth := false -}}
 {{- range .Values.mcp.servers -}}{{- if eq .auth.mode "oauth" -}}{{- $mcpOAuth = true -}}{{- end -}}{{- end -}}
 {{- $mcpSettings := or $mcpOAuth (not .Values.mcp.servers) -}}
+{{- $as2 := include "mecak8s.identityBrokerAS2" . | fromJson -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -234,6 +235,18 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if $as2.clientID }}
+            - {{ printf "--identity-broker-as2-upstream-client-id=%s" $as2.clientID | quote }}
+            {{- if $as2.clientSecret.secretName }}
+            - {{ printf "--identity-broker-as2-upstream-client-secret-file=/var/run/secrets/as2-upstream-client-secret/%s" $as2.clientSecret.key | quote }}
+            {{- end }}
+            {{- if $as2.caSecret.secretName }}
+            - {{ printf "--identity-broker-as2-as1-ca-file=/var/run/secrets/as2-as1-ca/%s" $as2.caSecret.key | quote }}
+            {{- end }}
+            {{- if $as2.allowPrivateAddresses }}
+            - --identity-broker-as2-as1-allow-private-addresses
+            {{- end }}
+            {{- end }}
             {{- with .Values.identityBroker.subjectClaim }}
             - {{ printf "--identity-broker-subject-claim=%s" . | quote }}
             {{- end }}
@@ -363,6 +376,12 @@ spec:
             {{- if .Values.identityBroker.as1.upstream.caSecret.secretName }}
             - {name: as1-upstream-ca, mountPath: /var/run/secrets/as1-upstream-ca, readOnly: true}
             {{- end }}
+            {{- if $as2.clientSecret.secretName }}
+            - {name: as2-upstream-client-secret, mountPath: /var/run/secrets/as2-upstream-client-secret, readOnly: true}
+            {{- end }}
+            {{- if $as2.caSecret.secretName }}
+            - {name: as2-as1-ca, mountPath: /var/run/secrets/as2-as1-ca, readOnly: true}
+            {{- end }}
             {{- if .Values.execution.enabled }}
             - {name: execution-mtls, mountPath: /var/run/secrets/execution, readOnly: true}
             {{- end }}
@@ -464,6 +483,16 @@ spec:
             defaultMode: 0440
             items:
               - {key: {{ .key | quote }}, path: {{ .key | quote }}}
+        {{- end }}
+        {{- end }}
+        {{- range $volume, $ref := dict "as2-upstream-client-secret" $as2.clientSecret "as2-as1-ca" $as2.caSecret }}
+        {{- if $ref.secretName }}
+        - name: {{ $volume }}
+          secret:
+            secretName: {{ $ref.secretName }}
+            defaultMode: 0440
+            items:
+              - {key: {{ $ref.key | quote }}, path: {{ $ref.key | quote }}}
         {{- end }}
         {{- end }}
         {{- if .Values.execution.enabled }}

@@ -1003,12 +1003,6 @@ type Config struct {
 	// on the hosted AS-1 path, so tests can move past a session's hard
 	// expiry. It is test-only; nil selects time.Now.
 	identityBrokerNow func() time.Time
-	// IdentityBrokerAS2Trust makes the bundled MCP broker's AS-2 trust an
-	// AS-1, such as a test's. No flag sets it: production leaves it nil, so
-	// AS-2 trusts no issuer and Build refuses a gateway entry that routes
-	// servers.
-	// Shortcut: AS-2 trusts AS-1 only in tests; removed by #2533 (AS-2 trusts AS-1 in production).
-	IdentityBrokerAS2Trust *as1Trust
 	// MCPBrokerTestSeam holds the bundled MCP broker's test-only settings,
 	// such as mcpbrokertest.SignInSeam. It is test-only: production leaves it
 	// zero and cannot build another.
@@ -2394,7 +2388,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		if ib.gatewayEntry != nil {
 			identity = mcpBrokerIdentity{
 				entry: ib.gatewayEntry, brokerKeys: ib.brokerPublicKeys, clientKeySetFile: ib.clientKeySetFile,
-				as2RequestTimeout: ib.as2RequestTimeout,
+				as2RequestTimeout: ib.as2RequestTimeout, as1Trust: ib.as1Trust,
 			}
 		}
 		if ib.gateway && len(ib.gatewayServers) != 0 && agentCredentials != nil {

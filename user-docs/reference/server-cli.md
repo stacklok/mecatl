@@ -715,12 +715,14 @@ Usage: mecak8s [flags]
         Let AS-1 reach an upstream identity provider at a private or link-local
         address, such as an in-cluster Service. Applies to every request AS-1 makes to
         the upstream identity provider (discovery, the endpoints it discovers, and
-        redirects), not just the issuer host. Requires --identity-broker-as1-upstream-
-        ca-file
+        redirects), not just the issuer host. Also applies to AS-2's sign-ins at the
+        identity provider when --identity-broker-as2-upstream-client-id is set.
+        Requires --identity-broker-as1-upstream-ca-file
   --identity-broker-as1-upstream-ca-file string
         PEM CA bundle AS-1 trusts, beside the system roots, for the upstream identity
-        provider's TLS certificate. Does not admit private addresses; see --identity-
-        broker-as1-upstream-allow-private-addresses
+        provider's TLS certificate. Also applies to AS-2's sign-ins at the identity
+        provider when --identity-broker-as2-upstream-client-id is set. Does not admit
+        private addresses; see --identity-broker-as1-upstream-allow-private-addresses
   --identity-broker-as1-upstream-client-id string
         AS-1's client ID at the upstream identity provider, registered with the
         redirect URI ISSUER/oauth/callback. Required with --identity-broker-as1-issuer
@@ -730,6 +732,30 @@ Usage: mecak8s [flags]
   --identity-broker-as1-upstream-issuer string
         HTTPS issuer URL of the OIDC identity provider users sign in at through AS-1.
         Required with --identity-broker-as1-issuer
+  --identity-broker-as2-as1-allow-private-addresses
+        Let AS-2 fetch AS-1's signing keys from a private or loopback address, such as
+        an in-cluster Service. Without it, an issuer whose host is a private IP address
+        fails startup, and one whose hostname resolves to a private address fails AS-
+        2's first key fetch, so gateway calls fail. Requires --identity-broker-as2-as1-
+        ca-file
+  --identity-broker-as2-as1-ca-file string
+        PEM CA bundle AS-2 trusts, beside the system roots, for AS-1's TLS certificate
+        when it fetches AS-1's signing keys from --identity-broker-as1-issuer. Does not
+        admit private addresses; see --identity-broker-as2-as1-allow-private-addresses.
+        Requires --identity-broker-as2-upstream-client-id
+  --identity-broker-as2-upstream-client-id string
+        OAuth client ID of the embedded MCP gateway's authorization server (AS-2) at
+        the identity provider of --identity-broker-as1-upstream-issuer, registered with
+        the redirect URI AS2_ISSUER/oauth/callback, where AS2_ISSUER is the as2_issuer
+        of the embedded gateway entry in --identity-broker-config:
+        https://HOST/v1/mcp/broker for the HOST of mcp.broker.callback_url. Makes AS-2
+        trust AS-1's ID-JAGs and sign users in at the identity provider first, with AS-
+        1's subject claim, upstream CA file, and upstream private-address setting.
+        Required when the embedded gateway entry lists servers; requires --identity-
+        broker-as1-issuer and an embedded gateway entry
+  --identity-broker-as2-upstream-client-secret-file string
+        File holding AS-2's client secret at the identity provider. Empty makes AS-2 a
+        public client there. Requires --identity-broker-as2-upstream-client-id
   --identity-broker-config string
         JSON file the identity broker reads its configuration from: the agent trust
         domain, the broker audience, and the paths of its keys (the agent issuer key,

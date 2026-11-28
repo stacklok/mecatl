@@ -248,7 +248,7 @@ func parse(t *testing.T, token string) (map[string]any, jwt.MapClaims) {
 // jwks fetches server's key set through its in-process client.
 func jwks(t *testing.T, server *Server) map[string]*ecdsa.PublicKey {
 	t.Helper()
-	resp, err := server.InProcessClient().Get(server.Issuer() + "/.well-known/jwks.json")
+	resp, err := server.InProcessClient().Get(server.JWKSURL())
 	if err != nil {
 		t.Fatalf("JWKS: %v", err)
 	}

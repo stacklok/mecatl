@@ -397,9 +397,10 @@ identityBroker:
   # mcp.broker.callbackURL: <scheme://host>/v1/mcp/broker, that plus
   # /oauth/token, and that plus /mcp. as2Issuer must differ from as1.issuer.
   # An entry requires keys.brokerClient and mcp.broker.signingKey. servers
-  # must stay empty until the embedded gateway trusts AS-1 (#2533); an entry
-  # without servers sets the gateway's authorization server up for the broker
-  # and routes no calls through it.
+  # names the mcp.servers entries (auth.mode oauth) agents reach through the
+  # gateway; listing any requires as1.issuer and as2.upstream.clientID. An
+  # entry without servers sets the gateway's authorization server up for the
+  # broker and routes no calls through it.
   gateways: []
   # - kind: embedded
   #   as2Issuer: https://mecatl.example.com/v1/mcp/broker
@@ -432,14 +433,48 @@ identityBroker:
         key: ""
       # Optional existing Secret key holding a PEM CA bundle AS-1 trusts, beside
       # the system roots, for the upstream's TLS certificate; mounted read-only.
-      # It does not admit a private address: see allowPrivateAddresses.
+      # Also applies to AS-2's sign-ins at the upstream when
+      # as2.upstream.clientID is set. It does not admit a private address: see
+      # allowPrivateAddresses.
       caSecret:
         secretName: ""
         key: ""
       # Let AS-1 reach an upstream at a private or link-local address, such as an
       # in-cluster Service. Applies to every request AS-1 makes to the upstream
       # (discovery, the endpoints it discovers, and redirects), not just the
-      # issuer host. Requires caSecret.
+      # issuer host, and to AS-2's sign-ins there when as2.upstream.clientID is
+      # set. Requires caSecret.
+      allowPrivateAddresses: false
+  # as2 makes the embedded MCP gateway's authorization server (AS-2) trust the
+  # hosted AS-1's ID-JAGs, which a gateways entry with servers requires. Every
+  # value requires as1.issuer, a gateways entry, and upstream.clientID.
+  as2:
+    # AS-2's registration at the identity provider of as1.upstream.issuer, as
+    # a web application with the redirect URI <gateways[0].as2Issuer>/oauth/callback.
+    # AS-2 signs users in there with subjectClaim and as1.upstream's caSecret
+    # and allowPrivateAddresses, and needs a refresh token issued without a
+    # consent prompt.
+    upstream:
+      clientID: ""
+      # Optional existing Secret key holding AS-2's client secret there,
+      # mounted read-only. Empty makes AS-2 a public client.
+      clientSecret:
+        secretName: ""
+        key: ""
+    # How AS-2 fetches AS-1's signing keys from <as1.issuer>/.well-known/jwks.json
+    # over HTTPS: the pod must reach as1.issuer.
+    as1:
+      # Optional existing Secret key holding a PEM CA bundle AS-2 trusts,
+      # beside the system roots, for AS-1's TLS certificate; mounted
+      # read-only. It does not admit a private address: see
+      # allowPrivateAddresses.
+      caSecret:
+        secretName: ""
+        key: ""
+      # Let AS-2 fetch AS-1's keys from a private or loopback address, such
+      # as an in-cluster Service. Without it, an as1.issuer naming a private IP
+      # address fails startup, and one whose hostname resolves to a private
+      # address fails every gateway call. Requires caSecret.
       allowPrivateAddresses: false
 
 tls:

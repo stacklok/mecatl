@@ -160,7 +160,7 @@ func config(t testing.TB, h *identityharness.Harness, issuer string) as1server.C
 func (a *AS1) Issuer() string { return a.Server.Issuer() }
 
 // JWKSURL is where AS-1 serves its signing keys, over the listener.
-func (a *AS1) JWKSURL() string { return a.Server.Issuer() + "/.well-known/jwks.json" }
+func (a *AS1) JWKSURL() string { return a.Server.JWKSURL() }
 
 // IssueIDJAGs is a Start edit letting the delegate obtain ID-JAGs for the
 // AS-2 at as2Issuer and its resource, naming agents of trustDomain, the

@@ -426,6 +426,10 @@ func (s *Server) Issuer() string { return s.issuerID }
 // TokenEndpoint is AS-1's token endpoint.
 func (s *Server) TokenEndpoint() string { return s.issuerID + "/oauth/token" }
 
+// JWKSURL is where AS-1 publishes its signing keys, one of Routes under the
+// issuer.
+func (s *Server) JWKSURL() string { return s.issuerID + "/.well-known/jwks.json" }
+
 // Routes are the exact paths Handler serves, for the caller to mount on its
 // mux after checking they collide with nothing already there.
 func (s *Server) Routes() []string { return slices.Clone(s.routes) }

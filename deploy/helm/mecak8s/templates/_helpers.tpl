@@ -74,6 +74,13 @@ client IDs from it; the chart renders the same derived values.
 {{- define "mecak8s.oidcAcceptedClientIDs" -}}
 {{- if .Values.oidc.acceptedClientIDs -}}{{ toJson .Values.oidc.acceptedClientIDs }}{{- else if .Values.identityBroker.as1.issuer -}}{{ toJson (list .Values.identityBroker.as1.tuiClientID) }}{{- else -}}[]{{- end -}}
 {{- end -}}
+{{- /* identityBrokerAS2 is identityBroker.as2 flattened with every field present, as JSON: a release upgraded with --reuse-values keeps the previous release's values, which may lack as2. */ -}}
+{{- define "mecak8s.identityBrokerAS2" -}}
+{{- $as2 := .Values.identityBroker.as2 | default dict -}}
+{{- $upstream := $as2.upstream | default dict -}}
+{{- $as1 := $as2.as1 | default dict -}}
+{{- dict "clientID" ($upstream.clientID | default "") "clientSecret" ($upstream.clientSecret | default dict) "caSecret" ($as1.caSecret | default dict) "allowPrivateAddresses" ($as1.allowPrivateAddresses | default false) | toJson -}}
+{{- end -}}
 {{- /* identityBrokerKeyDir is where the identity broker's key Secrets are projected, one directory per role. */ -}}
 {{- define "mecak8s.identityBrokerKeyDir" -}}/var/run/secrets/identity-broker{{- end -}}
 {{- /* identityBrokerSettingFields maps each identityBroker.settings value to its configuration file field. */ -}}
@@ -157,8 +164,11 @@ client IDs from it; the chart renders the same derived values.
 {{- range $entry.servers -}}
 {{- if not (has . $oauth) -}}{{ fail (printf "identityBroker.gateways[0].servers entry %q is not an mcp.servers name with auth.mode oauth" .) }}{{- end -}}
 {{- end -}}
-{{- /* Shortcut: production's gateway entry routes no servers; removed by #2533 (AS-2 trusts AS-1). */ -}}
-{{- if $entry.servers -}}{{ fail "identityBroker.gateways[0].servers must stay empty until the embedded gateway trusts AS-1's ID-JAGs (#2533)" }}{{- end -}}
+{{- /* Routing servers needs AS-2 to trust the hosted AS-1's ID-JAGs. */ -}}
+{{- if $entry.servers -}}
+{{- if not $broker.as1.issuer -}}{{ fail "identityBroker.gateways[0].servers requires identityBroker.as1.issuer: the broker obtains ID-JAGs for the gateway from the AS-1 it hosts" }}{{- end -}}
+{{- if not (include "mecak8s.identityBrokerAS2" $ | fromJson).clientID -}}{{ fail "identityBroker.gateways[0].servers requires identityBroker.as2.upstream.clientID: the embedded gateway's authorization server (AS-2) trusts AS-1's ID-JAGs only once it is registered at the identity provider AS-1 signs users in at" }}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- /* The same Secret key is the same key; mecak8s also compares the keys themselves. */ -}}
 {{- if $signingKey.secretName -}}
@@ -203,7 +213,7 @@ client IDs from it; the chart renders the same derived values.
 {{- if $shellValueNext -}}
 {{- $emptyShell = eq $a "" -}}
 {{- $shellValueNext = false -}}
-{{- else if regexMatch "^--?(identity-broker-as1-[a-z-]+|identity-broker-subject-claim|identity-broker-config)(=|$)" $a -}}
+{{- else if regexMatch "^--?(identity-broker-as[12]-[a-z-]+|identity-broker-subject-claim|identity-broker-config)(=|$)" $a -}}
 {{- fail (printf "extraArgs entry %q sets an identity broker flag, which the chart owns when identityBroker.enabled is true; remove it and set identityBroker values instead" $a) -}}
 {{- else if regexMatch "^--?workspace(=|$)" $a -}}
 {{- fail (printf "extraArgs entry %q sets a workspace, which identityBroker.enabled refuses: the identity broker cannot run with a workspace on the mecak8s process's filesystem, as its keys are files there, which sessions' file tools could read; remove it for file-less sessions, or use redis.filesystem.enabled or execution.enabled instead" $a) -}}
@@ -226,6 +236,13 @@ client IDs from it; the chart renders the same derived values.
 {{- if and $broker.subjectClaim (not $as1.issuer) -}}{{ fail "identityBroker.subjectClaim requires identityBroker.as1.issuer" }}{{- end -}}
 {{- $as1Set := or $as1.tuiClientID $as1.upstream.issuer $as1.upstream.clientID $as1.upstream.clientSecret.secretName $as1.upstream.clientSecret.key $as1.upstream.caSecret.secretName $as1.upstream.caSecret.key $as1.upstream.allowPrivateAddresses -}}
 {{- if and $as1Set (not $as1.issuer) -}}{{ fail "identityBroker.as1 values require identityBroker.as1.issuer" }}{{- end -}}
+{{- $as2 := include "mecak8s.identityBrokerAS2" . | fromJson -}}
+{{- if or $as2.clientID $as2.clientSecret.secretName $as2.clientSecret.key $as2.caSecret.secretName $as2.caSecret.key $as2.allowPrivateAddresses -}}
+{{- if not $as1.issuer -}}{{ fail "identityBroker.as2 values require identityBroker.as1.issuer: AS-2 trusts only the AS-1 mecak8s hosts" }}{{- end -}}
+{{- if and $as2.allowPrivateAddresses (not $as2.caSecret.secretName) -}}{{ fail "identityBroker.as2.as1.allowPrivateAddresses requires identityBroker.as2.as1.caSecret" }}{{- end -}}
+{{- if not $as2.clientID -}}{{ fail "identityBroker.as2 values require identityBroker.as2.upstream.clientID" }}{{- end -}}
+{{- if not $broker.gateways -}}{{ fail "identityBroker.as2 values require an identityBroker.gateways entry, which sets the embedded gateway's authorization server (AS-2) up" }}{{- end -}}
+{{- end -}}
 {{- /* mecak8s refuses AS-1's signing key without the AS-1 that uses it. */ -}}
 {{- if and $broker.enabled $as1Signing.secretName (not $as1.issuer) -}}{{ fail "identityBroker.keys.as1Signing requires identityBroker.as1.issuer: only a hosted AS-1 uses AS-1's signing key" }}{{- end -}}
 {{- if $as1.issuer -}}
@@ -251,7 +268,7 @@ client IDs from it; the chart renders the same derived values.
 {{- if and .Values.oidc.clientID (ne .Values.oidc.clientID $as1.tuiClientID) -}}{{ fail "oidc.clientID must be empty or equal identityBroker.as1.tuiClientID" }}{{- end -}}
 {{- if and .Values.oidc.acceptedClientIDs (not (has $as1.tuiClientID .Values.oidc.acceptedClientIDs)) -}}{{ fail "oidc.acceptedClientIDs must include identityBroker.as1.tuiClientID" }}{{- end -}}
 {{- end -}}
-{{- range $name, $ref := dict "identityBroker.keys.agentIssuer" $agentIssuer "identityBroker.keys.brokerClient" (pick $brokerClient "secretName" "key") "identityBroker.keys.brokerClient.keySet" $keySet "identityBroker.keys.as1Signing" $as1Signing "identityBroker.as1.upstream.clientSecret" $as1.upstream.clientSecret "identityBroker.as1.upstream.caSecret" $as1.upstream.caSecret -}}
+{{- range $name, $ref := dict "identityBroker.keys.agentIssuer" $agentIssuer "identityBroker.keys.brokerClient" (pick $brokerClient "secretName" "key") "identityBroker.keys.brokerClient.keySet" $keySet "identityBroker.keys.as1Signing" $as1Signing "identityBroker.as1.upstream.clientSecret" $as1.upstream.clientSecret "identityBroker.as1.upstream.caSecret" $as1.upstream.caSecret "identityBroker.as2.upstream.clientSecret" $as2.clientSecret "identityBroker.as2.as1.caSecret" $as2.caSecret -}}
 {{- if or $ref.secretName $ref.key -}}
 {{- $_ := required (printf "%s.secretName is required when %s.key is set" $name $name) $ref.secretName -}}
 {{- $_ := required (printf "%s.key is required when %s.secretName is set" $name $name) $ref.key -}}

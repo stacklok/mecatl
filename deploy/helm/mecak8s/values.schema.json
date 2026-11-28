@@ -147,6 +147,29 @@
               }
             }
           }
+        },
+        "as2": {
+          "description": "Not required: a release upgraded with --reuse-values keeps the previous release's values, which may lack as2.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "upstream": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "clientID": {"type": "string"},
+                "clientSecret": {"$ref": "#/definitions/optionalSecretKey"}
+              }
+            },
+            "as1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "caSecret": {"$ref": "#/definitions/optionalSecretKey"},
+                "allowPrivateAddresses": {"type": "boolean"}
+              }
+            }
+          }
         }
       }
     },
