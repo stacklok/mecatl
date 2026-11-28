@@ -526,8 +526,14 @@ the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
 `upstream.allowPrivateAddresses` settings. AS-2 requests the `openid` and
 `offline_access` scopes and forces no prompt, so the IdP must issue it a
 refresh token without showing a consent screen. Otherwise, a user's gateway
-sign-in stops working when the IdP's access token expires. Expect these
-effects of IdP policy at the gateway sign-in:
+sign-in stops working when the IdP's access token expires.
+
+With AS-2's client set, every sign-in at the gateway starts at the company IdP,
+including [enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
+of protected servers. The step is silent while the user's IdP session is live.
+AS-2 then keys users by their company identity, so after you set the client on
+a running deployment, users must enroll again and connect their providers
+again. Expect these effects of IdP policy at the gateway sign-in:
 
 - The IdP shows a consent screen the first time each user signs in, unless an
   administrator has consented for the organization. In Microsoft Entra ID,
