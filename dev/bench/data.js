@@ -462313,6 +462313,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1795876593226,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "80574e99abb75d76af03213cbda743ce00d2dc04",
+          "message": "feat(mcpbroker): AS-2 resolves AS-1's ID-JAG users through the company IdP (#3015)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-28T17:10:41Z",
+          "tree_id": "1b0fd01cd52750c356f498c9c5fc59d478203dc8",
+          "url": "https://github.com/stacklok/mecatl/commit/80574e99abb75d76af03213cbda743ce00d2dc04"
+        },
+        "date": 1795886557753,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13399,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -601659,6 +601698,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1795886553951,
+  "lastUpdate": 1795886558714,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
