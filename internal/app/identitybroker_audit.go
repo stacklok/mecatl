@@ -19,6 +19,11 @@ var errIdentityBrokerAuditFileWithoutBroker = errors.New("an identity broker aud
 // as every other identity broker file path is.
 var errIdentityBrokerAuditFileNotAbsolute = errors.New("the identity broker audit file (--identity-broker-audit-file) must be an absolute path")
 
+// errIdentityBrokerAuditFileNotRegular refuses an audit file that is not a
+// regular file, such as /dev/stdout or a FIFO: it cannot be synced, so every
+// record would fail, and with it every session open and gateway call.
+var errIdentityBrokerAuditFileNotRegular = errors.New("the identity broker audit file (--identity-broker-audit-file) must be a regular file; leave it empty for standard output")
+
 // openIdentityBrokerAudit opens the identity broker's audit destination,
 // cfg.IdentityBrokerAuditFile or standard output, and returns the sink the
 // broker records through and a function that closes the destination. The
@@ -45,9 +50,19 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 	if !filepath.IsAbs(cfg.IdentityBrokerAuditFile) {
 		return nil, nil, errIdentityBrokerAuditFileNotAbsolute
 	}
-	file, err := os.OpenFile(filepath.Clean(cfg.IdentityBrokerAuditFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	path := filepath.Clean(cfg.IdentityBrokerAuditFile)
+	// Checked before opening too, since opening a FIFO for writing blocks
+	// until something reads it.
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, nil, errIdentityBrokerAuditFileNotRegular
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the identity broker audit file: %w", err)
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, nil, errIdentityBrokerAuditFileNotRegular
 	}
 	// An *os.File syncs each record before the sink accepts it.
 	return auditsink.New(file, origin), func() { _ = file.Close() }, nil

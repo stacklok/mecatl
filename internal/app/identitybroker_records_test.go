@@ -287,4 +287,14 @@ func TestIdentityBrokerAuditDestinations(t *testing.T) {
 	if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: "audit.jsonl"}, config); !errors.Is(err, errIdentityBrokerAuditFileNotAbsolute) {
 		t.Fatalf("relative audit file = %v, want refused", err)
 	}
+	// A path that is not a regular file cannot be synced, so it fails startup
+	// instead of every record.
+	if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: t.TempDir()}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
+		t.Fatalf("directory as the audit file = %v, want refused", err)
+	}
+	if _, err := os.Stat(os.DevNull); err == nil {
+		if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: os.DevNull}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
+			t.Fatalf("%s as the audit file = %v, want refused", os.DevNull, err)
+		}
+	}
 }

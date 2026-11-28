@@ -89,22 +89,23 @@ type sessionCloseData struct {
 	SessionRecord string `json:"session_record,omitempty"`
 }
 
-// registrationLineage is a registration's place in the creation tree, as
-// mecak8s reported it.
+// registrationLineage is a registration's place in the creation tree and
+// the definition it was created from, as mecak8s reported them, so
+// Provenance covers both.
 type registrationLineage struct {
-	Provenance          string `json:"provenance"`
-	SessionRecord       string `json:"session_record,omitempty"`
-	HostSessionID       string `json:"host_session_id,omitempty"`
-	Parent              string `json:"parent_spiffe_id,omitempty"`
-	ParentHostSessionID string `json:"parent_host_session_id,omitempty"`
-	ParentRecord        string `json:"parent_record,omitempty"`
-	PreviousRecord      string `json:"previous_record,omitempty"`
+	Provenance          string      `json:"provenance"`
+	Definition          *definition `json:"definition,omitempty"`
+	SessionRecord       string      `json:"session_record,omitempty"`
+	HostSessionID       string      `json:"host_session_id,omitempty"`
+	Parent              string      `json:"parent_spiffe_id,omitempty"`
+	ParentHostSessionID string      `json:"parent_host_session_id,omitempty"`
+	ParentRecord        string      `json:"parent_record,omitempty"`
+	PreviousRecord      string      `json:"previous_record,omitempty"`
 }
 
 type registrationData struct {
 	common
 	SessionID           string              `json:"session_id,omitempty"`
-	Definition          *definition         `json:"definition,omitempty"`
 	New                 bool                `json:"new"`
 	Moved               bool                `json:"moved"`
 	CredentialExpiresAt *time.Time          `json:"credential_expires_at,omitempty"`
@@ -185,10 +186,10 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		}
 	case *ib.RegistrationRecord:
 		v = registrationData{
-			common: c, SessionID: r.SessionID, Definition: definitionRef(r.Definition), New: r.New, Moved: r.Moved,
+			common: c, SessionID: r.SessionID, New: r.New, Moved: r.Moved,
 			CredentialExpiresAt: timeRef(r.CredentialExpiresAt),
 			Lineage: registrationLineage{
-				Provenance: string(r.LineageProvenance), SessionRecord: r.SessionRecord, HostSessionID: r.HostSessionID,
+				Provenance: string(r.LineageProvenance), Definition: definitionRef(r.Definition), SessionRecord: r.SessionRecord, HostSessionID: r.HostSessionID,
 				Parent: r.Parent.Subject, ParentHostSessionID: r.ParentHostSessionID, ParentRecord: r.ParentRecord,
 				PreviousRecord: r.PreviousRecord,
 			},

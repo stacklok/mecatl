@@ -41,8 +41,9 @@ keep a per-session tool sidecar.
 The identity broker keeps a separate audit stream of who acted, for whom, and
 what it decided. Its `identitybroker.Recorder` sink
 (`internal/identitybroker/adapter/auditsink`) writes each record as a
-toolhive-core audit event and reports a failed write back to the broker, which
-then withholds what the record covers, such as a call's gateway token.
+toolhive-core audit event and reports a failed write back to the broker. For a
+record the broker waits for, it then withholds what the record covers, such as
+a call's gateway token; closes and refusals take effect anyway.
 
 ### Live events and the durable log
 

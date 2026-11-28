@@ -120,6 +120,10 @@ type destination struct {
 	err error
 	// wrote reports that the logger wrote the record in progress.
 	wrote bool
+	// torn reports that a failed or short write may have left part of a
+	// line at the destination, so the next write starts a new line: the
+	// refusal that supersedes the failed record must not be lost with it.
+	torn bool
 }
 
 // errNothingWritten is the error of a record the logger did not write at
@@ -143,15 +147,27 @@ func (d *destination) write(log func()) error {
 }
 
 // Write implements io.Writer for the logger, which writes each record in one
-// call.
+// call. After a torn write it prefixes a newline in the same call, so the
+// partial line ends there and this record stays whole.
 func (d *destination) Write(p []byte) (int, error) {
 	d.wrote = true
-	n, err := d.w.Write(p)
-	if err == nil && n < len(p) {
+	buf := p
+	if d.torn {
+		buf = append([]byte{'\n'}, p...)
+	}
+	n, err := d.w.Write(buf)
+	if err == nil && n < len(buf) {
 		err = io.ErrShortWrite
 	}
-	if err != nil && d.err == nil {
-		d.err = err
+	if err != nil {
+		// A write that reached the destination at all may have left a
+		// partial line; one that wrote nothing leaves the line as it was.
+		d.torn = d.torn || n > 0
+		if d.err == nil {
+			d.err = err
+		}
+	} else {
+		d.torn = false
 	}
-	return n, err
+	return max(n-(len(buf)-len(p)), 0), err
 }

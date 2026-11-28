@@ -584,19 +584,61 @@ credentials only by issuer and token ID, never their values. Keep registration
 and delegation events at least as long as any event that refers to them:
 later events name them by their `audit_id`.
 
-The broker waits for a record before it acts on some events: it issues no
-gateway token until the call's decision is written, and opens no session until
-its open is written. When the destination fails or takes longer than 10
-seconds to accept a record, the operation fails as unavailable. Closes and
-refusals take effect without waiting; the broker sends their records in the
-background.
+The broker waits until a record is written before it opens a session, admits
+an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
+When the destination fails or takes longer than 10 seconds to accept that
+record, the operation changes nothing and fails with reason
+`record_not_accepted`, so a stalled destination also stops agents and helpers
+from starting:
+
+- A session open that used the client's access token fails as unauthenticated,
+  because the token is spent. The client refreshes the token and opens again;
+  a second such failure for the same caller within a minute fails as
+  unavailable.
+- Any other session open, an ID-JAG, or a gateway call fails as unavailable and
+  is retried.
+- A new helper or team member whose first registration or delegation report
+  fails does not run.
+
+Closes and refusals take effect without waiting. The broker sends their records
+in the background, and `mecak8s` logs any it could not deliver.
 
 A log shipper reading standard output can drop records under load or when it
-restarts. Where no record may be lost, pass
+restarts. To have the broker's records on disk before it acts, pass
 `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
-volume at that path. The broker syncs each record to the file before it acts,
-so a decision is on disk before its call is sent. Point the path at storage a
-collector ships from and `mecak8s` cannot rewrite.
+volume at that path. The broker syncs each of its records to the file before
+it acts, so a call's decision is on disk before the call is sent. The embedded
+MCP gateway's events go to the same file but are not synced, so a crash can
+lose its most recent ones. `mecak8s` can still change the file, so have a
+collector ship it promptly to storage that `mecak8s` cannot change.
+
+#### Read the records
+
+Each line is one event, and records are never edited. A record whose
+`metadata.extra["mecatl.supersedes"]` names another record's
+`audit_id` cancels it: the earlier event did not take effect. For
+example, the broker withheld a gateway token because it could not confirm the
+call's decision was written. Leave cancelled records out when you count or
+alert on successes:
+
+```sh
+jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
+       | map(select(.audit_id as $id | $cancelled | index($id) | not))' audit.log
+```
+
+Records about the same call attempt share `metadata.extra["mecatl.attempt_id"]`.
+The `mecatl.supersedes` link holds even after records from several files are
+merged or re-sorted.
+
+A `mecatl_tool_decision` with outcome `success` means the broker allowed the
+call and issued its gateway token. It does not mean the call ran. The MCP
+gateway's events (`component` `vmcp-server`) record whether the gateway served
+the request; a tool that failed inside a successful response is still
+`success` there.
+
+`metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
+`verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
+verified record), `reported:mecak8s`, or `unavailable`.
 
 ### Rotate keys with the chart
 

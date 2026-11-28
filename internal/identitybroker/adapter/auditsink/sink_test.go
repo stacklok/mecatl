@@ -387,7 +387,7 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 var dataKeys = map[string][]string{
 	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced"},
 	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "closing_reason", "cause", "session_record"},
-	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "definition", "new", "moved", "credential_expires_at", "lineage"},
+	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
 	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "id_jag", "expires_at", "lineage"},
 	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage"},
@@ -405,7 +405,7 @@ var (
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
 	}
 	lineageKeys = map[string][]string{
-		ib.TypeInstanceRegistered: {"provenance", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "previous_record"},
+		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "previous_record"},
 		ib.TypeDelegation:         {"provenance", "delegation", "delegating", "delegating_run_recorded", "receiving", "parent_delegation_record", "previous_record"},
 		ib.TypeIDJAG:              callLineageKeys,
 		ib.TypeToolDecision:       callLineageKeys,
@@ -505,6 +505,11 @@ func TestRegistrationRecordsItsLineage(t *testing.T) {
 	}
 	if data.Lineage["parent_record"] != "rec_reg_main" || data.Lineage["parent_spiffe_id"] != parent.Subject || data.Lineage["provenance"] != "reported:mecak8s" {
 		t.Errorf("lineage %v", data.Lineage)
+	}
+	// mecak8s reports the definition too, so it sits under the lineage's
+	// provenance.
+	if def, _ := data.Lineage["definition"].(map[string]any); def["name"] != "reviewer" {
+		t.Errorf("lineage definition %v, want the reported reviewer definition", data.Lineage["definition"])
 	}
 }
 

@@ -1,0 +1,105 @@
+package auditsink
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	ib "github.com/stacklok/mecatl/internal/identitybroker"
+)
+
+// userMarked is a decision whose user_id carries provenance p. The broker
+// never builds one with an unverified user_id, so the sink's refusal is
+// exercised with a record that overrides its subjects.
+type userMarked struct {
+	*ib.DecisionRecord
+	p ib.SubjectProvenance
+}
+
+func (r userMarked) Subjects() ib.Subjects {
+	s := r.DecisionRecord.Subjects()
+	s[ib.SubjectUserID] = ib.Subject{Value: "u-alice", Provenance: r.p}
+	return s
+}
+
+// TestAnUnverifiedUserIDIsNotWritten pins that a record whose user_id the
+// broker did not verify, directly or from a retained record, is refused
+// with nothing written: an unverified identity never appears as user_id.
+func TestAnUnverifiedUserIDIsNotWritten(t *testing.T) {
+	for _, p := range []ib.SubjectProvenance{ib.ProvenanceReportedByMecak8s, ib.ProvenanceCredentialVerified} {
+		t.Run(string(p), func(t *testing.T) {
+			var buf bytes.Buffer
+			err := New(&buf, Origin{}).Record(t.Context(), userMarked{decisionForTest(), p})
+			if !errors.Is(err, ErrNotWritten) || !strings.Contains(err.Error(), "user_id marked") {
+				t.Fatalf("Record with user_id marked %q = %v, want ErrNotWritten for the user_id", p, err)
+			}
+			if buf.Len() != 0 {
+				t.Fatalf("the refused record was written: %s", buf.String())
+			}
+		})
+	}
+	// Positive control: the same override with a verified mark passes the
+	// subject check.
+	for _, p := range []ib.SubjectProvenance{ib.ProvenanceVerified, "record:rec_open"} {
+		if _, _, err := subjectsOf(userMarked{decisionForTest(), p}, profiles[ib.TypeToolDecision]); err != nil {
+			t.Errorf("subjectsOf with user_id marked %q = %v, want accepted", p, err)
+		}
+	}
+}
+
+// TestALoggerThatWritesNothingIsReported pins that a record the logger did
+// not write at all, as when its handler failed to encode it, is not
+// accepted.
+func TestALoggerThatWritesNothingIsReported(t *testing.T) {
+	d := &destination{w: &bytes.Buffer{}}
+	if err := d.write(func() {}); !errors.Is(err, errNothingWritten) {
+		t.Fatalf("write that logged nothing = %v, want errNothingWritten", err)
+	}
+}
+
+// tearingWriter writes half of its first write and fails it, then accepts
+// every write.
+type tearingWriter struct {
+	bytes.Buffer
+	tore bool
+}
+
+func (w *tearingWriter) Write(p []byte) (int, error) {
+	if !w.tore {
+		w.tore = true
+		n, _ := w.Buffer.Write(p[:len(p)/2])
+		return n, errors.New("disk full")
+	}
+	return w.Buffer.Write(p)
+}
+
+// TestARecordAfterATornWriteStartsANewLine pins that a write failing part
+// way does not swallow the next record, such as the refusal that supersedes
+// the failed one: that record starts on a line of its own.
+func TestARecordAfterATornWriteStartsANewLine(t *testing.T) {
+	w := &tearingWriter{}
+	s := New(w, Origin{})
+	if err := s.Record(t.Context(), decisionForTest()); !errors.Is(err, ErrNotWritten) {
+		t.Fatalf("torn write = %v, want ErrNotWritten", err)
+	}
+	refusal := decisionForTest()
+	refusal.AuditID, refusal.Supersedes, refusal.Outcome = "rec_refusal", "rec_d", ib.OutcomeError
+	if err := s.Record(t.Context(), refusal); err != nil {
+		t.Fatalf("record after the torn write: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(w.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("%d lines, want the partial line and the refusal: %q", len(lines), w.String())
+	}
+	var ev struct {
+		AuditID string `json:"audit_id"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &ev); err != nil || ev.AuditID != "rec_refusal" {
+		t.Fatalf("second line %q = %+v, %v, want the whole refusal", lines[1], ev, err)
+	}
+	if err := s.Record(t.Context(), decisionForTest()); err != nil || strings.Contains(w.String(), "\n\n") {
+		t.Fatalf("a record after a whole one = %v, output %q, want no empty line", err, w.String())
+	}
+}
