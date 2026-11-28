@@ -316,17 +316,22 @@ func TestMecak8sHelmChart_GatewayEntryRefusals(t *testing.T) {
 		set  []string
 		want string
 	}{
-		"servers without AS-2's client ID":    {[]string{"identityBroker.gateways[0].servers={calendar}"}, "identityBroker.gateways[0].servers requires identityBroker.as2.upstream.clientID"},
-		"servers without AS-1":                {append(withoutAS1, "identityBroker.gateways[0].servers={calendar}"), "identityBroker.gateways[0].servers requires identityBroker.as1.issuer"},
-		"AS-2 values without an entry":        {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.gateways=null"}, "identityBroker.as2 values require an identityBroker.gateways entry"},
-		"AS-2 values without its client ID":   {[]string{"identityBroker.as2.as1.caSecret.secretName=as1-ca", "identityBroker.as2.as1.caSecret.key=ca.crt"}, "identityBroker.as2 values require identityBroker.as2.upstream.clientID"},
-		"AS-2 values without AS-1":            {append(withoutAS1, "identityBroker.as2.upstream.clientID=as2"), "identityBroker.as2 values require identityBroker.as1.issuer"},
-		"AS-2 private addresses without CA":   {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.as1.allowPrivateAddresses=true"}, "identityBroker.as2.as1.allowPrivateAddresses requires identityBroker.as2.as1.caSecret"},
-		"AS-2 client secret without a key":    {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.upstream.clientSecret.secretName=as2-upstream"}, "identityBroker.as2.upstream.clientSecret.key is required"},
-		"AS-2 CA key without a Secret":        {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.as1.caSecret.key=ca.crt"}, "identityBroker.as2.as1.caSecret.secretName is required"},
-		"AS-2 flag also in extraArgs":         {[]string{"extraArgs={--no-shell,--identity-broker-as2-upstream-client-id=as2}"}, `extraArgs entry "--identity-broker-as2-upstream-client-id=as2" sets an identity broker flag`},
-		"a server that is not an OAuth route": {[]string{"identityBroker.gateways[0].servers={github}"}, `"github" is not an mcp.servers name`},
-		"an external entry":                   {[]string{"identityBroker.gateways[0].kind=external"}, "external gateways are not supported yet (#2812)"},
+		"servers without AS-2's client ID":  {[]string{"identityBroker.gateways[0].servers={calendar}"}, "identityBroker.gateways[0].servers requires identityBroker.as2.upstream.clientID"},
+		"servers without AS-1":              {append(withoutAS1, "identityBroker.gateways[0].servers={calendar}"), "identityBroker.gateways[0].servers requires identityBroker.as1.issuer"},
+		"AS-2 values without an entry":      {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.gateways=null"}, "identityBroker.as2 values require an identityBroker.gateways entry"},
+		"AS-2 values without its client ID": {[]string{"identityBroker.as2.as1.caSecret.secretName=as1-ca", "identityBroker.as2.as1.caSecret.key=ca.crt"}, "identityBroker.as2 values require identityBroker.as2.upstream.clientID"},
+		"AS-2 values without AS-1":          {append(withoutAS1, "identityBroker.as2.upstream.clientID=as2"), "identityBroker.as2 values require identityBroker.as1.issuer"},
+		"AS-2 private addresses without CA": {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.as1.allowPrivateAddresses=true"}, "identityBroker.as2.as1.allowPrivateAddresses requires identityBroker.as2.as1.caSecret"},
+		"AS-2 client secret without a key":  {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.upstream.clientSecret.secretName=as2-upstream"}, "identityBroker.as2.upstream.clientSecret.key is required"},
+		"AS-2 CA key without a Secret":      {[]string{"identityBroker.as2.upstream.clientID=as2", "identityBroker.as2.as1.caSecret.key=ca.crt"}, "identityBroker.as2.as1.caSecret.secretName is required"},
+		"AS-2 flag also in extraArgs":       {[]string{"extraArgs={--no-shell,--identity-broker-as2-upstream-client-id=as2}"}, `extraArgs entry "--identity-broker-as2-upstream-client-id=as2" sets an identity broker flag`},
+		// The AS-2 flags for AS-1's keys carry a digit after their prefix.
+		"AS-2 key CA flag in extraArgs":                 {[]string{"extraArgs={--no-shell,--identity-broker-as2-as1-ca-file=/x}"}, `extraArgs entry "--identity-broker-as2-as1-ca-file=/x" sets an identity broker flag`},
+		"AS-2 key CA flag in extraArgs, value next":     {[]string{"extraArgs={--no-shell,--identity-broker-as2-as1-ca-file,/x}"}, `extraArgs entry "--identity-broker-as2-as1-ca-file" sets an identity broker flag`},
+		"AS-2 private-address flag in extraArgs":        {[]string{"extraArgs={--no-shell,--identity-broker-as2-as1-allow-private-addresses}"}, `extraArgs entry "--identity-broker-as2-as1-allow-private-addresses" sets an identity broker flag`},
+		"AS-2 private-address flag in extraArgs, value": {[]string{"extraArgs={--no-shell,-identity-broker-as2-as1-allow-private-addresses=true}"}, `extraArgs entry "-identity-broker-as2-as1-allow-private-addresses=true" sets an identity broker flag`},
+		"a server that is not an OAuth route":           {[]string{"identityBroker.gateways[0].servers={github}"}, `"github" is not an mcp.servers name`},
+		"an external entry":                             {[]string{"identityBroker.gateways[0].kind=external"}, "external gateways are not supported yet (#2812)"},
 		"two entries": {[]string{
 			"identityBroker.gateways[1].kind=embedded", "identityBroker.gateways[1].as2Issuer=https://other.example.com/v1/mcp/broker",
 			"identityBroker.gateways[1].tokenEndpoint=https://other.example.com/v1/mcp/broker/oauth/token", "identityBroker.gateways[1].resource=https://other.example.com/v1/mcp/broker/mcp",

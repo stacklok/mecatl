@@ -213,7 +213,7 @@ client IDs from it; the chart renders the same derived values.
 {{- if $shellValueNext -}}
 {{- $emptyShell = eq $a "" -}}
 {{- $shellValueNext = false -}}
-{{- else if regexMatch "^--?(identity-broker-as[12]-[a-z-]+|identity-broker-subject-claim|identity-broker-config)(=|$)" $a -}}
+{{- else if regexMatch "^--?(identity-broker-as[12]-[a-z0-9-]+|identity-broker-subject-claim|identity-broker-config)(=|$)" $a -}}
 {{- fail (printf "extraArgs entry %q sets an identity broker flag, which the chart owns when identityBroker.enabled is true; remove it and set identityBroker values instead" $a) -}}
 {{- else if regexMatch "^--?workspace(=|$)" $a -}}
 {{- fail (printf "extraArgs entry %q sets a workspace, which identityBroker.enabled refuses: the identity broker cannot run with a workspace on the mecak8s process's filesystem, as its keys are files there, which sessions' file tools could read; remove it for file-less sessions, or use redis.filesystem.enabled or execution.enabled instead" $a) -}}
