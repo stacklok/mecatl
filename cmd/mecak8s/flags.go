@@ -326,6 +326,8 @@ type config struct {
 	removedAS1SigningKeyFile bool
 	// as1 hosts AS-1 beside the identity broker when its issuer is set.
 	as1 as1Flags
+	// as2 makes the embedded gateway's AS-2 trust the hosted AS-1.
+	as2 as2Flags
 	// identityBrokerSubjectClaim is the IdP claim naming the company
 	// identity, explicitly set or not.
 	identityBrokerSubjectClaim    string
@@ -376,6 +378,15 @@ type as1Flags struct {
 	upstreamClientSecretFile string
 	upstreamCAFile           string
 	upstreamAllowPrivate     bool
+}
+
+// as2Flags are the --identity-broker-as2-* flags: the embedded gateway's
+// authorization server's (AS-2's) trust in the hosted AS-1.
+type as2Flags struct {
+	upstreamClientID         string
+	upstreamClientSecretFile string
+	as1CAFile                string
+	as1AllowPrivate          bool
 }
 
 // stringList is a repeatable string flag.Value, preserving order across
@@ -580,8 +591,12 @@ func parseFlags(argv []string) (config, error) {
 	fs.StringVar(&cfg.as1.upstreamIssuer, "identity-broker-as1-upstream-issuer", "", "HTTPS issuer URL of the OIDC identity provider users sign in at through AS-1. Required with --identity-broker-as1-issuer")
 	fs.StringVar(&cfg.as1.upstreamClientID, "identity-broker-as1-upstream-client-id", "", "AS-1's client ID at the upstream identity provider, registered with the redirect URI ISSUER/oauth/callback. Required with --identity-broker-as1-issuer")
 	fs.StringVar(&cfg.as1.upstreamClientSecretFile, "identity-broker-as1-upstream-client-secret-file", "", "File holding AS-1's client secret at the upstream identity provider. Empty makes AS-1 a public client there")
-	fs.StringVar(&cfg.as1.upstreamCAFile, "identity-broker-as1-upstream-ca-file", "", "PEM CA bundle AS-1 trusts, beside the system roots, for the upstream identity provider's TLS certificate. Does not admit private addresses; see --identity-broker-as1-upstream-allow-private-addresses")
-	fs.BoolVar(&cfg.as1.upstreamAllowPrivate, "identity-broker-as1-upstream-allow-private-addresses", false, "Let AS-1 reach an upstream identity provider at a private or link-local address, such as an in-cluster Service. Applies to every request AS-1 makes to the upstream identity provider (discovery, the endpoints it discovers, and redirects), not just the issuer host. Requires --identity-broker-as1-upstream-ca-file")
+	fs.StringVar(&cfg.as1.upstreamCAFile, "identity-broker-as1-upstream-ca-file", "", "PEM CA bundle AS-1 trusts, beside the system roots, for the upstream identity provider's TLS certificate. Also applies to AS-2's sign-ins at the identity provider when --identity-broker-as2-upstream-client-id is set. Does not admit private addresses; see --identity-broker-as1-upstream-allow-private-addresses")
+	fs.BoolVar(&cfg.as1.upstreamAllowPrivate, "identity-broker-as1-upstream-allow-private-addresses", false, "Let AS-1 reach an upstream identity provider at a private or link-local address, such as an in-cluster Service. Applies to every request AS-1 makes to the upstream identity provider (discovery, the endpoints it discovers, and redirects), not just the issuer host. Also applies to AS-2's sign-ins at the identity provider when --identity-broker-as2-upstream-client-id is set. Requires --identity-broker-as1-upstream-ca-file")
+	fs.StringVar(&cfg.as2.upstreamClientID, "identity-broker-as2-upstream-client-id", "", "OAuth client ID of the embedded MCP gateway's authorization server (AS-2) at the identity provider of --identity-broker-as1-upstream-issuer, registered with the redirect URI AS2_ISSUER/oauth/callback, where AS2_ISSUER is the as2_issuer of the embedded gateway entry in --identity-broker-config: https://HOST/v1/mcp/broker for the HOST of mcp.broker.callback_url. Makes AS-2 trust AS-1's ID-JAGs and sign users in at the identity provider first, with AS-1's subject claim, upstream CA file, and upstream private-address setting. Required when the embedded gateway entry lists servers; requires --identity-broker-as1-issuer and an embedded gateway entry")
+	fs.StringVar(&cfg.as2.upstreamClientSecretFile, "identity-broker-as2-upstream-client-secret-file", "", "File holding AS-2's client secret at the identity provider. Empty makes AS-2 a public client there. Requires --identity-broker-as2-upstream-client-id")
+	fs.StringVar(&cfg.as2.as1CAFile, "identity-broker-as2-as1-ca-file", "", "PEM CA bundle AS-2 trusts, beside the system roots, for AS-1's TLS certificate when it fetches AS-1's signing keys from --identity-broker-as1-issuer. Does not admit private addresses; see --identity-broker-as2-as1-allow-private-addresses. Requires --identity-broker-as2-upstream-client-id")
+	fs.BoolVar(&cfg.as2.as1AllowPrivate, "identity-broker-as2-as1-allow-private-addresses", false, "Let AS-2 fetch AS-1's signing keys from a private or loopback address, such as an in-cluster Service. Without it, an issuer whose host is a private IP address fails startup, and one whose hostname resolves to a private address fails AS-2's first key fetch, so gateway calls fail. Requires --identity-broker-as2-as1-ca-file")
 	fs.StringVar(&cfg.identityBrokerSubjectClaim, "identity-broker-subject-claim", "", "Upstream identity provider ID-token claim that names the company identity, the same for a user in every application: oid for Entra ID, whose sub differs per application, or sub for a provider whose sub does not. Required with, and only allowed with, --identity-broker-as1-issuer")
 
 	// Headless telemetry (issue #343): OPT-IN. --metrics-addr mounts a
@@ -802,8 +817,8 @@ func parseFlags(argv []string) (config, error) {
 func resolveAS1Flags(cfg *config) error {
 	as1, oidc := cfg.as1, &cfg.oidc
 	if as1.issuer == "" {
-		if as1 != (as1Flags{}) || cfg.identityBrokerSubjectClaimSet {
-			return errors.New("--identity-broker-as1-* and --identity-broker-subject-claim require --identity-broker-as1-issuer")
+		if as1 != (as1Flags{}) || cfg.as2 != (as2Flags{}) || cfg.identityBrokerSubjectClaimSet {
+			return errors.New("--identity-broker-as1-*, --identity-broker-as2-*, and --identity-broker-subject-claim require --identity-broker-as1-issuer")
 		}
 		return nil
 	}
@@ -820,6 +835,10 @@ func resolveAS1Flags(cfg *config) error {
 		return errors.New("--identity-broker-as1-upstream-issuer must be an https URL with a host and no credentials, query, or fragment")
 	case as1.upstreamAllowPrivate && as1.upstreamCAFile == "":
 		return errors.New("--identity-broker-as1-upstream-allow-private-addresses requires --identity-broker-as1-upstream-ca-file")
+	case cfg.as2.as1AllowPrivate && cfg.as2.as1CAFile == "":
+		return errors.New("--identity-broker-as2-as1-allow-private-addresses requires --identity-broker-as2-as1-ca-file")
+	case cfg.as2 != (as2Flags{}) && cfg.as2.upstreamClientID == "":
+		return errors.New("--identity-broker-as2-* require --identity-broker-as2-upstream-client-id")
 	case oidc.Audience == "":
 		return errors.New("--identity-broker-as1-issuer requires --oidc-audience, the Mecatl API audience AS-1 issues access tokens for")
 	case !as1AudienceURI(oidc.Audience):
@@ -863,13 +882,20 @@ func identityBrokerAS1Config(cfg config) *app.IdentityBrokerAS1Config {
 	if cfg.as1.issuer == "" {
 		return nil
 	}
-	return &app.IdentityBrokerAS1Config{
+	as1 := &app.IdentityBrokerAS1Config{
 		Issuer: cfg.as1.issuer, Audience: cfg.oidc.Audience,
 		PublicClients:  []app.IdentityBrokerAS1PublicClient{{ID: cfg.as1.tuiClientID, RedirectURIs: []string{oauthlogin.ExactRedirectURL}}},
 		UpstreamIssuer: cfg.as1.upstreamIssuer, UpstreamClientID: cfg.as1.upstreamClientID,
 		UpstreamClientSecretFile: cfg.as1.upstreamClientSecretFile, SubjectClaim: cfg.identityBrokerSubjectClaim,
 		UpstreamCAFile: cfg.as1.upstreamCAFile, UpstreamAllowPrivateAddresses: cfg.as1.upstreamAllowPrivate,
 	}
+	if cfg.as2 != (as2Flags{}) {
+		as1.AS2 = &app.IdentityBrokerAS2Client{
+			UpstreamClientID: cfg.as2.upstreamClientID, UpstreamClientSecretFile: cfg.as2.upstreamClientSecretFile,
+			AS1CAFile: cfg.as2.as1CAFile, AS1AllowPrivateAddresses: cfg.as2.as1AllowPrivate,
+		}
+	}
+	return as1
 }
 
 func selectMockScript(cfg *config) {

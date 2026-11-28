@@ -77,6 +77,30 @@ type IdentityBrokerAS1Config struct {
 	// UpstreamAllowPrivateAddresses lets AS-1 reach the IdP on a private or
 	// link-local address, which its SSRF protection otherwise refuses.
 	UpstreamAllowPrivateAddresses bool
+	// AS2 makes the embedded gateway's authorization server (AS-2) trust this
+	// AS-1's ID-JAGs, which a gateway entry routing servers requires; nil
+	// trusts no AS-1. Build refuses it without an embedded gateway entry or
+	// without a client ID.
+	AS2 *IdentityBrokerAS2Client
+}
+
+// IdentityBrokerAS2Client is AS-2's own registration at the IdP users sign in
+// at, IdentityBrokerAS1Config.UpstreamIssuer, and how AS-2 fetches the hosted
+// AS-1's signing keys. AS-2 signs users in at the IdP first, with AS-1's
+// subject claim, upstream CA file, and upstream private-address setting.
+type IdentityBrokerAS2Client struct {
+	// UpstreamClientID and UpstreamClientSecretFile are AS-2's client at the
+	// IdP, registered with the redirect URI <AS-2 issuer>/oauth/callback. An
+	// empty secret file makes AS-2 a public client there.
+	UpstreamClientID         string
+	UpstreamClientSecretFile string
+	// AS1CAFile is a PEM bundle AS-2 trusts, beside the system roots, for
+	// AS-1's TLS certificate when it fetches AS-1's signing keys from its
+	// issuer. Empty trusts the system roots only.
+	AS1CAFile string
+	// AS1AllowPrivateAddresses lets AS-2 fetch AS-1's signing keys from a
+	// private or loopback address, which it otherwise refuses.
+	AS1AllowPrivateAddresses bool
 }
 
 // IdentityBrokerAS1PublicClient is a public sign-in client of AS-1.
@@ -154,11 +178,18 @@ var errEmbeddedEntryDisagrees = errors.New("the identity broker's embedded gatew
 // a server the MCP broker does not route through its embedded gateway.
 var errEmbeddedEntryServerIsNotARoute = errors.New("the identity broker's embedded gateway entry routes a server that is not one of the MCP broker's OAuth servers (mcp.servers with auth.mode: oauth; names match exactly)")
 
-// errGatewayServersBeforeAS2TrustsAS1 refuses an entry routing servers while
-// AS-2 trusts no ID-JAG issuer, which would refuse every call's ID-JAG.
-//
-// Shortcut: production's gateway entry routes no servers; removed by #2533 (AS-2 trusts AS-1).
-var errGatewayServersBeforeAS2TrustsAS1 = errors.New("the identity broker's gateway entry routes servers, but the embedded gateway's authorization server (AS-2) does not trust AS-1's ID-JAGs yet (#2533); list no servers until it does")
+// errGatewayServersWithoutAS2Trust refuses an entry routing servers while
+// AS-2 trusts no AS-1 the broker uses (IdentityBrokerAS1.AS2Trust), so it
+// would refuse every call's ID-JAG.
+var errGatewayServersWithoutAS2Trust = errors.New("the identity broker's gateway entry routes servers, which requires the embedded gateway's authorization server (AS-2) to trust AS-1's ID-JAGs: register AS-2 at the identity provider AS-1 signs users in at and set its client ID (--identity-broker-as2-upstream-client-id)")
+
+// errAS2UpstreamWithoutEntry refuses AS-2's settings without an embedded
+// gateway entry, which sets AS-2 up, so they never silently do nothing.
+var errAS2UpstreamWithoutEntry = errors.New("the embedded gateway's authorization server (AS-2) settings (--identity-broker-as2-*) require an embedded gateway entry in the identity broker's configuration file")
+
+// errAS2UpstreamWithoutClient refuses AS-2's settings without its client ID,
+// without which AS-2 trusts no AS-1 and they do nothing.
+var errAS2UpstreamWithoutClient = errors.New("--identity-broker-as2-upstream-client-secret-file, --identity-broker-as2-as1-ca-file, and --identity-broker-as2-as1-allow-private-addresses require --identity-broker-as2-upstream-client-id")
 
 // errGatewayServersWithoutAS1 refuses an entry routing servers without the
 // AS-1 that issues their calls' ID-JAGs.
@@ -201,13 +232,11 @@ func as1Issuer(cfg Config) string {
 // checkGatewayEntry returns the embedded gateway entry of file, after
 // checking it against the embedded gateway this process runs and the
 // embedded gateway's signing key against the broker's keys; nil when file
-// has none, which then refuses a signing key. It runs before AS-1 is built.
+// has none, which then refuses a signing key and AS-2's settings. It runs
+// before AS-1 is built.
 func checkGatewayEntry(cfg Config, file brokerconfig.File, embedded *embeddedGateway, key as2SigningKey) (*identitybroker.GatewayEntry, error) {
 	if len(file.Gateways) == 0 {
-		if key.file != "" {
-			return nil, errAS2SigningKeyWithoutEntry
-		}
-		return nil, nil
+		return nil, checkWithoutEntry(cfg, key)
 	}
 	// The broker accepts one embedded entry (identitybroker.ValidateGatewayEntries).
 	entry := file.Gateways[0]
@@ -229,13 +258,8 @@ func checkGatewayEntry(cfg Config, file brokerconfig.File, embedded *embeddedGat
 			return nil, fmt.Errorf("%w: %q", errEmbeddedEntryServerIsNotARoute, server)
 		}
 	}
-	if len(entry.Servers) != 0 {
-		if cfg.IdentityBrokerAS2Trust == nil {
-			return nil, errGatewayServersBeforeAS2TrustsAS1
-		}
-		if cfg.IdentityBrokerHostedAS1 == nil && cfg.IdentityBrokerAS1 == nil {
-			return nil, errGatewayServersWithoutAS1
-		}
+	if err := checkAS2Trust(cfg, &entry); err != nil {
+		return nil, err
 	}
 	if key.file == "" {
 		return nil, errNoAS2SigningKey
@@ -248,6 +272,37 @@ func checkGatewayEntry(cfg Config, file brokerconfig.File, embedded *embeddedGat
 		return nil, err
 	}
 	return &entry, nil
+}
+
+// checkWithoutEntry refuses the embedded gateway's signing key and AS-2's
+// settings when there is no embedded gateway entry, which sets AS-2 up.
+func checkWithoutEntry(cfg Config, key as2SigningKey) error {
+	if key.file != "" {
+		return errAS2SigningKeyWithoutEntry
+	}
+	return checkAS2Trust(cfg, nil)
+}
+
+// checkAS2Trust refuses AS-2 settings that would do nothing, and an entry
+// routing servers without an AS-1 to issue their ID-JAGs; entry is nil
+// without one. newIdentityBroker refuses an entry routing servers whose AS-2
+// trusts no AS-1, once the AS-1 the broker uses is known.
+func checkAS2Trust(cfg Config, entry *identitybroker.GatewayEntry) error {
+	var as2 *IdentityBrokerAS2Client
+	if hosted := cfg.IdentityBrokerHostedAS1; hosted != nil {
+		as2 = hosted.AS2
+	}
+	switch {
+	case entry == nil:
+		if as2 != nil {
+			return errAS2UpstreamWithoutEntry
+		}
+	case as2 != nil && as2.UpstreamClientID == "":
+		return errAS2UpstreamWithoutClient
+	case len(entry.Servers) != 0 && cfg.IdentityBrokerHostedAS1 == nil && cfg.IdentityBrokerAS1 == nil:
+		return errGatewayServersWithoutAS1
+	}
+	return nil
 }
 
 // checkAS2KeysAreNotBrokerKeys refuses an AS-2 signing key that is one of
@@ -307,6 +362,9 @@ type identityBrokerParts struct {
 	// as2RequestTimeout bounds each request the broker makes at the AS-2 the
 	// MCP broker sets up for gatewayEntry; set with gatewayEntry.
 	as2RequestTimeout time.Duration
+	// as1Trust is the AS-1 the AS-2 the MCP broker sets up for gatewayEntry
+	// trusts (IdentityBrokerAS1.AS2Trust); nil trusts none.
+	as1Trust *as1Trust
 	// release releases the broker and AS-1.
 	release func()
 }
@@ -367,7 +425,8 @@ func (p identityBrokerParts) bindAS2(as2 *identityBrokerAS2) (unbind func(), err
 // a hosted AS-1 and no test override, session open converts users' access
 // tokens at that AS-1 in process: buildBrokerWithHostedAS1 registers the
 // file's broker client key set there for the confidential delegate, which may
-// obtain ID-JAGs for the entry when it routes servers.
+// obtain ID-JAGs for the entry when it routes servers, and the entry's AS-2
+// trusts that AS-1 when AS-2's client is configured.
 func buildIdentityBroker(ctx context.Context, cfg Config, embedded *embeddedGateway, as2Key as2SigningKey) (identityBrokerParts, error) {
 	if !cfg.IdentityBroker {
 		if err := checkIdentityBrokerOff(cfg, as2Key); err != nil {
@@ -397,9 +456,9 @@ func buildIdentityBroker(ctx context.Context, cfg Config, embedded *embeddedGate
 		if entry, err = checkGatewayEntry(cfg, file, embedded, as2Key); err != nil {
 			return identityBrokerParts{}, err
 		}
-	} else if as2Key.file != "" {
+	} else if err := checkWithoutEntry(cfg, as2Key); err != nil {
 		// An injected test core has no configuration file, so no entry.
-		return identityBrokerParts{}, errAS2SigningKeyWithoutEntry
+		return identityBrokerParts{}, err
 	}
 	// Production wiring: host AS-1 with the broker client as the delegate,
 	// then point the broker's session open at that AS-1. A test that replaces
@@ -482,7 +541,8 @@ func localWorkspace(cfg Config) bool {
 // pointed at that AS-1 in process. With an entry that routes servers, the
 // delegate also obtains per-call ID-JAGs for its AS-2 there, whose actor
 // tokens AS-1 checks with the broker's CredentialVerifier; AS-1 issues none
-// for any other audience or resource.
+// for any other audience or resource. With an entry and AS-2's client, the
+// entry's AS-2 trusts this AS-1 (hostedAS1Trust).
 func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig.File, entry *identitybroker.GatewayEntry) (identityBrokerParts, error) {
 	as1 := cfg.IdentityBrokerHostedAS1
 	sources := make([]string, len(as1.PublicClients))
@@ -497,10 +557,11 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 		// a schedule's horizon (#2569).
 		IDJAGMaxLifetime: file.Limits.IDJAGMaxLifetime,
 	}
+	actorIssuer := identitybroker.ActorIssuer(identityBrokerConfig(cfg, file).TrustDomain)
 	if entry != nil && len(entry.Servers) != 0 {
-		// Shortcut: AS-1 issues ID-JAGs only for a gateway entry that routes servers, and production's routes none until AS-2 trusts AS-1, so production configures no target and no actor profile; removed by #2533.
+		// AS-1 issues ID-JAGs only for a gateway entry that routes servers.
 		delegate.IDJAG = &as1server.IDJAGIssuance{
-			ActIssuer: identitybroker.ActorIssuer(identityBrokerConfig(cfg, file).TrustDomain),
+			ActIssuer: actorIssuer,
 			Targets: []as1server.IDJAGTarget{{
 				Issuer: entry.AS2Issuer, ClientID: identitybroker.BrokerClientID, Resources: []string{entry.Resource},
 				Lifetime: file.Limits.IDJAGLifetime,
@@ -521,6 +582,9 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 	}
 	if delegate.IDJAG != nil {
 		cfg.IdentityBrokerAS1.ActorTokens = server
+	}
+	if entry != nil && as1.AS2 != nil {
+		cfg.IdentityBrokerAS1.AS2Trust = hostedAS1Trust(server.Issuer(), server.JWKSURL(), actorIssuer, as1)
 	}
 	broker, err := newIdentityBroker(ctx, cfg, file, entry)
 	if err != nil {
@@ -600,6 +664,9 @@ type identityBroker struct {
 	gatewayServers []string
 	// as2RequestTimeout is the configuration file's AS-2 request timeout.
 	as2RequestTimeout time.Duration
+	// as1Trust is the AS-1 the entry's AS-2 trusts; nil without an entry or
+	// trust.
+	as1Trust *as1Trust
 }
 
 // parts returns the identity broker's parts that b holds; the caller adds
@@ -608,7 +675,7 @@ func (b identityBroker) parts() identityBrokerParts {
 	return identityBrokerParts{
 		client: b.client, clientKeySetFile: b.clientKeySetFile, core: b.core, definitions: b.definitions,
 		audit: b.closeAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
-		as2RequestTimeout: b.as2RequestTimeout,
+		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust,
 	}
 }
 
@@ -633,6 +700,10 @@ type IdentityBrokerAS1 struct {
 	ActorTokens interface {
 		UseCredentialVerifier(identitybroker.CredentialVerifier) error
 	}
+	// AS2Trust is how the embedded gateway entry's AS-2 trusts this AS-1's
+	// ID-JAGs, which an entry routing servers requires; nil trusts none. For a
+	// hosted AS-1, Build sets it from IdentityBrokerAS1Config.AS2.
+	AS2Trust *as1Trust
 }
 
 // identityBrokerConfig is the identity broker's configuration: its
@@ -662,10 +733,16 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 	as1 := cfg.IdentityBrokerAS1
 	// A gateway needs AS-1 to issue its ID-JAGs, so without an AS-1 there is
 	// none; checkGatewayEntry refuses an entry routing servers then.
-	// Shortcut: production's gateway entry routes no servers, so gateway calls are refused as not configured; removed by #2533 (AS-2 trusts AS-1).
 	var gatewayServers []string
-	if as1 != nil && entry != nil && len(entry.Servers) != 0 {
-		gatewayServers = slices.Clone(entry.Servers)
+	var trust *as1Trust
+	if as1 != nil && entry != nil {
+		trust = as1.AS2Trust
+		if len(entry.Servers) != 0 {
+			if trust == nil {
+				return identityBroker{}, errGatewayServersWithoutAS2Trust
+			}
+			gatewayServers = slices.Clone(entry.Servers)
+		}
 	}
 	// Each definition's ceiling is resolved against the servers the gateway
 	// routes.
@@ -729,7 +806,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 	return identityBroker{
 		core: core, definitions: definitions, client: client, clientKeySetFile: file.BrokerClientKeySetFile,
 		closeAudit: closeAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
-		as2RequestTimeout: file.Limits.AS2RequestTimeout,
+		as2RequestTimeout: file.Limits.AS2RequestTimeout, as1Trust: trust,
 	}, nil
 }
 

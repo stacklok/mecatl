@@ -34,7 +34,8 @@ tests:
 
   # The keys of a broker without AS-1 are the agent issuer's alone. A release
   # upgraded with --reuse-values has no brokerClient or as1Signing values, and
-  # needs none.
+  # needs none; nor does it need as2, which every test here lacks (the
+  # fixtures null it).
   - it: renders an enabled broker without AS-1 when only the agent issuer key is named
     template: templates/deployment.yaml
     values:

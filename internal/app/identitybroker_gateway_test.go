@@ -112,12 +112,32 @@ func buildWithRealAS1(t *testing.T, trustAS1 bool, gateways []identitybroker.Gat
 	return &gatewayBuild{h: h, built: built, as1: faults, access: access, auditFile: cfg.IdentityBrokerAuditFile}
 }
 
-// trustAS1ForSignIn makes cfg's AS-2 trust as1 as production does, register
-// the sign-in client mcpbrokertest.SignIn uses, and have its OAuth routes'
-// provider sign users in at once, so signInAtAS2 can sign users in.
+// trustAS1ForSignIn makes cfg's AS-2 trust as1, an AS-1 the test runs
+// outside the build, as production trusts its hosted AS-1, and readies AS-2
+// for sign-in (signInReady).
 func trustAS1ForSignIn(t *testing.T, cfg *Config, as1 mcpbrokertest.AS1) {
 	t.Helper()
-	cfg.IdentityBrokerAS2Trust = mcpbrokertest.Trust(t, as1, as2TestIssuer)
+	cfg.IdentityBrokerAS1.AS2Trust = mcpbrokertest.Trust(t, as1, as2TestIssuer)
+	signInReady(t, cfg)
+}
+
+// trustHostedAS1ForSignIn registers cfg's AS-2 at h's company IdP, the hosted
+// AS-1's upstream, so AS-2 trusts the hosted AS-1 from its configuration, as
+// production does, fetching its keys from loopback; and readies AS-2 for
+// sign-in (signInReady).
+func trustHostedAS1ForSignIn(t *testing.T, cfg *Config, h *identityharness.Harness) {
+	t.Helper()
+	as2 := &IdentityBrokerAS2Client{AS1AllowPrivateAddresses: true}
+	as2.UpstreamClientID, as2.UpstreamClientSecretFile, as2.AS1CAFile = mcpbrokertest.RegisterAtIdP(t, h, as2TestIssuer)
+	cfg.IdentityBrokerHostedAS1.AS2 = as2
+	signInReady(t, cfg)
+}
+
+// signInReady has cfg's AS-2 register the sign-in client
+// mcpbrokertest.SignIn uses, and its OAuth routes' provider sign users in at
+// once, so signInAtAS2 can sign users in.
+func signInReady(t *testing.T, cfg *Config) {
+	t.Helper()
 	cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
 	declaration, _ := cfg.MCPAuthority.Broker()
 	authorize, token := mcpbrokertest.Provider(t)
@@ -363,13 +383,12 @@ func TestBuildCloseFinishesACallInFlightBeforeTheMCPBroker(t *testing.T) {
 	}
 }
 
-// TestBuildConfiguresNoGatewayInProduction shows the configurations
-// production can start with, an embedded gateway entry routing no servers or
-// no entry, give the identity broker no gateway: a session holding a grant is
-// denied without an ID-JAG request. The entry still sets AS-2 up, with the
-// operator's signing key; without one there is no AS-2, as with the identity
-// broker off.
-func TestBuildConfiguresNoGatewayInProduction(t *testing.T) {
+// TestBuildConfiguresNoGatewayWithoutRoutedServers shows an embedded gateway
+// entry routing no servers, or no entry, gives the identity broker no
+// gateway: a session holding a grant is denied without an ID-JAG request. The
+// entry still sets AS-2 up, with the operator's signing key; without one there
+// is no AS-2, as with the identity broker off.
+func TestBuildConfiguresNoGatewayWithoutRoutedServers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		gateways []identitybroker.GatewayEntry
 		as2      bool
@@ -665,6 +684,69 @@ func TestHostedAS1IssuesTheGatewaysIDJAGs(t *testing.T) {
 	}
 }
 
+// TestHostedAS1ComposesAS2sTrust: with an embedded gateway entry and AS-2's
+// client, AS-2 trusts the hosted AS-1 by its issuer and key set, with the
+// broker's trust domain as the actor's issuer, and signs users in at AS-1's
+// upstream IdP with AS-1's subject claim and upstream CA settings, which the
+// test sets only on AS-1; without AS-2's client it trusts none. The two
+// private-address settings differ, so each reaches only its own request.
+func TestHostedAS1ComposesAS2sTrust(t *testing.T) {
+	h := identityharness.New(t, identityharness.Options{})
+	for name, tc := range map[string]struct {
+		gateways []identitybroker.GatewayEntry
+		client   bool
+	}{
+		"an entry routing servers":    {embeddedEntry(gatewayTestServer), true},
+		"an entry routing no servers": {embeddedEntry(), true},
+		"no AS-2 client":              {embeddedEntry(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const issuer = "https://as1.mecatl.test/as1"
+			cfg := entryBuild(t, brokerconfigtest.Options{HostedAS1: true, Gateways: tc.gateways})
+			as1 := hostedAS1Config(t, h, issuer)
+			as1.SubjectClaim, as1.UpstreamAllowPrivateAddresses = "oid", true
+			if tc.client {
+				as1.AS2 = &IdentityBrokerAS2Client{
+					UpstreamClientID: "mecatl-as2", UpstreamClientSecretFile: "/secrets/as2", AS1CAFile: "/ca/as1.pem", AS1AllowPrivateAddresses: false,
+				}
+			}
+			cfg.IdentityBrokerHostedAS1 = as1
+			declaration, _ := cfg.MCPAuthority.Broker()
+			parts, err := buildIdentityBroker(t.Context(), cfg, deriveEmbeddedGateway(cfg, declaration, true), as2SigningKey{file: declaration.SigningKeyFile})
+			if err != nil {
+				t.Fatalf("buildIdentityBroker: %v", err)
+			}
+			t.Cleanup(parts.release)
+			var want *as1Trust
+			if tc.client {
+				want = &as1Trust{
+					Issuer: issuer, JWKSURL: issuer + "/.well-known/jwks.json", CAFile: "/ca/as1.pem", AllowPrivateAddresses: false,
+					ActorIssuer: identitybroker.ActorIssuer(brokerconfigtest.TrustDomain),
+					CompanyIdP: mcpbroker.AS2CompanyIdP{
+						Issuer: h.IdP.Issuer(), ClientID: "mecatl-as2", ClientSecretFile: "/secrets/as2", SubjectClaim: "oid",
+						CAFile: as1.UpstreamCAFile, AllowPrivateAddresses: true,
+					},
+				}
+			}
+			if !reflect.DeepEqual(parts.as1Trust, want) {
+				t.Fatalf("AS-2's trust = %+v, want %+v", parts.as1Trust, want)
+			}
+		})
+	}
+}
+
+// TestHostedAS1KeysAtAPrivateAddressNeedTheSetting: AS-2 fetching the hosted
+// AS-1's keys from loopback fails startup unless private addresses are
+// allowed for that fetch.
+func TestHostedAS1KeysAtAPrivateAddressNeedTheSetting(t *testing.T) {
+	h := identityharness.New(t, identityharness.Options{})
+	cfg := entryBuild(t, brokerconfigtest.Options{HostedAS1: true, Gateways: embeddedEntry(gatewayTestServer)})
+	cfg.IdentityBrokerHostedAS1 = hostedAS1Config(t, h, "https://127.0.0.1:8443/as1")
+	trustHostedAS1ForSignIn(t, &cfg, h)
+	cfg.IdentityBrokerHostedAS1.AS2.AS1AllowPrivateAddresses = false
+	wantBuildRefused(t, cfg, nil, "private or loopback")
+}
+
 // offsetClock is wall time plus an offset a test sets. It is safe for
 // concurrent use.
 type offsetClock struct{ offset atomic.Int64 }
@@ -804,8 +886,9 @@ type hostedBuild struct {
 // buildWithHostedAS1 builds the production path, the identity broker beside
 // a hosted AS-1, with a protected calendar route and gateways, the broker's
 // gateway entries. With an entry, the embedded gateway has a signing key;
-// with one routing servers, AS-2 trusts the hosted AS-1 (trustAS1ForSignIn),
-// which an entry routing servers requires, and no one is signed in at AS-2.
+// with one routing servers, AS-2 trusts the hosted AS-1 from AS-2's client
+// settings (trustHostedAS1ForSignIn), which an entry routing servers
+// requires, and no one is signed in at AS-2.
 func buildWithHostedAS1(t *testing.T, gateways []identitybroker.GatewayEntry) *hostedBuild {
 	t.Helper()
 	return buildWithHostedAS1Durations(t, gateways, nil, nil)
@@ -839,10 +922,7 @@ func buildWithHostedAS1Durations(t *testing.T, gateways []identitybroker.Gateway
 	if len(gateways) != 0 {
 		hb.cfg.MCPAuthority = protectedBrokerAuthorityWithKey(t)
 		if len(gateways[0].Servers) != 0 {
-			trustAS1ForSignIn(t, &hb.cfg, mcpbrokertest.AS1{
-				Issuer: hb.issuer, JWKSURL: hb.issuer + "/.well-known/jwks.json",
-				ActorIssuer: identitybroker.ActorIssuer(brokerconfigtest.TrustDomain), Harness: h,
-			})
+			trustHostedAS1ForSignIn(t, &hb.cfg, h)
 		}
 	}
 	hb.cfg = isolateConfig(t, hb.cfg)

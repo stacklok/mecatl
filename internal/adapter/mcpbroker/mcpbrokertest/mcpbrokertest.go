@@ -59,6 +59,15 @@ func Trust(t testing.TB, as1 AS1, as2Issuer string) *mcpbroker.AS1Trust {
 	}
 }
 
+// RegisterAtIdP registers AS-2 at as2Issuer as a client of h's company IdP,
+// as an operator would, and returns its client ID, its client secret file,
+// and a CA file trusted for every loopback TLS server a test starts, such as
+// the IdP and a hosted AS-1 served with httptest.
+func RegisterAtIdP(t testing.TB, h *identityharness.Harness, as2Issuer string) (clientID, secretFile, caFile string) {
+	t.Helper()
+	return as2signin.RegisterAtIdP(t, h, as2Issuer)
+}
+
 // SignInSeam is the test seam that has AS-2 register the client SignIn signs
 // users in through, for an AS-2 a test cannot give a store, such as one
 // composition builds (app.Config.MCPBrokerTestSeam).

@@ -119,6 +119,14 @@ func TestIdentityBrokerAS1FlagRules(t *testing.T) {
 		{name: "subject claim without issuer", args: []string{"--mock", "--identity-broker-subject-claim=oid"}, want: "require --identity-broker-as1-issuer"},
 		{name: "upstream CA without issuer", args: []string{"--mock", "--identity-broker-as1-upstream-ca-file=/ca.pem"}, want: "require --identity-broker-as1-issuer"},
 		{name: "upstream private addresses without issuer", args: []string{"--mock", "--identity-broker-as1-upstream-allow-private-addresses"}, want: "require --identity-broker-as1-issuer"},
+		{name: "AS-2 client without issuer", args: []string{"--mock", "--identity-broker-as2-upstream-client-id=mecatl-as2"}, want: "require --identity-broker-as1-issuer"},
+		{name: "AS-2 secret without issuer", args: []string{"--mock", "--identity-broker-as2-upstream-client-secret-file=/s"}, want: "require --identity-broker-as1-issuer"},
+		{name: "AS-2's AS-1 CA without issuer", args: []string{"--mock", "--identity-broker-as2-as1-ca-file=/ca.pem"}, want: "require --identity-broker-as1-issuer"},
+		{name: "AS-2's AS-1 private addresses without issuer", args: []string{"--mock", "--identity-broker-as2-as1-allow-private-addresses"}, want: "require --identity-broker-as1-issuer"},
+		{name: "AS-2's AS-1 private addresses without its CA", args: with("--identity-broker-as2-upstream-client-id=mecatl-as2", "--identity-broker-as2-as1-allow-private-addresses"), want: "--identity-broker-as2-as1-allow-private-addresses requires --identity-broker-as2-as1-ca-file"},
+		{name: "AS-2 secret without AS-2's client", args: with("--identity-broker-as2-upstream-client-secret-file=/s"), want: "--identity-broker-as2-* require --identity-broker-as2-upstream-client-id"},
+		{name: "AS-2's AS-1 CA without AS-2's client", args: with("--identity-broker-as2-as1-ca-file=/ca.pem"), want: "--identity-broker-as2-* require --identity-broker-as2-upstream-client-id"},
+		{name: "AS-2's client alone", args: with("--identity-broker-as2-upstream-client-id=mecatl-as2")},
 		{name: "without the broker", args: without("--enable-identity-broker", "--identity-broker-config"), want: "requires --enable-identity-broker"},
 		{name: "without the broker configuration file", args: without("--identity-broker-config"), want: "--enable-identity-broker and --identity-broker-config require each other"},
 		{name: "the removed AS-1 signing key flag", args: with("--identity-broker-as1-signing-key-file=/keys/as1.pem"), want: "--identity-broker-as1-signing-key-file was removed: set AS-1's signing key (keys.as1_signing) in the --identity-broker-config file"},
@@ -200,6 +208,26 @@ func TestIdentityBrokerAS1FlagRules(t *testing.T) {
 		if got := appConfig(cfg, nil, observability{}).IdentityBrokerHostedAS1; got.UpstreamCAFile != c.wantCA || got.UpstreamAllowPrivateAddresses != c.wantPrivate {
 			t.Fatalf("%v: upstream CA %q, private addresses %v; want %q, %v", c.args, got.UpstreamCAFile, got.UpstreamAllowPrivateAddresses, c.wantCA, c.wantPrivate)
 		}
+	}
+	// AS-2's settings: none by default, each flag into its field.
+	if cfg, err = parseFlags(as1Args); err != nil {
+		t.Fatal(err)
+	}
+	if got := appConfig(cfg, nil, observability{}).IdentityBrokerHostedAS1.AS2; got != nil {
+		t.Fatalf("IdentityBrokerHostedAS1.AS2 = %+v, want nil", got)
+	}
+	cfg, err = parseFlags(with(
+		"--identity-broker-as2-upstream-client-id=mecatl-as2", "--identity-broker-as2-upstream-client-secret-file=/secrets/as2",
+		"--identity-broker-as2-as1-ca-file=/ca/as1.pem", "--identity-broker-as2-as1-allow-private-addresses",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := app.IdentityBrokerAS2Client{
+		UpstreamClientID: "mecatl-as2", UpstreamClientSecretFile: "/secrets/as2", AS1CAFile: "/ca/as1.pem", AS1AllowPrivateAddresses: true,
+	}
+	if got := appConfig(cfg, nil, observability{}).IdentityBrokerHostedAS1.AS2; got == nil || *got != want {
+		t.Fatalf("IdentityBrokerHostedAS1.AS2 = %+v, want %+v", got, want)
 	}
 }
 

@@ -123,7 +123,7 @@ func TestBuildRefusesADisagreeingGatewayEntry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := entryBuild(t, brokerconfigtest.Options{Gateways: tc.gateways})
 			cfg.IdentityBrokerAS1 = unusedAS1("https://as1.example")
-			cfg.IdentityBrokerAS2Trust = otherAS2Trust()
+			cfg.IdentityBrokerAS1.AS2Trust = otherAS2Trust()
 			if tc.edit != nil {
 				tc.edit(&cfg)
 			}
@@ -132,17 +132,85 @@ func TestBuildRefusesADisagreeingGatewayEntry(t *testing.T) {
 	}
 }
 
-// TestBuildRefusesGatewayServersBeforeAS2TrustsAS1: production's AS-2
-// trusts no ID-JAG issuer, so an entry routing servers is refused, naming
-// #2533; routing them also needs AS-1.
-func TestBuildRefusesGatewayServersBeforeAS2TrustsAS1(t *testing.T) {
-	cfg := entryBuild(t, brokerconfigtest.Options{Gateways: embeddedEntry(gatewayTestServer)})
-	cfg.IdentityBrokerAS1 = unusedAS1("https://as1.example")
-	wantBuildRefused(t, cfg, errGatewayServersBeforeAS2TrustsAS1, "#2533")
+// hostedEntryBuild is entryBuild with a hosted AS-1 upstream of h's IdP and
+// its signing key in the configuration file, and AS-2's client at the IdP
+// unless noAS2Client. Builds using it here are refused before AS-2 is
+// constructed.
+func hostedEntryBuild(t *testing.T, h *identityharness.Harness, gateways []identitybroker.GatewayEntry, noAS2Client bool) Config {
+	t.Helper()
+	cfg := entryBuild(t, brokerconfigtest.Options{HostedAS1: true, Gateways: gateways})
+	cfg.IdentityBrokerHostedAS1 = hostedAS1Config(t, h, "https://as1.mecatl.test/as1")
+	if !noAS2Client {
+		cfg.IdentityBrokerHostedAS1.AS2 = &IdentityBrokerAS2Client{UpstreamClientID: "mecatl-as2"}
+	}
+	return cfg
+}
 
-	cfg = entryBuild(t, brokerconfigtest.Options{Gateways: embeddedEntry(gatewayTestServer)})
-	cfg.IdentityBrokerAS2Trust = otherAS2Trust()
-	wantBuildRefused(t, cfg, errGatewayServersWithoutAS1, "")
+// TestBuildRefusesGatewayServersAS2DoesNotTrust: an entry routing servers
+// needs an AS-1 to issue their calls' ID-JAGs and AS-2 to trust it
+// (IdentityBrokerAS1.AS2Trust), which a hosted AS-1 sets from AS-2's client.
+func TestBuildRefusesGatewayServersAS2DoesNotTrust(t *testing.T) {
+	h := identityharness.New(t, identityharness.Options{})
+	servers := embeddedEntry(gatewayTestServer)
+	t.Run("no AS-1", func(t *testing.T) {
+		wantBuildRefused(t, entryBuild(t, brokerconfigtest.Options{Gateways: servers}), errGatewayServersWithoutAS1, "")
+	})
+	t.Run("a hosted AS-1 without AS-2's client", func(t *testing.T) {
+		wantBuildRefused(t, hostedEntryBuild(t, h, servers, true), errGatewayServersWithoutAS2Trust, "--identity-broker-as2-upstream-client-id")
+	})
+	t.Run("an AS-1 without AS-2's trust", func(t *testing.T) {
+		cfg := entryBuild(t, brokerconfigtest.Options{Gateways: servers})
+		cfg.IdentityBrokerAS1 = unusedAS1("https://as1.example")
+		wantBuildRefused(t, cfg, errGatewayServersWithoutAS2Trust, "")
+	})
+	t.Run("an AS-1 without AS-2's trust beside a hosted AS-1 with AS-2's client", func(t *testing.T) {
+		// AS-2's client applies to the hosted AS-1, which the broker does not use.
+		cfg := hostedEntryBuild(t, h, servers, false)
+		cfg.IdentityBrokerAS1 = unusedAS1("https://as1.example")
+		wantBuildRefused(t, cfg, errGatewayServersWithoutAS2Trust, "")
+	})
+}
+
+// TestBuildRefusesAS2SettingsThatWouldDoNothing: AS-2's settings need an
+// embedded gateway entry, which sets AS-2 up, and AS-2's client ID, without
+// which AS-2 trusts no AS-1.
+func TestBuildRefusesAS2SettingsThatWouldDoNothing(t *testing.T) {
+	h := identityharness.New(t, identityharness.Options{})
+	for name, set := range map[string]func(*IdentityBrokerAS2Client){
+		"no setting":             func(*IdentityBrokerAS2Client) {},
+		"client ID":              func(c *IdentityBrokerAS2Client) { c.UpstreamClientID = "mecatl-as2" },
+		"client secret file":     func(c *IdentityBrokerAS2Client) { c.UpstreamClientSecretFile = "/secrets/as2" },
+		"AS-1 CA file":           func(c *IdentityBrokerAS2Client) { c.AS1CAFile = "/ca/as1.pem" },
+		"AS-1 private addresses": func(c *IdentityBrokerAS2Client) { c.AS1AllowPrivateAddresses = true },
+	} {
+		as2 := func() *IdentityBrokerAS2Client {
+			c := &IdentityBrokerAS2Client{}
+			set(c)
+			return c
+		}
+		t.Run(name+" without an entry", func(t *testing.T) {
+			cfg := hostedEntryBuild(t, h, nil, true)
+			cfg.MCPAuthority = protectedBrokerAuthority()
+			cfg.IdentityBrokerHostedAS1.AS2 = as2()
+			wantBuildRefused(t, cfg, errAS2UpstreamWithoutEntry, "--identity-broker-as2-*")
+		})
+		t.Run(name+" with an injected core", func(t *testing.T) {
+			cfg := Config{
+				UseMock: true, NoSoul: true, NoShell: true, IdentityBroker: true, identityBrokerCore: newClosableCore(t),
+				IdentityBrokerHostedAS1: hostedAS1Config(t, h, "https://as1.mecatl.test/as1"),
+			}
+			cfg.IdentityBrokerHostedAS1.AS2 = as2()
+			wantBuildRefused(t, cfg, errAS2UpstreamWithoutEntry, "")
+		})
+		if name == "client ID" {
+			continue
+		}
+		t.Run(name+" without the client ID", func(t *testing.T) {
+			cfg := hostedEntryBuild(t, h, embeddedEntry(), true)
+			cfg.IdentityBrokerHostedAS1.AS2 = as2()
+			wantBuildRefused(t, cfg, errAS2UpstreamWithoutClient, "")
+		})
+	}
 }
 
 // TestBuildGatewaySigningKeyRules: the embedded gateway's signing key is

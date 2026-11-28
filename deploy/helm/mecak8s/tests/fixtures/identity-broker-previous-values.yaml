@@ -1,5 +1,5 @@
 # The identityBroker values of a release from before the broker read its
-# configuration file: no trustDomain, audience, or keys. `helm upgrade
+# configuration file: no trustDomain, audience, keys, or as2. `helm upgrade
 # --reuse-values` keeps these values and drops the newer chart's defaults; the
 # nulls remove those defaults here the same way.
 identityBroker:
@@ -8,6 +8,7 @@ identityBroker:
   audience: null
   keys: null
   settings: null
+  as2: null
   subjectClaim: ""
   as1:
     issuer: ""
