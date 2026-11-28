@@ -23,7 +23,7 @@ Use literal, nonempty definition names (`[A-Za-z0-9._-]+`, except `.` and `..`);
 
 ## Grant record
 
-The flow has four integration points: AS-1 sign-in, the session-open exchange, the per-call ID-JAG, and AS-2 redemption. [Credentials and lifecycle](credentials-and-lifecycle.md#interactive-execution) gives each one's request, ordered checks, response, and errors; this section adds only what an implementer needs beyond that. The original company token never leaves AS-1: AS-1 is an ordinary OIDC client of the company IdP, keeps only the upstream refresh token for its re-check, and nothing downstream receives or exchanges a company token.
+The flow has four integration points: AS-1 sign-in, the session-open exchange, the per-call ID-JAG, and AS-2 redemption. [Credentials and lifecycle](credentials-and-lifecycle.md#interactive-execution) gives each one's request, ordered checks, response, and errors; this section adds only what an implementer needs beyond that. The original company token never leaves AS-1: AS-1 is an ordinary OIDC client of the company IdP, keeps only the upstream refresh token for its re-check, and nothing downstream receives or exchanges AS-1's company token. AS-2 signs users in at the company IdP itself, with its own registration, and keeps the tokens of that sign-in, including a refresh token: ToolHive's outbound strategies take a subject token from a user's stored upstream tokens, and whether a gateway call may later use the company IdP as that subject provider, such as an on-behalf-of exchange, is open.
 
 **Grant record.** AS-1 keeps one record per broker refresh token or schedule grant. The broker never sees it; the refresh token is opaque to the broker.
 
