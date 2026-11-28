@@ -162,10 +162,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			}
 		}
 	}
-	routes, err := discoverAnonymous(ctx, construction.anonymous, config.Occupied)
-	if err != nil {
-		return nil, err
-	}
+	// AS-2's trust is checked before anonymous discovery contacts anything.
 	as2 := config.BrokerClient != nil && len(construction.upstreams) != 0
 	resource := issuer
 	var trust *AS1Trust
@@ -184,6 +181,10 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		// in and that AS-2 resolves ID-JAG users through. The provider
 		// upstreams follow it.
 		construction.upstreams = append([]authserver.UpstreamRunConfig{as2CompanyIdPRunConfig(trust.CompanyIdP, issuer)}, construction.upstreams...)
+	}
+	routes, err := discoverAnonymous(ctx, construction.anonymous, config.Occupied)
+	if err != nil {
+		return nil, err
 	}
 	protectedTarget, err := newToolHiveProtectedTarget(issuer, resource, config.CallbackURL, len(construction.upstreams) != 0)
 	if err != nil {

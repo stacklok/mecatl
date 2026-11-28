@@ -1365,9 +1365,11 @@ func TestAS2RefusesRedemptionsOutsideItsConfiguration(t *testing.T) {
 		{"ID-JAG whose actor another issuer names", withClaims(map[string]any{"act": map[string]any{"iss": "spiffe://other.test", "sub": "ag_7hq2x9"}}), resource(as2.Resource), true, "access_denied", "actor_denied", ""},
 		{"ID-JAG without an actor", withClaims(map[string]any{"act": nil}), resource(as2.Resource), true, "access_denied", "actor_denied", ""},
 		{"expired ID-JAG", withClaims(map[string]any{"iat": now.Add(-3 * time.Minute).Unix(), "exp": now.Add(-2 * time.Minute).Unix()}), resource(as2.Resource), true, "invalid_grant", "invalid_assertion", hintUnverified},
-		// AS-2 limits an ID-JAG's lifetime, exp - iat, to ten minutes, not its
-		// age: it does not compare iat with the current time.
+		// ToolHive refuses an iat beyond its 60-second skew in the future but
+		// does not bound how old iat is; AS-2 limits the lifetime, exp - iat,
+		// to ten minutes, which with exp current bounds the age.
 		// TestAS2RedeemsAnAS1IDJAG redeems one living nine minutes.
+		{"ID-JAG issued in the future", withClaims(map[string]any{"iat": now.Add(2 * time.Minute).Unix(), "exp": now.Add(4 * time.Minute).Unix()}), resource(as2.Resource), true, "invalid_grant", "invalid_assertion", hintUnverified},
 		{"ID-JAG living eleven minutes", withClaims(map[string]any{"iat": now.Unix(), "exp": now.Add(11 * time.Minute).Unix()}), resource(as2.Resource), true, "invalid_grant", "invalid_assertion", hintLifetime},
 		{"ID-JAG for another client", withClaims(map[string]any{"client_id": "other-client"}), resource(as2.Resource), true, "invalid_grant", "invalid_assertion", hintOtherClient},
 		{"ID-JAG naming an issuer AS-2 does not trust", withClaims(map[string]any{"iss": "https://untrusted-as1.example"}), resource(as2.Resource), true, "invalid_grant", "invalid_assertion", hintUnverified},
@@ -1676,6 +1678,46 @@ func TestAS2SignsInThroughTheCompanyIdPFirst(t *testing.T) {
 	site.signIn(t, identityharness.Alice)
 	if n := site.store.Stats().Users; n != 1 || site.userOf(t, identityharness.Alice) == "" {
 		t.Fatalf("after Alice signed in twice, AS-2 has %d users, Alice's %q; want 1, hers", n, site.userOf(t, identityharness.Alice))
+	}
+}
+
+// TestAS2AsksTheCompanyIdPForASilentSignIn: signing in at AS-2 sends the
+// company IdP one authorization request, as AS-2's client with AS-2's
+// callback and PKCE, forcing no prompt or max_age, so the step is silent
+// while the user's session at the IdP is live.
+func TestAS2AsksTheCompanyIdPForASilentSignIn(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	var clientID string
+	site := startAS2Site(t, as1, newAS2BrokerClient(t).config, func(c *ToolHiveConfig) { clientID = c.AS1Trust.CompanyIdP.ClientID }, toolHiveProcessOptions{})
+	idp := as1.a.Harness.IdP
+	before := len(idp.AuthorizeRequests()) // AS-1's sign-ins
+	site.signIn(t, identityharness.Alice)
+	requests := idp.AuthorizeRequests()[before:]
+	if len(requests) != 1 {
+		t.Fatalf("the company IdP received %d authorization requests during the AS-2 sign-in, want 1: %v", len(requests), requests)
+	}
+	q := requests[0]
+	for _, param := range []string{"prompt", "max_age"} {
+		if q.Has(param) {
+			t.Errorf("authorization request carries %s=%q, want none", param, q.Get(param))
+		}
+	}
+	if got := q.Get("client_id"); got != clientID || clientID == "" {
+		t.Errorf("client_id = %q, want AS-2's company IdP client %q", got, clientID)
+	}
+	if got, want := q.Get("redirect_uri"), site.AS2.Issuer+"/oauth/callback"; got != want {
+		t.Errorf("redirect_uri = %q, want %q", got, want)
+	}
+	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+		t.Errorf("code_challenge %q, method %q; want an S256 PKCE challenge", q.Get("code_challenge"), q.Get("code_challenge_method"))
+	}
+	// ToolHive's default scopes for an OIDC upstream. Whether AS-2 should ask
+	// for openid alone is under discussion with ToolHive: AS-2 never uses the
+	// company IdP's tokens, but ToolHive's token validator refuses an
+	// interactive request when any stored upstream token is expired and
+	// cannot be refreshed. Pinned so a change shows up here.
+	if got := q.Get("scope"); got != "openid offline_access" {
+		t.Errorf("scope = %q, want %q", got, "openid offline_access")
 	}
 }
 

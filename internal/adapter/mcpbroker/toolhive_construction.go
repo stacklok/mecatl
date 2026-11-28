@@ -265,10 +265,15 @@ type AS1Trust struct {
 	// system roots; empty trusts the system roots only.
 	CAFile string
 	// AllowPrivateAddresses lets the key fetch reach a private or loopback
-	// address, such as an in-cluster AS-1; without it, ToolHive refuses a
-	// JWKSURL naming one.
+	// address, such as an in-cluster AS-1. Without it, ToolHive refuses at
+	// startup a JWKSURL whose host is a literal private address, and refuses
+	// a host name that resolves to one at the first key fetch, the first
+	// redemption.
 	AllowPrivateAddresses bool
-	// ActorIssuer is the agent trust domain as an ID-JAG's act.iss names it.
+	// ActorIssuer is the agent trust domain as an ID-JAG's act.iss names it;
+	// composition must take it from the trust domain AS-1 stamps act.iss
+	// with, since a mismatch is refused as actor_denied, which reads as a
+	// denial, not a configuration fault.
 	// AS-2 also accepts an act.iss equal to the ID-JAG's own iss, AS-1's
 	// issuer, and takes an act without iss as naming that issuer, as design
 	// check 9 does; AS-1 never stamps its own issuer as act.iss. Any other
@@ -282,7 +287,12 @@ type AS1Trust struct {
 // first step of AS-2's sign-in and the identity AS-2 keys its users by.
 // Issuer and SubjectClaim must be AS-1's (credentials-and-lifecycle.md,
 // "Identifying claim"): AS-2 resolves an ID-JAG's upstream_subject only when
-// its issuer and claim are these.
+// its issuer and claim are these. Nothing here can check that, so
+// composition must fill Issuer, SubjectClaim, CAFile and
+// AllowPrivateAddresses from AS-1's own upstream settings; only ClientID and
+// ClientSecretFile are AS-2's. A mismatch fails every redemption: another
+// claim as invalid_assertion, a claim that differs per application as
+// subject_unknown.
 type AS2CompanyIdP struct {
 	// Issuer is the company IdP's OIDC issuer.
 	Issuer string
@@ -295,8 +305,8 @@ type AS2CompanyIdP struct {
 	// CAFile is a PEM bundle trusted for the IdP's certificate beside the
 	// system roots; empty trusts the system roots only.
 	CAFile string
-	// AllowPrivateAddresses lets AS-2 reach the IdP on a private or loopback
-	// address.
+	// AllowPrivateAddresses lets AS-2 reach the IdP on a private address;
+	// ToolHive always allows a loopback issuer.
 	AllowPrivateAddresses bool
 }
 
@@ -411,7 +421,8 @@ func as2RunConfig(client ToolHiveBrokerClient, issuer, resource string, trust *A
 const as2TrustRef = "as1"
 
 // as2MaxAssertionAge is the longest lifetime, exp minus iat, of an ID-JAG
-// AS-2 redeems. ToolHive does not compare iat with the current time.
+// AS-2 redeems. ToolHive refuses an iat beyond its 60-second skew in the
+// future but does not bound how old iat is; this cap, with exp current, does.
 const as2MaxAssertionAge = 10 * time.Minute
 
 // as2TrustRunConfig is ToolHive's configuration of t at AS-2 at issuer
