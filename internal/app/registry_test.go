@@ -425,7 +425,7 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 		t.Errorf("modelID = %q, want gpt-5-mini (the --model flag)", mid)
 	}
 
-	// --model unset, openai available: the per-provider default "gpt-5".
+	// --model unset, openai available: the per-provider default "gpt-6.1-sol".
 	regOpenAI, err := buildProviderRegistry(Config{}, fakeEnv(map[string]string{
 		"OPENAI_API_KEY": "sk",
 	}))
@@ -436,12 +436,12 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 	if pid != "openai" {
 		t.Errorf("providerID = %q, want openai", pid)
 	}
-	if mid != "gpt-5" {
-		t.Errorf("modelID = %q, want gpt-5 (the openai per-provider default)", mid)
+	if mid != "gpt-6.1-sol" {
+		t.Errorf("modelID = %q, want gpt-6.1-sol (the openai per-provider default)", mid)
 	}
 
 	// --model unset, openrouter-only: the per-provider default "openai/gpt-5" — the
-	// hardcoded bare "gpt-5" would be an INVALID id at the OpenRouter endpoint, which
+	// bare openai id would be an INVALID id at the OpenRouter endpoint, which
 	// is the whole point of the per-provider default table.
 	regNoModel, err := buildProviderRegistry(Config{}, fakeEnv(map[string]string{
 		"OPENROUTER_API_KEY": "sk",
@@ -471,8 +471,8 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 	if got := regNoModel.ResolvedDefaultModel(); got != "openai/gpt-5" {
 		t.Errorf("regNoModel.ResolvedDefaultModel() = %q, want openai/gpt-5", got)
 	}
-	if got := regOpenAI.ResolvedDefaultModel(); got != "gpt-5" {
-		t.Errorf("regOpenAI.ResolvedDefaultModel() = %q, want gpt-5", got)
+	if got := regOpenAI.ResolvedDefaultModel(); got != "gpt-6.1-sol" {
+		t.Errorf("regOpenAI.ResolvedDefaultModel() = %q, want gpt-6.1-sol", got)
 	}
 }
 
