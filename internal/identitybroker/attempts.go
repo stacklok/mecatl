@@ -3,9 +3,10 @@ package identitybroker
 import "slices"
 
 // maxAttemptsPerSession bounds how many issued attempts each of a session's
-// ledgers keeps; the oldest is forgotten first, so a rejection report for it
-// is refused (attemptLedger), and a dispatch and outcome report for it is
-// recorded as a mismatch (reportLedger).
+// ledgers keeps. Past it a ledger forgets an attempt: the oldest, so a
+// rejection report for it is refused (attemptLedger); or the oldest settled,
+// else the oldest, so a dispatch and outcome report for it is recorded as a
+// mismatch (reportLedger).
 const maxAttemptsPerSession = 1024
 
 // callKey is what an attempt was issued for. A rejection report must repeat

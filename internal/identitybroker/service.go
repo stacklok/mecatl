@@ -203,7 +203,8 @@ type Service interface {
 	//   - an unknown session, an attempt the broker did not issue in the
 	//     session, or one it issued for another operation: recorded as a
 	//     mismatch, not dropped, and accepted;
-	//   - the same report again: accepted, and nothing more is recorded;
+	//   - the same report again, joined or recorded as a mismatch: accepted,
+	//     and nothing more is recorded while the broker remembers the first;
 	//   - a different report of an attempt already reported, or a late
 	//     result for an attempt whose outcome was not reported unknown:
 	//     recorded as a mismatch and accepted.
@@ -597,8 +598,8 @@ const (
 	// DispatchSuccess means the tools/call was, or may have been, sent: it
 	// may have run.
 	DispatchSuccess DispatchOutcome = "success"
-	// DispatchFailure means the tools/call was never sent, which proves it
-	// did not run.
+	// DispatchFailure means the MCP client reports the tools/call was never
+	// sent.
 	DispatchFailure DispatchOutcome = "failure"
 )
 
@@ -628,8 +629,8 @@ type ReportCallRequest struct {
 	OperationID string
 	AttemptID   string
 	// Dispatch is DispatchSuccess when the tools/call was, or may have been,
-	// sent, and DispatchFailure when it never was, which proves the call did
-	// not run (audit.md, "AuditEvent profile").
+	// sent, and DispatchFailure when it never was (audit.md, "AuditEvent
+	// profile").
 	Dispatch DispatchOutcome
 	// Outcome is the outcome observed of a dispatched call. Empty when
 	// Dispatch is DispatchFailure.

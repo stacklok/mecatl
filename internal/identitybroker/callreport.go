@@ -40,18 +40,37 @@ const (
 	MismatchInvalidReport ReportMismatch = "invalid_report"
 )
 
-// CallReport is what the broker records of one call report.
+// CallTarget is the call a joined report concerns, as the decision that
+// issued its attempt recorded it: its target (Method, Server, Tool), its run,
+// and its lineage references (audit.md, "AuditEvent profile").
+type CallTarget struct {
+	Method string
+	Server string
+	Tool   string
+	RunID  string
+	// RegistrationRecord is the AuditID of the acting agent's registration,
+	// and DelegationRecord that of the run's delegation; DelegationRecord is
+	// empty for a root run.
+	RegistrationRecord string
+	DelegationRecord   string
+}
+
+// CallReport is what the broker records of one call report. The records'
+// RecordHeader.At is when the broker received the report, not when the
+// client observed what it reports, so it can be later than the gateway's
+// record of the same call.
 type CallReport struct {
 	Workload    Workload
 	SessionID   string
 	OperationID string
 	AttemptID   string
 	// DecisionRecord is the AuditID of the decision that issued the attempt
-	// for this operation, and DecisionSubjects that decision's subjects;
-	// empty when the report could not be joined to it (Mismatch is
-	// MismatchAttemptUnknown or MismatchOperation).
+	// for this operation, DecisionSubjects that decision's subjects, and
+	// CallTarget the call it decided; all empty when the report could not be
+	// joined to it (Mismatch is MismatchAttemptUnknown or MismatchOperation).
 	DecisionRecord   string
 	DecisionSubjects Subjects
+	CallTarget
 	// Owner is the broker session's owner, as mecak8s reported it, for a
 	// report not joined to a decision; zero when the session is unknown.
 	Owner Owner
@@ -170,6 +189,7 @@ type reportedAttempt struct {
 	operationID string
 	decision    string
 	subjects    Subjects
+	target      CallTarget
 	// reported is the first report joined to the attempt; zero until then.
 	reported ReportCallRequest
 	// outcomeRecord is the AuditID of the record of the reported outcome.
@@ -179,27 +199,48 @@ type reportedAttempt struct {
 	late ReportCallRequest
 }
 
-// reportRetention is how long a closed session keeps its unsettled
-// attempts: those still awaiting a report, which a call that outlives the
-// close sends when it ends, and those whose outcome was reported unknown,
-// which a late result may follow. A report after it is recorded as
-// MismatchAttemptUnknown.
+// settled reports whether a's report is complete: a dispatch failure, or a
+// dispatched attempt with a known outcome or a late result. No further
+// report of it would be joined without a mismatch.
+func (a *reportedAttempt) settled() bool {
+	return a.reported != (ReportCallRequest{}) &&
+		(a.reported.Outcome != ObservedUnknown || a.late != (ReportCallRequest{}))
+}
+
+// reportRetention is how long a closed session keeps its attempts: a call
+// that outlives the close reports when it ends, a late result may follow an
+// unknown outcome, and a lost reply may make the client send a report
+// again. A report after it is recorded as MismatchAttemptUnknown.
 const reportRetention = time.Hour
+
+// maxMismatchedReports bounds how many reports recorded with a mismatch the
+// broker remembers, so a repeat of one records nothing more.
+const maxMismatchedReports = maxAttemptsPerSession
 
 // reportLedger remembers, per session, the attempts the broker issued for
 // tools/calls and what has been reported of each, at most
-// maxAttemptsPerSession of them; the oldest is forgotten first, and a report
-// for it is recorded as MismatchAttemptUnknown. When a session closes it
-// forgets the attempts whose report is settled (closeLocked), and the rest
-// reportRetention after the close (purgeLocked). Its methods are guarded by
-// sessionTable.mu.
+// maxAttemptsPerSession of them. Past that it forgets the oldest settled
+// attempt, or the oldest attempt when none is settled, and a report for it is
+// recorded as MismatchAttemptUnknown. A closed session's attempts are
+// forgotten reportRetention after the close (purgeLocked). It also remembers
+// the last maxMismatchedReports reports recorded with a mismatch. Its
+// methods are guarded by sessionTable.mu.
 //
-// Shortcut: reported attempts held in memory, forgetting a session's oldest beyond 1024 and a closed session's after an hour; removed by #2563 (durable state).
+// Shortcut: reported attempts held in memory, forgetting a session's oldest beyond 1024, a closed session's after an hour, and mismatched reports beyond the last 1024; removed by #2563 (durable state).
 type reportLedger struct {
 	bySession map[string]*sessionReports
-	// closed lists the closed sessions whose unsettled attempts are kept,
-	// oldest close first.
+	// closed lists the closed sessions whose attempts are kept, oldest close
+	// first.
 	closed []closedReports
+	// mismatched holds the reports recorded with a mismatch, by the workload
+	// that sent them; mismatchOrder lists them oldest first.
+	mismatched    map[mismatchedReport]struct{}
+	mismatchOrder []mismatchedReport
+}
+
+type mismatchedReport struct {
+	workload Workload
+	req      ReportCallRequest
 }
 
 type closedReports struct {
@@ -213,53 +254,60 @@ type sessionReports struct {
 }
 
 func newReportLedger() *reportLedger {
-	return &reportLedger{bySession: map[string]*sessionReports{}}
+	return &reportLedger{bySession: map[string]*sessionReports{}, mismatched: map[mismatchedReport]struct{}{}}
 }
 
-// issueLocked remembers attemptID, issued in sessionID for operationID by
-// the decision recorded as decision with subjects.
-func (m *reportLedger) issueLocked(sessionID, attemptID, operationID, decision string, subjects Subjects) {
+// issueLocked remembers the attempt decision issued in sessionID, an
+// allowed tools/call.
+func (m *reportLedger) issueLocked(sessionID string, decision *DecisionRecord) {
 	s, ok := m.bySession[sessionID]
 	if !ok {
 		s = &sessionReports{attempts: map[string]*reportedAttempt{}}
 		m.bySession[sessionID] = s
 	}
-	if _, ok := s.attempts[attemptID]; ok {
+	if _, ok := s.attempts[decision.AttemptID]; ok {
 		return
 	}
 	if len(s.order) == maxAttemptsPerSession {
-		delete(s.attempts, s.order[0])
-		s.order = slices.Delete(s.order, 0, 1)
+		// An attempt still awaiting its report, or a late result, is kept
+		// over a settled one, whose report is already joined.
+		i := max(slices.IndexFunc(s.order, func(id string) bool { return s.attempts[id].settled() }), 0)
+		delete(s.attempts, s.order[i])
+		s.order = slices.Delete(s.order, i, i+1)
 	}
-	s.order = append(s.order, attemptID)
-	s.attempts[attemptID] = &reportedAttempt{operationID: operationID, decision: decision, subjects: subjects}
+	s.order = append(s.order, decision.AttemptID)
+	s.attempts[decision.AttemptID] = &reportedAttempt{
+		operationID: decision.OperationID, decision: decision.AuditID, subjects: decision.Subjects(),
+		target: CallTarget{
+			Method: decision.Method, Server: decision.Server, Tool: decision.Tool, RunID: decision.RunID,
+			RegistrationRecord: decision.RegistrationRecord, DelegationRecord: decision.DelegationRecord,
+		},
+	}
 }
 
-// closeLocked forgets sessionID's attempts whose report is settled, as the
-// session closes at: a dispatch failure, or a dispatched attempt with a known
-// outcome or a late result. A repeat of such a report after the close is
-// recorded as MismatchAttemptUnknown. The rest are kept until
+// closeLocked notes that sessionID closed at, so its attempts are forgotten
 // reportRetention after at.
 func (m *reportLedger) closeLocked(sessionID string, at time.Time) {
 	m.purgeLocked(at)
-	s, ok := m.bySession[sessionID]
-	if !ok {
-		return
+	if _, ok := m.bySession[sessionID]; ok {
+		m.closed = append(m.closed, closedReports{sessionID: sessionID, at: at})
 	}
-	s.order = slices.DeleteFunc(s.order, func(id string) bool {
-		a := s.attempts[id]
-		settled := a.reported != (ReportCallRequest{}) &&
-			(a.reported.Outcome != ObservedUnknown || a.late != (ReportCallRequest{}))
-		if settled {
-			delete(s.attempts, id)
-		}
-		return settled
-	})
-	if len(s.order) == 0 {
-		delete(m.bySession, sessionID)
-		return
+}
+
+// seenMismatchLocked reports whether workload already sent req and it was
+// recorded with a mismatch, and remembers it if not.
+func (m *reportLedger) seenMismatchLocked(workload Workload, req ReportCallRequest) bool {
+	key := mismatchedReport{workload: workload, req: req}
+	if _, ok := m.mismatched[key]; ok {
+		return true
 	}
-	m.closed = append(m.closed, closedReports{sessionID: sessionID, at: at})
+	if len(m.mismatchOrder) == maxMismatchedReports {
+		delete(m.mismatched, m.mismatchOrder[0])
+		m.mismatchOrder = slices.Delete(m.mismatchOrder, 0, 1)
+	}
+	m.mismatched[key] = struct{}{}
+	m.mismatchOrder = append(m.mismatchOrder, key)
+	return false
 }
 
 // purgeLocked forgets the attempts of every session closed reportRetention
@@ -279,7 +327,8 @@ func (m *reportLedger) lookupLocked(sessionID, attemptID string) *reportedAttemp
 }
 
 // ReportCall implements Core, as Service.ReportCall documents. Every report
-// is recorded, unless it repeats one already recorded; none is waited for.
+// is recorded, unless it repeats one the broker still remembers recording;
+// none is waited for.
 func (b *Broker) ReportCall(_ context.Context, workload Workload, req ReportCallRequest) error {
 	if err := checkCall(workload, req); err != nil {
 		return b.refuseReport(workload, req, err)
@@ -306,11 +355,14 @@ func (b *Broker) ReportCall(_ context.Context, workload Workload, req ReportCall
 		report.Mismatch = MismatchOperation
 	default:
 		// Each record gets its own copy, so no two records share a map.
-		report.DecisionRecord, report.DecisionSubjects = a.decision, maps.Clone(a.subjects)
+		report.DecisionRecord, report.DecisionSubjects, report.CallTarget = a.decision, maps.Clone(a.subjects), a.target
 		var repeat bool
 		if report.Mismatch, repeat = a.match(req); repeat {
 			return nil
 		}
+	}
+	if report.Mismatch != "" && t.reports.seenMismatchLocked(workload, req) {
+		return nil
 	}
 	t.queueRecordLocked(b.reportRecords(report, req, a)...)
 	return nil

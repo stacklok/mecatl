@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,6 +86,17 @@ func TestReportCallJoinsTheReportToItsDecision(t *testing.T) {
 	d, o := dispatches[0], outcomes[0]
 	wantJoined(t, d.CallReport, "op-1", attempt, decision, "")
 	wantJoined(t, o.CallReport, "op-1", attempt, decision, "")
+	// Each record names the call its decision issued: target, run, lineage.
+	target := identitybroker.CallTarget{
+		Method: decision.Method, Server: decision.Server, Tool: decision.Tool, RunID: decision.RunID,
+		RegistrationRecord: decision.RegistrationRecord, DelegationRecord: decision.DelegationRecord,
+	}
+	if target.Method == "" || target.Server == "" || target.Tool == "" || target.RunID == "" || target.RegistrationRecord == "" {
+		t.Fatalf("decision names target %+v, want its method, server, tool, run, and registration", target)
+	}
+	if d.CallTarget != target || o.CallTarget != target {
+		t.Fatalf("dispatch names %+v and outcome %+v, want the decision's %+v", d.CallTarget, o.CallTarget, target)
+	}
 	if d.Header().Type != identitybroker.TypeToolDispatch || d.Outcome != success ||
 		o.Header().Type != identitybroker.TypeToolOutcome || o.Outcome != success || o.LateResult || o.Follows != "" {
 		t.Fatalf("dispatch %+v and outcome %+v, want success for each", d, o)
@@ -163,15 +175,24 @@ func TestReportCallRecordsWhatItCannotJoinAsAMismatch(t *testing.T) {
 				t.Fatalf("recorded %d dispatches and %d outcomes, want %d and %d", len(dispatches), len(outcomes), len(before)+1, wantOutcomes)
 			}
 			d := dispatches[len(dispatches)-1]
-			if d.Mismatch != tc.want || d.DecisionRecord != "" || d.AttemptID != tc.req.AttemptID || d.OperationID != tc.req.OperationID ||
+			if d.Mismatch != tc.want || d.DecisionRecord != "" || d.CallTarget != (identitybroker.CallTarget{}) ||
+				d.AttemptID != tc.req.AttemptID || d.OperationID != tc.req.OperationID ||
 				d.Outcome != identitybroker.DecisionOutcome(tc.req.Dispatch) {
-				t.Fatalf("dispatch = %+v, want mismatch %q naming no decision", d, tc.want)
+				t.Fatalf("dispatch = %+v, want mismatch %q naming no decision or call", d, tc.want)
 			}
 			if got := d.Subjects()[identitybroker.SubjectAgentActorID]; got.Provenance != identitybroker.ProvenanceUnavailable {
 				t.Fatalf("agent_actor_id = %+v, want unavailable without a decision", got)
 			}
 			if tc.req.Dispatch == identitybroker.DispatchSuccess && outcomes[len(outcomes)-1].Mismatch != tc.want {
 				t.Fatalf("outcome = %+v, want mismatch %q", outcomes[len(outcomes)-1], tc.want)
+			}
+			// The same mismatched report again records nothing more.
+			if err := f.report(tc.req); err != nil {
+				t.Fatalf("ReportCall again: %v", err)
+			}
+			if again, againOutcomes, _ := f.records(); len(again) != len(dispatches) || len(againOutcomes) != len(outcomes) {
+				t.Fatalf("a repeated mismatch recorded again: %d dispatches and %d outcomes, want %d and %d",
+					len(again), len(againOutcomes), len(dispatches), len(outcomes))
 			}
 		})
 	}
@@ -183,9 +204,12 @@ func TestReportCallRecordsAConflictingReportAsAMismatch(t *testing.T) {
 	if err := f.report(callReport(f.s.ID, "op-1", attempt, success, success)); err != nil {
 		t.Fatalf("ReportCall: %v", err)
 	}
-	if err := f.report(callReport(f.s.ID, "op-1", attempt, failure, "")); err != nil {
-		t.Fatalf("conflicting ReportCall = %v, want accepted", err)
+	for range 2 {
+		if err := f.report(callReport(f.s.ID, "op-1", attempt, failure, "")); err != nil {
+			t.Fatalf("conflicting ReportCall = %v, want accepted", err)
+		}
 	}
+	// The conflicting report sent again is recorded once.
 	dispatches, _, _ := f.records()
 	if len(dispatches) != 2 {
 		t.Fatalf("recorded %d dispatches, want 2", len(dispatches))
@@ -426,11 +450,10 @@ func TestReportCallForgetsTheOldestAttemptPastTheBound(t *testing.T) {
 	}
 }
 
-// TestReportCallCloseForgetsOnlySettledAttempts: when a session closes, an
-// attempt still awaiting its report, or holding an unknown outcome, is kept
-// so a report or late result after the close is joined; a settled one is
-// forgotten.
-func TestReportCallCloseForgetsOnlySettledAttempts(t *testing.T) {
+// TestReportCallKeepsAClosedSessionsAttempts: when a session closes, its
+// attempts are kept, so a report or late result after the close is joined,
+// and a settled report sent again, as after a lost reply, records nothing.
+func TestReportCallKeepsAClosedSessionsAttempts(t *testing.T) {
 	f := newReportFixture(t)
 	settled, _ := f.authorized(t, "op-settled")
 	pending, pendingDecision := f.authorized(t, "op-pending")
@@ -458,16 +481,135 @@ func TestReportCallCloseForgetsOnlySettledAttempts(t *testing.T) {
 		}
 	}
 	_, outcomes, _ := f.records()
-	if len(outcomes) != 5 {
-		t.Fatalf("recorded %d outcomes, want 5", len(outcomes))
+	if len(outcomes) != 4 {
+		t.Fatalf("recorded %d outcomes, want 4: the settled report's repeat records nothing", len(outcomes))
 	}
-	if o := outcomes[2]; o.Mismatch != identitybroker.MismatchAttemptUnknown || o.AttemptID != settled {
-		t.Fatalf("the settled attempt's repeat after close = %+v, want a mismatch", o)
+	wantJoined(t, outcomes[2].CallReport, "op-pending", pending, pendingDecision, "")
+	wantJoined(t, outcomes[3].CallReport, "op-unknown", unknownAttempt, unknownDecision, "")
+	if !outcomes[3].LateResult || outcomes[3].Follows != outcomes[1].AuditID {
+		t.Fatalf("late result after close = %+v, want it following the unknown outcome", outcomes[3])
 	}
-	wantJoined(t, outcomes[3].CallReport, "op-pending", pending, pendingDecision, "")
-	wantJoined(t, outcomes[4].CallReport, "op-unknown", unknownAttempt, unknownDecision, "")
-	if !outcomes[4].LateResult || outcomes[4].Follows != outcomes[1].AuditID {
-		t.Fatalf("late result after close = %+v, want it following the unknown outcome", outcomes[4])
+}
+
+// TestReportCallForgetsSettledAttemptsFirstPastTheBound: past the bound a
+// session forgets its oldest settled attempt (a dispatch failure, a known
+// outcome, or a late result after unknown) before any attempt still awaiting
+// its report or a late result, and the oldest of those only when none is
+// settled.
+func TestReportCallForgetsSettledAttemptsFirstPastTheBound(t *testing.T) {
+	f := newReportFixture(t)
+	att := func(i int) string { return fmt.Sprintf("att_%d", i) }
+	for i := range identitybroker.MaxAttemptsPerSession {
+		identitybroker.IssueReportedAttempt(f.b, f.s.ID, att(i), "op-1", fmt.Sprintf("rec_%d", i))
+	}
+	lateAfter := func(attempt string) identitybroker.ReportCallRequest {
+		r := callReport(f.s.ID, "op-1", attempt, success, success)
+		r.LateResult = true
+		return r
+	}
+	// att_0 awaits its report, and att_1 a late result; the rest are settled.
+	settled := []identitybroker.ReportCallRequest{
+		lateAfter(att(2)),
+		callReport(f.s.ID, "op-1", att(3), failure, ""),
+		callReport(f.s.ID, "op-1", att(4), success, failure),
+		callReport(f.s.ID, "op-1", att(5), success, identitybroker.OutcomeError),
+		callReport(f.s.ID, "op-1", att(6), success, success),
+	}
+	for _, req := range []identitybroker.ReportCallRequest{
+		callReport(f.s.ID, "op-1", att(1), success, unknown),
+		callReport(f.s.ID, "op-1", att(2), success, unknown),
+		settled[0], settled[1], settled[2], settled[3], settled[4],
+	} {
+		if err := f.report(req); err != nil {
+			t.Fatalf("ReportCall: %v", err)
+		}
+	}
+	// Six more attempts: the five settled ones go first, then att_0.
+	for i := range len(settled) + 1 {
+		n := identitybroker.MaxAttemptsPerSession + i
+		identitybroker.IssueReportedAttempt(f.b, f.s.ID, att(n), "op-1", fmt.Sprintf("rec_%d", n))
+	}
+	// recordedMismatch reports req and returns the mismatch of the record it
+	// added last; it fails t if req recorded nothing.
+	recordedMismatch := func(t *testing.T, req identitybroker.ReportCallRequest) identitybroker.ReportMismatch {
+		t.Helper()
+		beforeD, beforeO, _ := f.records()
+		if err := f.report(req); err != nil {
+			t.Fatalf("ReportCall: %v", err)
+		}
+		d, o, _ := f.records()
+		switch {
+		case len(o) > len(beforeO):
+			return o[len(o)-1].Mismatch
+		case len(d) > len(beforeD):
+			return d[len(d)-1].Mismatch
+		}
+		t.Fatalf("ReportCall of %s recorded nothing", req.AttemptID)
+		return ""
+	}
+	for _, req := range append(settled, callReport(f.s.ID, "op-1", att(0), success, success)) {
+		if got := recordedMismatch(t, req); got != identitybroker.MismatchAttemptUnknown {
+			t.Fatalf("report of forgotten %s has mismatch %q, want %q", req.AttemptID, got, identitybroker.MismatchAttemptUnknown)
+		}
+	}
+	for _, req := range []identitybroker.ReportCallRequest{lateAfter(att(1)), callReport(f.s.ID, "op-1", att(7), success, success)} {
+		if got := recordedMismatch(t, req); got != "" {
+			t.Fatalf("report of kept %s has mismatch %q, want it joined", req.AttemptID, got)
+		}
+	}
+}
+
+// stallingRecorder holds every dispatch and outcome record until release is
+// closed, and records the rest at once.
+type stallingRecorder struct {
+	*identitybroker.MemoryRecorder
+	release chan struct{}
+}
+
+func (r stallingRecorder) Record(ctx context.Context, rec identitybroker.Record) error {
+	switch rec.(type) {
+	case *identitybroker.DispatchRecord, *identitybroker.OutcomeRecord:
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return r.MemoryRecorder.Record(ctx, rec)
+}
+
+// TestReportCallDoesNotWaitOnAStalledSink: a report returns while its
+// records are held at the sink, and the broker keeps taking reports.
+func TestReportCallDoesNotWaitOnAStalledSink(t *testing.T) {
+	rec := stallingRecorder{MemoryRecorder: identitybroker.NewMemoryRecorder(), release: make(chan struct{})}
+	// A failed assertion still lets the stalled record finish.
+	release := sync.OnceFunc(func() { close(rec.release) })
+	t.Cleanup(release)
+	f := newPerCall(t, identitybroker.WithRecorder(rec))
+	for i := range 2 {
+		identitybroker.IssueReportedAttempt(f.b, f.s.ID, fmt.Sprintf("att_%d", i), "op-1", fmt.Sprintf("rec_%d", i))
+	}
+	for i := range 2 {
+		done := make(chan error, 1)
+		go func() {
+			done <- f.b.ReportCall(context.Background(), testWorkload, callReport(f.s.ID, "op-1", fmt.Sprintf("att_%d", i), success, success))
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("ReportCall: %v", err)
+			}
+		case <-time.After(waitLimit):
+			t.Fatal("ReportCall waited on the stalled sink")
+		}
+	}
+	if n := len(rec.Dispatches()); n != 0 {
+		t.Fatalf("the sink took %d dispatches while stalled, want 0", n)
+	}
+	release()
+	identitybroker.WaitRecords(f.b)
+	if d, o := len(rec.Dispatches()), len(rec.Outcomes()); d != 2 || o != 2 {
+		t.Fatalf("recorded %d dispatches and %d outcomes once released, want 2 each", d, o)
 	}
 }
 
@@ -544,8 +686,8 @@ func TestReportCallFromAnotherWorkloadJoinsNothing(t *testing.T) {
 }
 
 // TestReportCallForgetsAClosedSessionsAttemptsAfterTheRetention: a closed
-// session's unsettled attempts are joined for an hour after the close, and
-// then forgotten.
+// session's attempts are joined for an hour after the close, and then
+// forgotten.
 func TestReportCallForgetsAClosedSessionsAttemptsAfterTheRetention(t *testing.T) {
 	f := newReportFixture(t)
 	early, earlyDecision := f.authorized(t, "op-early")

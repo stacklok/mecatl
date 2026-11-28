@@ -50,7 +50,8 @@ type RecordHeader struct {
 	// Type is the record's AuditEvent type, one of the Type constants. The
 	// broker sets it; Header returns the record's own type whatever it holds.
 	Type string
-	// At is when the event happened, on the broker's clock.
+	// At is when the event happened, on the broker's clock; for a call
+	// report's records, when the broker received the report.
 	At      time.Time
 	Outcome DecisionOutcome
 	// Code and Reason are a refusal's; empty on success.

@@ -152,14 +152,17 @@ func TestGatewayCallCancelledReportsByWhetherItsToolsCallWasWritten(t *testing.T
 
 func TestGatewayCallReportFailureNeverFailsTheCall(t *testing.T) {
 	unavailable := identitybroker.NewError(identitybroker.CodeUnavailable, "", "broker down")
+	aborted := identitybroker.NewError(identitybroker.CodeAborted, "", "lost a race")
 	tests := map[string]struct {
 		script []error
 		tries  int
 		logged string
 	}{
-		"retried until accepted":   {script: []error{unavailable, context.DeadlineExceeded, nil}, tries: 3},
-		"retried until tries end":  {script: []error{unavailable, unavailable, unavailable}, tries: 3, logged: "broker_codeUNAVAILABLE"},
-		"a refusal is not retried": {script: []error{identitybroker.NewError(identitybroker.CodeInvalidArgument, "", "bad")}, tries: 1, logged: "broker_codeINVALID_ARGUMENT"},
+		"retried until accepted":         {script: []error{unavailable, aborted, nil}, tries: 3},
+		"a try out of time is retried":   {script: []error{context.DeadlineExceeded, nil}, tries: 2},
+		"retried until tries end":        {script: []error{unavailable, unavailable, unavailable}, tries: 3, logged: "broker_codeUNAVAILABLE"},
+		"a refusal is not retried":       {script: []error{identitybroker.NewError(identitybroker.CodeInvalidArgument, "", "bad")}, tries: 1, logged: "broker_codeINVALID_ARGUMENT"},
+		"another failure is not retried": {script: []error{errors.New("connection reset by peer")}, tries: 1, logged: "causeunclassified"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

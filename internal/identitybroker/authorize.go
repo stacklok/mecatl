@@ -353,7 +353,7 @@ func (b *Broker) allow(ctx context.Context, s *brokerSession, req AuthorizeCallR
 	}
 	if closed == nil && req.Method == MethodToolsCall {
 		// Every attempt of a tools/call is reported, a retry's included.
-		t.reports.issueLocked(s.ID, rec.AttemptID, req.OperationID, success.AuditID, success.Subjects())
+		t.reports.issueLocked(s.ID, &success)
 	}
 	t.mu.Unlock()
 	if closed != nil {

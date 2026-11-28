@@ -314,7 +314,9 @@ const (
 // runs on the call's path, so a broker that hangs holds the call's result,
 // a cancelled call's included, for at most reportTries tries of
 // reportTryTimeout and the waits between them; the in-process broker
-// answers at once.
+// answers at once. It never sends a late result: after a cancel the call has
+// sent notifications/cancelled, and after a lost reply it has nothing more to
+// report, so an unknown outcome stays unknown.
 //
 // Shortcut: a report still lost after its retries goes undetected until reconciliation compares reported dispatches with the vMCP's tool calls; removed by #2848.
 func (g *gatewayCall) report(ctx context.Context, a mcpadapter.GatewayAttempt) {

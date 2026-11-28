@@ -181,11 +181,10 @@ type GatewayAttempt struct {
 
 // Report is what attempt a reports of itself to the identity broker: its
 // dispatch, its observed outcome, and its rejection as the cause. A
-// tools/call never written is a dispatch failure, which proves it did not
-// run, with no outcome. Any other attempt was, or may have been, dispatched:
-// a completed call with a result that is not a tool error observed success,
-// a refused one or any other completed one failure, and an unknown one
-// unknown. A token_reused answer before the write counts as dispatched with
+// tools/call never written is a dispatch failure, with no outcome. Any
+// other attempt was, or may have been, dispatched: a completed call with a
+// result that is not a tool error observed success, a refused one or any
+// other completed one failure, and an unknown one unknown. A token_reused answer before the write counts as dispatched with
 // an unknown outcome: this attempt's tools/call was not written, but its
 // token may already have started the call. A tool error counts as a
 // completed call's failure under the #2822 shortcut on classify, though the

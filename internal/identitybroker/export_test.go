@@ -143,5 +143,5 @@ func IssueReportedAttempt(b *Broker, id, attemptID, op, decision string) {
 	t := b.sessions
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.reports.issueLocked(id, attemptID, op, decision, Subjects{})
+	t.reports.issueLocked(id, &DecisionRecord{RecordHeader: RecordHeader{AuditID: decision}, OperationID: op, AttemptID: attemptID})
 }
