@@ -611,9 +611,8 @@ restarts. To have the broker's records on disk before it acts, pass
 `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
 volume at that path. The broker syncs each of its records to the file before
 it acts, so a call's decision is on disk before the call is sent. `mecak8s`'s
-own records and the embedded MCP gateway's events go to the same file but are
-not synced before anything acts on them, so a crash can lose the most recent
-ones. `mecak8s` can still change the file, so have a
+own records and the embedded MCP gateway's events go to the same file without
+a sync of their own, so a crash can lose the most recent ones. `mecak8s` can still change the file, so have a
 collector ship it promptly to storage that `mecak8s` cannot change.
 
 #### Read the records
