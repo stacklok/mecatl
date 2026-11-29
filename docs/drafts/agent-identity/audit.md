@@ -147,13 +147,15 @@ Later records reference the events that wait by `AuditID`: per-call events point
 
 **Reconciliation.** Records from different stores are checked against each other, and each mismatch is flagged:
 
-| Mismatch | What it can mean |
-| --- | --- |
-| An AS-2 redemption with no matching AS-1 ID-JAG issuance | An ID-JAG minted outside the recorded path |
-| An AS-1 ID-JAG issuance with no broker record for its `(iss, jti)` | A response lost after AS-1 issued the ID-JAG; the signed call entry still names the operation |
-| A vMCP tool call with no matching broker decision for the same token `jti` and operation | An access token used outside the broker |
-| A reported dispatch with no matching vMCP tool call, or a vMCP tool call with no reported dispatch | A record suppressed or misreported on one side |
-| A session-open conversion whose source token has no AS-1 issuance and sign-in | A user token minted outside the recorded path |
+| Mismatch | Fields compared | What it can mean |
+| --- | --- | --- |
+| An AS-2 redemption with no matching AS-1 ID-JAG issuance | The ID-JAG `(iss, jti)` at AS-2 and at AS-1 | An ID-JAG minted outside the recorded path |
+| An AS-1 ID-JAG issuance with no broker record for its `(iss, jti)` | The ID-JAG `(iss, jti)` at AS-1 and at the broker | A response lost after AS-1 issued the ID-JAG; the signed call entry still names the operation |
+| A vMCP tool call with no matching broker decision for the same token `jti` and operation | The access-token `(iss, jti)` at the vMCP and in the broker's decision; the verified operation ID at the vMCP and in the decision | An access token used outside the broker |
+| A reported dispatch with no matching vMCP tool call, or a vMCP tool call with no reported dispatch | The operation ID the client reports at dispatch and at the vMCP, which is reported data and never a verdict on its own | A record suppressed or misreported on one side |
+| A session-open conversion whose source token has no AS-1 issuance and sign-in | The source access-token `jti` at the conversion and at AS-1 | A user token minted outside the recorded path |
+
+Two of these checks depend on work that is not in place yet. The AS-2 side of the access-token `jti` is part of [#7375](https://github.com/stacklok/toolhive/issues/7375), which waits on the authorization server's auditor ([#3919](https://github.com/stacklok/toolhive/issues/3919)). The vMCP's verified operation ID and `jti` come first from a mecatl subject enricher, a stopgap ([#3023](https://github.com/stacklok/mecatl/issues/3023)), and then from the vMCP itself ([#6979](https://github.com/stacklok/toolhive/issues/6979)). Until those land, the rows that need them can't run.
 
 In external mode, the gateway's records belong to its operator, so these checks need the operator's records.
 
