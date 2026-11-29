@@ -266,26 +266,45 @@ func authnConfig(cfg Config) authn.Config {
 // Validate verifies bearer and returns its caller identity. A successfully
 // verified claim set without a usable issuer and subject is rejected.
 func (v *Validator) Validate(ctx context.Context, bearer string) (*session.Principal, error) {
+	principal, _, err := v.ValidateToken(ctx, bearer)
+	return principal, err
+}
+
+// TokenIdentity is a verified access token's own identity, read from the
+// claims Validate verified: its issuer and subject, the client it was issued
+// to, and its token ID. It holds no part of the token's value. A field the
+// token does not carry as a string is empty.
+type TokenIdentity struct {
+	Issuer, Subject, ClientID, ID string
+}
+
+// ValidateToken verifies bearer as Validate does, and also returns the
+// token's own identity, so a caller that records the request need not parse
+// the token again. With OwnerIdentitySubID the principal is the sub_id
+// identity, while TokenIdentity keeps the token's own issuer and subject.
+func (v *Validator) ValidateToken(ctx context.Context, bearer string) (*session.Principal, TokenIdentity, error) {
 	principal, err := v.validator.Validate(ctx, bearer)
 	if err != nil {
-		return nil, mapError(err)
+		return nil, TokenIdentity{}, mapError(err)
 	}
 	out := session.PrincipalFromClaims(principal.Claims)
 	if out == nil {
-		return nil, fmt.Errorf("%w: verified claims have no issuer or subject", ErrInvalidToken)
+		return nil, TokenIdentity{}, fmt.Errorf("%w: verified claims have no issuer or subject", ErrInvalidToken)
 	}
+	str := func(key string) string { s, _ := principal.Claims[key].(string); return s }
+	token := TokenIdentity{Issuer: str("iss"), Subject: str("sub"), ClientID: str("client_id"), ID: str("jti")}
 	if v.subIDOwner == nil {
-		return out, nil
+		return out, token, nil
 	}
-	if clientID, ok := principal.Claims["client_id"].(string); !ok || !slices.Contains(v.subIDOwner.acceptedClientIDs, clientID) {
-		return nil, subIDRejection("client_id claim is missing or not an accepted client")
+	if !slices.Contains(v.subIDOwner.acceptedClientIDs, token.ClientID) {
+		return nil, TokenIdentity{}, subIDRejection("client_id claim is missing or not an accepted client")
 	}
 	identity := issSubIdentifier(principal.Claims["sub_id"])
 	if identity == nil {
-		return nil, subIDRejection("sub_id claim is missing or not a well-formed iss_sub identifier")
+		return nil, TokenIdentity{}, subIDRejection("sub_id claim is missing or not a well-formed iss_sub identifier")
 	}
 	out.Issuer, out.Subject = identity.Issuer, identity.Subject
-	return out, nil
+	return out, token, nil
 }
 
 // issSubIdentifier reads an RFC 9493 `iss_sub` subject identifier, applying the

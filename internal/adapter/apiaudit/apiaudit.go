@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stacklok/toolhive-core/audit"
 
 	"github.com/stacklok/mecatl/engine/port"
@@ -72,10 +71,10 @@ var subjectKeys = map[string][]string{
 	TypeSessionOwnershipCheck: {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
 }
 
-// TokenIdentity is the verified access token's own identity: its issuer and
-// subject, the client it was issued to, and its token ID, which joins the
-// request to the broker's session open that converted the same token. A zero
-// field is unavailable.
+// TokenIdentity is the verified access token's own identity, as the
+// validator that verified it read it: its issuer and subject, the client it
+// was issued to, and its token ID, which joins the request to the broker's
+// session open that converted the same token. A zero field is unavailable.
 type TokenIdentity struct {
 	Issuer, Subject, ClientID, ID string
 }
@@ -332,17 +331,4 @@ type errOutcome struct{ typ, outcome string }
 
 func (e errOutcome) Error() string {
 	return "outcome " + e.outcome + " is not one of " + e.typ + "'s"
-}
-
-// TokenIdentityOf reads the issuer, subject, client, and token ID of
-// bearer, an access token the API has just verified. It reads the claims
-// without verifying them again, so it must never be given a token the API
-// refused, and returns a zero identity for a token that is not a JWT.
-func TokenIdentityOf(bearer string) TokenIdentity {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(bearer, claims); err != nil {
-		return TokenIdentity{}
-	}
-	str := func(k string) string { s, _ := claims[k].(string); return s }
-	return TokenIdentity{Issuer: str("iss"), Subject: str("sub"), ClientID: str("client_id"), ID: str("jti")}
 }

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -19,20 +18,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
 
-// secret is a stand-in credential value no record may hold.
-const secret = "planted-credential-value"
-
 var owner = &session.Principal{Issuer: "https://idp.example.com", Subject: "alice-204", GrantType: session.GrantTypeUser}
-
-// token returns an unsigned JWT with claims, as an already-verified bearer.
-func token(t *testing.T, claims map[string]any) string {
-	t.Helper()
-	b, err := json.Marshal(claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(b) + "." + secret
-}
 
 // diagLog records diagnostics.
 type diagLog struct {
@@ -124,10 +110,10 @@ func extra(t *testing.T, line map[string]any) map[string]any {
 
 func TestAnAdmittedRequestNamesItsCallerVerified(t *testing.T) {
 	r, buf, _ := newRecorder(t)
-	bearer := token(t, map[string]any{"iss": "https://as1.example.com", "sub": "u-alice-91", "client_id": "mecatui", "jti": "at-1"})
 	id := r.APIRequest(Request{
 		Transport: "grpc", Method: "/mecatl.v1.Harness/CreateSession", Peer: "10.0.0.7:5123",
-		Outcome: audit.OutcomeSuccess, Owner: owner, Token: TokenIdentityOf(bearer),
+		Outcome: audit.OutcomeSuccess, Owner: owner,
+		Token: TokenIdentity{Issuer: "https://as1.example.com", Subject: "u-alice-91", ClientID: "mecatui", ID: "at-1"},
 	})
 	lines := written(t, r, buf)
 	if len(lines) != 1 {
@@ -172,9 +158,6 @@ func TestAnAdmittedRequestNamesItsCallerVerified(t *testing.T) {
 	ref, _ := data["access_token"].(map[string]any)
 	if ref["iss"] != "https://as1.example.com" || ref["jti"] != "at-1" || len(ref) != 2 {
 		t.Errorf("data.access_token = %v, want the token's (iss, jti)", data["access_token"])
-	}
-	if strings.Contains(mustJSON(t, lines), secret) {
-		t.Fatal("a record holds the token")
 	}
 }
 
@@ -258,18 +241,6 @@ func TestCallerChosenTargetsAreBounded(t *testing.T) {
 	path, _ := target["endpoint"].(string)
 	if len(path) > maxTargetBytes || !strings.HasSuffix(path, cutMark) || strings.Contains(path, "�") {
 		t.Fatalf("path of %d bytes = %q, want at most %d, cut on a rune", len(path), path, maxTargetBytes)
-	}
-}
-
-func TestTokenIdentityOfReadsOnlyAJWT(t *testing.T) {
-	got := TokenIdentityOf(token(t, map[string]any{"iss": "i", "sub": "s", "client_id": 7}))
-	if got != (TokenIdentity{Issuer: "i", Subject: "s"}) {
-		t.Fatalf("TokenIdentityOf = %+v, want a non-string client_id left out", got)
-	}
-	for _, opaque := range []string{"", "opaque-token", "a.b", "a.!!!.c", "a." + base64.RawURLEncoding.EncodeToString([]byte("[]")) + ".c"} {
-		if got := TokenIdentityOf(opaque); got != (TokenIdentity{}) {
-			t.Errorf("TokenIdentityOf(%q) = %+v, want zero", opaque, got)
-		}
 	}
 }
 
@@ -384,13 +355,4 @@ func TestAFailedWriteIsReportedWithoutItsContent(t *testing.T) {
 	if strings.Contains(msgs, "private-title") || strings.Contains(msgs, owner.Subject) {
 		t.Fatalf("diagnostics = %q hold the event's content", msgs)
 	}
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

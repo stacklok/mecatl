@@ -41,6 +41,15 @@ type PrincipalValidator interface {
 	Validate(ctx context.Context, bearer string) (*session.Principal, error)
 }
 
+// TokenIdentityValidator is an OPTIONAL CAPABILITY of a PrincipalValidator,
+// type-asserted as Close is: it verifies bearer as Validate does and also
+// returns the verified token's own identity, read from the claims it just
+// verified. The edge records that identity for an admitted request, so the
+// edge never parses a bearer itself. A validator without it records none.
+type TokenIdentityValidator interface {
+	ValidateTokenIdentity(ctx context.Context, bearer string) (*session.Principal, apiaudit.TokenIdentity, error)
+}
+
 var (
 	// ErrInvalidToken is the 401-class verdict: the credential is malformed,
 	// unsigned, from the wrong issuer/audience, expired, not yet valid, or
@@ -454,15 +463,24 @@ func tokenFromMetadata(ctx context.Context) (token string, present, duplicate bo
 // first passes the direct-peer rejected-token budget; invalid/admissibility
 // rejections consume that separate budget, while successful validation and
 // operational validator errors do not.
-func (a *Authenticator) identify(ctx context.Context, bearer string, present bool, peerKey string) (*session.Principal, error) {
+func (a *Authenticator) identify(ctx context.Context, bearer string, present bool, peerKey string) (*session.Principal, apiaudit.TokenIdentity, error) {
 	if !a.cfg.identityConfigured() {
-		return nil, nil
+		return nil, apiaudit.TokenIdentity{}, nil
 	}
 	if !present {
-		return nil, ErrInvalidToken
+		return nil, apiaudit.TokenIdentity{}, ErrInvalidToken
 	}
+	// token is the verified token's own identity, when the validator offers
+	// it; it is kept only for an admitted principal.
+	var token apiaudit.TokenIdentity
 	validate := func() (*session.Principal, error) {
-		p, err := a.cfg.Validator.Validate(ctx, bearer)
+		var p *session.Principal
+		var err error
+		if tv, ok := a.cfg.Validator.(TokenIdentityValidator); ok {
+			p, token, err = tv.ValidateTokenIdentity(ctx, bearer)
+		} else {
+			p, err = a.cfg.Validator.Validate(ctx, bearer)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -471,16 +489,23 @@ func (a *Authenticator) identify(ctx context.Context, bearer string, present boo
 		}
 		return p, nil
 	}
+	var p *session.Principal
+	var err error
 	if a.rejectedLimiters == nil {
-		return validate()
+		p, err = validate()
+	} else {
+		var allowed bool
+		p, allowed, err = a.rejectedLimiters.allowValidation(ctx, peerKey, validate, func(err error) bool {
+			return errors.Is(err, ErrInvalidToken)
+		})
+		if !allowed {
+			return nil, apiaudit.TokenIdentity{}, errRejectedRateLimit
+		}
 	}
-	p, allowed, err := a.rejectedLimiters.allowValidation(ctx, peerKey, validate, func(err error) bool {
-		return errors.Is(err, ErrInvalidToken)
-	})
-	if !allowed {
-		return nil, errRejectedRateLimit
+	if err != nil || p == nil {
+		return nil, apiaudit.TokenIdentity{}, err
 	}
-	return p, err
+	return p, token, nil
 }
 
 // admissiblePrincipal reports whether a validator's verdict is a principal the
@@ -608,13 +633,13 @@ func (a *Authenticator) observeAuthentication(ctx context.Context, outcome authO
 // the bearer presented as an access token, which verified the principal when
 // it is non-nil. The access token's own type keeps it from being swapped with
 // the static token.
-func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principal, identitybroker.Token, error) {
+func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principal, identitybroker.Token, apiaudit.TokenIdentity, error) {
 	bearer, present, duplicate := tokenFromMetadata(ctx)
 	if duplicate {
 		if a.cfg.authEnabled() || a.cfg.identityConfigured() {
 			a.observeAuthentication(ctx, authOutcomeRejected, authCategoryDuplicateAuthorization, authTransportGRPC, authStatusGRPCUnauthenticated)
 		}
-		return "", nil, identitybroker.Token{}, status.Error(codes.Unauthenticated, "duplicate authorization metadata")
+		return "", nil, identitybroker.Token{}, apiaudit.TokenIdentity{}, status.Error(codes.Unauthenticated, "duplicate authorization metadata")
 	}
 	staticTok := ""
 	if a.cfg.authEnabled() {
@@ -624,7 +649,7 @@ func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principa
 				category = authCategoryMissingBearer
 			}
 			a.observeAuthentication(ctx, authOutcomeRejected, category, authTransportGRPC, authStatusGRPCUnauthenticated)
-			return "", nil, identitybroker.Token{}, bearerRejected()
+			return "", nil, identitybroker.Token{}, apiaudit.TokenIdentity{}, bearerRejected()
 		}
 		staticTok = bearer
 	}
@@ -632,7 +657,7 @@ func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principa
 	if pr, ok := peer.FromContext(ctx); ok && pr.Addr != nil {
 		peerKey = clientKeyFromAddr(pr.Addr.String())
 	}
-	p, err := a.identify(ctx, bearer, present, peerKey)
+	p, token, err := a.identify(ctx, bearer, present, peerKey)
 	if err != nil {
 		identityErr := identityStatus(err)
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errRejectedRateLimit) {
@@ -651,14 +676,14 @@ func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principa
 			}
 			a.observeAuthentication(ctx, outcome, category, authTransportGRPC, statusText)
 		}
-		return "", nil, identitybroker.Token{}, identityErr
+		return "", nil, identitybroker.Token{}, apiaudit.TokenIdentity{}, identityErr
 	}
 	if a.cfg.identityConfigured() {
 		a.observeAuthentication(ctx, authOutcomeAccepted, authCategoryValidatedIdentity, authTransportGRPC, authStatusGRPCOK)
 	} else if a.cfg.authEnabled() {
 		a.observeAuthentication(ctx, authOutcomeAccepted, authCategoryStaticBearer, authTransportGRPC, authStatusGRPCOK)
 	}
-	return staticTok, p, identitybroker.NewToken(bearer), nil
+	return staticTok, p, identitybroker.NewToken(bearer), token, nil
 }
 
 // admitGRPC authenticates and rate limits a gRPC call to method and records
@@ -666,7 +691,7 @@ func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principa
 // request's audit record, the verified principal (nil when identity is off),
 // and the presented bearer, as authGRPC does.
 func (a *Authenticator) admitGRPC(ctx context.Context, method string) (context.Context, *session.Principal, identitybroker.Token, error) {
-	tok, p, bearer, err := a.authGRPC(ctx)
+	tok, p, bearer, token, err := a.authGRPC(ctx)
 	if err == nil {
 		err = a.rateGRPC(ctx, tok, p)
 	}
@@ -679,7 +704,7 @@ func (a *Authenticator) admitGRPC(ctx context.Context, method string) (context.C
 		// authGRPC returns a principal only for a bearer it verified, so a
 		// call refused only by the rate limit still names its caller.
 		if p != nil {
-			req.Owner, req.Token = p, apiaudit.TokenIdentityOf(bearer.Value())
+			req.Owner, req.Token = p, token
 		}
 		ctx = apiaudit.WithRequest(ctx, a.cfg.Audit.APIRequest(req))
 	}
@@ -813,12 +838,14 @@ func (s principalStream) Context() context.Context { return s.ctx }
 // remain reachable without credentials and are never rate limited.
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		record := func(c codes.Code, p *session.Principal, bearer string) string { return a.recordHTTP(r, c, p, bearer) }
+		record := func(c codes.Code, p *session.Principal, token apiaudit.TokenIdentity) string {
+			return a.recordHTTP(r, c, p, token)
+		}
 		bearer, present := bearerFromAuthValue(r.Header.Get("Authorization"))
 		token := ""
 		if a.cfg.authEnabled() {
 			if !present || !constantTimeTokenMatch(bearer, a.cfg.AuthToken) {
-				record(codes.Unauthenticated, nil, "")
+				record(codes.Unauthenticated, nil, apiaudit.TokenIdentity{})
 				category := authCategoryInvalidToken
 				if !present {
 					category = authCategoryMissingBearer
@@ -830,9 +857,9 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			}
 			token = bearer
 		}
-		principal, err := a.identify(r.Context(), bearer, present, clientKeyFromAddr(r.RemoteAddr))
+		principal, tokenIdentity, err := a.identify(r.Context(), bearer, present, clientKeyFromAddr(r.RemoteAddr))
 		if err != nil {
-			record(status.Code(identityStatus(err)), nil, "")
+			record(status.Code(identityStatus(err)), nil, apiaudit.TokenIdentity{})
 			if errors.Is(err, context.Canceled) {
 				// HTTP has no standard cancellation status. Use 408 without an auth
 				// challenge: this is the caller ending its request, not bad credentials.
@@ -883,12 +910,12 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 				key = clientKeyFromAddr(r.RemoteAddr)
 			}
 			if !a.limiters.allow(key) {
-				record(codes.ResourceExhausted, principal, bearer)
+				record(codes.ResourceExhausted, principal, tokenIdentity)
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}
 		}
-		if id := record(codes.OK, principal, bearer); id != "" {
+		if id := record(codes.OK, principal, tokenIdentity); id != "" {
 			r = r.WithContext(apiaudit.WithRequest(r.Context(), id))
 		}
 		if principal != nil {
@@ -902,16 +929,16 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 }
 
 // recordHTTP records the edge's verdict c on r when auditing is on, naming
-// p, verified by bearer, when the request was admitted with one, and
+// p and its verified token when the request was admitted with one, and
 // returns the record's AuditID.
-func (a *Authenticator) recordHTTP(r *http.Request, c codes.Code, p *session.Principal, bearer string) string {
+func (a *Authenticator) recordHTTP(r *http.Request, c codes.Code, p *session.Principal, token apiaudit.TokenIdentity) string {
 	if a.cfg.Audit == nil {
 		return ""
 	}
 	req := apiaudit.Request{Transport: string(authTransportHTTP), Method: r.Method, Path: r.URL.Path, Peer: r.RemoteAddr}
 	req.Outcome, req.Code = auditVerdict(c)
 	if p != nil {
-		req.Owner, req.Token = p, apiaudit.TokenIdentityOf(bearer)
+		req.Owner, req.Token = p, token
 	}
 	return a.cfg.Audit.APIRequest(req)
 }

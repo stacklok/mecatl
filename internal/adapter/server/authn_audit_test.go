@@ -41,8 +41,20 @@ func auditBearer(sub string) string {
 	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + "." + auditSecret
 }
 
-// auditValidator admits the bearers it knows, as the owners they name.
+// auditValidator admits the bearers it knows, as the owners they name,
+// and reports each one's token identity as AS-1 issued it, as the real
+// validator does from the claims it verified.
 type auditValidator map[string]*session.Principal
+
+var _ server.TokenIdentityValidator = auditValidator{}
+
+func (v auditValidator) ValidateTokenIdentity(ctx context.Context, bearer string) (*session.Principal, apiaudit.TokenIdentity, error) {
+	p, err := v.Validate(ctx, bearer)
+	if err != nil {
+		return nil, apiaudit.TokenIdentity{}, err
+	}
+	return p, apiaudit.TokenIdentity{Issuer: "https://as1.example.com", Subject: "as1-" + p.Subject, ClientID: "mecatui", ID: "jti-" + p.Subject}, nil
+}
 
 func (v auditValidator) Validate(_ context.Context, bearer string) (*session.Principal, error) {
 	if p, ok := v[bearer]; ok {
@@ -189,8 +201,9 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 			field(l, "data", "transport") != "grpc" {
 			t.Errorf("GetSession request %d = %v, want %+v", i, l, want)
 		}
-		if want.owner != "" && (field(l, "subjects", "user_client_id") != "mecatui" || field(l, "metadata", "extra", auditsink.ExtraProvenance, "user_id") != "verified") {
-			t.Errorf("GetSession request %d names no verified client: %v", i, l)
+		if want.owner != "" && (field(l, "subjects", "user_client_id") != "mecatui" || field(l, "metadata", "extra", auditsink.ExtraProvenance, "user_id") != "verified" ||
+			field(l, "data", "access_token", "jti") != "jti-"+want.owner) {
+			t.Errorf("GetSession request %d names no verified client or token: %v", i, l)
 		}
 		if subjects, _ := field(l, "subjects").(map[string]any); want.owner == "" && len(subjects) != 0 {
 			t.Errorf("refused GetSession request names %v", field(l, "subjects"))
