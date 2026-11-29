@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
@@ -676,47 +678,53 @@ func (gw *gatewayServe) wantStandInRefusal(t *testing.T, op string, got map[stri
 	}
 }
 
-// wantReportedAttempt waits for the broker's records of op's one attempt,
-// which reports are queued for, and fails t unless the allowing decision
-// has a dispatch and an observed outcome joined to it, with outcome and
-// cause, marked as reported by mecak8s.
-func wantReportedAttempt(t *testing.T, built *app.Built, op string, outcome identitybroker.DecisionOutcome, cause string) {
+// wantReportedAttempt waits for the audit events of op's one attempt in
+// the audit file path, which reports are queued for, and fails t unless the
+// allowing decision has a dispatch and an observed outcome joined to it by
+// its AuditID, with outcome and cause, marked as reported by mecak8s, and
+// naming the decided call and its subjects.
+func wantReportedAttempt(t *testing.T, path, op string, outcome identitybroker.DecisionOutcome, cause string) {
 	t.Helper()
-	sink := built.IdentityBrokerRecords()
-	if sink == nil {
-		t.Fatal("mecak8s built no identity broker record sink")
-	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		var decision identitybroker.DecisionRecord
-		for _, d := range sink.Decisions() {
-			if d.OperationID == op && d.Outcome == identitybroker.OutcomeSuccess {
-				decision = d
+		var decision auditLine
+		var dispatches, outcomes []auditLine
+		for _, ev := range readAuditFile(t, path) {
+			if ev.Component != auditsink.Component || ev.extra(auditsink.ExtraOperationID) != op {
+				continue
 			}
-		}
-		var dispatches []identitybroker.DispatchRecord
-		var outcomes []identitybroker.OutcomeRecord
-		for _, r := range sink.Dispatches() {
-			if r.OperationID == op {
-				dispatches = append(dispatches, r)
-			}
-		}
-		for _, r := range sink.Outcomes() {
-			if r.OperationID == op {
-				outcomes = append(outcomes, r)
+			switch ev.Type {
+			case identitybroker.TypeToolDecision:
+				if ev.Outcome == string(identitybroker.OutcomeSuccess) {
+					decision = ev
+				}
+			case identitybroker.TypeToolDispatch:
+				dispatches = append(dispatches, ev)
+			case identitybroker.TypeToolOutcome:
+				outcomes = append(outcomes, ev)
 			}
 		}
 		if decision.AuditID != "" && len(dispatches) == 1 && len(outcomes) == 1 {
 			d, o := dispatches[0], outcomes[0]
-			for _, r := range []identitybroker.CallReport{d.CallReport, o.CallReport} {
-				if r.DecisionRecord != decision.AuditID || r.AttemptID != decision.AttemptID || r.Mismatch != "" ||
-					r.Cause != cause || r.ReportProvenance != identitybroker.ProvenanceReportedByMecak8s {
-					t.Fatalf("report %+v, want joined to decision %s for attempt %s with cause %q", r, decision.AuditID, decision.AttemptID, cause)
+			attempt := decision.extra(auditsink.ExtraAttemptID)
+			for _, r := range []auditLine{d, o} {
+				if r.Data.DecisionRecord != decision.AuditID || r.extra(auditsink.ExtraAttemptID) != attempt || r.Data.Mismatch != "" ||
+					r.Data.Cause != cause || r.Data.Provenance != string(identitybroker.ProvenanceReportedByMecak8s) {
+					t.Fatalf("report %+v, want joined to decision %s for attempt %s with cause %q", r, decision.AuditID, attempt, cause)
+				}
+				if !maps.Equal(r.Target, decision.Target) || r.Data.Lineage.Run != decision.Data.Lineage.Run ||
+					r.Data.Lineage.RegistrationRecord != decision.Data.Lineage.RegistrationRecord || r.Data.Lineage.Run == "" {
+					t.Fatalf("report target %v lineage %+v, want the decision's %v %+v", r.Target, r.Data.Lineage, decision.Target, decision.Data.Lineage)
+				}
+				for _, k := range []string{identitybroker.SubjectUserID, identitybroker.SubjectAgentSPIFFEID} {
+					if r.Subjects[k] == "" || r.Subjects[k] != decision.Subjects[k] {
+						t.Fatalf("report %s %q, want the decision's %q", k, r.Subjects[k], decision.Subjects[k])
+					}
 				}
 			}
-			if d.Outcome != identitybroker.OutcomeSuccess || o.Outcome != outcome || decision.GatewayToken.ID == "" {
-				t.Fatalf("dispatch %s and outcome %s for decision naming %+v; want success, %s, and the gateway token's jti",
-					d.Outcome, o.Outcome, decision.GatewayToken, outcome)
+			if d.Outcome != string(identitybroker.OutcomeSuccess) || o.Outcome != string(outcome) || decision.Data.GatewayToken.ID == "" {
+				t.Fatalf("dispatch %s and outcome %s for decision naming gateway token %q; want success, %s, and the gateway token's jti",
+					d.Outcome, o.Outcome, decision.Data.GatewayToken.ID, outcome)
 			}
 			return
 		}
@@ -1133,7 +1141,7 @@ func TestIdentityBrokerSessionToolCallThroughGateway(t *testing.T) {
 	// The MCP client reported the attempt, and the broker joined its
 	// dispatch and observed outcome to the decision: dispatched, and
 	// refused before running.
-	wantReportedAttempt(t, built, operation("call-open"), identitybroker.OutcomeFailure, "denied")
+	wantReportedAttempt(t, gw.auditFile, operation("call-open"), identitybroker.OutcomeFailure, "denied")
 
 	// The broker session closes while the next call waits for approval.
 	closeBroker := func() {

@@ -20,13 +20,33 @@ type auditLine struct {
 	Outcome   string            `json:"outcome"`
 	Component string            `json:"component"`
 	Subjects  map[string]string `json:"subjects"`
-	Data      struct {
+	Target    map[string]string `json:"target"`
+	Metadata  struct {
+		Extra map[string]any `json:"extra"`
+	} `json:"metadata"`
+	Data struct {
 		Lineage struct {
-			ParentRecord string `json:"parent_record"`
-			Parent       string `json:"parent_spiffe_id"`
+			ParentRecord       string `json:"parent_record"`
+			Parent             string `json:"parent_spiffe_id"`
+			Run                string `json:"run"`
+			RegistrationRecord string `json:"registration_record"`
+			DelegationRecord   string `json:"delegation_record"`
 		} `json:"lineage"`
+		GatewayToken struct {
+			ID string `json:"jti"`
+		} `json:"gateway_token"`
+		DecisionRecord string `json:"decision_record"`
+		Mismatch       string `json:"mismatch"`
+		Cause          string `json:"cause"`
+		Provenance     string `json:"provenance"`
 	} `json:"data"`
 	Delegation json.RawMessage `json:"delegation"`
+}
+
+// extra returns the event's Metadata.Extra value for key, as text.
+func (e auditLine) extra(key string) string {
+	s, _ := e.Metadata.Extra[key].(string)
+	return s
 }
 
 // credentialShape matches a JWT (three base64url segments starting with a
@@ -34,13 +54,16 @@ type auditLine struct {
 // servers (ory_at_, ory_rt_, ory_ac_).
 var credentialShape = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|ory_(at|rt|ac)_[A-Za-z0-9_-]{8,}`)
 
-// readAuditFile returns the events in the audit file path, oldest first.
+// readAuditFile returns the events in the audit file path, oldest first. It
+// leaves out a last line still being written, so it can be read while
+// records are queued.
 func readAuditFile(t *testing.T, path string) []auditLine {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read the audit file: %v", err)
 	}
+	raw = raw[:bytes.LastIndexByte(raw, '\n')+1]
 	var out []auditLine
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(nil, 1<<20)

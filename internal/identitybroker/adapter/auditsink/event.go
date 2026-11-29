@@ -53,11 +53,19 @@ var (
 )
 
 // The outcome sets of audit.md's table: a lifecycle or decision event is a
-// success, denied, or error; a close only ever succeeds.
+// success, denied, or error; a close only ever succeeds; a reported dispatch
+// is a success or failure, and a reported observed outcome a success,
+// failure, error, or unknown; a refused report is denied.
 var (
 	decisionOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied, ib.OutcomeError}
 	closeOutcomes    = []ib.DecisionOutcome{ib.OutcomeSuccess}
+	dispatchOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeFailure}
+	observedOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown}
+	rejectedOutcomes = []ib.DecisionOutcome{ib.OutcomeDenied}
 )
+
+// toolTargetKeys are the Target keys of an event about one call.
+var toolTargetKeys = []string{audit.TargetKeyType, audit.TargetKeyName, audit.TargetKeyMethod, targetKeyServer}
 
 // profile is what the profile allows for one record type.
 type profile struct {
@@ -77,9 +85,15 @@ var profiles = map[string]profile{
 	ib.TypeDelegation:         {subjects: runOwnerSubjects, outcomes: decisionOutcomes, version: ib.TypeDelegation + "/1"},
 	ib.TypeIDJAG:              {subjects: runOwnerSubjects, outcomes: decisionOutcomes, version: ib.TypeIDJAG + "/1"},
 	ib.TypeToolDecision: {
-		subjects: runOwnerSubjects, outcomes: decisionOutcomes, version: ib.TypeToolDecision + "/1",
-		target: []string{audit.TargetKeyType, audit.TargetKeyName, audit.TargetKeyMethod, targetKeyServer},
+		subjects: runOwnerSubjects, outcomes: decisionOutcomes, version: ib.TypeToolDecision + "/1", target: toolTargetKeys,
 	},
+	ib.TypeToolDispatch: {
+		subjects: runOwnerSubjects, outcomes: dispatchOutcomes, version: ib.TypeToolDispatch + "/1", target: toolTargetKeys,
+	},
+	ib.TypeToolOutcome: {
+		subjects: runOwnerSubjects, outcomes: observedOutcomes, version: ib.TypeToolOutcome + "/1", target: toolTargetKeys,
+	},
+	ib.TypeToolReportRejected: {subjects: runOwnerSubjects, outcomes: rejectedOutcomes, version: ib.TypeToolReportRejected + "/1"},
 }
 
 // targetKeyServer names the MCP server of a tool target.
