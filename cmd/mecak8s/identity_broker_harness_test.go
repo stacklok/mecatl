@@ -587,6 +587,9 @@ type gatewayServe struct {
 	clockOffset atomic.Int64
 	// refusals are the call-binding refusals the vMCP logged.
 	refusals *bindingRefusals
+	// auditFile is where the identity broker's and the embedded gateway's
+	// audit events go.
+	auditFile string
 }
 
 // bindingRefusals is a slog handler that records the reason of each
@@ -743,7 +746,7 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 		issueIDJAGs(c, d)
 		d.IDJAGMaxLifetime = gatewayGrantLifetime
 	})
-	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t)}
+	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl")}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
 	as1HTTP := a.HTTPClient()
 	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
@@ -770,6 +773,7 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(gatewayAS2Issuer, "calendar")},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
+			cfg.IdentityBrokerAuditFile = gw.auditFile
 			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
 			if edit != nil {
 				edit(cfg)

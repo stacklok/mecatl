@@ -230,6 +230,9 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 	config.SigningKeyFile, config.FallbackKeyFiles = declaration.SigningKeyFile, append([]string(nil), declaration.FallbackKeyFiles...)
 	if identity.entry != nil && identity.clientKeySetFile != "" {
 		config.BrokerClient = &mcpbroker.ToolHiveBrokerClient{ID: identitybroker.BrokerClientID, KeySetFile: identity.clientKeySetFile}
+		// The embedded gateway records each call it serves beside the
+		// identity broker's records.
+		config.Audit = &mcpbroker.ToolHiveAudit{LogFile: cfg.IdentityBrokerAuditFile}
 	}
 	config.AS1Trust = identity.as1Trust
 	config.TestSeam = cfg.MCPBrokerTestSeam

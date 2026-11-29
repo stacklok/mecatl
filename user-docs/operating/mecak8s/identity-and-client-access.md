@@ -570,6 +570,76 @@ then file-less. To give them files, use the
 (`redis.filesystem.enabled`) or [Kubernetes execution](native-execution.md)
 (`execution.enabled`); both keep session files outside the pod's filesystem.
 
+### Collect the broker's audit records
+
+`mecak8s` writes the identity broker's audit records to standard output, one
+JSON audit event per line in the toolhive-core audit format, which your log
+collector picks up with the pod's other output. Each records who acted and for
+whom: session opens and closes, agent registrations, delegations from one
+agent to another, ID-JAG issuance, and each gateway call's decision. When
+protected MCP servers are served through the
+[embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
+an event for each request it serves, naming the acting agent. Records carry
+credentials only by issuer and token ID, never their values. Keep registration
+and delegation events at least as long as any event that refers to them:
+later events name them by their `audit_id`.
+
+The broker waits until a record is written before it opens a session, admits
+an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
+When the destination fails or takes longer than 10 seconds to accept that
+record, the operation changes nothing and fails with reason
+`record_not_accepted`, so a stalled destination also stops agents and helpers
+from starting:
+
+- A session open that used the client's access token fails as unauthenticated,
+  because the token is spent. The client refreshes the token and opens again;
+  a second such failure for the same caller within a minute fails as
+  unavailable.
+- Any other session open, an ID-JAG, or a gateway call fails as unavailable and
+  is retried.
+- A new helper or team member whose first registration or delegation report
+  fails does not run.
+
+Closes and refusals take effect without waiting. The broker sends their records
+in the background, and `mecak8s` logs any it could not deliver.
+
+A log shipper reading standard output can drop records under load or when it
+restarts. To have the broker's records on disk before it acts, pass
+`--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
+volume at that path. The broker syncs each of its records to the file before
+it acts, so a call's decision is on disk before the call is sent. The embedded
+MCP gateway's events go to the same file but are not synced, so a crash can
+lose its most recent ones. `mecak8s` can still change the file, so have a
+collector ship it promptly to storage that `mecak8s` cannot change.
+
+#### Read the records
+
+Each line is one event, and records are never edited. A record whose
+`metadata.extra["mecatl.supersedes"]` names another record's
+`audit_id` cancels it: the earlier event did not take effect. For
+example, the broker withheld a gateway token because it could not confirm the
+call's decision was written. Leave cancelled records out when you count or
+alert on successes:
+
+```sh
+jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
+       | map(select(.audit_id as $id | $cancelled | index($id) | not))' audit.log
+```
+
+Records about the same call attempt share `metadata.extra["mecatl.attempt_id"]`.
+The `mecatl.supersedes` link holds even after records from several files are
+merged or re-sorted.
+
+A `mecatl_tool_decision` with outcome `success` means the broker allowed the
+call and issued its gateway token. It does not mean the call ran. The MCP
+gateway's events (`component` `vmcp-server`) record whether the gateway served
+the request; a tool that failed inside a successful response is still
+`success` there.
+
+`metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
+`verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
+verified record), `reported:mecak8s`, or `unavailable`.
+
 ### Rotate keys with the chart
 
 `mecak8s` reads every key only at startup, so each rotation step ends with a

@@ -38,7 +38,7 @@ var (
 // queued, one at a time, each within recordTimeout. A drainer goroutine runs
 // only while records wait, so an idle broker runs none.
 //
-// Shortcut: the queue is in memory and bounded; a record dropped when it is full, left at Close, or lost with the process is only reported as a delivery failure, and records are numbered where the sink receives them, not where they are emitted; removed by #2848 (lossless delivery) and #2808 (gap detection).
+// Shortcut: the queue is in memory and bounded; a record dropped when it is full, left at Close, or lost with the process is only reported as a delivery failure, and records are not numbered; removed by #2848 (lossless delivery) and #2808 (gap detection).
 type recordQueue struct {
 	// send records one record; failures are reported by send itself.
 	send func(context.Context, Record)
