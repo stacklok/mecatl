@@ -27,7 +27,13 @@ import (
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
-const gatewayTestTool = "github.pull_request_read"
+const (
+	gatewayTestTool = "github.pull_request_read"
+	// gatewayTestRun needs percent-encoding in a baggage value.
+	gatewayTestRun = "run 42"
+	// gatewayTestBaggage is the baggage header naming gatewayTestRun.
+	gatewayTestBaggage = "mecatl.run_id=run%2042"
+)
 
 // sentRequest is a request as it left the gateway call's transport.
 type sentRequest struct {
@@ -93,6 +99,7 @@ func (f *gatewayFixture) request(attemptID string) GatewayCallRequest {
 		Token:           identitybroker.NewToken(f.token),
 		OperationID:     "op_test",
 		AttemptID:       attemptID,
+		RunID:           gatewayTestRun,
 		Tool:            gatewayTestTool,
 		Arguments:       args,
 		ArgumentsSHA256: sum,
@@ -192,11 +199,14 @@ func TestSendGatewayCallAttachesTokenAndMetaToEveryRequest(t *testing.T) {
 		t.Fatal("no session was closed")
 	}
 
-	// On the wire: the token only in Authorization, and the client declares
-	// URL elicitation and nothing else.
+	// On the wire: the token only in Authorization, the run in the baggage
+	// header, and the client declares URL elicitation and nothing else.
 	for _, r := range f.wire.requests() {
 		if r.header.Get("Authorization") != "Bearer "+f.token {
 			t.Fatalf("%s request without the bearer token", r.method)
+		}
+		if got := r.header.Values("Baggage"); !slices.Equal(got, []string{gatewayTestBaggage}) {
+			t.Fatalf("%s request baggage = %q, want %q", r.method, got, gatewayTestBaggage)
 		}
 		headers := r.header.Clone()
 		headers.Del("Authorization")
@@ -214,6 +224,18 @@ func TestSendGatewayCallAttachesTokenAndMetaToEveryRequest(t *testing.T) {
 				t.Fatalf("capabilities = %s, want URL elicitation only", got)
 			}
 		}
+	}
+}
+
+// TestSendGatewayCallWithoutARunSendsNothing pins that a call naming no run
+// is not sent: the run ID goes in the trace headers of every request.
+func TestSendGatewayCallWithoutARunSendsNothing(t *testing.T) {
+	f := newGatewayFixture(t)
+	req := f.request("att_norun")
+	req.RunID = ""
+	wantAttempt(t, SendGatewayCall(t.Context(), req), GatewayAttemptNotSent, "", 0)
+	if sent := f.wire.requests(); len(sent) != 0 {
+		t.Fatalf("%d requests sent for a call with no run", len(sent))
 	}
 }
 
