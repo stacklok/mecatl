@@ -13,6 +13,12 @@ import (
 // it is dropped and reported.
 const maxQueued = 1024
 
+// admittedReserve is how many of maxQueued only events about admitted
+// requests may fill: a refusal is dropped once fewer remain. Refusals come
+// from anyone who reaches the API, so a flood of them must not crowd out the
+// records of who was let in and which sessions they reached.
+const admittedReserve = maxQueued / 4
+
 // writeTimeout bounds the write of one event, as the broker's records are.
 const writeTimeout = 10 * time.Second
 
@@ -25,7 +31,7 @@ var (
 // from the request that caused them, so no request waits on the
 // destination. A drainer goroutine runs only while events wait.
 //
-// Shortcut: the queue is in memory and bounded; an event dropped when it is full, left at close, or lost with the process is only reported to the diagnostics, and events are not numbered; removed by #2848 (lossless delivery) and #2808 (gap detection).
+// Shortcut: the queue is in memory and bounded; an event dropped when it is full, left at close, or lost with the process is only reported to the diagnostics, and events are not numbered; removed by #2848 (lossless delivery and gap detection).
 type queue struct {
 	w          EventWriter
 	notWritten func(typ, id string, err error)
@@ -41,14 +47,19 @@ func newQueue(w EventWriter, notWritten func(typ, id string, err error)) *queue 
 	return &queue{w: w, notWritten: notWritten}
 }
 
-// push queues ev, or reports it dropped when the queue is full or closed.
-func (q *queue) push(ev *audit.AuditEvent) {
+// push queues ev, or reports it dropped when the queue is closed or full;
+// a refusal finds the queue full once only admittedReserve slots remain.
+func (q *queue) push(ev *audit.AuditEvent, refusal bool) {
+	limit := maxQueued
+	if refusal {
+		limit -= admittedReserve
+	}
 	q.mu.Lock()
 	var err error
 	switch {
 	case q.closed:
 		err = errQueueClosed
-	case len(q.items) >= maxQueued:
+	case len(q.items) >= limit:
 		err = errQueueFull
 	}
 	if err != nil {

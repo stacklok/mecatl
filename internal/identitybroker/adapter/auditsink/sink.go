@@ -23,7 +23,7 @@ const (
 	Component = "mecatl-broker"
 	// Profile names the AuditEvent profile and its version, in
 	// Metadata.Extra["mecatl.profile"].
-	Profile = "mecatl-agent-identity/1"
+	Profile = identitybroker.AuditProfile
 )
 
 // Origin says where the sink records: the recording replica, the deployment,
@@ -83,20 +83,14 @@ func (s *Sink) Record(ctx context.Context, rec identitybroker.Record) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotWritten, err)
 	}
-	return s.WriteEvent(ctx, ev)
-}
-
-// WriteEvent writes ev, an event another Mecatl component built in the
-// profile, to the sink's destination, one record at a time with the broker's
-// own, so records sharing a destination never interleave. It returns as
-// Record does.
-func (s *Sink) WriteEvent(ctx context.Context, ev *audit.AuditEvent) error {
 	return s.write(ctx, ev, true)
 }
 
-// AppendEvent writes ev as WriteEvent does, but does not sync the
-// destination: it is for an event nothing waits on. The next record synced
-// to the destination makes ev durable too.
+// AppendEvent writes ev, an event another Mecatl component built in the
+// profile, to the sink's destination, one record at a time with the broker's
+// own, so records sharing a destination never interleave. It does not sync
+// the destination, so it is for an event nothing waits on: the next record
+// synced makes ev durable too. It returns as Record does.
 func (s *Sink) AppendEvent(ctx context.Context, ev *audit.AuditEvent) error {
 	return s.write(ctx, ev, false)
 }

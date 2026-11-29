@@ -779,6 +779,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		}
 	}()
 	diag := cfg.diag()
+	// Shortcut: mecak8s's own audit events share the broker's destination, flag, and lifecycle, so they are recorded only with the broker on; removed by #2807 (the broker runs as its own service).
 	apiAudit := apiaudit.New(sink, apiaudit.Origin{Replica: auditReplica(), Deployment: config.Audience}, diag)
 	opts := []identitybroker.Option{
 		identitybroker.WithRecorder(sink),

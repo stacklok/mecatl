@@ -992,11 +992,12 @@ type Config struct {
 	// mecak8s sets it.
 	IdentityBrokerConfigFile string
 	// IdentityBrokerAuditFile is the absolute path of the file the identity
-	// broker's records and the embedded gateway's audit events are appended
-	// to, as toolhive-core audit events; empty writes them to standard
-	// output. Each broker record
-	// is synced to the file before the broker treats it as accepted. Only
-	// allowed with IdentityBroker.
+	// broker's records, mecak8s's own API request and session ownership
+	// events, and the embedded gateway's audit events are appended to, as
+	// toolhive-core audit events; empty writes them to standard output. Each
+	// broker record is synced to the file before the broker treats it as
+	// accepted; the others are not synced on their own. Only allowed with
+	// IdentityBroker.
 	IdentityBrokerAuditFile string
 	// identityBrokerAuditWriter replaces the identity broker's audit
 	// destination in tests, so they can make it fail or stall; the embedded

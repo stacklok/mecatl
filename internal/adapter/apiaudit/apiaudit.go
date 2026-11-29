@@ -9,13 +9,13 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stacklok/toolhive-core/audit"
 
 	"github.com/stacklok/mecatl/engine/port"
@@ -25,28 +25,16 @@ import (
 
 // Component is the Component, and the clock, of every event this package
 // records; it is the component reported:mecak8s names.
-const Component = "mecak8s"
-
-// The profile's name and the Metadata.Extra keys mecak8s's events carry,
-// the same as the broker's sink writes; a test pins that they agree.
-const (
-	profile         = "mecatl-agent-identity/1"
-	extraProfile    = "mecatl.profile"
-	extraProvenance = "mecatl.provenance"
-	extraOccurredAt = "mecatl.occurred_at"
-	extraClock      = "mecatl.clock"
-	extraReplica    = "mecatl.replica"
-	extraDeployment = "mecatl.deployment"
-)
+const Component = ib.ComponentMecak8s
 
 // The event types mecak8s records.
 const (
 	// TypeAPIRequest records one API request: whether the API admitted it,
 	// and who it was admitted for. It does not record what the request did.
 	TypeAPIRequest = "mecatl_api_request"
-	// TypeSessionOwnership records one check that the caller owns a host
-	// session, made for an API request.
-	TypeSessionOwnership = "mecatl_session_ownership_check"
+	// TypeSessionOwnershipCheck records one check that the caller owns a
+	// host session, made for an API request.
+	TypeSessionOwnershipCheck = "mecatl_session_ownership_check"
 )
 
 // The Target values of mecak8s's events.
@@ -59,12 +47,17 @@ const (
 // from the caller, a refused one included.
 const maxTargetBytes = 512
 
+// sourceInProcess is the Source value of an event mecak8s records about its
+// own work, as the broker's in-process events: who called is a subject,
+// never the source.
+const sourceInProcess = "in-process"
+
 // The fixed outcomes of each event type: a request is admitted (success),
 // refused (denied), or could not be checked (error); a session ownership
 // check passes (success) or fails (denied).
 var outcomes = map[string][]string{
-	TypeAPIRequest:       {audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeError},
-	TypeSessionOwnership: {audit.OutcomeSuccess, audit.OutcomeDenied},
+	TypeAPIRequest:            {audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeError},
+	TypeSessionOwnershipCheck: {audit.OutcomeSuccess, audit.OutcomeDenied},
 }
 
 // The Subjects keys each event type records, every one with a provenance
@@ -76,13 +69,15 @@ var subjectKeys = map[string][]string{
 		ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUserIssuer, ib.SubjectUserID,
 		ib.SubjectUserClientID, ib.SubjectUserClientIssuer,
 	},
-	TypeSessionOwnership: {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
+	TypeSessionOwnershipCheck: {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
 }
 
 // TokenIdentity is the verified access token's own identity: its issuer and
-// subject, and the client it was issued to. A zero field is unavailable.
+// subject, the client it was issued to, and its token ID, which joins the
+// request to the broker's session open that converted the same token. A zero
+// field is unavailable.
 type TokenIdentity struct {
-	Issuer, Subject, ClientID string
+	Issuer, Subject, ClientID, ID string
 }
 
 // Request is one API request at mecak8s's edge.
@@ -197,13 +192,33 @@ func (r *Recorder) APIRequest(req Request) string {
 		subjects[ib.SubjectUserClientIssuer] = req.Token.Issuer
 	}
 	addOwner(subjects, req.Owner)
-	data := struct {
-		Version   string `json:"version"`
-		Code      string `json:"code,omitempty"`
-		Transport string `json:"transport"`
-	}{Version: TypeAPIRequest + "/1", Code: req.Code, Transport: req.Transport}
+	data := apiRequestData{Version: TypeAPIRequest + "/1", Code: req.Code, Transport: req.Transport}
+	if req.Token.ID != "" {
+		data.AccessToken = &tokenRef{Issuer: req.Token.Issuer, ID: req.Token.ID}
+	}
 	source := audit.EventSource{Type: audit.SourceTypeNetwork, Value: req.Peer}
-	return r.record(TypeAPIRequest, req.Outcome, source, subjects, target, data)
+	// A request refused before anyone was verified may fill only part of
+	// the queue, so a flood of them cannot crowd out the records of
+	// admitted requests.
+	refusal := req.Owner == nil && req.Outcome != audit.OutcomeSuccess
+	return r.record(TypeAPIRequest, req.Outcome, source, subjects, target, data, refusal)
+}
+
+// apiRequestData is the Data of a TypeAPIRequest event.
+type apiRequestData struct {
+	Version   string `json:"version"`
+	Code      string `json:"code,omitempty"`
+	Transport string `json:"transport"`
+	// AccessToken is the verified access token's (iss, jti), never its
+	// value; the broker's session open names the token it converted the
+	// same way.
+	AccessToken *tokenRef `json:"access_token,omitempty"`
+}
+
+// tokenRef is a credential's (iss, jti).
+type tokenRef struct {
+	Issuer string `json:"iss"`
+	ID     string `json:"jti"`
 }
 
 // SessionOwnership records that the caller of ctx's API request was found
@@ -223,10 +238,10 @@ func (r *Recorder) SessionOwnership(ctx context.Context, hostSessionID string, o
 	data := struct {
 		Version    string `json:"version"`
 		APIRequest string `json:"api_request"`
-	}{Version: TypeSessionOwnership + "/1", APIRequest: request}
-	source := audit.EventSource{Type: audit.SourceTypeLocal, Value: Component}
+	}{Version: TypeSessionOwnershipCheck + "/1", APIRequest: request}
+	source := audit.EventSource{Type: audit.SourceTypeLocal, Value: sourceInProcess}
 	target := map[string]string{audit.TargetKeyType: targetTypeSession, audit.TargetKeyName: bounded(hostSessionID)}
-	r.record(TypeSessionOwnership, outcome, source, subjects, target, data)
+	r.record(TypeSessionOwnershipCheck, outcome, source, subjects, target, data, false)
 }
 
 // addOwner sets the owner subjects from p; a nil p leaves them unavailable.
@@ -237,16 +252,17 @@ func addOwner(subjects map[string]string, p *session.Principal) {
 	}
 }
 
-// record builds the event and queues it, returning its AuditID. An event
-// that breaks the profile is reported, never written.
-func (r *Recorder) record(typ, outcome string, source audit.EventSource, subjects, target map[string]string, data any) string {
+// record builds the event and queues it, returning its AuditID; a refusal
+// may use only the queue's refusal share. An event that breaks the profile
+// is reported, never written.
+func (r *Recorder) record(typ, outcome string, source audit.EventSource, subjects, target map[string]string, data any, refusal bool) string {
 	id := "rec_" + strings.ToLower(rand.Text())
 	ev, err := r.event(id, typ, outcome, source, subjects, target, data)
 	if err != nil {
 		r.notWritten(typ, id, err)
 		return ""
 	}
-	r.queue.push(ev)
+	r.queue.push(ev, refusal)
 	return id
 }
 
@@ -275,12 +291,12 @@ func (r *Recorder) event(id, typ, outcome string, source audit.EventSource, subj
 	ev := audit.NewAuditEventWithID(id, typ, source, outcome, present, Component)
 	ev.LoggedAt = at
 	ev.Metadata.Extra = map[string]any{
-		extraProfile:    profile,
-		extraProvenance: provenance,
-		extraOccurredAt: at.Format(time.RFC3339Nano),
-		extraClock:      Component,
-		extraReplica:    cmp.Or(r.origin.Replica, string(ib.ProvenanceUnavailable)),
-		extraDeployment: cmp.Or(r.origin.Deployment, string(ib.ProvenanceUnavailable)),
+		ib.ExtraProfile:    ib.AuditProfile,
+		ib.ExtraProvenance: provenance,
+		ib.ExtraOccurredAt: at.Format(time.RFC3339Nano),
+		ib.ExtraClock:      Component,
+		ib.ExtraReplica:    cmp.Or(r.origin.Replica, string(ib.ProvenanceUnavailable)),
+		ib.ExtraDeployment: cmp.Or(r.origin.Deployment, string(ib.ProvenanceUnavailable)),
 	}
 	ev.WithTarget(target)
 	ev.WithData(&msg)
@@ -294,18 +310,21 @@ func (r *Recorder) notWritten(typ, id string, err error) {
 		"type", typ, "audit_id", id, "error", err.Error())
 }
 
+// cutMark ends a value bounded cut.
+const cutMark = "…"
+
 // bounded returns s, a value the caller chose, as valid UTF-8 of at most
-// maxTargetBytes, marked when cut.
+// maxTargetBytes, ending in cutMark when cut.
 func bounded(s string) string {
-	s = strings.ToValidUTF8(s, "�")
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	if len(s) <= maxTargetBytes {
 		return s
 	}
-	cut := maxTargetBytes
+	cut := maxTargetBytes - len(cutMark)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + "…"
+	return s[:cut] + cutMark
 }
 
 // errOutcome is the error of an outcome outside its event type's set.
@@ -315,26 +334,15 @@ func (e errOutcome) Error() string {
 	return "outcome " + e.outcome + " is not one of " + e.typ + "'s"
 }
 
-// TokenIdentityOf reads the issuer, subject, and client of bearer, an access
-// token the API has just verified. It reads the claims without verifying
-// them again, and returns a zero identity for a token that is not a JWT.
+// TokenIdentityOf reads the issuer, subject, client, and token ID of
+// bearer, an access token the API has just verified. It reads the claims
+// without verifying them again, so it must never be given a token the API
+// refused, and returns a zero identity for a token that is not a JWT.
 func TokenIdentityOf(bearer string) TokenIdentity {
-	parts := strings.Split(bearer, ".")
-	if len(parts) != 3 {
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(bearer, claims); err != nil {
 		return TokenIdentity{}
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return TokenIdentity{}
-	}
-	var claims struct {
-		Issuer   any `json:"iss"`
-		Subject  any `json:"sub"`
-		ClientID any `json:"client_id"`
-	}
-	if json.Unmarshal(payload, &claims) != nil {
-		return TokenIdentity{}
-	}
-	str := func(v any) string { s, _ := v.(string); return s }
-	return TokenIdentity{Issuer: str(claims.Issuer), Subject: str(claims.Subject), ClientID: str(claims.ClientID)}
+	str := func(k string) string { s, _ := claims[k].(string); return s }
+	return TokenIdentity{Issuer: str("iss"), Subject: str("sub"), ClientID: str("client_id"), ID: str("jti")}
 }

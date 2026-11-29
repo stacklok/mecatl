@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +38,7 @@ const auditSecret = "planted-signature-value"
 // the company identity in sub_id; the test validator does not verify it.
 func auditBearer(sub string) string {
 	claims, _ := json.Marshal(map[string]any{"iss": "https://as1.example.com", "sub": "as1-" + sub, "client_id": "mecatui"})
-	return "e30." + base64.RawURLEncoding.EncodeToString(claims) + "." + auditSecret
+	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + "." + auditSecret
 }
 
 // auditValidator admits the bearers it knows, as the owners they name.
@@ -106,6 +108,7 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 			LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(allowRules(), nil), Model: "test-model",
 		}),
 		Store:             memstore.New(),
+		EventLog:          memstore.NewEventLog(),
 		Now:               func() time.Time { return time.Unix(0, 0) },
 		OwnershipEnforced: true,
 		Audit:             rec,
@@ -132,27 +135,46 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 	if _, err := client.GetSession(bearerCtx(t.Context(), auditBearer("bob")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.NotFound {
 		t.Fatalf("Bob's GetSession = %v, want NotFound", err)
 	}
-	if _, err := client.GetSession(bearerCtx(t.Context(), "forged."+auditSecret), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("forged GetSession = %v, want Unauthenticated", err)
+	// A bearer the validator refuses, though its claims decode: the record
+	// must name no one from them.
+	if _, err := client.GetSession(bearerCtx(t.Context(), auditBearer("mallory")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("refused GetSession = %v, want Unauthenticated", err)
+	}
+	// A stream's ownership check names the stream's request.
+	stream, err := client.StreamSessionEvents(alice, &mecatlv1.StreamSessionEventsRequest{SessionId: id})
+	if err != nil {
+		t.Fatalf("StreamSessionEvents: %v", err)
+	}
+	for {
+		if _, err := stream.Recv(); err != nil {
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("StreamSessionEvents: %v", err)
+			}
+			break
+		}
 	}
 	rec.Close(t.Context())
 
 	requests := map[string]map[string]any{}
 	var checks []map[string]any
 	var getRequests []map[string]any
+	var streamRequest string
 	for _, l := range buf.lines(t) {
 		switch l["type"] {
 		case apiaudit.TypeAPIRequest:
 			requests[l["audit_id"].(string)] = l
-			if field(l, "target", "method") == mecatlv1.HarnessService_GetSession_FullMethodName {
+			switch field(l, "target", "method") {
+			case mecatlv1.HarnessService_GetSession_FullMethodName:
 				getRequests = append(getRequests, l)
+			case mecatlv1.HarnessService_StreamSessionEvents_FullMethodName:
+				streamRequest = l["audit_id"].(string)
 			}
-		case apiaudit.TypeSessionOwnership:
+		case apiaudit.TypeSessionOwnershipCheck:
 			checks = append(checks, l)
 		}
 	}
-	if len(requests) != 4 || len(getRequests) != 3 {
-		t.Fatalf("%d requests recorded (%d GetSession), want 4 (3)", len(requests), len(getRequests))
+	if len(requests) != 5 || len(getRequests) != 3 || streamRequest == "" {
+		t.Fatalf("%d requests recorded (%d GetSession, stream %q), want 5 (3, one stream)", len(requests), len(getRequests), streamRequest)
 	}
 	for i, want := range []struct {
 		outcome, owner, user, code string
@@ -170,19 +192,28 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 		if want.owner != "" && (field(l, "subjects", "user_client_id") != "mecatui" || field(l, "metadata", "extra", auditsink.ExtraProvenance, "user_id") != "verified") {
 			t.Errorf("GetSession request %d names no verified client: %v", i, l)
 		}
+		if subjects, _ := field(l, "subjects").(map[string]any); want.owner == "" && len(subjects) != 0 {
+			t.Errorf("refused GetSession request names %v", field(l, "subjects"))
+		}
 	}
-	// Alice's create and get each check her session; Bob's get is refused.
-	// The forged request never reached a check.
+	// Alice's requests each check her session, her stream included; Bob's
+	// get is refused. The refused request never reached a check.
 	var outcomes []string
+	streamChecked := false
 	for _, c := range checks {
 		req := requests[field(c, "data", "api_request").(string)]
 		if req == nil || field(c, "target", "name") != id || field(c, "subjects", "owner_id") != field(req, "subjects", "owner_id") {
 			t.Errorf("check %v does not match the request it names (%v)", c, req)
 		}
+		streamChecked = streamChecked || field(c, "data", "api_request") == streamRequest
 		outcomes = append(outcomes, field(c, "subjects", "owner_id").(string)+":"+c["outcome"].(string))
 	}
-	if !containsAll(outcomes, "alice:success", "bob:denied") || containsAny(outcomes, "alice:denied", "bob:success") {
+	if !slices.Contains(outcomes, "alice:success") || !slices.Contains(outcomes, "bob:denied") ||
+		slices.Contains(outcomes, "alice:denied") || slices.Contains(outcomes, "bob:success") {
 		t.Fatalf("ownership checks = %v, want Alice's passed and Bob's refused", outcomes)
+	}
+	if !streamChecked {
+		t.Fatalf("no ownership check names the stream's request %s", streamRequest)
 	}
 }
 
@@ -193,68 +224,61 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func containsAll(set []string, want ...string) bool {
-	for _, w := range want {
-		if !containsAny(set, w) {
-			return false
-		}
-	}
-	return true
-}
+// failingValidator fails every validation with err.
+type failingValidator struct{ err error }
 
-func containsAny(set []string, want ...string) bool {
-	for _, s := range set {
-		for _, w := range want {
-			if s == w {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// unavailableValidator reports the identity provider unreachable.
-type unavailableValidator struct{}
-
-func (unavailableValidator) Validate(context.Context, string) (*session.Principal, error) {
-	return nil, errors.Join(server.ErrIdentityUnavailable)
+func (v failingValidator) Validate(context.Context, string) (*session.Principal, error) {
+	return nil, v.err
 }
 
 // TestHTTPRequestsAreRecordedWithTheirVerdict pins the HTTP edge's records:
-// admitted with the caller and the record on the handler's context, refused
-// with no one, and unchecked when the identity provider is unavailable.
+// admitted with the caller and the record on the handler's context; refused
+// with no one, though the bearer's claims decode; rate limited naming the
+// verified caller; and unchecked when the identity provider is unavailable
+// or the caller ended the request.
 func TestHTTPRequestsAreRecordedWithTheirVerdict(t *testing.T) {
+	alice := auditValidator{auditBearer("alice"): auditAlice}
 	for _, tc := range []struct {
-		name      string
-		validator server.PrincipalValidator
-		bearer    string
-		outcome   string
-		code      string
-		owner     any
+		name     string
+		config   server.SecurityConfig
+		bearer   string
+		requests int
+		outcome  string
+		code     string
+		owner    any
 	}{
-		{"admitted", auditValidator{auditBearer("alice"): auditAlice}, auditBearer("alice"), "success", "", "alice"},
-		{"refused", auditValidator{}, auditBearer("alice"), "denied", "bearer_rejected", nil},
-		{"unavailable", unavailableValidator{}, auditBearer("alice"), "error", "identity_unavailable", nil},
+		{"admitted", server.SecurityConfig{Validator: alice}, auditBearer("alice"), 1, "success", "", "alice"},
+		{"refused", server.SecurityConfig{Validator: auditValidator{}}, auditBearer("alice"), 1, "denied", "bearer_rejected", nil},
+		{"static token refused", server.SecurityConfig{AuthToken: "static"}, auditBearer("alice"), 1, "denied", "bearer_rejected", nil},
+		{"rate limited", server.SecurityConfig{Validator: alice, RateLimit: 0.001, RateBurst: 1}, auditBearer("alice"), 2, "denied", "rate_limited", "alice"},
+		{"unavailable", server.SecurityConfig{Validator: failingValidator{server.ErrIdentityUnavailable}}, auditBearer("alice"), 1, "error", "identity_unavailable", nil},
+		{"canceled", server.SecurityConfig{Validator: failingValidator{context.Canceled}}, auditBearer("alice"), 1, "error", "canceled", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := &auditBuffer{}
 			rec := apiaudit.New(auditsink.New(buf, auditsink.Origin{}), apiaudit.Origin{}, nil)
-			auth := server.NewAuthenticator(server.SecurityConfig{Validator: tc.validator, Audit: rec})
+			tc.config.Audit = rec
+			auth := server.NewAuthenticator(tc.config)
 			var seen string
 			handler := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen = apiaudit.RequestRecord(r.Context())
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			req := httptest.NewRequest(http.MethodGet, "/v1/sessions?q=1", nil)
-			req.RemoteAddr = "10.0.0.9:4000"
-			req.Header.Set("Authorization", "Bearer "+tc.bearer)
-			handler.ServeHTTP(httptest.NewRecorder(), req)
+			for range tc.requests {
+				req := httptest.NewRequest(http.MethodGet, "/v1/sessions?q=1", nil)
+				req.RemoteAddr = "10.0.0.9:4000"
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+				handler.ServeHTTP(httptest.NewRecorder(), req)
+			}
 			rec.Close(t.Context())
 			lines := buf.lines(t)
-			if len(lines) != 1 {
-				t.Fatalf("%d records, want 1", len(lines))
+			if len(lines) != tc.requests {
+				t.Fatalf("%d records, want %d", len(lines), tc.requests)
 			}
-			l := lines[0]
+			l := lines[len(lines)-1]
+			if subjects, _ := field(l, "subjects").(map[string]any); tc.owner == nil && len(subjects) != 0 {
+				t.Fatalf("a request refused before verification names %v", field(l, "subjects"))
+			}
 			if l["outcome"] != tc.outcome || field(l, "data", "code") != nilIfEmpty(tc.code) || field(l, "subjects", "owner_id") != tc.owner ||
 				field(l, "target", "method") != "GET" || field(l, "target", "endpoint") != "/v1/sessions" || field(l, "source", "value") != "10.0.0.9:4000" {
 				t.Fatalf("record = %v", l)

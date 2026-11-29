@@ -612,8 +612,14 @@ restarts. To have the broker's records on disk before it acts, pass
 volume at that path. The broker syncs each of its records to the file before
 it acts, so a call's decision is on disk before the call is sent. `mecak8s`'s
 own records and the embedded MCP gateway's events go to the same file without
-a sync of their own, so a crash can lose the most recent ones. `mecak8s` can still change the file, so have a
-collector ship it promptly to storage that `mecak8s` cannot change.
+a sync of their own, so a crash can lose the most recent ones. `mecak8s` can
+still change the file, so have a collector ship it promptly to storage that
+`mecak8s` cannot change.
+
+`mecak8s` records every request that reaches its API, refused ones included, so
+audit volume grows with unauthenticated traffic. Rate-limit that traffic in the
+service mesh or ingress in front of `mecak8s`; when its own queue of records is
+full, `mecak8s` drops refused requests first and logs each record it drops.
 
 #### Read the records
 
@@ -695,9 +701,6 @@ jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map({session: .target.name, owner: .subjects.owner_id,
               request: $req[.data.api_request].target})' audit.log
 ```
-
-Each request of a gateway call also names the call's run in the W3C `baggage`
-header, as `mecatl.run_id`, for traces that cross the gateway.
 
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:

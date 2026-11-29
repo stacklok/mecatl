@@ -676,7 +676,9 @@ func (a *Authenticator) admitGRPC(ctx context.Context, method string) (context.C
 			req.Peer = pr.Addr.String()
 		}
 		req.Outcome, req.Code = auditVerdict(status.Code(err))
-		if err == nil && p != nil {
+		// authGRPC returns a principal only for a bearer it verified, so a
+		// call refused only by the rate limit still names its caller.
+		if p != nil {
 			req.Owner, req.Token = p, apiaudit.TokenIdentityOf(bearer.Value())
 		}
 		ctx = apiaudit.WithRequest(ctx, a.cfg.Audit.APIRequest(req))
@@ -881,7 +883,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 				key = clientKeyFromAddr(r.RemoteAddr)
 			}
 			if !a.limiters.allow(key) {
-				record(codes.ResourceExhausted, nil, "")
+				record(codes.ResourceExhausted, principal, bearer)
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}

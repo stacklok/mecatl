@@ -31,7 +31,7 @@ func token(t *testing.T, claims map[string]any) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "e30." + base64.RawURLEncoding.EncodeToString(b) + "." + secret
+	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(b) + "." + secret
 }
 
 // diagLog records diagnostics.
@@ -124,7 +124,7 @@ func extra(t *testing.T, line map[string]any) map[string]any {
 
 func TestAnAdmittedRequestNamesItsCallerVerified(t *testing.T) {
 	r, buf, _ := newRecorder(t)
-	bearer := token(t, map[string]any{"iss": "https://as1.example.com", "sub": "u-alice-91", "client_id": "mecatui"})
+	bearer := token(t, map[string]any{"iss": "https://as1.example.com", "sub": "u-alice-91", "client_id": "mecatui", "jti": "at-1"})
 	id := r.APIRequest(Request{
 		Transport: "grpc", Method: "/mecatl.v1.Harness/CreateSession", Peer: "10.0.0.7:5123",
 		Outcome: audit.OutcomeSuccess, Owner: owner, Token: TokenIdentityOf(bearer),
@@ -167,6 +167,11 @@ func TestAnAdmittedRequestNamesItsCallerVerified(t *testing.T) {
 	target, _ := l["target"].(map[string]any)
 	if target["type"] != "api" || target["method"] != "/mecatl.v1.Harness/CreateSession" || len(target) != 2 {
 		t.Errorf("target = %v", target)
+	}
+	data, _ := l["data"].(map[string]any)
+	ref, _ := data["access_token"].(map[string]any)
+	if ref["iss"] != "https://as1.example.com" || ref["jti"] != "at-1" || len(ref) != 2 {
+		t.Errorf("data.access_token = %v, want the token's (iss, jti)", data["access_token"])
 	}
 	if strings.Contains(mustJSON(t, lines), secret) {
 		t.Fatal("a record holds the token")
@@ -229,23 +234,9 @@ func TestAnOwnershipCheckReferencesItsRequest(t *testing.T) {
 		target, _ := l["target"].(map[string]any)
 		data, _ := l["data"].(map[string]any)
 		subjects, _ := l["subjects"].(map[string]any)
-		if l["type"] != TypeSessionOwnership || l["outcome"] != want.outcome || target["type"] != "session" || target["name"] != want.session ||
+		if l["type"] != TypeSessionOwnershipCheck || l["outcome"] != want.outcome || target["type"] != "session" || target["name"] != want.session ||
 			data["api_request"] != req || subjects["owner_id"] != owner.Subject || len(subjects) != 2 {
 			t.Errorf("check %d = %v, want %s %s referencing %s", i, l, want.session, want.outcome, req)
-		}
-	}
-}
-
-// TestTheProfileMatchesTheBrokers pins that mecak8s's events name the
-// profile and its keys as the broker's sink does, so one reader reads both.
-func TestTheProfileMatchesTheBrokers(t *testing.T) {
-	for _, c := range [][2]string{
-		{profile, auditsink.Profile}, {extraProfile, auditsink.ExtraProfile}, {extraProvenance, auditsink.ExtraProvenance},
-		{extraOccurredAt, auditsink.ExtraOccurredAt}, {extraClock, auditsink.ExtraClock},
-		{extraReplica, auditsink.ExtraReplica}, {extraDeployment, auditsink.ExtraDeployment},
-	} {
-		if c[0] != c[1] {
-			t.Errorf("mecak8s writes %q where the broker writes %q", c[0], c[1])
 		}
 	}
 }
@@ -265,7 +256,7 @@ func TestCallerChosenTargetsAreBounded(t *testing.T) {
 	lines := written(t, r, buf)
 	target, _ := lines[0]["target"].(map[string]any)
 	path, _ := target["endpoint"].(string)
-	if len(path) > maxTargetBytes+len("…") || !strings.HasSuffix(path, "…") || strings.Contains(path, "�") {
+	if len(path) > maxTargetBytes || !strings.HasSuffix(path, cutMark) || strings.Contains(path, "�") {
 		t.Fatalf("path of %d bytes = %q, want at most %d, cut on a rune", len(path), path, maxTargetBytes)
 	}
 }
@@ -325,6 +316,33 @@ func TestARequestNeverWaitsOnTheDestination(t *testing.T) {
 	r.Close(t.Context())
 	if w.n < maxQueued {
 		t.Fatalf("%d written, want the queued ones", w.n)
+	}
+}
+
+// TestRefusalsCannotCrowdOutAdmittedRequests pins that requests refused
+// before anyone was verified fill only part of the queue: once they reach
+// it, an admitted request and an ownership check are still queued.
+func TestRefusalsCannotCrowdOutAdmittedRequests(t *testing.T) {
+	w := &blockingWriter{release: make(chan struct{})}
+	diag := &diagLog{}
+	r := New(w, Origin{}, diag)
+	// One being written, then the refusal share full, then one dropped.
+	for range maxQueued - admittedReserve + 2 {
+		r.APIRequest(Request{Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
+	}
+	msgs := diag.all()
+	if len(msgs) != 1 || !strings.Contains(msgs[0], errQueueFull.Error()) {
+		t.Fatalf("diagnostics = %q, want one refusal dropped", msgs)
+	}
+	admitted := r.APIRequest(Request{Outcome: audit.OutcomeSuccess, Owner: owner})
+	r.SessionOwnership(session.WithPrincipal(WithRequest(t.Context(), admitted), owner), "sess-1", true)
+	if msgs := diag.all(); len(msgs) != 1 {
+		t.Fatalf("diagnostics = %q, want the admitted request and its check queued", msgs)
+	}
+	close(w.release)
+	r.Close(t.Context())
+	if w.n != maxQueued-admittedReserve+3 {
+		t.Fatalf("%d written, want every refusal but the dropped one, and both admitted events", w.n)
 	}
 }
 

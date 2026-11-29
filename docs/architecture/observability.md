@@ -46,8 +46,9 @@ record the broker waits for, it then withholds what the record covers, such as
 a call's gateway token; closes and refusals take effect anyway. mecak8s's own
 records, each API request its edge admits or refuses and each session ownership
 check made for one, come from `internal/adapter/apiaudit`. They go through the
-same sink, so the two streams never interleave a line, but are queued: no request
-waits on the destination.
+same sink, so the two streams never interleave a line, but are queued and written
+without a sync of their own: no request waits on the destination, and a crash
+can lose the most recent ones.
 
 ### Live events and the durable log
 

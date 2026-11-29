@@ -679,11 +679,6 @@ func (gw *gatewayServe) wantStandInRefusal(t *testing.T, op string, got map[stri
 	}
 }
 
-// wantReportedAttempt waits for the audit events of op's one attempt in
-// the audit file path, which reports are queued for, and fails t unless the
-// allowing decision has a dispatch and an observed outcome joined to it by
-// its AuditID, with outcome and cause, marked as reported by mecak8s, and
-// naming the decided call and its subjects.
 // wantMecak8sRecords waits for mecak8s's own records in the audit file at
 // path: Alice's request creating session id, admitted with her company
 // identity from issuer as owner and AS-1's subject and client verified; a
@@ -719,7 +714,7 @@ func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
 					}
 					refused = true
 				}
-			case apiaudit.TypeSessionOwnership:
+			case apiaudit.TypeSessionOwnershipCheck:
 				checks = append(checks, ev)
 			}
 		}
@@ -741,6 +736,11 @@ func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
 	}
 }
 
+// wantReportedAttempt waits for the audit events of op's one attempt in
+// the audit file path, which reports are queued for, and fails t unless the
+// allowing decision has a dispatch and an observed outcome joined to it by
+// its AuditID, with outcome and cause, marked as reported by mecak8s, and
+// naming the decided call and its subjects.
 func wantReportedAttempt(t *testing.T, path, op string, outcome identitybroker.DecisionOutcome, cause string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)

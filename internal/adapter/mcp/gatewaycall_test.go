@@ -230,12 +230,18 @@ func TestSendGatewayCallAttachesTokenAndMetaToEveryRequest(t *testing.T) {
 // TestSendGatewayCallWithoutARunSendsNothing pins that a call naming no run
 // is not sent: the run ID goes in the trace headers of every request.
 func TestSendGatewayCallWithoutARunSendsNothing(t *testing.T) {
-	f := newGatewayFixture(t)
-	req := f.request("att_norun")
-	req.RunID = ""
-	wantAttempt(t, SendGatewayCall(t.Context(), req), GatewayAttemptNotSent, "", 0)
-	if sent := f.wire.requests(); len(sent) != 0 {
-		t.Fatalf("%d requests sent for a call with no run", len(sent))
+	// A run that no baggage header can carry, invalid UTF-8 here, is as no
+	// run: the call must not go out with an empty header instead.
+	for name, run := range map[string]string{"no run": "", "unencodable run": "run\xff"} {
+		t.Run(name, func(t *testing.T) {
+			f := newGatewayFixture(t)
+			req := f.request("att_norun")
+			req.RunID = run
+			wantAttempt(t, SendGatewayCall(t.Context(), req), GatewayAttemptNotSent, "", 0)
+			if sent := f.wire.requests(); len(sent) != 0 {
+				t.Fatalf("%d requests sent for a call with run %q", len(sent), run)
+			}
+		})
 	}
 }
 

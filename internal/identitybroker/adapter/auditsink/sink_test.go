@@ -852,7 +852,7 @@ func TestAnEndedContextWritesNothing(t *testing.T) {
 }
 
 // TestAnAppendedEventIsNotSynced pins that an event nothing waits on is
-// written without a sync of its own, while WriteEvent and Record sync.
+// written without a sync of its own, while a broker record is synced.
 func TestAnAppendedEventIsNotSynced(t *testing.T) {
 	w := &syncingWriter{}
 	s := auditsink.New(w, auditsink.Origin{})
@@ -860,10 +860,10 @@ func TestAnAppendedEventIsNotSynced(t *testing.T) {
 	if err := s.AppendEvent(t.Context(), ev); err != nil || w.syncs != 0 {
 		t.Fatalf("AppendEvent = %v with %d syncs, want written unsynced", err, w.syncs)
 	}
-	if err := s.WriteEvent(t.Context(), ev); err != nil || w.syncs != 1 {
-		t.Fatalf("WriteEvent = %v with %d syncs, want one sync", err, w.syncs)
+	if err := s.Record(t.Context(), decision()); err != nil || w.syncs != 1 {
+		t.Fatalf("Record = %v with %d syncs, want one sync", err, w.syncs)
 	}
-	if n := strings.Count(w.String(), "rec_appended"); n != 2 {
-		t.Fatalf("%d lines written, want 2", n)
+	if n := strings.Count(w.String(), "\n"); n != 2 || !strings.Contains(w.String(), "rec_appended") {
+		t.Fatalf("output %q, want the appended event and the record", w.String())
 	}
 }
