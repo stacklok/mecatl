@@ -6,19 +6,21 @@ import (
 )
 
 // Recorder is the sink the broker's records go through: every open, close,
-// registration, delegation report, ID-JAG, and call decision. Record returns
-// nil once it accepts rec, and an error when it refuses it. A refusal is
-// handled per event: a successful open, registration, or delegation report
-// fails with ReasonRecordNotAccepted and changes nothing; an ID-JAG is not
-// redeemed and a success decision returns no gateway token, both failing
-// with ReasonRecordNotAccepted; refusals and closes take effect anyway. An
-// event undone after its record was sent is recorded again as refused,
-// superseding that record, since the sink may have kept it without
-// confirming it. Every refused
+// registration, delegation report, ID-JAG, call decision, and reported
+// dispatch and outcome. Record returns nil once it accepts rec, and an error
+// when it refuses it. A refusal is handled per event: a successful open,
+// registration, or delegation report fails with ReasonRecordNotAccepted and
+// changes nothing; an ID-JAG is not redeemed and a success decision returns
+// no gateway token, both failing with ReasonRecordNotAccepted; refusals,
+// closes, and call reports take effect anyway. An event undone after its
+// record was sent is recorded again as refused, superseding that record,
+// since the sink may have kept it without confirming it. Every refused
 // record is reported through WithDeliveryFailures. Records are
 // *SessionOpenRecord, *SessionCloseRecord, *RegistrationRecord,
-// *DelegationRecord, *IDJAGRecord, or *DecisionRecord. The broker owns rec
-// and may reuse it after the call, so the sink copies what it keeps. An
+// *DelegationRecord, *IDJAGRecord, *DecisionRecord, *DispatchRecord,
+// *OutcomeRecord, or *ReportRejectedRecord. The broker owns rec and may
+// reuse it after the call, so the sink copies what it keeps, including the
+// maps a record holds, such as CallReport.DecisionSubjects. An
 // implementation is safe for concurrent use.
 type Recorder interface {
 	Record(ctx context.Context, rec Record) error
@@ -31,18 +33,23 @@ type CredentialRef struct {
 	ID     string
 }
 
-// DecisionOutcome is how an AuthorizeCall ended.
+// DecisionOutcome is a record's outcome: how an AuthorizeCall or another
+// event the broker records ended.
 type DecisionOutcome string
 
 // Outcomes: success when the event took effect, error for a CodeInternal
 // or CodeUnavailable failure or a record not accepted, and denied for any
 // other refusal (audit.md, "AuditEvent profile"). A refusal that supersedes
 // an earlier record therefore has error when that record was not accepted,
-// and denied when a close undid its event.
+// and denied when a close undid its event. A reported dispatch and observed
+// outcome use failure and unknown too, as their fixed sets allow
+// (DispatchOutcome and ObservedOutcome, whose values are these strings).
 const (
 	OutcomeSuccess DecisionOutcome = "success"
 	OutcomeDenied  DecisionOutcome = "denied"
 	OutcomeError   DecisionOutcome = "error"
+	OutcomeFailure DecisionOutcome = "failure"
+	OutcomeUnknown DecisionOutcome = "unknown"
 )
 
 // outcomeFor returns the outcome of a refusal with code and reason. A record

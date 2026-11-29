@@ -161,6 +161,52 @@ type decisionData struct {
 	Lineage                  callLineage    `json:"lineage"`
 }
 
+// callReportData is the Data of a reported dispatch, observed outcome, or
+// refused report. DecisionRecord is the AuditID of the decision that issued
+// the attempt, the join key; it and Lineage are empty for a report not
+// joined to a decision, which Mismatch then names. Provenance marks the
+// reported facts: the outcome, Cause, LateResult, and Follows.
+type callReportData struct {
+	common
+	SessionID      string      `json:"session_id,omitempty"`
+	DecisionRecord string      `json:"decision_record,omitempty"`
+	Mismatch       string      `json:"mismatch,omitempty"`
+	Cause          string      `json:"cause,omitempty"`
+	Provenance     string      `json:"provenance"`
+	Lineage        callLineage `json:"lineage"`
+}
+
+// outcomeData is a reported observed outcome's Data: a late result names
+// the unknown outcome's record it follows.
+type outcomeData struct {
+	callReportData
+	LateResult bool   `json:"late_result"`
+	Follows    string `json:"follows,omitempty"`
+}
+
+// rejectedReportData is a refused report's Data: what the broker could
+// read of the request, never the refused values.
+type rejectedReportData struct {
+	common
+	SessionID  string `json:"session_id,omitempty"`
+	Mismatch   string `json:"mismatch,omitempty"`
+	Provenance string `json:"provenance"`
+}
+
+// reportData returns r's Data and sets d's correlation IDs and, for a report
+// joined to its decision, the decided call's target.
+func reportData(c common, r *ib.CallReport, d *eventData) callReportData {
+	d.operationID, d.attemptID = r.OperationID, r.AttemptID
+	if r.DecisionRecord != "" {
+		d.target = toolTarget(r.Method, r.Server, r.Tool)
+	}
+	return callReportData{
+		common: c, SessionID: r.SessionID, DecisionRecord: r.DecisionRecord, Mismatch: string(r.Mismatch),
+		Cause: r.Cause, Provenance: string(r.ReportProvenance),
+		Lineage: callLineage{Run: r.RunID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
+	}
+}
+
 // dataOf returns rec's Data, version version, and its target and
 // correlation IDs.
 func dataOf(rec ib.Record, version string) (eventData, error) {
@@ -223,6 +269,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			Lineage: callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
 		}
 		d.target = toolTarget(r.Method, r.Server, r.Tool)
+	case *ib.DispatchRecord:
+		v = reportData(c, &r.CallReport, &d)
+	case *ib.OutcomeRecord:
+		v = outcomeData{callReportData: reportData(c, &r.CallReport, &d), LateResult: r.LateResult, Follows: r.Follows}
+	case *ib.ReportRejectedRecord:
+		d.operationID, d.attemptID = r.OperationID, r.AttemptID
+		v = rejectedReportData{common: c, SessionID: r.SessionID, Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}
@@ -250,6 +303,12 @@ func sessionOf(rec ib.Record) string {
 	case *ib.IDJAGRecord:
 		return r.SessionID
 	case *ib.DecisionRecord:
+		return r.SessionID
+	case *ib.DispatchRecord:
+		return r.SessionID
+	case *ib.OutcomeRecord:
+		return r.SessionID
+	case *ib.ReportRejectedRecord:
 		return r.SessionID
 	}
 	return ""

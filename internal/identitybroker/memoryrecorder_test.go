@@ -21,6 +21,9 @@ type MemoryRecorder struct {
 	delegations   []DelegationRecord
 	idjags        []IDJAGRecord
 	decisions     []DecisionRecord
+	dispatches    []DispatchRecord
+	outcomes      []OutcomeRecord
+	rejected      []ReportRejectedRecord
 }
 
 // NewMemoryRecorder returns an empty MemoryRecorder.
@@ -43,6 +46,12 @@ func (r *MemoryRecorder) Record(_ context.Context, rec Record) error {
 		r.idjags = appendBounded(r.idjags, *rec)
 	case *DecisionRecord:
 		r.decisions = appendBounded(r.decisions, *rec)
+	case *DispatchRecord:
+		r.dispatches = appendBounded(r.dispatches, rec.clone())
+	case *OutcomeRecord:
+		r.outcomes = appendBounded(r.outcomes, rec.clone())
+	case *ReportRejectedRecord:
+		r.rejected = appendBounded(r.rejected, rec.clone())
 	}
 	return nil
 }
@@ -88,6 +97,19 @@ func (r *MemoryRecorder) IDJAGs() []IDJAGRecord { return cloneLocked(&r.mu, &r.i
 
 // Decisions returns a copy of the decision records, oldest first.
 func (r *MemoryRecorder) Decisions() []DecisionRecord { return cloneLocked(&r.mu, &r.decisions) }
+
+// Dispatches returns a copy of the reported dispatch records, oldest first.
+func (r *MemoryRecorder) Dispatches() []DispatchRecord { return cloneLocked(&r.mu, &r.dispatches) }
+
+// Outcomes returns a copy of the reported observed-outcome records, oldest
+// first.
+func (r *MemoryRecorder) Outcomes() []OutcomeRecord { return cloneLocked(&r.mu, &r.outcomes) }
+
+// ReportRejections returns a copy of the rejected call report records,
+// oldest first.
+func (r *MemoryRecorder) ReportRejections() []ReportRejectedRecord {
+	return cloneLocked(&r.mu, &r.rejected)
+}
 
 // cloneLocked returns a copy of *list, read under mu. It takes a pointer so
 // that the slice header too is read with mu held.

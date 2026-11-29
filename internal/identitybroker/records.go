@@ -23,12 +23,15 @@ const (
 	TypeDelegation         = "mecatl_delegation"
 	TypeIDJAG              = "mecatl_id_jag"
 	TypeToolDecision       = "mecatl_tool_decision"
+	TypeToolDispatch       = "mecatl_tool_dispatch"
+	TypeToolOutcome        = "mecatl_tool_outcome"
+	TypeToolReportRejected = "mecatl_tool_report_rejected"
 	mecak8sComponent       = "mecak8s"
 )
 
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
-// or *DecisionRecord.
+// *DecisionRecord, *DispatchRecord, *OutcomeRecord, or *ReportRejectedRecord.
 type Record interface {
 	// Header returns what every record carries.
 	Header() RecordHeader
@@ -47,7 +50,8 @@ type RecordHeader struct {
 	// Type is the record's AuditEvent type, one of the Type constants. The
 	// broker sets it; Header returns the record's own type whatever it holds.
 	Type string
-	// At is when the event happened, on the broker's clock.
+	// At is when the event happened, on the broker's clock; for a call
+	// report's records, when the broker received the report.
 	At      time.Time
 	Outcome DecisionOutcome
 	// Code and Reason are a refusal's; empty on success.

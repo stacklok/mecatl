@@ -576,7 +576,8 @@ then file-less. To give them files, use the
 JSON audit event per line in the toolhive-core audit format, which your log
 collector picks up with the pod's other output. Each records who acted and for
 whom: session opens and closes, agent registrations, delegations from one
-agent to another, ID-JAG issuance, and each gateway call's decision. When
+agent to another, ID-JAG issuance, each gateway call's decision, and the
+dispatch and result `mecak8s` reports for each call attempt. When
 protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
@@ -635,6 +636,37 @@ call and issued its gateway token. It does not mean the call ran. The MCP
 gateway's events (`component` `vmcp-server`) record whether the gateway served
 the request; a tool that failed inside a successful response is still
 `success` there.
+
+The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
+attempt the broker issued, and the broker records it as a
+`mecatl_tool_dispatch` and, for a sent request, a `mecatl_tool_outcome`. Both
+set `data.decision_record` to the decision's `audit_id` and carry its target
+and subjects. A dispatch is `success` when the request was or may have been
+sent, and `failure` when it never was. An outcome is `success`, `failure`,
+`error`, or `unknown` when the call may have run but no result was seen, for
+example after the run was cancelled. To list each decision's reported result:
+
+```sh
+jq -s 'map(select(.type == "mecatl_tool_outcome" and (.data.mismatch // "") == ""))
+       | map({decision: .data.decision_record, outcome, cause: .data.cause})' audit.log
+```
+
+These records are what `mecak8s` reported, marked `data.provenance`
+`reported:mecak8s`. A decision with no dispatch record means the attempt was
+not reported, not that it did not run.
+
+A dispatch or outcome with `data.mismatch` set does not agree with what the
+broker issued or already recorded for that attempt. Investigate it; don't
+count it. With `attempt_unknown` or `operation_mismatch` it names no decision
+and no target. `attempt_unknown` is expected for an attempt issued before the
+broker restarted, or reported more than an hour after its session closed: the
+broker keeps issued attempts in memory. Its `mecatl.operation_id` and
+`mecatl.attempt_id` still link it to the decision. A
+`mecatl_tool_report_rejected` record is a report the broker refused as
+malformed. It describes the report, not the call.
+
+An outcome with `data.late_result` set adds to the `unknown` outcome whose
+`audit_id` is in `data.follows`. It does not replace that record.
 
 `metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier

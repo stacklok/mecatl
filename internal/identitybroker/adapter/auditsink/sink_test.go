@@ -74,6 +74,42 @@ func samples() []ib.Record {
 			ExpiresAt: at.Add(time.Minute),
 		},
 		decision(),
+		dispatch(),
+		&ib.OutcomeRecord{
+			RecordHeader: h(ib.TypeToolOutcome), CallReport: report(), LateResult: true, Follows: "rec_unknown",
+		},
+		&ib.ReportRejectedRecord{
+			RecordHeader: ib.RecordHeader{
+				AuditID: "rec_" + ib.TypeToolReportRejected, Type: ib.TypeToolReportRejected, At: at,
+				Outcome: ib.OutcomeDenied, Code: ib.CodeInvalidArgument,
+			},
+			CallReport: ib.CallReport{
+				Workload: wl, SessionID: "bs_1", OperationID: "op-pr42-001", AttemptID: "att-1",
+				Mismatch: ib.MismatchOutcomeNotInSet, ReportProvenance: ib.ProvenanceReportedByMecak8s,
+			},
+		},
+	}
+}
+
+// report returns a call report joined to decision().
+func report() ib.CallReport {
+	dec := decision()
+	return ib.CallReport{
+		Workload: wl, SessionID: "bs_1", OperationID: "op-pr42-001", AttemptID: "att-1",
+		DecisionRecord: dec.AuditID, DecisionSubjects: dec.Subjects(),
+		CallTarget: ib.CallTarget{
+			Method: dec.Method, Server: dec.Server, Tool: dec.Tool, RunID: dec.RunID,
+			RegistrationRecord: dec.RegistrationRecord, DelegationRecord: dec.DelegationRecord,
+		},
+		Cause: "denied", ReportProvenance: ib.ProvenanceReportedByMecak8s,
+	}
+}
+
+// dispatch returns a reported dispatch joined to decision().
+func dispatch() *ib.DispatchRecord {
+	return &ib.DispatchRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_" + ib.TypeToolDispatch, Type: ib.TypeToolDispatch, At: at, Outcome: ib.OutcomeSuccess},
+		CallReport:   report(),
 	}
 }
 
@@ -343,10 +379,16 @@ func TestProvenanceMarks(t *testing.T) {
 // TestOutcomesOutsideTheTypesSetAreRejected pins audit.md's fixed outcome
 // sets: the sink refuses, and writes nothing for, any other outcome.
 func TestOutcomesOutsideTheTypesSetAreRejected(t *testing.T) {
+	sets := map[string][]ib.DecisionOutcome{
+		ib.TypeSessionClose:       {ib.OutcomeSuccess},
+		ib.TypeToolDispatch:       {ib.OutcomeSuccess, ib.OutcomeFailure},
+		ib.TypeToolOutcome:        {ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown},
+		ib.TypeToolReportRejected: {ib.OutcomeDenied},
+	}
 	for _, rec := range samples() {
-		allowed := []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied, ib.OutcomeError}
-		if rec.Header().Type == ib.TypeSessionClose {
-			allowed = []ib.DecisionOutcome{ib.OutcomeSuccess}
+		allowed, ok := sets[rec.Header().Type]
+		if !ok {
+			allowed = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied, ib.OutcomeError}
 		}
 		for _, o := range []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied, ib.OutcomeError, "failure", "unknown", ""} {
 			withOutcome(rec, o)
@@ -380,6 +422,12 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 		r.Outcome = o
 	case *ib.DecisionRecord:
 		r.Outcome = o
+	case *ib.DispatchRecord:
+		r.Outcome = o
+	case *ib.OutcomeRecord:
+		r.Outcome = o
+	case *ib.ReportRejectedRecord:
+		r.Outcome = o
 	}
 }
 
@@ -391,7 +439,13 @@ var dataKeys = map[string][]string{
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
 	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "id_jag", "expires_at", "lineage"},
 	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage"},
+	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
+	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
+	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
 }
+
+// targetTypes are the types whose events may carry a Target.
+var targetTypes = []string{ib.TypeToolDecision, ib.TypeToolDispatch, ib.TypeToolOutcome}
 
 // subjectKeys are the Subjects keys each type may carry, and lineageKeys
 // the keys of each type's Data.lineage.
@@ -403,12 +457,15 @@ var (
 	subjectKeys     = map[string][]string{
 		ib.TypeSessionOpen: userKeys, ib.TypeSessionClose: userKeys, ib.TypeInstanceRegistered: agentKeys,
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
+		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
 	}
 	lineageKeys = map[string][]string{
 		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "previous_record"},
 		ib.TypeDelegation:         {"provenance", "delegation", "delegating", "delegating_run_recorded", "receiving", "parent_delegation_record", "previous_record"},
 		ib.TypeIDJAG:              callLineageKeys,
 		ib.TypeToolDecision:       callLineageKeys,
+		ib.TypeToolDispatch:       callLineageKeys,
+		ib.TypeToolOutcome:        callLineageKeys,
 	}
 )
 
@@ -447,7 +504,7 @@ func TestDataIsVersionedAndAllowlisted(t *testing.T) {
 			}
 		}
 		for k := range ev.Target {
-			if typ != ib.TypeToolDecision || !slices.Contains([]string{"type", "name", "method", "server"}, k) {
+			if !slices.Contains(targetTypes, typ) || !slices.Contains([]string{"type", "name", "method", "server"}, k) {
 				t.Errorf("%s Target key %q is not allowlisted", typ, k)
 			}
 		}
@@ -483,6 +540,111 @@ func TestDecisionCarriesItsCorrelationAndLineage(t *testing.T) {
 	}
 	if data.Token["iss"] != "https://as2.example.com" || data.Token["jti"] != "access-pr42-001" {
 		t.Errorf("gateway token reference %v", data.Token)
+	}
+}
+
+// TestAJoinedReportNamesItsDecisionAndCall pins that a reported dispatch
+// and outcome carry the decision's AuditID as the join key, the decided
+// call as Target and Data.lineage, the decision's subjects marked as taken
+// from its record, and the reported facts marked as reported by mecak8s.
+func TestAJoinedReportNamesItsDecisionAndCall(t *testing.T) {
+	for _, rec := range []ib.Record{samples()[6], samples()[7]} {
+		typ := rec.Header().Type
+		ev, err := auditsink.Event(rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"type": "tool", "name": "pull_request_read", "method": "tools/call", "server": "github"}
+		if !maps.Equal(ev.Target, want) {
+			t.Errorf("%s target %v, want %v", typ, ev.Target, want)
+		}
+		if ev.Metadata.Extra[auditsink.ExtraOperationID] != "op-pr42-001" || ev.Metadata.Extra[auditsink.ExtraAttemptID] != "att-1" {
+			t.Errorf("%s correlation %v", typ, ev.Metadata.Extra)
+		}
+		if ev.Subjects[ib.SubjectUserID] != user.Subject || ev.Subjects[ib.SubjectAgentSPIFFEID] != agent.Subject {
+			t.Errorf("%s subjects %v, want the decision's", typ, ev.Subjects)
+		}
+		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_decision" {
+			t.Errorf("%s user_id provenance %q, want the decision's record", typ, p[ib.SubjectUserID])
+		}
+		var data struct {
+			DecisionRecord string            `json:"decision_record"`
+			Cause          string            `json:"cause"`
+			Provenance     string            `json:"provenance"`
+			Lineage        map[string]string `json:"lineage"`
+		}
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if data.DecisionRecord != "rec_decision" || data.Cause != "denied" || data.Provenance != "reported:mecak8s" {
+			t.Errorf("%s data %+v", typ, data)
+		}
+		wantLineage := map[string]string{"run": "R42", "delegation_record": "rec_del", "registration_record": "rec_reg"}
+		if !maps.Equal(data.Lineage, wantLineage) {
+			t.Errorf("%s lineage %v, want %v", typ, data.Lineage, wantLineage)
+		}
+	}
+}
+
+// TestALateResultNamesWhatItFollows pins a late outcome's late_result and
+// follows, and that an ordinary outcome writes late_result false.
+func TestALateResultNamesWhatItFollows(t *testing.T) {
+	late := samples()[7].(*ib.OutcomeRecord)
+	plain := *late
+	plain.LateResult, plain.Follows = false, ""
+	for _, c := range []struct {
+		rec     *ib.OutcomeRecord
+		late    bool
+		follows string
+	}{{late, true, "rec_unknown"}, {&plain, false, ""}} {
+		ev, err := auditsink.Event(c.rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if data["late_result"] != c.late {
+			t.Errorf("late_result %v, want %v", data["late_result"], c.late)
+		}
+		if f, _ := data["follows"].(string); f != c.follows {
+			t.Errorf("follows %q, want %q", f, c.follows)
+		}
+	}
+}
+
+// TestAnUnjoinedReportHasNoTarget pins that a report not joined to a
+// decision, a mismatch or a refused report, names no call: no Target, no
+// decision_record, and no lineage reference, while data.mismatch says why.
+func TestAnUnjoinedReportHasNoTarget(t *testing.T) {
+	unjoined := dispatch()
+	unjoined.CallReport = ib.CallReport{
+		Workload: wl, SessionID: "bs_1", OperationID: "op-pr42-001", AttemptID: "att-9", Owner: owner,
+		Mismatch: ib.MismatchAttemptUnknown, ReportProvenance: ib.ProvenanceReportedByMecak8s,
+	}
+	for _, rec := range []ib.Record{unjoined, samples()[8]} {
+		typ := rec.Header().Type
+		ev, err := auditsink.Event(rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Target != nil {
+			t.Errorf("%s target %v, want none", typ, ev.Target)
+		}
+		if _, ok := ev.Subjects[ib.SubjectUserID]; ok {
+			t.Errorf("%s user_id %q without a decision", typ, ev.Subjects[ib.SubjectUserID])
+		}
+		var data map[string]any
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if data["mismatch"] == nil || data["mismatch"] == "" || data["decision_record"] != nil {
+			t.Errorf("%s data %v, want a mismatch and no decision_record", typ, data)
+		}
+		if lineage, _ := data["lineage"].(map[string]any); len(lineage) != 0 {
+			t.Errorf("%s lineage %v, want none", typ, lineage)
+		}
 	}
 }
 

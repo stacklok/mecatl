@@ -241,6 +241,7 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 		// gateway path.
 		config.GatewayCalls = &mcpbroker.GatewayCalls{
 			Authorizer:  calls.service,
+			Reporter:    calls.service,
 			Credentials: calls.credentials,
 			Servers:     append([]string(nil), calls.servers...),
 		}
