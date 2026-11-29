@@ -1,0 +1,113 @@
+package apiaudit
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/stacklok/toolhive-core/audit"
+)
+
+// maxQueued bounds the events waiting to be written; an event queued past
+// it is dropped and reported.
+const maxQueued = 1024
+
+// writeTimeout bounds the write of one event, as the broker's records are.
+const writeTimeout = 10 * time.Second
+
+var (
+	errQueueFull   = errors.New("the mecak8s audit queue is full")
+	errQueueClosed = errors.New("mecak8s closed before writing the record")
+)
+
+// queue writes events in the order they were queued, one at a time, apart
+// from the request that caused them, so no request waits on the
+// destination. A drainer goroutine runs only while events wait.
+//
+// Shortcut: the queue is in memory and bounded; an event dropped when it is full, left at close, or lost with the process is only reported to the diagnostics, and events are not numbered; removed by #2848 (lossless delivery) and #2808 (gap detection).
+type queue struct {
+	w          EventWriter
+	notWritten func(typ, id string, err error)
+
+	mu     sync.Mutex
+	items  []*audit.AuditEvent
+	closed bool
+	// idle is closed when the running drainer exits; nil while none runs.
+	idle chan struct{}
+}
+
+func newQueue(w EventWriter, notWritten func(typ, id string, err error)) *queue {
+	return &queue{w: w, notWritten: notWritten}
+}
+
+// push queues ev, or reports it dropped when the queue is full or closed.
+func (q *queue) push(ev *audit.AuditEvent) {
+	q.mu.Lock()
+	var err error
+	switch {
+	case q.closed:
+		err = errQueueClosed
+	case len(q.items) >= maxQueued:
+		err = errQueueFull
+	}
+	if err != nil {
+		q.mu.Unlock()
+		q.notWritten(ev.Type, ev.Metadata.AuditID, err)
+		return
+	}
+	q.items = append(q.items, ev)
+	if q.idle == nil {
+		q.idle = make(chan struct{})
+		go q.drain(q.idle)
+	}
+	q.mu.Unlock()
+}
+
+// drain writes the queued events until none is left, then exits and closes
+// idle.
+func (q *queue) drain(idle chan struct{}) {
+	for {
+		q.mu.Lock()
+		if len(q.items) == 0 {
+			q.idle = nil
+			q.mu.Unlock()
+			close(idle)
+			return
+		}
+		ev := q.items[0]
+		q.items[0] = nil
+		q.items = q.items[1:]
+		q.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+		if err := q.w.WriteEvent(ctx, ev); err != nil {
+			q.notWritten(ev.Type, ev.Metadata.AuditID, err)
+		}
+		cancel()
+	}
+}
+
+// close stops q accepting events and writes those queued until ctx ends;
+// each left then is reported. An event being written finishes within its
+// own deadline.
+func (q *queue) close(ctx context.Context) {
+	q.mu.Lock()
+	q.closed = true
+	idle := q.idle
+	q.mu.Unlock()
+	if idle == nil {
+		return
+	}
+	select {
+	case <-idle:
+		return
+	case <-ctx.Done():
+	}
+	q.mu.Lock()
+	left := q.items
+	q.items = nil
+	q.mu.Unlock()
+	for _, ev := range left {
+		q.notWritten(ev.Type, ev.Metadata.AuditID, errQueueClosed)
+	}
+}

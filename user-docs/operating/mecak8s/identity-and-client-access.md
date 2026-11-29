@@ -577,8 +577,9 @@ JSON audit event per line in the toolhive-core audit format, which your log
 collector picks up with the pod's other output. Each records who acted and for
 whom: session opens and closes, agent registrations, delegations from one
 agent to another, ID-JAG issuance, each gateway call's decision, and the
-dispatch and result `mecak8s` reports for each call attempt. When
-protected MCP servers are served through the
+dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
+its own records of each API request and each check that the caller owns a
+session. When protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by issuer and token ID, never their values. Keep registration
@@ -601,16 +602,18 @@ from starting:
 - A new helper or team member whose first registration or delegation report
   fails does not run.
 
-Closes and refusals take effect without waiting. The broker sends their records
-in the background, and `mecak8s` logs any it could not deliver.
+Closes and refusals take effect without waiting, and so do API requests. The
+broker sends their records, and `mecak8s` its own, in the background, and
+`mecak8s` logs any it could not deliver.
 
 A log shipper reading standard output can drop records under load or when it
 restarts. To have the broker's records on disk before it acts, pass
 `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
 volume at that path. The broker syncs each of its records to the file before
-it acts, so a call's decision is on disk before the call is sent. The embedded
-MCP gateway's events go to the same file but are not synced, so a crash can
-lose its most recent ones. `mecak8s` can still change the file, so have a
+it acts, so a call's decision is on disk before the call is sent. `mecak8s`'s
+own records and the embedded MCP gateway's events go to the same file but are
+not synced before anything acts on them, so a crash can lose the most recent
+ones. `mecak8s` can still change the file, so have a
 collector ship it promptly to storage that `mecak8s` cannot change.
 
 #### Read the records
@@ -668,7 +671,37 @@ malformed. It describes the report, not the call.
 An outcome with `data.late_result` set adds to the `unknown` outcome whose
 `audit_id` is in `data.follows`. It does not replace that record.
 
-`metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
+Records with `component` `mecak8s` come from the API in front of the broker. A
+`mecatl_api_request` records whether `mecak8s` admitted a request, not whether
+the request succeeded:
+
+- `success`: the request was admitted. Its subjects name the owner
+  (`owner_iss` and `owner_id`, the company identity sessions belong to), the
+  sign-in subject (`user_iss` and `user_id`), and the client the access token
+  was issued to (`user_client_id`).
+- `denied`: the bearer was refused (`data.code` `bearer_rejected`). The
+  record names no one, because `mecak8s` verified no one.
+- `error`: the identity provider was unavailable, or the caller ended the
+  request first.
+
+A `mecatl_session_ownership_check` records whether the caller of the request
+in `data.api_request` owns the session in `target.name`: `success`, or
+`denied` when someone else does. A run of `denied` checks from one owner
+across many sessions is worth investigating. To list which owner reached each
+session, and with which request:
+
+```sh
+jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
+       | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
+       | map({session: .target.name, owner: .subjects.owner_id,
+              request: $req[.data.api_request].target})' audit.log
+```
+
+Each request of a gateway call also names the call's run in the W3C `baggage`
+header, as `mecatl.run_id`, for traces that cross the gateway.
+
+`metadata.extra["mecatl.provenance"]` says how the recording component knows
+each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
 verified record), `reported:mecak8s`, or `unavailable`.
 

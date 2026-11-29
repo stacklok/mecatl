@@ -83,6 +83,14 @@ func (s *Sink) Record(ctx context.Context, rec identitybroker.Record) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotWritten, err)
 	}
+	return s.WriteEvent(ctx, ev)
+}
+
+// WriteEvent writes ev, an event another Mecatl component built in the
+// profile, to the sink's destination, one record at a time with the broker's
+// own, so records sharing a destination never interleave. It returns as
+// Record does.
+func (s *Sink) WriteEvent(ctx context.Context, ev *audit.AuditEvent) error {
 	select {
 	case s.turn <- struct{}{}:
 	case <-ctx.Done():

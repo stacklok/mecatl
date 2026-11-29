@@ -20,8 +20,15 @@ func (s *Service) ownsResource(ctx context.Context, owner *session.Principal) bo
 	return owner != nil && owner.SameIdentity(caller)
 }
 
+// authorizeSession returns ErrNotFound unless the caller owns sess. With
+// ownership enforced, the check of a session made for an API request is
+// recorded, whichever way it went.
 func (s *Service) authorizeSession(ctx context.Context, sess *session.Session) error {
-	if sess == nil || !s.ownsResource(ctx, sess.Owner) {
+	owned := sess != nil && s.ownsResource(ctx, sess.Owner)
+	if s.cfg.OwnershipEnforced && sess != nil {
+		s.cfg.Audit.SessionOwnership(ctx, string(sess.ID), owned)
+	}
+	if !owned {
 		return fmt.Errorf("%w", ErrNotFound)
 	}
 	return nil

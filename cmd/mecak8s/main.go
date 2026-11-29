@@ -114,9 +114,16 @@ func run() error {
 	defer boundedClose(built.Close, cfg.closeTimeout)
 	defer flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 
-	return serve(ctx, cfg, built.Service, obs, builtServing{
+	return serve(ctx, cfg, built.Service, obs, servingOf(built))
+}
+
+// servingOf returns the parts of built that serving mounts beside the
+// Service.
+func servingOf(built *app.Built) builtServing {
+	return builtServing{
 		brokerHandlers:     built.MCPBrokerHandlers,
 		brokerCallbackPath: built.MCPBrokerCallbackPath,
 		as1:                built.IdentityBrokerHostedAS1,
-	})
+		audit:              built.APIAudit,
+	}
 }

@@ -36,6 +36,8 @@ type auditLine struct {
 			ID string `json:"jti"`
 		} `json:"gateway_token"`
 		DecisionRecord string `json:"decision_record"`
+		APIRequest     string `json:"api_request"`
+		Code           string `json:"code"`
 		Mismatch       string `json:"mismatch"`
 		Cause          string `json:"cause"`
 		Provenance     string `json:"provenance"`

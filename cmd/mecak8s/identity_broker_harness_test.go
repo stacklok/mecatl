@@ -29,6 +29,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/app"
@@ -683,6 +684,63 @@ func (gw *gatewayServe) wantStandInRefusal(t *testing.T, op string, got map[stri
 // allowing decision has a dispatch and an observed outcome joined to it by
 // its AuditID, with outcome and cause, marked as reported by mecak8s, and
 // naming the decided call and its subjects.
+// wantMecak8sRecords waits for mecak8s's own records in the audit file at
+// path: Alice's request creating session id, admitted with her company
+// identity from issuer as owner and AS-1's subject and client verified; a
+// check that she owns the session, naming that kind of request; and a
+// refused request naming no one.
+func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		requests := map[string]auditLine{}
+		var created, refused, owned bool
+		var checks []auditLine
+		for _, ev := range readAuditFile(t, path) {
+			if ev.Component != apiaudit.Component {
+				continue
+			}
+			switch ev.Type {
+			case apiaudit.TypeAPIRequest:
+				requests[ev.AuditID] = ev
+				provenance, _ := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]any)
+				switch {
+				case ev.Outcome == "success" && ev.Target["method"] == http.MethodPost && ev.Target["endpoint"] == "/v1/sessions":
+					if ev.Subjects[identitybroker.SubjectOwnerID] != identityharness.Alice || ev.Subjects[identitybroker.SubjectOwnerIssuer] != issuer ||
+						ev.Subjects[identitybroker.SubjectUserID] == "" || ev.Subjects[identitybroker.SubjectUserClientID] == "" ||
+						ev.Subjects[identitybroker.SubjectUserClientIssuer] != ev.Subjects[identitybroker.SubjectUserIssuer] ||
+						provenance[identitybroker.SubjectUserID] != "verified" {
+						t.Fatalf("Alice's create request %+v, want her owner identity and AS-1's subject and client, verified", ev)
+					}
+					created = true
+				case ev.Outcome == "denied":
+					if len(ev.Subjects) != 0 || ev.Data.Code != "bearer_rejected" {
+						t.Fatalf("refused request %+v, want no subjects and bearer_rejected", ev)
+					}
+					refused = true
+				}
+			case apiaudit.TypeSessionOwnership:
+				checks = append(checks, ev)
+			}
+		}
+		for _, c := range checks {
+			req, ok := requests[c.Data.APIRequest]
+			if !ok || c.Target["name"] != id || c.Outcome != "success" || c.Subjects[identitybroker.SubjectOwnerID] != identityharness.Alice ||
+				req.Subjects[identitybroker.SubjectOwnerID] != identityharness.Alice {
+				continue
+			}
+			owned = true
+		}
+		if created && refused && owned {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("mecak8s's records: create %v, refused %v, ownership %v; want all", created, refused, owned)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func wantReportedAttempt(t *testing.T, path, op string, outcome identitybroker.DecisionOutcome, cause string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -925,9 +983,7 @@ func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	serveErr := make(chan error, 1)
 	go func() {
-		serveErr <- serveWithDrainWait(ctx, cfg, built.Service, observability{}, func(time.Duration) {}, builtServing{
-			brokerHandlers: built.MCPBrokerHandlers, brokerCallbackPath: built.MCPBrokerCallbackPath, as1: built.IdentityBrokerHostedAS1,
-		})
+		serveErr <- serveWithDrainWait(ctx, cfg, built.Service, observability{}, func(time.Duration) {}, servingOf(built))
 	}()
 	// Runs before built.Close: serving stops first.
 	t.Cleanup(func() {
@@ -1142,6 +1198,12 @@ func TestIdentityBrokerSessionToolCallThroughGateway(t *testing.T) {
 	// dispatch and observed outcome to the decision: dispatched, and
 	// refused before running.
 	wantReportedAttempt(t, gw.auditFile, operation("call-open"), identitybroker.OutcomeFailure, "denied")
+	// mecak8s recorded its own events: Alice's requests, a refused one, and
+	// the checks that she owns the session.
+	if status, _ := apiCall(t, http.MethodGet, api+"/v1/sessions/"+created.ID, "forged", ""); status != http.StatusUnauthorized {
+		t.Fatalf("a forged bearer's request: status %d, want 401", status)
+	}
+	wantMecak8sRecords(t, gw.auditFile, h.IdP.Issuer(), created.ID)
 
 	// The broker session closes while the next call waits for approval.
 	closeBroker := func() {
@@ -1455,7 +1517,7 @@ func serveIdentityBroker(t *testing.T, tokens identityBrokerAS1Tokens, as1 *app.
 	ctx, cancel := context.WithCancel(context.Background())
 	serveErr := make(chan error, 1)
 	go func() {
-		serveErr <- serveWithDrainWait(ctx, cfg, built.Service, observability{}, func(time.Duration) {}, builtServing{brokerHandlers: built.MCPBrokerHandlers, brokerCallbackPath: built.MCPBrokerCallbackPath})
+		serveErr <- serveWithDrainWait(ctx, cfg, built.Service, observability{}, func(time.Duration) {}, servingOf(built))
 	}()
 	// Runs before built.Close: serving stops first.
 	t.Cleanup(func() {

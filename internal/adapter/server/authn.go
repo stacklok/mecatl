@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stacklok/toolhive-core/audit"
 	"golang.org/x/time/rate"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/syscaller"
 )
@@ -132,6 +134,11 @@ type SecurityConfig struct {
 	// unavailable outcomes remain per-request. Nil leaves diagnostics disabled;
 	// records never include credentials or validator errors.
 	Diagnostics port.Diagnostics
+	// Audit, when non-nil, records each request the edge admits or refuses
+	// as a mecak8s audit event, and carries the record's AuditID on the
+	// handler context for the events recorded while serving it. Nil records
+	// nothing.
+	Audit *apiaudit.Recorder
 }
 
 // authEnabled reports whether a STATIC shared bearer token is configured. It
@@ -654,6 +661,53 @@ func (a *Authenticator) authGRPC(ctx context.Context) (string, *session.Principa
 	return staticTok, p, identitybroker.NewToken(bearer), nil
 }
 
+// admitGRPC authenticates and rate limits a gRPC call to method and records
+// the edge's verdict when auditing is on. It returns ctx carrying the
+// request's audit record, the verified principal (nil when identity is off),
+// and the presented bearer, as authGRPC does.
+func (a *Authenticator) admitGRPC(ctx context.Context, method string) (context.Context, *session.Principal, identitybroker.Token, error) {
+	tok, p, bearer, err := a.authGRPC(ctx)
+	if err == nil {
+		err = a.rateGRPC(ctx, tok, p)
+	}
+	if a.cfg.Audit != nil {
+		req := apiaudit.Request{Transport: string(authTransportGRPC), Method: method}
+		if pr, ok := peer.FromContext(ctx); ok && pr.Addr != nil {
+			req.Peer = pr.Addr.String()
+		}
+		req.Outcome, req.Code = auditVerdict(status.Code(err))
+		if err == nil && p != nil {
+			req.Owner, req.Token = p, apiaudit.TokenIdentityOf(bearer.Value())
+		}
+		ctx = apiaudit.WithRequest(ctx, a.cfg.Audit.APIRequest(req))
+	}
+	if err != nil {
+		return ctx, nil, identitybroker.Token{}, err
+	}
+	return ctx, p, bearer, nil
+}
+
+// auditVerdict maps the edge's status for a request onto its audit outcome
+// and fixed code: admitted, refused (a rejected bearer or a rate limit), or
+// not checked (the identity provider was unavailable, or the caller ended
+// the request first).
+func auditVerdict(c codes.Code) (outcome, code string) {
+	switch c {
+	case codes.OK:
+		return audit.OutcomeSuccess, ""
+	case codes.ResourceExhausted:
+		return audit.OutcomeDenied, "rate_limited"
+	case codes.Unavailable:
+		return audit.OutcomeError, "identity_unavailable"
+	case codes.Canceled:
+		return audit.OutcomeError, "canceled"
+	case codes.DeadlineExceeded:
+		return audit.OutcomeError, "deadline_exceeded"
+	default:
+		return audit.OutcomeDenied, bearerRejectedReason
+	}
+}
+
 // withVerifiedCaller attaches the verified principal and the access token that
 // verified it, for the identity broker's session open. The caller must call the
 // returned function when the request returns, which empties the token.
@@ -694,12 +748,9 @@ func (a *Authenticator) rateGRPC(ctx context.Context, token string, p *session.P
 // rate limiting before the handler runs. The verified principal (if any) rides
 // the handler context.
 func (a *Authenticator) UnaryInterceptor() grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		tok, p, bearer, err := a.authGRPC(ctx)
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		ctx, p, bearer, err := a.admitGRPC(ctx, info.FullMethod)
 		if err != nil {
-			return nil, err
-		}
-		if err := a.rateGRPC(ctx, tok, p); err != nil {
 			return nil, err
 		}
 		ctx, done := withVerifiedCaller(ctx, p, bearer)
@@ -712,17 +763,16 @@ func (a *Authenticator) UnaryInterceptor() grpc.UnaryServerInterceptor {
 // rate limiting before the stream handler runs. The rate check is applied once,
 // at stream establishment.
 func (a *Authenticator) StreamInterceptor() grpc.StreamServerInterceptor {
-	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx := ss.Context()
-		tok, p, bearer, err := a.authGRPC(ctx)
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		ctx, p, bearer, err := a.admitGRPC(ss.Context(), info.FullMethod)
 		if err != nil {
 			return err
 		}
-		if err := a.rateGRPC(ctx, tok, p); err != nil {
-			return err
-		}
 		if p == nil {
-			return handler(srv, ss)
+			if apiaudit.RequestRecord(ctx) == "" {
+				return handler(srv, ss)
+			}
+			return handler(srv, principalStream{ServerStream: ss, ctx: ctx, dropToken: func() {}})
 		}
 		ctx, done := withVerifiedCaller(ctx, p, bearer)
 		defer done()
@@ -760,10 +810,12 @@ func (s principalStream) Context() context.Context { return s.ctx }
 // remain reachable without credentials and are never rate limited.
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record := func(c codes.Code, p *session.Principal, bearer string) string { return a.recordHTTP(r, c, p, bearer) }
 		bearer, present := bearerFromAuthValue(r.Header.Get("Authorization"))
 		token := ""
 		if a.cfg.authEnabled() {
 			if !present || !constantTimeTokenMatch(bearer, a.cfg.AuthToken) {
+				record(codes.Unauthenticated, nil, "")
 				category := authCategoryInvalidToken
 				if !present {
 					category = authCategoryMissingBearer
@@ -777,6 +829,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 		principal, err := a.identify(r.Context(), bearer, present, clientKeyFromAddr(r.RemoteAddr))
 		if err != nil {
+			record(status.Code(identityStatus(err)), nil, "")
 			if errors.Is(err, context.Canceled) {
 				// HTTP has no standard cancellation status. Use 408 without an auth
 				// challenge: this is the caller ending its request, not bad credentials.
@@ -827,9 +880,13 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 				key = clientKeyFromAddr(r.RemoteAddr)
 			}
 			if !a.limiters.allow(key) {
+				record(codes.ResourceExhausted, nil, "")
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}
+		}
+		if id := record(codes.OK, principal, bearer); id != "" {
+			r = r.WithContext(apiaudit.WithRequest(r.Context(), id))
 		}
 		if principal != nil {
 			ctx, done := withVerifiedCaller(r.Context(), principal, identitybroker.NewToken(bearer))
@@ -839,6 +896,21 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// recordHTTP records the edge's verdict c on r when auditing is on, naming
+// p, verified by bearer, when the request was admitted with one, and
+// returns the record's AuditID.
+func (a *Authenticator) recordHTTP(r *http.Request, c codes.Code, p *session.Principal, bearer string) string {
+	if a.cfg.Audit == nil {
+		return ""
+	}
+	req := apiaudit.Request{Transport: string(authTransportHTTP), Method: r.Method, Path: r.URL.Path, Peer: r.RemoteAddr}
+	req.Outcome, req.Code = auditVerdict(c)
+	if p != nil {
+		req.Owner, req.Token = p, apiaudit.TokenIdentityOf(bearer)
+	}
+	return a.cfg.Audit.APIRequest(req)
 }
 
 // tokenDroppingWriter drops the request's access token once the response
