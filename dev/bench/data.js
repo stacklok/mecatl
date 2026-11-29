@@ -463504,6 +463504,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1795971034931,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8e58c26e6db58cc911ab946ca1dae493aa02d33",
+          "message": "feat(identitybroker): record each gateway call attempt's dispatch and outcome (#3017)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T22:37:25+02:00",
+          "tree_id": "56152fae2408d020ee9dfd78d876857dd940d4ff",
+          "url": "https://github.com/stacklok/mecatl/commit/c8e58c26e6db58cc911ab946ca1dae493aa02d33"
+        },
+        "date": 1795985384287,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13382,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12880,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -603192,6 +603231,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1795985380978,
+  "lastUpdate": 1795985385160,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
