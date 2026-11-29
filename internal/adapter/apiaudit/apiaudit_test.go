@@ -289,7 +289,7 @@ type blockingWriter struct {
 	n       int
 }
 
-func (w *blockingWriter) WriteEvent(ctx context.Context, _ *audit.AuditEvent) error {
+func (w *blockingWriter) AppendEvent(ctx context.Context, _ *audit.AuditEvent) error {
 	select {
 	case <-w.release:
 	case <-ctx.Done():
@@ -350,7 +350,7 @@ func TestCloseReportsWhatItCouldNotWrite(t *testing.T) {
 // failingWriter refuses every event.
 type failingWriter struct{}
 
-func (failingWriter) WriteEvent(context.Context, *audit.AuditEvent) error {
+func (failingWriter) AppendEvent(context.Context, *audit.AuditEvent) error {
 	return errors.New("disk full")
 }
 

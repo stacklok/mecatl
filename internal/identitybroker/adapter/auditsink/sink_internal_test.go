@@ -54,7 +54,7 @@ func TestAnUnverifiedUserIDIsNotWritten(t *testing.T) {
 // accepted.
 func TestALoggerThatWritesNothingIsReported(t *testing.T) {
 	d := &destination{w: &bytes.Buffer{}}
-	if err := d.write(func() {}); !errors.Is(err, errNothingWritten) {
+	if err := d.write(func() {}, true); !errors.Is(err, errNothingWritten) {
 		t.Fatalf("write that logged nothing = %v, want errNothingWritten", err)
 	}
 }

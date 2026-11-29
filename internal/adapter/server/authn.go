@@ -781,8 +781,9 @@ func (a *Authenticator) StreamInterceptor() grpc.StreamServerInterceptor {
 }
 
 // principalStream overrides a ServerStream's Context so the stream handler sees
-// the verified principal. It is only used when identity is on, so the no-auth
-// path hands the handler the ORIGINAL stream, unchanged.
+// the verified principal and, when auditing is on, the request's audit record.
+// Without either, the interceptor hands the handler the ORIGINAL stream,
+// unchanged; without a principal, dropToken does nothing.
 //
 // The stream's access token is dropped when its first response is sent. An
 // identity broker open that presents the token can be refused, and a refusal

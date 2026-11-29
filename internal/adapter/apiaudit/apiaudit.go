@@ -116,10 +116,11 @@ type Origin struct {
 	Deployment string
 }
 
-// EventWriter writes one event to the audit destination, as the identity
-// broker's sink does (auditsink.Sink.WriteEvent).
+// EventWriter appends one event to the audit destination without waiting
+// for it to be synced, as the identity broker's sink does
+// (auditsink.Sink.AppendEvent): nothing waits on mecak8s's events.
 type EventWriter interface {
-	WriteEvent(ctx context.Context, ev *audit.AuditEvent) error
+	AppendEvent(ctx context.Context, ev *audit.AuditEvent) error
 }
 
 // Recorder records mecak8s's events. It never waits on the destination:

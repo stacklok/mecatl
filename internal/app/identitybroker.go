@@ -388,12 +388,16 @@ func (p identityBrokerParts) closeAudit() {
 // destination closes once nothing records to it.
 func (p identityBrokerParts) shutdown() {
 	p.release()
-	drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
-	defer cancel()
 	if p.core != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
 		_ = p.core.Close(drainCtx)
+		cancel()
 	}
+	// mecak8s's events get their own bound, so a slow broker drain does not
+	// leave them none.
+	drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
 	p.apiAudit.Close(drainCtx)
+	cancel()
 	p.closeAudit()
 }
 

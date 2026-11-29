@@ -686,7 +686,7 @@ the request succeeded:
 
 A `mecatl_session_ownership_check` records whether the caller of the request
 in `data.api_request` owns the session in `target.name`: `success`, or
-`denied` when someone else does. A run of `denied` checks from one owner
+`denied` when the caller does not. A run of `denied` checks from one owner
 across many sessions is worth investigating. To list which owner reached each
 session, and with which request:
 

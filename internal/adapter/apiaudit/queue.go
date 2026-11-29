@@ -80,7 +80,7 @@ func (q *queue) drain(idle chan struct{}) {
 		q.items = q.items[1:]
 		q.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-		if err := q.w.WriteEvent(ctx, ev); err != nil {
+		if err := q.w.AppendEvent(ctx, ev); err != nil {
 			q.notWritten(ev.Type, ev.Metadata.AuditID, err)
 		}
 		cancel()
