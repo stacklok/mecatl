@@ -1,8 +1,10 @@
-go 1.27
+go 1.27.3
 
 use ./
 
 use ./adapters
+
+use ./agentdef
 
 use ./contracts/gen/go/mecatl/driver
 

@@ -29,11 +29,13 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
@@ -119,14 +121,18 @@ type SessionEngineResult struct {
 	// echo and the running engine agree after a live-catalog swap with no rebuild.
 	ProviderID string
 	ModelID    string
-	// ReasoningEffort is the EFFECTIVE, normalised + per-provider-clamped reasoning
-	// effort this session resolved to: "" when unset (provider default),
-	// else the neutral token actually sent to the adapter (e.g. openai + "max" echoes
-	// "high"). Computed ONCE in composition from the SAME resolved value that re-mints
-	// (or reuses) the engine's adapter; the server echoes it verbatim on
+	// ReasoningEffort is the EFFECTIVE reasoning effort requests for this session's
+	// model carry: "" when unset (provider default) or when the model doesn't accept
+	// the requested level, else that level. Computed ONCE in composition by the SAME
+	// per-model check the engine's adapter applies; the server echoes it verbatim on
 	// CreateSessionResponse.resolved_model and never recomputes — the SAME single-
 	// source discipline as ProviderID/ModelID.
 	ReasoningEffort string
+	// RequestedReasoningEffort is the normalised level the session asks for ("" for
+	// Auto), before the per-model check. An agent-bound session persists it, so a
+	// rebuild resolves the same request even when what its model accepts has
+	// changed, and a model that accepts the level gets it again.
+	RequestedReasoningEffort string
 	// BuiltForMode is the session PermissionMode the factory RESOLVED THE MODEL FOR
 	// (the mode→model re-resolution). The factory echoes back the
 	// mode it was handed — the SAME single-source discipline as ProviderID/ModelID —
@@ -247,10 +253,14 @@ type ResolvedModel struct {
 	ModelID       string
 	ContextWindow int64
 	// ReasoningEffort is the effective per-session reasoning-effort token,
-	// "" when unset. Carried on the resolved-model echo so the wire (and the
+	// "" when none is sent. Carried on the resolved-model echo so the wire (and the
 	// TUI footer) can show the active effort; it is the value held on the
 	// per-session engine record (sessionEngine.reasoningEffort), not recomputed.
 	ReasoningEffort string
+	// RequestedReasoningEffort is the normalised level the session asks for, ""
+	// for Auto (sessionEngine.requestedReasoningEffort). It differs from
+	// ReasoningEffort when the model doesn't accept the level.
+	RequestedReasoningEffort string
 }
 
 // SessionEngineFactory builds a PER-SESSION agent engine over a non-default
@@ -328,11 +338,18 @@ type DebugSessionEngineFactory func(ctx context.Context, sel ProviderSelector, p
 // (ADR 0291) despite the factory gaining no dedicated parameter for it — the
 // caller attaches it to ctx via ContextWithAgentDefSessionRoot before invoking
 // the factory; AgentDefSessionRootFromContext reads it back inside the
-// factory's own composition-layer closure. This keeps the factory's shape
-// exactly as originally frozen (no per-feature parameter growth) while still
-// letting two agent-bound sessions on the SAME def but DIFFERENT placements
-// resolve distinct project-memory files instead of leaking one into the other.
-type AgentDefSessionEngineFactory func(ctx context.Context, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode, limits session.Limits, defName string) (SessionEngineResult, error)
+// factory's own composition-layer closure. The root is a placement detail of
+// one extension, not a catalog input, and it still lets two agent-bound
+// sessions on the SAME def but DIFFERENT placements resolve distinct
+// project-memory files instead of leaking one into the other.
+//
+// gatewayTools are the session's tools whose calls take the identity broker's
+// gateway (HelperGatewayTools of its MCP broker attachment), nil when it has
+// none; no other broker route reaches the factory, since those act as the
+// session with its shared grant. Like any session tools they are an ordinary
+// argument, never recovered from a context value. The factory keeps those of
+// the servers the definition references, minus the tools it excludes (#2938).
+type AgentDefSessionEngineFactory func(ctx context.Context, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode, limits session.Limits, defName string, gatewayTools []tool.Tool) (SessionEngineResult, error)
 
 // agentDefSessionRootContextKey is the unexported context key backing
 // ContextWithAgentDefSessionRoot/AgentDefSessionRootFromContext.
@@ -371,15 +388,27 @@ func AgentDefSessionSelectionFromContext(ctx context.Context) (AgentDefSessionSe
 	return selection, ok
 }
 
-func (s *Service) callAgentDefSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, profile SessionProfile, workspace string, mode session.PermissionMode, limits session.Limits, name string, forkSource ...session.SessionID) (SessionEngineResult, error) {
+// attachesBroker reports whether a session attaches to the MCP broker. An
+// agent-bound one does only for its gateway tools (#2938), which only the
+// identity broker installs, checking each call against the definition's
+// ceiling; without it, an agent-bound session attaches to nothing.
+func (s *Service) attachesBroker(agentBound bool) bool {
+	return s.cfg.MCPBroker != nil && (!agentBound || s.cfg.IdentityBroker != nil)
+}
+
+// callAgentDefSessionEngine builds an agent-bound session's engine. brokerTools
+// are its MCP broker attachment's tools, nil when it has none; only their
+// gateway routes reach the factory, as its session tools.
+func (s *Service) callAgentDefSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, profile SessionProfile, workspace string, mode session.PermissionMode, limits session.Limits, name string, brokerTools []tool.Tool, forkSource ...session.SessionID) (SessionEngineResult, error) {
 	ctx = ContextWithAgentDefSessionRoot(ctx, workspace)
+	gatewayTools := HelperGatewayTools(brokerTools)
 	var res SessionEngineResult
 	var err error
 	if s.cfg.SessionContextEngine != nil {
 		ctx = context.WithValue(ctx, agentDefSessionSelectionKey{}, AgentDefSessionSelection{Name: name, Limits: limits})
-		res, err = s.callSessionEngine(ctx, id, owner, acquire, sel, nil, profile, workspace, mode, nil, nil, forkSource...)
+		res, err = s.callSessionEngine(ctx, id, owner, acquire, sel, nil, profile, workspace, mode, gatewayTools, nil, forkSource...)
 	} else {
-		res, err = s.cfg.AgentDefSessionEngine(ctx, sel, profile, mode, limits, name)
+		res, err = s.cfg.AgentDefSessionEngine(ctx, sel, profile, mode, limits, name, gatewayTools)
 	}
 	if err != nil {
 		return res, err
@@ -434,8 +463,9 @@ type SessionEngineWithToolsFactory func(ctx context.Context, sel ProviderSelecto
 type ExecutionWorkspaceAcquirer func(context.Context) (tool.Workspace, func() error, error)
 
 // SessionContextEngineFactory builds a session engine with its stored source identity.
-// AgentDefSessionSelectionFromContext selects a bounded agent root, when present.
-// The trailing source ID is set only while constructing a same-placement successor
+// AgentDefSessionSelectionFromContext selects a bounded agent root, when present;
+// its tools argument then holds only the root's gateway tools (see
+// AgentDefSessionEngineFactory). The trailing source ID is set only while constructing a same-placement successor
 // carrying a live instruction snapshot; ordinary builds and rehydration receive empty.
 // sessionToolKeys carries the exact frozen registration names; nil means derive
 // keys from the tools, while a non-nil empty slice requests a frozen empty set.
@@ -506,6 +536,10 @@ type Config struct {
 	// existing caller-selected ID, and the store must implement port.SessionCreator
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
+	// Audit, when non-nil and OwnershipEnforced is on, records each check
+	// that an API request's caller owns a host session as a mecak8s audit
+	// event. Checks made for the harness's own work are not recorded.
+	Audit *apiaudit.Recorder
 	// ClientMCPOnCreate permits CLIENT-PROVIDED MCP servers on a session-creating
 	// API request (CreateSessionRequest.mcp_servers and its HTTP peer). It is a
 	// deployment/composition policy (listener-scoped authority), NOT an
@@ -543,6 +577,9 @@ type Config struct {
 	// function denies all public template selection even if the shared provider
 	// mTLS client has a broader allowlist.
 	ExecutionTemplateAllowed func(*session.Principal, string, string) bool
+	// ExecutionShellDisabled refuses requests for foreground-command, which
+	// this deployment never registers a Shell tool for.
+	ExecutionShellDisabled bool
 	// ExecutionAccess is an optional host-only run-ownership seam. Local and no-FS
 	// placements leave it nil and perform no lifecycle RPCs.
 	ExecutionAccess ExecutionAccess
@@ -653,6 +690,12 @@ type Config struct {
 	// per-session engine. It must be side-effect free; nil preserves the default-only
 	// behavior for lightweight consumers and tests.
 	ResolveSessionModel func(ProviderSelector, session.PermissionMode) ResolvedModel
+	// AppliedReasoningEffort returns the effort requests for a provider's model
+	// carry when requested ("" for Auto) is asked for: "" when the model doesn't
+	// accept it. An agent-bound session persists its requested level, so GetSession
+	// uses it to echo what that session's model gets before its engine is rebuilt.
+	// It must be side-effect free; nil echoes no effort.
+	AppliedReasoningEffort func(providerID, modelID, requested string) string
 
 	// Posture is the SERVER-WIDE operator posture-ladder tier as a string
 	// ("strict"/"trusted"/"auto"/"yolo"), projected into the ServerCapabilities echo.
@@ -808,6 +851,18 @@ type Config struct {
 	// enabled. With it set, every root session with an owner has a broker
 	// session; see openIdentityBrokerSession.
 	IdentityBroker identitybroker.Service
+	// IdentityAgents holds the credentials of the agents registered with
+	// IdentityBroker; the MCP broker presents them on gateway calls. NewService
+	// creates one when IdentityBroker is set and it is nil. Close closes it.
+	IdentityAgents *agentcredential.Holder
+	// IdentityDefinitions are the references of the definitions IdentityBroker
+	// loaded. A session's main agent registers with the reference of the one
+	// it runs: the global definition of its name, or the built-in main. With
+	// none for it, the agent registers by name only, which the broker refuses.
+	// It is required with IdentityBroker: NewService refuses an empty one.
+	//
+	// Shortcut: sessions know their definition by name only, so the server looks up the reference the broker loaded; removed by #2548 (sessions record their exact reference).
+	IdentityDefinitions []identitybroker.DefinitionRef
 	// MCPConnectorInspector exposes local-only inventory for the bundled broker.
 	MCPConnectorInspector brokercontract.ConnectorInspector
 	// WorkspaceEnrollment advertises the optional pre-prompt enrollment capability.
@@ -847,6 +902,10 @@ type Config struct {
 	// MemberEngineForOperation resolves the direct RunTeam member factory from the
 	// operation-pinned context acquired at RunTeam. Nil uses MemberEngine.
 	MemberEngineForOperation func(context.Context) MemberEngineFactory
+	// MemberEngineWithHelperTools resolves the member factory of a team rooted
+	// in a session whose identity broker gateway tools (see HelperGatewayTools)
+	// its generic members get. Nil, or a nil result, uses the factories above.
+	MemberEngineWithHelperTools func(ctx context.Context, helperTools []tool.Tool) MemberEngineFactory
 	// TeamGoalUntrusted, when true, re-fences the gRPC/HTTP CreateTeam goal as
 	// UNTRUSTED data in member and synthesis prompts (threaded to
 	// agent.WithUntrustedGoal). DEFAULT false: the goal is the team's TRUSTED
@@ -1144,6 +1203,11 @@ type Service struct {
 	placementAttachMu  sync.Mutex
 	attachedPlacements map[session.EnvironmentRef]*servicePlacementAttachment
 
+	// openRecordRefusals remembers converted identity broker opens whose
+	// record the broker's audit sink did not accept, so a repeat fails as
+	// unavailable rather than as a refused token.
+	openRecordRefusals openRecordRefusals
+
 	// models is the selectable-model inventory, SEEDED from cfg.Models at
 	// construction and atomically SWAPPED by SetModels when the composition layer's
 	// background live-catalog refresh completes (multi-provider live listing). It is
@@ -1243,11 +1307,6 @@ type Service struct {
 	// exact reattachment). Replacement, CloseSession, and Service.Close each
 	// detach it exactly once. Guarded by mu.
 	sessionEnvironmentCloses map[session.SessionID]func() error
-	// identityAgents holds the identity broker credential of each root
-	// session's main agent, in memory only. A local release or delete
-	// (closeSessionLocal), lease loss, the end of a scheduled run, and Close
-	// drop it. Guarded by mu.
-	identityAgents map[session.SessionID]identityAgent
 
 	// clientMCPSpecs holds the ORIGINAL client-supplied MCP server specs for a
 	// session's lifetime, guarded by mu. The Service never threaded these through
@@ -1527,6 +1586,9 @@ type sessionEngine struct {
 	// verbatim on resolved_model via ResolvedModel — never recomputed. Same single-
 	// source discipline as providerID/modelID.
 	reasoningEffort string
+	// requestedReasoningEffort is stamped from
+	// SessionEngineResult.RequestedReasoningEffort, the same way.
+	requestedReasoningEffort string
 	// builtForMode is the session PermissionMode this engine's model was RESOLVED FOR
 	// (mode→model re-resolution). Stamped from SessionEngineResult.BuiltForMode at every
 	// construction site (create, rehydrate, mode-rebuild) — the SAME single source the
@@ -1557,7 +1619,7 @@ type sessionEngine struct {
 // see Persist's doc). A fire-driven run (no wire relay) never marks it and has no
 // durable awaiting snapshot to preserve.
 type runState struct {
-	run  *agent.Run
+	run  *agent.Run // guarded by Service.mu; nil until admission promotion
 	sess *session.Session
 	// cancelling is guarded by Service.mu. Clear marks the exact registered
 	// lifecycle before signalling cancellation so no approval, steer, or admission
@@ -1642,7 +1704,7 @@ func (st *runState) recordExactApprovalContext(ctx context.Context, askID string
 	if st.exactApprovalContexts == nil {
 		st.exactApprovalContexts = make(map[string]context.Context)
 	}
-	st.exactApprovalContexts[askID] = context.WithoutCancel(ctx)
+	st.exactApprovalContexts[askID] = detachFromRequest(context.WithoutCancel(ctx))
 }
 
 // keyedMutex is a map of per-key mutexes with reference counting, so a caller can
@@ -1706,13 +1768,26 @@ func normalizeServerImplementation(value string) string {
 	return value
 }
 
+// checkRequiredConfig refuses a cfg missing a required dependency. An
+// identity broker requires the references of its definitions: every agent
+// would otherwise register by name only, which the broker refuses, so every
+// run would fail at run entry.
+func checkRequiredConfig(cfg Config) error {
+	switch {
+	case cfg.Engine == nil:
+		return fmt.Errorf("%w: Engine is required", ErrConfig)
+	case cfg.Store == nil:
+		return fmt.Errorf("%w: Store is required", ErrConfig)
+	case cfg.IdentityBroker != nil && len(cfg.IdentityDefinitions) == 0:
+		return fmt.Errorf("%w: IdentityDefinitions is required with IdentityBroker", ErrConfig)
+	}
+	return nil
+}
+
 // NewService validates cfg and constructs a Service.
 func NewService(cfg Config) (*Service, error) {
-	if cfg.Engine == nil {
-		return nil, fmt.Errorf("%w: Engine is required", ErrConfig)
-	}
-	if cfg.Store == nil {
-		return nil, fmt.Errorf("%w: Store is required", ErrConfig)
+	if err := checkRequiredConfig(cfg); err != nil {
+		return nil, err
 	}
 	placementBinder, err := configuredPlacementBinder(cfg)
 	if err != nil {
@@ -1743,6 +1818,7 @@ func NewService(cfg Config) (*Service, error) {
 	if cfg.MutationCapability == nil {
 		cfg.MutationCapability = NewSessionMutationCapability(cfg.SessionLease != nil)
 	}
+	cfg.IdentityAgents = identityAgentsFor(cfg)
 	if cfg.SessionLease != nil {
 		if cfg.LeaseTTL <= 0 {
 			cfg.LeaseTTL = defaultLeaseTTL
@@ -1774,7 +1850,6 @@ func NewService(cfg Config) (*Service, error) {
 		authorizationExpiry:      make(map[session.SessionID]*authorizationExpiry),
 		sessionEnvironments:      make(map[session.SessionID]tool.Environment),
 		sessionEnvironmentCloses: make(map[session.SessionID]func() error),
-		identityAgents:           make(map[session.SessionID]identityAgent),
 		clientMCPSpecs:           make(map[session.SessionID][]mcp.ServerConfig),
 		reservedIDs:              make(map[session.SessionID]struct{}),
 		runEntryGenerations:      make(map[session.SessionID]uint64),
@@ -2009,8 +2084,10 @@ type CreateSessionOption func(*createSessionOpts)
 // "WithSessionID was never called" — both leave id == "".
 type createSessionOpts struct {
 	execution ExecutionSelection
-	id        session.SessionID
-	idSet     bool
+	// capabilities is execution.Capabilities after validation, sorted.
+	capabilities []string
+	id           session.SessionID
+	idSet        bool
 	// sourceSessionID, when non-empty, seeds the new session's conversation
 	// history from the named source session (issue #20, model-switch carryover).
 	// Validated + snapshotted in createSession via validateCarryover BEFORE the
@@ -2299,6 +2376,9 @@ func (s *Service) CreateSessionWithProfile(ctx context.Context, mode session.Per
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if err := s.bindScheduledOrigin(ctx, &o); err != nil {
+		return nil, err
+	}
 	// A model-only selector is valid for agent-bound sessions: their dedicated
 	// factory resolves the provider from the definition.
 	if sel.ProviderID == "" && sel.ModelID != "" && o.agentDefinitionName == "" {
@@ -2365,9 +2445,9 @@ func setSessionLabels(sess *session.Session, sel ProviderSelector, profile Sessi
 const reasoningEffortAuto = "auto"
 
 // storedProviderSelector rebuilds the construction selector from a session's
-// persisted labels. Those labels hold the EFFECTIVE reasoning effort, where an
-// agent-bound session's explicit "auto" is stored as "" (see
-// SessionEngineResult.ReasoningEffort). Feeding that "" back as a selector would
+// persisted labels. An agent-bound session's labels hold its REQUESTED reasoning
+// effort, where an explicit "auto" is stored as "" (see
+// SessionEngineResult.RequestedReasoningEffort). Feeding that "" back as a selector would
 // instead mean "inherit the operator default", so an agent-bound session's empty
 // effort is reconstructed as explicit "auto". Unbound sessions keep their
 // existing semantics.
@@ -2391,15 +2471,17 @@ func (s *Service) setPerSessionLabels(sess *session.Session, sel ProviderSelecto
 		// own resolved catalog + resource-capability list by
 		// AgentDefSessionEngine (ADR 0353, AC1.9) — never
 		// Config.RootAuthority's deployment-default closure, and never widened
-		// by broker/client-MCP tools: neither channel reaches an agent-bound
-		// session's create path (AC1.10). It mounts no broker bundle, so a fresh
-		// session records empty (present) enrollment provenance like any root
-		// without one.
+		// afterwards: client MCP never reaches an agent-bound session's create
+		// path (AC1.10), and the only broker tools it gets are the gateway tools
+		// of the servers its definition references, already in that catalog
+		// when the authority is minted (#2938). It mounts no broker bundle, so a
+		// fresh session records empty (present) enrollment provenance like any
+		// root without one.
 		brokerKeys, brokerKeysPresent := carried.brokerKeys, carried.brokerKeysPresent
 		if !carried.bound {
 			brokerKeys, brokerKeysPresent = res.BrokerRegistrationKeys, true
 		}
-		sel = ProviderSelector{ProviderID: res.ProviderID, ModelID: res.ModelID, ReasoningEffort: res.ReasoningEffort}
+		sel = ProviderSelector{ProviderID: res.ProviderID, ModelID: res.ModelID, ReasoningEffort: res.RequestedReasoningEffort}
 		return setSessionLabels(sess, sel, profile, owner, res.Authority, brokerKeys, brokerKeysPresent)
 	}
 	authority := s.rootAuthority(sess.Kind, carried)
@@ -2516,6 +2598,12 @@ func (r createRequest) matches(sess *session.Session) bool {
 		sess.AgentDefinitionName != r.agentDefinitionName {
 		return false
 	}
+	effective := executionSessionCapabilities(sess)
+	for _, name := range r.execution.Capabilities {
+		if !slices.Contains(effective, name) {
+			return false
+		}
+	}
 	if r.agentDefinitionName != "" {
 		// Legacy effective values cannot prove original intent. Refuse rather
 		// than re-resolving a possibly changed definition or guessing equality.
@@ -2592,9 +2680,17 @@ func (s *Service) reserveCreateID(ctx context.Context, id session.SessionID, own
 	sameOwner := existing != nil && (existing.Owner == nil && owner == nil || existing.Owner.SameIdentity(owner))
 	if !sameOwner {
 		release()
-		return nil, nil, fmt.Errorf("%w: %q", ErrNotFound, id)
+		return nil, nil, foreignCreateIDError(id)
 	}
 	return existing, release, nil
+}
+
+// foreignCreateIDError is the error a create naming an explicit ID gets when
+// another owner holds that ID: not found, so the create learns nothing about
+// the other owner. It is the same whether a saved session or only an identity
+// broker session holds the ID, so the two cannot be told apart.
+func foreignCreateIDError(id session.SessionID) error {
+	return fmt.Errorf("%w: %q", ErrNotFound, id)
 }
 
 func (s *Service) reserveGeneratedSessionID(ctx context.Context, id session.SessionID) (func(), error) {
@@ -2635,10 +2731,21 @@ func (s *Service) persistNewSession(ctx context.Context, sess *session.Session) 
 }
 
 func (s *Service) persistCreatedSession(ctx context.Context, sess *session.Session, owner *session.Principal, request *createRequest) (*session.Session, error) {
+	// Open the identity broker session before saving, converting the request's
+	// access token: a refused token then fails the create before it saved
+	// anything, so the client's retry cannot leave a second session behind.
+	// Callers roll back the placement and engine of an unsaved session.
+	preOpened, err := s.preOpenIdentityBrokerSession(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
 	persistDone := creatediag.Begin(ctx, "session_persist")
 	persistErr := s.persistNewSession(ctx, sess)
 	persistDone(persistErr)
 	if err := persistErr; err != nil {
+		// Not saved, or saved by a concurrent create that won: the broker
+		// session opened above is this attempt's alone, so close it by ID.
+		s.closePreOpenedBrokerSession(ctx, string(sess.ID), preOpened)
 		if existing, ok, collisionErr := s.resolveCreateCollision(ctx, sess.ID, owner, request, err); ok || collisionErr != nil {
 			return existing, collisionErr
 		}
@@ -2700,13 +2807,33 @@ func (s *Service) validateDebugCreate(ctx context.Context, profile SessionProfil
 	return s.authorizeDebugTarget(ctx, opts.debugTargetID)
 }
 
+// bindScheduledOrigin binds a fire to its origin's incarnation and agent
+// definition; the definition's factory refuses a name that no longer resolves.
+func (s *Service) bindScheduledOrigin(ctx context.Context, opts *createSessionOpts) error {
+	if opts.scheduled == nil || opts.scheduled.OriginSessionID == "" {
+		return nil
+	}
+	origin, err := s.cfg.Store.Load(ctx, opts.scheduled.OriginSessionID)
+	if err != nil || origin == nil {
+		return errScheduledOriginUnavailable
+	}
+	name := origin.AgentDefinitionName
+	if opts.agentDefinitionName != "" && opts.agentDefinitionName != name {
+		return fmt.Errorf("%w: a fire uses its origin's agent definition", ErrInvalidArgument)
+	}
+	opts.agentDefinitionName = name
+	opts.scheduled.OriginIncarnation = origin.Incarnation()
+	return nil
+}
+
+var errScheduledOriginUnavailable = fmt.Errorf("%w: scheduled origin is unavailable", ErrNotFound)
+
 func (s *Service) bindRelatedIncarnations(ctx context.Context, opts *createSessionOpts) error {
 	if opts.scheduled != nil && opts.scheduled.OriginSessionID != "" {
 		origin, err := s.cfg.Store.Load(ctx, opts.scheduled.OriginSessionID)
-		if err != nil {
-			return fmt.Errorf("%w: scheduled origin is unavailable", ErrNotFound)
+		if err != nil || origin == nil || origin.Incarnation() != opts.scheduled.OriginIncarnation {
+			return errScheduledOriginUnavailable
 		}
-		opts.scheduled.OriginIncarnation = origin.Incarnation()
 	}
 	if opts.debugTargetID != "" {
 		target, err := s.cfg.Store.Load(ctx, opts.debugTargetID)
@@ -2718,14 +2845,18 @@ func (s *Service) bindRelatedIncarnations(ctx context.Context, opts *createSessi
 	return nil
 }
 
-// createSession creates and saves a session, then opens its identity broker
-// session. The open uses the saved session, so a create that lost a race
-// opens with the winner's incarnation. A failed open does not fail the create:
-// the session is already saved, and the open is retried before each run,
-// which refuses to start the agent without a broker session. Like fork and
-// clear, the open is best effort: it outlives the caller's cancellation, so a
-// saved session is not left unregistered by a client that went away, and is
-// bounded, so a slow broker cannot hold the session's runEntryMu.
+// createSession creates and saves a session, then registers its main agent in
+// its identity broker session. A request that carries an access token already
+// opened the broker session before the save (persistCreatedSession), and that
+// open's refusal fails the create. The open and registration after the save
+// use the saved session, so a create that lost a race opens with the winner's
+// incarnation. Their failure does not fail the create: the session is already
+// saved, so returning an error would make the client's retry create a second
+// one; the open is retried before each run, which refuses to start the agent
+// without a broker session. Like fork and clear, it is best effort: it
+// outlives the caller's cancellation, so a saved session is not left
+// unregistered by a client that went away, and is bounded, so a slow broker
+// cannot hold the session's runEntryMu.
 func (s *Service) createSession(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
 	sess, err := s.createSessionRecord(ctx, mode, limits, sel, specs, profile, opts)
 	if err == nil && sess != nil {
@@ -2745,6 +2876,14 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	if selectionErr != nil {
 		return nil, selectionErr
 	}
+	requested, capabilityErr := opts.execution.requestedCapabilities()
+	if capabilityErr != nil {
+		return nil, capabilityErr
+	}
+	if err := s.refuseCapabilityRequest(requested, placementSelector, opts); err != nil {
+		return nil, err
+	}
+	opts.capabilities = requested
 	if opts.execution.Kind != "" {
 		if profile != ProfileDefault && profile != selectedProfile {
 			return nil, ErrInvalidArgument
@@ -2894,7 +3033,14 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 		if profile == ProfileNoFS {
 			selectorForBind = NoFSPlacement()
 		}
-		workspace, placement, err = s.bindPlacementForCreate(ctx, selectorForBind, profile, owner, finalID)
+		workspace, placement, err = s.bindPlacementForCreate(
+			ctx,
+			selectorForBind,
+			profile,
+			owner,
+			finalID,
+			opts.capabilities,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -2949,7 +3095,11 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 		owner = srcOwner
 	}
 
-	needPerSession := s.cfg.MCPBroker != nil || s.sessionNeedsPerFactory(sel, specs, profile, workspace) || s.cfg.LearnedSkills != nil || opts.agentDefinitionName != ""
+	needPerSession := s.cfg.MCPBroker != nil ||
+		s.sessionNeedsPerFactory(sel, specs, profile, workspace) ||
+		s.cfg.LearnedSkills != nil ||
+		opts.agentDefinitionName != "" ||
+		s.sharedEngineExceeds(placement.AdmittedCapabilities)
 	if !needPerSession {
 		// Workspace broker wrappers only enter per-session catalogues; the shared
 		// engine can therefore identify a conflicting non-broker registration by
@@ -2984,7 +3134,15 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 			sess.ExecutionTemplateID, sess.ExecutionTemplateRevision = opts.execution.ID, opts.execution.Revision
 		}
 		s.setTitleGenerationEligibility(sess, sel)
-		stampExecutionCapabilities(sess, s.cfg.Engine, placement.Environment)
+		stampExecutionCapabilities(
+			sess,
+			s.cfg.Engine,
+			placement.Environment,
+			placement.AdmittedCapabilities,
+		)
+		if err := checkEffectiveCapabilities(opts.capabilities, sess); err != nil {
+			return nil, err
+		}
 		if err := seedCarryover(sess, carrySnap); err != nil {
 			return nil, err
 		}
@@ -3011,6 +3169,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 //
 //nolint:gocyclo // Creation keeps factory, authorization, broker ownership, registration, and teardown in one transaction.
 func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
+	ctx = withExecutionCapabilities(ctx, placement.AdmittedCapabilities)
 	switch {
 	case opts.agentDefinitionName != "":
 		if s.cfg.AgentDefSessionEngine == nil {
@@ -3054,11 +3213,26 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 			s.cfg.Commands.Retire(id)
 		}
 	}()
+	// The session's MCP broker attachment, committed only once the session is
+	// published below. A debug session never attaches, and an agent-bound one
+	// only for its gateway tools.
+	if opts.debugTargetID == "" && s.attachesBroker(opts.agentDefinitionName != "") {
+		if id == "" {
+			id = mintID()
+		}
+		unlockBroker := s.brokerMu.lock(id)
+		defer unlockBroker()
+		broker, err = s.openBrokerAttachment(ctx, id, "", false)
+		if err != nil {
+			return nil, err
+		}
+		defer s.finalizeBrokerAttachment(broker, &committed)
+	}
 	switch {
 	case opts.agentDefinitionName != "":
-		// Agent-bound sessions (ADR 0353) never reach the MCPBroker attach
-		// branch below — AC1.10. Owner/execution-scoped source binding is shared
-		// with ordinary sessions, but no broker tools enter the bounded catalog.
+		// Agent-bound sessions (ADR 0353) attach to the MCP broker only for
+		// the gateway tools of the servers their definition references (#2938);
+		// callAgentDefSessionEngine passes the factory no other broker route.
 		// workspace (this createPerSessionEngine call's own param, resolved by
 		// createSession via PlacementGovernanceRoot) is THIS session's own bound
 		// governance root — attached to ctx so a placement-aware extension
@@ -3066,7 +3240,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		// deployment-wide cfg.Workspace. "" for profile: "no-fs" (AC2.6).
 		factoryDone := creatediag.Begin(ctx, "engine_factory")
 		acquire := s.executionWorkspaceAcquirer(owner, placement.Ref)
-		res, err = s.callAgentDefSessionEngine(ctx, id, owner, acquire, sel, profile, workspace, mode, limits, opts.agentDefinitionName)
+		res, err = s.callAgentDefSessionEngine(ctx, id, owner, acquire, sel, profile, workspace, mode, limits, opts.agentDefinitionName, brokerTools(broker))
 		// Like ordinary creates, only this reserved unpublished attempt may reactivate.
 		if errors.Is(err, ErrCommandBindingRetired) && s.cfg.SessionContextEngine != nil {
 			if resolver, ok := s.cfg.Commands.(executionWorkspaceCommandSourceResolver); ok {
@@ -3075,7 +3249,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 				err = s.cfg.Commands.Activate(ctx, id, owner.Clone(), string(profile))
 			}
 			if err == nil {
-				res, err = s.callAgentDefSessionEngine(ctx, id, owner, acquire, sel, profile, workspace, mode, limits, opts.agentDefinitionName)
+				res, err = s.callAgentDefSessionEngine(ctx, id, owner, acquire, sel, profile, workspace, mode, limits, opts.agentDefinitionName, brokerTools(broker))
 			}
 		}
 		factoryDone(err)
@@ -3101,18 +3275,6 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		}
 		res, err = s.cfg.DebugSessionEngine(ctx, sel, profile, mode, opts.debugTargetID, session.DebugTargetFingerprint(debugTarget), debugTarget.Owner, opts.debugMCPServers, nil)
 	default:
-		if s.cfg.MCPBroker != nil {
-			if id == "" {
-				id = mintID()
-			}
-			unlockBroker := s.brokerMu.lock(id)
-			defer unlockBroker()
-			broker, err = s.openBrokerAttachment(ctx, id, "", false)
-			if err != nil {
-				return nil, err
-			}
-			defer s.finalizeBrokerAttachment(broker, &committed)
-		}
 		factoryDone := creatediag.Begin(ctx, "engine_factory")
 		acquire := s.executionWorkspaceAcquirer(owner, placement.Ref)
 		res, err = s.callSessionEngine(ctx, id, owner, acquire, sel, specs, profile, workspace, mode, brokerTools(broker), nil)
@@ -3191,7 +3353,18 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		sess.Placement = canonicalPlacementMetadata(*placement)
 	}
 	s.setTitleGenerationEligibility(sess, sel)
-	stampExecutionCapabilities(sess, eng, placement.Environment)
+	stampExecutionCapabilities(
+		sess,
+		eng,
+		placement.Environment,
+		placement.AdmittedCapabilities,
+	)
+	if err := checkEffectiveCapabilities(opts.capabilities, sess); err != nil {
+		if closeFn != nil {
+			_ = closeFn()
+		}
+		return nil, err
+	}
 	if err := seedCarryover(sess, carrySnap); err != nil {
 		if closeFn != nil {
 			_ = closeFn()
@@ -3215,14 +3388,15 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 	// then persist OUTSIDE the lock (no I/O under the mutex). If the persist fails,
 	// evict the reservation and tear the engine down.
 	s.sessionEngines[sess.ID] = &sessionEngine{
-		engine:          eng,
-		caps:            res.Capabilities,
-		providerID:      res.ProviderID,
-		modelID:         res.ModelID,
-		reasoningEffort: res.ReasoningEffort,
-		builtForMode:    res.BuiltForMode,
-		runtimeRevision: res.RuntimeRevision,
-		close:           closeFn,
+		engine:                   eng,
+		caps:                     res.Capabilities,
+		providerID:               res.ProviderID,
+		modelID:                  res.ModelID,
+		reasoningEffort:          res.ReasoningEffort,
+		requestedReasoningEffort: res.RequestedReasoningEffort,
+		builtForMode:             res.BuiltForMode,
+		runtimeRevision:          res.RuntimeRevision,
+		close:                    closeFn,
 	}
 	if len(specs) > 0 {
 		s.clientMCPSpecs[sess.ID] = append([]mcp.ServerConfig(nil), specs...)
@@ -3642,7 +3816,7 @@ func (s *Service) closeSessionLocal(id session.SessionID) {
 	delete(s.sessionEnvironmentCloses, id)
 	delete(s.sessionEnvironments, id)
 	delete(s.clientMCPSpecs, id)
-	delete(s.identityAgents, id)
+	s.cfg.IdentityAgents.Drop(string(id))
 	// Drop the once-per-id approval-replay marker: the
 	// OnCloseSession above Forgot this session's learned rules, so a LATER reload of
 	// the same id in this process MUST be allowed to replay them from the durable log
@@ -3808,7 +3982,7 @@ func (s *Service) Close() {
 	s.sessionEnvironmentCloses = make(map[session.SessionID]func() error)
 	s.sessionEnvironments = make(map[session.SessionID]tool.Environment)
 	s.clientMCPSpecs = make(map[session.SessionID][]mcp.ServerConfig)
-	s.identityAgents = make(map[session.SessionID]identityAgent)
+	s.cfg.IdentityAgents.Close()
 	// Close all per-session event subscriptions so subscriber goroutines can exit
 	// cleanly. Close owns both shutdown and channel closure while holding subMu: a
 	// publisher holds subMu.RLock through its send, so no send can race close.
@@ -4481,7 +4655,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, sess.ID, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
-			s.closeIdentityBrokerSession(ctx, id)
+			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted session reference: %v", ErrInternal, confirmErr)
 			}
@@ -4503,7 +4677,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, id)
+	s.closeIdentityBrokerSession(ctx, sess)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: session deleted but reference confirmation must be retried", ErrInternal)
 	}
@@ -4581,7 +4755,7 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, candidate.ID)
+	s.closeIdentityBrokerSession(ctx, sess)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -4650,7 +4824,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, id, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
-			s.closeIdentityBrokerSession(ctx, id)
+			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted retention reference: %v", ErrInternal, confirmErr)
 			}
@@ -4669,7 +4843,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, id)
+	s.closeIdentityBrokerSession(ctx, sess)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -5502,14 +5676,15 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		_ = prior.close()
 	}
 	s.sessionEngines[id] = &sessionEngine{
-		engine:          res.Engine,
-		caps:            res.Capabilities,
-		providerID:      res.ProviderID,
-		modelID:         res.ModelID,
-		reasoningEffort: res.ReasoningEffort,
-		builtForMode:    res.BuiltForMode,
-		runtimeRevision: res.RuntimeRevision,
-		close:           res.Close,
+		engine:                   res.Engine,
+		caps:                     res.Capabilities,
+		providerID:               res.ProviderID,
+		modelID:                  res.ModelID,
+		reasoningEffort:          res.ReasoningEffort,
+		requestedReasoningEffort: res.RequestedReasoningEffort,
+		builtForMode:             res.BuiltForMode,
+		runtimeRevision:          res.RuntimeRevision,
+		close:                    res.Close,
 	}
 	if profile == ProfileNoFS && (s.placementBinder == nil || !sess.EnvironmentRef.Valid()) {
 		// A no-fs session's environment override is re-registered with the engine
@@ -5901,6 +6076,13 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	if _, pending := sess.FailedStepRetryPending(); pending {
 		return nil, fmt.Errorf("%w: session %q has a pending failed-step retry", ErrFailedPrecondition, id)
 	}
+	// Open the identity broker session, converting the request's access token,
+	// before the funnel below can save anything: a refused token is answered
+	// with a retryable 401 only while the request has changed nothing. The open
+	// in engineAndEnvironmentFor then finds it open and presents no token.
+	if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
+		return nil, err
+	}
 	// Apply the unchanged reopen/interrupt/recover funnel only after the trusted
 	// purpose and ownership gates and lease acquisition. Rejected kinds are never
 	// mutated as a side effect of probing.
@@ -5976,7 +6158,9 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	if err := s.attachLiveInstructions(sess, true); err != nil {
 		return nil, err
 	}
-	engine, env, governanceRoot, err := s.engineAndEnvironmentFor(ctx, sess)
+	// The early open above took the request's token; this open runs after the
+	// repair saves.
+	engine, env, governanceRoot, err := s.lateEngineAndEnvironmentFor(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
@@ -5987,10 +6171,11 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// the id is on the snapshot the moment the run can park awaiting an approval —
 	// which is what lets a cross-process resume continue THE SAME run rather than
 	// mint a second one. Every prompt-entry path funnels through here
-	// (StartRun, RetryFailedRun, scheduler fires, steer promotion), so this is the
-	// one mint site for a new run.
+	// (StartRun, scheduler fires, steer promotion, plan-approved proceed runs), so
+	// this is the one mint site for a new run. The run's owner is recorded with
+	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
-	sess.BeginRun(runID)
+	sess.BeginRunFor(runID, newRunOwner(ctx, sess, purpose))
 	env, err = s.acquireExecution(ctx, st, sess, runID, env)
 	if err != nil {
 		return nil, err
@@ -5998,7 +6183,7 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	if !leaseHeld() {
 		return nil, fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
-	ctx = memory.WithWorkspace(port.WithRootSessionID(ctx, sess.ID), governanceRoot)
+	ctx = rootedRunContext(ctx, sess, governanceRoot)
 	run, err := s.promoteRunAdmission(id, st, stopAdmission, func() *agent.Run {
 		return engine.Run(ctx, sess, env, agent.RunRequest{Text: text, Parts: parts, RunID: runID, CanPresentAuthorization: canPresentAuthorization})
 	})
@@ -6369,7 +6554,9 @@ func (s *Service) waitBounded(wait func(), timeoutWarning string) {
 }
 
 func (s *Service) detachedControlContext(request context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
+	// Detached work is server-owned, not the user's request, so it has no
+	// access token to open a broker session with.
+	ctx, cancel := context.WithCancel(detachFromRequest(context.WithoutCancel(request)))
 	shutdown := s.shutdownCtx
 	if shutdown == nil {
 		shutdown = context.Background()
@@ -6875,15 +7062,12 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 	if err != nil {
 		return nil, tool.Environment{}, "", err
 	}
-	if s.cfg.SessionReadLedger != nil {
-		ledger := s.cfg.SessionReadLedger(id)
-		if ledger == nil {
-			return nil, tool.Environment{}, "", fmt.Errorf("%w: session read-ledger factory returned nil", ErrConfig)
-		}
-		verified.Environment, err = tool.NewEnvironment(verified.Ref, verified.Environment.Workspace(), ledger, verified.Environment.CommandRunner())
-		if err != nil {
-			return nil, tool.Environment{}, "", fmt.Errorf("%w: bind session read ledger: %v", ErrConfig, err)
-		}
+	if recorded := s.enforcedCapabilities(sess); recorded != nil &&
+		checkAdmittedCapabilities(recorded, verified.AdmittedCapabilities) != nil {
+		return nil, tool.Environment{}, "", ErrPlacementChanged
+	}
+	if verified.Environment, err = s.withSessionReadLedger(id, verified.Environment); err != nil {
+		return nil, tool.Environment{}, "", err
 	}
 	verifiedPlacement := &verified
 	governanceRoot, err := PlacementGovernanceRoot(verified)
@@ -7037,6 +7221,7 @@ func (s *Service) needsRehydration(sess *session.Session) bool {
 		sess.ProviderID != "" || sess.ModelID != "" ||
 		sess.ReasoningEffort != "" ||
 		s.cfg.DefaultModelPending ||
+		s.sharedEngineExceeds(s.enforcedCapabilities(sess)) ||
 		// ADR 0353 (AC3.4): an agent-bound session ALWAYS needs rehydration, even
 		// with an empty selector, default profile, and no MCPBroker/LearnedSkills
 		// configured — the deployment's default engine is never this session's
@@ -7150,6 +7335,7 @@ func (s *Service) buildAndRegisterSessionEngine(ctx context.Context, sess *sessi
 //nolint:gocyclo // rehydration keeps validation, factory selection, broker, capacity, and rollback gates ordered; inherent.
 func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Context, sess *session.Session, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode, replace bool, exactTools []tool.Tool, exactToolNames []string, useExactTools bool, forkSource ...session.SessionID) (*sessionEngine, error) {
 	id := sess.ID
+	ctx = withExecutionCapabilities(ctx, s.enforcedCapabilities(sess))
 	unlockBroker := s.brokerMu.lock(id)
 	defer unlockBroker()
 	// On replace we are swapping an existing registration, so the cap is not exceeded
@@ -7180,12 +7366,15 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 	if sess.AgentDefinitionName != "" {
 		// ADR 0353: an agent-bound session's engine is built EXCLUSIVELY from its
 		// own bound def's resolved catalog via AgentDefSessionEngine — never the
-		// debug/exact-tools/broker machinery below. rehydrateSession refuses an
+		// debug/exact-tools/broker machinery below. Its broker attachment
+		// contributes only the gateway tools of the servers the definition
+		// references (#2938): Fork/Clear pass a fresh successor's attachment
+		// tools as exactTools, and a rebuild of a live registration reopens the
+		// session's own committed attachment. rehydrateSession refuses an
 		// agent-bound session outright (AC3.4), and rebuildGrantedAuthorizationEngine/
 		// connectWorkspaceServicesLocked both reject one before reaching this
-		// function (AC3.6). Fork/Clear reach it with a fresh successor; runtime
-		// publication may also rebuild a live registration, whose fixed
-		// configuration must be validated rather than silently changed.
+		// function (AC3.6). Runtime publication may rebuild a live registration,
+		// whose fixed configuration must be validated rather than silently changed.
 		// sess.Limits carries the session's own already-persisted (already
 		// tighten-only clamped) value, mirroring how createPerSessionEngine
 		// threads the request's raw Limits at create time — the factory does not
@@ -7197,11 +7386,27 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 		if s.cfg.AgentDefSessionEngine == nil {
 			return nil, fmt.Errorf("%w: agent-bound session %q cannot be rebuilt (no agent-def session-engine factory configured)", ErrInvalidArgument, sess.ID)
 		}
+		gatewaySource := exactTools
+		if !useExactTools && sess.ExternalBinding != "" && s.attachesBroker(true) {
+			broker, err = s.openBrokerAttachment(ctx, id, sess.ExternalBinding, true)
+			if err != nil {
+				return nil, err
+			}
+			defer s.finalizeBrokerAttachment(broker, &brokerCommitted)
+			gatewaySource = brokerTools(broker)
+		}
+		// The session keeps its authority across a rebuild, so offer only the
+		// gateway tools it allows, not ones published since it was minted.
+		if authority, bound := sess.BoundAuthority(); bound {
+			gatewaySource = slices.DeleteFunc(slices.Clone(gatewaySource), func(t tool.Tool) bool {
+				return !authority.CapabilitySet.AllowsTool(t.Spec().Name)
+			})
+		}
 		workspace, workspaceErr := s.privateGovernanceRoot(ctx, sess)
 		if workspaceErr != nil {
 			return nil, workspaceErr
 		}
-		res, err = s.callAgentDefSessionEngine(ctx, sess.ID, sess.Owner, s.executionWorkspaceAcquirer(sess.Owner, sess.EnvironmentRef), sel, profile, workspace, mode, sess.Limits, sess.AgentDefinitionName, forkSource...)
+		res, err = s.callAgentDefSessionEngine(ctx, sess.ID, sess.Owner, s.executionWorkspaceAcquirer(sess.Owner, sess.EnvironmentRef), sel, profile, workspace, mode, sess.Limits, sess.AgentDefinitionName, gatewaySource, forkSource...)
 	} else if sess.Kind == session.SessionKindDebug {
 		target, loadErr := s.cfg.Store.Load(ctx, sess.Relationship.DebugTargetID)
 		if loadErr != nil || target == nil || sess.DebugTargetFingerprint == "" || !sess.Relationship.DebugTargetIncarnation.Valid() ||
@@ -7246,14 +7451,14 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 		}
 		if replace {
 			if res.BuiltForMode != sess.Mode || limits != sess.Limits ||
-				res.ProviderID != sess.ProviderID || res.ModelID != sess.ModelID || res.ReasoningEffort != sess.ReasoningEffort {
+				res.ProviderID != sess.ProviderID || res.ModelID != sess.ModelID || res.RequestedReasoningEffort != sess.ReasoningEffort {
 				err = errors.New("agent runtime contradicts fixed session configuration")
 			}
 		} else {
 			// Only an unpublished successor can adopt newly tightened configuration.
 			// Keep its inherited authority/ceiling, never the factory's fresh grant.
 			err = configured.TightenConfiguration(res.BuiltForMode, limits)
-			configured.ProviderID, configured.ModelID, configured.ReasoningEffort = res.ProviderID, res.ModelID, res.ReasoningEffort
+			configured.ProviderID, configured.ModelID, configured.ReasoningEffort = res.ProviderID, res.ModelID, res.RequestedReasoningEffort
 		}
 		if err != nil {
 			closeCandidate()
@@ -7273,14 +7478,15 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 		}
 	}
 	se := &sessionEngine{
-		engine:          res.Engine,
-		caps:            res.Capabilities,
-		providerID:      res.ProviderID,
-		modelID:         res.ModelID,
-		reasoningEffort: res.ReasoningEffort,
-		builtForMode:    res.BuiltForMode,
-		runtimeRevision: res.RuntimeRevision,
-		close:           res.Close,
+		engine:                   res.Engine,
+		caps:                     res.Capabilities,
+		providerID:               res.ProviderID,
+		modelID:                  res.ModelID,
+		reasoningEffort:          res.ReasoningEffort,
+		requestedReasoningEffort: res.RequestedReasoningEffort,
+		builtForMode:             res.BuiltForMode,
+		runtimeRevision:          res.RuntimeRevision,
+		close:                    res.Close,
 	}
 	s.mu.Lock()
 	prior, hadPrior := s.sessionEngines[id]
@@ -7423,10 +7629,12 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
 	if ok {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort})
+		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
 	}
 	if sess.AgentDefinitionName != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
+		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
+			ReasoningEffort:          s.appliedReasoningEffort(sess.ProviderID, sess.ModelID, sess.ReasoningEffort),
+			RequestedReasoningEffort: sess.ReasoningEffort})
 	}
 	if s.cfg.ResolveSessionModel != nil {
 		rm := s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode)
@@ -7436,6 +7644,15 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
 	}
 	return s.resolveModelWindow(s.cfg.DefaultResolvedModel)
+}
+
+// appliedReasoningEffort is the effort a session that requests requested sends
+// its model; see Config.AppliedReasoningEffort.
+func (s *Service) appliedReasoningEffort(providerID, modelID, requested string) string {
+	if requested == "" || s.cfg.AppliedReasoningEffort == nil {
+		return ""
+	}
+	return s.cfg.AppliedReasoningEffort(providerID, modelID, requested)
 }
 
 func (s *Service) resolveModelWindow(rm ResolvedModel) ResolvedModel {
@@ -7477,7 +7694,7 @@ func (s *Service) ResolvedModel(id session.SessionID) ResolvedModel {
 	se, ok := s.sessionEngines[id]
 	s.mu.Unlock()
 	if ok {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort})
+		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
 	}
 	return s.resolveModelWindow(s.cfg.DefaultResolvedModel)
 }
@@ -8347,14 +8564,22 @@ func (s *Service) persistRun(ctx context.Context, id session.SessionID, st *runS
 // principal.
 func (s *Service) completeRelay(ctx context.Context, id session.SessionID, run *agent.Run) {
 	s.mu.Lock()
-	st, ok := s.runs[id]
+	st := s.runs[id]
+	matches := st != nil && st.run == run
 	s.mu.Unlock()
-	if ok && st.run == run && (st.sess.State == session.StateCompleted || st.sess.State == session.StateCancelled || st.sess.State == session.StateFailed) {
-		st.persistMu.Lock()
-		defer st.persistMu.Unlock()
-		if st.preserveDurable.Load() {
-			return
-		}
+	if !matches {
+		return
+	}
+	st.persistMu.Lock()
+	defer st.persistMu.Unlock()
+	s.mu.Lock()
+	current := s.runs[id] == st && st.run == run
+	s.mu.Unlock()
+	// A delayed relay must not inspect or persist a successor's live session.
+	if !current || st.preserveDurable.Load() {
+		return
+	}
+	if st.sess.State == session.StateCompleted || st.sess.State == session.StateCancelled || st.sess.State == session.StateFailed {
 		s.persistRun(ctx, id, st)
 	}
 }
@@ -8684,7 +8909,8 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 // approved); only a StopPlanApproved terminal proceeds, matching
 // ApprovePlan's `resumedStop == StopPlanApproved` gate.
 func (s *Service) autoApproveContinuation(ctx context.Context, id session.SessionID, generation runEntryGeneration) {
-	logCtx := context.WithoutCancel(ctx)
+	// The continuation acts without a user request, so it has no access token.
+	logCtx := detachFromRequest(context.WithoutCancel(ctx))
 	deadline := time.Now().Add(autoApproveWaitTimeout)
 	for {
 		sess, err := s.GetSession(logCtx, id)
@@ -9102,7 +9328,7 @@ func (s *Service) onLeaseLost(ctx context.Context, id session.SessionID, expecte
 	delete(s.instructionSnapshots, id)
 	// Another process now runs this session's agent; run entry registers
 	// again if this process wins it back.
-	delete(s.identityAgents, id)
+	s.cfg.IdentityAgents.Drop(string(id))
 	s.cfg.MutationCapability.Invalidate(id)
 	leaseCancel = expected.cancel
 	lease = expected.lease
@@ -9706,6 +9932,14 @@ func (s *Service) acquireExecution(ctx context.Context, st *runState, sess *sess
 		_ = handle.Release(context.WithoutCancel(ctx))
 		return tool.Environment{}, ErrInvalidPlacementBinding
 	}
+	if env, err = s.withoutWithheldRunner(sess, env); err != nil {
+		_ = handle.Release(context.WithoutCancel(ctx))
+		return tool.Environment{}, ErrInvalidPlacementBinding
+	}
+	if env, err = s.withSessionReadLedger(sess.ID, env); err != nil {
+		_ = handle.Release(context.WithoutCancel(ctx))
+		return tool.Environment{}, err
+	}
 	st.executionMu.Lock()
 	if st.executionClosed {
 		st.executionMu.Unlock()
@@ -9714,6 +9948,27 @@ func (s *Service) acquireExecution(ctx context.Context, st *runState, sess *sess
 	}
 	st.execution = handle
 	st.executionMu.Unlock()
+	return env, nil
+}
+
+// withSessionReadLedger replaces env's ledger with the configured durable
+// ledger for session id, so read evidence outlives the placement or run that
+// produced env. Without SessionReadLedger, env is returned unchanged.
+func (s *Service) withSessionReadLedger(
+	id session.SessionID, env tool.Environment,
+) (tool.Environment, error) {
+	if s.cfg.SessionReadLedger == nil {
+		return env, nil
+	}
+	ledger := s.cfg.SessionReadLedger(id)
+	if ledger == nil {
+		return tool.Environment{}, fmt.Errorf("%w: session read-ledger factory returned nil",
+			ErrConfig)
+	}
+	env, err := tool.NewEnvironment(env.Ref(), env.Workspace(), ledger, env.CommandRunner())
+	if err != nil {
+		return tool.Environment{}, fmt.Errorf("%w: bind session read ledger: %v", ErrConfig, err)
+	}
 	return env, nil
 }
 
@@ -9929,11 +10184,37 @@ func randomID() session.SessionID {
 	return session.SessionID(hex.EncodeToString(b[:]))
 }
 
+// newRunOwner returns the owner startRunContentLocked records for a run it
+// mints: the person who started it, the verified caller on the request that
+// starts it (its company identity, as the ownership edge maps it). The owner
+// is recorded with the run, so a resume, a later request, continues the run
+// under the owner it started with rather than its own caller
+// (docs/drafts/agent-identity/run-owner.md: one initiator per run). A request
+// with no verified caller records no owner, so the run's gateway calls fail
+// closed.
+//
+// Shortcut: a scheduled run's owner is its session's owner, the schedule's
+// captured owner, rather than one taken from its schedule grant; removed by
+// #2569.
+func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
+	if purpose == runPurposeScheduler {
+		return sess.Owner
+	}
+	return session.PrincipalFromContext(ctx)
+}
+
 // rootedRunContext is the context every server run entry hands to the engine: the
 // authoritative session becomes the causal root (overwriting anything the caller's
-// ctx carried) and memory writes bind to the session's governance root.
+// ctx carried), memory writes bind to the session's governance root, and the
+// session's current run, its ID and the owner recorded with it, becomes the main
+// agent's run, which gateway calls and helper delegations name. A session with no
+// run ID or no recorded run owner carries no run, so its gateway calls fail closed.
 func rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
-	return memory.WithWorkspace(port.WithRootSessionID(ctx, sess.ID), governanceRoot)
+	ctx = memory.WithWorkspace(port.WithRootSessionID(ctx, sess.ID), governanceRoot)
+	if owner, ok := identityBrokerOwner(sess.RunOwner()); ok && sess.RunID() != "" {
+		return agentcredential.WithRun(ctx, agentcredential.Run{ID: sess.RunID(), Owner: owner})
+	}
+	return agentcredential.WithRun(ctx, agentcredential.Run{})
 }
 
 // --- MCP inspection ----------------------------------------------------------

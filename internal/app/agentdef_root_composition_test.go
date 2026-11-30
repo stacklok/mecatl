@@ -318,8 +318,8 @@ func TestAgentDefRootRuntimePublication(t *testing.T) {
 	svc, err := newTestServerService(server.Config{
 		Engine: agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Model: cfg.Model}), Store: store,
 		OperationPin: runtimes.pin, OperationRevision: mcpOperationRevision,
-		AgentDefSessionEngine: func(ctx context.Context, sel server.ProviderSelector, profile server.SessionProfile, mode session.PermissionMode, limits session.Limits, name string) (server.SessionEngineResult, error) {
-			res, err := factory(ctx, sel, profile, mode, limits, name)
+		AgentDefSessionEngine: func(ctx context.Context, sel server.ProviderSelector, profile server.SessionProfile, mode session.PermissionMode, limits session.Limits, name string, gatewayTools []tool.Tool) (server.SessionEngineResult, error) {
+			res, err := factory(ctx, sel, profile, mode, limits, name, gatewayTools)
 			if err == nil {
 				revisions = append(revisions, res.RuntimeRevision)
 			}
@@ -375,7 +375,7 @@ func TestAgentDefRootRuntimePublication(t *testing.T) {
 	if len(runtimes.pins) != 0 {
 		t.Fatal("runtime pins leaked")
 	}
-	_, err = factory(t.Context(), server.ProviderSelector{}, server.ProfileDefault, session.ModeDefault, session.Limits{}, "missing")
+	_, err = factory(t.Context(), server.ProviderSelector{}, server.ProfileDefault, session.ModeDefault, session.Limits{}, "missing", nil)
 	if !errors.Is(err, server.ErrInvalidArgument) || len(runtimes.pins) != 0 {
 		t.Fatal("failed factory leaked runtime lease")
 	}
@@ -384,17 +384,18 @@ func TestAgentDefRootRuntimePublication(t *testing.T) {
 func TestAgentDefRootEffectiveProviderOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name, requested, effective string
-		reasoning                  bool
+		levels                     effortLevels
 	}{
-		{name: "incapable", requested: " MAX "},
-		{name: "reasoning", requested: " MAX ", effective: "high", reasoning: true},
-		{name: "capabilities only", requested: "low", effective: "low", reasoning: true},
+		{name: "no effort levels", requested: " MAX ", levels: knownEffortLevels(nil)},
+		{name: "listed", requested: " MAX ", effective: "max", levels: knownEffortLevels([]string{"low", "max"})},
+		{name: "unlisted", requested: " MAX ", effective: "high", levels: knownEffortLevels([]string{"low", "high"})},
+		{name: "capabilities only", requested: "low", effective: "low", levels: knownEffortLevels([]string{"low"})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := mockllm.NewWith([]mockllm.Option{mockllm.WithCapabilities(port.ProviderCapabilities{Image: true, Audio: true})}, mockllm.TextTurn("WRONG shared provider"))
 			reg := regForTest(provider, providerOpenAI, "main-model")
 			reg.meta = newMetadataFixture()
-			reg.meta.setMetadataFixture(map[string][]modelEntry{providerOpenAI: {{ID: "definition-model", Reasoning: tc.reasoning, InputModalities: []string{"text", "image"}}}})
+			reg.meta.setMetadataFixture(map[string][]modelEntry{providerOpenAI: {{ID: "definition-model", Effort: tc.levels, InputModalities: []string{"text", "image"}}}})
 			var effort string
 			var caps port.ProviderCapabilities
 			var request port.LLMRequest
@@ -408,17 +409,22 @@ func TestAgentDefRootEffectiveProviderOptions(t *testing.T) {
 			defs := agents.NewRegistry([]agents.AgentDef{{Name: "root", Model: "definition-model", Tools: []string{"Read"}}})
 			cfg := isolateConfig(t, Config{Model: "main-model", ReasoningEffort: "low"})
 			factory := agentDefSessionEngineFactory(cfg, reg, provider, memstore.New(), testAgentDefRootPolicy(cfg), hookexec.New(nil), nil, nil, catalogAssets{agentReg: defs}, nil)
-			res, err := factory(t.Context(), server.ProviderSelector{ReasoningEffort: tc.requested}, server.ProfileDefault, session.ModeDefault, session.Limits{}, "root")
+			res, err := factory(t.Context(), server.ProviderSelector{ReasoningEffort: tc.requested}, server.ProfileDefault, session.ModeDefault, session.Limits{}, "root", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer res.Close()
-			if effort != tc.effective || res.ReasoningEffort != tc.effective || caps != (port.ProviderCapabilities{Image: true}) || res.Capabilities != caps {
-				t.Fatalf("effort=%q result=%+v caps=%+v", effort, res, caps)
+			if res.ReasoningEffort != tc.effective || res.RequestedReasoningEffort != strings.ToLower(strings.TrimSpace(tc.requested)) || res.Capabilities != (port.ProviderCapabilities{Image: true}) {
+				t.Fatalf("result=%+v", res)
 			}
 			sess := session.New("root", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Now())
 			if got := drainRun(res.Engine.Run(t.Context(), sess, memEnvironment("/ws"), agent.RunRequest{Text: "hello"})); got != "reminted" || request.Model != "definition-model" {
 				t.Fatalf("reply=%q request model=%q", got, request.Model)
+			}
+			// The request ran on an adapter built for the session's capabilities and
+			// the level its model accepts.
+			if effort != tc.effective || caps != (port.ProviderCapabilities{Image: true}) {
+				t.Fatalf("request adapter effort=%q caps=%+v", effort, caps)
 			}
 		})
 	}

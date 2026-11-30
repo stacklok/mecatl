@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -61,12 +62,24 @@ type providerEntry struct {
 // equivalent (a project has no business supplying credentials).
 type File struct {
 	providers   map[string]providerEntry
+	search      map[string]string
+	mcp         map[string]string
 	path        string
 	baseWarning string
 }
 
+var staticCredentialID = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 type rawFile struct {
 	Providers map[string]rawProviderEntry `yaml:"providers"`
+	Search    map[string]rawAPIKeyEntry   `yaml:"search"`
+	MCP       map[string]rawAPIKeyEntry   `yaml:"mcp"`
+}
+
+// rawAPIKeyEntry is deliberately kept private: auth.yaml API-key values are
+// exposed only through namespace-specific File accessors.
+type rawAPIKeyEntry struct {
+	APIKey strictString `yaml:"api_key"`
 }
 
 type rawProviderEntry struct {
@@ -128,6 +141,24 @@ func (f *File) OAuth(name string) OAuthEntry {
 		return OAuthEntry{}
 	}
 	return entry.oauth
+}
+
+// SearchAPIKey returns the api_key for the exact lowercase search credential ID,
+// or "" if f is nil or has no entry. Valid API keys are returned unchanged.
+func (f *File) SearchAPIKey(name string) string {
+	if f == nil {
+		return ""
+	}
+	return f.search[name]
+}
+
+// MCPAPIKey returns the api_key for the exact lowercase MCP credential ID, or
+// "" if f is nil or no entry exists. Valid API keys are returned unchanged.
+func (f *File) MCPAPIKey(id string) string {
+	if f == nil {
+		return ""
+	}
+	return f.mcp[id]
 }
 
 // LoadStrict is the fail-closed credential-file entry point for callers whose
@@ -217,8 +248,11 @@ func Load(path string, explicit bool, env xdgconfig.ResolveEnv, knownProviders [
 	if len(file.Docs) != 1 || file.Docs[0] == nil || file.Docs[0].Body == nil || len(ast.Filter(ast.NullType, file.Docs[0].Body)) > 0 {
 		return nil, schemaWarning(path, nil)
 	}
+	if err := validateStaticAPIKeyAuthSchema(file.Docs[0].Body); err != nil {
+		return nil, schemaWarning(path, nil)
+	}
 	var raw rawFile
-	if err := yaml.NodeToValue(file.Docs[0].Body, &raw, yaml.DisallowUnknownField()); err != nil || raw.Providers == nil {
+	if err := yaml.NodeToValue(file.Docs[0].Body, &raw, yaml.DisallowUnknownField()); err != nil || (raw.Providers == nil && raw.Search == nil && raw.MCP == nil) {
 		return nil, schemaWarning(path, nil)
 	}
 	// Count, never the names: an unknown provider name is an arbitrary YAML
@@ -226,7 +260,13 @@ func Load(path string, explicit bool, env xdgconfig.ResolveEnv, knownProviders [
 	// would otherwise be echoed verbatim into the warning — the same CWE-532
 	// class as the decode-error branch above. "Value-free" is a property of
 	// the whole warning surface, not just that one branch.
-	f := File{providers: make(map[string]providerEntry, len(raw.Providers)), path: path, baseWarning: permWarning}
+	f := File{
+		providers:   make(map[string]providerEntry, len(raw.Providers)),
+		search:      apiKeyValues(raw.Search),
+		mcp:         apiKeyValues(raw.MCP),
+		path:        path,
+		baseWarning: permWarning,
+	}
 	for name, rawEntry := range raw.Providers {
 		entry := providerEntry{APIKey: string(rawEntry.APIKey)}
 		if rawEntry.OAuth != nil {
@@ -240,6 +280,14 @@ func Load(path string, explicit bool, env xdgconfig.ResolveEnv, knownProviders [
 		f.providers[name] = entry
 	}
 	return &f, f.ValidateKnown(knownProviders)
+}
+
+func apiKeyValues(entries map[string]rawAPIKeyEntry) map[string]string {
+	values := make(map[string]string, len(entries))
+	for id, entry := range entries {
+		values[id] = string(entry.APIKey)
+	}
+	return values
 }
 
 // ValidateKnown applies the command root's final provider allowlist to an
@@ -278,18 +326,120 @@ func (f *File) ValidateKnown(knownProviders []string) string {
 	return joinWarnings(append([]string{f.baseWarning}, contentWarnings...)...)
 }
 
+// validateStaticAPIKeyAuthSchema checks the static API-key namespaces before
+// the typed decoder validates the established provider schema. Keeping those
+// paths separate preserves Load's anchor and alias compatibility for providers.
+func validateStaticAPIKeyAuthSchema(node ast.Node) error {
+	root, ok := authMapping(node)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, entry := range root.Values {
+		key, ok := authString(entry.Key)
+		if !ok || (key != "search" && key != "mcp") {
+			continue
+		}
+		if seen[key] {
+			return errors.New("auth root has duplicate static API-key schema")
+		}
+		seen[key] = true
+		if err := validateStaticAPIKeyMapping(entry.Value, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func authMapping(node ast.Node) (*ast.MappingNode, bool) {
+	for {
+		switch n := node.(type) {
+		case *ast.AnchorNode:
+			node = n.Value
+		case *ast.TagNode:
+			node = n.Value
+		case *ast.AliasNode:
+			node = n.Value
+		default:
+			mapping, ok := node.(*ast.MappingNode)
+			return mapping, ok
+		}
+	}
+}
+
+func validateAuthSchema(node ast.Node) error {
+	root, ok := node.(*ast.MappingNode)
+	if !ok {
+		return errors.New("auth root must be a mapping")
+	}
+	seen := map[string]bool{}
+	for _, entry := range root.Values {
+		key, ok := authString(entry.Key)
+		if !ok || seen[key] || (key != "providers" && key != "search" && key != "mcp") {
+			return errors.New("auth root has duplicate or unknown schema")
+		}
+		seen[key] = true
+		switch key {
+		case "providers":
+			if _, ok := entry.Value.(*ast.MappingNode); !ok {
+				return errors.New("auth providers must be a mapping")
+			}
+		case "search", "mcp":
+			if err := validateStaticAPIKeyMapping(entry.Value, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateStaticAPIKeyMapping(node ast.Node, namespace string) error {
+	entries, ok := authMapping(node)
+	if !ok {
+		return fmt.Errorf("auth %s must be a mapping", namespace)
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries.Values {
+		id, ok := authString(entry.Key)
+		if !ok || !staticCredentialID.MatchString(id) || seen[id] {
+			return fmt.Errorf("auth %s contains an invalid or duplicate id", namespace)
+		}
+		seen[id] = true
+		fields, ok := entry.Value.(*ast.MappingNode)
+		if !ok {
+			return fmt.Errorf("auth %s entry must be a mapping", namespace)
+		}
+		found := false
+		for _, field := range fields.Values {
+			key, ok := authString(field.Key)
+			if !ok || key != "api_key" || found {
+				return fmt.Errorf("auth %s entry has duplicate or unknown schema", namespace)
+			}
+			value, ok := authString(field.Value)
+			if !ok || strings.TrimSpace(value) == "" {
+				return fmt.Errorf("auth %s api_key must be a non-blank string", namespace)
+			}
+			found = true
+		}
+		if !found {
+			return fmt.Errorf("auth %s entry requires api_key", namespace)
+		}
+	}
+	return nil
+}
+
 func schemaWarning(path string, parseErr error) string {
 	location := yamldiag.Classify("parse auth file", parseErr)
 	if location.HasLocation {
 		return fmt.Sprintf(
-			"auth file %s: does not match the expected schema at line %d, column %d (providers.<name>.api_key or providers.openai-codex.oauth) — check indentation and field names",
+			"auth file %s: does not match the expected schema at line %d, column %d (providers.<name>.api_key, providers.openai-codex.oauth, search.<id>.api_key, or mcp.<id>.api_key) — check indentation and field names",
 			path,
 			location.Line,
 			location.Column,
 		)
 	}
 	return fmt.Sprintf(
-		"auth file %s: does not match the expected schema (providers.<name>.api_key or providers.openai-codex.oauth) — check indentation and field names",
+		"auth file %s: does not match the expected schema (providers.<name>.api_key, providers.openai-codex.oauth, search.<id>.api_key, or mcp.<id>.api_key) — check indentation and field names",
 		path,
 	)
 }

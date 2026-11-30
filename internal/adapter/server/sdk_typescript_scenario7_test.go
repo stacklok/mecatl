@@ -50,7 +50,7 @@ func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 	if matrixJob.Strategy.FailFast == nil || *matrixJob.Strategy.FailFast {
 		t.Fatal("sdk matrix job must declare fail-fast: false")
 	}
-	wantNodeVersions := []string{"22.x", "24.x"}
+	wantNodeVersions := []string{"22.x", "26.x"}
 	if !reflect.DeepEqual(matrixJob.Strategy.Matrix.NodeVersion, wantNodeVersions) {
 		t.Fatalf("sdk node-version matrix = %v, want literal pins %v", matrixJob.Strategy.Matrix.NodeVersion, wantNodeVersions)
 	}
@@ -81,11 +81,11 @@ func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 	if integrationJob.TimeoutMinutes <= 0 {
 		t.Fatal("sdk-integration job must declare a positive timeout-minutes")
 	}
-	assertSDKScenario7ActionInput(t, integrationJob, "oven-sh/setup-bun@", "bun-version", "1.4.2")
-	assertSDKScenario7ActionInput(t, integrationJob, "actions/setup-node@", "node-version", "24.x")
+	assertSDKScenario7ActionInput(t, integrationJob, "oven-sh/setup-bun@", "bun-version", "1.4.5")
+	assertSDKScenario7ActionInput(t, integrationJob, "actions/setup-node@", "node-version", "26.x")
 	for _, command := range []string{
 		"task generate",
-		"git diff --exit-code -- contracts/gen sdk/typescript/src/gen",
+		"git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json",
 		"task sdk:e2e",
 	} {
 		if count := sdkScenario7WorkflowCommandCount(workflow, command); count != 1 {
@@ -178,7 +178,7 @@ func TestSDKTypescriptRelease_Scenario7_CompatibilityGateSeparation(t *testing.T
 	if count := sdkScenario7WorkflowCommandCount(workflow, "task generate"); count != 1 {
 		t.Errorf("codegen freshness task count = %d, want 1", count)
 	}
-	if count := sdkScenario7WorkflowCommandCount(workflow, "git diff --exit-code -- contracts/gen sdk/typescript/src/gen"); count != 1 {
+	if count := sdkScenario7WorkflowCommandCount(workflow, "git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json"); count != 1 {
 		t.Errorf("generated Go/TypeScript diff gate count = %d, want 1", count)
 	}
 }

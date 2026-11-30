@@ -52,6 +52,10 @@ func (s *Service) ClearSessionSuccessor(ctx context.Context, source session.Sess
 	if err != nil || absent {
 		return "", err
 	}
+	// Clear cancels the source below; refuse what this deployment disables first.
+	if err := s.refuseDisabledCapabilities(s.enforcedCapabilities(lockedSource)); err != nil {
+		return "", err
+	}
 	// Validate an explicit worktree placement while the source is still untouched.
 	// In particular, a stale, foreign, or unavailable selector must not cancel an
 	// active run or durable approval. Successor creation revalidates after
@@ -59,18 +63,41 @@ func (s *Service) ClearSessionSuccessor(ctx context.Context, source session.Sess
 	// non-destructive gate. Exact inherited placement stays on the lease-protected
 	// path below because reattachment may itself wait for lease loss/cancellation.
 	if placement.Selector != "" {
-		preflight, placementErr := s.successorPlacement(ctx, lockedSource, placement, "")
+		preflight, placementErr := s.successorPlacement(ctx, lockedSource, placement, "", nil)
 		if placementErr != nil {
 			return "", placementErr
 		}
 		rollbackUnpublishedPlacement(s, &preflight)
 	}
+	// Clear cancels the source's run below, which cannot be undone. Open the
+	// successor's identity broker session first, converting the request's
+	// access token, so a refused token fails the clear before it cancelled or
+	// saved anything. The successor's ID and incarnation are fixed here so the
+	// broker session opened now is the one it is created with.
+	preset := presetSuccessor{id: s.cfg.NewID(), incarnation: session.NewIncarnationID(), owner: lockedSource.Owner}
+	probe := session.New(preset.id, lockedSource.Mode, lockedSource.EnvironmentRef, lockedSource.Limits, s.cfg.Now())
+	probe.Owner = preset.owner
+	if err := probe.RestoreIncarnation(preset.incarnation); err != nil {
+		return "", fmt.Errorf("%w: successor incarnation: %v", ErrInternal, err)
+	}
+	if preset.brokerSessionID, err = s.preOpenIdentityBrokerSession(ctx, probe); err != nil {
+		return "", err
+	}
+	// The broker session opened here is Clear's to close unless
+	// createPlacedSuccessorLocked reports it saved the successor, error or not.
+	saved := false
+	defer func() {
+		if !saved {
+			s.closePreOpenedBrokerSession(ctx, string(preset.id), preset.brokerSessionID)
+		}
+	}()
 	if err := s.cancelAndAwaitClearSource(ctx, source); err != nil {
 		return "", err
 	}
-	successor, err := s.createPlacedSuccessorLocked(ctx, req, false, true)
+	var successor session.SessionID
+	successor, saved, err = s.createPlacedSuccessorLocked(ctx, req, false, true, &preset)
 	if err != nil {
-		return "", err
+		return successor, err
 	}
 	if s.cfg.SessionCleared != nil {
 		s.cfg.SessionCleared(source)
@@ -136,14 +163,32 @@ func (s *Service) createPlacedSuccessor(ctx context.Context, req ForkSuccessorRe
 	if _, absent, err = s.managementTarget(ctx, req.Source, false); err != nil || absent {
 		return "", err
 	}
-	return s.createPlacedSuccessorLocked(ctx, req, copyHistory, false)
+	id, _, err := s.createPlacedSuccessorLocked(ctx, req, copyHistory, false, nil)
+	return id, err
 }
 
+// presetSuccessor fixes a successor's ID and incarnation before it is built,
+// with the identity broker session already opened for them and owner, if any.
+type presetSuccessor struct {
+	id              session.SessionID
+	incarnation     session.IncarnationID
+	owner           *session.Principal
+	brokerSessionID string
+}
+
+// createPlacedSuccessorLocked builds and saves a successor of req.Source. With
+// preset nil it mints the successor's ID and opens its identity broker session
+// before saving, and closes that broker session if the successor is then not
+// saved; with preset, the caller did both and owns that close. saved reports
+// whether it saved the successor, with or without an error; id is the
+// successor's ID exactly when saved. Every return passes saved through, so the
+// deferred close and the caller see the same answer.
+//
 //nolint:gocyclo // Successor creation keeps validation, exact placement, engine setup, and publication atomic.
-func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSuccessorRequest, copyHistory, clearSource bool) (session.SessionID, error) {
+func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSuccessorRequest, copyHistory, clearSource bool, preset *presetSuccessor) (id session.SessionID, saved bool, err error) {
 	release, err := s.acquireMutationLease(ctx, req.Source)
 	if err != nil {
-		return "", err
+		return "", saved, err
 	}
 	defer release()
 	mutationCtx, stopMutation, stillHeld := s.mutationLeaseContext(ctx, req.Source)
@@ -158,34 +203,66 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 		source, absent, err = s.managementTarget(mutationCtx, req.Source, false)
 	}
 	if err != nil || absent {
-		return "", err
+		return "", saved, err
+	}
+	if preset != nil {
+		// The broker session was opened for the owner Clear loaded before this
+		// reload; a source that changed owner since must not be cancelled below.
+		want, _ := identityBrokerOwner(preset.owner)
+		got, _ := identityBrokerOwner(source.Owner)
+		if want != got {
+			return "", saved, fmt.Errorf("%w: the clear source's owner changed", ErrInternal)
+		}
 	}
 	// The successor inherits source.Mode, so it must be admissible under the
 	// current deployment before anything (including clearing the source) happens.
 	if err := s.admitStoredMode(source); err != nil {
-		return "", err
+		return "", saved, err
 	}
 	if copyHistory {
 		if err := s.attachLiveInstructions(source, false); err != nil {
-			return "", err
+			return "", saved, err
 		}
 	}
-	destinationID := s.cfg.NewID()
+	var destinationID session.SessionID
+	// preOpened is the broker session this call opened, so this call closes;
+	// a preset's is the caller's.
+	preOpened := ""
+	if preset != nil {
+		destinationID = preset.id
+	} else {
+		destinationID = s.cfg.NewID()
+	}
+	defer func() {
+		if !saved {
+			s.closePreOpenedBrokerSession(ctx, string(destinationID), preOpened)
+		}
+	}()
 	if s.cfg.MCPBroker != nil && !brokercontract.ValidLogicalSessionID(destinationID) {
-		return "", fmt.Errorf("%w: session id is not admissible for broker", ErrInvalidArgument)
+		return "", saved, fmt.Errorf("%w: session id is not admissible for broker", ErrInvalidArgument)
 	}
 	releaseDestination, reserveErr := s.reserveGeneratedSessionID(mutationCtx, destinationID)
 	if reserveErr != nil {
-		return "", reserveErr
+		return "", saved, reserveErr
 	}
 	defer releaseDestination()
 	selector, err := successorProviderSelector(source, req)
 	if err != nil {
-		return "", err
+		return "", saved, err
 	}
-	binding, err := s.successorPlacement(mutationCtx, source, req.Placement, destinationID)
+	requested := s.enforcedCapabilities(source)
+	if err := s.refuseDisabledCapabilities(requested); err != nil {
+		return "", saved, err
+	}
+	binding, err := s.successorPlacement(
+		mutationCtx,
+		source,
+		req.Placement,
+		destinationID,
+		requested,
+	)
 	if err != nil {
-		return "", err
+		return "", saved, err
 	}
 	publishedPlacement := false
 	defer func() {
@@ -196,20 +273,37 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 			rollbackUnpublishedPlacement(s, &binding)
 		}
 	}()
+	// A successor of an enforcing placement requests its source's recorded
+	// capabilities and keeps exactly those once admitted.
+	admitted := binding.AdmittedCapabilities
+	if requested != nil {
+		if err := checkAdmittedCapabilities(requested, admitted); err != nil {
+			return "", saved, err
+		}
+		admitted = requested
+	}
 	// Durable awaiting sessions have no registered relay for the preflight to
 	// settle. Cancel them only after placement has been revalidated under the
 	// mutation lease, so a failed successor cannot consume the pending ask.
 	if clearSource && (source.State == session.StateRunning || source.State == session.StateAwaiting) {
 		if err := source.Cancel(); err != nil {
-			return "", fmt.Errorf("server: cancel clear source: %w", err)
+			return "", saved, fmt.Errorf("server: cancel clear source: %w", err)
 		}
 		if err := s.saveSession(mutationCtx, source); err != nil {
-			return "", fmt.Errorf("server: persist cancelled clear source: %w", err)
+			return "", saved, fmt.Errorf("server: persist cancelled clear source: %w", err)
 		}
 	}
 
 	created := session.New(destinationID, source.Mode, binding.Ref, source.Limits, s.cfg.Now())
+	if preset != nil {
+		if err := created.RestoreIncarnation(preset.incarnation); err != nil {
+			return "", saved, fmt.Errorf("%w: successor incarnation: %v", ErrInternal, err)
+		}
+	}
 	created.Placement = canonicalPlacementMetadata(binding)
+	if admitted != nil {
+		created.ExecutionCapabilities = capabilityFacts(admitted)
+	}
 	brokerKeys, brokerKeysPresent := source.WorkspaceEnrollmentBrokerKeys()
 	authority, bound := source.BoundAuthority()
 	if !bound {
@@ -223,13 +317,22 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	// directly here instead.
 	created.AgentDefinitionName = source.AgentDefinitionName
 	if err := setSessionLabels(created, selector, profileForSession(source), source.Owner, authority, brokerKeys, brokerKeysPresent); err != nil {
-		return "", err
+		return "", saved, err
+	}
+	if preset != nil {
+		// The broker session was opened for the owner the source had before
+		// its run was cancelled; a successor with another owner must not take it.
+		want, _ := identityBrokerOwner(preset.owner)
+		got, _ := identityBrokerOwner(created.Owner)
+		if want != got {
+			return "", saved, fmt.Errorf("%w: the clear source's owner changed", ErrInternal)
+		}
 	}
 	created.ExecutionTemplateID, created.ExecutionTemplateRevision = source.ExecutionTemplateID, source.ExecutionTemplateRevision
 	created.EnvironmentRef = binding.Ref
 	if copyHistory {
 		if err := created.SeedHistory(s.providerCarryoverSnapshot(source, selector.ProviderID)); err != nil {
-			return "", fmt.Errorf("server: seed fork history: %w", err)
+			return "", saved, fmt.Errorf("server: seed fork history: %w", err)
 		}
 		if req.Title == "" {
 			created.Title, created.TitleProvenance = source.Title, source.TitleProvenance
@@ -237,7 +340,16 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	}
 	if req.Title != "" {
 		if err := created.RenameTitle(req.Title); err != nil {
-			return "", fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+			return "", saved, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+		}
+	}
+	// A fork opens its successor's identity broker session here, before the
+	// engine, broker attachment, and save below, so a refused access token
+	// fails the fork before it built or saved anything. Clear opened it before
+	// cancelling the source (preset).
+	if preset == nil {
+		if preOpened, err = s.preOpenIdentityBrokerSession(mutationCtx, created); err != nil {
+			return "", saved, err
 		}
 	}
 	// A same-placement fork starts with the source's live examined guidance, not
@@ -250,11 +362,11 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 			s.mu.Lock()
 			if s.draining.Load() {
 				s.mu.Unlock()
-				return "", ErrUnavailable
+				return "", saved, ErrUnavailable
 			}
 			if len(s.instructionSnapshots) >= s.cfg.MaxSessionEngines {
 				s.mu.Unlock()
-				return "", fmt.Errorf("%w: live instruction capacity %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
+				return "", saved, fmt.Errorf("%w: live instruction capacity %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
 			}
 			created.ReplaceInstructionSnapshot(snap)
 			inheritedSource = source.ID
@@ -270,10 +382,10 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 		}
 	}
 	profile := profileForSession(created)
-	// An agent-bound successor (ADR 0353) never gets an MCPBroker incarnation —
-	// AC2.4, mirroring AC1.10's create-time skip: the def's own resolved
+	// An agent-bound successor (ADR 0353) gets an MCPBroker incarnation only
+	// for its gateway tools, as at create (#2938): the def's own resolved
 	// mcpServers: is the exclusive MCP scope, never widened by the deployment's
-	// broker-granted tools.
+	// other broker-granted tools (AC2.4).
 	agentBound := created.AgentDefinitionName != ""
 	var (
 		builtEngine     *sessionEngine
@@ -285,17 +397,17 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	// id are the ones the factory receives. The binding is stamped on the
 	// successor before its first durable publication; broker commit happens only
 	// after that publication succeeds.
-	if s.cfg.MCPBroker != nil && !agentBound {
+	if s.attachesBroker(agentBound) {
 		broker, err = s.openBrokerAttachment(mutationCtx, created.ID, "", false)
 		if err != nil {
-			return "", err
+			return "", saved, err
 		}
 		defer s.finalizeBrokerAttachment(broker, &brokerCommitted)
 		created.ExternalBinding = broker.attachment.Binding()
 	}
 	governanceRoot, err := PlacementGovernanceRoot(binding)
 	if err != nil {
-		return "", err
+		return "", saved, err
 	}
 	// An agent-bound successor ALWAYS needs its own per-session engine rebuild
 	// (mirroring createSession's definitelyPerSession/needPerSession checks),
@@ -304,15 +416,17 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	// engine root) — otherwise the successor would carry NO per-session engine
 	// at all and would fall back to the deployment's default catalog the first
 	// time it runs, never the def's own restricted one (AC2.3).
-	if agentBound || s.cfg.MCPBroker != nil || s.sessionNeedsPerFactory(selector, nil, profile, governanceRoot) {
+	perSession := agentBound || s.cfg.MCPBroker != nil || s.sharedEngineExceeds(admitted) ||
+		s.sessionNeedsPerFactory(selector, nil, profile, governanceRoot)
+	if perSession {
 		switch {
 		case agentBound:
 			if s.cfg.AgentDefSessionEngine == nil {
-				return "", fmt.Errorf("%w: session-scoped agent identity is not supported (no agent-def session-engine factory configured)", ErrInvalidArgument)
+				return "", saved, fmt.Errorf("%w: session-scoped agent identity is not supported (no agent-def session-engine factory configured)", ErrInvalidArgument)
 			}
 		default:
 			if s.cfg.MCPBroker == nil && s.cfg.SessionEngine == nil {
-				return "", fmt.Errorf("%w: per-session engine not supported (no session-engine factory configured)", ErrInvalidArgument)
+				return "", saved, fmt.Errorf("%w: per-session engine not supported (no session-engine factory configured)", ErrInvalidArgument)
 			}
 		}
 		if broker != nil {
@@ -321,7 +435,7 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 			builtEngine, err = s.buildAndRegisterSessionEngine(mutationCtx, created, selector, profile, created.Mode, false, inheritedSource)
 		}
 		if err != nil {
-			return "", err
+			return "", saved, err
 		}
 	}
 	cleanupEngine := func() {
@@ -344,21 +458,26 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	// closing this residual window requires a new token-fenced store seam.
 	if !stillHeld() {
 		cleanupEngine()
-		return "", ErrSessionLeasedElsewhere
+		return "", saved, ErrSessionLeasedElsewhere
 	}
 	engine := s.cfg.Engine
 	if builtEngine != nil {
 		engine = builtEngine.engine
 	}
-	stampExecutionCapabilities(created, engine, binding.Environment)
+	stampExecutionCapabilities(created, engine, binding.Environment, admitted)
+	if err := checkRecordedCapabilities(requested, created); err != nil {
+		cleanupEngine()
+		return "", saved, err
+	}
 	if err := s.persistNewSession(mutationCtx, created); err != nil {
 		cleanupEngine()
 		if errors.Is(err, port.ErrSessionAlreadyExists) {
-			return "", err
+			return "", saved, err
 		}
 		s.logDiscoveryError(ctx, "persist successor placement", err)
-		return "", fmt.Errorf("%w: placement storage failed", ErrInternal)
+		return "", saved, fmt.Errorf("%w: placement storage failed", ErrInternal)
 	}
+	saved = true
 	if binding.Commit != nil {
 		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(mutationCtx), 10*time.Second)
 		commitErr := binding.Commit(commitCtx)
@@ -366,7 +485,7 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 		if commitErr != nil {
 			publishedPlacement = true
 			s.logPlacementProviderError(ctx, "commit successor reference", commitErr)
-			return created.ID, fmt.Errorf("%w: session %q persisted but reference publication must be retried", ErrInternal, created.ID)
+			return created.ID, saved, fmt.Errorf("%w: session %q persisted but reference publication must be retried", ErrInternal, created.ID)
 		}
 	}
 	s.installSessionPlacement(created.ID, binding, false)
@@ -377,19 +496,24 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 		cancelCommit()
 		if commitErr != nil {
 			cleanupEngine()
-			return "", fmt.Errorf("%w: %v", ErrInternal, commitErr)
+			// Saved already: report the ID with the error, as the reference
+			// commit failure above does.
+			return created.ID, saved, fmt.Errorf("%w: %v", ErrInternal, commitErr)
 		}
 		brokerCommitted = true
 	}
-	// A fork or clear starts a new session tree. A failed open is logged and
-	// retried before the successor's first run. The source's mutation lease is
-	// still held, so the open is bounded like the MCP broker commit above.
-	// It loads the successor under its runEntryMu, so a close or delete of it
-	// cannot race the registration.
+	// A fork or clear starts a new session tree. The broker session was opened
+	// before the save; this registers the successor's agent. A failure is
+	// logged, not returned: the successor is saved, so an error would make the
+	// client's retry create another, and registration is retried before the
+	// successor's first run. The source's mutation lease is still held, so the
+	// call is bounded like the MCP broker commit above. It loads the successor
+	// under its runEntryMu, so a close or delete of it cannot race the
+	// registration.
 	openCtx, cancelOpen := context.WithTimeout(context.WithoutCancel(mutationCtx), engineCloseTimeout)
 	_ = s.openSavedIdentityBrokerSession(openCtx, created.ID)
 	cancelOpen()
-	return created.ID, nil
+	return created.ID, saved, nil
 }
 
 func successorProviderSelector(source *session.Session, req ForkSuccessorRequest) (ProviderSelector, error) {
@@ -409,14 +533,26 @@ func successorProviderSelector(source *session.Session, req ForkSuccessorRequest
 	return selector, nil
 }
 
-func (s *Service) successorPlacement(ctx context.Context, source *session.Session, requested SuccessorPlacement, destination session.SessionID) (PlacementBinding, error) {
+func (s *Service) successorPlacement(
+	ctx context.Context,
+	source *session.Session,
+	requested SuccessorPlacement,
+	destination session.SessionID,
+	capabilities []string,
+) (PlacementBinding, error) {
 	if requested.Selector == "" {
 		if destination != "" && s.cfg.ExecutionAccess != nil && s.cfg.ExecutionAccess.Applies(source.EnvironmentRef) {
 			reservoir, ok := s.cfg.PlacementProvider.(PlacementSuccessorReservoir)
 			if !ok {
 				return PlacementBinding{}, ErrPlacementUnavailable
 			}
-			return reservoir.ReserveSuccessor(ctx, PlacementSuccessorRequest{Ref: source.EnvironmentRef, Principal: source.Owner, SourceBindingID: source.ID, DestinationBindingID: destination})
+			return reservoir.ReserveSuccessor(ctx, PlacementSuccessorRequest{
+				Ref:                  source.EnvironmentRef,
+				Principal:            source.Owner,
+				SourceBindingID:      source.ID,
+				DestinationBindingID: destination,
+				Capabilities:         capabilities,
+			})
 		}
 		binding, release, err := s.borrowSessionPlacement(ctx, source)
 		if err != nil {

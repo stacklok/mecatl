@@ -34,7 +34,9 @@ same caller. Do not expose that posture as a multi-user endpoint.
 
 ## What identity means
 
-The durable owner is the verified `(issuer, subject)` pair from the token:
+The durable owner is a verified `(issuer, subject)` pair: by default the token's
+own `iss` and `sub`, or the pair inside its `sub_id` claim when
+[`--oidc-owner-identity=sub_id`](#own-resources-by-the-sub_id-identity) is set:
 
 ```json
 {
@@ -105,6 +107,84 @@ that the service returns `503` until it can refresh. A malformed, expired,
 wrong-issuer, or wrong-audience token returns `401`. The cache is not persisted,
 so a restarted process fetches keys again.
 
+## Own resources by the `sub_id` identity
+
+When users sign in through an authorization server that federates to your
+company IdP, the token's own `iss` and `sub` name the authorization server and
+its subject for the user. Set `--oidc-owner-identity=sub_id` to key owners by
+the company IdP identity the token carries instead, in its `sub_id` claim (an
+RFC 9493 `iss_sub` subject identifier). `sub_id` is the only accepted value; an
+empty value keeps owners keyed by the token's own `iss` and `sub`.
+
+```sh
+mecated serve \
+  --oidc-issuer https://auth.example.com/as \
+  --oidc-audience https://mecatl.example.com/api \
+  --oidc-owner-identity=sub_id \
+  --oidc-accepted-client-ids mecatui \
+  --workspace /srv/mecatl/workspace
+```
+
+Set `--oidc-issuer` to the authorization server. With this option, the server
+rejects a token with `401` unless its `typ` header is `at+jwt` or
+`application/at+jwt` (an RFC 9068 access token), its `client_id` claim is listed
+in `--oidc-accepted-client-ids`, and its `sub_id` claim has format `iss_sub`
+with a non-empty `iss` and `sub`. The owner is that `iss` and `sub`.
+
+The server refuses to start when:
+
+- `--oidc-owner-identity` is set to a non-empty value other than `sub_id`.
+- `--oidc-owner-identity` or `--oidc-accepted-client-ids` is set without
+  `--oidc-issuer`.
+- `--oidc-owner-identity=sub_id` is set without `--oidc-accepted-client-ids`.
+- `--oidc-accepted-client-ids` is set without `--oidc-owner-identity=sub_id`.
+- `--oidc-accepted-client-ids` lists no client IDs, for example
+  `--oidc-accepted-client-ids=`.
+- `--oidc-client-id` names a client that `--oidc-accepted-client-ids` does not
+  list.
+- In `mecak8s`, `--enable-identity-broker` is set with `--oidc-issuer` but
+  without `--oidc-owner-identity=sub_id`.
+- In `mecak8s`, the hosted AS-1 flags conflict with the OIDC flags; see
+  [Host AS-1 in mecak8s](/operating/mecak8s/identity-and-client-access.md#host-as-1-in-mecak8s).
+
+Existing sessions, schedules, memory, and other owned data keep matching their
+owners only if, for each user, the authorization server's upstream IdP returns
+the same issuer and the same `sub` that the server validated directly before.
+The same IdP does not guarantee the same `sub`. Some IdPs issue pairwise
+subjects per registered application; for example, Microsoft Entra ID's `sub`
+differs for each application. The authorization server is a new application
+registration, so with such an IdP every user's `sub` changes. When either value
+differs, existing data stays with the previous owner identities and is
+inaccessible to the new ones; remap owners before you enable the option. Before
+switching, sign in through the authorization server and confirm that the
+`sub_id` claim carries the same `iss` and `sub` as a token the server accepts
+today.
+
+The same applies later: with a pairwise-subject IdP, replacing the authorization
+server's application registration changes every user's `sub`, and users lose
+access to the sessions and other data they owned.
+
+Settings that name exact principals match the `sub_id` identity once the option
+is on, so list the IdP's issuer and subject there, not the authorization
+server's:
+
+- `storage_management.principals` in `settings.yaml`.
+- `mecak8s` `--execution-allowed-principal` (Helm
+  `execution.allowedPrincipals`).
+
+Both match issuer and subject exactly. `mecak8s` refuses to start with the
+deprecated subject-only `--execution-allowed-subjects` (Helm
+`execution.allowedSubjects`) while the option is on, because that form cannot
+name the IdP's issuer.
+
+The server cannot detect a changed `sub` or a principal setting that still
+names the authorization server's identity at startup. Either mismatch appears
+only as missing data or refused access after users sign in.
+
+The server trusts `sub_id` in every token that passes these checks. The
+authorization server must issue `sub_id` only from a sign-in it performed and
+must map each company identity to exactly one of its own subjects.
+
 ## Protected-resource discovery (RFC 9728)
 
 A deployment can publish an HTTPS resource profile with `--oidc-resource`,
@@ -114,7 +194,47 @@ client requests; it does not grant server authorization. When omitted, login
 requests `openid`, `profile`, and `offline_access`.
 
 Mecatl publishes the audience and client ID as `com.stacklok.mecatl.audience`
-and `com.stacklok.mecatl.client_id` extension members.
+and `com.stacklok.mecatl.client_id` extension members. With
+`--oidc-owner-identity=sub_id`, it also publishes
+`com.stacklok.mecatl.identity_broker_sign_in: true`: users sign in through the
+identity broker's authorization server (AS-1). A client that discovers this
+member sends the audience as the RFC 8707 `resource` parameter when it signs in
+and refreshes, and refreshes its access token before each request that opens a
+session, because AS-1 accepts each access token for only one session open.
+Otherwise it omits `resource`, because some identity providers, such as
+Microsoft Entra ID, reject the parameter. Explicit `mecatui login --issuer ...`
+never sends it. `mecatui` saves this member when you run `mecatui login`, so if
+you signed in before the server published it, run `mecatui login` again
+(switching to the identity broker changes the issuer, which requires a new login
+anyway).
+
+When the server hosts AS-1, opening a session exchanges your access token there
+before the request changes anything. The server refuses a token that was already
+used, or whose subject AS-1 does not accept, with `bearer_rejected` (HTTP 401 and
+an `invalid_token` challenge); `mecatui` refreshes its access token and resends
+the request once. If your sign-in was revoked, the server answers
+`sign_in_required` instead, and `mecatui` asks you to sign in again. A request
+for another user's session gets `session_not_found` (HTTP 404), as for any
+session you do not own, and so does a request for a session deleted while the
+request opened it. If the session ID is already paired with another user's
+broker session, the server answers `identity_broker_session_refused` (HTTP 403);
+retrying does not help. If the broker is unreachable, the server answers
+`identity_broker_unavailable` (HTTP 503) and saves nothing, so you can retry.
+The server gives the same answer when the broker's audit sink, where the broker
+sends its audit records, does not accept a record the request needs, or when
+the session's broker session was closed while the request opened it, as when a
+scheduled run has just ended. After a 503 on a request that presented an access
+token, refresh the token before you retry.
+
+The broker records each session open before it keeps the session. If the audit
+sink does not accept that record after AS-1 has already used your access token,
+the server answers `bearer_rejected`, so the client refreshes and resends once.
+If another of your opens failed the same way in the last minute, for any
+session, the server answers `identity_broker_unavailable` instead, so a client
+does not spend one fresh token after another while the sink is down. Each
+server replica tracks these failures on its own and forgets them when it
+restarts, so a retry that another replica serves can get `bearer_rejected`
+again.
 
 Discovery rejects a `--scopes` override. Configure advertised scopes through
 `oidc.scopes`; explicit `mecatui login --issuer ...` still accepts `--scopes`.

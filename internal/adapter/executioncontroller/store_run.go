@@ -3,10 +3,13 @@ package executioncontroller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -24,39 +27,172 @@ func generationMatches(o *unstructured.Unstructured, generation uint64) bool {
 	return generation > 0 && generation <= math.MaxInt64 && intNested(o.Object, "status", "grantGeneration") == int64(generation)
 }
 
-// ValidateRunClaim checks the durable run, binding, client and current policy before dispatch.
-//
-//nolint:gocyclo // Every durable claim, reference, and policy precondition is checked before dispatch.
-func (s *Store) ValidateRunClaim(ctx context.Context, client, owner string, rc executionenv.RequestContext) error {
-	if rc.Epoch == 0 || rc.Epoch > math.MaxInt64 || rc.GrantGeneration == 0 || rc.GrantGeneration > math.MaxInt64 {
-		return &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "run claim identity is invalid"}
-	}
-	o, err := s.resources.Get(ctx, rc.Environment.ID, metav1.GetOptions{})
+func (s *Store) validateRunClaim(
+	ctx context.Context,
+	client string,
+	owner string,
+	rc executionenv.RequestContext,
+) (*unstructured.Unstructured, error) {
+	o, err := s.currentRunClaim(ctx, client, owner, rc)
 	if err != nil {
-		return &executionenv.Error{Code: executionenv.CodeNotFound, Message: environmentNotFoundMessage}
+		return nil, err
 	}
-	if textNested(o.Object, "spec", "ownerHash") != owner || textNested(o.Object, "spec", "clientHash") != hashText(client) {
-		return &executionenv.Error{Code: executionenv.CodeNotFound, Message: environmentNotFoundMessage}
-	}
-	if err := requireCurrentSchema(o); err != nil {
-		return err
-	}
-	if s.profiles.isRevoked(o) {
-		return &executionenv.Error{Code: executionenv.CodeNotReady, Message: templateRevokedMessage}
-	}
-	claim, _, expiry, ok := activeRunFrom(o)
-	if !ok || !s.now().Before(expiry) || claim.Environment != rc.Environment || claim.BindingID != rc.BindingID || claim.RunID != rc.RunID || claim.ClaimID != rc.ClaimID || claim.Epoch != rc.Epoch || claim.GrantGeneration != rc.GrantGeneration || !generationMatches(o, rc.GrantGeneration) {
-		return &executionenv.Error{Code: executionenv.CodeConflict, Message: "run claim is not current"}
+	grantedEpoch := intNested(o.Object, "status", "activeRun", "epoch")
+	if grantedEpoch != int64(rc.Epoch) { //nolint:gosec // currentRunClaim bounds rc.Epoch.
+		return nil, errRunClaimNotCurrent
 	}
 	refs, err := referenceRecords(o)
 	if err != nil {
+		return nil, err
+	}
+	if !publishedReference(refs, rc.BindingID) ||
+		textNested(o.Object, "spec", "desired") != activeDesired ||
+		!conditionTrue(o, "Ready") ||
+		textNested(o.Object, "status", "fenceState") != fenceHealthy {
+		return nil, &executionenv.Error{
+			Code:    executionenv.CodeNotReady,
+			Message: "run binding is not ready",
+		}
+	}
+	if err := s.clientPolicyRefusal(ctx, client, o); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+// RecheckAuthority reports whether a forwarded call's authority ended: the
+// environment, its template, the run claim, or the client's policy. Unlike
+// ExecutorRoute it ignores whether a new call could be routed, so reference
+// release, readiness, fencing, and lifecycle work leave the call running.
+func (s *Store) RecheckAuthority(
+	ctx context.Context,
+	client string,
+	owner string,
+	rc executionenv.RequestContext,
+) error {
+	o, err := s.currentRunClaim(ctx, client, owner, rc)
+	if err != nil {
 		return err
 	}
-	if !publishedReference(refs, rc.BindingID) || textNested(o.Object, "spec", "desired") != activeDesired || !conditionTrue(o, "Ready") || textNested(o.Object, "status", "fenceState") != fenceHealthy {
-		return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "run binding is not ready"}
+	// Replicas started with the revised template file report revocation here.
+	if conditionFalseFor(o, "Ready", "InvalidTemplate") {
+		return &executionenv.Error{
+			Code:    executionenv.CodeNotReady,
+			Message: templateRevokedMessage,
+		}
 	}
-	if !s.operationPolicyCurrent(ctx, operationLeaseAuthority{client: client}, o) {
-		return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "client policy is unavailable or revoked"}
+	return s.clientPolicyRefusal(ctx, client, o)
+}
+
+//nolint:gocyclo // Every durable claim precondition is checked.
+func (s *Store) currentRunClaim(
+	ctx context.Context,
+	client string,
+	owner string,
+	rc executionenv.RequestContext,
+) (*unstructured.Unstructured, error) {
+	if rc.Epoch == 0 || rc.Epoch > math.MaxInt64 || rc.GrantGeneration == 0 || rc.GrantGeneration > math.MaxInt64 {
+		return nil, &executionenv.Error{
+			Code:    executionenv.CodeInvalidArgument,
+			Message: "run claim identity is invalid",
+		}
+	}
+	o, err := recheckRead(
+		ctx,
+		environmentRead(rc.Environment.ID),
+		func() (*unstructured.Unstructured, error) {
+			return s.resources.Get(ctx, rc.Environment.ID, metav1.GetOptions{})
+		},
+	)
+	if err != nil {
+		refusal := &executionenv.Error{
+			Code:    executionenv.CodeNotFound,
+			Message: environmentNotFoundMessage,
+		}
+		if !apierrors.IsNotFound(err) {
+			return nil, &unconfirmedRefusal{refusal}
+		}
+		return nil, refusal
+	}
+	if textNested(o.Object, "spec", "ownerHash") != owner || textNested(o.Object, "spec", "clientHash") != hashText(client) {
+		return nil, &executionenv.Error{
+			Code:    executionenv.CodeNotFound,
+			Message: environmentNotFoundMessage,
+		}
+	}
+	if err := requireCurrentSchema(o); err != nil {
+		return nil, err
+	}
+	if s.profiles.isRevoked(o) {
+		return nil, &executionenv.Error{
+			Code:    executionenv.CodeNotReady,
+			Message: templateRevokedMessage,
+		}
+	}
+	claim, _, expiry, ok := activeRunFrom(o)
+	if !ok || !s.now().Before(expiry) || claim.Environment != rc.Environment || claim.BindingID != rc.BindingID || claim.RunID != rc.RunID || claim.ClaimID != rc.ClaimID || claim.Epoch != rc.Epoch || claim.GrantGeneration != rc.GrantGeneration || !generationMatches(o, rc.GrantGeneration) {
+		return nil, errRunClaimNotCurrent
+	}
+	return o, nil
+}
+
+type environmentRead string
+
+func conditionFalseFor(o *unstructured.Unstructured, name, reason string) bool {
+	conds, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+	for _, raw := range conds {
+		m, ok := raw.(map[string]any)
+		if ok && text(m, "type") == name {
+			return text(m, "status") == "False" && text(m, "reason") == reason
+		}
+	}
+	return false
+}
+
+// unconfirmedRefusal is a refusal because authorization state could not be read.
+type unconfirmedRefusal struct{ refusal *executionenv.Error }
+
+func (e *unconfirmedRefusal) Error() string { return e.refusal.Error() }
+func (e *unconfirmedRefusal) Unwrap() error { return e.refusal }
+
+func unconfirmed(err error) bool {
+	var u *unconfirmedRefusal
+	return errors.As(err, &u)
+}
+
+func (s *Store) clientPolicyCurrent(
+	ctx context.Context,
+	client string,
+	o *unstructured.Unstructured,
+) bool {
+	return s.clientPolicyRefusal(ctx, client, o) == nil
+}
+
+func (s *Store) clientPolicyRefusal(
+	ctx context.Context,
+	client string,
+	o *unstructured.Unstructured,
+) error {
+	if s.security == nil {
+		return nil
+	}
+	refusal := &executionenv.Error{
+		Code:    executionenv.CodeNotReady,
+		Message: "client policy is unavailable or revoked",
+	}
+	chain, _, err := clientCertificates(ctx)
+	if err != nil {
+		return refusal
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	id, policy, err := s.security.authorize(checkCtx, chain)
+	if errors.Is(err, errAuthorityUnavailable) {
+		return &unconfirmedRefusal{refusal}
+	}
+	if err != nil || id != client || !policy.MayAttestOwner ||
+		!slices.Contains(policy.ExecutionTemplates, textNested(o.Object, "spec", "templateID")) {
+		return refusal
 	}
 	return nil
 }
@@ -96,7 +232,7 @@ func (s *Store) AcquireRun(ctx context.Context, ref executionenv.EnvironmentRef,
 		if s.profiles.isRevoked(o) {
 			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: templateRevokedMessage}
 		}
-		if !s.operationPolicyCurrent(ctx, operationLeaseAuthority{client: client}, o) {
+		if !s.clientPolicyCurrent(ctx, client, o) {
 			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "client policy is unavailable or revoked"}
 		}
 		if textNested(o.Object, "status", "lifecycleOperation", "id") != "" {
@@ -123,12 +259,6 @@ func (s *Store) AcquireRun(ctx context.Context, ref executionenv.EnvironmentRef,
 			if s.now().Before(expires) {
 				return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment has an active run"}
 			}
-			if textNested(o.Object, "status", "activeOperation", "id") != "" {
-				return &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "expired run still has an active operation"}
-			}
-		}
-		if textNested(o.Object, "status", "activeOperation", "id") != "" {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment has an active operation"}
 		}
 		epoch, ok := epochValue(o)
 		if !ok || epoch >= math.MaxInt64 {
@@ -213,7 +343,7 @@ func (s *Store) RenewRun(ctx context.Context, ref executionenv.EnvironmentRef, c
 		if s.profiles.isRevoked(o) {
 			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: templateRevokedMessage}
 		}
-		if !s.operationPolicyCurrent(ctx, operationLeaseAuthority{client: client}, o) {
+		if !s.clientPolicyCurrent(ctx, client, o) {
 			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "client policy is unavailable or revoked"}
 		}
 		cur, _, expiry, ok := activeRunFrom(o)
@@ -261,10 +391,26 @@ func (s *Store) ReleaseRun(ctx context.Context, ref executionenv.EnvironmentRef,
 		if cur.Environment != ref || cur.BindingID != req.BindingID || cur.RunID != req.RunID || cur.ClaimID != req.ClaimID || cur.Epoch != req.Epoch || cur.GrantGeneration != req.GrantGeneration || !generationMatches(o, req.GrantGeneration) {
 			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "run claim mismatch"}
 		}
-		if textNested(o.Object, "status", "activeOperation", "id") != "" {
-			return &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "run has an active operation"}
-		}
 		unstructured.RemoveNestedField(o.Object, "status", "activeRun")
 		return nil
 	})
+}
+
+// FenceOutcomeUnknown fences env while pin's Pod is still its executor: a
+// replaced or deleted executor was proven terminated first.
+func (s *Store) FenceOutcomeUnknown(ctx context.Context, env string, pin ExecutorPin) error {
+	err := s.retryUpdateStatusRaw(ctx, env, func(o *unstructured.Unstructured) error {
+		if textNested(o.Object, statusField, "pod", "uid") != pin.PodUID {
+			return errExecutorPodReplaced
+		}
+		_ = unstructured.SetNestedField(o.Object, fenceUnknown, statusField, "fenceState")
+		setConditionObject(o, "Ready", false, fenceUnknown, "a command's outcome is unknown")
+		return nil
+	})
+	var controlled *executionenv.Error
+	if errors.Is(err, errExecutorPodReplaced) ||
+		errors.As(err, &controlled) && controlled.Code == executionenv.CodeNotFound {
+		return nil
+	}
+	return err
 }

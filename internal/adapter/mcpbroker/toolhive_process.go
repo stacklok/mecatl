@@ -2,6 +2,7 @@ package mcpbroker
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stacklok/toolhive/pkg/audit"
+	toolhiveauth "github.com/stacklok/toolhive/pkg/auth"
 	"github.com/stacklok/toolhive/pkg/auth/upstreamtoken"
 	"github.com/stacklok/toolhive/pkg/authserver"
 	"github.com/stacklok/toolhive/pkg/authserver/runner"
@@ -24,6 +27,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp/auth/factory"
 	"github.com/stacklok/toolhive/pkg/vmcp/auth/strategies"
 	authtypes "github.com/stacklok/toolhive/pkg/vmcp/auth/types"
+	"github.com/stacklok/toolhive/pkg/vmcp/callbinding"
 	vmcpclient "github.com/stacklok/toolhive/pkg/vmcp/client"
 	vmcpconfig "github.com/stacklok/toolhive/pkg/vmcp/config"
 	"github.com/stacklok/toolhive/pkg/vmcp/router"
@@ -40,6 +44,8 @@ import (
 const (
 	toolHiveBasePath = "/v1/mcp/broker"
 	toolHiveMCPPath  = toolHiveBasePath + "/mcp"
+	// scopeOpenID is the OpenID Connect scope.
+	scopeOpenID = "openid"
 )
 
 type ownedResource struct {
@@ -52,6 +58,15 @@ type ownedResource struct {
 type Process struct {
 	Runtime  *Runtime
 	Handlers HandlerBundle
+	// CallbackPath is the mount path of Handlers.Callback; empty when the
+	// process has no callback URL.
+	CallbackPath string
+	// AS2 is the embedded authorization server as the identity broker's AS-2;
+	// nil unless ToolHiveConfig.BrokerClient set it up.
+	AS2 *AS2
+	// Gateway is the embedded gateway; nil unless ToolHiveConfig.GatewayCalls
+	// installed it.
+	Gateway Gateway
 
 	ctx                context.Context
 	cancel             context.CancelFunc
@@ -59,6 +74,7 @@ type Process struct {
 	closed             bool
 	construction       toolHiveConstruction
 	discovery          *authenticatedDiscovery
+	auth               *runner.EmbeddedAuthServer // nil without protected upstreams
 	protectedTarget    *oauthRoute
 	queryAuthenticated func(context.Context, oauth2.TokenSource, string) (AuthenticatedCapabilities, error)
 	resources          []ownedResource
@@ -100,6 +116,9 @@ type toolHiveProcessOptions struct {
 	runtimeOptions                []Option
 	brokerHTTPClient              *http.Client
 	allowLoopbackUpstreamsForTest bool
+	// localAuthStoreForTest wraps an auth store construction creates itself,
+	// so tests can observe its Close.
+	localAuthStoreForTest func(storage.Storage) storage.Storage
 }
 
 // NewToolHiveProcess discovers anonymous upstreams, constructs one ordered
@@ -112,6 +131,18 @@ func NewToolHiveProcess(ctx context.Context, config ToolHiveConfig, options ...O
 //nolint:gocyclo // Broker construction is one ordered admission transaction with reverse-order rollback.
 func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options toolHiveProcessOptions) (*Process, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if client := config.BrokerClient; client != nil {
+		if client.ID == "" || client.KeySetFile == "" {
+			return nil, fmt.Errorf("%w: broker client needs an ID and a JWK Set file", ErrInvalidCatalogue)
+		}
+		if err := checkKeySetFile(client.KeySetFile); err != nil {
+			return nil, fmt.Errorf("%w: broker client: %w", ErrInvalidCatalogue, err)
+		}
+	}
+	signingKeys, err := config.signingKeyRunConfig()
+	if err != nil {
 		return nil, err
 	}
 	diag := config.Diagnostics
@@ -135,13 +166,39 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			}
 		}
 	}
+	// AS-2's trust is checked before anonymous discovery contacts anything.
+	as2 := config.BrokerClient != nil && len(construction.upstreams) != 0
+	resource := issuer
+	var trust *AS1Trust
+	if as2 {
+		resource = as2Resource(issuer)
+		trust = config.AS1Trust
+	}
+	if trust != nil {
+		if err := trust.check(); err != nil {
+			return nil, err
+		}
+		if backend, taken := construction.backendOfProvider(as2CompanyIdPUpstream); taken {
+			return nil, fmt.Errorf("%w: upstream %q maps to provider %q, which AS-2's company IdP sign-in uses", ErrInvalidCatalogue, backend, as2CompanyIdPUpstream)
+		}
+		// The company IdP is AS-2's first upstream: the one that signs users
+		// in and that AS-2 resolves ID-JAG users through. The provider
+		// upstreams follow it.
+		construction.upstreams = append([]authserver.UpstreamRunConfig{as2CompanyIdPRunConfig(trust.CompanyIdP, issuer)}, construction.upstreams...)
+	}
 	routes, err := discoverAnonymous(ctx, construction.anonymous, config.Occupied)
 	if err != nil {
 		return nil, err
 	}
-	protectedTarget, err := newToolHiveProtectedTarget(issuer, config.CallbackURL, len(construction.upstreams) != 0)
+	protectedTarget, err := newToolHiveProtectedTarget(issuer, resource, config.CallbackURL, len(construction.upstreams) != 0)
 	if err != nil {
 		return nil, err
+	}
+	var connectClient *oauthRoute
+	if trust != nil {
+		if connectClient, err = newToolHiveConnectClient(issuer, resource); err != nil {
+			return nil, err
+		}
 	}
 	staticRoutes, err := compileStaticProtectedRoutes(construction, protectedTarget, routes, config.Occupied)
 	if err != nil {
@@ -197,31 +254,22 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err := outgoing.RegisterStrategy(authtypes.StrategyTypeUnauthenticated, strategies.NewUnauthenticatedStrategy()); err != nil {
 		return rollback(fmt.Errorf("mcpbroker: register anonymous strategy: %w", err))
 	}
-	if len(construction.upstreams) != 0 {
-		if err := outgoing.RegisterStrategy("upstream_inject", strategies.NewUpstreamInjectStrategy()); err != nil {
-			return rollback(fmt.Errorf("mcpbroker: register protected strategy: %w", err))
-		}
-	}
 
 	var auth *runner.EmbeddedAuthServer
+	var callBinding *callbinding.Binding
 	var incoming func(http.Handler) http.Handler
 	var authInfo http.Handler
 	if len(construction.upstreams) != 0 {
-		// A restart between a user starting an OAuth authorization and
-		// completing it in their browser must not lose the pending-state
-		// record. Composition supplies a Redis-backed store whenever the
-		// operator already configured Redis for the session store
-		// (ToolHiveConfig.AuthStorage); otherwise this falls back to the
-		// in-memory default, which does not survive a process restart.
-		authStore := config.AuthStorage
-		if authStore == nil && config.AuthRedisClient != nil {
-			authStore = storage.NewRedisStorageWithClient(config.AuthRedisClient, toolHiveAuthStoragePrefix)
-		}
-		if authStore == nil {
-			authStore = storage.NewMemoryStorage()
-		}
 		if protectedTarget == nil {
 			return rollback(fmt.Errorf("%w: protected ToolHive target is required", ErrInvalidCatalogue))
+		}
+		// Shortcut: the embedded authorization server sets no HMAC secret, and no signing key unless config.SigningKeyFile names one, which mecak8s allows only with the identity broker on and an embedded gateway entry, so ToolHive generates them at each start and the authorization codes and refresh tokens, and without the key the tokens, they protect do not survive a restart; removed by #2869 (the HMAC secret, and the signing key with the identity broker off).
+		runConfig := &authserver.RunConfig{
+			SchemaVersion: "v1", Issuer: issuer, AllowedAudiences: []string{resource}, Upstreams: construction.upstreams,
+			SigningKeyConfig: signingKeys,
+		}
+		if as2 {
+			runConfig.InboundGrants, runConfig.TrustedIssuers = as2RunConfig(*config.BrokerClient, issuer, resource, trust)
 		}
 		client, err := registration.New(registration.Config{
 			ID:                      protectedTarget.clientID,
@@ -230,26 +278,120 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodClientSecretBasic,
 			GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode, oauthproto.GrantTypeRefreshToken},
 			ResponseTypes:           []string{oauthproto.ResponseTypeCode},
-			Scopes:                  []string{"openid", "offline_access"},
-			Audience:                []string{issuer},
+			Scopes:                  []string{scopeOpenID, "offline_access"},
+			Audience:                []string{resource},
 		})
 		if err != nil {
 			return rollback(fmt.Errorf("mcpbroker: construct embedded authorization client: %w", err))
 		}
+		// A restart between a user starting an OAuth authorization and
+		// completing it in their browser must not lose the pending-state
+		// record. Composition supplies a Redis-backed store whenever the
+		// operator already configured Redis for the session store
+		// (ToolHiveConfig.AuthStorage); otherwise this falls back to the
+		// in-memory default, which does not survive a process restart.
+		// ToolHive only borrows the store. Once its constructor is reached the
+		// process closes the store, caller-supplied or not: on that
+		// constructor's failure, or with the authorization server. Before
+		// then only a store created here is closed; a caller-supplied
+		// AuthStorage stays the caller's.
+		authStore, closeLocalStore := config.AuthStorage, func() {}
+		if authStore == nil {
+			if config.AuthRedisClient != nil {
+				// Closing it closes AuthRedisClient, which composition also
+				// closes on failure; go-redis Close is idempotent.
+				authStore = storage.NewRedisStorageWithClient(config.AuthRedisClient, toolHiveAuthStoragePrefix)
+			} else {
+				authStore = storage.NewMemoryStorage()
+			}
+			if options.localAuthStoreForTest != nil {
+				authStore = options.localAuthStoreForTest(authStore)
+			}
+			closeLocalStore = func() { _ = authStore.Close() }
+		}
 		if err := authStore.RegisterClient(processCtx, client); err != nil {
+			closeLocalStore()
 			return rollback(fmt.Errorf("mcpbroker: register embedded authorization client: %w", err))
 		}
-		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, &authserver.RunConfig{
-			SchemaVersion: "v1", Issuer: issuer, AllowedAudiences: []string{issuer}, Upstreams: construction.upstreams,
-		}, authStore)
+		if connectClient != nil {
+			if err := registerConnectClient(processCtx, authStore, connectClient); err != nil {
+				closeLocalStore()
+				return rollback(err)
+			}
+		}
+		if signIn := config.TestSeam.signInClient(); as2 && signIn != nil {
+			if err := registerSignInClient(processCtx, authStore, signIn.ID, signIn.RedirectURI, resource); err != nil {
+				closeLocalStore()
+				return rollback(err)
+			}
+		}
+		var authOptions []runner.EmbeddedAuthServerOption
+		if as2 {
+			// AS-2's gateway tokens are typed at+jwt (RFC 9068), as step (8)
+			// requires; the vMCP is the only resource server they reach.
+			authOptions = append(authOptions, runner.WithAccessTokenType(as2AccessTokenType))
+			registry, err := callEntryRegistry()
+			if err != nil {
+				closeLocalStore()
+				return rollback(err)
+			}
+			authOptions = append(authOptions, runner.WithAuthorizationDetailsRegistry(registry))
+		}
+		if trust != nil {
+			// With AS-2's trust in AS-1, provider credentials are kept per AS-2
+			// user, not per AS-2 login, so the gateway token an ID-JAG is
+			// redeemed for, which comes from no login, reads the credentials
+			// its user connected. AS-2's Redis prefix (toolHiveAuthStoragePrefix)
+			// separates its keys from Mecatl's session store, not from another
+			// installation's: the prefix is the same everywhere, so two
+			// installations on one Redis database would share provider rows,
+			// which are keyed by user and provider. Each installation needs its
+			// own Redis database. AS-1 keeps its state in memory.
+			// ToolHive refuses storage that is already user-keyed.
+			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
+			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
+		}
+		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
+			_ = authStore.Close()
 			return rollback(fmt.Errorf("mcpbroker: create embedded auth server: %w", err))
 		}
-		process.resources = append(process.resources, ownedResource{name: "authserver", close: auth.Close})
+		process.resources = append(process.resources, ownedResource{name: "authserver", close: func() error {
+			return errors.Join(auth.Close(), authStore.Close())
+		}})
+		process.auth = auth
 		reader := upstreamtoken.NewInProcessService(auth.IDPTokenStorage(), auth.UpstreamTokenRefresher())
-		incoming, _, authInfo, err = factory.NewIncomingAuthMiddleware(processCtx, &vmcpconfig.IncomingAuthConfig{
-			Type: "oidc", OIDC: &vmcpconfig.OIDCConfig{Issuer: issuer, Audience: issuer, Resource: issuer, JWKSURL: issuer + "/.well-known/jwks.json"},
-		}, "mecatl-broker", nil, reader, auth.KeyProvider(), issuer)
+		// A gateway token, which carries the delegated-access marker, reads
+		// its user's credentials through reader; without the trust there is
+		// no such token, and the strategy keeps reading the login's.
+		//
+		// Shortcut: a credential refused because another user owns it is recorded only in ToolHive's log, not in the gateway's audit; removed by #2570 (the gateway audits its credential decisions).
+		var injectOptions []strategies.Option
+		if trust != nil {
+			injectOptions = append(injectOptions, strategies.WithUserCredentialReader(reader))
+		}
+		if err := outgoing.RegisterStrategy(authtypes.StrategyTypeUpstreamInject, strategies.NewUpstreamInjectStrategy(injectOptions...)); err != nil {
+			return rollback(fmt.Errorf("mcpbroker: register protected strategy: %w", err))
+		}
+		// Shortcut: ToolHive's token validator refuses only an ID-JAG's typ,
+		// so the vMCP accepts AS-2-signed tokens with typ JWT or none, not
+		// only at+jwt (RFC 9068 section 4); removed once Mecatl pins a
+		// ToolHive release with stacklok/toolhive#7345 and turns on its
+		// option to require at+jwt from AS-2 here.
+		incomingConfig := &vmcpconfig.IncomingAuthConfig{
+			Type: "oidc", OIDC: &vmcpconfig.OIDCConfig{Issuer: issuer, Audience: resource, Resource: resource, JWKSURL: issuer + "/.well-known/jwks.json"},
+		}
+		var incomingOptions []factory.IncomingAuthOption
+		if as2 {
+			// The token validator and the vMCP share one call binding, so the
+			// validator accepts a call's own messages after its token expires.
+			if callBinding, err = gatewayCallBinding(issuer, *config.BrokerClient, config.TestSeam.gatewayMaxCallDuration(), incomingConfig); err != nil {
+				return rollback(err)
+			}
+			incomingOptions = append(incomingOptions, factory.WithCallBinding(callBinding))
+		}
+		incoming, _, authInfo, err = factory.NewIncomingAuthMiddleware(processCtx, incomingConfig,
+			"mecatl-broker", nil, reader, auth.KeyProvider(), issuer, incomingOptions...)
 		if err != nil {
 			return rollback(fmt.Errorf("mcpbroker: create incoming auth: %w", err))
 		}
@@ -268,6 +410,11 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	serverConfig := &vmcpserver.Config{Name: "mecatl-broker", Version: "v1", EndpointPath: toolHiveMCPPath,
 		AuthMiddleware: incoming, AuthInfoHandler: authInfo, AuthServer: auth,
 		Aggregator: capabilityAggregator, SessionFactory: vmcpsession.NewSessionFactory(outgoing),
+		CallBinding: callBinding,
+	}
+	if as2 && config.Audit != nil {
+		serverConfig.AuditConfig = vmcpAuditConfig(*config.Audit)
+		serverConfig.AuditSubjectEnricher = gatewayTokenSubjects
 	}
 	backendRegistry := vmcp.NewImmutableRegistry(construction.backends)
 	server, err := vmcpserver.New(processCtx, serverConfig, router.NewSessionRouter(&vmcp.RoutingTable{}), backendClient, backendRegistry, nil)
@@ -286,6 +433,26 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return rollback(fmt.Errorf("mcpbroker: create vMCP handler: %w", err))
 	}
+	if as2 && config.GatewayCalls != nil {
+		if config.EmbeddedGatewayClient == nil {
+			return rollback(fmt.Errorf("%w: gateway calls need an HTTP client for the vMCP", ErrInvalidCatalogue))
+		}
+		// The vMCP is served at its resource URL, so the embedded gateway's
+		// endpoint is that URL too.
+		// Shortcut: the embedded gateway's resource is AS-2's resource by construction, so the startup check that they match cannot fail; removed by #2812 (gateway built from a gateway entry with its own vMCP resource).
+		endpoint := resource
+		client, err := config.EmbeddedGatewayClient(vmcpHandler, endpoint)
+		if err != nil {
+			return rollback(fmt.Errorf("mcpbroker: create gateway client: %w", err))
+		}
+		gateway := embeddedGateway{endpoint: endpoint, resource: resource, client: client, listLimits: config.GatewayCalls.ListLimits,
+			connectOrigin: issuerOrigin(issuer)}
+		runtime.setGateway(gateway, *config.GatewayCalls)
+		if err := runtime.checkGateway(); err != nil {
+			return rollback(err)
+		}
+		process.Gateway = gateway
+	}
 	if incoming != nil {
 		// The vMCP endpoint is published only when the OIDC middleware exists to
 		// protect it. With zero protected upstreams there is no incoming-auth
@@ -301,15 +468,41 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		process.Handlers.Discovery = embedded
 		process.Handlers.JWKS = embedded
 		process.Handlers.ProtectedResource = authInfo
+		if as2 {
+			loaded, err := auth.KeyProvider().PublicKeys(processCtx)
+			if err != nil {
+				return rollback(fmt.Errorf("mcpbroker: read the embedded authorization server's signing keys: %w", err))
+			}
+			signingKeys := make([]crypto.PublicKey, len(loaded))
+			for i, k := range loaded {
+				signingKeys[i] = k.PublicKey
+			}
+			process.AS2 = newAS2(issuer, resource, embedded, signingKeys)
+		}
 	}
 	if config.CallbackURL != "" {
-		callbackHandlers, _, handlerErr := runtime.Handlers(config.CallbackURL)
+		callbackHandlers, callbackPath, handlerErr := runtime.Handlers(config.CallbackURL)
 		if handlerErr != nil {
 			return rollback(handlerErr)
 		}
 		process.Handlers.Callback = callbackHandlers.Callback
+		process.CallbackPath = callbackPath
+	}
+	if connectClient != nil {
+		runtime.enableConnect(issuerOrigin(issuer)+connectPath, connectClient)
+		process.Handlers.Connect = runtime.connectHandler()
+		process.Handlers.ConnectCallback = runtime.connectCallbackHandler()
 	}
 	return process, nil
+}
+
+// issuerOrigin is the scheme and host of issuer, a URL toolHiveIssuer built.
+func issuerOrigin(issuer string) string {
+	u, err := url.Parse(issuer)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func discoverAnonymous(ctx context.Context, profiles []ToolHiveProfile, occupied []string) ([]route, error) {
@@ -419,7 +612,73 @@ func toolHiveAdvertisedToolName(backend, modelVisibleName string) (string, error
 	return backend + "." + toolName, nil
 }
 
-func newToolHiveProtectedTarget(issuer, callbackURL string, required bool) (*oauthRoute, error) {
+// registerSignInClient registers a test's sign-in client (TestSeam) in store:
+// a public client for resource with the authorization code grant, scope
+// openid, and redirectURI as its only redirect URI.
+func registerSignInClient(ctx context.Context, store storage.Storage, id, redirectURI, resource string) error {
+	client, err := registration.New(registration.Config{
+		ID: id, RedirectURIs: []string{redirectURI},
+		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodNone,
+		GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode},
+		ResponseTypes:           []string{oauthproto.ResponseTypeCode},
+		Scopes:                  []string{scopeOpenID},
+		Audience:                []string{resource},
+	})
+	if err == nil {
+		err = store.RegisterClient(ctx, client)
+	}
+	if err != nil {
+		return fmt.Errorf("mcpbroker: register the test sign-in client: %w", err)
+	}
+	return nil
+}
+
+// newToolHiveConnectClient is the connect client: a confidential client at
+// AS-2, with an ID and secret made at each start, that only the connect
+// link uses, for resource, asking for openid only, and returning to the
+// connect callback on AS-2's own origin, not to enrollment's callback. Its
+// secret is never sent: nothing redeems its codes.
+func newToolHiveConnectClient(issuer, resource string) (*oauthRoute, error) {
+	clientID, err := opaque(rand.Read)
+	if err != nil {
+		return nil, fmt.Errorf("%w: create the connect client: %v", ErrInvalidCatalogue, err)
+	}
+	clientSecret, err := registration.GenerateClientSecret()
+	if err != nil {
+		return nil, fmt.Errorf("%w: create the connect client secret: %v", ErrInvalidCatalogue, err)
+	}
+	return &oauthRoute{
+		authorizationEndpoint: issuer + "/oauth/authorize",
+		tokenEndpoint:         issuer + "/oauth/token",
+		callbackURL:           issuerOrigin(issuer) + connectCallbackPath,
+		clientID:              clientID,
+		clientSecret:          clientSecret,
+		scopes:                []string{connectScope},
+		resource:              resource,
+	}, nil
+}
+
+// registerConnectClient registers the connect client in store with the
+// authorization code grant only.
+func registerConnectClient(ctx context.Context, store storage.Storage, connect *oauthRoute) error {
+	client, err := registration.New(registration.Config{
+		ID: connect.clientID, Secret: connect.clientSecret, RedirectURIs: []string{connect.callbackURL},
+		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodClientSecretBasic,
+		GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode},
+		ResponseTypes:           []string{oauthproto.ResponseTypeCode},
+		Scopes:                  []string{connectScope},
+		Audience:                []string{connect.resource},
+	})
+	if err == nil {
+		err = store.RegisterClient(ctx, client)
+	}
+	if err != nil {
+		return fmt.Errorf("mcpbroker: register the connect client: %w", err)
+	}
+	return nil
+}
+
+func newToolHiveProtectedTarget(issuer, resource, callbackURL string, required bool) (*oauthRoute, error) {
 	if !required {
 		return nil, nil
 	}
@@ -437,9 +696,9 @@ func newToolHiveProtectedTarget(issuer, callbackURL string, required bool) (*oau
 		callbackURL:           callbackURL,
 		clientID:              clientID,
 		clientSecret:          clientSecret,
-		scopes:                []string{"openid", "offline_access"},
+		scopes:                []string{scopeOpenID, "offline_access"},
 		requestRefresh:        true,
-		resource:              issuer,
+		resource:              resource,
 	}, nil
 }
 
@@ -615,4 +874,70 @@ func (p *Process) Close() error {
 		p.closeErr = errors.Join(p.closeErr, p.closeResources())
 	})
 	return p.closeErr
+}
+
+// vmcpAuditConfig is the vMCP's audit configuration for a: no request or
+// response content, and no JSON-RPC error text, which a backend can fill
+// with argument values or credentials (audit.md, "Redaction").
+//
+// Trade-off: ToolHive's one switch both marks a JSON-RPC error inside an
+// HTTP 200 as application_error and copies up to 256 bytes of its message
+// into the event, so with it off such a call is recorded as a success. The
+// call's observed outcome is still recorded on the client side, as mecak8s
+// reports it to the broker (#2731), and a call-binding refusal is still
+// recorded as denied. Recording the error code without the message needs a
+// ToolHive option (stacklok/toolhive#7371).
+func vmcpAuditConfig(a ToolHiveAudit) *audit.Config {
+	detectErrors := false
+	return &audit.Config{
+		Enabled: true, Component: toolHiveAuditComponent, LogFile: a.LogFile,
+		DetectApplicationErrors: &detectErrors,
+	}
+}
+
+// Audit subjects gatewayTokenSubjects adds to the vMCP's events.
+const (
+	// subjectGatewayTokenJTI is the accepted gateway token's jti, the
+	// broker decision's data.gateway_token.jti: one attempt of one call.
+	subjectGatewayTokenJTI = "gateway_token_jti"
+	// subjectOperationID is the operation_id of the accepted token's
+	// mcp_tool_call entry, the decision's metadata.extra
+	// "mecatl.operation_id": the call, across its attempts.
+	subjectOperationID = "operation_id"
+)
+
+// gatewayTokenSubjects is the vMCP's audit subject enricher: it names the
+// gateway token the vMCP accepted and the operation the token is bound to,
+// so each gateway event joins exactly one broker decision. Both values come
+// from the claims of the verified identity (AS-2 signed them; AS-1 signed
+// the operation ID in the ID-JAG), never from the request or by parsing the
+// bearer, and a jti is a reference, not a credential. No other claim and
+// never Identity.Token reaches the event. A missing or malformed value is
+// left out: a listing token has no operation ID, a token whose call entry
+// the call binding cannot read has none either, and an unauthenticated
+// request has no identity. A call the binding refuses at run time (a reused
+// token, mismatched arguments) still names its operation.
+// It only reads the claims, so it is safe for concurrent use
+// (audit.SubjectEnricher).
+//
+// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (switch to the fields the vMCP records itself, stacklok/toolhive#6979).
+func gatewayTokenSubjects(ctx context.Context) map[string]string {
+	identity, ok := toolhiveauth.IdentityFromContext(ctx)
+	if !ok || identity == nil {
+		return nil
+	}
+	subjects := map[string]string{}
+	if jti, _ := identity.Claims["jti"].(string); jti != "" {
+		subjects[subjectGatewayTokenJTI] = jti
+	}
+	// The operation ID is read the way the vMCP's call binding reads the
+	// token's claims, so it is named only for a call entry the binding can
+	// read.
+	if token, _ := callbinding.FromClaims(identity.Claims, nil); token != nil && token.Entry.OperationID != "" {
+		subjects[subjectOperationID] = token.Entry.OperationID
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	return subjects
 }

@@ -375,8 +375,8 @@ func TestBuildAcceptsProviderOnlyDefault(t *testing.T) {
 		t.Fatalf("CreateSession(zero-selector): %v", err)
 	}
 	got := built.Service.ResolvedModel(sess.ID)
-	if got.ProviderID != providerOpenRouter || got.ModelID != "openai/gpt-5" {
-		t.Fatalf("zero-selector ResolvedModel = %+v, want (openrouter, openai/gpt-5) — the configured provider + its builtin default", got)
+	if got.ProviderID != providerOpenRouter || got.ModelID != "openai/gpt-6.2-sol" {
+		t.Fatalf("zero-selector ResolvedModel = %+v, want (openrouter, openai/gpt-6.2-sol) — the configured provider + its builtin default", got)
 	}
 }
 
@@ -445,7 +445,7 @@ func TestValidateDefaultModelFactArms(t *testing.T) {
 	if len(dA.msgs) != 1 || !strings.Contains(dA.msgs[0], "ACTIVE") {
 		t.Fatalf("provider-only fact = %v, want exactly one ACTIVE INFO", dA.msgs)
 	}
-	wantPair := []any{"provider", "openrouter", "model", "openai/gpt-5"}
+	wantPair := []any{"provider", "openrouter", "model", "openai/gpt-6.2-sol"}
 	if !reflect.DeepEqual(dA.args[0], wantPair) {
 		t.Fatalf("ACTIVE fact args = %v, want the EFFECTIVE pair %v (never an empty model kv)", dA.args[0], wantPair)
 	}

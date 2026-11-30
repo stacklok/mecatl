@@ -1,0 +1,35 @@
+    ifacemethod func (Backend).Append(context.Context, id.ID, CommitRef, ByteCommit) (Observation, error)
+    ifacemethod func (Backend).Observe(context.Context, id.ID, int64) (Observation, error)
+    ifacemethod func (Backend).Read(context.Context, id.ID, ByteReadRequest) ([]ByteCommit, error)
+    method func (*History).Append(ctx context.Context, id id.ID, commit format.Commit) (Resolution, error)
+    method func (*History).Head(ctx context.Context, id id.ID) (CommitRef, error)
+    method func (*History).Identify(id id.ID, commit format.Commit) (CommitRef, error)
+    method func (*History).Read(ctx context.Context, id id.ID, request ReadRequest) (Page, error)
+    method func (*History).Resolve(ctx context.Context, id id.ID, proposal CommitRef) (Resolution, error)
+    method func (CommitRef).Validate() error
+    method func (PageTooSmallError).Error() string
+    method func (PageTooSmallError).Unwrap() error
+    method func (Policy).Validate() error
+    method func (ReadRequest).Validate(policy Policy) error
+const StatusAccepted Status = 1
+const StatusConflict Status = 2
+const StatusNotObserved Status = 0
+const StatusRetryExpired Status = 3
+func New(backend Backend, policy Policy) (*History, error)
+type Backend interface{Append(context.Context, id.ID, CommitRef, ByteCommit) (Observation, error); Observe(context.Context, id.ID, int64) (Observation, error); Read(context.Context, id.ID, ByteReadRequest) ([]ByteCommit, error)}
+type ByteCommit struct{Ref CommitRef; Bytes []byte}
+type ByteReadRequest struct{ReadRequest; MaxBytes int; MaxCommitBytes int}
+type Commit struct{Ref CommitRef; Commit format.Commit}
+type CommitRef struct{Sequence int64; CID contentid.CID}
+type History struct{}
+type Observation struct{Head CommitRef; Commit CommitRef}
+type Page struct{Commits []Commit; Next CommitRef}
+type PageTooSmallError struct{RequiredBytes int}
+type Policy struct{CommitLimits codec.Limits; RetryWindow int64; MaxPageBytes int; MaxPageCommits int}
+type ReadRequest struct{After CommitRef; Through CommitRef; MaxCommits int}
+type Resolution struct{Status Status; Proposal CommitRef; Head CommitRef}
+type Status uint8
+var ErrCorrupt error
+var ErrInvalid error
+var ErrNotFound error
+var ErrPageTooSmall error

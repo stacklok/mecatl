@@ -21,18 +21,48 @@ func lifecycleEnvironment(now time.Time) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment",
 		"metadata": map[string]any{"name": "env", "namespace": "ns"},
-		"spec":     map[string]any{"schemaVersion": int64(2), "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"},
-		"status": map[string]any{"schemaVersion": int64(2), "epoch": int64(1), "grantGeneration": int64(1), "fenceState": "Healthy", "references": []any{
-			map[string]any{"bindingID": "source", "state": "Published", "operationID": "seed", "createdAt": now.Format(time.RFC3339Nano)},
-		}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
+		"spec": map[string]any{
+			"schemaVersion":    int64(3),
+			"revision":         "rev",
+			"ownerHash":        "owner",
+			"clientHash":       hashText("client"),
+			"templateID":       "go",
+			"templateRevision": testProfiles().defaultRevision["go"],
+			"templateDigest":   testProfiles().byName["go"].Digest,
+			"desired":          "Active",
+		},
+		"status": map[string]any{
+			"schemaVersion":   int64(3),
+			"epoch":           int64(1),
+			"grantGeneration": int64(1),
+			"fenceState":      "Healthy",
+			"references": []any{map[string]any{
+				"bindingID":   "source",
+				"state":       "Published",
+				"operationID": "seed",
+				"createdAt":   now.Format(time.RFC3339Nano),
+			}},
+			"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
+		},
 	}}
 }
 
 func TestEnsurePendingOwnedPersistsOwnerAttestation(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	owner := executionenv.Owner{Issuer: "https://issuer.example", Subject: "alice"}
-	allocation, err := store.EnsurePendingOwnedRevision(t.Context(), "client", ownerHash(owner), owner, "binding", "go", testProfiles().defaultRevision["go"], "fingerprint", "ensure-operation")
+	allocation, err := store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		testProfiles().defaultRevision["go"],
+		"fingerprint",
+		"ensure-operation",
+		nil,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +78,20 @@ func TestEnsurePendingOwnedPersistsOwnerAttestation(t *testing.T) {
 func TestPublishedBindingReattachesWithoutNewEnsureOperation(t *testing.T) {
 	ctx := t.Context()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	owner := executionenv.Owner{Issuer: "https://issuer.example", Subject: "alice"}
-	allocation, err := store.EnsurePendingOwnedRevision(ctx, "client", ownerHash(owner), owner, "binding", "go", testProfiles().defaultRevision["go"], "fingerprint", "create-operation")
+	allocation, err := store.EnsurePendingOwnedRevision(
+		ctx,
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		testProfiles().defaultRevision["go"],
+		"fingerprint",
+		"create-operation",
+		nil,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +110,18 @@ func TestPublishedBindingReattachesWithoutNewEnsureOperation(t *testing.T) {
 	if err != nil || len(before.Items) != 1 {
 		t.Fatalf("allocation list: %v, err=%v", before, err)
 	}
-	_, err = store.EnsurePendingOwnedRevision(ctx, "client", ownerHash(owner), owner, "binding", "go", testProfiles().defaultRevision["go"], "fingerprint", "qualification-reattach")
+	_, err = store.EnsurePendingOwnedRevision(
+		ctx,
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		testProfiles().defaultRevision["go"],
+		"fingerprint",
+		"qualification-reattach",
+		nil,
+	)
 	var controlled *executionenv.Error
 	if !errors.As(err, &controlled) || controlled.Code != executionenv.CodeConflict {
 		t.Fatalf("changed Ensure operation used as lookup: err=%v", err)
@@ -105,7 +157,7 @@ func TestPublishedBindingReattachesWithoutNewEnsureOperation(t *testing.T) {
 func TestRunClaimIsEnvironmentWideAndExact(t *testing.T) {
 	now := time.Now().UTC()
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), lifecycleEnvironment(now))
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
 	first, err := store.AcquireRun(t.Context(), ref, "client", "owner", "source", "run-a", "op-a", time.Minute)
 	if err != nil {
@@ -135,23 +187,6 @@ func TestRunClaimIsEnvironmentWideAndExact(t *testing.T) {
 	}
 }
 
-func TestExpiredClaimWithActiveOperationCannotBeReplaced(t *testing.T) {
-	now := time.Now().UTC()
-	env := lifecycleEnvironment(now)
-	statusMap, _, _ := unstructured.NestedMap(env.Object, "status")
-	statusMap["epoch"] = int64(4)
-	statusMap["activeRun"] = map[string]any{"bindingID": "source", "runID": "old", "claimID": "old-claim", "operationID": "old-acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(4), "grantGeneration": int64(1), "expiresAt": now.Add(-time.Minute).Format(time.RFC3339Nano)}
-	statusMap["activeOperation"] = map[string]any{"id": "still-running", "claimID": "old-claim", "runID": "old", "epoch": int64(4)}
-	env.Object["status"] = statusMap
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	store := NewStore(client, "ns", testProfiles(), nil)
-	_, err := store.AcquireRun(t.Context(), executionenv.EnvironmentRef{ID: "env", Revision: "rev"}, "client", "owner", "source", "new", "new-op", time.Minute)
-	var controlled *executionenv.Error
-	if !errors.As(err, &controlled) || controlled.Code != executionenv.CodeFenceUnknown {
-		t.Fatalf("error=%v", err)
-	}
-}
-
 func TestExactReferenceIntentLookupIsNotTruncatedByGlobalLimit(t *testing.T) {
 	now := time.Now().UTC()
 	owner := executionenv.Owner{Issuer: "issuer", Subject: "alice"}
@@ -169,7 +204,7 @@ func TestExactReferenceIntentLookupIsNotTruncatedByGlobalLimit(t *testing.T) {
 		objects = append(objects, env)
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	target := executionenv.EnvironmentRef{ID: "env-65", Revision: "rev-65"}
 	intent, err := store.FindReferenceIntent(t.Context(), target, "client", ownerHash(owner), "binding-65")
 	if err != nil || intent.OperationID != "delete-65" {
@@ -217,7 +252,7 @@ func TestClientScopedIntentReconciliationRejectsEachOwnerMutationWithoutSideEffe
 			mutate(env)
 			before := env.DeepCopy()
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-			store := NewStore(client, "ns", testProfiles(), nil)
+			store := NewStore(client, "ns", testProfiles())
 			intents, listErr := store.ListReferenceIntentsForClient(t.Context(), "client", 64)
 			if listErr == nil && len(intents) != 0 {
 				t.Fatalf("mutated identity exposed intents: %+v", intents)
@@ -247,9 +282,18 @@ func TestClientScopedIntentListReturnsAttestedOwnerOnlyToOwningClient(t *testing
 		t.Fatal(err)
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
-	if err := store.ReserveSuccessor(t.Context(), ref, "client", ownerHash(owner), "source", "destination", "fork-op"); err != nil {
+	_, err := store.ReserveSuccessor(
+		t.Context(),
+		ref,
+		"client",
+		ownerHash(owner),
+		"source",
+		"destination",
+		"fork-op",
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 	intents, err := store.ListReferenceIntentsForClient(t.Context(), "client", 64)
@@ -264,28 +308,41 @@ func TestClientScopedIntentListReturnsAttestedOwnerOnlyToOwningClient(t *testing
 
 func TestReserveSuccessorReclaimsOnlyExpiredUnfencedRun(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		expires         string
-		activeOperation bool
-		wantSuccess     bool
+		name        string
+		expires     string
+		fenced      bool
+		wantSuccess bool
 	}{
 		{"unexpired", time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), false, false},
 		{"malformed expiry", "invalid", false, false},
-		{"expired with operation", time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano), true, false},
+		{
+			"expired and fenced",
+			time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+			true,
+			false,
+		},
 		{"expired and quiescent", time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := lifecycleEnvironment(time.Now().UTC())
 			status := env.Object["status"].(map[string]any)
 			status["activeRun"] = map[string]any{"bindingID": "source", "runID": "run", "claimID": "claim", "operationID": "acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(1), "grantGeneration": int64(1), "expiresAt": tc.expires}
-			if tc.activeOperation {
-				status["activeOperation"] = map[string]any{"id": "running"}
+			if tc.fenced {
+				status["fenceState"] = "FenceUnknown"
 			}
 			before := env.DeepCopy()
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-			store := NewStore(client, "ns", testProfiles(), nil)
+			store := NewStore(client, "ns", testProfiles())
 			ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
-			err := store.ReserveSuccessor(t.Context(), ref, "client", "owner", "source", "successor", "reserve")
+			_, err := store.ReserveSuccessor(
+				t.Context(),
+				ref,
+				"client",
+				"owner",
+				"source",
+				"successor",
+				"reserve",
+			)
 			if (err == nil) != tc.wantSuccess {
 				t.Fatalf("reserve successor success=%t, want=%t: %v", err == nil, tc.wantSuccess, err)
 			}
@@ -310,12 +367,30 @@ func TestReserveSuccessorReclaimsOnlyExpiredUnfencedRun(t *testing.T) {
 func TestReferenceTransactionsRetainUnknownAndNeverChangeSource(t *testing.T) {
 	now := time.Now().UTC()
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), lifecycleEnvironment(now))
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
-	if err := store.ReserveSuccessor(t.Context(), ref, "client", "owner", "source", "destination", "fork-op"); err != nil {
+	_, err := store.ReserveSuccessor(
+		t.Context(),
+		ref,
+		"client",
+		"owner",
+		"source",
+		"destination",
+		"fork-op",
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveSuccessor(t.Context(), ref, "client", "owner", "source", "destination", "fork-op"); err != nil {
+	_, err = store.ReserveSuccessor(
+		t.Context(),
+		ref,
+		"client",
+		"owner",
+		"source",
+		"destination",
+		"fork-op",
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
 	intents, err := store.ListReferenceIntents(t.Context(), "client", "owner", 64)

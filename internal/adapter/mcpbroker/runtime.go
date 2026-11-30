@@ -35,6 +35,7 @@ const (
 	diagnosticReasonReauthRequired               = "reauth_required"
 	diagnosticReasonDiscoveryFailed              = "discovery_failed"
 	diagnosticReasonDiscovered                   = "discovered"
+	diagnosticReasonNoTools                      = "no_tools"
 	diagnosticReasonValidationFailed             = "validation_failed"
 	diagnosticReasonMaterializeFailed            = "materialize_failed"
 	diagnosticReasonAuthorityUnavailable         = "authority_unavailable"
@@ -58,6 +59,9 @@ const (
 	diagnosticAuthorizationSurfaceCancel       = "cancel"
 	diagnosticRouteSurfaceNative               = "native"
 	diagnosticRouteSurfaceQuery                = "query"
+	diagnosticEventConnect                     = "connect"
+	diagnosticReasonConnectRefused             = "refused"
+	diagnosticReasonCallbackReturned           = "callback_returned"
 	diagnosticEventWorkspaceEnrollment         = "workspace_enrollment"
 	diagnosticEventSessionAttach               = "session_attach"
 	diagnosticReasonSessionCreated             = "created"
@@ -263,6 +267,13 @@ type Runtime struct {
 	enrollment  *enrollmentConfig
 	discovery   authenticatedDiscoverer
 	publication publicationGate
+	// The gateway path; nil gateway sends no call through a gateway.
+	gateway        Gateway
+	gatewayCalls   GatewayCalls
+	gatewayServers map[string]bool
+	sendGateway    func(context.Context, mcpadapter.GatewayCallRequest) mcpadapter.GatewayAttempt
+	// connect serves the connect link; nil without AS-2's trust in AS-1.
+	connect *connectFlow
 }
 
 var _ contract.Service = (*Runtime)(nil)
@@ -294,6 +305,9 @@ func New(catalogue *Catalogue, caller Caller, options ...Option) (*Runtime, erro
 			return nil, fmt.Errorf("%w: nil runtime option", ErrInvalidCatalogue)
 		}
 		option(runtime)
+	}
+	if err := runtime.checkGateway(); err != nil {
+		return nil, err
 	}
 	if (catalogue.protected() || runtime.oauth.forcedTokenEndpoint != "") && runtime.authorizedCaller == nil {
 		return nil, fmt.Errorf("%w: protected routes require an authorized caller", ErrInvalidCatalogue)
@@ -383,8 +397,18 @@ func (r *Runtime) AttachSession(ctx context.Context, id session.SessionID) (cont
 }
 
 // DeleteSession logically deletes one broker session and invalidates all handles
-// to that incarnation. Reattachment later creates a fresh incarnation.
+// to that incarnation. Reattachment later creates a fresh incarnation. Once its
+// operations are done, the gateway calls claimed under it as a root session
+// are forgotten: a deleted session never resumes them.
 func (r *Runtime) DeleteSession(ctx context.Context, id session.SessionID) (contract.DeleteOutcome, error) {
+	outcome, err := r.deleteSession(ctx, id)
+	if err == nil && r.gatewayCalls.SendOnce != nil {
+		err = r.gatewayCalls.SendOnce.Forget(ctx, string(id))
+	}
+	return outcome, err
+}
+
+func (r *Runtime) deleteSession(ctx context.Context, id session.SessionID) (contract.DeleteOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -623,11 +647,33 @@ type sessionTool struct {
 	queryFilter string
 }
 
+// HelperGatewayTool returns the tool a helper agent gets for t, and true, when
+// t's calls are sent through the identity broker's gateway, which presents the
+// acting agent's own credential; any other route acts as the session, so a
+// helper gets none. The helper's tool is the bare route, without the protected
+// wrapper's authorization methods: a gateway call never requires the MCP
+// broker's authorization (see protectedSessionTool.RequestAuthorization), and
+// a helper's run cannot present one.
+func (t *sessionTool) HelperGatewayTool() (tool.Tool, bool) {
+	if !t.gatewayRoute() {
+		return nil, false
+	}
+	return t, true
+}
+
+// GatewayServer names the backend t's calls are routed to. A gateway call is
+// refused unless the gateway's Route names this backend as the call's server,
+// so it is the server the identity broker checks.
+func (t *sessionTool) GatewayServer() string { return t.route.backend }
+
 func (t *sessionTool) Spec() tool.ToolSpec { return copySpec(t.route.spec) }
 func (t *sessionTool) ReadOnly() bool      { return t.route.readOnly }
 
 // Execute (sessionTool.Execute) invokes the attachment-bound native tool route.
 func (t *sessionTool) Execute(ctx context.Context, call session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
+	// opCtx derives from the logical session, not ctx, so it loses the run's
+	// identity: read it first.
+	scope := gatewayScopeFrom(ctx)
 	opCtx, done, err := t.attachment.beginOperation(ctx)
 	if err != nil {
 		return session.ToolResult{}, err
@@ -645,6 +691,9 @@ func (t *sessionTool) Execute(ctx context.Context, call session.ToolCall, _ tool
 		return session.ToolResult{}, err
 	}
 	call.Args = append(json.RawMessage(nil), call.Args...)
+	if t.gatewayRoute() {
+		return t.executeGateway(opCtx, scope, call)
+	}
 	if t.route.broker {
 		return t.executeBroker(opCtx, call)
 	}

@@ -5,13 +5,68 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); changes
 are classified per [COMPATIBILITY.md](./COMPATIBILITY.md) (Added = minor;
 Changed/Deprecated/Removed = breaking, pre-v1 a minor bump).
 
-The covered surface is the eight core packages (`session`, `governance`, `learning`, `tool`,
-`prompt`, `port`, `team`, `agent`); their committed API snapshots live in
-[`engine/api/`](./api/).
+The covered surface is listed in [COMPATIBILITY.md](./COMPATIBILITY.md); its committed
+API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
 ### Added
+
+- **Run owner**: adds `session.Session.BeginRunFor`, which stamps a run's ID
+  together with its owner, the verified caller that started it, and
+  `session.Session.RunOwner`, which reports it. It records no owner for an
+  empty run ID or an identity that is not well framed. The owner is independent of
+  the session's `Owner`, so a run keeps the owner it started with.
+  Beginning the current run again with its ID keeps its owner.
+  `BeginRun` records no owner for a new run. `sessnap.Snapshot.RunOwner` persists it
+  beside `RunID` under the optional `"run_owner"` key; an older snapshot
+  restores a run with no recorded owner. Added (minor).
+
+- **Child session admission** — adds `port.ChildSessionCreator`, an optional
+  `SessionStore` capability, and `port.ChildSessionInfo`. When a child store
+  implements it, the engine calls `CreateChild` instead of `Create` to first
+  publish a subagent, parallel-branch, or team-member session, passing the
+  definition the child runs (empty for a def-less child). An error stops the
+  child before its first turn, exactly like a failed `Create`. Stores without
+  the capability behave as before. Adds `agent.MemberBuild.DefinitionName`, the
+  definition a team-member factory built the member from, which the supervisor
+  passes for members. Adds `port.ChildSessionResumer`, which the engine calls
+  with `ResumeChild` before a resumed subagent runs again; an error stops the
+  resume. Added (minor).
+
+- **Applied reasoning effort in request manifests**: adds
+  `agent.Deps.AppliedReasoningEffort`, an optional host function that reports
+  the reasoning-effort token a request for a model is sent at, and
+  `session.RequestManifestPayload.AppliedReasoningEffort`, which records it beside
+  the session's requested `ReasoningEffort`. `session.AppliedReasoningEffortNone`
+  (`"auto"`) records a request that carried no effort; the field stays empty when
+  the host doesn't report it, so manifests stored earlier decode unchanged. The
+  engine never branches on the value. Added (minor).
+
+- **Generated resource-ID persistence methods**: adds `id.ID.CheckCBOR`,
+  `AppendCBOR`, `ReadCBOR`, `Clone`, and `Equal` for compositional persistence
+  codecs. The methods validate the existing ID contract when checking and
+  reading, and they do not activate the isolated kernel or change production
+  wire behavior. Added (minor).
+
+- **Typed resource and history IDs** — adds `engine/id` with registered kinds,
+  secure uniform generation, strict parsing, and comparable opaque `ID` values.
+  Adds `kernel/history.HistoryID`, a distinct history-only wrapper. History IDs
+  are `HST` plus 22 random Bitcoin-base58-alphabet characters. These additive
+  packages do not change existing session IDs or activate the isolated kernel.
+  Added (minor).
+
+- **Yolo advisory review opt-in** — adds `agent.YoloReviewPolicyProvider`. A
+  `ToolReviewer` that implements it and returns true from `GuardrailYoloReviews`
+  has its applicable action and inbound reviews in yolo-mode sessions run in the
+  background: the tool call neither waits for the verdict nor fails closed, and
+  the verdict is emitted as an advisory guardrail `EvHook` after the tool result
+  and before the run's terminal event. At most four run at once; calls beyond
+  that are not reviewed. Run end cancels reviews still in flight and drops their
+  verdicts. Advisory verdicts are not recorded in the review trajectory. Adds
+  `ReviewEvidencePreparation.Snapshot`, set for these reviews, asking the
+  preparer to capture workspace evidence at preparation time because the
+  reviewed call may change it before the checker reads it. Added (minor).
 
 - **Provider stop detail** — adds `port.Chunk.StopDetail`, the provider's own
   terminal label (for example `max_tokens`, `refusal`, `length`) that an adapter
@@ -433,6 +488,14 @@ The covered surface is the eight core packages (`session`, `governance`, `learni
 
 ### Fixed
 
+- **A cancelled read batch no longer saves the session without a bound** —
+  when a cancelled tool dispatch had results to record, the run saved the
+  session with a cancel-detached context, which skipped the
+  `sessionPersistenceTimeout` bound that `save` applies to cancelled runs. A
+  store that hung kept the cancelled run open indefinitely. The save now goes
+  through the same bounded path as every other save of a cancelled run. Fixed
+  (patch); no exported signatures changed.
+
 - **System temp-scope approval shows the full command** — a Shell call with
   `temp_scope: "system"` previously surfaced an approval whose args held only
   the first two words of the command (`command_summary`). The ask now carries
@@ -454,6 +517,28 @@ The covered surface is the eight core packages (`session`, `governance`, `learni
 - **`port.SessionLease.Renew` doc comment narrowed (issue #1333)** — clarifies that bare expiry of the caller's own owner/token, with nothing else having taken the lease over, is not by itself one of the definitive-loss conditions `ErrLeaseHeld` documents; loss is specifically a holder or token change. An implementation that can prove no one else could have raced it (e.g. a single-host backend re-checking its own durable record under its stable transition lock) may reclaim instead of declaring loss — `internal/adapter/flocklease.Lease.Renew` now does exactly this. This narrows, never widens, when `ErrLeaseHeld` may be returned, so it is a documentation clarification, not a contract change; no exported signature changed. No `task api:update` needed.
 
 ### Changed
+
+- **Minimum Go toolchain**: the engine now requires Go 1.27.3, inherited from
+  Atmos v0.8.0. This minimum applies to every engine consumer, including those
+  that do not import the isolated history codec. Consumers using older
+  toolchains must upgrade. Changed (breaking, pre-v1 minor).
+
+- **History identity package** — moves the defining `HistoryID` type to
+  `kernel/history/id` so persistence formats can use it without importing the
+  higher-level history package. `kernel/history.HistoryID` is a type alias and
+  its constructor/parser remain available; ordinary Go source usage, ID text,
+  equality, and zero-value behavior are preserved. The defining package and
+  reflection identity change. Changed (breaking, pre-v1 minor); no production
+  wire or stored-data change.
+
+- **Yolo-mode sessions skip contextual review by default** — a yolo-mode session
+  no longer calls the `ToolReviewer` for action or inbound review unless the
+  reviewer implements `YoloReviewPolicyProvider` and opts in. Previously review
+  ran inline and the tool waited for an advisory verdict. A terminal review
+  failure (for example evidence preparation) no longer fails closed in a yolo
+  session. Narrower delegated children of a yolo parent keep enforcing.
+  Changed (breaking for embedders that relied on inline yolo review; pre-v1
+  minor bump).
 
 - **Agent-bound authority enforcement** — `Session.BindAuthority` requires a
   ceiling when `AgentDefinitionName` is set and rejects tools outside that ceiling.

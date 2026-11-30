@@ -3,10 +3,10 @@
 package executionexecutor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,12 +23,16 @@ const descendantCleanupTimeout = 2 * time.Second
 
 var subreaperEnabled atomic.Bool
 
-type commandResult struct {
-	stdout    []byte
-	stderr    []byte
-	exitCode  int
-	truncated bool
+var commandEnv = []string{
+	"HOME=/workspace", "PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
+	"TMPDIR=/tmp", "GOTMPDIR=/tmp",
 }
+
+// killChild is replaced by tests that simulate a process surviving SIGKILL.
+var killChild = func(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
+
+// shellPath is a variable so tests can simulate a missing shell.
+var shellPath = "/bin/sh"
 
 // EnableCommandExecution makes this process a Linux child subreaper. It must be
 // called by the dedicated executor helper before it starts any other process.
@@ -40,22 +44,23 @@ func EnableCommandExecution() error {
 	return nil
 }
 
-func runIsolatedCommand(ctx context.Context, dir, command string, outputLimit int) (commandResult, bool, error) {
-	if !subreaperEnabled.Load() {
-		return commandResult{}, false, errors.New("command execution requires the dedicated subreaper helper")
-	}
-	var stdout, stderr boundedWriter
-	stdout.limit = outputLimit
-	stderr.limit = outputLimit
-	cmd := exec.Command("/bin/sh", "-c", command) // #nosec G204 -- the command is the authenticated tool payload.
+// runShell runs command in this dedicated subreaper process and kills every
+// process it started before returning. proven reports confirmed cleanup.
+func runShell(
+	ctx context.Context, dir, command string, stdout, stderr io.Writer, started func(),
+) (int, bool, error) {
+	cmd := exec.Command(shellPath, "-c", command) // #nosec G204 -- authenticated tool payload.
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=/workspace", "PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp", "GOTMPDIR=/tmp"}
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Env = commandEnv
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 250 * time.Millisecond
 	if err := cmd.Start(); err != nil {
-		return commandResult{}, true, err
+		return 0, true, err
+	}
+	if started != nil {
+		started()
 	}
 
 	waited := make(chan error, 1)
@@ -77,17 +82,16 @@ func runIsolatedCommand(ctx context.Context, dir, command string, outputLimit in
 	defer cancel()
 	proven := reapAllChildren(cleanupCtx)
 
-	result := commandResult{stdout: stdout.Bytes(), stderr: stderr.Bytes(), exitCode: exitCode(waitErr), truncated: stdout.truncated || stderr.truncated}
 	if ctx.Err() != nil {
-		return result, proven, ctx.Err()
+		return exitCode(waitErr), proven, ctx.Err()
 	}
-	return result, proven, waitErr
+	return exitCode(waitErr), proven, waitErr
 }
 
 func reapAllChildren(ctx context.Context) bool {
 	for {
 		for _, pid := range directChildren() {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			killChild(pid)
 		}
 		for {
 			var status syscall.WaitStatus
@@ -145,25 +149,3 @@ func exitCode(err error) int {
 	}
 	return -1
 }
-
-type boundedWriter struct {
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (w *boundedWriter) Write(p []byte) (int, error) {
-	original := len(p)
-	if remaining := w.limit - w.buf.Len(); remaining > 0 {
-		if len(p) > remaining {
-			p = p[:remaining]
-			w.truncated = true
-		}
-		_, _ = w.buf.Write(p)
-	} else if original > 0 {
-		w.truncated = true
-	}
-	return original, nil
-}
-
-func (w *boundedWriter) Bytes() []byte { return append([]byte(nil), w.buf.Bytes()...) }

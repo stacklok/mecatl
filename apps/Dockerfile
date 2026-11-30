@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-License-Identifier: Apache-2.0
 #
 # Mecatl Studio image — ghcr.io/stacklok/mecatl/studio: one image serving the
@@ -12,7 +12,7 @@
 # one commit, and a change spanning all three needs no intermediate SDK release.
 #
 # Shape (multi-stage):
-#   1. build   — node:26-slim (Debian + shell + toolchain): pnpm 12.4.2 via
+#   1. build   — node:26-slim (Debian + shell + toolchain): pnpm 12.23.0 via
 #                corepack (the `packageManager` pin in package.json; Node 25+
 #                no longer bundles corepack, so it is installed first), a frozen
 #                lockfile installs for SDK and Studio, `pnpm build` (contracts
@@ -59,7 +59,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: build (Node 26 — matches apps/package.json `engines` and .node-version)
 # ---------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS build
+FROM --platform=$BUILDPLATFORM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS build
 ARG STUDIO_BUILD_ID=""
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     CI=1
@@ -84,14 +84,19 @@ COPY apps/ .
 RUN STUDIO_BUILD_ID="${STUDIO_BUILD_ID}" pnpm build
 # Reinstall production dependencies in place: pnpm deploy refuses the
 # checked-out SDK because its source lives outside the apps workspace.
-RUN pnpm install --prod --frozen-lockfile
+# Remove every node_modules first. An in-place `pnpm install --prod` unlinks
+# dev dependencies but leaves them in node_modules/.pnpm, and the runtime stage
+# copies that store. The store then ships build tools such as the TypeScript 7
+# native compiler (a Go binary) and @hey-api's js-yaml.
+RUN rm -rf node_modules contracts/node_modules server/node_modules web/node_modules \
+ && pnpm install --prod --frozen-lockfile --offline
 
 # ---------------------------------------------------------------------------
 # Stage 2: runtime (Chainguard node, pinned by digest)
 # ---------------------------------------------------------------------------
 # Multi-arch index digest of `latest` (linux/amd64 + linux/arm64); the digest is
 # what is pulled. Its Node major is checked against `engines` in CI, not here.
-FROM cgr.dev/chainguard/node:latest@sha256:13c04f76802e60540acb246335d5ef01be929219756841f99cfbbf7d077143d6
+FROM cgr.dev/chainguard/node:latest@sha256:d5b583c60748012e09a4eb97befc0ce1342d9022d34aa65e605e2f3a6c33e9e9
 
 # A fresh root-owned directory: the base image's /app is world-writable, which
 # would let the non-root server replace its own code. WORKDIR creates the

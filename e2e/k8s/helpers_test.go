@@ -238,6 +238,9 @@ func helmInstallMecak8sChart() {
 		"--set", "image.repository=ko.local/mecak8s",
 		"--set", "image.tag=e2e",
 		"--set", "fullnameOverride=mecak8s-agent",
+		// Helm 4 upgrades with server-side apply. Specs kubectl-patch the agent
+		// args, so the chart must reclaim those fields when restoring the baseline.
+		"--force-conflicts",
 		"--wait", "--timeout=4m")
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
 		"helm upgrade --install mecak8s failed\n--- output ---\n%s", installOut)
@@ -294,12 +297,17 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # No 'to' selector = any destination IP on 443: the k8s API server
-    # (Lease coordination) and, when the live provider is enabled, the
-    # external LLM endpoint. Same rationale as the deleted kustomize policy.
+    # No 'to' selector = any destination IP. 443 is the external LLM endpoint
+    # when the live provider is enabled. The k8s API server (Lease
+    # coordination) needs 6443: Kind's network policy engine sees the API
+    # server's endpoint port, after the Service translates 10.96.0.1:443.
+    # Without it, a restarted agent pod reaches the API only when its first
+    # call wins the race against the policy being applied to the new pod.
     - ports:
         - protocol: TCP
           port: 443
+        - protocol: TCP
+          port: 6443
     - to:
         - podSelector:
             matchLabels:
@@ -730,10 +738,16 @@ func portForwardPort(podName string, targetPort int) (addr string, stop func()) 
 // / stop call.
 func portForwardResource(resource string, targetPort int) (addr string, stop func()) {
 	ginkgo.GinkgoHelper()
+	return portForwardResourceIn(k8sNamespace, resource, targetPort)
+}
+
+// portForwardResourceIn is portForwardResource for a resource in namespace.
+func portForwardResourceIn(namespace, resource string, targetPort int) (addr string, stop func()) {
+	ginkgo.GinkgoHelper()
 	port := freeLocalPort()
 	ctx, cancel := context.WithCancel(ginkgoSuiteCtx())
 	cmd := exec.CommandContext(ctx, "kubectl", "port-forward",
-		"-n", k8sNamespace,
+		"-n", namespace,
 		resource,
 		fmt.Sprintf("%d:%d", port, targetPort))
 	// port-forward writes progress to stderr; capture it for failure diagnosis.

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -172,13 +174,17 @@ type PlacementBindRequest struct {
 	// BindingID is the final server-minted session identity. Providers that
 	// allocate durable environments use it as their idempotency/reference key.
 	BindingID session.SessionID
+	// Capabilities is the validated execution capability request; empty asks
+	// for the template's set.
+	Capabilities []string
 }
 
 // PlacementMetadata is the bounded, display-safe provider projection returned
 // with a binding. It contains no roots, locators, credentials, or authority.
 type PlacementMetadata struct {
-	Kind     string
-	Label    string
+	Kind  string
+	Label string
+	// Branch is the short branch name, such as "feat/x", not a full ref.
 	Branch   string
 	Revision string
 }
@@ -206,6 +212,9 @@ type PlacementBinding struct {
 	// that provision durable state during Bind must supply it; it is never used
 	// after publication or for ordinary EndSession teardown.
 	Rollback func() error
+	// AdmittedCapabilities is the provider-admitted execution capability set;
+	// nil means the placement does not enforce capabilities.
+	AdmittedCapabilities []string
 }
 
 type ExecutionRunRequest struct {
@@ -285,6 +294,9 @@ type PlacementSuccessorRequest struct {
 	Principal            *session.Principal
 	SourceBindingID      session.SessionID
 	DestinationBindingID session.SessionID
+	// Capabilities is the source session's recorded set, requested for the
+	// successor; nil when the source recorded none.
+	Capabilities []string
 }
 
 type ReferenceDeleteHandle interface {
@@ -399,8 +411,12 @@ func sanitizePlacementProviderError(err error) error {
 	}
 	public := ErrPlacementUnavailable
 	var readinessErr *placementReadinessError
+	var refusal *ExecutionCapabilityRefusal
 	if errors.As(err, &readinessErr) {
 		public = readinessErr
+	} else if errors.As(err, &refusal) {
+		reason := sanitizedPlacementDiagnosticCause(errors.New(refusal.Reason))
+		public = &ExecutionCapabilityRefusal{Reason: reason}
 	} else {
 		for _, candidate := range []error{
 			ErrInvalidPlacementSelection, ErrPlacementNotFound, ErrPlacementStale,
@@ -462,13 +478,25 @@ func configuredPlacementBinder(cfg Config) (*PlacementBinder, error) {
 	return NewPlacementBinder(cfg.PlacementProvider)
 }
 
-func (s *Service) bindPlacementForCreate(ctx context.Context, selector PlacementSelector, profile SessionProfile, owner *session.Principal, bindingID session.SessionID) (string, *PlacementBinding, error) {
+func (s *Service) bindPlacementForCreate(
+	ctx context.Context,
+	selector PlacementSelector,
+	profile SessionProfile,
+	owner *session.Principal,
+	bindingID session.SessionID,
+	capabilities []string,
+) (string, *PlacementBinding, error) {
 	binding, err := s.placementBinder.Bind(ctx, PlacementBindRequest{
 		Selector: selector, Principal: owner, Scope: s.cfg.PlacementScope,
 		Operation: PlacementOperationCreate, BindingID: bindingID,
+		Capabilities: slices.Clone(capabilities),
 	})
 	if err != nil {
 		s.logPlacementProviderError(ctx, "bind", err)
+		return "", nil, err
+	}
+	if err := checkAdmittedCapabilities(capabilities, binding.AdmittedCapabilities); err != nil {
+		rollbackUnpublishedPlacement(s, &binding)
 		return "", nil, err
 	}
 	executionRoot := binding.Environment.Workspace().Root()
@@ -581,10 +609,21 @@ func (s *Service) ScheduleFirePlacement(ctx context.Context, spec port.ScheduleS
 	if err != nil || source.EnvironmentRef != spec.EnvironmentRef || source.Owner == nil || !source.Owner.SameIdentity(spec.Owner) {
 		return PlacementBinding{}, ErrPlacementNotFound
 	}
-	binding, err := s.successorPlacement(ctx, source, SuccessorPlacement{}, fireID)
+	requested := s.fireCapabilities(source)
+	if err := s.refuseDisabledCapabilities(requested); err != nil {
+		return PlacementBinding{}, err
+	}
+	binding, err := s.successorPlacement(ctx, source, SuccessorPlacement{}, fireID, requested)
 	if err != nil {
 		s.logPlacementProviderError(ctx, "reserve schedule fire", err)
 		return PlacementBinding{}, sanitizePlacementProviderError(err)
+	}
+	if err := checkAdmittedCapabilities(requested, binding.AdmittedCapabilities); err != nil {
+		rollbackUnpublishedPlacement(s, &binding)
+		return PlacementBinding{}, err
+	}
+	if requested != nil {
+		binding.AdmittedCapabilities = requested
 	}
 	if binding.Ref != spec.EnvironmentRef {
 		rollbackUnpublishedPlacement(s, &binding)
@@ -866,6 +905,7 @@ func discardPlacementBinding(binding PlacementBinding) {
 
 func clonePlacementRequest(req PlacementBindRequest) PlacementBindRequest {
 	req.Principal = req.Principal.Clone()
+	req.Capabilities = slices.Clone(req.Capabilities)
 	return req
 }
 
@@ -924,13 +964,44 @@ func safePlacementText(value string, maxRunes int) bool {
 func canonicalPlacementMetadata(binding PlacementBinding) session.PlacementMetadata {
 	return session.PlacementMetadata{
 		Kind:     sanitizePlacementDisplay(string(binding.Ref.Kind), maxPlacementKindRunes),
-		Label:    sanitizePlacementDisplay(binding.Metadata.Label, maxPlacementNameRunes),
-		Branch:   sanitizePlacementDisplay(binding.Metadata.Branch, maxPlacementNameRunes),
+		Label:    sanitizePlacementLabel(binding.Metadata.Label, binding.Metadata.Branch),
+		Branch:   sanitizePlacementBranch(binding.Metadata.Branch),
 		Revision: sanitizePlacementDisplay(binding.Metadata.Revision, maxPlacementIdentityRunes),
 	}
 }
 
 func sanitizePlacementDisplay(value string, maxRunes int) string {
+	value = cleanPlacementText(value, maxRunes)
+	if strings.ContainsAny(value, `/\\`) || strings.HasPrefix(value, "..") ||
+		(len(value) >= 2 && value[1] == ':') {
+		return ""
+	}
+	return value
+}
+
+// sanitizePlacementBranch keeps a well-formed branch name such as "feat/x".
+// The branch rules exclude absolute paths, ".." traversal, backslashes, and
+// drive letters, but not relative path-shaped names, so providers must
+// supply real short branch names. It validates the whole name before capping
+// its length, so a cut never decides whether the name is accepted.
+func sanitizePlacementBranch(value string) string {
+	value = cleanPlacementText(value, math.MaxInt)
+	if !validBranchName(value) {
+		return ""
+	}
+	return truncateRunes(value, maxPlacementNameRunes)
+}
+
+// sanitizePlacementLabel relaxes the path guard only for a label that is the
+// branch itself; any other slash-bearing label stays blank.
+func sanitizePlacementLabel(label, branch string) string {
+	if got := sanitizePlacementDisplay(label, maxPlacementNameRunes); got != "" || label != branch {
+		return got
+	}
+	return sanitizePlacementBranch(branch)
+}
+
+func cleanPlacementText(value string, maxRunes int) string {
 	value = session.ToValidUTF8(value)
 	var b strings.Builder
 	for _, r := range value {
@@ -938,14 +1009,29 @@ func sanitizePlacementDisplay(value string, maxRunes int) string {
 			b.WriteRune(r)
 		}
 	}
-	value = strings.TrimSpace(b.String())
-	runes := []rune(value)
-	if len(runes) > maxRunes {
-		value = string(runes[:maxRunes])
-	}
-	if strings.ContainsAny(value, `/\\`) || strings.HasPrefix(value, "..") ||
-		(len(value) >= 2 && value[1] == ':') {
-		return ""
+	return truncateRunes(strings.TrimSpace(b.String()), maxRunes)
+}
+
+func truncateRunes(value string, maxRunes int) string {
+	if runes := []rune(value); len(runes) > maxRunes {
+		return string(runes[:maxRunes])
 	}
 	return value
+}
+
+// validBranchName reports whether name passes the character and component
+// rules of `git check-ref-format --branch`. Callers strip control runes
+// first; it does not reject "HEAD".
+func validBranchName(name string) bool {
+	if name == "" || name == "@" || strings.HasPrefix(name, "-") || strings.HasSuffix(name, ".") ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") ||
+		strings.ContainsAny(name, ` ~^:?*[\`) {
+		return false
+	}
+	for _, component := range strings.Split(name, "/") {
+		if component == "" || strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
+			return false
+		}
+	}
+	return true
 }

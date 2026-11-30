@@ -7,8 +7,7 @@ description: >-
   when asked to review/audit/check a diff, issue, PRD, finished change, or PR.
   Fans reviewers out in parallel, preserves each axis, and ends with the stable
   PANEL machine summary. NOT for drafting code, trivial edits (use
-  /code-review), cloud review (/code-review ultra), pure config, or posting
-  GitHub comments (/pr-review-post).
+  /code-review), pure config, or posting GitHub comments.
 ---
 
 # Panel review
@@ -43,9 +42,8 @@ Each axis catches a different failure mode:
   duplication issue lurks.
 
 Reporting them separately is deliberate. Synthesised together, one
-axis masks another. Inspired by Matt Pocock's two-axis `/review`
-skill (Standards + Spec), generalised with a Domain axis powered by
-the project's installed specialist reviewer agents.
+axis masks another. The Domain axis is powered by the project's
+installed specialist reviewer agents.
 
 ## Prerequisites
 
@@ -81,6 +79,10 @@ Once pinned, capture once and reuse:
 - **Commit list:** `git log <fp>..HEAD --oneline` (used to find
   issue/spec references).
 - **File list:** `git diff <fp>...HEAD --name-only`.
+- **Diff text:** run the diff command once and keep its output; this is
+  the `<Step 1 diff>` in every Step 8 brief. Reviewers receive this; they
+  must not re-run `git diff`. For a diff over about 1000 lines, save it
+  once to `.scratch/panel-review/<scope>.diff` and pass that path instead.
 
 Print to the user:
 
@@ -127,8 +129,8 @@ fabricate a spec.**
 
 ## Step 4 — Inventory standards sources
 
-The Standards axis needs to know what *conventions* this repo
-documents. Collect filenames (the Standards subagent will read
+The Standards axis checks documented rules and **package coherence** with
+neighboring code. Collect standards filenames (the Standards subagent will read
 them):
 
 - `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`
@@ -139,15 +141,41 @@ them):
 - `.claude/rules/*.md`
 - the "Platform principles" section of `docs/architecture.md` if present
 
-**Explicit skip rule** (inherited from Matt's design): tell the Standards
+**Explicit skip rule**: tell the Standards
 subagent not to re-check anything enforced by detected formatter, linter,
 type-checker, compiler, or project tooling configs (for example
 `.editorconfig`, ESLint/Biome/Prettier/TypeScript, `.golangci.yml`, pyproject
 Ruff/Black/mypy, rustfmt/clippy). Re-flagging tool-enforced rules wastes tokens.
 
-If no standards docs are found, note "Standards axis: no project
-standards docs found — axis returned an empty report" in output;
-don't skip the axis silently.
+### Package coherence
+
+For each changed public contract or persistence DTO family, compare representative
+neighboring types, including unchanged code, for:
+
+- naming and identity semantics (scope, opacity, ID versus ordinal);
+- categorical representations (string versus numeric enums, closed versus open
+  vocabularies, and discoverable constant grouping);
+- type/field documentation depth and explicit provisional design assumptions;
+- ownership, aliasing, optionality, and zero-value conventions;
+- file boundaries for record-owned versus shared types.
+
+Report unexplained differences with both code locations and the concrete caller
+confusion or maintenance cost. Distinguish an observed convention from a documented
+rule; assess local rationale before recommending uniformity. Classify design polish
+as advisory unless a stronger impact justifies more. Complete the pass by reporting
+which families and neighboring examples were compared, even when no findings result.
+
+For split reviews, the coordinator records each slice's changed package/family
+inventory and Standards receipt in `.scratch/panel-review/coherence.md`. Before
+the final panel summary, supply that artifact and all slice diff paths to one
+cross-slice Standards coherence pass, requesting explicit comparisons between
+slices. It may reuse the Standards reviewer; it is not another axis. A skipped
+or failed coherence pass must be reported as a coverage gap, not a clean
+Standards result.
+
+If no standards docs are found, report that absence and still perform the package
+coherence pass wherever comparable code exists. If neither source is available,
+report the Standards coverage gap explicitly.
 
 ## Step 5 — Inventory the available domain panel
 
@@ -266,7 +294,7 @@ They run concurrently, separate contexts, no order dependencies.
 - `description`: "Spec adherence check for <scope>"
 - `prompt`:
 
-  > Diff to review: `git diff <fp>...HEAD`
+  > Diff to review: <Step 1 diff>
   > Commit list: <list>
   > Spec source: <path or inline contents of the issue/PRD>
   >
@@ -282,7 +310,8 @@ They run concurrently, separate contexts, no order dependencies.
   > Quote the specific spec line / requirement for each finding. Classify
   > **every** finding explicitly as `blocker`, `important`, or `advisory`:
   > blocker = must fix before merge; important = concrete non-blocking fix;
-  > advisory = judgement/polish. Under 400 words. Default to silence when
+  > advisory = judgement/polish. Keep findings scannable: one entry per
+  > finding with location, evidence, and class. Default to silence when
   > uncertain — only flag concrete mismatches.
   >
   > Root-cause discipline: when a finding names a symptom, note
@@ -298,18 +327,24 @@ in final output.
 - `description`: "Standards conformance check for <scope>"
 - `prompt`:
 
-  > Diff to review: `git diff <fp>...HEAD`
+  > Diff to review: <Step 1 diff>
   > Standards source files (read these): <list from Step 4>
   > Tooling-enforced configs to SKIP (tooling already runs on
   > every commit; do not re-flag what they cover): <list>
   >
-  > Read the standards docs, then the diff. Report — per file /
-  > hunk where relevant — every place the diff violates a
-  > documented standard. Cite the standard (file + the rule).
-  > Classify **every** finding explicitly as `blocker`, `important`, or
+  > Standards skill/checklist path: <resolved path to this skill's SKILL.md>
+  > Read the standards docs, then the diff. Report documented-rule violations,
+  > citing the rule and affected code. Also read the Package coherence checklist
+  > in Step 4 at the supplied skill path and apply it to every
+  > changed public contract/DTO family, inspecting unchanged neighbors as needed.
+  > Cross-slice inputs, when applicable: <coordinator's coherence.md and all slice diff paths>
+  > Cite both sides of each coherence mismatch and its concrete impact; distinguish
+  > inferred conventions from written rules and evaluate justified exceptions.
+  > Include a brief coverage receipt naming the families/examples compared and any
+  > gaps. Classify **every** finding explicitly as `blocker`, `important`, or
   > `advisory`: blocker = must fix before merge; important = concrete
-  > non-blocking fix; advisory = judgement/polish. Under 400 words. Default to
-  > silence when uncertain.
+  > non-blocking fix; advisory = judgement/polish. Keep findings scannable, one
+  > entry per finding, with the coverage receipt separate. Default to silence when uncertain.
 
 ### Test-adequacy subagent
 
@@ -317,7 +352,7 @@ in final output.
 - `description`: "Independent test-adequacy check for <scope>"
 - `prompt`:
 
-  > Diff to review: `git diff <fp>...HEAD`
+  > Diff to review: <Step 1 diff>
   > Spec source: <path or inline contents; state unavailable if skipped>
   > Acceptance plan / verify contract: <path if present>
   >
@@ -327,7 +362,8 @@ in final output.
   > a planted violation, fake-only tests that bypass the real seam, and missing
   > boundary/failure cases. Do not re-report style or implementation findings.
   > Classify findings as blocker, important, or advisory and cite test paths and
-  > requirement/AC ids. Under 400 words; default to silence when adequate.
+  > requirement/AC ids. Keep findings scannable, one entry per finding;
+  > default to silence when adequate.
 
 For a pure-docs or pure-config diff with no executable behavior contract, mark
 this axis not applicable; that is a deliberate skip, not a reviewer failure.
@@ -339,7 +375,7 @@ For each specialist in the panel:
 - `subagent_type`: the agent's `name` field.
 - `description`: "<agent-name> review of <scope>".
 - `prompt`:
-  - The exact diff scope (`git diff <fp>...HEAD -- <paths>`).
+  - The `<Step 1 diff>` for this agent's paths.
   - A one-line statement of what the agent should focus on,
     derived from its own description.
   - The project-context items the agent's body needs.
@@ -362,8 +398,7 @@ score, and root-cause discipline (grep every caller, fix the shared
 function once). Read the reference file and paste the brief block
 into each reuse agent's prompt.
 
-Set `run_in_background: false` (default) so synthesis blocks on
-completion.
+Wait for every reviewer's completion notification before synthesis.
 
 If the environment or the user has expressed a model preference,
 honour it on each Agent call.
@@ -373,10 +408,12 @@ honour it on each Agent call.
 Do **NOT** merge findings across axes. They are deliberately
 orthogonal — one passing while another fails is exactly the
 information you want to preserve. Cross-axis merging is the
-failure mode Matt's design exists to prevent.
+failure mode this skill exists to prevent.
 
 For the **Spec**, **Standards**, and **Test adequacy** axes, present each
-subagent's explicitly classified findings verbatim or lightly cleaned. Don't
+subagent's explicitly classified findings verbatim or lightly cleaned. Preserve
+the Standards coverage receipt and any cross-slice coherence gaps alongside its
+findings. Don't
 rerank or infer a classification from prose. An unclassified finding is a
 reviewer failure to retry, not a countable finding.
 
@@ -469,7 +506,7 @@ Don't loop on synthesis. The panel ran once; the report stands.
 |---|---|
 | No fixed point provided | Ask before proceeding; don't auto-detect. |
 | No spec source found | Skip Spec axis; note in output. |
-| No standards docs found | Standards subagent returns empty; note in output. |
+| No standards docs found | Report the absence; apply Step 4's package coherence check using comparable code. |
 | No executable behavior or tests in scope | Mark Test adequacy not applicable; do not count a reviewer failure. |
 | No domain agents installed | Run Spec + Standards + Test adequacy; mark Domain unavailable, not failed. |
 | `git diff` returns nothing | Ask for explicit scope (files / PR / branch). |
@@ -486,4 +523,4 @@ Don't loop on synthesis. The panel ran once; the report stands.
 - [Matt Pocock's `/review`](https://github.com/mattpocock/skills/blob/main/skills/in-progress/review/SKILL.md)
 - [Claude Code best practices](https://code.claude.com/docs/en/best-practices)
 - [Sub-agents reference](https://code.claude.com/docs/en/sub-agents)
-- Bundled `/code-review` (single pass) and `/code-review ultra` (cloud panel)
+- Bundled `/code-review` (single pass)

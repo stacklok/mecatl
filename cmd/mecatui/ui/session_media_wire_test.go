@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net"
+	"reflect"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -25,7 +26,10 @@ func (f *sessionMediaFixture) CreateSession(_ context.Context, _ *mecatlv1.Creat
 }
 
 func (*sessionMediaFixture) GetCompatibilityInfo(context.Context, *mecatlv1.GetCompatibilityInfoRequest) (*mecatlv1.GetCompatibilityInfoResponse, error) {
-	return &mecatlv1.GetCompatibilityInfoResponse{ApiMajor: 1, Capabilities: &mecatlv1.ServerCapabilities{Teams: true}}, nil
+	return &mecatlv1.GetCompatibilityInfoResponse{
+		ApiMajor:     2,
+		Capabilities: &mecatlv1.ServerCapabilities{Teams: true},
+	}, nil
 }
 
 func (f *sessionMediaFixture) GetSession(_ context.Context, _ *mecatlv1.GetSessionRequest) (*mecatlv1.GetSessionResponse, error) {
@@ -54,9 +58,9 @@ func TestSessionMediaWireRefreshControlsClipboardImages(t *testing.T) {
 			go func() { _ = grpcServer.Serve(listener) }()
 			t.Cleanup(func() { grpcServer.Stop(); _ = listener.Close() })
 
-			cl, err := client.Dial(client.DialConfig{Server: listener.Addr().String()})
+			cl, err := client.NewClient(client.DialConfig{Server: listener.Addr().String()})
 			if err != nil {
-				t.Fatalf("Dial: %v", err)
+				t.Fatalf("NewClient: %v", err)
 			}
 			t.Cleanup(func() { _ = cl.Close() })
 			id, createdCaps, _, err := cl.CreateSession(t.Context(), mecatlv1.PermissionMode_PERMISSION_MODE_DEFAULT, tc.selection)
@@ -131,7 +135,7 @@ func TestResolvedModelMediaOverlay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := Model{sessionID: "session", caps: prior}
 			got, _, _ := m.onResolvedModelMsg(tc.msg)
-			if got.caps != tc.want {
+			if !reflect.DeepEqual(got.caps, tc.want) {
 				t.Fatalf("capabilities = %+v, want %+v", got.caps, tc.want)
 			}
 		})

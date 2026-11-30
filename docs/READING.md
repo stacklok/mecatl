@@ -34,8 +34,10 @@ foundations.
 
 Also for contributors:
 
-- [Develop changes across Go modules](module-development.md): workspace tests,
-  dependency metadata, and dependency-first release verification.
+- [Develop changes across Go modules](module-development.md): validate coordinated
+  source changes, repair dependency metadata, or register a module.
+- [Publish selected Go modules](module-publication.md): release approved module
+  versions and adopt their dependency pins.
 - [Developing the `mecatui` terminal UI](tui.md): client boundaries and UI conventions.
 - [Performance regression tracking](perf-tracking.md) and
   [measuring performance](perf-measurement-survey.md): benchmarks, gates, and live
@@ -45,6 +47,8 @@ Also for contributors:
 - The [formal domain model](architecture/mecatl.modelith.md), generated from its `.yaml`.
 - [User-docs authoring contract](../user-docs/AGENTS.md) and
   [style guide](../user-docs/_STYLE.md), for public documentation.
+
+- The [Kubernetes execution and filesystems proposal](drafts/kubernetes-execution/README.md) selects a dedicated per-session executor behind a shared API; it is not implemented.
 
 ## Operators
 

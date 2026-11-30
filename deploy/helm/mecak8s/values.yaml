@@ -6,7 +6,7 @@ image:
   # Release PRs keep this signed tag aligned with Chart.yaml. A digest overrides
   # it; clearing both selectors falls back to v<chart-version>.
   digest: ""
-  tag: "v0.0.50"
+  tag: "v0.0.52"
   pullPolicy: IfNotPresent
 
 # imagePullSecrets projects Secret(s) of type kubernetes.io/dockerconfigjson
@@ -60,6 +60,19 @@ mcp:
     # Public HTTPS URL where the browser returns after OAuth. This exact URL
     # must route to this service's HTTP listener through your ingress/gateway.
     callbackURL: ""
+    # The embedded MCP gateway's signing key (its authorization server, AS-2):
+    # an existing Secret key holding a PEM private key, projected read-only
+    # and rendered as mcp.broker.signing_key_file. Required with
+    # identityBroker.enabled and an identityBroker.gateways entry, and allowed
+    # only then; without it the embedded gateway generates its key at each
+    # start. It must differ from every identity broker key. fallbacks are
+    # earlier keys, also PEM private keys, whose tokens still verify during a
+    # rotation. mecak8s reads them at startup: after changing a Secret, run
+    # `kubectl rollout restart deployment/<release>-mecak8s`.
+    signingKey:
+      secretName: ""
+      key: ""
+      fallbacks: []
   servers: []
 
 # Optional remote learning driver. A bearer token is optional; when both tokenSecret
@@ -207,7 +220,14 @@ execution:
   endpoint: ""
   templateID: ""
   templateRevision: ""
-  # Exact authenticated OIDC subjects allowed to discover and bind templates.
+  # Callers allowed to discover and bind templates, as {issuer, subject}
+  # entries. A caller is allowed only when both match its verified owner
+  # identity exactly. With oidc.ownerIdentity=sub_id, name the issuer and
+  # subject in the token's sub_id claim (the company IdP's identity).
+  allowedPrincipals: []
+  # Deprecated: use allowedPrincipals. Subjects of oidc.issuer allowed to
+  # discover and bind templates. Refused with oidc.ownerIdentity=sub_id and
+  # alongside allowedPrincipals.
   allowedSubjects: []
   tlsSecret: ""
   caKey: ca.crt
@@ -266,6 +286,196 @@ oidc:
   # These entries are joined into the same comma-separated syntax accepted by
   # --oidc-scopes and validated by cliconfig.ParseOIDCScopes.
   scopes: []
+  # ownerIdentity selects the identity that keys session owners. Empty keys them
+  # by the token's own iss and sub. The only other accepted value, sub_id, keys
+  # them by the iss and sub inside the token's sub_id claim (an RFC 9493 iss_sub
+  # identifier). sub_id requires RFC 9068 access tokens (typ at+jwt) whose
+  # client_id is listed in acceptedClientIDs; other tokens are rejected. It
+  # requires oidc.enabled and at least one acceptedClientIDs entry. The identity
+  # broker (identityBroker.enabled) requires sub_id when OIDC is on.
+  ownerIdentity: ""
+  # acceptedClientIDs are the OAuth clients (for example the TUI and Studio)
+  # whose access tokens ownerIdentity sub_id accepts. When clientID is set it must be
+  # listed here.
+  acceptedClientIDs: []
+
+# The experimental agent identity broker. enabled renders --enable-identity-broker
+# and requires oidc.ownerIdentity=sub_id when oidc.enabled, replicaCount: 1 (broker
+# state is process-local; the Deployment then rolls out with Recreate), and no shell
+# in the process: add --no-shell to extraArgs, or --shell= with execution.enabled to
+# keep the remote Shell (redis.filesystem.enabled also has no shell). The chart
+# refuses to render without one of these rather than let the pod crash-loop.
+# enabled also refuses a workspace: the broker's key files are in the pod, where
+# sessions' file tools could read them. Use redis.filesystem.enabled or
+# execution.enabled to give sessions files.
+# enabled is the only way to turn the broker on: the chart refuses
+# --enable-identity-broker in extraArgs, which would skip the single replica and
+# Recreate rollout. With enabled, the chart also owns the other identity broker
+# flags and refuses them in extraArgs.
+identityBroker:
+  enabled: false
+  # enabled also requires trustDomain, audience, and keys.agentIssuer, and renders
+  # them into the identity broker's configuration file (a ConfigMap, mounted
+  # read-only with --identity-broker-config). The keys stay in existing Secrets the
+  # chart never creates; it projects them read-only. The broker generates none of
+  # its own keys at startup, so they stay the same across a restart and the
+  # access tokens AS-1 issued before it keep verifying until they expire. The MCP
+  # gateway's embedded authorization server generates its signing key at each
+  # start, so the tokens it issued stop verifying, unless a gateway entry and
+  # mcp.broker.signingKey supply its key. Broker sessions, agent
+  # registrations, and AS-1's refresh tokens are in memory and lost. The
+  # broker reads its keys only at startup: a configuration change rolls the
+  # pod, but after changing a key in a Secret, run
+  # `kubectl rollout restart deployment/<release>-mecak8s`.
+  # The agent trust domain, such as agents.example.com: the act.iss of every
+  # ID-JAG. Do not change it once agents act.
+  trustDomain: ""
+  # The broker audience every agent credential names, such as
+  # https://broker.example.com.
+  audience: ""
+  # One key per role; each is an existing Secret key. Never reuse a key for two
+  # roles: mecak8s refuses to start. To rotate a signing key (agentIssuer,
+  # as1Signing, or mcp.broker.signingKey), make the new key current, list the
+  # old one in its fallbacks, and keep it there until what it signed has
+  # expired. Each fallback is an existing Secret key ({secretName, key}),
+  # projected read-only; fallbacks require the key they back.
+  keys:
+    # PEM EC P-256 private key that signs agent credentials. Required.
+    # fallbacks are earlier agent issuer keys whose credentials still verify;
+    # the broker only verifies with them, so a PEM public key ("PUBLIC KEY")
+    # is accepted and recommended.
+    agentIssuer:
+      secretName: ""
+      key: ""
+      fallbacks: []
+    # PEM EC P-256 private key the broker authenticates with at AS-1, and at
+    # the MCP gateway when gateways has an entry, and keySet, its public JWK
+    # Set (RFC 7517), which must hold this key's public key under its RFC 7638
+    # thumbprint kid. Every key in the set must be EC P-256. Required with
+    # as1.issuer or a gateways entry. The key set may also hold the next key
+    # during a rotation.
+    brokerClient:
+      secretName: ""
+      key: ""
+      keySet:
+        secretName: ""
+        key: ""
+    # PEM private key (EC P-256 or RSA) AS-1 signs access tokens with; AS-1
+    # publishes its public key under <issuer>/.well-known/jwks.json. Required
+    # with as1.issuer, and allowed only with it. fallbacks are earlier AS-1
+    # signing keys AS-1 still publishes; they must be PEM private keys, as
+    # AS-1 loads them as signing keys.
+    as1Signing:
+      secretName: ""
+      key: ""
+      fallbacks: []
+  # Optional lifetimes, clock skew, and timeouts, each a Go duration string
+  # such as "30s" or "12h". An empty value is left out of the configuration
+  # file, so mecak8s applies its default: idJAGMaxLifetime 12h,
+  # idJAGLifetime 60s, credentialLifetime 1h, clientAssertionLifetime 60s,
+  # clockSkew 30s, as1RequestTimeout 10s, as2RequestTimeout 10s. The chart
+  # checks only the duration syntax; mecak8s checks each value's bounds at
+  # startup. idJAGMaxLifetime and idJAGLifetime require as1.issuer.
+  settings:
+    idJAGMaxLifetime: ""
+    idJAGLifetime: ""
+    credentialLifetime: ""
+    clientAssertionLifetime: ""
+    clockSkew: ""
+    as1RequestTimeout: ""
+    as2RequestTimeout: ""
+  # Upstream ID-token claim that names the company identity, required with
+  # as1.issuer and allowed only with it. It must identify a user the same way in
+  # every IdP application the identity broker uses: oid for Microsoft Entra ID,
+  # whose sub differs per application; sub for an IdP whose sub is the same
+  # across applications.
+  subjectClaim: ""
+  # Optional gateway entries, rendered into the identity broker's configuration
+  # file: at most one, of kind embedded, describing the embedded MCP gateway
+  # mecak8s runs for mcp.servers with auth.mode oauth. Its as2Issuer,
+  # tokenEndpoint, and resource must equal what the gateway derives from
+  # mcp.broker.callbackURL: <scheme://host>/v1/mcp/broker, that plus
+  # /oauth/token, and that plus /mcp. as2Issuer must differ from as1.issuer.
+  # An entry requires keys.brokerClient and mcp.broker.signingKey. servers
+  # names the mcp.servers entries (auth.mode oauth) agents reach through the
+  # gateway; listing any requires as1.issuer and as2.upstream.clientID. An
+  # entry without servers sets the gateway's authorization server up for the
+  # broker and routes no calls through it.
+  gateways: []
+  # - kind: embedded
+  #   as2Issuer: https://mecatl.example.com/v1/mcp/broker
+  #   tokenEndpoint: https://mecatl.example.com/v1/mcp/broker/oauth/token
+  #   resource: https://mecatl.example.com/v1/mcp/broker/mcp
+  #   servers: []
+  # as1 hosts AS-1, Mecatl's sign-in authorization server in front of the company
+  # identity provider, on mecak8s's HTTP listener under the issuer URL's path. A
+  # non-empty issuer turns it on and requires oidc.enabled, oidc.audience, and
+  # oidc.resource; oidc.jwksURI must stay empty.
+  # oidc.issuer, oidc.clientID, and oidc.acceptedClientIDs may stay empty: the chart
+  # renders them as issuer, tuiClientID, and [tuiClientID]. When set, oidc.issuer
+  # must equal issuer, oidc.clientID must equal tuiClientID, and
+  # oidc.acceptedClientIDs must include tuiClientID. AS-1 keeps users, sign-ins, and
+  # refresh tokens in memory, so a restart signs everyone out.
+  as1:
+    # HTTPS issuer URL. Do not change it once users have signed in.
+    issuer: ""
+    # OAuth client ID of mecatui at AS-1 (a public client).
+    tuiClientID: ""
+    # The company identity provider. Register AS-1 there as a web application with
+    # the redirect URI <issuer>/oauth/callback.
+    upstream:
+      issuer: ""
+      clientID: ""
+      # Optional existing Secret key holding AS-1's client secret at the upstream,
+      # mounted read-only. Empty makes AS-1 a public client there.
+      clientSecret:
+        secretName: ""
+        key: ""
+      # Optional existing Secret key holding a PEM CA bundle AS-1 trusts, beside
+      # the system roots, for the upstream's TLS certificate; mounted read-only.
+      # Also applies to AS-2's sign-ins at the upstream when
+      # as2.upstream.clientID is set. It does not admit a private address: see
+      # allowPrivateAddresses.
+      caSecret:
+        secretName: ""
+        key: ""
+      # Let AS-1 reach an upstream at a private or link-local address, such as an
+      # in-cluster Service. Applies to every request AS-1 makes to the upstream
+      # (discovery, the endpoints it discovers, and redirects), not just the
+      # issuer host, and to AS-2's sign-ins there when as2.upstream.clientID is
+      # set. Requires caSecret.
+      allowPrivateAddresses: false
+  # as2 makes the embedded MCP gateway's authorization server (AS-2) trust the
+  # hosted AS-1's ID-JAGs, which a gateways entry with servers requires. Every
+  # value requires as1.issuer, a gateways entry, and upstream.clientID.
+  as2:
+    # AS-2's registration at the identity provider of as1.upstream.issuer, as
+    # a web application with the redirect URI <gateways[0].as2Issuer>/oauth/callback.
+    # AS-2 signs users in there with subjectClaim and as1.upstream's caSecret
+    # and allowPrivateAddresses, and needs a refresh token issued without a
+    # consent prompt.
+    upstream:
+      clientID: ""
+      # Optional existing Secret key holding AS-2's client secret there,
+      # mounted read-only. Empty makes AS-2 a public client.
+      clientSecret:
+        secretName: ""
+        key: ""
+    # How AS-2 fetches AS-1's signing keys from <as1.issuer>/.well-known/jwks.json
+    # over HTTPS: the pod must reach as1.issuer.
+    as1:
+      # Optional existing Secret key holding a PEM CA bundle AS-2 trusts,
+      # beside the system roots, for AS-1's TLS certificate; mounted
+      # read-only. It does not admit a private address: see
+      # allowPrivateAddresses.
+      caSecret:
+        secretName: ""
+        key: ""
+      # Let AS-2 fetch AS-1's keys from a private or loopback address, such
+      # as an in-cluster Service. Without it, an as1.issuer naming a private IP
+      # address fails startup, and one whose hostname resolves to a private
+      # address fails every gateway call. Requires caSecret.
+      allowPrivateAddresses: false
 
 tls:
   # Server TLS is optional for mock and explicit unsafe-bypass profiles, but

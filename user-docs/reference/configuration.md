@@ -67,6 +67,7 @@ OPERATOR-TIER LLM content-checker (issue #27). Parsed strictly. A project-tier g
 | `guardrails.defaultMode` | `string` | `(empty)` | DefaultMode sets the enforcement mode for the built-in default rules when no explicit rules are configured: "block" (default) or "advisory". An explicit rules list replaces the defaults entirely (this key is ignored). |
 | `guardrails.taskWindow` | `int` | `1` | TaskWindow selects the last K explicitly authenticated root prompts (default 1, clamped 1..3). |
 | `guardrails.escape` | `bool` | `false` | Escape is the guardrail escape knob: when true AND a checker model is configured, an out-of-root FS escape at posture auto routes through the guardrail checker (an unsafe verdict denies; a checker error fails closed to the write-escape Ask). Default false = the un-routed posture table. |
+| `guardrails.yoloAdvisory` | `bool` | `false` | YoloAdvisory opts yolo-mode sessions in to advisory guardrail review. By default a yolo-mode session calls no checker. When true, each matching review runs in the background: the tool never waits for the verdict, is never blocked or held, and a checker failure never fails closed. Findings appear as advisory guardrail events. Other modes are unaffected. |
 | `guardrails.rules` | `[]guardrailrulespec` | `(absent)` | Rules is the guardrail rule list. |
 | `guardrails.rules[].match` | `string` | `(empty)` | Match is the tool-name matcher (exact / "prefix*" / "*"). |
 | `guardrails.rules[].phases` | `[]string` | `(absent)` | Phases lists "pre"/"post"; empty = both. |
@@ -98,11 +99,11 @@ DEPRECATED: use permissionMode: instead; still honoured with a WARN for one rele
 
 Tier: **operator**
 
-OPERATOR-TIER reasoning-effort scalar: "" / "auto" (unset — the provider default) / "low" / "medium" / "high" / "xhigh" / "max". OpenAI clamps xhigh/max down to high; Anthropic maps all five. A per-session CreateSession.reasoning_effort out-ranks this default. A project-tier reasoning-effort: is IGNORED with a WARN (a project cannot raise the model's reasoning spend). Empty = keep the CLI/default (provider default).
+OPERATOR-TIER reasoning-effort scalar: "" / "auto" (unset — the provider default) / "low" / "medium" / "high" / "xhigh" / "max". Each request carries it only when its model accepts the level (models.effort_levels, the live listing, or the catalog decides); a model of unknown levels gets it. A per-session CreateSession.reasoning_effort out-ranks this default. A project-tier reasoning-effort: is IGNORED with a WARN (a project cannot raise the model's reasoning spend). Empty = keep the CLI/default (provider default).
 
 | Value | Type | Default | Description |
 | --- | --- | --- | --- |
-| `reasoning-effort` | `string` | `(empty)` | ReasoningEffort is the OPERATOR-TIER reasoning-effort scalar (the neutral vocabulary "" / "auto" / "low" / "medium" / "high" / "xhigh" / "max"). Like Posture it is honoured ONLY from the user-global + CLI tiers; a project-tier file's reasoning-effort: key is IGNORED with a WARN (operator-tier only, for consistency — a project cannot raise the model's reasoning spend). Empty = absent (the resolver returns "" and composition uses the provider default). The composition layer interprets + clamps the token; permconfig only reads the scalar. |
+| `reasoning-effort` | `string` | `(empty)` | ReasoningEffort is the OPERATOR-TIER reasoning-effort scalar (the neutral vocabulary "" / "auto" / "low" / "medium" / "high" / "xhigh" / "max"). Like Posture it is honoured ONLY from the user-global + CLI tiers; a project-tier file's reasoning-effort: key is IGNORED with a WARN (operator-tier only, for consistency — a project cannot raise the model's reasoning spend). Empty = absent (the resolver returns "" and composition uses the provider default). The composition layer sends each request the level its model accepts: this one, or the highest the model lists below it; permconfig only reads the scalar. |
 
 ## `plan-mode-auto-approve`
 
@@ -375,6 +376,7 @@ Provider/model aliases, slots, defaults, and delegated router taxonomy. Every ef
 | `models.router.default-category` | `string` | `(empty)` | DefaultCategory is the category the classifier is told to choose when none clearly fits (advisory to the classifier; the real safety net is the fail-soft inherit). |
 | `models.router.disabled` | `bool` | `false` | Disabled is the YAML-level kill switch (mirroring GuardrailsSection.Disabled): a non-empty taxonomy ENABLES the router, so `disabled: true` is the "taxonomy defined but temporarily off" override. The CLI kill-switch --subagent-model-router=false also sets it (the two OR together). Default false ⇒ the router is enabled whenever categories are present. |
 | `models.context_windows` | `map[string]map[string]int` | `(absent)` | ContextWindows is the OPERATOR-TIER exact provider ID → exact final model ID → total context token override map. It is intentionally not a selector map: aliases and slots are resolved before this lookup, and project values are ignored. |
+| `models.effort_levels` | `map[string]map[string][]string` | `(absent)` | EffortLevels is the OPERATOR-TIER exact provider ID → exact final model ID → effort levels map, for models whose levels mecatl can't learn or learns wrongly. Each list names the levels the model accepts, from low, medium, high, xhigh and max; an empty list means the model takes no effort. An entry takes precedence over the live model listing and the embedded catalog. Aliases and slots are resolved before this lookup, and project values are ignored. |
 
 ## `openrouter`
 
@@ -410,13 +412,16 @@ Strict OPERATOR-TIER Streamable HTTP MCP authority configuration. Mode selects o
 | `mcp.mode` | `string` | `(empty)` | Mode selects global or broker authority. Empty uses the command-root default. |
 | `mcp.broker` | `mcpbrokerprofile` | `(absent)` | Broker contains options meaningful only in broker mode. |
 | `mcp.broker.callback_url` | `string` | `(empty)` | CallbackURL is required exactly when broker mode contains an OAuth route. It must be an absolute HTTPS URL without userinfo, query, or fragment; an omitted path or / is normalized to /. |
+| `mcp.broker.signing_key_file` | `string` | `(empty)` | SigningKeyFile is the absolute path of the PEM private key (RSA, or ECDSA on P-256, P-384, or P-521; PKCS #1, SEC 1, or PKCS #8) the embedded MCP gateway's authorization server signs its tokens with, so they survive a restart. mecak8s requires it with the identity broker on and an embedded gateway entry in the identity broker's configuration file, and refuses it otherwise; it must differ from every identity broker key. An Ed25519 key is refused: the gateway cannot verify the tokens it signs. It is read at startup, so a new key takes effect on restart. |
+| `mcp.broker.fallback_key_files` | `[]string` | `(absent)` | FallbackKeyFiles are absolute paths of earlier signing keys, PEM private keys of the same types as SigningKeyFile: tokens they signed still verify while they are listed, so the key can rotate. They require SigningKeyFile, and no key may be listed twice, SigningKeyFile included. |
 | `mcp.servers` | `[]mcpserverprofile` | `(absent)` | Servers is the ordered list of neutral Streamable HTTP route declarations. |
 | `mcp.servers[].name` | `string` | `(empty)` | Name is an ASCII [A-Za-z0-9_]+ identifier, unique case-insensitively. |
 | `mcp.servers[].url` | `string` | `(empty)` | URL is an absolute HTTP(S) endpoint without userinfo or a fragment. |
 | `mcp.servers[].auth` | `mcpauthprofile` | `(absent)` | Auth selects exactly one of none, static_bearer, or oauth. |
 | `mcp.servers[].auth.mode` | `string` | `(empty)` | Mode is exactly none, static_bearer, or oauth. |
-| `mcp.servers[].auth.static_bearer` | `mcpstaticbearerprofile` | `(absent)` | StaticBearer names the bearer-token environment reference. |
-| `mcp.servers[].auth.static_bearer.token_env` | `string` | `(empty)` | TokenEnv is a MECATL_* environment variable name containing the opaque token. |
+| `mcp.servers[].auth.static_bearer` | `mcpstaticbearerprofile` | `(absent)` | StaticBearer names exactly one bearer-token environment or auth-file reference. |
+| `mcp.servers[].auth.static_bearer.token_env` | `string` | `(empty)` | TokenEnv is a deprecated exact MECATL_* environment variable selector. Prefer TokenRef; the selectors are mutually exclusive. |
+| `mcp.servers[].auth.static_bearer.token_ref` | `string` | `(empty)` | TokenRef is a lowercase [a-z0-9_]+ logical MCP reference. Resolution uses MECATL_MCP_TOKEN_ followed by the uppercase reference first, then the matching mcp entry's api_key in auth.yaml. It is mutually exclusive with TokenEnv. |
 | `mcp.servers[].auth.oauth` | `mcpoauthprofile` | `(absent)` | OAuth declares the OAuth identity, client, credentials, scopes, and network policy. |
 | `mcp.servers[].auth.oauth.profile` | `string` | `(empty)` | Profile is the required global-mode credential identity profile and is forbidden in broker mode. |
 | `mcp.servers[].auth.oauth.principal` | `string` | `(empty)` | Principal is the required global-mode credential identity principal and is forbidden in broker mode. |

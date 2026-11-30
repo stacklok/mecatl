@@ -187,6 +187,7 @@ type runOptions struct {
 	beforeEmbeddedStart    func(app.Config) error
 	wrapTransportCleanup   func(func()) func()
 	statusSourceStarted    func(customization.Source)
+	uiDepsReady            func(ui.Deps)
 	// Fault injection after the real preflight succeeds; never replaces the RPC.
 	afterCompatibilityCheck func() error
 	runProgram              func(context.Context, ui.Model) (tea.Model, error)
@@ -319,7 +320,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		fmt.Fprintln(os.Stderr, "mecatui: WARNING: --insecure skips TLS certificate verification (testing only)")
 	}
 
-	cl, err = client.Dial(dial)
+	cl, err = client.NewClient(dial)
 	if err != nil {
 		if runCleanup(forceExit, cleanup) {
 			return context.Canceled
@@ -481,6 +482,10 @@ func runWithOptions(argv []string, options runOptions) error {
 		DebugTarget:   cfg.debugTarget,
 		DebugMCP:      append([]string(nil), cfg.debugMCP...),
 	})
+	if workspace := workspaceSnapshotterForConfig(cfg, cl, cl); workspace != nil {
+		deps.WorkspaceSnapshot = workspace.snapshot
+		deps.WorkspaceRepository = workspace.repository
+	}
 	applyDebugConfig(cfg, &deps)
 	deps.ServerImpl = mecatuiServerImplementation
 	wireManualCompaction(&deps, cl)
@@ -495,6 +500,9 @@ func runWithOptions(argv []string, options runOptions) error {
 			return context.Canceled
 		}
 		return err
+	}
+	if options.uiDepsReady != nil {
+		options.uiDepsReady(deps)
 	}
 
 	var finalModel tea.Model
@@ -1376,7 +1384,7 @@ func resolveRemoteTransport(ctx context.Context, cfg config, noop func()) (targe
 		}
 		return target, client.DialConfig{}, noop, &client.AuthError{Reason: client.AuthStorageUnavailable}
 	}
-	source, sourceErr := clientauth.NewRefreshSource(ctx, creds, clientauth.LoginConfig{Identity: conn.Identity, IssuerAddressPolicy: conn.IssuerAddressPolicy, TrustedCAPEM: ca, Registry: registry})
+	source, sourceErr := clientauth.NewRefreshSource(ctx, creds, clientauth.LoginConfig{Identity: conn.Identity, IssuerAddressPolicy: conn.IssuerAddressPolicy, TrustedCAPEM: ca, Registry: registry, IdentityBrokerSignIn: conn.IdentityBrokerSignIn})
 	if sourceErr != nil {
 		_ = store.Close()
 		// NewRefreshSource fails with ErrDiscovery when the issuer is
@@ -1391,6 +1399,7 @@ func resolveRemoteTransport(ctx context.Context, cfg config, noop func()) (targe
 		return target, client.DialConfig{}, noop, &client.AuthError{Reason: client.AuthStorageUnavailable}
 	}
 	dial.TokenSource = mapAuthTokenSource(source)
+	dial.IdentityBrokerSignIn = conn.IdentityBrokerSignIn
 	return target, dial, func() { _ = source.Close(); _ = store.Close() }, nil
 }
 
@@ -1645,11 +1654,14 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 	// broker) rather than MCPProfileLoader.Load's global-mode-only path. The
 	// embedded server supports broker construction while retaining the existing
 	// profile loader for compatibility with consumers that use it directly.
-	out.MCPProfileLoader = cliconfig.NewMCPProfileResolver(nil, os.LookupEnv)
-	out.MCPAuthorityLoader = cliconfig.NewMCPProfileResolver(nil, os.LookupEnv)
+	credentialSource := cliconfig.NewCredentialSource(cfg.providerFlags, keys)
+	mcpLoader := cliconfig.NewMCPProfileResolver(nil, os.LookupEnv, credentialSource)
+	mcpLoader.SetDiagnostics(diag)
+	out.MCPProfileLoader = mcpLoader
+	out.MCPAuthorityLoader = mcpLoader
 	out.MCPAuthorityDefault = mcpauthority.Global
 	out.MCPBrokerSupported = true
-	out.ProviderCredentialLoader = cliconfig.NewProviderCredentialResolver(cfg.providerFlags, keys)
+	out.ProviderCredentialLoader = cliconfig.NewProviderCredentialResolver(credentialSource, keys)
 	out.NativeEndpointCredentialLoader = nativeEndpointLoader
 	out.NativeEndpointCredentialLifecycle = nativeEndpointLoader
 	out.ProviderOverrides = cfg.providerFlags.EndpointOverrides()

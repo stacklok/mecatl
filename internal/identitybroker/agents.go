@@ -10,18 +10,27 @@ import (
 // broker sessions: registering an instance into a new session moves its
 // record there, and the record outlives the session it was registered to.
 //
-// Every instance has the shared agent identity: the same ag_ identifier, and
-// a SPIFFE ID under one shared path that differs only by incarnation, so a
-// credential still names the one instance it was issued to and the session it
-// is registered to can be checked. Registering an instance again must keep its
-// owner, host session, and parent; its definition is not compared yet.
+// Each instance has its own ag_ identifier, given when its incarnation first
+// registers and never reassigned, and its SPIFFE ID is
+// spiffe://<trust domain>/agent/<ag_ identifier>: it carries no definition
+// name, incarnation, or ancestry, which the record keeps. Registering an
+// instance again must keep its owner, host session, definition, parent, and
+// stand-in parent mark.
 type agentRecord struct {
+	agentID       string
 	sessionID     string
 	hostSessionID string
 	owner         Owner
 	incarnation   string
 	definition    DefinitionRef
 	parent        AgentRef
+	// standInParent marks parent as standing in for the API request that
+	// created the instance (RegisterAgentRequest.StandInParent).
+	standInParent bool
+	// ceiling is the instance's effective ceiling: its definition's, narrowed
+	// by its parent's effective ceiling, computed when the instance first
+	// registers and never recomputed or widened.
+	ceiling Ceiling
 	// credentials holds the credentials issued since the instance last moved
 	// to another broker session, by SHA-256 of the token, with their expiry;
 	// at most maxIssuedCredentials. Only these verify, so reopening a session
@@ -29,6 +38,16 @@ type agentRecord struct {
 	// together the two were issued. Expired entries are dropped when the
 	// instance registers again.
 	credentials map[[sha256.Size]byte]time.Time
+	// registrationRecord is the AuditID of the instance's latest accepted
+	// registration, which later records refer to.
+	registrationRecord string
+}
+
+// agentIdentity is an instance's ag_ identifier and the SPIFFE ID built from
+// it. The zero value is no identity.
+type agentIdentity struct {
+	id      string
+	subject string
 }
 
 // maxIssuedCredentials bounds agentRecord.credentials, so repeated
@@ -55,62 +74,236 @@ func credentialHash(credential Token) [sha256.Size]byte {
 	return sha256.Sum256([]byte(credential.Value()))
 }
 
+// registerAttempts bounds RegisterAgent's attempts. An attempt fails only when
+// another registration gave the same incarnation its identity while this one
+// was signing, and identities are never reassigned, so the second attempt
+// signs for the identity the first recorded.
+const registerAttempts = 2
+
 // RegisterAgent implements Core. It checks the session, the owner, the root
-// host session or parent, and an earlier registration of the instance, issues
-// the credential, and only then records the instance in the session, so a
-// failure changes nothing. The definition is accepted as reported, without a
-// root eligibility check, because the broker loads no definitions yet.
-func (b *Broker) RegisterAgent(_ context.Context, workload Workload, req RegisterAgentRequest) (Registration, error) {
+// host session or the parent and its host session, and the definition or an
+// earlier registration of the instance, issues the credential, records the
+// registration, and only then admits the instance to the session, so a
+// failure changes nothing. A new instance's definition must be one the broker
+// loaded; an instance registered before keeps the definition it registered
+// with, whatever the broker loaded since.
+//
+// The credential is signed outside any lock. Then, with registrations of the
+// incarnation serialized, the checks run again, the registration is
+// recorded, and the instance is admitted, so the record and the admission act
+// on the same instance. A registration whose record is not accepted fails
+// with ReasonRecordNotAccepted and admits nothing; mecak8s does not retry
+// it, so the helper does not run. A refused registration is recorded and
+// returned whether or not its record is accepted. A registration undone
+// after its success record was sent, because the record was not accepted or
+// the session closed meanwhile, is recorded again as refused, superseding
+// that record, so the records show the instance was not admitted.
+//
+// Shortcut: a definition the broker did not load is refused, not accepted as reported by mecak8s, and there is no root eligibility or nesting check; removed by #2551.
+func (b *Broker) RegisterAgent(ctx context.Context, workload Workload, req RegisterAgentRequest) (Registration, error) {
 	if err := checkCall(workload, req); err != nil {
-		return Registration{}, err
+		// The stand-in mark is a boolean, safe to record from any request,
+		// so the refusal records the mark the request carried.
+		return Registration{}, b.refuseInvalid(&RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent}, err)
 	}
-	subject := b.issuer.subject(req.Incarnation)
 	t := b.sessions
-	if _, err := t.checkRegistration(workload, subject, req); err != nil {
-		return Registration{}, err
+	rec := RegistrationRecord{
+		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeInstanceRegistered, At: t.now()},
+		Workload:     workload, SessionID: req.SessionID, HostSessionID: req.HostSessionID, Owner: req.Owner,
+		Incarnation: req.Incarnation, Definition: req.Definition, Parent: req.Parent,
+		ParentHostSessionID: req.ParentHostSessionID, StandInParent: req.StandInParent,
+		LineageProvenance: ProvenanceReportedByMecak8s,
 	}
+	for range registerAttempts {
+		identity, err := b.registrationIdentity(workload, req, &rec)
+		if err != nil {
+			return Registration{}, b.refuseRegistration(rec, err)
+		}
 
-	// Sign outside the lock: a remote signer may be slow.
-	credential, expiresAt, err := b.issuer.issue(subject, t.now())
-	if err != nil {
-		// The signer's error is not passed on: from a key service it can name
-		// keys or endpoints, and the broker has no log of its own.
-		return Registration{}, NewError(CodeInternal, "", "the agent credential could not be issued")
-	}
+		// Sign outside the lock: a remote signer may be slow.
+		credential, expiresAt, err := b.issuer.issue(identity.subject, t.now())
+		if err != nil {
+			// The signer's error is not passed on: from a key service it can
+			// name keys or endpoints, and the broker has no log of its own.
+			return Registration{}, b.refuseRegistration(rec, NewError(CodeInternal, "", "the agent credential could not be issued"))
+		}
 
-	// Check again under the lock that records the instance: the session or
-	// the instance may have changed while signing.
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s, err := t.checkRegistrationLocked(workload, subject, req)
-	if err != nil {
-		return Registration{}, err
+		reg, retry, err := b.admitRegistration(ctx, workload, req, identity, credential, expiresAt, &rec)
+		if err != nil {
+			return Registration{}, err
+		}
+		if !retry {
+			return reg, nil
+		}
 	}
-	t.recordLocked(subject, s.ID, req, credential, expiresAt)
-	return Registration{Agent: AgentRef{Subject: subject}, Credential: credential, ExpiresAt: expiresAt}, nil
+	return Registration{}, b.refuseRegistration(rec, NewError(CodeAborted, "", "the agent registration raced another registration of the same agent"))
 }
 
-// recordLocked records a registration of subject in session sessionID, with
-// the credential just issued, which always verifies afterwards. The caller
-// holds t.mu.
-func (t *sessionTable) recordLocked(subject, sessionID string, req RegisterAgentRequest, credential Token, expiresAt time.Time) {
-	rec, ok := t.agents[subject]
+// admitRegistration records the registration of identity and admits the
+// instance, with registrations of req's incarnation serialized. It reports
+// retry, recording nothing, when identity is no longer the one to admit:
+// another registration gave the incarnation an identity first, or a new
+// identity is already taken. It records a refusal it returns.
+func (b *Broker) admitRegistration(ctx context.Context, workload Workload, req RegisterAgentRequest, identity agentIdentity, credential Token, expiresAt time.Time, rec *RegistrationRecord) (reg Registration, retry bool, err error) {
+	t := b.sessions
+	unlock, err := t.registering.lock(ctx, req.Incarnation, "the agent registration was cancelled")
+	if err != nil {
+		return Registration{}, false, b.refuseRegistration(*rec, err)
+	}
+	defer unlock()
+	t.mu.Lock()
+	retry, err = b.checkIdentityLocked(workload, req, identity, rec)
+	t.mu.Unlock()
+	if err != nil {
+		return Registration{}, false, b.refuseRegistration(*rec, err)
+	}
+	if retry {
+		return Registration{}, true, nil
+	}
+	accepted := *rec
+	accepted.Outcome, accepted.CredentialExpiresAt = OutcomeSuccess, expiresAt
+	if err := b.record(ctx, &accepted); err != nil {
+		// The sink may have kept the record without confirming it, so the
+		// refusal names it.
+		refused := accepted
+		refused.RecordHeader = accepted.supersede()
+		return Registration{}, false, b.refuseRegistration(refused, errNotRecorded("agent registration"))
+	}
+	t.mu.Lock()
+	// The session may have closed while the record was sent; nothing else
+	// the checks read can change while registrations of the incarnation
+	// wait.
+	s, _, err := b.checkRegistrationLocked(workload, req)
+	if err != nil {
+		t.mu.Unlock()
+		refused := accepted
+		refused.RecordHeader = accepted.supersede()
+		return Registration{}, false, b.refuseRegistration(refused, err)
+	}
+	defer t.mu.Unlock()
+	// A new instance's effective ceiling is computed once, here; one
+	// registered before keeps its own.
+	var ceiling Ceiling
+	if _, registered := t.agents[identity.subject]; !registered {
+		ceiling = b.effectiveCeilingLocked(req)
+	}
+	t.recordLocked(identity, s.ID, req, ceiling, credential, expiresAt)
+	t.agents[identity.subject].registrationRecord = accepted.AuditID
+	return Registration{Agent: AgentRef{Subject: identity.subject}, Credential: credential, ExpiresAt: expiresAt}, false, nil
+}
+
+// refuseRegistration records err as the refusal of rec's registration and
+// returns err.
+func (b *Broker) refuseRegistration(rec RegistrationRecord, err error) error {
+	rec.refused(err)
+	rec.CredentialExpiresAt = time.Time{}
+	b.recordAnyway(&rec)
+	return err
+}
+
+// registrationIdentity checks req under t.mu and returns the identity to sign
+// for: the instance's own if it registered before, otherwise a new one. It
+// fills rec with what the broker knows of the session and the parent.
+func (b *Broker) registrationIdentity(workload Workload, req RegisterAgentRequest, rec *RegistrationRecord) (agentIdentity, error) {
+	t := b.sessions
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s, ok := t.byID[req.SessionID]; ok && s.workload == workload {
+		rec.SessionRecord = s.openRecord
+		rec.UserRecord, rec.User = sessionUser(s)
+	}
+	if parent, ok := t.agents[req.Parent.Subject]; ok && !req.Parent.IsZero() {
+		rec.ParentRecord = parent.registrationRecord
+	}
+	_, identity, err := b.checkRegistrationLocked(workload, req)
+	if err != nil || identity != (agentIdentity{}) {
+		rec.describeInstanceLocked(t, req, identity, false)
+		return identity, err
+	}
+	id := newAgentID()
+	return agentIdentity{id: id, subject: b.issuer.subject(id)}, nil
+}
+
+// checkIdentityLocked checks req again, since the session or the instance may
+// have changed while signing, and reports retry when identity is no longer
+// the one to admit. It fills rec with the instance's identity and history.
+// The caller holds t.mu.
+func (b *Broker) checkIdentityLocked(workload Workload, req RegisterAgentRequest, identity agentIdentity, rec *RegistrationRecord) (retry bool, err error) {
+	t := b.sessions
+	_, recorded, err := b.checkRegistrationLocked(workload, req)
+	if err != nil {
+		rec.describeInstanceLocked(t, req, recorded, false)
+		return false, err
+	}
+	if recorded != identity {
+		if recorded != (agentIdentity{}) {
+			return true, nil
+		}
+		if _, taken := t.agents[identity.subject]; taken {
+			return true, nil
+		}
+	}
+	rec.describeInstanceLocked(t, req, identity, recorded == (agentIdentity{}))
+	return false, nil
+}
+
+// describeInstanceLocked fills rec with identity, the instance's, and, for one
+// registered before, its previous registration and whether it moves session.
+// isNew reports an identity no registration recorded yet. The caller holds
+// t.mu.
+func (rec *RegistrationRecord) describeInstanceLocked(t *sessionTable, req RegisterAgentRequest, identity agentIdentity, isNew bool) {
+	if identity == (agentIdentity{}) {
+		// A refusal names the instance its incarnation registered as, if any.
+		if subject, ok := t.incarnations[req.Incarnation]; ok {
+			identity = agentIdentity{id: t.agents[subject].agentID, subject: subject}
+		}
+	}
+	rec.Agent, rec.AgentID, rec.New = AgentRef{Subject: identity.subject}, identity.id, isNew
+	rec.PreviousRecord, rec.Moved = "", false
+	if prev, ok := t.agents[identity.subject]; ok && !isNew {
+		rec.PreviousRecord, rec.Moved = prev.registrationRecord, prev.sessionID != req.SessionID
+	}
+}
+
+// effectiveCeilingLocked returns the effective ceiling of a new instance
+// registering with req: its definition's ceiling, intersected with its
+// parent's effective ceiling when it has a parent. The caller holds t.mu and
+// has checked req, so the definition is loaded and the parent registered.
+//
+// Shortcut: broker state is in memory, so after a restart each instance registers again and its ceiling is computed afresh against the definitions and gateway servers loaded then; a longer server list can widen it under the same definition revision; removed by #2563 (durable broker state keeps each effective ceiling and its resolution inputs).
+func (b *Broker) effectiveCeilingLocked(req RegisterAgentRequest) Ceiling {
+	ceiling := b.definitions[req.Definition].Ceiling
+	if req.Parent.IsZero() {
+		return ceiling
+	}
+	return ceiling.intersect(b.sessions.agents[req.Parent.Subject].ceiling)
+}
+
+// recordLocked records a registration of identity in session sessionID, with
+// the credential just issued, which always verifies afterwards. A new
+// instance gets ceiling as its effective ceiling; one registered before
+// keeps its own. The caller holds t.mu.
+func (t *sessionTable) recordLocked(identity agentIdentity, sessionID string, req RegisterAgentRequest, ceiling Ceiling, credential Token, expiresAt time.Time) {
+	rec, ok := t.agents[identity.subject]
 	switch {
 	case !ok:
 		rec = &agentRecord{
+			agentID:       identity.id,
 			hostSessionID: req.HostSessionID,
 			owner:         req.Owner,
 			incarnation:   req.Incarnation,
 			definition:    req.Definition,
 			parent:        req.Parent,
+			standInParent: req.StandInParent,
+			ceiling:       ceiling,
 		}
-		t.agents[subject] = rec
+		t.agents[identity.subject] = rec
+		t.incarnations[req.Incarnation] = identity.subject
 	case rec.sessionID == sessionID:
 		// Registering again in the same session keeps the credentials issued
 		// there, dropping expired ones and, past maxIssuedCredentials, the
-		// earliest to expire. Its definition stays the first one reported,
-		// since a later one is not compared yet.
-		rec.pruneCredentials(t.now())
+		// earliest to expire.
+		rec.pruneCredentials(t.now(), t.skew)
 	}
 	if !ok || rec.sessionID != sessionID {
 		// A new instance, or one moving to another session: only the
@@ -121,11 +314,12 @@ func (t *sessionTable) recordLocked(subject, sessionID string, req RegisterAgent
 	rec.credentials[credentialHash(credential)] = expiresAt
 }
 
-// pruneCredentials drops expired credentials, then the earliest to expire
-// until there is room for one more within maxIssuedCredentials.
-func (r *agentRecord) pruneCredentials(now time.Time) {
+// pruneCredentials drops credentials expired, allowing skew, then the
+// earliest to expire until there is room for one more within
+// maxIssuedCredentials.
+func (r *agentRecord) pruneCredentials(now time.Time, skew time.Duration) {
 	for h, exp := range r.credentials {
-		if !now.Before(exp.Add(credentialClockSkew)) {
+		if !now.Before(exp.Add(skew)) {
 			delete(r.credentials, h)
 		}
 	}
@@ -134,42 +328,57 @@ func (r *agentRecord) pruneCredentials(now time.Time) {
 	}
 }
 
-// checkRegistration is checkRegistrationLocked under t.mu.
-func (t *sessionTable) checkRegistration(workload Workload, subject string, req RegisterAgentRequest) (Session, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.checkRegistrationLocked(workload, subject, req)
-}
-
 // checkRegistrationLocked returns the usable session for req after the
-// owner, root host session, parent, and re-registration checks. An instance
-// registered before, in any session, must keep its owner, host session, and
-// parent; only its broker session may change. The caller holds t.mu.
-func (t *sessionTable) checkRegistrationLocked(workload Workload, subject string, req RegisterAgentRequest) (Session, error) {
+// owner, root host session or parent and its host session, and definition
+// or re-registration checks, and the identity of the instance if its incarnation registered
+// before. A stand-in parent must be the session's root instance. An instance
+// registered before, in any session, must keep its owner, host session,
+// definition, parent, and stand-in parent mark, and is not checked against
+// the definitions loaded now (design check 7 replaces check 3); only its
+// broker session may change. A new instance's definition must be one the broker
+// loaded (check 3). The caller holds t.mu.
+func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentRequest) (Session, agentIdentity, error) {
+	t := b.sessions
 	s, err := t.usableLocked(workload, req.SessionID)
 	if err != nil {
-		return Session{}, err
+		return Session{}, agentIdentity{}, err
 	}
 	if req.Owner != s.Owner {
-		return Session{}, NewError(CodePermissionDenied, "", "the registration's owner is not the broker session's owner")
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the registration's owner is not the broker session's owner")
 	}
 	if req.Parent.IsZero() {
 		if req.HostSessionID != s.HostSessionID {
-			return Session{}, NewError(CodePermissionDenied, "", "an agent with no parent must run in the broker session's root host session")
+			return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "an agent with no parent must run in the broker session's root host session")
 		}
 		// The main agent's incarnation is its host session's, so a stale one
 		// (from an earlier session under the same host session ID) cannot
 		// move that session's agent and identity into this one.
 		if req.Incarnation != s.Incarnation {
-			return Session{}, NewError(CodePermissionDenied, "", "an agent with no parent must have the root host session's incarnation")
+			return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "an agent with no parent must have the root host session's incarnation")
 		}
 	} else if parent, ok := t.agents[req.Parent.Subject]; !ok || parent.sessionID != s.ID {
-		return Session{}, NewError(CodePermissionDenied, "", "the parent agent is not registered to the broker session")
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the parent agent is not registered to the broker session")
+	} else if req.ParentHostSessionID != parent.hostSessionID {
+		// Each child is tied to its parent's host session, and the parent to
+		// its own, so the chain ends at the root host session checked above.
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the reported parent host session is not the parent agent's host session")
+	} else if req.StandInParent && !parent.parent.IsZero() {
+		// Only the root instance stands in for the API request; the chain
+		// above already tied it to the root host session.
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "a stand-in parent must be the broker session's root agent")
 	}
-	if rec, ok := t.agents[subject]; ok && (rec.owner != req.Owner || rec.hostSessionID != req.HostSessionID || rec.parent != req.Parent) {
-		return Session{}, NewError(CodeAlreadyExists, "", "the agent is registered with a different owner, host session, or parent")
+	if subject, ok := t.incarnations[req.Incarnation]; ok {
+		rec := t.agents[subject]
+		if rec.owner != req.Owner || rec.hostSessionID != req.HostSessionID || rec.definition != req.Definition ||
+			rec.parent != req.Parent || rec.standInParent != req.StandInParent {
+			return Session{}, agentIdentity{}, NewError(CodeAlreadyExists, "", "the agent is registered with a different owner, host session, definition, parent, or stand-in parent mark")
+		}
+		return s, agentIdentity{id: rec.agentID, subject: subject}, nil
 	}
-	return s, nil
+	if _, ok := b.definitions[req.Definition]; !ok {
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the definition is not one the broker loaded")
+	}
+	return s, agentIdentity{}, nil
 }
 
 var _ CredentialVerifier = (*Broker)(nil)
@@ -182,7 +391,7 @@ var _ CredentialVerifier = (*Broker)(nil)
 // this session verifies, so reopening a session does not revive credentials
 // issued before it closed. Per-instance subjects are what bind a credential to
 // one session, with no session claim. It does not check which workload opened
-// the session: AS-1 checks that from its refresh token's record.
+// the session; the broker's per-operation checks do.
 func (b *Broker) VerifyCredential(_ context.Context, req VerifyCredentialRequest) (VerifiedAgent, error) {
 	if err := req.Validate(); err != nil {
 		return VerifiedAgent{}, err
@@ -196,30 +405,89 @@ func (b *Broker) VerifyCredential(_ context.Context, req VerifyCredentialRequest
 	rec, registered := t.agents[cred.subject]
 	bound := registered && rec.sessionID == req.SessionID
 	var current bool
+	var agentID string
 	if bound {
 		_, current = rec.credentials[credentialHash(req.Credential)]
+		agentID = rec.agentID
 	}
 	// A missing session record counts as closed, with no closing reason.
 	var closed Reason
 	s, ok := t.byID[req.SessionID]
 	if ok {
+		t.expireLocked(s)
 		closed = s.closed
 	}
 	open := current && ok && closed == ""
 	t.mu.Unlock()
 	switch {
 	case !registered:
-		return VerifiedAgent{}, credentialDenied("the credential's subject is not a registered agent")
+		return VerifiedAgent{}, deniedError("the credential's subject is not a registered agent")
 	case !bound:
-		return VerifiedAgent{}, credentialDenied("the agent is not registered to the broker session")
+		return VerifiedAgent{}, deniedError("the agent is not registered to the broker session")
 	case !current:
-		return VerifiedAgent{}, credentialDenied("the credential was not issued since the agent moved to the broker session")
+		return VerifiedAgent{}, deniedError("the credential was not issued since the agent moved to the broker session")
 	case !open && closed != "":
 		// The design reports a closed session by its closing reason, so the
 		// caller opens a new session on the user's next request.
 		return VerifiedAgent{}, ReasonError(closed, "the broker session is closed")
 	case !open:
-		return VerifiedAgent{}, credentialDenied("the broker session is closed")
+		return VerifiedAgent{}, deniedError("the broker session is closed")
 	}
-	return VerifiedAgent{Agent: AgentRef{Subject: cred.subject}, AgentID: b.agentID, ExpiresAt: cred.expiresAt}, nil
+	return verifiedAgent(cred, agentID), nil
+}
+
+// verifiedAgent is the agent cred, a verified credential, identifies:
+// the registered instance with ag_ identifier agentID, whose SPIFFE ID is
+// cred's subject and becomes act.sub.
+func verifiedAgent(cred verifiedCredential, agentID string) VerifiedAgent {
+	return VerifiedAgent{
+		Agent:     AgentRef{Subject: cred.subject},
+		AgentID:   agentID,
+		ActorID:   cred.subject,
+		ExpiresAt: cred.expiresAt,
+	}
+}
+
+// ActorIssuer is the act.iss naming the agents of trustDomain; changing it
+// renames every agent.
+func ActorIssuer(trustDomain string) string { return "spiffe://" + trustDomain }
+
+// VerifyCredentialForOwner implements CredentialVerifier. After the
+// credential's own checks, its subject must be a registered instance whose
+// present session is open and owned by req.Owner, and the credential must
+// have been issued since the instance moved to that session, so a credential
+// from before a session closed does not verify once the instance registers
+// into the session that replaces it. The owner compared is the session's
+// Owner, which its registrations are checked against, not its verified
+// owner: the broker's per-operation checks put the agent in the session whose
+// refresh token AS-1 exchanges, and that session's verified owner equals its
+// Owner. Every refusal after the credential's own checks has the same detail,
+// so an error passed on whole tells AS-1 nothing about the session's state.
+func (b *Broker) VerifyCredentialForOwner(_ context.Context, req VerifyCredentialForOwnerRequest) (VerifiedAgent, error) {
+	if req.Credential.IsZero() || req.Owner.validate() != nil {
+		return VerifiedAgent{}, deniedError("the request has no credential or no valid owner")
+	}
+	t := b.sessions
+	cred, err := b.issuer.verify(req.Credential, t.now())
+	if err != nil {
+		return VerifiedAgent{}, err
+	}
+	t.mu.Lock()
+	rec, registered := t.agents[cred.subject]
+	var current, open, owned bool
+	var agentID string
+	if registered {
+		agentID = rec.agentID
+		_, current = rec.credentials[credentialHash(req.Credential)]
+		if s, ok := t.byID[rec.sessionID]; ok {
+			t.expireLocked(s)
+			open = s.closed == ""
+			owned = s.Owner == req.Owner
+		}
+	}
+	t.mu.Unlock()
+	if !registered || !owned || !current || !open {
+		return VerifiedAgent{}, deniedError("the credential is not current for an open broker session of the owner")
+	}
+	return verifiedAgent(cred, agentID), nil
 }

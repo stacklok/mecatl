@@ -42,6 +42,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,7 +187,8 @@ type Config struct {
 	// project-tier file's reasoning-effort: key is IGNORED with a WARN
 	// (operator-tier only, for consistency — a project cannot raise the model's
 	// reasoning spend). Empty = absent (the resolver returns "" and composition uses
-	// the provider default). The composition layer interprets + clamps the token;
+	// the provider default). The composition layer sends each request the level
+	// its model accepts: this one, or the highest the model lists below it;
 	// permconfig only reads the scalar.
 	ReasoningEffort string `yaml:"reasoning-effort"`
 	// PlanModeAutoApprove is the OPERATOR-TIER plan-mode-auto-approve flag (issue
@@ -659,6 +661,10 @@ type MCPSection struct {
 type MCPBrokerProfile struct {
 	// CallbackURL is required exactly when broker mode contains an OAuth route. It must be an absolute HTTPS URL without userinfo, query, or fragment; an omitted path or / is normalized to /.
 	CallbackURL string `yaml:"callback_url"`
+	// SigningKeyFile is the absolute path of the PEM private key (RSA, or ECDSA on P-256, P-384, or P-521; PKCS #1, SEC 1, or PKCS #8) the embedded MCP gateway's authorization server signs its tokens with, so they survive a restart. mecak8s requires it with the identity broker on and an embedded gateway entry in the identity broker's configuration file, and refuses it otherwise; it must differ from every identity broker key. An Ed25519 key is refused: the gateway cannot verify the tokens it signs. It is read at startup, so a new key takes effect on restart.
+	SigningKeyFile string `yaml:"signing_key_file"`
+	// FallbackKeyFiles are absolute paths of earlier signing keys, PEM private keys of the same types as SigningKeyFile: tokens they signed still verify while they are listed, so the key can rotate. They require SigningKeyFile, and no key may be listed twice, SigningKeyFile included.
+	FallbackKeyFiles []string `yaml:"fallback_key_files"`
 }
 
 // MCPServerProfile is one named Streamable HTTP endpoint and its explicit auth mode.
@@ -676,16 +682,22 @@ type MCPServerProfile struct {
 type MCPAuthProfile struct {
 	// Mode is exactly none, static_bearer, or oauth.
 	Mode string `yaml:"mode"`
-	// StaticBearer names the bearer-token environment reference.
+	// StaticBearer names exactly one bearer-token environment or auth-file reference.
 	StaticBearer *MCPStaticBearerProfile `yaml:"static_bearer"`
 	// OAuth declares the OAuth identity, client, credentials, scopes, and network policy.
 	OAuth *MCPOAuthProfile `yaml:"oauth"`
 }
 
-// MCPStaticBearerProfile contains a reference only, never a bearer-token value.
+// MCPStaticBearerProfile contains exactly one reference only, never a bearer-token value.
 type MCPStaticBearerProfile struct {
-	// TokenEnv is a MECATL_* environment variable name containing the opaque token.
+	// TokenEnv is a deprecated exact MECATL_* environment variable selector.
+	// Prefer TokenRef; the selectors are mutually exclusive.
 	TokenEnv string `yaml:"token_env"`
+	// TokenRef is a lowercase [a-z0-9_]+ logical MCP reference. Resolution uses
+	// MECATL_MCP_TOKEN_ followed by the uppercase reference first, then the matching
+	// mcp entry's api_key in auth.yaml.
+	// It is mutually exclusive with TokenEnv.
+	TokenRef string `yaml:"token_ref"`
 }
 
 // MCPOAuthProfile is the metadata-only OAuth configuration for one server.
@@ -852,6 +864,7 @@ type MCPOAuthNetworkProfile struct {
 
 var (
 	mcpProfileName        = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	mcpLogicalReference   = regexp.MustCompile(`^[a-z0-9_]+$`)
 	mecatlSecretReference = regexp.MustCompile(`^MECATL_[A-Z0-9_]+$`)
 )
 
@@ -876,13 +889,43 @@ func (s *MCPSection) strictFields() map[string]any {
 }
 
 func (b *MCPBrokerProfile) strictFields() map[string]any {
-	return map[string]any{"callback_url": &b.CallbackURL}
+	return map[string]any{"callback_url": &b.CallbackURL, "signing_key_file": &b.SigningKeyFile, "fallback_key_files": &b.FallbackKeyFiles}
 }
 
-// UnmarshalYAML strictly decodes broker-only metadata. Selection-specific
-// validation belongs to the canonical authority resolver.
+// UnmarshalYAML strictly decodes broker-only metadata and checks the signing
+// key paths. Selection-specific validation belongs to the canonical authority
+// resolver.
 func (b *MCPBrokerProfile) UnmarshalYAML(node ast.Node) error {
-	return decodeStrictMapping(node, "mcp.broker", b.strictFields())
+	if err := decodeStrictMapping(node, "mcp.broker", b.strictFields()); err != nil {
+		return err
+	}
+	// An empty value is unset, as in the generated skeleton.
+	if b.SigningKeyFile != "" {
+		if err := validateMCPAbsolutePath("mcp.broker.signing_key_file", b.SigningKeyFile); err != nil {
+			return err
+		}
+	}
+	if len(b.FallbackKeyFiles) != 0 && b.SigningKeyFile == "" {
+		return errors.New("mcp.broker.fallback_key_files requires mcp.broker.signing_key_file")
+	}
+	for i, path := range b.FallbackKeyFiles {
+		if err := validateMCPAbsolutePath(fmt.Sprintf("mcp.broker.fallback_key_files[%d]", i), path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateMCPAbsolutePath refuses an empty, relative, or control-character
+// path.
+func validateMCPAbsolutePath(field, path string) error {
+	if err := validateMCPSafeValue(field, path); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("%s must be absolute", field)
+	}
+	return nil
 }
 
 // UnmarshalYAML strictly decodes and validates an MCP operator section.
@@ -981,7 +1024,7 @@ func (a *MCPAuthProfile) UnmarshalYAML(node ast.Node) error {
 }
 
 func (s *MCPStaticBearerProfile) strictFields() map[string]any {
-	return map[string]any{"token_env": &s.TokenEnv}
+	return map[string]any{"token_env": &s.TokenEnv, "token_ref": &s.TokenRef}
 }
 
 // UnmarshalYAML strictly decodes a static bearer secret reference.
@@ -989,7 +1032,18 @@ func (s *MCPStaticBearerProfile) UnmarshalYAML(node ast.Node) error {
 	if err := decodeStrictMapping(node, "mcp.servers[].auth.static_bearer", s.strictFields()); err != nil {
 		return err
 	}
-	return validateMCPSecretRef("mcp.servers[].auth.static_bearer.token_env", s.TokenEnv)
+	hasEnv := mappingHasKey(node, "token_env")
+	hasRef := mappingHasKey(node, "token_ref")
+	if hasEnv == hasRef {
+		return errors.New("mcp.servers[].auth.static_bearer requires exactly one of token_env or token_ref")
+	}
+	if hasEnv {
+		return validateMCPSecretRef("mcp.servers[].auth.static_bearer.token_env", s.TokenEnv)
+	}
+	if !mcpLogicalReference.MatchString(s.TokenRef) {
+		return errors.New("mcp.servers[].auth.static_bearer.token_ref must match [a-z0-9_]+")
+	}
+	return nil
 }
 
 func (o *MCPOAuthProfile) strictFields() map[string]any {
@@ -1791,6 +1845,13 @@ type ModelsSection struct {
 	// → total context token override map. It is intentionally not a selector map:
 	// aliases and slots are resolved before this lookup, and project values are ignored.
 	ContextWindows ContextWindows `yaml:"context_windows"`
+	// EffortLevels is the OPERATOR-TIER exact provider ID → exact final model ID →
+	// effort levels map, for models whose levels mecatl can't learn or learns
+	// wrongly. Each list names the levels the model accepts, from low, medium,
+	// high, xhigh and max; an empty list means the model takes no effort. An entry
+	// takes precedence over the live model listing and the embedded catalog.
+	// Aliases and slots are resolved before this lookup, and project values are ignored.
+	EffortLevels EffortLevels `yaml:"effort_levels"`
 }
 
 // ContextWindows is the operator-owned exact provider → final model → token map.
@@ -1800,55 +1861,110 @@ type ContextWindows map[string]map[string]int
 
 // UnmarshalYAML decodes and validates each configured context window with its full path.
 func (c *ContextWindows) UnmarshalYAML(node ast.Node) error {
-	mapping, ok := permconfigMapping(node)
-	if !ok {
-		return fmt.Errorf("models.context_windows: must be a mapping")
-	}
-	out := make(ContextWindows, len(mapping.Values))
-	for _, providerEntry := range mapping.Values {
-		provider, stringProvider := permconfigMappingKey(providerEntry.Key)
-		if !stringProvider {
-			return fmt.Errorf("models.context_windows: provider key must be a string")
+	out, err := decodeProviderModelMap(node, "models.context_windows", "model-to-token", func(path string, value ast.Node) (int, error) {
+		if _, integer := value.(*ast.IntegerNode); !integer {
+			return 0, fmt.Errorf("%s: context window must be an integer", path)
 		}
-		if strings.TrimSpace(provider) == "" {
-			return fmt.Errorf("models.context_windows: provider key must not be empty")
+		var tokens int
+		if err := yaml.NewDecoder(bytes.NewReader(nil)).DecodeFromNode(value, &tokens); err != nil {
+			return 0, fmt.Errorf("%s: context window must be a runtime-representable integer: %w", path, err)
 		}
-		if _, duplicate := out[provider]; duplicate {
-			return fmt.Errorf("models.context_windows.%s: duplicate provider key", provider)
+		if tokens <= 0 || tokens > MaxContextWindowTokens {
+			return 0, fmt.Errorf("%s: context window must be between 1 and %d tokens", path, MaxContextWindowTokens)
 		}
-		modelsNode, mappingModels := permconfigMapping(providerEntry.Value)
-		if !mappingModels {
-			return fmt.Errorf("models.context_windows.%s: must be a model-to-token mapping", provider)
-		}
-		models := make(map[string]int, len(modelsNode.Values))
-		for _, modelEntry := range modelsNode.Values {
-			model, stringModel := permconfigMappingKey(modelEntry.Key)
-			if !stringModel {
-				return fmt.Errorf("models.context_windows.%s: model key must be a string", provider)
-			}
-			path := fmt.Sprintf("models.context_windows.%s.%s", provider, model)
-			if strings.TrimSpace(model) == "" {
-				return fmt.Errorf("%s: model key must not be empty", path)
-			}
-			if _, duplicate := models[model]; duplicate {
-				return fmt.Errorf("%s: duplicate model key", path)
-			}
-			if _, integer := modelEntry.Value.(*ast.IntegerNode); !integer {
-				return fmt.Errorf("%s: context window must be an integer", path)
-			}
-			var tokens int
-			if err := yaml.NewDecoder(bytes.NewReader(nil)).DecodeFromNode(modelEntry.Value, &tokens); err != nil {
-				return fmt.Errorf("%s: context window must be a runtime-representable integer: %w", path, err)
-			}
-			if tokens <= 0 || tokens > MaxContextWindowTokens {
-				return fmt.Errorf("%s: context window must be between 1 and %d tokens", path, MaxContextWindowTokens)
-			}
-			models[model] = tokens
-		}
-		out[provider] = models
+		return tokens, nil
+	})
+	if err != nil {
+		return err
 	}
 	*c = out
 	return nil
+}
+
+// EffortLevelTokens are the effort levels models.effort_levels accepts, in order.
+var EffortLevelTokens = []string{"low", "medium", "high", "xhigh", "max"}
+
+// EffortLevels is the operator-owned exact provider → final model → effort levels
+// map. An empty list declares that the model takes no effort.
+type EffortLevels map[string]map[string][]string
+
+// UnmarshalYAML decodes each configured list with its full path, rejecting a
+// level outside EffortLevelTokens and a repeated level.
+func (e *EffortLevels) UnmarshalYAML(node ast.Node) error {
+	out, err := decodeProviderModelMap(node, "models.effort_levels", "model-to-levels", func(path string, value ast.Node) ([]string, error) {
+		sequence, ok := value.(*ast.SequenceNode)
+		if !ok {
+			return nil, fmt.Errorf("%s: effort levels must be a list", path)
+		}
+		levels := make([]string, 0, len(sequence.Values))
+		for _, item := range sequence.Values {
+			level, ok := item.(*ast.StringNode)
+			if !ok {
+				return nil, fmt.Errorf("%s: effort level must be a string", path)
+			}
+			if !slices.Contains(EffortLevelTokens, level.Value) {
+				return nil, fmt.Errorf("%s: unknown effort level; use %s", path, strings.Join(EffortLevelTokens, ", "))
+			}
+			if slices.Contains(levels, level.Value) {
+				return nil, fmt.Errorf("%s: duplicate effort level", path)
+			}
+			levels = append(levels, level.Value)
+		}
+		return levels, nil
+	})
+	if err != nil {
+		return err
+	}
+	*e = out
+	return nil
+}
+
+// decodeProviderModelMap decodes an operator-tier provider ID → model ID map,
+// rejecting non-string, empty and duplicate keys with the entry's full path.
+// leafKind names the expected per-provider mapping in errors.
+func decodeProviderModelMap[V any](node ast.Node, section, leafKind string, decodeLeaf func(path string, value ast.Node) (V, error)) (map[string]map[string]V, error) {
+	mapping, ok := permconfigMapping(node)
+	if !ok {
+		return nil, fmt.Errorf("%s: must be a mapping", section)
+	}
+	out := make(map[string]map[string]V, len(mapping.Values))
+	for _, providerEntry := range mapping.Values {
+		provider, stringProvider := permconfigMappingKey(providerEntry.Key)
+		if !stringProvider {
+			return nil, fmt.Errorf("%s: provider key must be a string", section)
+		}
+		if strings.TrimSpace(provider) == "" {
+			return nil, fmt.Errorf("%s: provider key must not be empty", section)
+		}
+		if _, duplicate := out[provider]; duplicate {
+			return nil, fmt.Errorf("%s.%s: duplicate provider key", section, provider)
+		}
+		modelsNode, mappingModels := permconfigMapping(providerEntry.Value)
+		if !mappingModels {
+			return nil, fmt.Errorf("%s.%s: must be a %s mapping", section, provider, leafKind)
+		}
+		models := make(map[string]V, len(modelsNode.Values))
+		for _, modelEntry := range modelsNode.Values {
+			model, stringModel := permconfigMappingKey(modelEntry.Key)
+			if !stringModel {
+				return nil, fmt.Errorf("%s.%s: model key must be a string", section, provider)
+			}
+			path := fmt.Sprintf("%s.%s.%s", section, provider, model)
+			if strings.TrimSpace(model) == "" {
+				return nil, fmt.Errorf("%s: model key must not be empty", path)
+			}
+			if _, duplicate := models[model]; duplicate {
+				return nil, fmt.Errorf("%s: duplicate model key", path)
+			}
+			value, err := decodeLeaf(path, modelEntry.Value)
+			if err != nil {
+				return nil, err
+			}
+			models[model] = value
+		}
+		out[provider] = models
+	}
+	return out, nil
 }
 
 // RouterSection is the `models.router:` operator-tier subtree:
@@ -2015,6 +2131,7 @@ func (m *ModelsSection) strictFields() map[string]any {
 		"allowlist":        &m.Allowlist,
 		"router":           newPermconfigNodePointer(&m.Router),
 		"context_windows":  &m.ContextWindows,
+		"effort_levels":    &m.EffortLevels,
 	}
 }
 
@@ -2059,6 +2176,12 @@ type GuardrailsSection struct {
 	// guardrail checker (an unsafe verdict denies; a checker error fails closed
 	// to the write-escape Ask). Default false = the un-routed posture table.
 	Escape bool `yaml:"escape"`
+	// YoloAdvisory opts yolo-mode sessions in to advisory guardrail review. By
+	// default a yolo-mode session calls no checker. When true, each matching
+	// review runs in the background: the tool never waits for the verdict, is
+	// never blocked or held, and a checker failure never fails closed. Findings
+	// appear as advisory guardrail events. Other modes are unaffected.
+	YoloAdvisory bool `yaml:"yoloAdvisory"`
 	// Rules is the guardrail rule list.
 	Rules []GuardrailRuleSpec `yaml:"rules"`
 }
@@ -2108,6 +2231,7 @@ func (g *GuardrailsSection) strictFields() map[string]any {
 		"defaultMode":   &g.DefaultMode,
 		"taskWindow":    &g.TaskWindow,
 		"escape":        &g.Escape,
+		"yoloAdvisory":  &g.YoloAdvisory,
 		"rules":         &g.Rules,
 	}
 }

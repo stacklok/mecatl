@@ -1,6 +1,7 @@
 package client
 
 import (
+	"reflect"
 	"testing"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
@@ -115,7 +116,7 @@ func TestCapabilitiesFrom(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := capabilitiesFrom(tc.in); got != tc.want {
+			if got := capabilitiesFrom(tc.in); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("capabilitiesFrom(%v) = %+v, want %+v", tc.in, got, tc.want)
 			}
 		})
@@ -159,6 +160,11 @@ func TestResolvedModelFrom(t *testing.T) {
 			name: "populated maps each field",
 			in:   &mecatlv1.ResolvedModel{ProviderId: "openai", ModelId: "gpt-5", ContextWindow: 400000},
 			want: ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ContextWindow: 400000},
+		},
+		{
+			name: "requested effort maps beside the applied one",
+			in:   &mecatlv1.ResolvedModel{ProviderId: "openai", ModelId: "gpt-5", ReasoningEffort: "", RequestedReasoningEffort: "max"},
+			want: ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", RequestedReasoningEffort: "max"},
 		},
 		{
 			name: "passthrough model id with no provider still maps",

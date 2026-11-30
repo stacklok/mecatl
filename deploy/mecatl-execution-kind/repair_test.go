@@ -14,7 +14,6 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func scriptRange(t *testing.T, file, start, end string) string {
@@ -31,28 +30,47 @@ func scriptRange(t *testing.T, file, start, end string) string {
 	return body[i:j]
 }
 
-func TestProductionKindUsesShorterSyncPeriodsOnlyInFixture(t *testing.T) {
-	create := scriptRange(t, "run.sh", "kind_config=\n", "\nphase_done cluster")
+func TestKindSyncPeriodsAndDiskPreflight(t *testing.T) {
+	create := scriptRange(t, "run.sh", "kind_config=\"$state/kind.yaml\"\n", "\nphase_done cluster")
+	image := "docker.io/kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
+	stubs := `kind() { printf '%s\n' "$*" > "$state/kind-args"; }
+docker() {
+  [ "$*" = "run --rm --entrypoint df ` + image + ` -Pk /" ] || exit 99
+  printf 'Filesystem 1024-blocks Used Available\n/ 1 1 %s\n' "$FREE_KIB"
+}
+`
 	for _, profile := range []string{"production", "development"} {
 		t.Run(profile, func(t *testing.T) {
 			state := t.TempDir()
-			out, err := runStep(t, state, "kind() { :; }\n"+create,
-				"state="+state, "cluster=owned", "kubeconfig="+filepath.Join(state, "kubeconfig"), "MECATL_EXECUTION_QUAL_PROFILE="+profile)
+			out, err := runStep(
+				t,
+				state,
+				stubs+create,
+				"state="+state,
+				"cluster=owned",
+				"runtime=docker",
+				"FREE_KIB=99999999",
+				"kubeconfig="+filepath.Join(state, "kubeconfig"),
+				"MECATL_EXECUTION_QUAL_PROFILE="+profile,
+			)
 			if err != nil {
 				t.Fatalf("render kind cluster config: %v: %s", err, out)
 			}
-			data, err := os.ReadFile(filepath.Join(state, "kind.yaml"))
-			if profile == "development" {
-				if !os.IsNotExist(err) {
-					t.Fatalf("development fixture unexpectedly wrote Kind config: %v", err)
-				}
-				return
+			args, err := os.ReadFile(filepath.Join(state, "kind-args"))
+			if err != nil {
+				t.Fatal(err)
 			}
+			want := "create cluster --name owned --image " + image + " --config " + filepath.Join(state, "kind.yaml") + " --kubeconfig " + filepath.Join(state, "kubeconfig") + "\n"
+			if string(args) != want {
+				t.Fatalf("kind args = %q, want %q", args, want)
+			}
+			data, err := os.ReadFile(filepath.Join(state, "kind.yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			var cluster struct {
-				Nodes []struct {
+				Networking map[string]any `yaml:"networking"`
+				Nodes      []struct {
 					Role                 string   `yaml:"role"`
 					KubeadmConfigPatches []string `yaml:"kubeadmConfigPatches"`
 				} `yaml:"nodes"`
@@ -60,19 +78,28 @@ func TestProductionKindUsesShorterSyncPeriodsOnlyInFixture(t *testing.T) {
 			if err := yaml.Unmarshal(data, &cluster); err != nil {
 				t.Fatal(err)
 			}
-			if len(cluster.Nodes) != 1 || cluster.Nodes[0].Role != "control-plane" || len(cluster.Nodes[0].KubeadmConfigPatches) != 2 {
-				t.Fatalf("production Kind sync patches missing: %+v", cluster.Nodes)
+			patches := 1
+			if profile == "production" {
+				patches = 2
 			}
-			var patch struct {
-				APIVersion    string `yaml:"apiVersion"`
-				Kind          string `yaml:"kind"`
-				SyncFrequency string `yaml:"syncFrequency"`
+			if (cluster.Networking != nil) != (profile == "production") {
+				t.Fatalf("%s Kind networking = %v", profile, cluster.Networking)
 			}
-			if err := yaml.Unmarshal([]byte(cluster.Nodes[0].KubeadmConfigPatches[0]), &patch); err != nil {
-				t.Fatal(err)
+			if len(cluster.Nodes) != 1 || cluster.Nodes[0].Role != "control-plane" || len(cluster.Nodes[0].KubeadmConfigPatches) != patches {
+				t.Fatalf("%s Kind sync patches = %+v", profile, cluster.Nodes)
 			}
-			if patch.APIVersion != "kubelet.config.k8s.io/v1beta1" || patch.Kind != "KubeletConfiguration" || patch.SyncFrequency != "5s" {
-				t.Fatalf("production Kind kubelet patch = %+v", patch)
+			if profile == "production" {
+				var patch struct {
+					APIVersion    string `yaml:"apiVersion"`
+					Kind          string `yaml:"kind"`
+					SyncFrequency string `yaml:"syncFrequency"`
+				}
+				if err := yaml.Unmarshal([]byte(cluster.Nodes[0].KubeadmConfigPatches[0]), &patch); err != nil {
+					t.Fatal(err)
+				}
+				if patch.APIVersion != "kubelet.config.k8s.io/v1beta1" || patch.Kind != "KubeletConfiguration" || patch.SyncFrequency != "5s" {
+					t.Fatalf("production Kind kubelet patch = %+v", patch)
+				}
 			}
 			var controller struct {
 				APIVersion        string `yaml:"apiVersion"`
@@ -81,13 +108,57 @@ func TestProductionKindUsesShorterSyncPeriodsOnlyInFixture(t *testing.T) {
 					ExtraArgs map[string]string `yaml:"extraArgs"`
 				} `yaml:"controllerManager"`
 			}
-			if err := yaml.Unmarshal([]byte(cluster.Nodes[0].KubeadmConfigPatches[1]), &controller); err != nil {
+			if err := yaml.Unmarshal([]byte(cluster.Nodes[0].KubeadmConfigPatches[patches-1]), &controller); err != nil {
 				t.Fatal(err)
 			}
 			if controller.APIVersion != "kubeadm.k8s.io/v1beta3" || controller.Kind != "ClusterConfiguration" || len(controller.ControllerManager.ExtraArgs) != 1 || controller.ControllerManager.ExtraArgs["resource-quota-sync-period"] != "10s" {
-				t.Fatalf("production Kind controller-manager patch = %+v", controller)
+				t.Fatalf("%s Kind controller-manager patch = %+v", profile, controller)
 			}
 		})
+	}
+	for name, tc := range map[string]struct{ stubs, want string }{
+		"low disk":      {stubs, "under 15 GiB free"},
+		"probe failure": {stubs + "docker() { return 125; }\n", "could not probe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			out, err := runStep(
+				t,
+				state,
+				tc.stubs+create,
+				"state="+state,
+				"cluster=owned",
+				"runtime=docker",
+				"FREE_KIB=1048576",
+				"kubeconfig="+filepath.Join(state, "kubeconfig"),
+			)
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("%s was not refused: %v: %s", name, err, out)
+			}
+			if _, err := os.Stat(filepath.Join(state, "kind-args")); !os.IsNotExist(err) {
+				t.Fatalf("%s still created the cluster: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestResumeInspectsWithConfiguredRuntime(t *testing.T) {
+	resume := scriptRange(t, "run.sh", "if [ -n \"$resume\" ]; then\n", "\nkubeconfig=\"$state/kubeconfig\"")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(root, ".scratch/k8s-execution/run")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cluster := "mecatl-execution-qual-x"
+	writeFixture(t, filepath.Join(state, "kubeconfig"), "", 0o600)
+	writeFixture(t, filepath.Join(state, "ownership"), "cluster="+cluster+"\nruntime=docker\nprofile=development\nkubeconfig="+state+"/kubeconfig\ncontext=kind-"+cluster+"\n", 0o600)
+	stub := "docker() { [ \"$1 $2\" = \"inspect " + cluster + "-control-plane\" ] && printf '%s\\n' " + cluster + "; }\n"
+	out, err := runStep(t, root, stub+resume, "root="+root, "resume="+state, "runtime=docker")
+	if err != nil {
+		t.Fatalf("docker resume rejected: %v: %s", err, out)
 	}
 }
 
@@ -195,30 +266,30 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 	}
 }
 
-func TestIncompatibleDerivativeProtocolFixture(t *testing.T) {
-	fixture, err := filepath.Abs("fixture/derivative/incompatible-protocol")
+func TestIncompatibleDerivativeFixtureDropsCommandsService(t *testing.T) {
+	script, err := os.ReadFile("fixture/derivative/incompatible-protocol")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workspace := t.TempDir()
-	sentinel := filepath.Join(workspace, "sentinel")
-	if err := os.WriteFile(sentinel, []byte("retained\n"), 0o600); err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	server := filepath.Join(root, "server")
+	writeFixture(t, server, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", 0o700)
+	fixture := filepath.Join(root, "fixture")
+	const installed = "/usr/local/libexec/mecatl-executor-server"
+	if !strings.Contains(string(script), installed) {
+		t.Fatal("fixture no longer wraps the installed executor server")
 	}
-	cmd := exec.Command("sh", fixture)
-	cmd.Dir = workspace
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + workspace}
-	cmd.Stdin = strings.NewReader("{\"operation\":\"command.start\",\"command\":\"printf corrupted > sentinel\"}\n")
-	out, err := cmd.Output()
+	writeFixture(t, fixture, strings.ReplaceAll(string(script), installed, server), 0o700)
+	out, err := exec.Command("sh", fixture, "serve", "-listen=:1", "-files", "-commands",
+		"-max-file-bytes=1").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var envelope executionenv.ExecutorEnvelope
-	if err := executionenv.DecodeStrict(out, &envelope); err == nil {
-		t.Fatalf("negative fixture produced compatible protocol: %s", out)
+	if got := string(out); got != "serve\n-listen=:1\n-files\n-max-file-bytes=1\n" {
+		t.Fatalf("server arguments=%q", got)
 	}
-	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "retained\n" {
-		t.Fatal("negative fixture executed the request")
+	if exec.Command("sh", fixture).Run() == nil {
+		t.Fatal("fixture accepted a mode other than serve")
 	}
 }
 
@@ -291,7 +362,10 @@ func TestQualificationEarlyFailureStopsBuildBeforeDiagnostics(t *testing.T) {
 	writeFixture(t, filepath.Join(root, "deploy/mecatl-execution-kind/collect-failure.sh"), "#!/bin/sh\nprintf 'collect\\n' >> \"$HOME/events\"\n", 0o700)
 	started := time.Now()
 	out, err := runStep(t, root, "set -eu\nkind() { printf 'delete\\n' >> \"$HOME/events\"; }\n"+cleanup+"\n"+build+`
-while [ ! -f "$HOME/events" ]; do sleep 0.01; done
+waited=0
+while [ ! -f "$HOME/events" ]; do
+	waited=$((waited + 1)); [ "$waited" -lt 300 ] || exit 99; sleep 0.01
+done
 exit 17
 `, "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"), "root="+root, "state="+filepath.Join(root, "state"), "cluster=owned", "kubeconfig="+filepath.Join(root, "state/kubeconfig"), "context=kind-owned", "MECATL_EXECUTION_DEV_TOOLBOX=", "MECATL_EXECUTION_QUAL_CI=1")
 	var exit *exec.ExitError
@@ -438,6 +512,7 @@ esac
 `, 0o700)
 			writeFixture(t, filepath.Join(root, "bin/kind"), prefix+"printf 'load\\n' >> \"$HOME/events\"\n", 0o700)
 			writeFixture(t, filepath.Join(root, "bin/ko"), prefix+`
+test "$KO_DEFAULTPLATFORMS" = linux/amd64
 printf 'build\n' >> "$HOME/events"
 case "$*" in *mecatl-execution-provider*) printf 'ko.local/provider:head\n' ;; *mecak8s*) printf 'ko.local/agent:head\n' ;; *) exit 99 ;; esac
 `, 0o700)
@@ -453,6 +528,7 @@ esac
 if [ "$1" = --kubeconfig ]; then shift 4; fi
 case "$*" in
 'config current-context') printf 'kind-`+cluster+`\n' ;;
+'get node -o jsonpath={.items[0].status.nodeInfo.architecture}') printf 'amd64' ;;
 'config view '*)
   marker=stable; test "$fault" != config || marker=drift
   printf '{"clusters":[{"name":"owned","cluster":{"server":"%s"}}],"users":[{"name":"owned","user":{"client-certificate-data":"DATA+OMITTED","client-key-data":"DATA+OMITTED"}}]}\n' "$marker" ;;
@@ -832,7 +908,7 @@ func TestProductionPublishesOwnershipBeforePartialCreation(t *testing.T) {
 				}
 			}
 			writeFixture(t, filepath.Join(scripts, "run.sh"), string(data), 0o700)
-			writeFixture(t, filepath.Join(bin, "docker"), "#!/bin/sh\nexit 99\n", 0o700)
+			writeFixture(t, filepath.Join(bin, "docker"), "#!/bin/sh\n[ \"$1\" = run ] || exit 99\nprintf 'F\\n/ 1 1 99999999\\n'\n", 0o700)
 			writeFixture(t, filepath.Join(root, "fault"), fault+"\n", 0o600)
 			writeFixture(t, filepath.Join(bin, "kind"), `#!/bin/sh
 set -eu

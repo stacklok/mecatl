@@ -18,7 +18,18 @@ import (
 type templateBackend interface {
 	CatalogTemplates() []*executionv1.TemplateCatalogItem
 	ValidateTemplate(context.Context, string, string) (Profile, error)
-	EnsurePendingOwnedRevision(context.Context, string, string, executionenv.Owner, string, string, string, string, string) (Allocation, error)
+	EnsurePendingOwnedRevision(
+		context.Context,
+		string,
+		string,
+		executionenv.Owner,
+		string,
+		string,
+		string,
+		string,
+		string,
+		[]string,
+	) (Allocation, error)
 }
 
 func templateAllowed(c authenticatedClient, id string) bool {
@@ -30,7 +41,8 @@ func (s *Store) CatalogTemplates() []*executionv1.TemplateCatalogItem {
 	var items []*executionv1.TemplateCatalogItem
 	for id, revisions := range s.profiles.revisions {
 		for revision := range revisions {
-			if _, ok := s.profiles.selectRevision(id, revision); !ok {
+			profile, ok := s.profiles.selectRevision(id, revision)
+			if !ok {
 				continue
 			}
 			display := s.profiles.catalog[id][revision]
@@ -42,7 +54,14 @@ func (s *Store) CatalogTemplates() []*executionv1.TemplateCatalogItem {
 					extensions[namespace+"/"+key] = value
 				}
 			}
-			items = append(items, &executionv1.TemplateCatalogItem{Template: &executionv1.TemplateSelector{Id: id, Revision: revision}, Name: display.Name, Description: display.Description, DisplayToken: "v1-" + hex.EncodeToString(sum[:]), Extensions: extensions, Capabilities: []string{"filesystem", "foreground-command"}})
+			items = append(items, &executionv1.TemplateCatalogItem{
+				Template:     &executionv1.TemplateSelector{Id: id, Revision: revision},
+				Name:         display.Name,
+				Description:  display.Description,
+				DisplayToken: "v1-" + hex.EncodeToString(sum[:]),
+				Extensions:   extensions,
+				Capabilities: slices.Clone(profile.Spec.Capabilities),
+			})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -60,7 +79,14 @@ func (s *Store) ValidateTemplate(_ context.Context, id, revision string) (Profil
 	if !ok {
 		return Profile{}, &executionenv.Error{Code: executionenv.CodeNotFound, Message: "execution template not found"}
 	}
-	return Profile{Name: id, Digest: p.Digest, MaxFileBytes: p.Spec.MaxFileBytes, MaxCommandBytes: p.Spec.MaxCommandBytes, MaxCommandDuration: p.Spec.MaxCommandDuration, Capabilities: []string{"filesystem", "foreground-command"}}, nil
+	return Profile{
+		Name:               id,
+		Digest:             p.Digest,
+		MaxFileBytes:       p.Spec.MaxFileBytes,
+		MaxCommandBytes:    p.Spec.MaxCommandBytes,
+		MaxCommandDuration: p.Spec.MaxCommandDuration,
+		Capabilities:       slices.Clone(p.Spec.Capabilities),
+	}, nil
 }
 
 // ListExecutionTemplates returns the caller's allowed selectable template catalog.
@@ -129,7 +155,18 @@ func (h *Handler) EnsureTemplate(ctx context.Context, q *executionv1.EnsureTempl
 	// Authorization and revision eligibility are checked again by Ensure's store
 	// immediately before allocation, not inferred from a previous catalog read.
 	fp := fingerprint(c.id, ownerHash(owner), q.BindingId, selector.Id, selector.Revision)
-	a, err := backend.EnsurePendingOwnedRevision(ctx, c.id, ownerHash(owner), owner, q.BindingId, selector.Id, selector.Revision, fp, q.OperationId)
+	a, err := backend.EnsurePendingOwnedRevision(
+		ctx,
+		c.id,
+		ownerHash(owner),
+		owner,
+		q.BindingId,
+		selector.Id,
+		selector.Revision,
+		fp,
+		q.OperationId,
+		q.GetCapabilities(),
+	)
 	if err != nil {
 		if h.cfg.Diagnostics != nil {
 			h.cfg.Diagnostics.Log(ctx, port.LevelWarn, "execution backend failure", "operation", "ensure_template", "reason", backendReasonClass(err))

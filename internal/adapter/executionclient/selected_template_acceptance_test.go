@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,7 +27,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executionexecutor"
 )
 
 // Keep admission and reference mutations real; control only readiness and lost
@@ -39,12 +39,36 @@ type selectedTemplateBackend struct {
 	publishCommit bool
 }
 
-func (b *selectedTemplateBackend) EnsurePendingOwnedRevision(ctx context.Context, client, hash string, owner executionenv.Owner, binding, id, revision, fp, operation string) (executioncontroller.Allocation, error) {
-	allocation, err := b.admission.Load().EnsurePendingOwnedRevision(ctx, client, hash, owner, binding, id, revision, fp, operation)
+func (b *selectedTemplateBackend) EnsurePendingOwnedRevision(
+	ctx context.Context,
+	client string,
+	hash string,
+	owner executionenv.Owner,
+	binding string,
+	id string,
+	revision string,
+	fp string,
+	operation string,
+	capabilities []string,
+) (executioncontroller.Allocation, error) {
+	allocation, err := b.admission.Load().EnsurePendingOwnedRevision(
+		ctx,
+		client,
+		hash,
+		owner,
+		binding,
+		id,
+		revision,
+		fp,
+		operation,
+		capabilities,
+	)
 	if err != nil {
 		return allocation, err
 	}
-	patch := []byte(`{"status":{"pod":{"name":"executor"},"pvc":{"name":"retained-workspace","uid":"retained-uid"},"conditions":[{"type":"Ready","status":"True"}]}}`)
+	patch := []byte(`{"status":{` + fakeExecutorStatus +
+		`,"pvc":{"name":"retained-workspace","uid":"retained-uid"}` +
+		`,"conditions":[{"type":"Ready","status":"True"}]}}`)
 	if _, err := b.dyn.Resource(executioncontroller.ExecutionEnvironmentGVR).Namespace("ns").Patch(ctx, allocation.Environment.ID, types.MergePatchType, patch, metav1.PatchOptions{}, "status"); err != nil {
 		return executioncontroller.Allocation{}, err
 	}
@@ -111,7 +135,10 @@ func TestSelectedTemplateListThenDeprecationRejectsAtAllocationSeam(t *testing.T
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	kube := kubefake.NewSimpleClientset()
-	backend := &selectedTemplateBackend{Store: executioncontroller.NewStore(dyn, "ns", profiles, nil).WithKubeClient(kube), dyn: dyn}
+	backend := &selectedTemplateBackend{
+		Store: executioncontroller.NewStore(dyn, "ns", profiles).WithKubeClient(kube),
+		dyn:   dyn,
+	}
 	backend.admission.Store(backend.Store)
 	fixture := startFixture(t, backend, nil)
 	defer fixture.stop()
@@ -128,11 +155,18 @@ func TestSelectedTemplateListThenDeprecationRejectsAtAllocationSeam(t *testing.T
 	svc := selectedTemplateService(t, provider, store, true)
 	ctx := session.WithPrincipal(t.Context(), &session.Principal{Issuer: "issuer", Subject: "alice", GrantType: session.GrantTypeUser})
 	items, _, err := svc.ListExecutionTemplates(ctx)
-	if err != nil || len(items) != 1 || !items[0].DeclaredExecutionFiles || !items[0].DeclaredBuiltInShell {
+	declared := executionenv.TemplateCapabilities()
+	if err != nil || len(items) != 1 || !slices.Equal(items[0].Capabilities, declared) {
 		t.Fatalf("catalog=%+v err=%v", items, err)
 	}
 	// Reload policy after discovery, preserving the same real allocation store.
-	backend.admission.Store(executioncontroller.NewStore(dyn, "ns", explicitIDProfilesWithPolicy(t, true), nil).WithKubeClient(kube))
+	backend.admission.Store(
+		executioncontroller.NewStore(
+			dyn,
+			"ns",
+			explicitIDProfilesWithPolicy(t, true),
+		).WithKubeClient(kube),
+	)
 	selection := server.ExecutionSelection{Kind: server.PlacementSelectorTemplate, ID: items[0].ID, Revision: items[0].Revision}
 	created, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault, server.WithExecutionSelection(selection))
 	if !errors.Is(err, server.ErrPlacementNotFound) || created != nil {
@@ -152,12 +186,6 @@ func TestSelectedTemplateListThenDeprecationRejectsAtAllocationSeam(t *testing.T
 	}
 }
 
-type selectedTemplateExecutor struct{ *executionexecutor.Executor }
-
-func (e selectedTemplateExecutor) Execute(ctx context.Context, _ string, q executionenv.ExecutorRequest) (executionenv.ExecutorResponse, error) {
-	return e.Executor.Execute(ctx, q)
-}
-
 func TestSelectedTemplateAmbiguousPublicationRetainsReferenceAndRecovers(t *testing.T) {
 	for _, shared := range []bool{true, false} {
 		for _, failure := range []string{"session_published", "commit_pending", "commit_published"} {
@@ -168,15 +196,15 @@ func TestSelectedTemplateAmbiguousPublicationRetainsReferenceAndRecovers(t *test
 				if err := os.WriteFile(filepath.Join(workspace, "sentinel"), []byte("retained workspace\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				executor, err := executionexecutor.New(workspace, executionexecutor.Limits{})
-				if err != nil {
-					t.Fatal(err)
+				executor := osfsExecutor(t, workspace)
+				backend := &selectedTemplateBackend{
+					Store:         executioncontroller.NewStore(dyn, "ns", profiles),
+					dyn:           dyn,
+					publishCommit: failure == "commit_published",
 				}
-				defer executor.Close()
-				backend := &selectedTemplateBackend{Store: executioncontroller.NewStore(dyn, "ns", profiles, selectedTemplateExecutor{executor}), dyn: dyn, publishCommit: failure == "commit_published"}
 				backend.admission.Store(backend.Store)
 				backend.loseCommit.Store(failure != "session_published")
-				fixture := startFixture(t, backend, nil)
+				fixture := startFixture(t, backend, nil, executor)
 				defer fixture.stop()
 				client, err := New(fixture.endpoint, fixture.clientTLS)
 				if err != nil {
@@ -247,9 +275,9 @@ func TestSelectedTemplateAmbiguousPublicationRetainsReferenceAndRecovers(t *test
 					t.Fatal(err)
 				}
 				rc := executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: string(recovered.ID), RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
-				content, err := client.File(ctx, executionenv.FileRequest{Context: rc, Operation: executionenv.OpFileRead, Path: "sentinel"})
-				if err != nil || string(content.Data) != "retained workspace\n" {
-					t.Fatalf("recovered workspace lost sentinel: %q, %v", content.Data, err)
+				content, err := client.Workspace(rc).Read(ctx, "sentinel")
+				if err != nil || string(content) != "retained workspace\n" {
+					t.Fatalf("recovered workspace lost sentinel: %q, %v", content, err)
 				}
 				if err := client.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: claim.Environment, Owner: owner, BindingID: string(recovered.ID), RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "release-recovered"}); err != nil {
 					t.Fatal(err)

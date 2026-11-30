@@ -38,6 +38,8 @@ Before installation, prepare:
   continues to own their contents.
 - A `mecak8s` client mTLS Secret containing `ca.crt`, `tls.crt`, and `tls.key`,
   issued with the [required SAN, EKU, and trust configuration](#prepare-platform-managed-tls-and-client-policy).
+- A provider client certificate Secret for connections to executor Pods, in the
+  provider namespace, issued by the same platform PKI.
 - Provider-client pod and namespace selectors, API-server CIDRs, and DNS
   resolver CIDRs.
 
@@ -56,9 +58,9 @@ For the **`v1-` execution-template contract**, preserve these runtime requiremen
 
 | Requirement | Downstream image contract |
 | --- | --- |
-| Executor compatibility | Keep `/mecatl-executor` from the selected release. The provider API version is `execution-grpc/1`; the private executor stdin/stdout JSON protocol has no separate version negotiation. Pair provider and executor from the same release and requalify upgrades rather than assuming cross-release helper compatibility. |
+| Executor compatibility | Keep `/mecatl-executor` from the selected release. The provider calls the executor's private gRPC server, which has no separate version negotiation. Pair provider and executor from the same release and requalify upgrades rather than assuming cross-release helper compatibility. |
 | Identity | The Pod runs as UID **65532**, GID **65532**, with filesystem group **65532**. Added programs must be executable by that identity without privilege escalation or Linux capabilities. |
-| Shell and startup | Keep `/bin/sh` and a `sleep` utility supporting `sleep infinity` on the image's startup PATH. The provider overrides the container command with `/bin/sh -c 'trap : TERM INT; sleep infinity & wait'`; the shell must support `trap`, background jobs, and `wait`. |
+| Startup | The provider overrides the image entrypoint and runs `/mecatl-executor serve` as the container's main process, listening on TCP port 7443, with readiness on port 7444. Kubernetes restarts the container in the same Pod if the server exits. Keep `/bin/sh`; foreground commands use it. |
 | Writable paths | `/workspace` is the retained workspace PVC; `/tmp` is a size-bounded ephemeral `emptyDir`. The image root filesystem is read-only. Put caches and generated files on those writable mounts, and install utilities into the image at build time. Image contents under the mount points are hidden by the mounts. |
 | Foreground commands | The executor invokes `/bin/sh -c` in `/workspace` with only `HOME=/workspace`, `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, `TMPDIR=/tmp`, and `GOTMPDIR=/tmp`. Image `ENV` additions and provider credentials are not inherited by these commands. |
 
@@ -141,6 +143,13 @@ recipes:
     maxCommandBytes: 1048576
     maxCommandDuration: 5m
 ```
+
+An optional `capabilities` list declares the most access the template's
+environments provide: `filesystem` for the file tools and `foreground-command`
+for `Shell`. Omit it to declare both. Validation requires both, so it rejects an
+empty list, an unknown name, a duplicate, or a single capability. The revision
+covers the set rather than its spelling: listing the names in either order or
+omitting the field produces the same revision.
 
 Generate a new values file and validate it independently:
 
@@ -249,6 +258,10 @@ provider:
         "administratorFor": ["spiffe://cluster.example.com/ns/mecatl/sa/mecak8s"]
       }]
     }
+  executorClientTLS:
+    secretName: <PROVIDER_EXECUTOR_CLIENT_SECRET>
+    uri: spiffe://cluster.example.com/ns/<NAMESPACE>/sa/mecatl-execution
+    caSecretName: <EXECUTOR_CA_SECRET>
   clientIngressSelectors:
     - namespaceLabels: { kubernetes.io/metadata.name: <CLIENT_NAMESPACE> }
       podLabels: { app.kubernetes.io/name: mecak8s }
@@ -299,6 +312,48 @@ throughput guarantee. A large declared quota cannot override either byte limit.
 Retain each ID's reservation ledger; missing or inconsistent capacity authority
 requires trusted-state recovery, never a reset or copied reservations.
 
+### Set withdrawal intervals
+
+Three intervals bound how quickly withdrawn
+[execution authority](/features/security-and-execution/execution-environments.md#withdrawal-timing)
+takes effect on calls already running. Shorter intervals withdraw access sooner
+at the cost of more traffic between the provider, the Kubernetes API, and
+executor Pods. Set the first two in `execution-values.yaml`; the defaults are:
+
+```yaml title="execution-values.yaml"
+provider:
+  policyRecheckInterval: 10s
+  executorKeepalive:
+    interval: 10s
+    timeout: 10s
+```
+
+`provider.policyRecheckInterval` is how often the provider reauthorizes each
+file and command call it is forwarding, and closes the call once revocation, a
+lapsed run claim, a revoked template, or a client policy or TLS trust change
+refuses it. It accepts `1s` to `60s` or `1m`. Each recheck reads every
+environment with calls in progress and the security authority once, so a
+shorter interval costs more Kubernetes API reads.
+
+When the connection between the provider and an executor Pod breaks, the
+executor stops every command that connection carried. To detect a connection
+that stays open but stops responding, the executor pings the provider after
+`provider.executorKeepalive.interval` without traffic and closes the connection
+when no reply arrives within `provider.executorKeepalive.timeout`, so an
+unresponsive provider is detected in about 20 seconds by default. Each accepts
+whole seconds from `1s` to `600s` or whole minutes from `1m` to `10m`. The
+provider pings executors with the same settings, but no more often than every
+10 seconds, to fail calls to an unresponsive executor. Shorter values stop
+orphaned commands sooner at the cost of more ping traffic. A change applies to
+executor Pods created afterwards; existing Pods keep the timing they started
+with.
+
+The run claim lifetime has no setting. `mecak8s` requests a one-minute claim
+for each run and renews it every 20 seconds; if renewal fails, `mecak8s`
+cancels the run. When a `mecak8s` replica stops renewing, for example because
+it crashed, its claim lapses within a minute and the provider closes the run's
+calls at the next policy recheck.
+
 ## Prepare platform-managed TLS and client policy
 
 The provider's TLS certificate, private key, and client CA bundle come from your
@@ -311,12 +366,73 @@ renewal. Arrange the following before installing:
 | Provider `clients.pem` | PEM CA bundle that trusts the issuing chains of the `mecak8s` and administrator client certificates. |
 | Each client's `tls.crt` and `tls.key` | A matching, currently valid certificate/key pair with client-auth EKU and **exactly one URI SAN** matching its `clients[].uri`. Include the client certificate chain. Use a separate identity for administration. |
 | Each client's `ca.crt` | PEM CA bundle that trusts the provider's serving chain; server DNS verification remains enabled. |
+| Provider executor client `tls.crt` and `tls.key` | A matching, currently valid certificate/key pair with client-auth EKU and exactly one URI SAN equal to `provider.executorClientTLS.uri`. The provider refuses to start without it. |
+| Executor CA bundle | PEM CA bundle that trusts the issuer of the provider executor client certificate. It must be in its own Secret, holding no private key. |
 
 Use a canonical URI with nonempty scheme and host, lowercase scheme and host,
 and no userinfo, query, fragment, or wildcard, for example
 `spiffe://cluster.example.com/ns/mecatl/sa/mecak8s`. The URI is an exact
 allowlist identity; a Kubernetes ServiceAccount name alone does not issue or
 authorize that certificate.
+
+### Executor certificates and provider trust
+
+The provider authenticates itself to executor Pods with the certificate in
+`provider.executorClientTLS`. The chart projects its `certificateKey` and
+`privateKeyKey` into the provider without `subPath`, so renewals take effect in
+place. Each executor Pod mounts the CA bundle from `caSecretName` under
+`caKey`, and the URI from the chart-owned `<FULLNAME>-executor-trust` ConfigMap
+(with the example values, `mecatl-execution-executor-trust`), through a
+projected volume that also updates in place.
+
+The CA Secret must hold no private key. A node can read every Secret its Pods
+reference, so executor Pods referencing a Secret with a key would expose that
+key to every node that runs an executor. The chart therefore refuses a
+`caSecretName` equal to `secretName`, `securitySecretName`, or any
+`securitySources` name. Publish the CA bundle in its own Secret, for example as
+a trust-manager `Bundle` target, rather than reusing the `ca.crt` key that
+cert-manager adds to a certificate's Secret.
+
+```yaml
+provider:
+  executorClientTLS:
+    secretName: provider-executor-client
+    certificateKey: tls.crt
+    privateKeyKey: tls.key
+    uri: spiffe://cluster.example.com/ns/mecatl-execution/sa/mecatl-execution
+    caSecretName: platform-roots
+    caKey: ca.crt
+```
+
+The provider does not hold a signing key. Before it starts an executor Pod, it
+generates a key pair and a self-signed certificate for that environment, stores
+both in an immutable Secret named `executor-tls-<ENVIRONMENT>-<FINGERPRINT>`,
+and records the certificate's SHA-256 fingerprint in the environment's
+`status.serverCertificate`. It adds the executor Pod's UID to that status once
+the Pod exists. A container restart keeps the Pod and its certificate; a
+replacement Pod gets a new Secret and fingerprint. The provider deletes the
+Secret after its Pod is gone during replacement, retirement, and retained
+deletion.
+
+The chart therefore grants the provider `create`, `get`, and `delete` on
+Secrets in its namespace, with no `list`, `watch`, `update`, or `patch`.
+Kubernetes RBAC cannot restrict `create` by name, and the generated names are
+not known in advance, so the grant is namespace-wide. The chart adds a
+`ValidatingAdmissionPolicy` that lets the provider create and delete only
+`kubernetes.io/tls` Secrets named `executor-tls-*` with the
+`execution.mecatl.dev/executor-tls: "true"` label. It requires Kubernetes 1.30
+or later, and installing the chart requires permission to create
+`ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` objects.
+Admission policies don't cover reads, so `get` stays namespace-wide: keep
+unrelated Secrets out of the provider namespace.
+
+Changing `caSecretName`, `caKey`, or `fullnameOverride` changes the executor Pod
+specification. Existing executor Pods then report `ExecutorUnavailable` until
+you [replace them](execution-provider-lifecycle.md#replace-or-retire-an-executor).
+Renewing the certificate or CA bundle under the same Secret and key needs no
+replacement.
+
+### Service and user identity
 
 This mTLS authenticates the **service** connecting to the execution provider.
 The user's identity is the OIDC `(issuer, subject)` verified by `mecak8s` and
@@ -383,9 +499,10 @@ kubectl rollout status deployment/mecatl-execution --namespace <NAMESPACE>
 
 Add the following block to the existing `mecak8s` values. The endpoint is a
 `host:port` gRPC target (no URL scheme) and must use the provider certificate's
-DNS identity. The private `mecatl.execution.v1.ExecutionProviderService` uses
-protocol `execution-grpc/1` with mandatory mTLS. Keep OIDC caller authentication
-enabled; the remote binding is scoped to the verified issuer and subject.
+DNS identity. The provider's private gRPC services use mandatory mTLS; run
+`mecak8s` and the provider from the same release. Keep OIDC caller
+authentication enabled; the remote binding is scoped to the verified issuer and
+subject.
 
 ```yaml
 execution:
@@ -393,23 +510,49 @@ execution:
   endpoint: mecatl-execution.<NAMESPACE>.svc:8443
   templateID: coding
   templateRevision: v1-<CANONICAL_EXECUTION_DIGEST>
-  allowedSubjects:
-    - <VERIFIED_OIDC_SUBJECT>
+  allowedPrincipals:
+    - issuer: <VERIFIED_OIDC_ISSUER>
+      subject: <VERIFIED_OIDC_SUBJECT>
   tlsSecret: <MECAK8S_EXECUTION_MTLS_SECRET>
   caKey: ca.crt
   certKey: tls.crt
   keyKey: tls.key
 ```
 
+`allowedPrincipals` decides who can list templates and bind or reattach an
+execution environment. A caller is allowed only when both its issuer and its
+subject match an entry exactly. Name the identity that owns the caller's
+sessions: the `oidc.issuer` and the token's `sub`, or, with
+`oidc.ownerIdentity: sub_id`, the issuer and subject inside the token's
+`sub_id` claim. See [caller identity](/features/security-and-execution/caller-identity.md).
+
+The older `allowedSubjects` list is deprecated. Each entry means a subject of
+`oidc.issuer`. It keeps working while `oidc.ownerIdentity` is unset, but the
+chart and `mecak8s` refuse it with `oidc.ownerIdentity: sub_id` or alongside
+`allowedPrincipals`. To upgrade, replace each subject with an entry whose
+`issuer` is your `oidc.issuer`, or the IdP's issuer if you enable
+`oidc.ownerIdentity: sub_id`.
+
 An enabled client conflicts with `workspace`, `redis.filesystem.enabled`,
 Parallel, and Team. Copy `execution.templateRevision` from the generated
 revision key. Changing `templates.coding.default` on the provider does not
 update this explicit `mecak8s` pin; change the client values deliberately when
 choosing a different default for new sessions. Existing sessions keep their
-bound environment. Remote sessions receive filesystem tools and foreground
-Shell only when the selected template grants them. An explicit `execution.none`
-gets no filesystem, even when a template default is configured. Remote sessions
-do not ingest project instructions, rules, skills, or source from the PVC.
+bound environment.
+
+A remote session gets filesystem tools and foreground Shell from the
+template's declared `capabilities`, or exactly the capabilities its client
+requests. The provider records the set it admitted as the immutable
+`spec.admittedCapabilities` of the session's `ExecutionEnvironment`; a session
+can use less, for example under `--no-shell`. To withhold Shell, add
+`--no-shell` to the `mecak8s` `extraArgs`. New sessions then get file tools
+only. Because a request must name both capabilities, the server refuses every
+explicit capability request, along with `/clear` and fork of sessions that
+already have Shell. See
+[Execution capabilities](/features/security-and-execution/execution-environments.md#execution-capabilities)
+for how requests are honored or refused. An explicit `execution.none` gets no
+filesystem, even when a template default is configured. Remote sessions do not
+ingest project instructions, rules, skills, or source from the PVC.
 [In-chat schedules](/features/sessions/scheduled-tasks.md#placement-and-deletion)
 can borrow the session's workspace. SkillDraft, background Shell, and delegated
 filesystem execution are outside this deployment.
@@ -419,7 +562,8 @@ filesystem execution are outside this deployment.
 Use this check after installing the derivative's generated revision and updating
 `mecak8s` values. It exercises the deployed image, not repository fixtures.
 Prerequisites are an authorized OIDC account, available template capacity, and
-session capabilities that include files and foreground Shell. Configure an
+session capabilities that include `filesystem` and `foreground-command`, so
+`mecak8s` must run without `--no-shell`. Configure an
 operator permission rule to **Ask** for the utility command, following
 [Permissions and posture](/features/security-and-execution/permissions-and-posture.md).
 Choose a harmless, deterministic invocation of your added utility; the example
@@ -438,10 +582,11 @@ network access.
 
    ```sh
    kubectl --namespace <NAMESPACE> get executionenvironments \
-     -o custom-columns='NAME:.metadata.name,SESSION:.spec.bindingID,TEMPLATE:.spec.templateID,REVISION:.spec.templateRevision,READY:.status.conditions[?(@.type=="Ready")].status'
+     -o custom-columns='NAME:.metadata.name,SESSION:.spec.bindingID,TEMPLATE:.spec.templateID,REVISION:.spec.templateRevision,CAPABILITIES:.spec.admittedCapabilities,READY:.status.conditions[?(@.type=="Ready")].status'
    ```
 
-   Expect the recorded session, `coding`, the exact revision, and `True`.
+   Expect the recorded session, `coding`, the exact revision, both
+   `filesystem` and `foreground-command`, and `True`.
 3. Send this prompt, using a filename unique to this smoke test:
 
    ```text
@@ -461,9 +606,9 @@ network access.
    `mecatui connect <ADDRESS> --resume <SESSION_ID>` and the same TLS/login
    options as the initial connection. In Studio, reload and open that chat from
    history. Ask for another `Read` of the file and another approved utility
-   invocation. Expect the edited contents and the same utility version. Read
-   again before any subsequent Edit; reconnecting can discard read-version
-   evidence without losing file contents.
+   invocation. Expect the edited contents and the same utility version. Unless
+   `redis.readLedger.enabled` is `true`, read again before any subsequent Edit;
+   each prompt starts without read-version evidence, but file contents remain.
 
 This smoke test checks file operations, the added utility, approvals, and
 same-session reattachment. It is not production qualification, a fencing proof,
@@ -499,6 +644,13 @@ to apply configuration; retain the immutable recipe unless explicit pruning is
 safe. A deprecated or revoked revision with an allocation still requires its
 classes. There is no runtime fallback or per-allocation startup isolation.
 
+### mecak8s or an environment reports a version mismatch
+
+If `mecak8s` fails to start with `execution provider does not serve the executor
+file and command services`, or an environment reports `IncompatibleSchema`, the
+provider or the environment comes from v0.0.52 or earlier. Follow
+[Upgrade from v0.0.52 or earlier](execution-provider-lifecycle.md#upgrade-from-v0052-or-earlier).
+
 ### Allocation or image startup fails
 
 If allocation reports `Ready=false` with `PVCUnavailable` or
@@ -521,12 +673,44 @@ space reclaimed through that lifecycle; raising the quota cannot enlarge it.
 Do not delete ledger entries or unrelated workspaces to clear a capacity error.
 
 For an mTLS failure, check certificate validity, client URI SAN, EKUs, serving
-DNS identity, and both trust bundles without printing credentials. A connection
+DNS identity, and both trust bundles without printing credentials. If provider
+startup reports `load executor client certificate`, check that the
+`provider.executorClientTLS` Secret is current, has client-auth EKU, and names
+exactly `provider.executorClientTLS.uri`. If an executor Pod reports a mismatched
+certificate or provider trust volume, replace the executor rather than editing
+the Pod or its Secret. If an environment's `Ready` condition reports that
+`status.serverCertificate` was pruned, the cluster still has an older
+ExecutionEnvironment CRD: apply the CRD from the installed release as in
+[Upgrade a compatible release](execution-provider-lifecycle.md#upgrade-a-compatible-release).
+A connection
 timeout also requires checking client ingress selectors and client-side egress.
 For denied run acquisition or renewal, check current client template scope and
 revision revocation; replaying an existing claim cannot bypass withdrawn policy.
 Reference release and authorized administrative cleanup remain available under
 their own safety checks.
+
+### An environment is not ready because of its workspace volume
+
+The executor Pod is ready only while `/workspace` accepts a new file within
+30 seconds. The executor checks every 2 seconds and serves the result over
+plaintext gRPC health on port 7444, which the kubelet's readiness probe calls.
+Pods created before this check keep their TCP readiness probe until replaced.
+A full volume stays ready so the agent can delete files; its writes fail with a
+`workspace storage is full` tool error. The Pod also stays ready when the agent
+removes write permission from `/workspace`, so the agent can restore it.
+
+`mecak8s` waits at most one minute for each file operation. After that, the
+tool call fails with `workspace storage did not respond in time; a write may
+still have completed`. An operation blocked on storage can't be stopped and
+may complete once storage recovers, so read the file before retrying a write.
+Commands aren't bounded this way and can stay blocked on storage.
+
+### Session creation refuses a capability request
+
+A request the deployment can't honor fails with `FAILED_PRECONDITION` (HTTP
+`412`) and names the reason. The causes an operator controls are `--no-shell`
+in the `mecak8s` `extraArgs` and an agent definition that doesn't allow the
+requested capability.
 
 ## Preserve workspace state during recovery
 
@@ -535,8 +719,10 @@ uninstall preserve committed workspace data. Retirement requires no live
 references and a terminal executor, and retains the PVC until an explicit
 storage-deletion operation succeeds.
 
-A missing executor or lost terminal receipt moves the environment to
-`FenceUnknown` and requires external operator fencing. The built-in recovery RPC
+The provider moves an environment to `FenceUnknown` when its executor
+disappears, its workspace PVC is reported `Lost`, or a command's outcome is
+unknown. It never provisions a replacement PVC. A missing executor requires
+external operator fencing. The built-in recovery RPC
 accepts only a still-observable Pod in `Succeeded` or `Failed` phase with every
 container terminated and the exact PVC still present. If that proof is missing,
 use your platform's external fencing runbook; there is no acknowledgement flag.
@@ -545,10 +731,17 @@ Follow
 [execution-provider recovery](execution-provider-lifecycle.md#recover-a-fenced-environment)
 when terminal proof is required.
 
+After an executor container restart, the session reattaches once the server is
+ready. A command that was running ends with an unknown outcome, which fences
+the environment, and isn't retried. The executor writes files without `fsync`, so a node or storage failure
+can lose a recent write, and a restart during a write can leave the file partly
+written.
+
 Run claims renew before expiry while the exact peer identity and current
 client policy remain valid. Exact retained retries preserve the claim and
 original expiry. Conflicting or expired replay cannot extend or resurrect the
-claim. Withdrawn trust or expired certificates abort affected in-flight RPCs.
+claim. Withdrawn trust or an expired certificate refuses new calls and closes
+calls in progress within `provider.policyRecheckInterval`.
 
 ## Next steps
 

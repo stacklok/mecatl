@@ -8,6 +8,7 @@ import (
 
 	oidcauthn "github.com/stacklok/mecatl/authn/oidc"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -23,6 +24,19 @@ func (a authnValidator) Validate(ctx context.Context, bearer string) (*session.P
 		return nil, errToSentinel(err)
 	}
 	return principal, nil
+}
+
+var _ server.TokenIdentityValidator = authnValidator{}
+
+// ValidateTokenIdentity implements server.TokenIdentityValidator: the
+// verified token's own identity comes from the claims authn/oidc verified,
+// so nothing parses the bearer again to record it.
+func (a authnValidator) ValidateTokenIdentity(ctx context.Context, bearer string) (*session.Principal, apiaudit.TokenIdentity, error) {
+	principal, token, err := a.validator.ValidateToken(ctx, bearer)
+	if err != nil {
+		return nil, apiaudit.TokenIdentity{}, errToSentinel(err)
+	}
+	return principal, apiaudit.TokenIdentity{Issuer: token.Issuer, Subject: token.Subject, ClientID: token.ClientID, ID: token.ID}, nil
 }
 
 func (a authnValidator) Close() error { return a.validator.Close() }
@@ -60,7 +74,9 @@ func defaultNewValidator(ctx context.Context, c OIDCConfig) (server.PrincipalVal
 		AllowPrivateHTTPSIssuer:    c.AllowPrivateHTTPSIssuer,
 		TrustedCAFile:              c.TrustedCAFile,
 		TrustedCAPEM:               caPEM,
-		HTTPClient:                 c.httpClient,
+		HTTPClient:                 c.HTTPClient,
+		OwnerIdentity:              c.OwnerIdentity,
+		AcceptedClientIDs:          c.AcceptedClientIDs,
 	})
 	if err != nil {
 		return nil, err

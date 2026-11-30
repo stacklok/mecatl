@@ -10,8 +10,8 @@ description:
 # Work in the TUI
 
 Press `ctrl+t` to open `/toolcalls` and inspect top-level calls during a run.
-Use `↑`/`↓` to choose a row, then `enter` or click it to open its detail;
-press `esc` to return to the list. The inspector also works when revisiting a
+Use `↑`/`↓` or click to select a row, then press `enter` or click **Open details**
+to inspect it; press `esc` to return to the list. The inspector also works when revisiting a
 session transcript. Running Edit and Write cards show their request diffs inline;
 settled calls keep their full arguments and results in the inspector. When
 `mecatui` receives a result before its final update, it keeps the card open
@@ -34,9 +34,9 @@ longer than 256 bytes are omitted; child execution and the parent session
 are unaffected.
 
 Press `f9` to reveal conversation details, including reasoning summaries,
-per-turn usage, permanent error details, changed files, and individual settled
-tool-call summaries in source order. Use `ctrl+t` to inspect a call's arguments
-and results. Both shortcuts can be [remapped](./keybindings.md#remap-actions).
+per-turn usage, permanent error details, and individual settled tool-call
+summaries in source order. Use `ctrl+t` to inspect a call's arguments and
+results. Both shortcuts can be [remapped](./keybindings.md#remap-actions).
 
 In the default conversation view, adjacent completed tool, Subagent, and Team
 calls share one summary, including failures. Calls still in progress remain as
@@ -48,6 +48,11 @@ replayed conversations. These are completed, acceptable checks that allowed an
 action or released a result; findings, failures, unresolved reviews, and
 approvals remain visible. To keep benign notices visible, configure
 [`hook_notices.show_benign`](./customization.md#show-benign-guardrail-notices).
+
+## Inspect a workspace snapshot
+
+Use `f10` or `/workspace` to inspect workspace status. Git inspection requires
+an embedded server and a trusted local workspace.
 
 ## Start a session with an execution choice
 
@@ -223,6 +228,64 @@ The palette also includes workspace-defined slash commands. See
 [Skills, commands, and soul](/features/agent-behavior/skills-commands-and-soul.md)
 for how the server discovers and expands them.
 
+In `/schedule`, each schedule has a run-history view and separate configuration
+and state details. Returning from either view preserves your selection and
+scroll position. Opening a run's transcript is read-only and keeps your active
+chat and draft unchanged. Leaving that transcript returns to the schedule's run
+history with your selection and scroll position preserved. Closing the schedule
+browser while an operation is pending does not undo that operation.
+
+## Create a schedule
+
+The create form creates an independent schedule. It uses the deployment's
+default model and does not inherit the open chat's model or receive results in
+that chat. A read-only schedule can use the deployment's configured plan model.
+Unchecked **Read-only** uses the server's default session permission mode.
+The deployment's permission policy determines which tool calls can run unattended.
+
+The **When** field accepts the following finite phrases, with an optional leading
+`run `. It also accepts a raw five-field cron expression or an `@` macro that
+the server supports. The form does not interpret arbitrary natural-language
+timing requests.
+
+|Input|Meaning|
+|-|-|
+|`every N minutes`|Recurring cron interval, where `N` is 1 through 59.|
+|`every N hours`|Recurring cron interval, where `N` is 1 through 23.|
+|`every hour`|Hourly recurring cron.|
+|`daily at H[:MM] [am/pm]`, `every day at ...`, or `everyday at ...`|Daily recurring cron.|
+|`every weekday at H[:MM] [am/pm]`|Monday through Friday recurring cron.|
+|`every <weekday> at H[:MM] [am/pm]`|Recurring cron for Monday through Sunday. Sunday compiles to cron weekday `0`.|
+|`next <weekday> H[:MM] [am/pm]`|One-shot at the next matching weekday and time.|
+|`in N minute(s)`, `in N hour(s)`, `in N day(s)`, or `in N week(s)`|One-shot after the specified elapsed duration.|
+|`tomorrow at H[:MM] [am/pm]`|One-shot on the next calendar day at that time.|
+
+Use hours from 1 through 12 with `am` or `pm`, or 0 through 23 without one;
+minutes range from 0 through 59. The optional `run ` prefix applies only to the
+listed phrases.
+
+**Timezone** starts with **UTC** selected. Type a city to search, or enter an exact IANA
+name such as `America/Los_Angeles`. Calendar one-shot phrases, such as
+`tomorrow at 9am`, use the chosen timezone to calculate an absolute timestamp.
+Do not put `TZ=` or `CRON_TZ=` in the cron expression. Recurring cron schedules
+remain in that local wall-clock timezone across daylight-saving time changes
+instead of converting the cron expression to a fixed UTC offset.
+
+The displayed next occurrence is an estimate. The server's returned
+`NextFireAt` after creation is authoritative. Relative one-shot phrases, such
+as `in 2 hours`, are calculated again when you choose **Create**, so they use a
+fresh current time. The form validates its input before sending it, but server
+cadence, governance, and other restrictions still apply. It retains the form
+values when creation fails so you can correct them.
+
+To ask conversationally, use ordinary chat. The agent uses `Schedule` to
+create or manage schedules and `ScheduleQuery` to list or inspect them. A
+schedule created through chat can deliver results to its originating
+conversation when the deployment supports delivery. A schedule created in the
+form keeps its results in its separate run history. The `/schedule` browser
+does not edit existing schedule definitions; use chat to replace one or use the
+API to change one.
+
 ## Monitor delegated work
 
 Press `f6` to open the agents overlay for Subagents, Parallel runs, and Teams.
@@ -246,7 +309,7 @@ with a higher `--permission-mode`. See
 |Command|Result|
 |-|-|
 |`/models`|Starts a session on the selected model and keeps the conversation. Switching models clears model caches and can increase cost.|
-|`/effort`|Forks the conversation onto the selected reasoning-effort tier. The server reports unsupported tiers.|
+|`/effort`|Forks the conversation onto the selected reasoning-effort tier. It offers `auto` (the provider default) and the levels the current model accepts; see [Configure reasoning effort](/features/sessions/choose-models.md#configure-reasoning-effort).|
 |`/compact`|Reduces model history while keeping the session and visible scrollback. Run it without arguments while idle. Creating a cascade summary can use model tokens.|
 |`/clear`|Creates an empty-history session with the same placement. It does not roll back workspace changes.|
 |`/session`|Shows path-free details for the active session.|

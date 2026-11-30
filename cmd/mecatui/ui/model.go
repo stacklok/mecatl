@@ -276,6 +276,12 @@ type Deps struct {
 	// LocalSessionContext optionally resolves the privileged local session root.
 	// The root is used only as a direct status-command CWD, never UI state.
 	LocalSessionContext client.LocalSessionContextGetter
+	// WorkspaceSnapshot is composed only for an explicitly owned embedded server.
+	// Unlike LocalSessionContext, it never falls back to the client directory.
+	WorkspaceSnapshot WorkspaceSnapshotFunc
+	// WorkspaceRepository checks only repository membership at session binding,
+	// under the same embedded-only authority as WorkspaceSnapshot. Errors are unknown.
+	WorkspaceRepository func(context.Context, string) (bool, error)
 
 	// Presentation capability probes are package-private test seams. New replaces
 	// nil values with the production environment detectors.
@@ -672,8 +678,8 @@ type Model struct {
 	parallel                     parallelState      // Parallel-tab state of the unified agents overlay (roster | group focus)
 	agentsInv                    agentsInvState     // agent-definition inventory overlay state (view==agentsInvNone when closed)
 	userModelRequestToken        uint64             // Model-lifetime fence for delayed saved-memory results
-	reflections                  reflectionsState
-	reflectionsGen               uint64
+
+	reflectRequest *reflectionExecution // root-owned /reflect receipt provenance
 	// steer is the steer-mode (Capabilities.Steer) mid-run state: ONE bundle (the
 	// merged operator steer text + its client-minted message_id) with its
 	// AUTHORITATIVE lifecycle — idle → pending (sent, un-acked) → sent (acked,
@@ -690,11 +696,12 @@ type Model struct {
 	// requests. It never resets when the picker closes, so an older result cannot
 	// overwrite root state or a reopened picker.
 	modelCatalogRequestToken uint64
-	modelCatalog             modelCatalog          // root-owned inventory, statuses, defaults, and selection reconciliation
-	schedule                 scheduleState         // /schedule overlay state (view==scheduleNone when closed) — issue #234
-	connect                  connectState          // /connect saved-target picker (tombstone overlay)
-	connectLoadGeneration    uint64                // monotonic across overlay close/reopen; stale async loads are ignored
-	connectIntent            *ConnectRestartIntent // set only immediately before tea.Quit
+	// startupCatalogToken is the token of the startup catalog request, whose
+	// answer creates the startup session; 0 when Init issues none. A later
+	// listing can land while a fork or switch connects and must not create one.
+	startupCatalogToken uint64
+	modelCatalog        modelCatalog          // root-owned inventory, statuses, defaults, and selection reconciliation
+	connectIntent       *ConnectRestartIntent // set only immediately before tea.Quit
 	// modal is the ONE open modal overlay (nil = none). Stack/tiling/focus-tree
 	// is later; the field carries the one migrated surface. A surface's state is
 	// created at Open and lives ONLY inside this interface field — never a
@@ -720,7 +727,9 @@ type Model struct {
 	providerRoute string
 	// statusContextRoot is the active session's privileged local-context result.
 	// It is supplied only to a direct command input and never reaches rendered UI state.
-	statusContextRoot string
+	statusContextRoot   string
+	workspaceRepository *workspaceRepositoryRequest
+	workspaceInGit      bool
 	// activePlacement is bounded server-authored display metadata for the current
 	// session. It is never interpreted as a path or sent back as authority.
 	activePlacement client.Placement
@@ -936,7 +945,7 @@ type Model struct {
 	contextUnknown   bool
 	contextEstimated bool
 
-	// expandConversation reveals turn headings/stats, full reasoning, errors, and changed files.
+	// expandConversation reveals turn headings/stats, full reasoning, errors, and the workspace invitation.
 	expandConversation bool
 
 	// Changed-file membership and the synthetic appendix identity belong to conv.
@@ -1140,14 +1149,13 @@ func New(deps Deps) Model {
 	// connect surface so Init cannot fall through to createSessionCmd.
 	if deps.ConnectOpen && deps.Session == nil {
 		m.phase = phaseIdle
-		m.connectLoadGeneration = 1
-		m.connect = connectState{open: true, loading: true, err: deps.ConnectError, reason: deps.ConnectReason, failedTarget: deps.ConnectTarget, resumeSessionID: deps.ConnectResumeSessionID}
-		m.prompt.Blur()
+		m.installConnect(deps.ConnectError, deps.ConnectReason, deps.ConnectTarget, deps.ConnectResumeSessionID)
 	}
 	// Init issues token 1 for the startup catalog request. Resume skips that
 	// request, so its first picker request starts at 1 instead.
 	if deps.Models != nil && deps.Resume == nil {
 		m.modelCatalogRequestToken = 1
+		m.startupCatalogToken = 1
 	}
 	if deps.BrowseSessions {
 		m.phase = phaseIdle
@@ -1244,6 +1252,9 @@ func (m Model) resetSession() Model {
 }
 
 func (m Model) resetSessionDerived() Model {
+	m.resetWorkspaceRepository()
+	m.activePlacement = client.Placement{}
+	m.reflectRequest = nil
 	m.settlePendingApproval()
 	(&m).retirePendingApprovalRecovery()
 	m.admissionSubmission = nil
@@ -1394,11 +1405,7 @@ func (m Model) startupCmd() tea.Cmd {
 		if m.deps.Connect == nil {
 			return nil
 		}
-		deps := m.deps
-		return func() tea.Msg {
-			targets, err := deps.Connect.ListConnectTargets(deps.Ctx)
-			return connectTargetsMsg{generation: m.connectLoadGeneration, targets: targets, err: err}
-		}
+		return m.connectStartupCmd()
 	}
 	if m.deps.BrowseSessions {
 		cmds := []tea.Cmd{m.sp.Tick, m.statusLineWaitCmd()}

@@ -37,9 +37,11 @@ rules:
 - apiGroups: [""]
   resources: ["persistentvolumeclaims"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+# Executor server certificates. Generated names cannot be scoped by RBAC, so
+# this is namespace-wide; provider-secret-policy.yaml confines create and delete.
 - apiGroups: [""]
-  resources: ["pods/exec"]
-  verbs: ["create"]
+  resources: ["secrets"]
+  verbs: ["create", "get", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -329,19 +329,29 @@ type placementMetadataJSON struct {
 // sessionCapabilitiesJSON mirrors per-session media inputs and effective
 // execution tool affordances; it structurally cannot leak a secret.
 type sessionCapabilitiesJSON struct {
-	Image          bool `json:"image"`
-	Audio          bool `json:"audio"`
-	ExecutionFiles bool `json:"execution_files"`
-	BuiltInShell   bool `json:"built_in_shell"`
+	Image     bool     `json:"image"`
+	Audio     bool     `json:"audio"`
+	Execution []string `json:"execution"`
+}
+
+func sessionCapabilitiesToJSON(
+	scaps port.ProviderCapabilities, sess *session.Session,
+) *sessionCapabilitiesJSON {
+	return &sessionCapabilitiesJSON{
+		Image:     scaps.Image,
+		Audio:     scaps.Audio,
+		Execution: executionSessionCapabilities(sess),
+	}
 }
 
 // resolvedModelJSON mirrors mecatlv1.ResolvedModel for the JSON surface. It carries
-// no secret material (provider id, model id, context window only).
+// no secret material (provider id, model id, context window, effort only).
 type resolvedModelJSON struct {
-	ProviderID      string `json:"provider_id"`
-	ModelID         string `json:"model_id"`
-	ContextWindow   int64  `json:"context_window"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	ProviderID               string `json:"provider_id"`
+	ModelID                  string `json:"model_id"`
+	ContextWindow            int64  `json:"context_window"`
+	ReasoningEffort          string `json:"reasoning_effort,omitempty"`
+	RequestedReasoningEffort string `json:"requested_reasoning_effort,omitempty"`
 }
 
 func placementMetadataToJSON(meta session.PlacementMetadata) *placementMetadataJSON {
@@ -355,10 +365,11 @@ func placementMetadataToJSON(meta session.PlacementMetadata) *placementMetadataJ
 // the zero value (round-trips to "absent" so the client falls back to today's
 // behavior). Mirrors resolvedModelToProto.
 func resolvedModelToJSON(rm ResolvedModel) *resolvedModelJSON {
-	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" {
+	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" && rm.RequestedReasoningEffort == "" {
 		return nil
 	}
-	return &resolvedModelJSON{ProviderID: rm.ProviderID, ModelID: rm.ModelID, ContextWindow: rm.ContextWindow, ReasoningEffort: rm.ReasoningEffort}
+	return &resolvedModelJSON{ProviderID: rm.ProviderID, ModelID: rm.ModelID, ContextWindow: rm.ContextWindow,
+		ReasoningEffort: rm.ReasoningEffort, RequestedReasoningEffort: rm.RequestedReasoningEffort}
 }
 
 type contextOccupancyJSON struct {
@@ -584,11 +595,10 @@ func (h *HTTPHandler) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	responseDone := creatediag.Begin(r.Context(), "http_response")
 	scaps := h.svc.sessionCapabilitiesFor(sess)
-	files, shell := executionSessionCapabilities(sess)
 	writeJSON(w, http.StatusCreated, createSessionResp{
 		SessionID:                   string(sess.ID),
 		ResolvedAgentDefinitionName: sess.AgentDefinitionName,
-		SessionCapabilities:         &sessionCapabilitiesJSON{Image: scaps.Image, Audio: scaps.Audio, ExecutionFiles: files, BuiltInShell: shell},
+		SessionCapabilities:         sessionCapabilitiesToJSON(scaps, sess),
 		ResolvedModel:               resolvedModelToJSON(h.svc.resolvedModelFor(sess)),
 		Placement:                   placementMetadataToJSON(sess.Placement),
 	})
@@ -716,7 +726,6 @@ func (h *HTTPHandler) writeSuccessor(ctx context.Context, w http.ResponseWriter,
 
 func (h *HTTPHandler) writeSession(_ context.Context, w http.ResponseWriter, status int, sess *session.Session) {
 	scaps := h.svc.sessionCapabilitiesFor(sess)
-	files, shell := executionSessionCapabilities(sess)
 	writeJSON(w, status, sessionResp{
 		SessionID:              string(sess.ID),
 		State:                  string(sess.State),
@@ -724,7 +733,7 @@ func (h *HTTPHandler) writeSession(_ context.Context, w http.ResponseWriter, sta
 		Placement:              placementMetadataToJSON(sess.Placement),
 		Turns:                  sess.Counters.Turns,
 		ToolCalls:              sess.Counters.ToolCalls,
-		SessionCapabilities:    &sessionCapabilitiesJSON{Image: scaps.Image, Audio: scaps.Audio, ExecutionFiles: files, BuiltInShell: shell},
+		SessionCapabilities:    sessionCapabilitiesToJSON(scaps, sess),
 		TitleMetadata:          sessionTitleToJSON(titlePayload(sess)),
 		TokenUsage:             tokenUsageToJSON(sess.TokenUsageSnapshot()),
 		ResolvedModel:          resolvedModelToJSON(h.svc.resolvedModelFor(sess)),
@@ -2831,5 +2840,11 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 // errorRegistry, so the two transports cannot report a different class for the
 // same sentinel.
 func writeServiceError(w http.ResponseWriter, err error) {
+	// A refused access token is answered as the authenticator answers one, with
+	// an invalid_token challenge. Other 401s carry no challenge, so this keys on
+	// the sentinels rather than on the status.
+	if errors.Is(err, ErrBearerRejected) || errors.Is(err, ErrSignInRequired) {
+		w.Header().Set("WWW-Authenticate", protectedResourceChallenge(true))
+	}
 	writeProblem(w, classifyError(err), err.Error())
 }

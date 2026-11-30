@@ -18,6 +18,11 @@ type Workload struct {
 	// proved: implementations must never treat it as the verified workload of
 	// the same name, and records must not present it as verified.
 	Verified bool
+	// Issuer is the issuer of the credential the authenticator verified,
+	// such as the cluster's ServiceAccount token issuer; empty when it
+	// verified none or names none. Records qualify a verified workload by
+	// it (audit.md, "AuditEvent profile").
+	Issuer string
 }
 
 // Validate reports whether w has a name. The error is an *Error with
@@ -39,22 +44,37 @@ func (w Workload) Validate() error {
 //     included, so a verified and an unverified workload with the same name
 //     are different workloads.
 //   - Another workload cannot tell another workload's broker session from
-//     none: closing, registering into, or calling through it fails exactly
+//     none: closing, registering into, calling through, or reporting a
+//     delegation into it fails exactly
 //     as for an unknown session ID (CodePermissionDenied, before any closing
 //     reason), and FindSession reports none open. Opening its host session is
 //     refused with CodePermissionDenied.
+//   - AuthorizeCall checks the workload, then the request, neither recorded;
+//     then the session, where an unknown session is not recorded and a
+//     closed one is; then a rejection report, the session's grant, the
+//     credential, the run, and the server, in the order documented on
+//     Service; then it
+//     exchanges the session's grant for an ID-JAG, records it, and redeems it
+//     for the gateway token. Every refusal after the session lookup is
+//     recorded with the configured Recorder, and is returned whether or not
+//     the record is accepted; a success is returned only once recorded.
 type Core interface {
 	OpenSession(ctx context.Context, workload Workload, req OpenSessionRequest) (Session, error)
 	FindSession(ctx context.Context, workload Workload, req FindSessionRequest) (Session, bool, error)
 	CloseSession(ctx context.Context, workload Workload, req CloseSessionRequest) error
 	RegisterAgent(ctx context.Context, workload Workload, req RegisterAgentRequest) (Registration, error)
 	AuthorizeCall(ctx context.Context, workload Workload, req AuthorizeCallRequest) (Authorization, error)
+	ReportDelegation(ctx context.Context, workload Workload, req ReportDelegationRequest) error
+	ReportCall(ctx context.Context, workload Workload, req ReportCallRequest) error
 }
 
-// CredentialVerifier is the check AS-1 makes on each grant. AS-1 is a module
-// of the broker and calls it in process, so it takes no workload, and Mecatl
-// never calls it. It is apart from Core so that a transport serving Core cannot
-// publish an unauthenticated credential check by accident.
+// CredentialVerifier checks agent credentials inside the broker, in two
+// forms: one keyed by broker session, for the broker's own per-operation
+// checks, and one keyed by owner, for AS-1's actor-token validator. Its
+// callers run in process with the broker, so it takes no workload, and Mecatl
+// never calls it. It is apart from Core so that a transport serving Core
+// cannot publish an unauthenticated credential check by accident; AS-1's
+// wiring takes a CredentialVerifier, never a Core.
 type CredentialVerifier interface {
 	// VerifyCredential checks an agent credential for use in a broker
 	// session: the design's credential checks, in order, then that the agent
@@ -66,6 +86,19 @@ type CredentialVerifier interface {
 	// closing reason, such as ReasonSessionClosed; every other failure with
 	// CodePermissionDenied and ReasonDenied.
 	VerifyCredential(ctx context.Context, req VerifyCredentialRequest) (VerifiedAgent, error)
+	// VerifyCredentialForOwner checks an agent credential for use under a
+	// grant of req.Owner, as AS-1 does before issuing an ID-JAG: the design's
+	// credential checks, in order, then that the agent's present broker
+	// session is open and owned by req.Owner, and the credential was issued
+	// since the agent moved there. Which of the owner's sessions the call is
+	// for is not checked here; the broker's per-operation checks do that. It
+	// returns what VerifyCredential does. It refuses only with
+	// CodeUnauthenticated and ReasonSVIDExpired for an expired credential, and
+	// CodePermissionDenied and ReasonDenied for anything else, a malformed
+	// request and a closed session included, so no closing reason reaches
+	// AS-1. Any other error means the check could not be made, which AS-1
+	// treats as retryable.
+	VerifyCredentialForOwner(ctx context.Context, req VerifyCredentialForOwnerRequest) (VerifiedAgent, error)
 }
 
 // Authenticator decides which workload is calling. A failure is an *Error,
@@ -149,4 +182,20 @@ func (p inProcess) AuthorizeCall(ctx context.Context, req AuthorizeCallRequest) 
 		return Authorization{}, err
 	}
 	return p.core.AuthorizeCall(ctx, workload, req)
+}
+
+func (p inProcess) ReportDelegation(ctx context.Context, req ReportDelegationRequest) error {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	return p.core.ReportDelegation(ctx, workload, req)
+}
+
+func (p inProcess) ReportCall(ctx context.Context, req ReportCallRequest) error {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	return p.core.ReportCall(ctx, workload, req)
 }

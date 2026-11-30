@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,8 +19,14 @@ var (
 	testOwner    = identitybroker.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}
 )
 
-// newBroker returns a broker with its own signing key.
-func newBroker(t *testing.T) *identitybroker.Broker {
+// newBroker returns a broker with its own signing key and opts.
+func newBroker(t *testing.T, opts ...identitybroker.Option) *identitybroker.Broker {
+	t.Helper()
+	return newBrokerWithSkew(t, identitybroker.ClockSkew, opts...)
+}
+
+// newBrokerWithSkew is newBroker with clock skew skew.
+func newBrokerWithSkew(t *testing.T, skew time.Duration, opts ...identitybroker.Option) *identitybroker.Broker {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -29,7 +36,8 @@ func newBroker(t *testing.T) *identitybroker.Broker {
 		TrustDomain:        "agents.example.com",
 		Audience:           "https://broker.example.com",
 		CredentialLifetime: 5 * time.Minute,
-	}, nil, key)
+		ClockSkew:          skew,
+	}, conformance.Definitions(), key, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -70,15 +78,15 @@ func TestBrokerSessionIDsDoNotRepeatAcrossRestarts(t *testing.T) {
 	}
 }
 
-func TestBrokerAgentIDIsRandomPerProcess(t *testing.T) {
-	// A fresh Broker stands in for another process: a constant ag_ identifier
-	// would repeat here.
+func TestAgentIDIsNotDerivedFromTheIncarnation(t *testing.T) {
+	// A fresh Broker stands in for another process: an ag_ identifier derived
+	// from the incarnation, or constant, would repeat here.
 	agentID := func() string {
 		b := newBroker(t)
 		s := openSession(t, b)
 		reg, err := b.RegisterAgent(context.Background(), testWorkload, identitybroker.RegisterAgentRequest{
 			SessionID: s.ID, HostSessionID: s.HostSessionID, Owner: s.Owner, Incarnation: s.Incarnation,
-			Definition: identitybroker.DefinitionRef{Name: "main"},
+			Definition: conformance.MainDefinition,
 		})
 		if err != nil {
 			t.Fatalf("RegisterAgent: %v", err)
@@ -87,6 +95,9 @@ func TestBrokerAgentIDIsRandomPerProcess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("VerifyCredential: %v", err)
 		}
+		if want := "spiffe://agents.example.com/agent/" + got.AgentID; got.ActorID != want || got.Agent != reg.Agent || reg.Agent.Subject != want {
+			t.Fatalf("actor ID %q and agent %+v, want both %q in the configured trust domain", got.ActorID, reg.Agent, want)
+		}
 		return got.AgentID
 	}
 	if a, b := agentID(), agentID(); a == b {
@@ -94,20 +105,24 @@ func TestBrokerAgentIDIsRandomPerProcess(t *testing.T) {
 	}
 }
 
-func TestBrokerAuthorizeCallDeniesEveryCall(t *testing.T) {
+func TestBrokerAuthorizeCallWithoutAGrantIsNoGrant(t *testing.T) {
 	b := newBroker(t)
 	s := openSession(t, b)
-	got, err := b.AuthorizeCall(context.Background(), testWorkload, identitybroker.AuthorizeCallRequest{
-		SessionID:   s.ID,
-		Credential:  identitybroker.NewToken("credential"),
-		OperationID: "op-1",
-		Target:      "gateway",
-		Tool:        "pull_request_read",
-	})
-	if !errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonDenied, "")) {
-		t.Fatalf("AuthorizeCall error = %v, want PERMISSION_DENIED denied", err)
+	got, err := b.AuthorizeCall(context.Background(), testWorkload, callRequest(s.ID, identitybroker.NewToken("credential")))
+	if !errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonNoGrant, "")) {
+		t.Fatalf("AuthorizeCall error = %v, want FAILED_PRECONDITION no_grant", err)
 	}
 	if !got.GatewayToken.IsZero() {
-		t.Fatal("a denied AuthorizeCall returned a gateway token")
+		t.Fatal("a refused AuthorizeCall returned a gateway token")
+	}
+}
+
+// callRequest is a well-formed tools/call request in session id with
+// credential.
+func callRequest(id string, credential identitybroker.Token) identitybroker.AuthorizeCallRequest {
+	return identitybroker.AuthorizeCallRequest{
+		SessionID: id, Credential: credential, OperationID: "op-1", RunID: "R42", RunOwner: testOwner,
+		Method: identitybroker.MethodToolsCall, Server: "github", Tool: "github.pull_request_read",
+		ArgumentsSHA256: strings.Repeat("ab", 32),
 	}
 }

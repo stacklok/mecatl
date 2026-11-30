@@ -42,8 +42,10 @@ func TestMecatuiCardLayout_Scenario3_DynamicDetailsFitWidth(t *testing.T) {
 		assertFits(t, "agents", renderAgentsInvPanel(th, agentsInvState{agents: []client.Agent{{Name: long, Description: long, Model: long, PermissionMode: long, Tools: []string{long}}}}, client.Capabilities{Agents: true}, hk, width))
 	})
 	t.Run("connect and session details", func(t *testing.T) {
-		m := Model{width: width, connect: connectState{open: true, targets: []ConnectTarget{{Target: long, Issuer: long, ClientID: long, Audience: long}}}}
-		assertFits(t, "connect", m.renderConnectOverlay(th))
+		s := &connectState{deps: surfaceDeps{theme: th, marks: hk}, targets: []ConnectTarget{{Target: long, Issuer: long, ClientID: long, Audience: long}}}
+		s.syncItems()
+		body, _ := s.Render(width, 40)
+		assertFits(t, "connect", body)
 		assertFits(t, "session details", renderSessionDetails(th, sessionDetailsView{ID: long, Title: long, State: long, Connection: long, Placement: client.Placement{Label: long}, ProviderID: long, ModelID: long}, hk, width, 40))
 	})
 	t.Run("dream reflections soul and user model", func(t *testing.T) {
@@ -52,7 +54,7 @@ func TestMecatuiCardLayout_Scenario3_DynamicDetailsFitWidth(t *testing.T) {
 		dreamBody, _ := stDream.Render(width-th.Style("askCard").GetHorizontalFrameSize(), 60-th.Style("askCard").GetVerticalFrameSize())
 		assertFits(t, "dream", centerCard(th, dreamBody, width, 60))
 		proposal := &client.LearningProposal{ID: long, Status: long, Version: long, Kind: long, Key: long, Value: long, Description: long, Body: long, Triggers: []string{long}, Evidence: []client.LearningEvidence{{Locator: long, SessionID: long, Digest: long, Preview: long}}}
-		assertFits(t, "reflections", renderReflectionsOverlay(th, reflectionsState{view: reflectionsDetail, detail: proposal}, client.Capabilities{LearningProposals: true}, hk, width, 60))
+		assertFits(t, "reflections", renderReflectionsFixture(th, reflectionsState{view: reflectionsDetail, detail: proposal}, client.Capabilities{LearningProposals: true}, hk, width, 60))
 		st := &soulState{view: soulPanel, soul: client.Soul{Present: true, Content: long, SHA256: long}, deps: surfaceDeps{theme: th, caps: client.Capabilities{Soul: true}, marks: hk}}
 		soulBody, _ := st.Render(width-th.Style("askCard").GetHorizontalFrameSize(), 40-th.Style("askCard").GetVerticalFrameSize())
 		assertFits(t, "soul", centerCard(th, soulBody, width, 40))

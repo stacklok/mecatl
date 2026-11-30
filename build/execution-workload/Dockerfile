@@ -1,6 +1,6 @@
 # Tracked tagged digests are updated by Renovate's native Dockerfile manager.
-ARG GO_IMAGE=docker.io/library/golang:1.27.3@sha256:f20d83a83e18dbd2a4714b8ffd4b30b287b6243962dd75608e86abcc63ba4efc
-ARG RUNTIME_IMAGE=ghcr.io/stacklok/brood-box/base:latest@sha256:5cf2d4843fafaf89eab30dd5578ee9d29947b05459c17bb194eea90120fe994e
+ARG GO_IMAGE=docker.io/library/golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+ARG RUNTIME_IMAGE=ghcr.io/stacklok/brood-box/base:latest@sha256:7e4533084b85257d3244ad9dc2a1376c72b8699d5c8a2abb719f31eb022d8210
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -16,4 +16,4 @@ COPY --from=build --chown=65532:65532 /out/workspace /workspace
 USER 65532:65532
 WORKDIR /workspace
 ENV HOME=/workspace TMPDIR=/tmp GOTMPDIR=/tmp
-ENTRYPOINT ["/bin/sh", "-c", "trap : TERM INT; sleep infinity & wait"]
+ENTRYPOINT ["/mecatl-executor", "serve"]

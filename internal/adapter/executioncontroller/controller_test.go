@@ -2,9 +2,6 @@ package executioncontroller
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,11 +18,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
-	"k8s.io/client-go/util/workqueue"
-	clocktesting "k8s.io/utils/clock/testing"
 )
 
 func TestReconcileRefusesForeignExistingPVCWithoutPersistingUID(t *testing.T) {
@@ -131,13 +127,13 @@ func TestExecutorAppliesAndValidatesProfileScheduling(t *testing.T) {
 	}
 	legacy := pod.DeepCopy()
 	legacy.Spec.Tolerations = append([]corev1.Toleration(nil), profile.Spec.Tolerations...)
-	if err := validatePod(env, profile, "workspace-test", profiles.executorServiceAccount, legacy); err != nil {
+	if err := validatePod(env, profile, testPodInputs(profiles, pod), legacy); err != nil {
 		t.Fatalf("pre-default Pod rejected: %v", err)
 	}
 	custom := pod.DeepCopy()
 	custom.Spec.Tolerations[2].TolerationSeconds = new(int64(600))
 	custom.Spec.Tolerations[3].TolerationSeconds = new(int64(600))
-	if err := validatePod(env, profile, "workspace-test", profiles.executorServiceAccount, custom); err != nil {
+	if err := validatePod(env, profile, testPodInputs(profiles, pod), custom); err != nil {
 		t.Fatalf("older Pod with cluster default duration rejected: %v", err)
 	}
 	if _, err := k.CoreV1().Pods("ns").Update(ctx, custom, metav1.UpdateOptions{}); err != nil {
@@ -150,7 +146,9 @@ func TestExecutorAppliesAndValidatesProfileScheduling(t *testing.T) {
 	withoutProfileTolerations.Spec.Tolerations = nil
 	withoutProfileDefaults := pod.DeepCopy()
 	withoutProfileDefaults.Spec.Tolerations = append([]corev1.Toleration(nil), custom.Spec.Tolerations[2:]...)
-	if err := validatePod(env, withoutProfileTolerations, "workspace-test", profiles.executorServiceAccount, withoutProfileDefaults); err != nil {
+	inputs := testPodInputs(profiles, pod)
+	err = validatePod(env, withoutProfileTolerations, inputs, withoutProfileDefaults)
+	if err != nil {
 		t.Fatalf("older Pod with no profile tolerations and cluster defaults rejected: %v", err)
 	}
 	for name, mutate := range map[string]func(*corev1.Pod){
@@ -166,7 +164,7 @@ func TestExecutorAppliesAndValidatesProfileScheduling(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := pod.DeepCopy()
 			mutate(changed)
-			if err := validatePod(env, profile, "workspace-test", profiles.executorServiceAccount, changed); err == nil {
+			if err := validatePod(env, profile, testPodInputs(profiles, pod), changed); err == nil {
 				t.Fatal("unexpected scheduling mutation accepted")
 			}
 		})
@@ -252,13 +250,13 @@ func TestExecutorPullIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := pod.DeepCopy()
 			mutate(changed)
-			if err := validatePod(env, profile, "workspace-test", profiles.executorServiceAccount, changed); err == nil {
+			if err := validatePod(env, profile, testPodInputs(profiles, pod), changed); err == nil {
 				t.Fatal("anomalous Pod adopted")
 			}
 		})
 	}
 	profile.Spec.ImagePullSecrets = nil
-	if err := validatePod(env, profile, "workspace-test", profiles.executorServiceAccount, pod); err == nil {
+	if err := validatePod(env, profile, testPodInputs(profiles, pod), pod); err == nil {
 		t.Fatal("omitted pull list accepted injected secrets")
 	}
 	pod.Spec.ServiceAccountName = "default"
@@ -443,112 +441,138 @@ func TestRepeatedReconcileDoesNotRewriteUnchangedStatus(t *testing.T) {
 	}
 }
 
-func TestActiveOperationExpiryRequeuesWithoutAnotherEvent(t *testing.T) {
+func TestLostPVCFencesWithoutProvisioningAnotherVolume(t *testing.T) {
 	ctx := t.Context()
 	env := testEnvironment()
 	env.SetFinalizers([]string{environmentFinalizer})
-	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	kubeClient := kubefake.NewSimpleClientset()
-	r := NewReconciler(dynamicClient, kubeClient, "ns", testProfiles())
-	initialQueue := r.queue
-	t.Cleanup(initialQueue.ShutDown)
-
-	// Establish a fully reconciled, ready environment so only operation expiry can
-	// cause the transition below.
+	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+	k := kubefake.NewSimpleClientset()
+	r := NewReconciler(d, k, "ns", testProfiles())
+	t.Cleanup(r.queue.ShutDown)
 	if err := r.Reconcile(ctx, env.GetName()); err != nil {
 		t.Fatal(err)
 	}
-	pod, err := kubeClient.CoreV1().Pods("ns").Get(ctx, "executor-test", metav1.GetOptions{})
+	pvcs, pods := k.CoreV1().PersistentVolumeClaims("ns"), k.CoreV1().Pods("ns")
+	pvc, err := pvcs.Get(ctx, "workspace-test", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
-	if _, err := kubeClient.CoreV1().Pods("ns").UpdateStatus(ctx, pod, metav1.UpdateOptions{}); err != nil {
+	pvc.Status.Phase = corev1.ClaimLost
+	if _, err := pvcs.UpdateStatus(ctx, pvc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := pods.Get(ctx, "executor-test", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue}
+	pod.Status.Conditions = []corev1.PodCondition{ready}
+	if _, err := pods.UpdateStatus(ctx, pod, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Reconcile(ctx, env.GetName()); err != nil {
 		t.Fatal(err)
 	}
-	initialQueue.ShutDown()
+	requireFenced(t, d, env.GetName())
 
-	now := time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)
-	deadline := now.Add(100 * time.Millisecond)
-	current, err := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(ctx, env.GetName(), metav1.GetOptions{})
+	if err := pvcs.Delete(ctx, pvc.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	k.ClearActions()
+	for range 2 {
+		if err := r.Reconcile(ctx, env.GetName()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireFenced(t, d, env.GetName())
+	for _, action := range k.Actions() {
+		if action.GetVerb() == "create" {
+			t.Fatalf("fenced environment provisioned %s", action.GetResource().Resource)
+		}
+	}
+}
+
+func requireFenced(t *testing.T, d dynamic.Interface, name string) {
+	t.Helper()
+	res := d.Resource(ExecutionEnvironmentGVR).Namespace("ns")
+	got, err := res.Get(t.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unstructured.SetNestedMap(current.Object, map[string]any{
-		"id": "operation", "expiresAt": deadline.Format(time.RFC3339Nano),
-	}, "status", "activeOperation"); err != nil {
-		t.Fatal(err)
+	fence := textNested(got.Object, statusField, "fenceState")
+	if fence != fenceUnknown || conditionTrue(got, "Ready") {
+		t.Fatalf("environment is not fenced: %v", got.Object[statusField])
 	}
-	if _, err := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").UpdateStatus(ctx, current, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+}
 
-	fakeClock := clocktesting.NewFakeClock(now)
-	delayingQueue := workqueue.NewTypedDelayingQueueWithConfig[string](workqueue.TypedDelayingQueueConfig[string]{Clock: fakeClock})
-	replacementQueue := workqueue.NewTypedRateLimitingQueueWithConfig(
-		workqueue.DefaultTypedControllerRateLimiter[string](),
-		workqueue.TypedRateLimitingQueueConfig[string]{DelayingQueue: delayingQueue},
-	)
-	t.Cleanup(replacementQueue.ShutDown)
-	r.queue = replacementQueue
-	r.now = fakeClock.Now
-	if err := r.Reconcile(ctx, env.GetName()); err != nil {
-		t.Fatal(err)
-	}
-	beforeExpiry, err := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(ctx, env.GetName(), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !conditionTrue(beforeExpiry, "Ready") || textNested(beforeExpiry.Object, "status", "fenceState") != fenceHealthy {
-		t.Fatalf("future operation lease disturbed ready state: %v", beforeExpiry.Object["status"])
-	}
-
-	waitUntil := time.Now().Add(time.Second)
-	for fakeClock.Waiters() < 2 && time.Now().Before(waitUntil) {
-		time.Sleep(time.Millisecond)
-	}
-	if fakeClock.Waiters() < 2 {
-		t.Fatal("reconcile did not register the operation-expiry deadline with the delayed queue")
-	}
-
-	done := make(chan struct{})
-	go func() {
-		r.worker(ctx)
-		close(done)
-	}()
-	t.Cleanup(func() {
-		replacementQueue.ShutDown()
-		<-done
+func TestRecoveredLostVolumeStopsFencing(t *testing.T) {
+	ctx := t.Context()
+	env := testEnvironment()
+	env.SetFinalizers([]string{environmentFinalizer})
+	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+	k := kubefake.NewSimpleClientset()
+	k.PrependReactor("create", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		obj := action.(k8stesting.CreateAction).GetObject().(metav1.Object)
+		obj.SetUID(types.UID(obj.GetName() + "-uid"))
+		return false, nil, nil
 	})
-
-	fakeClock.Step(99 * time.Millisecond)
-	preDeadline, err := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(ctx, env.GetName(), metav1.GetOptions{})
+	r := NewReconciler(d, k, "ns", testProfiles())
+	t.Cleanup(r.queue.ShutDown)
+	if err := r.Reconcile(ctx, env.GetName()); err != nil {
+		t.Fatal(err)
+	}
+	pvcs := k.CoreV1().PersistentVolumeClaims("ns")
+	pvc, err := pvcs.Get(ctx, "workspace-test", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !conditionTrue(preDeadline, "Ready") || textNested(preDeadline.Object, "status", "fenceState") != fenceHealthy {
-		t.Fatalf("operation fenced before its deadline: %v", preDeadline.Object["status"])
+	pvc.Status.Phase = corev1.ClaimLost
+	if _, err := pvcs.UpdateStatus(ctx, pvc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
+	if err := r.Reconcile(ctx, env.GetName()); err != nil {
+		t.Fatal(err)
+	}
+	requireFenced(t, d, env.GetName())
 
-	fakeClock.Step(time.Millisecond)
-	workerDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(workerDeadline) {
-		got, getErr := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(ctx, env.GetName(), metav1.GetOptions{})
-		if getErr != nil {
-			t.Fatal(getErr)
-		}
-		if textNested(got.Object, "status", "fenceState") == "FenceUnknown" {
-			if textNested(got.Object, "status", "activeOperation", "id") != "operation" || conditionTrue(got, "Ready") {
-				t.Fatalf("expiry did not retain unresolved operation identity and clear readiness: %v", got.Object["status"])
-			}
-			return
-		}
-		time.Sleep(time.Millisecond)
+	res := d.Resource(ExecutionEnvironmentGVR).Namespace("ns")
+	got, err := res.Get(ctx, env.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("worker did not reconcile the active-operation deadline without another Kubernetes event")
+	_ = unstructured.SetNestedField(got.Object, fenceHealthy, statusField, "fenceState")
+	_ = unstructured.SetNestedMap(got.Object, map[string]any{
+		"podUID": textNested(got.Object, statusField, "pod", "uid"),
+		"pvcUID": textNested(got.Object, statusField, "pvc", "uid"),
+		"epoch":  intNested(got.Object, statusField, "epoch"),
+	}, statusField, "terminationProof")
+	if _, err := res.UpdateStatus(ctx, got, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Reconcile(ctx, env.GetName())
+	got, err = res.Get(ctx, env.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fence := textNested(got.Object, statusField, "fenceState"); fence != fenceHealthy {
+		t.Fatalf("recovered lost volume fenced again: %q", fence)
+	}
+}
+
+func TestRuntimeStatusKeepsAConcurrentFence(t *testing.T) {
+	ctx := t.Context()
+	observed := testEnvironment()
+	fenced := observed.DeepCopy()
+	_ = unstructured.SetNestedField(fenced.Object, fenceUnknown, statusField, "fenceState")
+	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), fenced)
+	r := NewReconciler(d, kubefake.NewSimpleClientset(), "ns", testProfiles())
+	t.Cleanup(r.queue.ShutDown)
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "workspace-test"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "executor-test"}}
+	if err := r.updateRuntimeStatus(ctx, observed, pvc, pod, true); err != nil {
+		t.Fatal(err)
+	}
+	requireFenced(t, d, observed.GetName())
 }
 
 func TestRuntimeAndRelevantStatusUpdatesEnqueue(t *testing.T) {
@@ -561,7 +585,7 @@ func TestRuntimeAndRelevantStatusUpdatesEnqueue(t *testing.T) {
 
 	oldEnv := testEnvironment()
 	newEnv := oldEnv.DeepCopy()
-	_ = unstructured.SetNestedField(newEnv.Object, "op", "status", "activeOperation", "id")
+	_ = unstructured.SetNestedField(newEnv.Object, "FenceUnknown", "status", "fenceState")
 	r.enqueueUpdate(oldEnv, newEnv)
 	if r.queue.Len() != 3 {
 		t.Fatalf("relevant status update was not queued: len=%d", r.queue.Len())
@@ -609,11 +633,13 @@ func conditionTransition(env *unstructured.Unstructured, name string) string {
 	return ""
 }
 
-func TestStartupDoesNotFenceLivePeerOperation(t *testing.T) {
+func TestStartupIgnoresLegacyOperationLease(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env := testEnvironment()
-	_ = unstructured.SetNestedMap(env.Object, map[string]any{"id": "old", "operation": "file.replace"}, "status", "activeOperation")
+	expired := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	lease := map[string]any{"id": "old", "operation": "file.replace", "expiresAt": expired}
+	_ = unstructured.SetNestedMap(env.Object, lease, "status", "activeOperation")
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	r := NewReconciler(d, profileResourceClient(), "ns", testProfiles())
 	peer := NewReconciler(d, profileResourceClient(), "ns", testProfiles())
@@ -633,8 +659,8 @@ func TestStartupDoesNotFenceLivePeerOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if textNested(got.Object, "status", "fenceState") != "Healthy" || textNested(got.Object, "status", "activeOperation", "id") != "old" {
-		t.Fatalf("startup mutated a potentially live peer operation: status=%v", got.Object["status"])
+	if textNested(got.Object, "status", "fenceState") != "Healthy" {
+		t.Fatalf("startup fenced on a legacy operation lease: status=%v", got.Object["status"])
 	}
 }
 func TestProfilePreflightSkipsUnusedHistoricalClass(t *testing.T) {
@@ -802,22 +828,76 @@ func TestRevokedTemplateStopsExecutorWithoutDeletingRetainedPVC(t *testing.T) {
 
 func testProfiles() *Profiles {
 	spec := ProfileSpec{Image: "example@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", StorageClass: "standard", StorageSize: "1Gi", CPURequest: "100m", MemoryRequest: "64Mi", CPULimit: "1", MemoryLimit: "1Gi", EphemeralStorageRequest: "64Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "256Mi", RuntimeClassName: "sandboxed", MaxFileBytes: 1024, MaxCommandBytes: 1024, MaxCommandDuration: time.Minute}
+	spec.Capabilities = []string{"filesystem", "foreground-command"}
 	profile, err := validateProfile("go", spec)
 	if err != nil {
 		panic(err)
 	}
-	canonical, err := json.Marshal(spec)
+	revision, err := CanonicalTemplateRevision(spec)
 	if err != nil {
 		panic(err)
 	}
-	sum := sha256.Sum256(append([]byte("mecatl/execution-template/v1\x00"), canonical...))
-	revision := "v1-" + hex.EncodeToString(sum[:])
 	profile.Spec = spec
-	profile.Digest = "sha256:" + hex.EncodeToString(sum[:])
-	return &Profiles{byName: map[string]resolvedProfile{"go": profile}, defaultRevision: map[string]string{"go": revision}, revisions: map[string]map[string]resolvedProfile{"go": {revision: profile}}, eligibility: map[string]map[string]TemplatePolicy{"go": {revision: {}}}, capacityLimit: map[string]int{"go": 100}, executorServiceAccount: "test-mecatl-execution-executor"}
+	profile.Digest = "sha256:" + strings.TrimPrefix(revision, "v1-")
+	return &Profiles{
+		byName:                 map[string]resolvedProfile{"go": profile},
+		defaultRevision:        map[string]string{"go": revision},
+		revisions:              map[string]map[string]resolvedProfile{"go": {revision: profile}},
+		eligibility:            map[string]map[string]TemplatePolicy{"go": {revision: {}}},
+		capacityLimit:          map[string]int{"go": 100},
+		executorServiceAccount: "test-mecatl-execution-executor",
+		executorTrust:          testExecutorTrust(),
+	}
+}
+
+func testExecutorTrust() ExecutorTrust {
+	return ExecutorTrust{
+		CASecret:        "provider-executor-ca",
+		CAKey:           "ca.crt",
+		ClientConfigMap: "test-mecatl-execution-executor-trust",
+	}
+}
+
+func testPodInputs(profiles *Profiles, pod *corev1.Pod) executorPodInputs {
+	inputs := executorPodInputs{
+		pvc:            "workspace-test",
+		serviceAccount: profiles.executorServiceAccount,
+		trust:          profiles.executorTrust,
+		serverArgs:     testServerArgs(),
+	}
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Name == serverTLSVolume && volume.Secret != nil {
+			inputs.tlsSecret = volume.Secret.SecretName
+		}
+	}
+	return inputs
 }
 func testEnvironment() *unstructured.Unstructured {
 	registry := testProfiles()
 	revision := registry.defaultRevision["go"]
-	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "exec-test", "namespace": "ns", "uid": string(types.UID("uid"))}, "spec": map[string]any{"schemaVersion": int64(2), "templateID": "go", "templateRevision": revision, "templateDigest": registry.byName["go"].Digest, "revision": "rev", "desired": "Active"}, "status": map[string]any{"schemaVersion": int64(2), "epoch": int64(1), "references": []any{}, "fenceState": "Healthy"}}}
+	return &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "execution.mecatl.dev/v1alpha1",
+			"kind":       "ExecutionEnvironment",
+			"metadata": map[string]any{
+				"name":      "exec-test",
+				"namespace": "ns",
+				"uid":       string(types.UID("uid")),
+			},
+			"spec": map[string]any{
+				"schemaVersion":    int64(3),
+				"templateID":       "go",
+				"templateRevision": revision,
+				"templateDigest":   registry.byName["go"].Digest,
+				"revision":         "rev",
+				"desired":          "Active",
+			},
+			"status": map[string]any{
+				"schemaVersion": int64(3),
+				"epoch":         int64(1),
+				"references":    []any{},
+				"fenceState":    "Healthy",
+			},
+		},
+	}
 }

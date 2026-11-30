@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// corePackages is the seven-package clean core whose inward-only dependency rule
+// corePackages is the clean core whose inward-only dependency rule
 // these tests enforce. It is an alias for the package-exported CorePackages
 // (surface.go) — the SINGLE source of truth shared with internal/apicheck's
 // public-API gate — so the layering tests and the gate can never drift.
@@ -71,11 +71,160 @@ type coreImportRule struct {
 	desc            string          // human rule cited on failure
 }
 
-// coreImportRules is the direction table covering ALL seven tiers. Governance
+// coreImportRules is the direction table covering all core tiers. Governance
 // remains session-free; session may carry governance capability values. Every
 // higher tier names only the lower tiers it legitimately depends on — never
 // sideways, never upward.
 var coreImportRules = []coreImportRule{
+	{
+		pkg: modulePrefix + "engine/id",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec": true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "ID values may import only the codec runtime and stdlib",
+	},
+	{
+		pkg:         modulePrefix + "engine/kernel/codec",
+		allowedCore: map[string]bool{},
+		allowedExternal: map[string]bool{
+			"github.com/jcalabro/atmos/cbor": true,
+		},
+		desc: "codec runtime may import only Atmos CBOR primitives and stdlib, never identity, domain, or host code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/contentid",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec": true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "content identity values may import only the codec runtime and stdlib, never history or host code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/session/id",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/id":           true,
+			modulePrefix + "engine/kernel/codec": true,
+		},
+		desc: "session identity values may import only resource ID values, the codec runtime, and stdlib, never history or formats",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/sessiongroup/id",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/id":           true,
+			modulePrefix + "engine/kernel/codec": true,
+		},
+		desc: "group identity values may import only resource identity, codec runtime, and stdlib",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/sessionruntime",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/session":         true,
+			modulePrefix + "engine/kernel/session/id":      true,
+			modulePrefix + "engine/kernel/sessiongroup/id": true,
+		},
+		desc: "session runtime may import passive Session and identity leaves, never the hosting group, adapters, or legacy aggregate",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/sessiongroup",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/session/id":      true,
+			modulePrefix + "engine/kernel/sessiongroup/id": true,
+			modulePrefix + "engine/kernel/sessionruntime":  true,
+		},
+		desc: "session group may import member runtimes and identity leaves, never adapters or the legacy aggregate",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/history/format",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/contentid": true,
+			modulePrefix + "engine/id":               true,
+			modulePrefix + "engine/kernel/codec":     true,
+		},
+		allowedExternal: map[string]bool{
+			"github.com/jcalabro/atmos/cbor": true,
+		},
+		desc: "history format values may import only content identity, generic resource identity values, the codec runtime, generated Atmos CBOR primitives, and stdlib, never higher-level history contracts",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/history",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/id":                    true,
+			modulePrefix + "engine/kernel/history/format": true,
+			modulePrefix + "engine/kernel/codec":          true,
+			modulePrefix + "engine/kernel/contentid":      true,
+		},
+		desc: "kernel history may import only generic resource identity, format values, codec runtime, content identity and stdlib, never the legacy aggregate",
+	},
+	{
+		pkg:             modulePrefix + "engine/kernel/views",
+		allowedCore:     map[string]bool{},
+		allowedExternal: map[string]bool{},
+		desc:            "kernel views may import only the standard library, never identity, codecs, storage, sessions, or host code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/value",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec": true,
+			modulePrefix + "engine/kernel/views": true,
+		},
+		allowedExternal: map[string]bool{
+			"github.com/jcalabro/atmos/cbor": true,
+		},
+		desc: "structured values may import only codec, borrowed views, Atmos CBOR primitives and stdlib, never identities, aggregates or host code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/modelrequest",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec":               true,
+			modulePrefix + "engine/kernel/contentid":           true,
+			modulePrefix + "engine/kernel/session/id":          true,
+			modulePrefix + "engine/kernel/modelrequest/format": true,
+			modulePrefix + "engine/kernel/session":             true,
+			modulePrefix + "engine/kernel/session/format":      true,
+			modulePrefix + "engine/kernel/views":               true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "logical model requests may import only their format, session inspection and format, session identity, codec, content identity, borrowed views and stdlib, never execution or host code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/modelrequest/format",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec":          true,
+			modulePrefix + "engine/kernel/session/format": true,
+		},
+		allowedExternal: map[string]bool{
+			"github.com/jcalabro/atmos/cbor": true,
+		},
+		desc: "logical request format may import only identity-free session format primitives, codec, generated Atmos CBOR primitives and stdlib, never aggregates or identity owners",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/session",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/session/id":     true,
+			modulePrefix + "engine/kernel/history":        true,
+			modulePrefix + "engine/kernel/contentid":      true,
+			modulePrefix + "engine/kernel/history/format": true,
+			modulePrefix + "engine/kernel/codec":          true,
+			modulePrefix + "engine/kernel/session/format": true,
+			modulePrefix + "engine/kernel/views":          true,
+			modulePrefix + "engine/kernel/value":          true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "kernel session may import only history contracts, session format, structured values, views, content identity, the codec runtime and stdlib, never legacy session or execution code",
+	},
+	{
+		pkg: modulePrefix + "engine/kernel/session/format",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec":     true,
+			modulePrefix + "engine/kernel/contentid": true,
+			modulePrefix + "engine/kernel/value":     true,
+		},
+		allowedExternal: map[string]bool{
+			"github.com/jcalabro/atmos/cbor": true,
+		},
+		desc: "session format may import only structured values, content identity, the codec runtime, generated Atmos CBOR primitives and stdlib, never aggregates or other identity owners",
+	},
 	{
 		pkg: modulePrefix + "engine/session",
 		allowedCore: map[string]bool{
@@ -201,8 +350,20 @@ func TestTablesNonEmpty(t *testing.T) {
 		t.Fatal("forbiddenPrefixes is empty: TestNoCoreImportsAdapter would never fire — restore the adapter/SDK/grpc prefixes")
 	}
 	if len(coreImportRules) != len(corePackages) {
-		t.Fatalf("coreImportRules covers %d tiers but corePackages has %d: the direction table must cover ALL seven core tiers",
+		t.Fatalf("coreImportRules covers %d tiers but corePackages has %d: the direction table must cover all core packages",
 			len(coreImportRules), len(corePackages))
+	}
+	covered := make(map[string]bool, len(coreImportRules))
+	for _, rule := range coreImportRules {
+		if covered[rule.pkg] {
+			t.Errorf("duplicate direction rule for %s", rule.pkg)
+		}
+		covered[rule.pkg] = true
+	}
+	for _, pkg := range corePackages {
+		if !covered[pkg] {
+			t.Errorf("missing direction rule for %s", pkg)
+		}
 	}
 }
 
@@ -321,7 +482,7 @@ func TestShellCompatibilityDiagnostic(t *testing.T) {
 }
 
 // TestCoreImportDirection is the SYMMETRIC direction check: for every one of the
-// seven core tiers, its DIRECT non-test imports must be a subset of that tier's
+// core tiers, its DIRECT non-test imports must be a subset of that tier's
 // exact allow-set (table above). This closes the gap that TestNoCoreImportsAdapter
 // + TestNoCyclesAmongCore leave open — a wrong-direction but non-cyclic,
 // non-adapter intra-core edge (session→tool, tool→prompt backwards, …) is neither
@@ -360,7 +521,7 @@ func TestViolatesSelfContainmentSynthetic(t *testing.T) {
 	}
 }
 
-// TestNoCyclesAmongCore builds the directed import graph RESTRICTED to the seven
+// TestNoCyclesAmongCore builds the directed import graph restricted to the
 // core packages and asserts it is acyclic. This is precisely the property the
 // per-file depguard rules CANNOT express: depguard sees each file in isolation,
 // so it can never observe that A -> B -> A closes a loop. A cycle here would mean

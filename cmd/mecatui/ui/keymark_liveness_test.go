@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -425,6 +426,60 @@ func TestDefaultFooterHelp(t *testing.T) {
 	}
 }
 
+func TestFooterExpandedConversationHints(t *testing.T) {
+	for _, rebound := range []bool{false, true} {
+		m, _, _ := newTestModel(t, theme.New("aztec", theme.AztecPalette()))
+		m = applyAll(m, tea.WindowSizeMsg{Width: 180, Height: 30}, client.SessionReadyMsg{SessionID: "session"})
+		keyName, workspaceName := "f9", "f10"
+		toggle := tea.KeyPressMsg{Code: tea.KeyF9}
+		if rebound {
+			m.keys = applyKeyOverrides(defaultKeys(), map[string][]string{
+				"ExpandConversation": {"ctrl+f12"},
+				"Workspace":          {"ctrl+f13", "ctrl+f14"},
+			})
+			keyName, workspaceName = "ctrl+f12", "ctrl+f13"
+			toggle = tea.KeyPressMsg{Code: tea.KeyF12, Mod: tea.ModCtrl}
+		}
+		m.conv.recordFileChange("observed.go")
+		for _, phase := range []phase{phaseIdle, phaseRunning} {
+			m.phase = phase
+			for _, expanded := range []bool{true, false} {
+				m, _ = pressKey(m, toggle)
+				if m.expandConversation != expanded {
+					t.Fatalf("detail toggle: expanded=%v, want %v", m.expandConversation, expanded)
+				}
+				want := keyName + " session details"
+				if m.expandConversation {
+					want = keyName + " hide details"
+				}
+				got := stripANSIstr(m.renderFooter())
+				if !strings.Contains(got, want) || !strings.Contains(got, workspaceName+" workspace") || !strings.HasSuffix(got, "ctrl+c quit") {
+					t.Fatalf("rebound=%v phase=%v expanded=%v: %q", rebound, phase, m.expandConversation, got)
+				}
+				if expanded {
+					width := 80
+					if rebound {
+						width += 25
+					}
+					if phase == phaseRunning {
+						width = 100
+					}
+					if rebound && phase == phaseRunning {
+						width += 25
+					}
+					m = applyAll(m, tea.WindowSizeMsg{Width: width, Height: 30})
+					lines := strings.Split(stripANSIstr(m.renderFooter()), "\n")
+					line := lines[len(lines)-1]
+					if !strings.Contains(line, want) || !strings.Contains(line, workspaceName+" workspace") || !strings.HasSuffix(line, "ctrl+c quit") || lipgloss.Width(line) > width {
+						t.Fatalf("compact F9 hint at %d: %q", width, line)
+					}
+					m = applyAll(m, tea.WindowSizeMsg{Width: 180, Height: 30})
+				}
+			}
+		}
+	}
+}
+
 // TestDefaultInlineCardsBytesUnchanged is the byte-identical guard for the default
 // Reasoning follows ExpandConversation (f9); tool-card helpers retain ctrl+t hints.
 func TestDefaultInlineCardsBytesUnchanged(t *testing.T) {
@@ -575,7 +630,9 @@ func TestMCPOverlayHintsReflectKeyOverride(t *testing.T) {
 	caps := client.Capabilities{MCP: true}
 	render := func(st mcpState) string {
 		p := &st
-		p.deps = surfaceDeps{theme: th, caps: caps, marks: hk}
+		p.deps = surfaceDeps{theme: th, caps: caps, marks: hk, keys: applyKeyOverrides(defaultKeys(), overrideAll())}
+		p.setResources(p.resources)
+		p.setPrompts(p.prompts)
 		body, _ := p.Render(100, 30)
 		return stripANSIstr(body)
 	}
@@ -590,7 +647,7 @@ func TestMCPOverlayHintsReflectKeyOverride(t *testing.T) {
 	})
 	t.Run("resources list", func(t *testing.T) {
 		got := render(mcpState{view: mcpResources, resources: []client.MCPResource{{Name: "r1", Server: "s"}}})
-		if !strings.Contains(got, "ctrl+f26/ctrl+f27 move · ctrl+f17 read · ctrl+f16 close") {
+		if !strings.Contains(got, "ctrl+f26/ctrl+f27 move") || !strings.Contains(got, "ctrl+f17 read · ctrl+f16 close") {
 			t.Errorf("resources hint should carry live move/read/close: %q", got)
 		}
 		if strings.Contains(got, "↑/↓ move · enter read · esc close") {
@@ -599,14 +656,14 @@ func TestMCPOverlayHintsReflectKeyOverride(t *testing.T) {
 	})
 	t.Run("prompts list", func(t *testing.T) {
 		got := render(mcpState{view: mcpPrompts, prompts: []client.MCPPrompt{{Name: "p1", Server: "s"}}})
-		if !strings.Contains(got, "ctrl+f26/ctrl+f27 move · ctrl+f17 select · ctrl+f16 close") {
+		if !strings.Contains(got, "ctrl+f26/ctrl+f27 move") || !strings.Contains(got, "ctrl+f17 select · ctrl+f16 close") {
 			t.Errorf("prompts hint should carry live move/select/close: %q", got)
 		}
 	})
 	t.Run("prompt arguments", func(t *testing.T) {
 		got := render(mcpState{view: mcpPromptArgs, argPrompt: client.MCPPrompt{Name: "p1"}})
-		if !strings.Contains(got, "↑/↓ field · ctrl+f17 next/submit · ctrl+f16 back") {
-			t.Errorf("prompt-args hint should keep fixed arrows and carry live choose/close: %q", got)
+		if !strings.Contains(got, "↑ previous · ↓ next") || !strings.Contains(got, "ctrl+f17 cancel · ctrl+f16 back") {
+			t.Errorf("prompt-args hint should keep fixed arrows and carry live focused action/back: %q", got)
 		}
 		if strings.Contains(got, "enter next/submit") || strings.Contains(got, "esc back") {
 			t.Errorf("prompt-args hint still shows default keyMap chords: %q", got)
@@ -621,7 +678,7 @@ func TestEffortOverlayHintsReflectKeyOverride(t *testing.T) {
 	m.keys = applyKeyOverrides(defaultKeys(), overrideAll())
 	mm, _ := m.runEffort()
 	got := stripANSIstr(mm.(Model).View().Content)
-	if !strings.Contains(got, "ctrl+f26/ctrl+f27 move · ctrl+f17 apply · ctrl+f16 close") {
+	if !strings.Contains(got, "ctrl+f26/ctrl+f27 move") || !strings.Contains(got, "[ctrl+f17 Apply] [ctrl+f16 Close]") {
 		t.Errorf("effort hint should carry live move/apply/close: %q", got)
 	}
 	if strings.Contains(got, "↑/↓ move · enter apply · esc close") {
@@ -639,7 +696,7 @@ func TestModelsOverlayHintsReflectKeyOverride(t *testing.T) {
 	picker := modelsState{view: modelsPanel, catalog: catalog, filtered: catalog.models, deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk, caps: client.Capabilities{ModelSelection: true}}}
 	rendered, _ := picker.Render(200, 30)
 	got := stripANSIstr(rendered)
-	if !strings.Contains(got, "↑/↓/ctrl+f14 move · ctrl+f17 use · ctrl+f25 set global default · ctrl+f16 clear filter / close") {
+	if !strings.Contains(got, "↑/↓/ctrl+f14 move · ctrl+f25 set global default") || !strings.Contains(got, "[ctrl+f17 Use model] [ctrl+f16 Close]") {
 		t.Errorf("models hint should carry live page/use/set/close: %q", got)
 	}
 	for _, stale := range []string{"↑/↓/pgup move", "enter use · ctrl+g set global default · esc clear filter / close"} {
@@ -687,9 +744,10 @@ func TestScheduleOverlayHintsReflectKeyOverride(t *testing.T) {
 	hk := liveHK()
 	th := theme.New("aztec", theme.AztecPalette())
 	t.Run("panel", func(t *testing.T) {
-		st := scheduleState{view: schedulePanel, filtered: []client.Schedule{{Spec: client.ScheduleSpec{Name: "n1"}}}}
-		got := stripANSIstr(renderScheduleOverlay(th, st, client.Capabilities{}, false, hk, 100, 30))
-		if !strings.Contains(got, "ctrl+f17: inspect  c: create  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
+		st := scheduleState{deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk}, view: schedulePanel}
+		body, _ := st.Render(200, 30)
+		got := stripANSIstr(body)
+		if !strings.Contains(got, "ctrl+f17: runs  c: create  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
 			t.Errorf("schedule panel hint should carry live inspect/close + literal c/p/r/f/d: %q", got)
 		}
 		if strings.Contains(got, "enter: inspect") || strings.Contains(got, "esc: close") {
@@ -697,8 +755,9 @@ func TestScheduleOverlayHintsReflectKeyOverride(t *testing.T) {
 		}
 	})
 	t.Run("confirm", func(t *testing.T) {
-		st := scheduleState{view: scheduleConfirm, confirm: client.Schedule{Spec: client.ScheduleSpec{Name: "n1"}}}
-		got := stripANSIstr(renderScheduleOverlay(th, st, client.Capabilities{}, false, hk, 100, 30))
+		st := scheduleState{deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk}, view: scheduleConfirm, confirm: client.Schedule{Spec: client.ScheduleSpec{Name: "n1"}}}
+		body, _ := st.Render(100, 30)
+		got := stripANSIstr(body)
 		if !strings.Contains(got, "ctrl+f17: delete  ctrl+f16: back") {
 			t.Errorf("schedule confirm hint should carry live delete/back: %q", got)
 		}
@@ -715,19 +774,19 @@ func TestWorktreesOverlayHintsReflectKeyOverride(t *testing.T) {
 		st.syncFilter()
 		body, _ := st.Render(100, 30)
 		got := stripANSIstr(body)
-		if !strings.Contains(got, "ctrl+f17: select  ctrl+f16: close") {
-			t.Errorf("worktrees panel hint should carry live select/close: %q", got)
+		if !strings.Contains(got, "[ctrl+f17 Start session] [ctrl+f16 Close]") {
+			t.Errorf("worktrees panel hint should carry captured start/close: %q", got)
 		}
-		if strings.Contains(got, "enter: select  esc: close") {
+		if strings.Contains(got, "[enter Start session] [esc Close]") {
 			t.Errorf("worktrees panel hint still shows defaults: %q", got)
 		}
 		st.confirm = &st.worktrees[0]
 		body, _ = st.Render(100, 30)
 		got = stripANSIstr(body)
-		if !strings.Contains(got, "ctrl+f17: start session  ctrl+f16: back") {
+		if !strings.Contains(got, "[ctrl+f17 Start session] [ctrl+f16 Back]") {
 			t.Errorf("worktrees confirmation did not use captured markings: %q", got)
 		}
-		if strings.Contains(got, "enter: start session  esc: back") {
+		if strings.Contains(got, "[enter Start session] [esc Back]") {
 			t.Errorf("worktrees confirmation still shows defaults: %q", got)
 		}
 	})

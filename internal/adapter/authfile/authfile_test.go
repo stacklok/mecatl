@@ -191,6 +191,102 @@ func TestLoadPreservesAnchorAndAliasCompatibility(t *testing.T) {
 	}
 }
 
+func TestLoadPreservesAnchoredProviderMappingsAndRoot(t *testing.T) {
+	for name, contents := range map[string]string{
+		"providers mapping": "providers: &credentials\n  openai:\n    api_key: anchored-key\n",
+		"root mapping":      "&auth\nproviders:\n  openai:\n    api_key: anchored-key\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeFile(t, dir, contents, 0o600)
+			file, warning := Load(path, false, fakeEnv(dir), testKnownProviders)
+			if warning != "" || file == nil || file.APIKey("openai") != "anchored-key" {
+				t.Fatalf("Load = (%#v, %q), want anchored provider credentials", file, warning)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsMalformedProviderStructure(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "providers: not-a-mapping\n", 0o600)
+	file, warning := Load(path, false, fakeEnv(dir), testKnownProviders)
+	if file != nil || warning == "" {
+		t.Fatalf("Load = (%#v, %q), want malformed provider rejection", file, warning)
+	}
+}
+
+func TestStaticAPIKeySchemaAndAccessors(t *testing.T) {
+	const apiKey = "api-key-with-surrounding-space "
+	quotedAPIKey := "\"" + apiKey + "\""
+	for name, contents := range map[string]string{
+		"search only":           "search:\n  exa:\n    api_key: " + quotedAPIKey + "\n",
+		"websearch":             "search:\n  websearch:\n    api_key: " + quotedAPIKey + "\n",
+		"empty static mappings": "search: {}\nmcp: {}\n",
+		"MCP only":              "mcp:\n  context7:\n    api_key: " + quotedAPIKey + "\n",
+		"mixed":                 "providers:\n  anthropic:\n    api_key: provider-key\nsearch:\n  brave:\n    api_key: " + quotedAPIKey + "\nmcp:\n  context7:\n    api_key: " + quotedAPIKey + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeFile(t, dir, contents, 0o600)
+			file, warning := Load(path, false, fakeEnv(dir), testKnownProviders)
+			if warning != "" || file == nil {
+				t.Fatalf("Load = (%v, %q), want valid file", file, warning)
+			}
+			if got := file.SearchAPIKey("exa"); name == "search only" && got != apiKey {
+				t.Fatalf("SearchAPIKey(exa) = %q, want exact API key", got)
+			}
+			if got := file.SearchAPIKey("brave"); name == "mixed" && got != apiKey {
+				t.Fatalf("SearchAPIKey(brave) = %q, want exact API key", got)
+			}
+			if got := file.SearchAPIKey("websearch"); name == "websearch" && got != apiKey {
+				t.Fatalf("SearchAPIKey(websearch) = %q, want exact API key", got)
+			}
+			if got := file.MCPAPIKey("context7"); name != "search only" && name != "websearch" && name != "empty static mappings" && got != apiKey {
+				t.Fatalf("MCPAPIKey(context7) = %q, want exact API key", got)
+			}
+			if got := file.MCPAPIKey("Context7"); got != "" {
+				t.Fatalf("MCPAPIKey case-insensitive lookup = %q, want empty", got)
+			}
+		})
+	}
+}
+
+func TestStaticAPIKeySchemaRejectsInvalidEntriesWithoutLeakingContent(t *testing.T) {
+	const sentinel = "STATIC_API_KEY_SECRET_SENTINEL"
+	for name, contents := range map[string]string{
+		"MCP token":             "mcp:\n  valid:\n    token: " + sentinel + "\n",
+		"MCP token and API key": "mcp:\n  valid:\n    token: " + sentinel + "\n    api_key: " + sentinel + "\n",
+		"search unknown field":  "search:\n  exa:\n    api_key: " + sentinel + "\n    secret_key: " + sentinel + "\n",
+		"missing API key":       "search:\n  exa: {}\n",
+		"duplicate API key":     "mcp:\n  valid:\n    api_key: " + sentinel + "\n    api_key: " + sentinel + "\n",
+		"null":                  "search:\n  exa:\n    api_key: null\n",
+		"non-string":            "mcp:\n  valid:\n    api_key: 123\n",
+		"blank":                 "search:\n  exa:\n    api_key: '  '\n",
+		"invalid search ID":     "search:\n  bad-id:\n    api_key: " + sentinel + "\n",
+		"invalid MCP ID":        "mcp:\n  bad-id:\n    api_key: " + sentinel + "\n",
+		"duplicate ID":          "search:\n  exa:\n    api_key: " + sentinel + "\n  exa:\n    api_key: " + sentinel + "\n",
+		"duplicate MCP ID":      "mcp:\n  valid:\n    api_key: " + sentinel + "\n  valid:\n    api_key: " + sentinel + "\n",
+		"duplicate root":        "search: {}\nsearch: {}\n",
+		"duplicate MCP root":    "mcp: {}\nmcp: {}\n",
+		"unknown root":          "search: {}\nsecret_key: " + sentinel + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeFile(t, dir, contents, 0o600)
+			file, warning := Load(path, false, fakeEnv(dir), testKnownProviders)
+			if file != nil || warning == "" {
+				t.Fatalf("Load = (%v, %q), want value-free schema warning", file, warning)
+			}
+			for _, forbidden := range []string{sentinel, "secret_key", "bad-id"} {
+				if strings.Contains(warning, forbidden) {
+					t.Fatalf("warning leaked %q: %q", forbidden, warning)
+				}
+			}
+		})
+	}
+}
+
 func TestDefaultPathIsSettingsYAMLSibling(t *testing.T) {
 	home := t.TempDir()
 	got := DefaultPath(fakeEnv(home))

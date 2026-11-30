@@ -56,9 +56,14 @@ spec:
               message: storageSize is immutable
             - rule: "!has(oldSelf.resources) || self.resources == oldSelf.resources"
               message: resources are immutable
+            - rule: >-
+                has(self.admittedCapabilities) == has(oldSelf.admittedCapabilities) &&
+                (!has(oldSelf.admittedCapabilities) ||
+                self.admittedCapabilities == oldSelf.admittedCapabilities)
+              message: admittedCapabilities is immutable
             required: [schemaVersion, allocationID, revision, ownerHash, clientHash, bindingID, requestFingerprint, templateID, templateRevision, templateDigest, image, storageClass, storageSize, resources, desired]
             properties:
-              schemaVersion: {type: integer, format: int64, enum: [2]}
+              schemaVersion: {type: integer, format: int64, enum: [3]}
               allocationID: {type: string, minLength: 1, maxLength: 63}
               revision: {type: string, minLength: 1, maxLength: 64}
               ownerHash: {type: string, pattern: "^[0-9a-f]{64}$"}
@@ -82,10 +87,16 @@ spec:
                   cpuLimit: {type: string, minLength: 1}
                   memoryLimit: {type: string, minLength: 1}
               desired: {type: string, enum: [Active, Retiring]}
+              admittedCapabilities:
+                type: array
+                minItems: 1
+                maxItems: 2
+                x-kubernetes-list-type: set
+                items: {type: string, enum: [filesystem, foreground-command]}
           status:
             type: object
             properties:
-              schemaVersion: {type: integer, format: int64, enum: [2]}
+              schemaVersion: {type: integer, format: int64, enum: [3]}
               observedGeneration: {type: integer, format: int64}
               epoch: {type: integer, format: int64, minimum: 1}
               fenceState: {type: string, enum: [Healthy, FenceUnknown]}
@@ -125,6 +136,13 @@ spec:
                 properties:
                   name: {type: string}
                   uid: {type: string}
+              serverCertificate:
+                type: object
+                required: [secretName, fingerprint]
+                properties:
+                  secretName: {type: string, minLength: 1, maxLength: 253}
+                  fingerprint: {type: string, pattern: "^[0-9a-f]{64}$"}
+                  podUID: {type: string, minLength: 1, maxLength: 128}
               activeRun:
                 type: object
                 required: [bindingID, runID, claimID, operationID, ownerHash, clientHash, epoch, grantGeneration, expiresAt]
@@ -148,19 +166,6 @@ spec:
                     operationID: {type: string, minLength: 1, maxLength: 1024}
                     fingerprint: {type: string, pattern: "^[0-9a-f]{64}$"}
                     expiresAt: {type: string, format: date-time}
-              activeOperation:
-                type: object
-                required: [id, operation, startedAt, claimID, runID, epoch, holderID, renewedAt, expiresAt]
-                properties:
-                  id: {type: string, minLength: 1, maxLength: 1024}
-                  operation: {type: string, minLength: 1, maxLength: 128}
-                  startedAt: {type: string, format: date-time}
-                  claimID: {type: string, maxLength: 1024}
-                  runID: {type: string, maxLength: 1024}
-                  epoch: {type: integer, format: int64, minimum: 1}
-                  holderID: {type: string, minLength: 1, maxLength: 1024}
-                  renewedAt: {type: string, format: date-time}
-                  expiresAt: {type: string, format: date-time}
               lifecycleOperation:
                 type: object
                 required: [id, type, phase, createdAt]

@@ -57,7 +57,120 @@
         "caKey": {"type": "string"},
         "resource": {"type": "string"},
         "clientID": {"type": "string"},
-        "scopes": {"type": "array", "items": {"type": "string"}}
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "ownerIdentity": {"type": "string", "enum": ["", "sub_id"]},
+        "acceptedClientIDs": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "identityBroker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "as1"],
+      "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+      "then": {
+        "required": ["trustDomain", "audience", "keys"],
+        "properties": {"keys": {"required": ["agentIssuer"]}}
+      },
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "trustDomain": {"type": "string", "maxLength": 255, "pattern": "^[a-z0-9._-]*$"},
+        "audience": {"type": "string", "pattern": "^\\S*$"},
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "agentIssuer": {"$ref": "#/definitions/optionalSigningKey"},
+            "brokerClient": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["secretName", "key", "keySet"],
+              "properties": {
+                "secretName": {"$ref": "#/definitions/optionalSecretKey/properties/secretName"},
+                "key": {"$ref": "#/definitions/optionalSecretKey/properties/key"},
+                "keySet": {"$ref": "#/definitions/optionalSecretKey"}
+              }
+            },
+            "as1Signing": {"$ref": "#/definitions/optionalSigningKey"}
+          }
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idJAGMaxLifetime": {"$ref": "#/definitions/optionalDuration"},
+            "idJAGLifetime": {"$ref": "#/definitions/optionalDuration"},
+            "credentialLifetime": {"$ref": "#/definitions/optionalDuration"},
+            "clientAssertionLifetime": {"$ref": "#/definitions/optionalDuration"},
+            "clockSkew": {"$ref": "#/definitions/optionalDuration"},
+            "as1RequestTimeout": {"$ref": "#/definitions/optionalDuration"},
+            "as2RequestTimeout": {"$ref": "#/definitions/optionalDuration"}
+          }
+        },
+        "subjectClaim": {"type": "string", "pattern": "^\\S*$"},
+        "gateways": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "as2Issuer", "tokenEndpoint", "resource"],
+            "properties": {
+              "kind": {"type": "string", "enum": ["embedded", "external"]},
+              "as2Issuer": {"type": "string", "pattern": "^https://[^@/?#\\s]+(?:/[^?#\\s]*)?$"},
+              "tokenEndpoint": {"type": "string", "pattern": "^https://[^@/?#\\s]+(?:/[^?#\\s]*)?$"},
+              "resource": {"type": "string", "pattern": "^https://[^@/?#\\s]+(?:/[^?#\\s]*)?$"},
+              "servers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"}}
+            }
+          }
+        },
+        "as1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["issuer", "tuiClientID", "upstream"],
+          "properties": {
+            "issuer": {"type": "string"},
+            "tuiClientID": {"type": "string"},
+            "signingKey": {
+              "description": "Deprecated: moved to identityBroker.keys.as1Signing. Accepted so an upgrade renders the chart's pointer to the new value; a set value fails the render.",
+              "type": "object",
+              "properties": {"secretName": {"type": "string"}, "key": {"type": "string"}}
+            },
+            "upstream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["issuer", "clientID", "clientSecret", "caSecret", "allowPrivateAddresses"],
+              "properties": {
+                "issuer": {"type": "string"},
+                "clientID": {"type": "string"},
+                "clientSecret": {"$ref": "#/definitions/optionalSecretKey"},
+                "caSecret": {"$ref": "#/definitions/optionalSecretKey"},
+                "allowPrivateAddresses": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        "as2": {
+          "description": "Not required: a release upgraded with --reuse-values keeps the previous release's values, which may lack as2.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "upstream": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "clientID": {"type": "string"},
+                "clientSecret": {"$ref": "#/definitions/optionalSecretKey"}
+              }
+            },
+            "as1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "caSecret": {"$ref": "#/definitions/optionalSecretKey"},
+                "allowPrivateAddresses": {"type": "boolean"}
+              }
+            }
+          }
+        }
       }
     },
     "tls": {
@@ -139,12 +252,13 @@
     "execution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "endpoint", "templateID", "templateRevision", "allowedSubjects", "tlsSecret", "caKey", "certKey", "keyKey"],
+      "required": ["enabled", "endpoint", "templateID", "templateRevision", "allowedPrincipals", "allowedSubjects", "tlsSecret", "caKey", "certKey", "keyKey"],
       "properties": {
         "enabled": {"type": "boolean"},
         "endpoint": {"type": "string", "anyOf": [{"const": ""}, {"pattern": "^(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]+$"}]},
         "templateID": {"type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
         "templateRevision": {"type": "string", "pattern": "^$|^v1-[0-9a-f]{64}$"},
+        "allowedPrincipals": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["issuer", "subject"], "properties": {"issuer": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[!-{}~]+$"}, "subject": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[!-~]([ -~]*[!-~])?$"}}}},
         "allowedSubjects": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9._:@/-]+$"}},
         "tlsSecret": {"type": "string"},
         "caKey": {"type": "string", "minLength": 1},
@@ -163,7 +277,8 @@
           "additionalProperties": false,
           "required": ["callbackURL"],
           "properties": {
-            "callbackURL": {"type": "string", "anyOf": [{"const": ""}, {"pattern": "^https://[^@/\\s#]+(?:/[^\\s?#]*)?$"}]}
+            "callbackURL": {"type": "string", "anyOf": [{"const": ""}, {"pattern": "^https://[^@/\\s#]+(?:/[^\\s?#]*)?$"}]},
+            "signingKey": {"$ref": "#/definitions/optionalSigningKey"}
           }
         },
         "servers": {
@@ -413,7 +528,7 @@
       "then": {
         "properties": {
           "workspace": {"maxLength": 0},
-          "execution": {"properties": {"endpoint": {"minLength": 1}, "templateID": {"minLength": 1}, "templateRevision": {"minLength": 1}, "allowedSubjects": {"minItems": 1}, "tlsSecret": {"minLength": 1}}},
+          "execution": {"properties": {"endpoint": {"minLength": 1}, "templateID": {"minLength": 1}, "templateRevision": {"minLength": 1}, "tlsSecret": {"minLength": 1}}, "anyOf": [{"properties": {"allowedPrincipals": {"minItems": 1}}}, {"properties": {"allowedSubjects": {"minItems": 1}}}]},
           "redis": {"properties": {"filesystem": {"properties": {"enabled": {"const": false}}}}},
           "oidc": {"properties": {"enabled": {"const": true}}}
         }
@@ -550,9 +665,55 @@
         "required": ["replicaCount"],
         "properties": {"replicaCount": {"const": 1}}
       }
+    },
+    {
+      "if": {
+        "required": ["identityBroker"],
+        "properties": {"identityBroker": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}
+      },
+      "then": {
+        "required": ["replicaCount"],
+        "properties": {"replicaCount": {"const": 1}}
+      }
     }
   ],
   "definitions": {
+    "optionalSecretKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secretName", "key"],
+      "properties": {
+        "secretName": {"type": "string", "maxLength": 253, "pattern": "^(|[a-z0-9]([-.a-z0-9]*[a-z0-9])?)$"},
+        "key": {"type": "string", "maxLength": 253, "pattern": "^(|[-._a-zA-Z0-9]+)$"}
+      }
+    },
+    "optionalSigningKey": {
+      "description": "An optional signing key's Secret key and the Secret keys of its fallbacks: earlier keys whose signatures still verify during a rotation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secretName", "key"],
+      "properties": {
+        "secretName": {"$ref": "#/definitions/optionalSecretKey/properties/secretName"},
+        "key": {"$ref": "#/definitions/optionalSecretKey/properties/key"},
+        "fallbacks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["secretName", "key"],
+            "properties": {
+              "secretName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$"},
+              "key": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"}
+            }
+          }
+        }
+      }
+    },
+    "optionalDuration": {
+      "description": "Empty, or a Go duration string such as 30s or 12h; mecak8s checks its bounds at startup.",
+      "type": "string",
+      "pattern": "^([-+]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+))?$"
+    },
     "secretKeyRef": {
       "type": "object",
       "additionalProperties": false,

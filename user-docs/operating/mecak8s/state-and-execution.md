@@ -31,6 +31,12 @@ rotation, upgrades, retirement, and deletion. Configure both
 environment already bound to a session. Verify a workload image with the
 [deployed-image smoke test](native-execution.md#smoke-test-the-deployed-image).
 
+Set `redis.readLedger.enabled=true` so the agent can edit a file it read in an
+earlier prompt of the same session, whichever replica serves the prompt. Without
+it, the read-before-edit evidence lasts one run, and the agent reads each file
+again before editing it on every prompt. Either way, an edit is refused when the
+file changed after the read, including a change made by `Shell`.
+
 When `execution.enabled` is `false`, the chart mounts no execution mTLS Secret
 and passes no execution-provider flags. The separate provider and its existing
 environments continue independently. Clients can explicitly request
@@ -52,7 +58,9 @@ agent working files. A root shared across the two default replicas needs a
 `ReadWriteMany` volume; a `ReadWriteOnce` PVC binds to a single node, so scale
 to one replica or use a per-pod volume if your storage class cannot do RWX. The
 operator vouches for the mount, so scope it deliberately. Caller identity does
-not isolate one caller's files from another caller using the same mount.
+not isolate one caller's files from another caller using the same mount. The
+experimental identity broker refuses a mounted workspace; see
+[Keep the broker's keys out of sessions](identity-and-client-access.md#keep-the-brokers-keys-out-of-sessions).
 
 ## Redis virtual workspace
 

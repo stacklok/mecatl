@@ -39,6 +39,8 @@ env:
   # Prefer the checksum-backed public proxy, but use the module's VCS origin if
   # its transport fails. `|` (unlike `,`) permits fallback on any proxy error.
   GOPROXY: https://proxy.golang.org|direct
+  # Match the release build; Taskfile re-enables cgo only for Linux -race.
+  CGO_ENABLED: "0"
 
 jobs:
   # Do not use workflow-level path filters: required checks must exist on every
@@ -51,7 +53,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
       # macOS runners cost ~10x a Linux minute. These flags gate the three
-      # macos-14 jobs: they default to true (RUN) and flip to false only when the
+      # macos-26 jobs: they default to true (RUN) and flip to false only when the
       # trusted base-ref classifier proves the change cannot affect that category.
       macos_go: ${{ steps.classify.outputs.macos_go }}
       macos_sdk: ${{ steps.classify.outputs.macos_sdk }}
@@ -184,6 +186,8 @@ jobs:
           bash .github/scripts/macos-relevant-workflow_test.sh
           bash .github/scripts/relevant-changes_test.sh
           bash .github/scripts/relevant-changes-workflow_test.sh
+          python3 .github/scripts/playwright-ci_test.py
+          python3 .github/scripts/ci-gate_test.py
 
   sdk:
     name: TypeScript SDK (Node ${{ matrix.node-version }})
@@ -197,7 +201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ['22.x', '24.x']
+        node-version: ['22.x', '26.x']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,9 +209,9 @@ jobs:
 
       # Install the packageManager pin explicitly. Do not rely on corepack being
       # present or enabled on the runner.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -266,7 +270,7 @@ jobs:
         with:
           version: 3.54.0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -314,22 +318,22 @@ jobs:
           path: bin
       - run: chmod +x bin/mecated
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24.x'
+          node-version: '26.x'
           cache: pnpm
           cache-dependency-path: sdk/typescript/pnpm-lock.yaml
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.2'
+          bun-version: '1.4.5'
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -340,7 +344,7 @@ jobs:
 
       - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:
-          version: '1.73.0'
+          version: '1.75.0'
           github_token: ${{ github.token }}
 
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
@@ -352,8 +356,16 @@ jobs:
 
       - name: Verify generated contracts are fresh
         run: |
+          task generate:data:check
           task generate
-          git diff --exit-code -- contracts/gen sdk/typescript/src/gen
+          git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json
+
+      - name: Lint the executor protocol and check it for breaking changes
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          task lint:proto BUF_AGAINST_REF="refs/remotes/origin/${BASE_REF}"
 
       - name: Run offline SDK e2e against same-checkout mecated
         run: task sdk:e2e
@@ -390,14 +402,14 @@ jobs:
           path: bin
       - run: chmod +x bin/mecated
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24.x'
+          node-version: '26.x'
           cache: pnpm
           cache-dependency-path: sdk/typescript/pnpm-lock.yaml
 
@@ -422,6 +434,14 @@ jobs:
     # changes are relevant.
     if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' || needs.changes.outputs.sdk_relevant == 'true')
     runs-on: ${{ matrix.runner }}
+    # Official image includes browsers and OS libraries; avoid apt mirror setup.
+    # Keep its version aligned with both @playwright/test pins (checked below).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      options: --user 1001:1001 --init --ipc=host
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 20
     env:
       MECATL_PREBUILT_MECATED: '1'
@@ -453,14 +473,14 @@ jobs:
           path: bin
       - run: chmod +x bin/mecated
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24.x'
+          node-version: '26.x'
           cache: pnpm
           cache-dependency-path: sdk/typescript/pnpm-lock.yaml
 
@@ -471,27 +491,21 @@ jobs:
       - name: Install SDK dependencies (frozen)
         run: task sdk:install
 
-      - name: Resolve pinned Playwright version
-        id: playwright-version
-        working-directory: sdk/typescript
-        run: node -e "process.stdout.write('version=' + require('@playwright/test/package.json').version + '\\n')" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pinned Playwright browser
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.browser }}-${{ steps.playwright-version.outputs.version }}
-
-      - name: Ensure pinned Playwright browser and host dependencies
-        working-directory: sdk/typescript
-        run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
-
       - name: Run browser project
         run: task sdk:browser:project PROJECT="${{ matrix.project }}"
 
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-browser-${{ matrix.project }}
+          path: .scratch/sdk-browser-playwright/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+
   sdk-macos-spawn:
-    name: TypeScript SDK macOS spawn (macos-14, Node 22)
+    name: TypeScript SDK macOS spawn (macos-26, Node 22)
     needs: changes
     # macOS is ~10x a Linux minute. The SDK spawns mecated, so both Go and
     # sdk/typescript changes are relevant (macos_sdk); skip on docs/site-only
@@ -500,27 +514,27 @@ jobs:
       needs.changes.outputs.docs_only != 'true'
       && needs.changes.outputs.macos_sdk == 'true'
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       # setup-node and setup-go include runner OS and architecture in their cache
-      # keys, so this macos-14 job cannot restore either Linux cache family.
+      # keys, so this macos-26 job cannot restore either Linux cache family.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.x'
           cache: pnpm
           cache-dependency-path: sdk/typescript/pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -572,14 +586,14 @@ jobs:
 
       # Install the packageManager pin explicitly. Do not rely on corepack being
       # present or enabled on the runner.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: |
             sdk/typescript/pnpm-lock.yaml
@@ -709,10 +723,10 @@ jobs:
       - run: chmod +x bin/mecated
 
       # Install the packageManager pin explicitly (read from apps/package.json —
-      # pnpm 12.x, deliberately NOT the SDK's pnpm 11 pin: the workspace is
+      # deliberately independent of the SDK's pnpm pin: the workspace is
       # self-contained). Do not rely on corepack being present or enabled on the
       # runner.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/package.json
           run_install: false
@@ -780,12 +794,15 @@ jobs:
           fi
 
           # Non-root, code not writable by the server process, no build tooling.
+          # Also check the pnpm store: an unlinked dev dependency still ships there.
           docker run --rm --entrypoint /usr/bin/node mecatl-studio:ci --input-type=module --eval '
-            import { accessSync, constants, existsSync } from "node:fs";
+            import { accessSync, constants, existsSync, readdirSync } from "node:fs";
             let writable = true;
             try { accessSync(".", constants.W_OK); } catch { writable = false; }
             const forbidden = ["/usr/bin/corepack", "/usr/bin/pnpm", "node_modules/vitest", "node_modules/typescript", "node_modules/esbuild"];
-            if (process.getuid() === 0 || writable || forbidden.some(existsSync)) process.exit(1);
+            const storeTooling = readdirSync("../node_modules/.pnpm").filter((name) => /^(@typescript\+|typescript@|vitest@|esbuild@|vite@|@hey-api\+|tsx@|@biomejs\+|playwright@|playwright-core@|@playwright\+)/.test(name));
+            if (storeTooling.length > 0) console.error("build tooling in the pnpm store: " + storeTooling.join(", "));
+            if (process.getuid() === 0 || writable || forbidden.some(existsSync) || storeTooling.length > 0) process.exit(1);
           '
 
           # Boot the image with its real entrypoint against the offline daemon the
@@ -842,7 +859,7 @@ jobs:
 
       # Same gate as the release job (publish-studio), here before any merge.
       - name: Scan Studio image for fixable critical vulnerabilities
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: mecatl-studio:ci
           fail-build: true
@@ -856,6 +873,12 @@ jobs:
     needs: [changes, mecated]
     if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.studio_relevant == 'true' || needs.changes.outputs.go_relevant == 'true')
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      options: --user 1001:1001 --init --ipc=host
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 20
     env:
       MECATL_PREBUILT_MECATED: '1'
@@ -878,10 +901,10 @@ jobs:
       - run: chmod +x bin/mecated
 
       # Install the packageManager pin explicitly (read from apps/package.json —
-      # pnpm 12.x, deliberately NOT the SDK's pnpm 11 pin: the workspace is
+      # deliberately independent of the SDK's pnpm pin: the workspace is
       # self-contained). Do not rely on corepack being present or enabled on the
       # runner.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/package.json
           run_install: false
@@ -901,11 +924,18 @@ jobs:
       - name: Install Studio dependencies (frozen)
         run: task studio:install
 
-      - name: Install Chromium for Studio browser journeys
-        run: task studio:browser:install
-
       - name: Test Studio browser journeys (Playwright, offline)
         run: task studio:browser -- --project=${{ matrix.project }}
+
+      - name: Upload browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-browser-${{ matrix.project }}
+          path: .scratch/studio-browser-playwright/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
 
   studio-gate:
     name: Mecatl Studio (gate)
@@ -968,7 +998,7 @@ jobs:
         with:
           version: 3.54.0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -991,6 +1021,9 @@ jobs:
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
 
+      - name: go build (agentdef module)
+        run: cd agentdef && go build ./...
+
       - name: go build (OIDC authn module)
         run: cd authn/oidc && go build ./...
 
@@ -1007,16 +1040,24 @@ jobs:
           (cd provider/openai && go build ./...)
           (cd provider/openaichat && go build ./...)
 
-      - name: Verify Go module and workspace metadata freshness
-        run: |
-          task tidy
-          task test:module-metadata
+      - name: Verify workspace dependency synchronization
+        run: task test:workspace-sync
 
       - name: Verify nested module publication
         if: needs.changes.outputs.module_publication_relevant == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PROSPECTIVE_MAIN: ${{ github.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --unshallow --tags origin main
-          task test:module-publication
+          git fetch --unshallow --tags origin +refs/heads/main:refs/remotes/origin/main
+          sh .github/scripts/check-module-publication_test.sh
+          if [ "$EVENT_NAME" = pull_request ]; then
+            # The merge commit identifies its base; event base.sha can lag behind it.
+            sh .github/scripts/check-module-publication.sh --prospective-main "$PROSPECTIVE_MAIN" --pr-head "$PR_HEAD"
+          else
+            sh .github/scripts/check-module-publication.sh
+          fi
 
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd
@@ -1025,11 +1066,11 @@ jobs:
       - name: Verify macOS-job closure allowlist
         run: bash .github/scripts/macos-closure-guard.sh
 
-      # The Test job already runs every module with GOWORK=off, but under -race,
-      # which skips the engine's allocation guards (engine/governance raceEnabled).
-      # This non-race pass keeps them running on every PR.
-      - name: go test (engine module, GOWORK=off, non-race)
-        run: task test:module MODULE=engine
+      # The Test job runs the checkout workspace under -race, which skips the
+      # engine's allocation guards (engine/governance raceEnabled).
+      # This non-race pass keeps them running on every PR with current siblings.
+      - name: go test (engine module, workspace, non-race)
+        run: task test:workspace:module MODULE=engine
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save
@@ -1054,18 +1095,19 @@ jobs:
     needs: changes
     # macOS is ~10x a Linux minute. This is a native Go build/run smoke, so gate
     # on Go relevance (macos_go — skips docs/site/SDK-frontend-only changes) and
-    # on drafts.
+    # on drafts. A cold Go cache (PRs never save one, and main's can be evicted)
+    # takes about 10 minutes to build before the tests start.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && needs.changes.outputs.macos_go == 'true'
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: macos-14
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1117,13 +1159,13 @@ jobs:
       needs.changes.outputs.docs_only != 'true'
       && needs.changes.outputs.macos_go == 'true'
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1169,7 +1211,7 @@ jobs:
         with:
           version: 3.54.0
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: setup-go
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         with:
@@ -1195,6 +1237,9 @@ jobs:
       - name: Test workspace task infrastructure
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:workspace-infrastructure
+      - name: Test publication tooling and workspace inventory
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        run: task test:module-publication-tools
       - name: Test modules
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task --concurrency 3 test:race
@@ -1221,7 +1266,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1259,8 +1304,14 @@ jobs:
       # message, so every other `uses:` error still fails the build.
       - name: Lint GitHub Actions
         run: |
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 \
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
             -ignore 'specifying action "\$/.*" in invalid format'
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.54.0
+      - name: Reject new cgo dependencies
+        run: task lint:cgo
 
       # Reject a LIVE empty ${{ }} expression in a PARSED field of any workflow/action manifest
       # (issue #70). GitHub evaluates `${{ ... }}` inside parsed action.yml/workflow scalars, and
@@ -1289,9 +1340,9 @@ jobs:
       #
       # The pin must stay in lockstep with release.yml and Taskfile.yml's
       # GORELEASER_VERSION.
-      - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.18.2"
+          version: "v2.20.3"
           install-only: true
       - name: Validate the GoReleaser config
         # `goreleaser check` exits 2 for "valid, but uses DEPRECATED properties".
@@ -1328,7 +1379,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1358,6 +1409,9 @@ jobs:
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+
+      - name: golangci-lint (agentdef module)
+        run: cd agentdef && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
       - name: golangci-lint (OIDC authn module)
         run: cd authn/oidc && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...
@@ -1400,7 +1454,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1422,7 +1476,7 @@ jobs:
           bash .github/actions/mecatequi-publish/publish_test.sh
           bash .github/actions/action-wrappers_test.sh
 
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # The publisher-format release fixture signs once, then verifies the exact
       # bundles strict admission consumes and rejects statement tampering.
@@ -1500,7 +1554,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1561,7 +1615,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1610,7 +1664,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1650,6 +1704,13 @@ jobs:
         run: |
           set -o pipefail
           cd engine && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+
+      - name: govulncheck (agentdef module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd agentdef && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
       - name: govulncheck (OIDC authn module — strict, no allowlist)
@@ -1695,7 +1756,7 @@ jobs:
       # composite action below brings its own toolchain but does not expose one to
       # later steps, so provision Go here for the freshness gate. Pinned to the same
       # SHA as the other jobs (house rule).
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -1715,7 +1776,7 @@ jobs:
 
       - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:
-          version: '1.73.0'
+          version: '1.75.0'
           github_token: ${{ github.token }}
 
       # This command validates the executable systemd, launchd, and retention
@@ -1803,9 +1864,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 11.25.0
+          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1900,3 +1961,90 @@ jobs:
           files: docs/architecture/mecatl.modelith.yaml
           completeness: error
           check-rendered: true
+
+  # One stable required check for this workflow, including legitimate path/draft
+  # skips. Keep every other job in needs; ci-gate_test.py guards that coverage.
+  ci-gate:
+    name: CI gate
+    needs:
+      - changes
+      - sdk
+      - mecated
+      - sdk-integration
+      - sdk-deno
+      - sdk-browser
+      - sdk-macos-spawn
+      - slack-bot-example
+      - studio
+      - studio-browser
+      - studio-gate
+      - build
+      - smoke-darwin-arm64
+      - managed-temp-macos
+      - test
+      - analysis
+      - module-lint
+      - action-scripts
+      - lint
+      - fuzz-smoke
+      - api-compat
+      - vuln
+      - docs
+      - user-docs
+      - user-docs-gate
+      - domain-model
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all applicable CI coverage
+        shell: python
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          if needs.get("changes", {}).get("result") != "success":
+              sys.exit("Change classification did not succeed")
+          flags = needs["changes"]["outputs"]
+          flag_names = "docs_only go_relevant sdk_relevant studio_relevant site_relevant macos_go macos_sdk".split()
+          if any(flags.get(name) not in ("true", "false") for name in flag_names):
+              sys.exit("Missing or invalid change-classification flags")
+          code = flags["docs_only"] != "true"
+          go = flags["go_relevant"] == "true"
+          sdk = flags["sdk_relevant"] == "true"
+          studio = flags["studio_relevant"] == "true"
+          event = os.environ["EVENT_NAME"]
+          draft = os.environ["PR_DRAFT"]
+          if event == "pull_request" and draft not in ("true", "false"):
+              sys.exit("Missing or invalid pull-request draft state")
+          ready = event != "pull_request" or draft == "false"
+          groups = [
+              (True, "changes test lint studio-gate user-docs-gate docs domain-model"),
+              (code and go, "build analysis module-lint action-scripts fuzz-smoke api-compat vuln"),
+              (sdk, "sdk"),
+              (code and (go or sdk), "sdk-integration sdk-deno sdk-browser slack-bot-example"),
+              (code and (go or sdk or studio), "mecated"),
+              (code and (go or studio), "studio studio-browser"),
+              (flags["site_relevant"] == "true", "user-docs"),
+              (code and ready and flags["macos_go"] == "true", "smoke-darwin-arm64 managed-temp-macos"),
+              (code and ready and flags["macos_sdk"] == "true", "sdk-macos-spawn"),
+          ]
+          expected = {
+              job: "success" if required else "skipped"
+              for required, jobs in groups for job in jobs.split()
+          }
+          if needs.keys() != expected.keys():
+              sys.exit("CI gate dependencies do not match the checked jobs")
+          failed = False
+          for job, result in expected.items():
+              actual = needs[job].get("result")
+              if actual != result:
+                  print(f"{job}: expected {result}, got {actual}", file=sys.stderr)
+                  failed = True
+          sys.exit(1 if failed else 0)

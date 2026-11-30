@@ -11,21 +11,34 @@
 // signing capability, and already-loaded definition records, and returns a Broker
 // holding an independently owned snapshot of them, and no broker sessions. The
 // broker signs agent credentials (JWT-SVIDs) with the signer and verifies them
-// itself, for Mecatl's calls and for AS-1. Every agent has the shared agent
-// identity: one ag_ identifier generated per process, and a SPIFFE ID under one
-// shared path that differs only by incarnation. The snapshot holds only
+// itself, for Mecatl's calls and for AS-1. Each agent instance has its own
+// identity: an opaque ag_ identifier given when it first registers, and the
+// SPIFFE ID spiffe://<trust domain>/agent/<ag_ identifier>. A new instance's
+// definition must be one in the snapshot. The snapshot holds only
 // definitions the broker loads itself, operator-loaded global definitions and
-// system built-ins; repository definitions never enter it. The package performs no
-// file, environment, or network access; source loading and transport belong
-// in adapters that call it.
+// system built-ins; repository definitions never enter it.
+//
+// ClientAssertionSigner mints the client assertions the broker authenticates
+// with at AS-1 and AS-2, with the broker client key, separate from the agent
+// issuer key; the token-endpoint client is an adapter. With WithAuthServer,
+// session open converts the user's access token at AS-1 through that adapter
+// into a refresh token the session holds. With WithGateway, AuthorizeCall
+// authorizes each MCP gateway call with its own gateway token: it exchanges
+// the session's refresh token at AS-1 (IDJAGIssuer) for an ID-JAG, records
+// it (Recorder), and redeems it at the gateway's AS-2 (GatewayAuthServer),
+// bound with BindGatewayAS2. The package performs no file, environment, or
+// network access; source loading and transport belong in adapters that call
+// it.
 package identitybroker
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"errors"
 	"fmt"
+	"sync/atomic"
 )
 
 // Errors returned by New and DefinitionRecord.Validate. Each returned error
@@ -39,15 +52,36 @@ var (
 )
 
 // Broker is the identity broker core. Its startup state is immutable after
-// New; its broker sessions are guarded by a mutex. Its methods are safe for
-// concurrent use.
+// New, except the gateway's AS-2: New binds a non-zero Gateway.AS2,
+// BindGatewayAS2 binds one while none is bound, and its unbind removes it, so
+// binding again after an unbind works. Its broker sessions are guarded by a
+// mutex. Its methods are safe for concurrent use.
 type Broker struct {
 	config      Config
 	definitions map[DefinitionRef]DefinitionRecord
 	issuer      credentialIssuer
-	// agentID is the shared agent identity's ag_ identifier, generated for
-	// this process.
-	agentID string
+	// issuerFallbacks are WithAgentIssuerFallbacks' keys, which New adds to
+	// issuer.
+	issuerFallbacks []crypto.PublicKey
+	// as1 converts access tokens at session open; nil when the broker only
+	// pairs sessions.
+	as1 AuthServer
+	// gateway is the gateway calls are authorized through; nil when none is
+	// configured, and every call is denied at the server check. There is at
+	// most one until #2812 (see WithGateway).
+	gateway *Gateway
+	// gateways counts WithGateway options, so New refuses a second.
+	gateways int
+	// as2 is the gateway's bound AS-2; nil while it is unbound, and every
+	// call that passes the checks before a grant is UNAVAILABLE.
+	as2 atomic.Pointer[as2Binding]
+	// idjag obtains each call's ID-JAG at AS-1; set whenever gateway is.
+	idjag IDJAGIssuer
+	// recorder is the sink of every record; nil records nothing, and is set
+	// whenever gateway is.
+	recorder Recorder
+	// deliveryFailures reports records the sink refused; nil reports none.
+	deliveryFailures func(DeliveryFailure)
 
 	sessions *sessionTable
 }
@@ -63,8 +97,11 @@ type Broker struct {
 // The signer must have an ECDSA P-256 public key, the ES256 algorithm that
 // JWT-SVID permits. A raw *ecdsa.PrivateKey is copied; any other signer, such
 // as a KMS handle, is retained as supplied.
-func New(config Config, definitions []DefinitionRecord, signer crypto.Signer) (*Broker, error) {
-	if err := config.validate(); err != nil {
+//
+// Options add optional collaborators, such as WithAuthServer, and are
+// validated after they are applied.
+func New(config Config, definitions []DefinitionRecord, signer crypto.Signer, opts ...Option) (*Broker, error) {
+	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
 	signer, pub, err := checkSigner(signer)
@@ -79,13 +116,36 @@ func New(config Config, definitions []DefinitionRecord, signer crypto.Signer) (*
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSigner, err)
 	}
-	return &Broker{
+	b := &Broker{
 		config:      config,
 		definitions: snapshot,
 		issuer:      issuer,
-		agentID:     newAgentID(),
-		sessions:    newSessionTable(),
-	}, nil
+		sessions:    newSessionTable(config.ClockSkew),
+	}
+	for _, opt := range opts {
+		opt(b)
+	}
+	// Closes and refusals take effect whether or not their record is
+	// accepted; their records are sent from a queue, apart from the call.
+	b.sessions.queue = newRecordQueue(func(ctx context.Context, rec Record) { _ = b.record(ctx, rec) }, b.dropRecord)
+	if err := b.issuer.addFallbacks(b.issuerFallbacks); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSigner, err)
+	}
+	if err := b.configureGateway(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	return b, nil
+}
+
+// Close sends the records the broker has queued, of closes and refusals,
+// until ctx ends, and reports each it could not send by then as a delivery
+// failure, returning an error that counts them. A record queued after Close
+// is reported as dropped. Call it at shutdown, once calls have stopped; an
+// end-to-end test calls it to wait for every record.
+//
+// Shortcut: records still queued at Close are reported, not kept for a later delivery; removed by #2848 (lossless delivery).
+func (b *Broker) Close(ctx context.Context) error {
+	return b.sessions.queue.close(ctx)
 }
 
 // Definition returns a copy of the loaded record for ref, and whether one
@@ -121,21 +181,31 @@ func checkSigner(signer crypto.Signer) (crypto.Signer, *ecdsa.PublicKey, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	ecPub, ok := pub.(*ecdsa.PublicKey)
-	if !ok || ecPub == nil || ecPub.Curve != elliptic.P256() {
-		return nil, nil, fmt.Errorf("only ECDSA P-256 (ES256) signers are supported, got public key type %T", pub)
-	}
 	// The signer's public key is caller-owned memory: copy it, so caller
 	// mutation cannot change the key credentials verify against.
+	dup, err := copyP256Public(pub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("only ECDSA P-256 (ES256) signers are supported: %w", err)
+	}
+	return signer, dup, nil
+}
+
+// copyP256Public returns an independent copy of pub, which must be an ECDSA
+// P-256 public key.
+func copyP256Public(pub crypto.PublicKey) (*ecdsa.PublicKey, error) {
+	ecPub, ok := pub.(*ecdsa.PublicKey)
+	if !ok || ecPub == nil || ecPub.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("public key type %T is not ECDSA P-256", pub)
+	}
 	point, err := ecPub.Bytes()
 	if err != nil {
-		return nil, nil, fmt.Errorf("ecdsa public key: %w", err)
+		return nil, fmt.Errorf("ecdsa public key: %w", err)
 	}
 	dup, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ecdsa public key: %w", err)
+		return nil, fmt.Errorf("ecdsa public key: %w", err)
 	}
-	return signer, dup, nil
+	return dup, nil
 }
 
 // copyP256Key returns an independent copy of key. The copy derives its public
@@ -182,7 +252,7 @@ func snapshotDefinitions(records []DefinitionRecord) (map[DefinitionRef]Definiti
 		}
 		if existing, ok := snapshot[rec.Ref]; ok {
 			if !existing.equal(rec) {
-				return nil, fmt.Errorf("%w: record %d repeats %+v with different provenance", ErrConflictingDefinition, i, rec.Ref)
+				return nil, fmt.Errorf("%w: record %d repeats %+v with different provenance or ceiling", ErrConflictingDefinition, i, rec.Ref)
 			}
 			continue
 		}

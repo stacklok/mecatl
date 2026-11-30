@@ -2,9 +2,6 @@ package executionclient
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -97,7 +94,7 @@ func TestServiceExplicitIDConcurrentMismatchCannotAbortPersistedWinner(t *testin
 		t.Run(map[bool]string{true: "shared_engine", false: "per_session_engine"}[sharedEngine], func(t *testing.T) {
 			dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 			profiles := explicitIDProfiles(t)
-			controllerStore := executioncontroller.NewStore(dyn, "ns", profiles, &recordingExecutor{})
+			controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
 			fixture := startFixture(t, controllerStore, nil)
 			defer fixture.stop()
 			client, err := New(fixture.endpoint, fixture.clientTLS)
@@ -190,7 +187,7 @@ func TestServiceExplicitIDConcurrentMismatchCannotAbortPersistedWinner(t *testin
 func TestServiceExplicitIDPrepublicationFailureCannotAbortPersistedWinner(t *testing.T) {
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	profiles := explicitIDProfiles(t)
-	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles, &recordingExecutor{})
+	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
 	fixture := startFixture(t, controllerStore, nil)
 	defer fixture.stop()
 	client, err := New(fixture.endpoint, fixture.clientTLS)
@@ -277,7 +274,7 @@ func TestServiceExplicitIDPrepublicationFailureCannotAbortPersistedWinner(t *tes
 func TestServiceExplicitIDRetryReusesRemoteAllocationAcrossRestartAndConcurrency(t *testing.T) {
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
-	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles, &recordingExecutor{})
+	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
 	fixture := startFixture(t, controllerStore, nil)
 	defer fixture.stop()
 	client, err := New(fixture.endpoint, fixture.clientTLS)
@@ -407,12 +404,10 @@ func explicitIDProfilesWithPolicy(t *testing.T, deprecated bool) *executioncontr
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "templates.yaml")
 	spec := executioncontroller.ProfileSpec{Image: "example.test/executor@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", StorageClass: "standard", StorageSize: "1Gi", CPURequest: "100m", MemoryRequest: "128Mi", CPULimit: "1", MemoryLimit: "1Gi", EphemeralStorageRequest: "256Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "128Mi", RuntimeClassName: "gvisor", MaxFileBytes: 5242880, MaxCommandBytes: 1048576, MaxCommandDuration: time.Minute}
-	canonical, err := json.Marshal(spec)
+	revision, err := executioncontroller.CanonicalTemplateRevision(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(append([]byte("mecatl/execution-template/v1\x00"), canonical...))
-	revision := "v1-" + hex.EncodeToString(sum[:])
 	defaultRevision := revision
 	if deprecated {
 		defaultRevision = ""
@@ -503,7 +498,8 @@ func publishCreatedEnvironmentsReady(client *dynamicfake.FakeDynamicClient, stop
 			}
 			for i := range list.Items {
 				// The fake does not enforce resourceVersion conflicts; a stale full status update can erase reference intents.
-				patch := []byte(`{"status":{"pod":{"name":"executor"},"conditions":[{"type":"Ready","status":"True"}]}}`)
+				patch := []byte(`{"status":{` + fakeExecutorStatus +
+					`,"conditions":[{"type":"Ready","status":"True"}]}}`)
 				_, _ = client.Resource(executioncontroller.ExecutionEnvironmentGVR).Namespace("ns").Patch(context.Background(), list.Items[i].GetName(), types.MergePatchType, patch, metav1.PatchOptions{}, "status")
 			}
 		}

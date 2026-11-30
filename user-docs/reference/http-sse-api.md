@@ -16,6 +16,25 @@ an event serialized from the generated protobuf Go value with `encoding/json`.
 Field names match the gRPC event structure; protobuf enums are JSON numbers
 rather than ProtoJSON enum names.
 
+## Authentication errors
+
+When the server requires a static bearer token or OIDC caller identity, a
+request that fails authentication receives an RFC 9457 problem body whose `code`
+names the failure, and a `401` carries an RFC 6750 `WWW-Authenticate`
+challenge. The identity broker rows apply only when the identity broker is
+configured to exchange access tokens at AS-1:
+
+|Status|`code`|Challenge|Meaning and recovery|
+|-|-|-|-|
+|`401`|`bearer_rejected`|`Bearer`|The request has no `Authorization: Bearer` credential. Send one.|
+|`401`|`bearer_rejected`|`Bearer error="invalid_token"`|The server rejected the bearer token, or the identity broker refused it before the request changed anything. Refresh the token and retry once.|
+|`401`|`sign_in_required`|`Bearer error="invalid_token"`|The user's sign-in was revoked. Sign in again; a refreshed token is refused too.|
+|`403`|`identity_broker_session_refused`|None|The token belongs to a different user than the session's owner. Retrying does not help.|
+|`503`|`identity_broker_unavailable`|None|The identity broker is unreachable, its audit sink did not accept the records the request needs, or the session's broker session was closed while the request opened it. Nothing was saved, so retry later. After a `503` on a request that presented a token, refresh the token before retrying.|
+
+An unreachable identity provider returns `503` without a challenge, because the
+token's validity is unknown.
+
 ## Server identity
 
 `GET /v1/info?provider_id=<PROVIDER_ID>` is a process-wide, state-free identity
@@ -48,7 +67,8 @@ list alternatives.
 The route is inside the normal API authentication boundary. When `--auth-token`
 (or `MECATL_AUTH_TOKEN`) is configured, send its bearer token exactly as for the
 other HTTP API routes; configured TLS or mTLS requirements also apply. A caller
-without required authentication receives the normal `401` response. The endpoint
+without required authentication receives the normal
+[`401` response](#authentication-errors). The endpoint
 never returns configuration beyond this sanitized endpoint projection, nor does
 it return capabilities, topology, listener details, authentication or TLS
 material, workspace paths, session or durable state, prompts, credentials, or
@@ -339,8 +359,15 @@ The same `execution` union exists on gRPC `CreateSessionRequest`. The server enf
   returns `501`, and a temporarily unavailable catalog returns `503`. `features`
   must include `execution_templates` and `capabilities.execution_templates` must
   be true to offer a picker.
-- `session_capabilities.execution_files` and `built_in_shell` on create and get
-  report effective registered tools, separately from image/audio media input.
+- An absent or empty `template.capabilities` selects the template's
+  capabilities narrowed by deployment configuration. A non-empty list follows
+  the [gRPC rules](./grpc-api.md#server-owned-execution): an unknown or repeated
+  name returns `400` with code `invalid_argument`, and a request the server
+  can't honor exactly returns `412` with code `failed_precondition`.
+- `session_capabilities.execution` on create and get lists the effective
+  execution capabilities (`filesystem`, `foreground-command`), separately from
+  image/audio media input. Catalog rows list the template's declared
+  `capabilities`.
 - The no-FS session excludes
   Read/ListDir/Edit/Write/Copy/Move/Remove/Grep/Glob/Shell/ShellStatus,
   Parallel, and SkillDraft. It keeps MCP tools (server-global + resource

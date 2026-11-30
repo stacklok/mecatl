@@ -1,6 +1,8 @@
 {{- include "mecak8s.validateImage" . -}}
 {{- include "mecak8s.validateRedis" . -}}
+{{- include "mecak8s.validateIdentityBroker" . -}}
 {{- include "mecak8s.validateOIDC" . -}}
+{{- include "mecak8s.validateExecution" . -}}
 {{- include "mecak8s.validateTLS" . -}}
 {{- include "mecak8s.validateLearningStore" . -}}
 {{- include "mecak8s.validateProviderSecurity" . -}}
@@ -8,9 +10,11 @@
 {{- $learningStoreEnabled := ne .Values.learning.store.endpoint "" -}}
 {{- $learningStoreTokenConfigured := and .Values.learning.store.tokenSecret .Values.learning.store.tokenKey -}}
 {{- include "mecak8s.validateMCP" . -}}
+{{- include "mecak8s.validateGatewayEntries" . -}}
 {{- $mcpOAuth := false -}}
 {{- range .Values.mcp.servers -}}{{- if eq .auth.mode "oauth" -}}{{- $mcpOAuth = true -}}{{- end -}}{{- end -}}
 {{- $mcpSettings := or $mcpOAuth (not .Values.mcp.servers) -}}
+{{- $as2 := include "mecak8s.identityBrokerAS2" . | fromJson -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,8 +23,9 @@ metadata:
 spec:
   replicas: {{ .Values.replicaCount }}
   strategy:
-    {{- if $mcpOAuth }}
-    # Broker mode: session/grant/authorization state is process-local. A surge
+    {{- if or $mcpOAuth .Values.identityBroker.enabled }}
+    # Broker mode (the MCP OAuth broker or the identity broker and its AS-1):
+    # session/grant/authorization state is process-local. A surge
     # rollout (the RollingUpdate default) would briefly run a second, empty
     # broker incarnation alongside the old one before it drains, which can
     # receive traffic bound to the old pod's in-flight state. Recreate retires
@@ -49,7 +54,10 @@ spec:
       {{- if $mcpSettings }}
       {{- $_ := set $chartAnnotations "checksum/mcp-profile" (include "mecak8s.mcpOAuthSettings" . | sha256sum) }}
       {{- end }}
-      {{- $userAnnotations := omit (deepCopy .Values.podAnnotations) "mecatl.stacklok.com/unsafe-real-provider" "mecatl.stacklok.com/tls-terminated-upstream" "checksum/mcp-profile" "checksum/telemetry-installation-id" }}
+      {{- if .Values.identityBroker.enabled }}
+      {{- $_ := set $chartAnnotations "checksum/identity-broker-config" (include "mecak8s.identityBrokerConfig" . | sha256sum) }}
+      {{- end }}
+      {{- $userAnnotations := omit (deepCopy .Values.podAnnotations) "mecatl.stacklok.com/unsafe-real-provider" "mecatl.stacklok.com/tls-terminated-upstream" "checksum/mcp-profile" "checksum/identity-broker-config" "checksum/telemetry-installation-id" }}
       {{- if or $userAnnotations $chartAnnotations }}
       annotations:
         {{- with $userAnnotations }}
@@ -141,7 +149,12 @@ spec:
             - {{ printf "--execution-endpoint=%s" .Values.execution.endpoint | quote }}
             - {{ printf "--execution-template-id=%s" .Values.execution.templateID | quote }}
             - {{ printf "--execution-template-revision=%s" .Values.execution.templateRevision | quote }}
+            {{- range .Values.execution.allowedPrincipals }}
+            - {{ printf "--execution-allowed-principal=%s|%s" .issuer .subject | quote }}
+            {{- end }}
+            {{- if .Values.execution.allowedSubjects }}
             - {{ printf "--execution-allowed-subjects=%s" (join "," .Values.execution.allowedSubjects) | quote }}
+            {{- end }}
             - {{ printf "--execution-tls-ca=/var/run/secrets/execution/%s" .Values.execution.caKey | quote }}
             - {{ printf "--execution-tls-cert=/var/run/secrets/execution/%s" .Values.execution.certKey | quote }}
             - {{ printf "--execution-tls-key=/var/run/secrets/execution/%s" .Values.execution.keyKey | quote }}
@@ -178,7 +191,7 @@ spec:
             {{- end }}
             {{- end }}
             {{- if .Values.oidc.enabled }}
-            - {{ printf "--oidc-issuer=%s" .Values.oidc.issuer | quote }}
+            - {{ printf "--oidc-issuer=%s" (include "mecak8s.oidcIssuer" .) | quote }}
             - {{ printf "--oidc-audience=%s" .Values.oidc.audience | quote }}
             {{- if .Values.oidc.jwksURI }}
             - {{ printf "--oidc-jwks-uri=%s" .Values.oidc.jwksURI | quote }}
@@ -192,10 +205,50 @@ spec:
             - {{ printf "--oidc-max-jwks-staleness=%s" .Values.oidc.maxJWKSStaleness | quote }}
             {{- if .Values.oidc.resource }}
             - {{ printf "--oidc-resource=%s" .Values.oidc.resource | quote }}
-            - {{ printf "--oidc-client-id=%s" .Values.oidc.clientID | quote }}
+            - {{ printf "--oidc-client-id=%s" (include "mecak8s.oidcClientID" .) | quote }}
             {{- if .Values.oidc.scopes }}
             - {{ printf "--oidc-scopes=%s" (join "," .Values.oidc.scopes) | quote }}
             {{- end }}
+            {{- end }}
+            {{- if .Values.oidc.ownerIdentity }}
+            - {{ printf "--oidc-owner-identity=%s" .Values.oidc.ownerIdentity | quote }}
+            - {{ printf "--oidc-accepted-client-ids=%s" (join "," (include "mecak8s.oidcAcceptedClientIDs" . | fromJsonArray)) | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.identityBroker.enabled }}
+            - --enable-identity-broker
+            - --identity-broker-config=/etc/mecatl-identity-broker/identity-broker.json
+            {{- with .Values.identityBroker.as1 }}
+            {{- if .issuer }}
+            - {{ printf "--identity-broker-as1-issuer=%s" .issuer | quote }}
+            - {{ printf "--identity-broker-as1-tui-client-id=%s" .tuiClientID | quote }}
+            - {{ printf "--identity-broker-as1-upstream-issuer=%s" .upstream.issuer | quote }}
+            - {{ printf "--identity-broker-as1-upstream-client-id=%s" .upstream.clientID | quote }}
+            {{- if .upstream.clientSecret.secretName }}
+            - {{ printf "--identity-broker-as1-upstream-client-secret-file=/var/run/secrets/as1-upstream-client-secret/%s" .upstream.clientSecret.key | quote }}
+            {{- end }}
+            {{- if .upstream.caSecret.secretName }}
+            - {{ printf "--identity-broker-as1-upstream-ca-file=/var/run/secrets/as1-upstream-ca/%s" .upstream.caSecret.key | quote }}
+            {{- end }}
+            {{- if .upstream.allowPrivateAddresses }}
+            - --identity-broker-as1-upstream-allow-private-addresses
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $as2.clientID }}
+            - {{ printf "--identity-broker-as2-upstream-client-id=%s" $as2.clientID | quote }}
+            {{- if $as2.clientSecret.secretName }}
+            - {{ printf "--identity-broker-as2-upstream-client-secret-file=/var/run/secrets/as2-upstream-client-secret/%s" $as2.clientSecret.key | quote }}
+            {{- end }}
+            {{- if $as2.caSecret.secretName }}
+            - {{ printf "--identity-broker-as2-as1-ca-file=/var/run/secrets/as2-as1-ca/%s" $as2.caSecret.key | quote }}
+            {{- end }}
+            {{- if $as2.allowPrivateAddresses }}
+            - --identity-broker-as2-as1-allow-private-addresses
+            {{- end }}
+            {{- end }}
+            {{- with .Values.identityBroker.subjectClaim }}
+            - {{ printf "--identity-broker-subject-claim=%s" . | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.tls.enabled }}
@@ -313,6 +366,22 @@ spec:
             {{- if .Values.oidc.caSecret }}
             - {name: oidc-ca, mountPath: /var/run/secrets/oidc-ca, readOnly: true}
             {{- end }}
+            {{- if .Values.identityBroker.enabled }}
+            - {name: identity-broker-config, mountPath: /etc/mecatl-identity-broker, readOnly: true}
+            - {name: identity-broker-keys, mountPath: {{ include "mecak8s.identityBrokerKeyDir" . }}, readOnly: true}
+            {{- end }}
+            {{- if .Values.identityBroker.as1.upstream.clientSecret.secretName }}
+            - {name: as1-upstream-client-secret, mountPath: /var/run/secrets/as1-upstream-client-secret, readOnly: true}
+            {{- end }}
+            {{- if .Values.identityBroker.as1.upstream.caSecret.secretName }}
+            - {name: as1-upstream-ca, mountPath: /var/run/secrets/as1-upstream-ca, readOnly: true}
+            {{- end }}
+            {{- if $as2.clientSecret.secretName }}
+            - {name: as2-upstream-client-secret, mountPath: /var/run/secrets/as2-upstream-client-secret, readOnly: true}
+            {{- end }}
+            {{- if $as2.caSecret.secretName }}
+            - {name: as2-as1-ca, mountPath: /var/run/secrets/as2-as1-ca, readOnly: true}
+            {{- end }}
             {{- if .Values.execution.enabled }}
             - {name: execution-mtls, mountPath: /var/run/secrets/execution, readOnly: true}
             {{- end }}
@@ -324,6 +393,9 @@ spec:
             {{- end }}
             {{- if $mcpSettings }}
             - {name: mcp-profile, mountPath: /etc/mecatl-mcp, readOnly: true}
+            {{- end }}
+            {{- if (.Values.mcp.broker.signingKey | default dict).secretName }}
+            - {name: mcp-broker-signing-key, mountPath: {{ include "mecak8s.mcpSigningKeyDir" . }}, readOnly: true}
             {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
@@ -364,6 +436,65 @@ spec:
             items:
               - {key: {{ .Values.oidc.caKey | quote }}, path: {{ .Values.oidc.caKey | quote }}}
         {{- end }}
+        {{- with .Values.identityBroker }}
+        {{- if .enabled }}
+        - name: identity-broker-config
+          configMap:
+            name: {{ include "mecak8s.fullname" $ }}-identity-broker
+        # One directory per role, matching the paths identity-broker.json names.
+        - name: identity-broker-keys
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- $brokerClient := .keys.brokerClient | default dict }}
+              {{- range $dir, $ref := dict "agent-issuer" .keys.agentIssuer "broker-client" $brokerClient "broker-client-key-set" ($brokerClient.keySet | default dict) "as1-signing" (.keys.as1Signing | default dict) }}
+              {{- if $ref.secretName }}
+              - secret:
+                  name: {{ $ref.secretName }}
+                  items:
+                    - {key: {{ $ref.key | quote }}, path: {{ printf "%s/%s" $dir $ref.key | quote }}}
+              {{- end }}
+              {{- end }}
+              {{- range $dir, $ref := dict "agent-issuer" .keys.agentIssuer "as1-signing" (.keys.as1Signing | default dict) }}
+              {{- range $i, $fallback := $ref.fallbacks }}
+              - secret:
+                  name: {{ $fallback.secretName }}
+                  items:
+                    - {key: {{ $fallback.key | quote }}, path: {{ printf "%s-fallback-%d/%s" $dir $i $fallback.key | quote }}}
+              {{- end }}
+              {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.identityBroker.as1.upstream.clientSecret }}
+        {{- if .secretName }}
+        - name: as1-upstream-client-secret
+          secret:
+            secretName: {{ .secretName }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .key | quote }}, path: {{ .key | quote }}}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.identityBroker.as1.upstream.caSecret }}
+        {{- if .secretName }}
+        - name: as1-upstream-ca
+          secret:
+            secretName: {{ .secretName }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .key | quote }}, path: {{ .key | quote }}}
+        {{- end }}
+        {{- end }}
+        {{- range $volume, $ref := dict "as2-upstream-client-secret" $as2.clientSecret "as2-as1-ca" $as2.caSecret }}
+        {{- if $ref.secretName }}
+        - name: {{ $volume }}
+          secret:
+            secretName: {{ $ref.secretName }}
+            defaultMode: 0440
+            items:
+              - {key: {{ $ref.key | quote }}, path: {{ $ref.key | quote }}}
+        {{- end }}
+        {{- end }}
         {{- if .Values.execution.enabled }}
         - name: execution-mtls
           secret:
@@ -398,6 +529,26 @@ spec:
             defaultMode: 0444
             items:
               - {key: settings.yaml, path: settings.yaml}
+        {{- end }}
+        {{- with .Values.mcp.broker.signingKey }}
+        {{- if .secretName }}
+        # The embedded MCP gateway's signing key and fallbacks, at the paths
+        # settings.yaml names.
+        - name: mcp-broker-signing-key
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ .secretName }}
+                  items:
+                    - {key: {{ .key | quote }}, path: {{ printf "signing-key/%s" .key | quote }}}
+              {{- range $i, $ref := .fallbacks }}
+              - secret:
+                  name: {{ $ref.secretName }}
+                  items:
+                    - {key: {{ $ref.key | quote }}, path: {{ printf "fallback-%d/%s" $i $ref.key | quote }}}
+              {{- end }}
+        {{- end }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

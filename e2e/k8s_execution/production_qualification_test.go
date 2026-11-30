@@ -8,18 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/executionclient"
 	"github.com/stacklok/mecatl/internal/executionenv"
 )
@@ -109,15 +110,16 @@ func TestKindExecutionProductionNetworkPolicyEnforced(t *testing.T) {
 
 	assertProductionExecutorPod(t, ctx, kubeconfig, attached.Environment.ID)
 	probeSource := []byte("package main\nimport (\"net\";\"os\";\"time\")\nfunc main(){c,e:=net.DialTimeout(\"tcp\",os.Args[1],2*time.Second);if e!=nil{os.Exit(42)};c.Close()}\n")
-	if _, err := client.File(ctx, executionenv.FileRequest{Context: rc, Operation: executionenv.OpFileCreate, Path: "network_probe.go", Data: probeSource}); err != nil {
+	if _, err := client.Workspace(rc).CreateFile(ctx, "network_probe.go", probeSource); err != nil {
 		t.Fatalf("install network probe in owned workspace: %v", err)
 	}
-	built, err := client.StartCommand(ctx, executionenv.CommandStartRequest{Context: rc, Command: "go build -o network-probe network_probe.go", TimeoutMillis: 120000})
-	if err != nil || built.State != executionenv.CommandSucceeded || built.Result.ExitCode != 0 {
-		t.Fatalf("build network probe: state=%q exit=%d err=%v", built.State, built.Result.ExitCode, err)
+	build := "go build -o network-probe network_probe.go"
+	built, err := runCommand(ctx, client, rc, build, 2*time.Minute)
+	if err != nil || built.ExitCode != 0 {
+		t.Fatalf("build network probe: exit=%d err=%v", built.ExitCode, err)
 	}
 	fixtureIP := kubeValue(t, ctx, kubeconfig, "get", "pod/network-fixture", "-n", namespace, "-o", "jsonpath={.status.podIP}")
-	if out := runOwnedProbe(t, ctx, client, rc, fixtureIP+":8080"); out.State != executionenv.CommandSucceeded || out.Result.ExitCode != 0 {
+	if out := runOwnedProbe(t, ctx, client, rc, fixtureIP+":8080"); out.ExitCode != 0 {
 		t.Fatal("profile-specific package endpoint was not reachable")
 	}
 	providerIP := kubeValue(t, ctx, kubeconfig, "get", "service/mecatl-execution", "-n", namespace, "-o", "jsonpath={.spec.clusterIP}")
@@ -127,8 +129,8 @@ func TestKindExecutionProductionNetworkPolicyEnforced(t *testing.T) {
 		"dns": "10.96.0.10:53", "metadata": "169.254.169.254:80", "internet": "1.1.1.1:443",
 	} {
 		out := runOwnedProbe(t, ctx, client, rc, endpoint)
-		if out.State != executionenv.CommandFailed || out.Result.State != executionenv.CommandFailed || out.Result.ExitCode != 42 {
-			t.Fatalf("default-denied executor probe %s state=%q result_state=%q exit=%d, want failed/failed/42", name, out.State, out.Result.State, out.Result.ExitCode)
+		if out.ExitCode != 42 {
+			t.Fatalf("default-denied executor probe %s exit=%d, want 42", name, out.ExitCode)
 		}
 	}
 
@@ -137,14 +139,142 @@ func TestKindExecutionProductionNetworkPolicyEnforced(t *testing.T) {
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 {
 		t.Fatalf("unrelated pod denial exit proof=%q err=%v, want 42", strings.TrimSpace(string(out)), err)
 	}
+	executorIP := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace,
+		"-l", "execution.mecatl.dev/environment="+attached.Environment.ID,
+		"-o", "jsonpath={.items[0].status.podIP}")
+	server := net.JoinHostPort(executorIP, strconv.Itoa(executionenv.ExecutorServerPort))
+	out, err = command(ctx, kubeconfig, "exec", "-n", namespace, "pod/network-intruder", "--",
+		"/ko-app/netprobe", "-target", server, "-timeout", "2s").CombinedOutput()
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 {
+		t.Fatalf("unrelated pod reached the executor server: %q err=%v", out, err)
+	}
+	if code := probeFromProvider(t, ctx, kubeconfig, server); code != "0" {
+		t.Fatalf("provider could not reach the executor server: exit %s", code)
+	}
 	if got := resourceCount(t, ctx, kubeconfig, "pods -l app.kubernetes.io/name=mecatl-execution"); got != 2 {
 		t.Fatalf("ready provider replicas=%d, want 2", got)
 	}
 }
 
-func runOwnedProbe(t *testing.T, ctx context.Context, c *executionclient.Client, rc executionenv.RequestContext, endpoint string) executionenv.CommandStartResponse {
+// probeFromProvider dials target from a provider Pod's network namespace
+// through an ephemeral container, and returns the probe's exit code.
+func probeFromProvider(t *testing.T, ctx context.Context, kubeconfig, target string) string {
 	t.Helper()
-	out, err := c.StartCommand(ctx, executionenv.CommandStartRequest{Context: rc, Command: "./network-probe " + endpoint, TimeoutMillis: 15000})
+	provider := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace,
+		"-l", "app.kubernetes.io/name=mecatl-execution",
+		"--field-selector=status.phase=Running",
+		"-o", "jsonpath={.items[0].metadata.name}")
+	image := kubeValue(t, ctx, kubeconfig, "get", "pod/network-intruder", "-n", namespace,
+		"-o", "jsonpath={.spec.containers[0].image}")
+	name := fmt.Sprintf("server-probe-%d", time.Now().UnixNano())
+	runKubectl(t, ctx, kubeconfig, "debug", "-n", namespace, "pod/"+provider,
+		"--profile=restricted", "--image="+image, "--container="+name, "--attach=false",
+		"--", "/ko-app/netprobe", "-target", target, "-timeout", "2s")
+	exitCode := fmt.Sprintf("jsonpath={.status.ephemeralContainerStatuses"+
+		"[?(@.name==%q)].state.terminated.exitCode}", name)
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); {
+		if code := kubeValue(t, ctx, kubeconfig, "get", "pod/"+provider, "-n", namespace,
+			"-o", exitCode); code != "" {
+			return code
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatal("provider probe container did not finish")
+	return ""
+}
+
+func TestKindExecutionProductionExecutorServerRestartsInPlace(t *testing.T) {
+	state, kubeconfig, ctx, cancel := requireProduction(t)
+	defer cancel()
+	client, _ := productionClient(t, ctx, state, kubeconfig)
+	owner, binding, attached := createProductionEnvironment(t, ctx, client, "restart")
+	runID := fmt.Sprintf("restart-%d", time.Now().UnixNano())
+	rc, release := acquireRunWithTTL(
+		t,
+		ctx,
+		client,
+		owner,
+		binding,
+		attached,
+		runID,
+		executionenv.MaxRunTTL,
+	)
+	release = cleanupOnce(release)
+	defer release()
+	files := client.Workspace(rc)
+	if _, err := files.CreateFile(ctx, "restart-sentinel.txt", []byte("kept\n")); err != nil {
+		t.Fatal(err)
+	}
+	assertRestartShell(ctx, t, client, rc, "before restart")
+	id := attached.Environment.ID
+	before := readExecutionStatus(t, ctx, kubeconfig, id)
+	pod := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace,
+		"-l", "execution.mecatl.dev/environment="+id, "-o", "jsonpath={.items[0].metadata.name}")
+	// PID 1 only receives signals it handles; the Go runtime crashes on SIGABRT.
+	runKubectl(t, ctx, kubeconfig, "exec", "-n", namespace, pod, "--",
+		"/bin/sh", "-c", "kill -ABRT 1")
+	restarted := "jsonpath={.status.containerStatuses[0].restartCount}/" +
+		"{.status.containerStatuses[0].lastState.terminated.exitCode}/" +
+		"{.status.containerStatuses[0].ready}"
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		got := kubeValue(t, ctx, kubeconfig, "get", "pod/"+pod, "-n", namespace, "-o", restarted)
+		restarts, rest, _ := strings.Cut(got, "/")
+		exit, ready, _ := strings.Cut(rest, "/")
+		if restarts == "1" && exit != "" && exit != "0" && ready == "true" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("executor server did not restart in place: restarts/exit/ready=%s", got)
+		}
+	}
+	ready := func(s executionStatus) bool { return s.Ready }
+	after := waitExecutionStatus(t, ctx, kubeconfig, id, ready)
+	if after.PodUID != before.PodUID || after.PVCUID != before.PVCUID ||
+		after.Epoch != before.Epoch || after.FenceState != before.FenceState {
+		t.Fatalf("server restart replaced the executor: before=%+v after=%+v", before, after)
+	}
+	got, err := files.Read(ctx, "restart-sentinel.txt")
+	if err != nil || string(got) != "kept\n" {
+		t.Fatalf("workspace changed across the server restart: %q err=%v", got, err)
+	}
+	assertRestartShell(ctx, t, client, rc, "same run after restart")
+	release()
+	reattached := waitReady(t, ctx, client, owner, binding, attached.Environment)
+	if reattached.Environment != attached.Environment {
+		t.Fatalf("reattach changed the environment: %+v", reattached.Environment)
+	}
+	fresh, releaseFresh := acquireRun(t, ctx, client, owner, binding, reattached, runID+"-reattach")
+	defer releaseFresh()
+	got, err = client.Workspace(fresh).Read(ctx, "restart-sentinel.txt")
+	if err != nil || string(got) != "kept\n" {
+		t.Fatalf("reattached run lost the workspace: %q err=%v", got, err)
+	}
+	assertRestartShell(ctx, t, client, fresh, "reattached run")
+}
+
+func assertRestartShell(
+	ctx context.Context,
+	t *testing.T,
+	client *executionclient.Client,
+	rc executionenv.RequestContext,
+	phase string,
+) {
+	t.Helper()
+	out, err := runCommand(ctx, client, rc, "cat restart-sentinel.txt", 30*time.Second)
+	if err != nil || out.ExitCode != 0 || out.Stdout != "kept\n" {
+		t.Fatalf("%s Shell: exit=%d stdout=%q err=%v", phase, out.ExitCode, out.Stdout, err)
+	}
+}
+
+func runOwnedProbe(
+	t *testing.T,
+	ctx context.Context,
+	c *executionclient.Client,
+	rc executionenv.RequestContext,
+	endpoint string,
+) tool.CommandResult {
+	t.Helper()
+	out, err := runCommand(ctx, c, rc, "./network-probe "+endpoint, 15*time.Second)
 	if err != nil {
 		t.Fatalf("network probe RPC failed: %v", err)
 	}
@@ -208,7 +338,9 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldRun := executionenv.RequestContext{Environment: oldClaim.Environment, Owner: owner, BindingID: binding, RunID: oldClaim.RunID, ClaimID: oldClaim.ClaimID, Epoch: oldClaim.Epoch, GrantGeneration: oldClaim.GrantGeneration}
-	if _, err := oldClient.File(ctx, executionenv.FileRequest{Context: oldRun, Operation: executionenv.OpFileCreate, Path: "rotation-sentinel.txt", Data: []byte("old-authority\n")}); err != nil {
+	sentinel := []byte("old-authority\n")
+	_, err = oldClient.Workspace(oldRun).CreateFile(ctx, "rotation-sentinel.txt", sentinel)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -241,7 +373,7 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "apply_invalid")
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 0, "invalid_and_recovery")
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "wait_unready")
-	if _, err := oldClient.File(ctx, executionenv.FileRequest{Context: oldRun, Operation: executionenv.OpFileRead, Path: "rotation-sentinel.txt"}); err == nil {
+	if _, err := oldClient.Workspace(oldRun).Read(ctx, "rotation-sentinel.txt"); err == nil {
 		t.Fatal("same-generation changed policy continued authorizing an existing gRPC connection")
 	}
 	applySecurityCandidate(t, ctx, kubeconfig, filepath.Join(state, "pki"), filepath.Join(state, "pki", "manifest.json"), "initial")
@@ -312,16 +444,17 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	finalRequest := executionenv.RunClaimRequest{Environment: finalAttached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-final-grant", OperationID: "rotation-acquire-final", TTL: time.Minute}
 	finalClaim, err := acquireCurrentAuthorityRun(ctx, finalRequest, newClient.AcquireRun, 500*time.Millisecond)
 	if err != nil {
-		var remote *executionenv.Error
-		t.Fatalf("acquire final-authority claim: errorCode=%s retryable=%t", remoteErrorCode(err), errors.As(err, &remote) && remote.Retryable)
+		t.Fatalf("acquire final-authority claim: errorCode=%s retryable=%t",
+			remoteErrorCode(err), remoteRetryable(err))
 	}
 	finalRun := executionenv.RequestContext{Environment: finalClaim.Environment, Owner: owner, BindingID: binding, RunID: finalClaim.RunID, ClaimID: finalClaim.ClaimID, Epoch: finalClaim.Epoch, GrantGeneration: finalClaim.GrantGeneration}
 	waitFileContent(t, ctx, newClient, finalRun, "rotation-sentinel.txt", "old-authority\n", "final authority")
 	// Both fixture certificates attest the same URI. Only the CA differs; the
 	// current claim below has just succeeded and has not been released.
-	if _, err := oldClient.File(ctx, executionenv.FileRequest{Context: finalRun, Operation: executionenv.OpFileRead, Path: "rotation-sentinel.txt"}); !isRemoteCode(err, executionenv.CodeUnauthenticated) {
-		var remote *executionenv.Error
-		t.Fatalf("removed client CA rejection: errorCode=%s retryable=%t", remoteErrorCode(err), errors.As(err, &remote) && remote.Retryable)
+	_, err = oldClient.Workspace(finalRun).Read(ctx, "rotation-sentinel.txt")
+	if !isRemoteCode(err, executionenv.CodeUnauthenticated) {
+		t.Fatalf("removed client CA rejection: errorCode=%s retryable=%t",
+			remoteErrorCode(err), remoteRetryable(err))
 	}
 	waitFileContent(t, ctx, newClient, finalRun, "rotation-sentinel.txt", "old-authority\n", "final run after CA rotation")
 	freshClient, err := executionclient.New(forward.addr, newTLS)
@@ -371,8 +504,10 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	stale := currentRun
 	stale.GrantGeneration = newAttached.GrantGeneration
 	waitFileContent(t, ctx, postRestartClient, currentRun, "rotation-sentinel.txt", "old-authority\n", "post-restart revocation positive control")
-	if _, err := postRestartClient.File(ctx, executionenv.FileRequest{Context: stale, Operation: executionenv.OpFileRead, Path: "rotation-sentinel.txt"}); !isRemoteCode(err, executionenv.CodeConflict) {
-		t.Fatalf("revoked claim generation rejection: code=%s, want conflict", remoteErrorCode(err))
+	_, err = postRestartClient.Workspace(stale).Read(ctx, "rotation-sentinel.txt")
+	if !isRemoteCode(err, executionenv.CodeUnauthenticated) {
+		t.Fatalf("revoked claim generation rejection: code=%s, want unauthenticated",
+			remoteErrorCode(err))
 	}
 	waitFileContent(t, ctx, postRestartClient, currentRun, "rotation-sentinel.txt", "old-authority\n", "post-restart revocation positive control after probe")
 	releaseCurrent()
@@ -425,8 +560,12 @@ func acquireCurrentAuthorityRun(ctx context.Context, req executionenv.RunClaimRe
 }
 
 func isRetryableAuthorityConvergence(err error) bool {
-	var remote *executionenv.Error
-	return errors.As(err, &remote) && remote.Code == executionenv.CodeNotReady && remote.Retryable
+	return isRemoteCode(err, executionenv.CodeNotReady) && remoteRetryable(err)
+}
+
+func remoteRetryable(err error) bool {
+	remote := remoteError(err)
+	return remote != nil && remote.Retryable
 }
 
 func TestAcquireCurrentAuthorityRunRetriesOnlyRetryableNotReady(t *testing.T) {
@@ -502,16 +641,20 @@ func TestAcquireCurrentAuthorityRunStopsAtBoundAndHonorsContext(t *testing.T) {
 
 func waitFileContent(t *testing.T, ctx context.Context, client *executionclient.Client, rc executionenv.RequestContext, path, want, proof string) {
 	t.Helper()
-	if err := readCurrentAuthorityContent(ctx, func(ctx context.Context) (executionenv.FileResponse, error) {
-		return client.File(ctx, executionenv.FileRequest{Context: rc, Operation: executionenv.OpFileRead, Path: path})
+	if err := readCurrentAuthorityContent(ctx, func(ctx context.Context) ([]byte, error) {
+		return client.Workspace(rc).Read(ctx, path)
 	}, want, 500*time.Millisecond); err != nil {
-		var remote *executionenv.Error
-		retryable := errors.As(err, &remote) && remote.Retryable
-		t.Fatalf("%s did not authorize preserved data: errorCode=%s retryable=%t", proof, remoteErrorCode(err), retryable)
+		t.Fatalf("%s did not authorize preserved data: errorCode=%s retryable=%t",
+			proof, remoteErrorCode(err), remoteRetryable(err))
 	}
 }
 
-func readCurrentAuthorityContent(ctx context.Context, read func(context.Context) (executionenv.FileResponse, error), want string, delay time.Duration) error {
+func readCurrentAuthorityContent(
+	ctx context.Context,
+	read func(context.Context) ([]byte, error),
+	want string,
+	delay time.Duration,
+) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	const maxAttempts = 60
@@ -521,7 +664,7 @@ func readCurrentAuthorityContent(ctx context.Context, read func(context.Context)
 		}
 		got, err := read(ctx)
 		if err == nil {
-			if string(got.Data) != want {
+			if string(got) != want {
 				return errors.New("authority read returned unexpected content")
 			}
 			return nil
@@ -557,12 +700,12 @@ func TestReadCurrentAuthorityContentRetriesOnlyPreDispatchLag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			err := readCurrentAuthorityContent(t.Context(), func(context.Context) (executionenv.FileResponse, error) {
+			err := readCurrentAuthorityContent(t.Context(), func(context.Context) ([]byte, error) {
 				calls++
 				if calls == 1 {
-					return executionenv.FileResponse{Data: []byte(tc.content)}, tc.err
+					return []byte(tc.content), tc.err
 				}
-				return executionenv.FileResponse{Data: []byte("sentinel")}, nil
+				return []byte("sentinel"), nil
 			}, "sentinel", 0)
 			if calls != tc.wantCalls || (err != nil) != tc.wantErr {
 				t.Fatalf("calls=%d error=%t", calls, err != nil)
@@ -574,9 +717,9 @@ func TestReadCurrentAuthorityContentRetriesOnlyPreDispatchLag(t *testing.T) {
 func TestReadCurrentAuthorityContentBoundAndCancellation(t *testing.T) {
 	t.Run("persistent lag", func(t *testing.T) {
 		calls := 0
-		err := readCurrentAuthorityContent(t.Context(), func(context.Context) (executionenv.FileResponse, error) {
+		err := readCurrentAuthorityContent(t.Context(), func(context.Context) ([]byte, error) {
 			calls++
-			return executionenv.FileResponse{}, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
+			return nil, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
 		}, "sentinel", 0)
 		if calls != 60 || !isRetryableAuthorityConvergence(err) {
 			t.Fatalf("calls=%d errorCode=%s", calls, remoteErrorCode(err))
@@ -588,13 +731,13 @@ func TestReadCurrentAuthorityContentBoundAndCancellation(t *testing.T) {
 			cancel()
 		}
 		calls := 0
-		err := readCurrentAuthorityContent(ctx, func(ctx context.Context) (executionenv.FileResponse, error) {
+		err := readCurrentAuthorityContent(ctx, func(ctx context.Context) ([]byte, error) {
 			calls++
 			if _, ok := ctx.Deadline(); !ok {
 				t.Fatal("read has no bounded deadline")
 			}
 			cancel()
-			return executionenv.FileResponse{}, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
+			return nil, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
 		}, "sentinel", time.Hour)
 		cancel()
 		wantCalls := 0
@@ -748,14 +891,14 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 	client := replicas[0]
 	owner, binding, attached := createProductionEnvironment(t, ctx, client, "lifecycle")
 	first := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
-	if first.SpecSchema != 2 || first.StatusSchema != 2 || first.PodUID == "" || first.PVCUID == "" {
-		t.Fatal("schema-v2 exact runtime identities were not persisted")
+	if first.SpecSchema != 3 || first.StatusSchema != 3 || first.PodUID == "" || first.PVCUID == "" {
+		t.Fatal("schema-v3 exact runtime identities were not persisted")
 	}
-	runKubectl(t, ctx, kubeconfig, "patch", "executionenvironment", attached.Environment.ID, "-n", namespace, "--type=merge", "--dry-run=server", "-p", `{"spec":{"schemaVersion":2}}`)
+	runKubectl(t, ctx, kubeconfig, "patch", "executionenvironment", attached.Environment.ID, "-n", namespace, "--type=merge", "--dry-run=server", "-p", `{"spec":{"schemaVersion":3}}`)
 	for _, tc := range []struct {
 		name, patch, want string
 	}{
-		{"old", `{"spec":{"schemaVersion":1}}`, "Unsupported value"},
+		{"old", `{"spec":{"schemaVersion":2}}`, "Unsupported value"},
 		{"omitted", `{"spec":{"schemaVersion":null}}`, "Required value"},
 	} {
 		t.Run("schema-version-"+tc.name, func(t *testing.T) {
@@ -804,7 +947,8 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 		t.Fatal("stale renewal unexpectedly succeeded")
 	}
 	rc := executionenv.RequestContext{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration}
-	if _, err := client.File(ctx, executionenv.FileRequest{Context: rc, Operation: executionenv.OpFileCreate, Path: "lifecycle-proof.txt", Data: []byte("preserved\n")}); err != nil {
+	_, err := client.Workspace(rc).CreateFile(ctx, "lifecycle-proof.txt", []byte("preserved\n"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := client.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration, OperationID: "release-a"}); err != nil {
@@ -831,8 +975,8 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 	}
 	reattached := waitReady(t, ctx, client, owner, binding, attached.Environment)
 	rc2, release2 := acquireRun(t, ctx, client, owner, binding, reattached, "verify-replacement")
-	proof, err := client.File(ctx, executionenv.FileRequest{Context: rc2, Operation: executionenv.OpFileRead, Path: "lifecycle-proof.txt"})
-	if err != nil || string(proof.Data) != "preserved\n" {
+	proof, err := client.Workspace(rc2).Read(ctx, "lifecycle-proof.txt")
+	if err != nil || string(proof) != "preserved\n" {
 		t.Fatal("replacement lost PVC data")
 	}
 	release2()
@@ -865,7 +1009,7 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 		}
 		newGeneration = result.generation
 	}
-	if _, err := client.File(ctx, executionenv.FileRequest{Context: rc2, Operation: executionenv.OpFileRead, Path: "lifecycle-proof.txt"}); err == nil {
+	if _, err := client.Workspace(rc2).Read(ctx, "lifecycle-proof.txt"); err == nil {
 		t.Fatal("revoked run claim remained usable")
 	}
 	runKubectl(t, ctx, kubeconfig, "rollout", "restart", "deployment/mecatl-execution", "-n", namespace)
@@ -904,7 +1048,7 @@ type executionStatus struct {
 	SpecSchema, StatusSchema           int
 	Epoch                              uint64
 	PodUID, PVCUID                     string
-	ActiveOperationID, FenceState      string
+	FenceState                         string
 	ActiveGrantGeneration              uint64
 	Ready, Retired, ExecutorTerminated bool
 	ReadyReason                        string
@@ -964,7 +1108,19 @@ func readExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name str
 		}
 		return ""
 	}
-	return executionStatus{SpecSchema: int(number("spec", "schemaVersion")), StatusSchema: int(number("status", "schemaVersion")), Epoch: number("status", "epoch"), PodUID: text("status", "pod", "uid"), PVCUID: text("status", "pvc", "uid"), ActiveOperationID: text("status", "activeOperation", "id"), FenceState: text("status", "fenceState"), ActiveGrantGeneration: number("status", "activeRun", "grantGeneration"), Ready: condition("Ready"), Retired: condition("Retired"), ExecutorTerminated: condition("ExecutorTerminated"), ReadyReason: conditionReason("Ready")}
+	return executionStatus{
+		SpecSchema:            int(number("spec", "schemaVersion")),
+		StatusSchema:          int(number("status", "schemaVersion")),
+		Epoch:                 number("status", "epoch"),
+		PodUID:                text("status", "pod", "uid"),
+		PVCUID:                text("status", "pvc", "uid"),
+		FenceState:            text("status", "fenceState"),
+		ActiveGrantGeneration: number("status", "activeRun", "grantGeneration"),
+		Ready:                 condition("Ready"),
+		Retired:               condition("Retired"),
+		ExecutorTerminated:    condition("ExecutorTerminated"),
+		ReadyReason:           conditionReason("Ready"),
+	}
 }
 
 func waitExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name string, accept func(executionStatus) bool) executionStatus {
@@ -978,28 +1134,43 @@ func waitExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name str
 		}
 		time.Sleep(time.Second)
 	}
-	t.Fatalf("execution status did not reach required lifecycle state: environment=%q ready=%t ready_reason=%q fence_state=%q active_operation=%t", name, last.Ready, last.ReadyReason, last.FenceState, last.ActiveOperationID != "")
+	t.Fatalf("execution status did not reach required lifecycle state: "+
+		"environment=%q ready=%t ready_reason=%q fence_state=%q",
+		name, last.Ready, last.ReadyReason, last.FenceState)
 	return executionStatus{}
 }
 
-func waitActiveOperationOrCommandError(t *testing.T, ctx context.Context, kubeconfig, name string, commandDone <-chan error) {
+// waitWorkspaceFileOrCommandError waits until a running command has created path.
+func waitWorkspaceFileOrCommandError(
+	t *testing.T,
+	ctx context.Context,
+	kubeconfig string,
+	environmentID string,
+	path string,
+	commandDone <-chan error,
+) {
 	t.Helper()
 	deadline := time.NewTimer(4 * time.Minute)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	selector := "execution.mecatl.dev/environment=" + environmentID
 	for {
 		select {
 		case err := <-commandDone:
-			t.Fatalf("command ended before active-operation publication: code=%s", remoteErrorCode(err))
+			t.Fatalf("command ended before it was observed running: code=%s", remoteErrorCode(err))
 		case <-ticker.C:
-			if readExecutionStatus(t, ctx, kubeconfig, name).ActiveOperationID != "" {
+			pod := kubeValue(t, ctx, kubeconfig, "get", "pod", "-n", namespace, "-l", selector,
+				"-o", "jsonpath={.items[0].metadata.name}")
+			check := command(ctx, kubeconfig, "exec", "-n", namespace, pod, "--",
+				"cat", "/workspace/"+path)
+			if pod != "" && check.Run() == nil {
 				return
 			}
 		case <-deadline.C:
-			t.Fatal("active-operation publication timed out while command remained in flight")
+			t.Fatal("command was not observed running before the deadline")
 		case <-ctx.Done():
-			t.Fatal("active-operation publication context ended")
+			t.Fatal("command observation context ended")
 		}
 	}
 }
@@ -1020,100 +1191,6 @@ func waitResourceAbsent(t *testing.T, ctx context.Context, kubeconfig, resource,
 func kubeValue(t *testing.T, ctx context.Context, kubeconfig string, args ...string) string {
 	t.Helper()
 	return strings.TrimSpace(string(runKubectl(t, ctx, kubeconfig, args...)))
-}
-
-func TestKindExecutionProductionHolderLossFencesActiveOperation(t *testing.T) {
-	state, kubeconfig, ctx, cancel := requireProduction(t)
-	defer cancel()
-	replicas, replicaUIDs := productionReplicaClients(t, ctx, state, kubeconfig)
-	holderClient, survivingClient := replicas[0], replicas[1]
-	owner, binding, attached := createProductionEnvironment(t, ctx, holderClient, "holder-loss")
-	rc, _ := acquireRun(t, ctx, holderClient, owner, binding, attached, "holder-loss-run")
-	initial := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
-
-	var providers corev1.PodList
-	if err := json.Unmarshal(runKubectl(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=mecatl-execution", "-o", "json"), &providers); err != nil || len(providers.Items) != 2 {
-		t.Fatal("holder-loss proof requires two provider replicas")
-	}
-	holderPod := ""
-	for i := range providers.Items {
-		if string(providers.Items[i].UID) == replicaUIDs[0] {
-			holderPod = providers.Items[i].Name
-		}
-	}
-	if holderPod == "" {
-		t.Fatalf("holder replica UID %s no longer identifies a provider Pod", replicaUIDs[0])
-	}
-
-	commandDone := make(chan error, 1)
-	go func() {
-		_, commandErr := holderClient.StartCommand(ctx, executionenv.CommandStartRequest{Context: rc, Command: `i=0; trap '' HUP TERM; while [ $i -lt 90 ]; do i=$((i+1)); printf '%s\n' "$i" > holder-loss-nonce; sleep 1; done`, TimeoutMillis: 110000})
-		commandDone <- commandErr
-	}()
-	waitActiveOperationOrCommandError(t, ctx, kubeconfig, attached.Environment.ID, commandDone)
-	runKubectl(t, ctx, kubeconfig, "delete", "pod/"+holderPod, "-n", namespace, "--wait=true", "--timeout=90s")
-	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecatl-execution", "-n", namespace, "--timeout=180s")
-
-	if _, err := survivingClient.File(ctx, executionenv.FileRequest{Context: rc, Operation: executionenv.OpFileCreate, Path: "second-writer", Data: []byte("must-not-run")}); err == nil {
-		t.Fatal("surviving replica admitted an overlapping writer after holder loss")
-	}
-	if _, err := survivingClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "overlap-run", OperationID: "overlap-run-acquire", TTL: time.Minute}); err == nil {
-		t.Fatal("surviving replica admitted a new run while old operation ownership was unresolved")
-	}
-	fenced := waitExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID, func(s executionStatus) bool {
-		return s.FenceState == "FenceUnknown" && s.ActiveOperationID != "" && !s.Ready
-	})
-	if fenced.ReadyReason != "FenceUnknown" {
-		t.Fatalf("holder loss reason=%q, want bounded FenceUnknown", fenced.ReadyReason)
-	}
-	select {
-	case <-commandDone:
-	case <-time.After(5 * time.Second):
-		// A disconnected exec stream is permitted to remain locally blocked; the
-		// durable operation identity above, not RPC completion, is the proof.
-	}
-
-	// Exec disconnect cancellation kills the command process group and reaped
-	// descendants, so a child timer cannot reliably terminate PID 1. Only after
-	// proving unresolved ownership above, ask the kubelet to stop this exact Pod.
-	contextName := os.Getenv("MECATL_KUBE_CONTEXT")
-	if contextName == "" {
-		t.Fatal("explicit fixture Kubernetes context required")
-	}
-	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfig}, &clientcmd.ConfigOverrides{CurrentContext: contextName}).ClientConfig()
-	if err != nil {
-		t.Fatal("load explicit fixture Kubernetes configuration")
-	}
-	config.Timeout = 15 * time.Second
-	kube, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		t.Fatal("construct fixture Kubernetes client")
-	}
-	envUID := kubeValue(t, ctx, kubeconfig, "get", "executionenvironment", attached.Environment.ID, "-n", namespace, "-o", "jsonpath={.metadata.uid}")
-	if err := terminateOwnedExecutor(ctx, kube, attached.Environment.ID, envUID, initial.PodUID); err != nil {
-		t.Fatal("exact owned executor termination request failed")
-	}
-	waitExecutorTerminal(ctx, t, kubeconfig, attached.Environment.ID, initial.PodUID)
-	recovery := executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: initial.Epoch, ExpectedPodUID: initial.PodUID, ExpectedPVCUID: initial.PVCUID, OperationID: "recover-holder-loss"}
-	if err := survivingClient.RecoverEnvironment(ctx, recovery); err != nil {
-		t.Fatalf("recover exact terminal executor: %v", err)
-	}
-	if err := survivingClient.ReplaceExecutor(ctx, executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: initial.Epoch, ExpectedPodUID: initial.PodUID, ExpectedPVCUID: initial.PVCUID, OperationID: "replace-holder-loss"}); err != nil {
-		t.Fatalf("replace recovered executor: %v", err)
-	}
-	replaced := waitExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID, func(s executionStatus) bool { return s.Ready && s.PodUID != "" && s.PodUID != initial.PodUID })
-	if replaced.PVCUID != initial.PVCUID {
-		t.Fatal("holder-loss recovery replaced the retained workspace")
-	}
-	reattached := waitReady(t, ctx, survivingClient, owner, binding, attached.Environment)
-	verify, release := acquireRun(t, ctx, survivingClient, owner, binding, reattached, "holder-loss-verify")
-	if _, err := survivingClient.File(ctx, executionenv.FileRequest{Context: verify, Operation: executionenv.OpFileRead, Path: "holder-loss-nonce"}); err != nil {
-		t.Fatalf("post-recovery sentinel unavailable: %v", err)
-	}
-	if _, err := survivingClient.File(ctx, executionenv.FileRequest{Context: verify, Operation: executionenv.OpFileRead, Path: "second-writer"}); err == nil {
-		t.Fatal("denied overlapping writer nevertheless reached the executor")
-	}
-	release()
 }
 
 func waitExecutorTerminal(ctx context.Context, t *testing.T, kubeconfig, environmentID, podUID string) {

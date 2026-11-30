@@ -29,6 +29,9 @@ import (
 // TestMain dispatches to the subprocess harnesses when their environment variables
 // are set. Otherwise it runs the normal isolated test suite.
 func TestMain(m *testing.M) {
+	// Run before testhome modifies the child's environment: this helper verifies
+	// the actual allowlisted environment supplied by the workspace adapter.
+	runWorkspaceSnapshotProcessHelper()
 	if os.Getenv("MECATUI_TEST_HANDOFF_COMPOSITION") != "" {
 		os.Exit(runMecatuiTest(m))
 	}
@@ -390,7 +393,7 @@ func TestEmbeddedCredentialStartup(t *testing.T) {
 			writeIsolatedExecutionSettings(t, app.PlacementHostLocal)
 			const key = "embedded-search-key"
 			authPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "mecatl", "auth.yaml")
-			if err := os.WriteFile(authPath, []byte("providers:\n  "+tt.provider+":\n    api_key: "+key+"\n"), 0o600); err != nil {
+			if err := os.WriteFile(authPath, []byte("search:\n  "+tt.provider+":\n    api_key: "+key+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("EXA_API_KEY", "")

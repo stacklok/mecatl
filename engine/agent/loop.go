@@ -257,6 +257,12 @@ type Deps struct {
 	// it to attribute this engine's main usage; nested auxiliary usage retains its
 	// producer's own attribution. The request itself remains provider-neutral.
 	ProviderModel session.ProviderModelID
+	// AppliedReasoningEffort, when non-nil, reports the reasoning-effort token a
+	// request for the given model is sent at, or "" when it carries none. The host
+	// decides effort outside the request (it is never a port.LLMRequest field);
+	// the engine only records the answer in request manifests and never branches
+	// on it.
+	AppliedReasoningEffort func(model string) string
 	// ContextWindow returns the model's context window in tokens, resolved LIVE at
 	// the point of use (the compaction check / Engine.ContextWindow) rather than
 	// frozen at construction — so a post-construction live-catalog refresh self-
@@ -857,6 +863,9 @@ type Run struct {
 	// conversation content crosses that seam.
 	reviewRoot     *reviewRoot
 	ownsReviewRoot bool
+	// backgroundReviews tracks opted-in yolo advisory reviews still running off
+	// the dispatch path; drainChildren joins them before the terminal event.
+	backgroundReviews backgroundReviews
 	// currentPrompt is the accepted genuine prompt for this run. Completion locates
 	// it in the final history; if compaction removed it, automatic admission gets an
 	// invalid span and fails closed.
@@ -1798,6 +1807,7 @@ func (e *Engine) prepareRun(ctx context.Context, sess *session.Session, req RunR
 			// drain+seal already; this defer covers them idempotently.)
 			defer close(r.events)
 			defer r.children.seal()
+			defer r.backgroundReviews.drain()
 			defer cancel()
 			defer r.closeAuxiliaryUsageOwnership()
 			body(ctx, r)
@@ -2045,7 +2055,9 @@ func (e *Engine) dispatchTurn(ctx context.Context, r *Run, sess *session.Session
 				e.terminate(ctx, r, sess, session.StopError, lastText, total, err, false)
 				return true
 			}
-			e.save(context.WithoutCancel(ctx), r, sess)
+			// save detaches a cancelled ctx itself, bounded by
+			// sessionPersistenceTimeout, so a wedged store cannot hold the run.
+			e.save(ctx, r, sess)
 		}
 		e.terminate(ctx, r, sess, session.StopCancelled, lastText, total, nil, false)
 		return true
@@ -3690,6 +3702,7 @@ var childDrainGrace = 1 * time.Second
 // BEFORE its clean-terminal calls — by the time this hook runs, the children it
 // would ask about are already cancelled and the registry sealed.
 func (e *Engine) drainChildren(ctx context.Context, r *Run) {
+	r.drainBackgroundReviews(ctx)
 	joins := r.children.cancelLiveBackground()
 	if len(joins) > 0 {
 		if pending := joinChildren(joins, childDrainCap); len(pending) > 0 {

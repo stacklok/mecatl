@@ -31,7 +31,7 @@ func TestReleaseReferenceChecksIdentityBeforeLifecycle(t *testing.T) {
 					}
 				}
 				dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-				store := NewStore(dynamic, "ns", testProfiles(), nil)
+				store := NewStore(dynamic, "ns", testProfiles())
 				ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
 				client, owner := "client", "owner"
 				switch identity {
@@ -99,7 +99,7 @@ func TestRenewRunRejectsActiveRunOwnerClientTupleDrift(t *testing.T) {
 			env := runFixtureEnvironment(7, 3)
 			tc.plant(env)
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-			store := NewStore(client, "ns", testProfiles(), nil)
+			store := NewStore(client, "ns", testProfiles())
 			ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
 			req := executionenv.RunClaimRequest{BindingID: "binding", RunID: "run", ClaimID: "claim", Epoch: 7, GrantGeneration: 3, OperationID: "renew", TTL: executionenv.MinRunTTL}
 			if _, err := store.RenewRun(t.Context(), ref, "client", "owner", req); err == nil {
@@ -111,9 +111,43 @@ func TestRenewRunRejectsActiveRunOwnerClientTupleDrift(t *testing.T) {
 
 func TestRenewRunRejectsExpiredClaimAtBoundary(t *testing.T) {
 	now := time.Date(2026, 9, 17, 4, 0, 0, 0, time.UTC)
-	env := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "env", "namespace": "ns"}, "spec": map[string]any{"schemaVersion": int64(2), "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"}, "status": map[string]any{"schemaVersion": int64(2), "epoch": int64(7), "grantGeneration": int64(3), "fenceState": fenceHealthy, "references": []any{}, "activeRun": map[string]any{"bindingID": "binding", "runID": "run", "claimID": "claim", "operationID": "acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(7), "grantGeneration": int64(3), "expiresAt": now.Format(time.RFC3339Nano)}}}}
+	env := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "execution.mecatl.dev/v1alpha1",
+			"kind":       "ExecutionEnvironment",
+			"metadata":   map[string]any{"name": "env", "namespace": "ns"},
+			"spec": map[string]any{
+				"schemaVersion":    int64(3),
+				"revision":         "rev",
+				"ownerHash":        "owner",
+				"clientHash":       hashText("client"),
+				"templateID":       "go",
+				"templateRevision": testProfiles().defaultRevision["go"],
+				"templateDigest":   testProfiles().byName["go"].Digest,
+				"desired":          "Active",
+			},
+			"status": map[string]any{
+				"schemaVersion":   int64(3),
+				"epoch":           int64(7),
+				"grantGeneration": int64(3),
+				"fenceState":      fenceHealthy,
+				"references":      []any{},
+				"activeRun": map[string]any{
+					"bindingID":       "binding",
+					"runID":           "run",
+					"claimID":         "claim",
+					"operationID":     "acquire",
+					"ownerHash":       "owner",
+					"clientHash":      hashText("client"),
+					"epoch":           int64(7),
+					"grantGeneration": int64(3),
+					"expiresAt":       now.Format(time.RFC3339Nano),
+				},
+			},
+		},
+	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	store.now = func() time.Time { return now }
 	req := executionenv.RunClaimRequest{BindingID: "binding", RunID: "run", ClaimID: "claim", Epoch: 7, GrantGeneration: 3, OperationID: "renew", TTL: executionenv.MinRunTTL}
 	if _, err := store.RenewRun(t.Context(), executionenv.EnvironmentRef{ID: "env", Revision: "rev"}, "client", "owner", req); err == nil {
@@ -130,9 +164,43 @@ func TestRenewRunRejectsExpiredClaimAtBoundary(t *testing.T) {
 
 func TestRenewRunReplaysExactOperationWithoutExtendingLease(t *testing.T) {
 	now := time.Date(2026, 9, 17, 4, 0, 0, 0, time.UTC)
-	env := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "env", "namespace": "ns"}, "spec": map[string]any{"schemaVersion": int64(2), "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"}, "status": map[string]any{"schemaVersion": int64(2), "epoch": int64(7), "grantGeneration": int64(3), "fenceState": fenceHealthy, "references": []any{}, "activeRun": map[string]any{"bindingID": "binding", "runID": "run", "claimID": "claim", "operationID": "acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(7), "grantGeneration": int64(3), "expiresAt": now.Add(time.Minute).Format(time.RFC3339Nano)}}}}
+	env := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "execution.mecatl.dev/v1alpha1",
+			"kind":       "ExecutionEnvironment",
+			"metadata":   map[string]any{"name": "env", "namespace": "ns"},
+			"spec": map[string]any{
+				"schemaVersion":    int64(3),
+				"revision":         "rev",
+				"ownerHash":        "owner",
+				"clientHash":       hashText("client"),
+				"templateID":       "go",
+				"templateRevision": testProfiles().defaultRevision["go"],
+				"templateDigest":   testProfiles().byName["go"].Digest,
+				"desired":          "Active",
+			},
+			"status": map[string]any{
+				"schemaVersion":   int64(3),
+				"epoch":           int64(7),
+				"grantGeneration": int64(3),
+				"fenceState":      fenceHealthy,
+				"references":      []any{},
+				"activeRun": map[string]any{
+					"bindingID":       "binding",
+					"runID":           "run",
+					"claimID":         "claim",
+					"operationID":     "acquire",
+					"ownerHash":       "owner",
+					"clientHash":      hashText("client"),
+					"epoch":           int64(7),
+					"grantGeneration": int64(3),
+					"expiresAt":       now.Add(time.Minute).Format(time.RFC3339Nano),
+				},
+			},
+		},
+	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	store := NewStore(client, "ns", testProfiles(), nil)
+	store := NewStore(client, "ns", testProfiles())
 	clock := now
 	store.now = func() time.Time { return clock }
 	ref := executionenv.EnvironmentRef{ID: "env", Revision: "rev"}
@@ -167,21 +235,55 @@ func TestStoreEnsureUsesStableLookupAndRejectsFingerprintDrift(t *testing.T) {
 	profiles.revisions["other"] = map[string]resolvedProfile{otherRevision: other}
 	profiles.eligibility["other"] = map[string]TemplatePolicy{otherRevision: {}}
 	profiles.defaultRevision["other"] = otherRevision
-	s := NewStore(client, "ns", profiles, nil)
+	s := NewStore(client, "ns", profiles)
 	ctx := context.Background()
 	owner := executionenv.Owner{Issuer: "issuer", Subject: "subject"}
-	a, err := s.EnsurePendingOwnedRevision(ctx, "spiffe://client", ownerHash(owner), owner, "binding", "go", profiles.defaultRevision["go"], "fp1", "op")
+	a, err := s.EnsurePendingOwnedRevision(
+		ctx,
+		"spiffe://client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		profiles.defaultRevision["go"],
+		"fp1",
+		"op",
+		nil,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.EnsurePendingOwnedRevision(ctx, "spiffe://client", ownerHash(owner), owner, "binding", "go", profiles.defaultRevision["go"], "fp1", "op")
+	b, err := s.EnsurePendingOwnedRevision(
+		ctx,
+		"spiffe://client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		profiles.defaultRevision["go"],
+		"fp1",
+		"op",
+		nil,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Environment != b.Environment || a.Epoch != b.Epoch {
 		t.Fatalf("identity changed: %+v %+v", a, b)
 	}
-	if _, err := s.EnsurePendingOwnedRevision(ctx, "spiffe://client", ownerHash(owner), owner, "binding", "other", otherRevision, "fp2", "op"); err == nil {
+	_, err = s.EnsurePendingOwnedRevision(
+		ctx,
+		"spiffe://client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"other",
+		otherRevision,
+		"fp2",
+		"op",
+		nil,
+	)
+	if err == nil {
 		t.Fatal("profile drift adopted existing allocation")
 	}
 }
@@ -193,76 +295,73 @@ func TestAllocationNameExcludesMutableProfile(t *testing.T) {
 	}
 }
 
-type terminalErrorExecutor struct{ called int }
-
-type blockingExecutor struct {
-	started chan struct{}
-	release chan struct{}
+func runFixtureContext() executionenv.RequestContext {
+	return executionenv.RequestContext{
+		Environment:     executionenv.EnvironmentRef{ID: "env", Revision: "rev"},
+		BindingID:       "binding",
+		RunID:           "run",
+		ClaimID:         "claim",
+		Epoch:           1,
+		GrantGeneration: 1,
+	}
 }
 
-func (e *blockingExecutor) Execute(context.Context, string, executionenv.ExecutorRequest) (executionenv.ExecutorResponse, error) {
-	close(e.started)
-	<-e.release
-	return executionenv.ExecutorResponse{}, nil
+func requireOnlyReads(t *testing.T, client *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	for _, action := range client.Actions() {
+		if action.GetVerb() != "get" {
+			t.Fatalf("tool call wrote the environment: %s %s",
+				action.GetVerb(), action.GetSubresource())
+		}
+	}
 }
 
-func (e *terminalErrorExecutor) Execute(context.Context, string, executionenv.ExecutorRequest) (executionenv.ExecutorResponse, error) {
-	e.called++
-	return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeNotFound, Message: "path not found"}
+func TestExecutorRouteWritesNoEnvironmentStatus(t *testing.T) {
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), runFixtureEnvironment(1, 1))
+	s := NewStore(client, "ns", testProfiles())
+	want := ExecutorPin{PodName: "pod", PodUID: "pod-uid", Fingerprint: fixtureFingerprint}
+	for _, capability := range []string{CapabilityFilesystem, CapabilityForegroundCommand} {
+		route, err := s.ExecutorRoute(
+			t.Context(),
+			"client",
+			"owner",
+			runFixtureContext(),
+			capability,
+		)
+		if err != nil || route.Pin != want || route.MaxCommandDuration <= 0 {
+			t.Fatalf("%s route=%+v err=%v", capability, route, err)
+		}
+	}
+	requireOnlyReads(t, client)
 }
-func TestCancelledStoreOperationStaysActiveUntilBackendStopsThenFences(t *testing.T) {
-	env := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "env", "namespace": "ns"}, "spec": map[string]any{"schemaVersion": int64(2), "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"}, "status": map[string]any{"schemaVersion": int64(2), "epoch": int64(1), "grantGeneration": int64(1), "fenceState": "Healthy", "references": []any{map[string]any{"bindingID": "binding", "state": "Published", "operationID": "seed", "createdAt": time.Now().UTC().Format(time.RFC3339Nano)}}, "activeRun": map[string]any{"bindingID": "binding", "runID": "run", "claimID": "claim", "operationID": "acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(1), "grantGeneration": int64(1), "expiresAt": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}, "pod": map[string]any{"name": "pod"}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}}
+
+func TestExecutorRouteRefusesUnadmittedCapability(t *testing.T) {
+	env := runFixtureEnvironment(1, 1)
+	filesOnly := []string{"filesystem"}
+	_ = unstructured.SetNestedStringSlice(env.Object, filesOnly, "spec", admittedCapabilitiesField)
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	exec := &blockingExecutor{started: make(chan struct{}), release: make(chan struct{})}
-	s := NewStore(client, "ns", testProfiles(), exec)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.StartCommand(ctx, "client", "owner", executionenv.CommandStartRequest{Context: executionenv.RequestContext{Environment: executionenv.EnvironmentRef{ID: "env", Revision: "rev"}, BindingID: "binding", RunID: "run", ClaimID: "claim", Epoch: 1, GrantGeneration: 1}, Command: "sleep 10"})
-		done <- err
-	}()
-	<-exec.started
-	cancel()
-	active, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(context.Background(), "env", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if textNested(active.Object, "status", "activeOperation", "id") == "" {
-		t.Fatal("active operation was released while executor was still live")
-	}
-	close(exec.release)
+	s := NewStore(client, "ns", testProfiles())
+	_, err := s.ExecutorRoute(
+		t.Context(),
+		"client",
+		"owner",
+		runFixtureContext(),
+		CapabilityForegroundCommand,
+	)
 	var pe *executionenv.Error
-	if err := <-done; !errors.As(err, &pe) || pe.Code != executionenv.CodeFenceUnknown {
-		t.Fatalf("completion error=%v", err)
-	}
-	fenced, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(context.Background(), "env", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if textNested(fenced.Object, "status", "activeOperation", "id") == "" || textNested(fenced.Object, "status", "fenceState") != "FenceUnknown" {
-		t.Fatalf("uncertain operation identity was not retained: status=%v", fenced.Object["status"])
-	}
-	_, err = s.Attach(context.Background(), executionenv.EnvironmentRef{ID: "env", Revision: "rev"}, "client", "owner", "binding")
-	if !errors.As(err, &pe) || pe.Code != executionenv.CodeNotReady {
-		t.Fatalf("attach after fencing error=%v", err)
-	}
-}
-
-func TestControlledExecutorErrorClearsOperationWithoutFencing(t *testing.T) {
-	env := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "env", "namespace": "ns"}, "spec": map[string]any{"schemaVersion": int64(2), "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"}, "status": map[string]any{"schemaVersion": int64(2), "epoch": int64(1), "grantGeneration": int64(1), "fenceState": "Healthy", "references": []any{map[string]any{"bindingID": "binding", "state": "Published", "operationID": "seed", "createdAt": time.Now().UTC().Format(time.RFC3339Nano)}}, "activeRun": map[string]any{"bindingID": "binding", "runID": "run", "claimID": "claim", "operationID": "acquire", "ownerHash": "owner", "clientHash": hashText("client"), "epoch": int64(1), "grantGeneration": int64(1), "expiresAt": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}, "pod": map[string]any{"name": "pod"}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}}
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	exec := &terminalErrorExecutor{}
-	s := NewStore(client, "ns", testProfiles(), exec)
-	_, err := s.File(context.Background(), "client", "owner", executionenv.FileRequest{Context: executionenv.RequestContext{Environment: executionenv.EnvironmentRef{ID: "env", Revision: "rev"}, BindingID: "binding", RunID: "run", ClaimID: "claim", Epoch: 1, GrantGeneration: 1}, Operation: executionenv.OpFileRead, Path: "missing"})
-	var pe *executionenv.Error
-	if !errors.As(err, &pe) || pe.Code != executionenv.CodeNotFound {
+	if !errors.As(err, &pe) || pe.Code != executionenv.CodePermissionDenied {
 		t.Fatalf("error=%v", err)
 	}
-	got, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(context.Background(), "env", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exec.called != 1 || textNested(got.Object, "status", "activeOperation", "id") != "" || textNested(got.Object, "status", "fenceState") != "Healthy" {
-		t.Fatalf("status=%v calls=%d", got.Object["status"], exec.called)
+}
+
+func TestExecutorRouteDeniesAStaleClaimAsRetryable(t *testing.T) {
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), runFixtureEnvironment(1, 1))
+	s := NewStore(client, "ns", testProfiles())
+	stale := runFixtureContext()
+	stale.ClaimID = "superseded"
+	_, err := s.ExecutorRoute(t.Context(), "client", "owner", stale, CapabilityFilesystem)
+	var pe *executionenv.Error
+	if !errors.As(err, &pe) || pe.Code != executionenv.CodeUnauthenticated || !pe.Retryable {
+		t.Fatalf("error=%v", err)
 	}
 }

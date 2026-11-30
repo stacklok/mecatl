@@ -17,7 +17,7 @@ func TestTokenNeverFormatsItsValue(t *testing.T) {
 	}
 	req := AuthorizeCallRequest{SessionID: "A42", Credential: tok}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
-		for _, operand := range []any{tok, req, &req} {
+		for _, operand := range []any{tok, req, &req, Authorization{GatewayToken: tok}} {
 			if got := fmt.Sprintf(verb, operand); strings.Contains(got, secret) || strings.Contains(got, fmt.Sprintf("%x", secret)) {
 				t.Errorf("Sprintf(%s, %T) = %q leaks the credential", verb, operand, got)
 			}
@@ -51,15 +51,29 @@ func TestErrorMatchesByCodeAndReason(t *testing.T) {
 
 func TestReasonsCarryTheDesignCodes(t *testing.T) {
 	want := map[Reason]Code{
-		ReasonSessionClosed: CodeFailedPrecondition,
-		ReasonSessionOwned:  CodePermissionDenied,
-		ReasonDenied:        CodePermissionDenied,
-		ReasonSVIDExpired:   CodeUnauthenticated,
-		Reason("unknown"):   CodeInternal,
+		ReasonSessionClosed:       CodeFailedPrecondition,
+		ReasonSessionOwned:        CodePermissionDenied,
+		ReasonDenied:              CodePermissionDenied,
+		ReasonSVIDExpired:         CodeUnauthenticated,
+		ReasonOwnerMismatch:       CodePermissionDenied,
+		ReasonSubjectInvalid:      CodeUnauthenticated,
+		ReasonTokenUsed:           CodeUnauthenticated,
+		ReasonSignedOut:           CodeFailedPrecondition,
+		ReasonUpstreamRevoked:     CodePermissionDenied,
+		ReasonOwnerActionRequired: CodeFailedPrecondition,
+		ReasonNoGrant:             CodeFailedPrecondition,
+		ReasonConsentRequired:     CodeFailedPrecondition,
+		ReasonSubjectUnknown:      CodeFailedPrecondition,
+		ReasonRecordNotAccepted:   CodeUnavailable,
+		Reason("unknown"):         CodeInternal,
 	}
 	for reason, code := range want {
 		if got := reason.Code(); got != code {
 			t.Errorf("%s.Code() = %s, want %s", reason, got, code)
+		}
+		signIn := reason == ReasonSignedOut || reason == ReasonUpstreamRevoked || reason == ReasonOwnerActionRequired
+		if got := reason.RequiresSignIn(); got != signIn {
+			t.Errorf("%s.RequiresSignIn() = %v, want %v", reason, got, signIn)
 		}
 	}
 }
@@ -94,6 +108,16 @@ func (c *recordingCore) AuthorizeCall(_ context.Context, workload Workload, _ Au
 	return Authorization{}, nil
 }
 
+func (c *recordingCore) ReportDelegation(_ context.Context, workload Workload, _ ReportDelegationRequest) error {
+	c.workloads = append(c.workloads, workload)
+	return nil
+}
+
+func (c *recordingCore) ReportCall(_ context.Context, workload Workload, _ ReportCallRequest) error {
+	c.workloads = append(c.workloads, workload)
+	return nil
+}
+
 // callAll makes every Service call once and returns their errors in order.
 func callAll(svc Service) []error {
 	ctx := context.Background()
@@ -102,7 +126,9 @@ func callAll(svc Service) []error {
 	closeErr := svc.CloseSession(ctx, CloseSessionRequest{})
 	_, registerErr := svc.RegisterAgent(ctx, RegisterAgentRequest{})
 	_, authorizeErr := svc.AuthorizeCall(ctx, AuthorizeCallRequest{})
-	return []error{openErr, findErr, closeErr, registerErr, authorizeErr}
+	reportErr := svc.ReportDelegation(ctx, ReportDelegationRequest{})
+	callReportErr := svc.ReportCall(ctx, ReportCallRequest{})
+	return []error{openErr, findErr, closeErr, registerErr, authorizeErr, reportErr, callReportErr}
 }
 
 type authenticatorFunc func(context.Context) (Workload, error)
@@ -118,8 +144,8 @@ func TestInProcessPassesTheAuthenticatedWorkloadToEveryCall(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	if len(core.workloads) != 5 {
-		t.Fatalf("core received %d calls, want 5", len(core.workloads))
+	if len(core.workloads) != 7 {
+		t.Fatalf("core received %d calls, want 7", len(core.workloads))
 	}
 	for i, got := range core.workloads {
 		if got != want {

@@ -30,8 +30,22 @@ func (c *clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// wantAgentNames fails t unless got's AgentID is an opaque ag_ identifier
+// and its ActorID is spiffe://<trust domain>/agent/<AgentID>, in the trust
+// domain of the agent's credential subject.
+func wantAgentNames(t *testing.T, got identitybroker.VerifiedAgent) {
+	t.Helper()
+	if !strings.HasPrefix(got.AgentID, "ag_") || strings.Contains(got.AgentID, "/") || strings.Contains(got.AgentID, "main") {
+		t.Fatalf("agent ID %q is not an opaque ag_ identifier", got.AgentID)
+	}
+	td, _, _ := strings.Cut(strings.TrimPrefix(got.Agent.Subject, "spiffe://"), "/")
+	if want := identitybroker.ActorIssuer(td) + "/agent/" + got.AgentID; got.ActorID != want {
+		t.Fatalf("actor ID %q, want %q", got.ActorID, want)
+	}
+}
+
 // runCredentials checks the credentials registration issues with the
-// CredentialVerifier, the check AS-1 makes in process.
+// CredentialVerifier's session-keyed form, the broker's per-operation check.
 //
 //nolint:gocyclo // One flat subtest per contract case; splitting would scatter the shared fixture.
 func runCredentials(t *testing.T, factory Factory) {
@@ -72,12 +86,10 @@ func runCredentials(t *testing.T, factory Factory) {
 		if got.Agent != f.reg.Agent || !got.ExpiresAt.Equal(f.reg.ExpiresAt) {
 			t.Fatalf("VerifyCredential = %+v, want agent %+v expiring at %v", got, f.reg.Agent, f.reg.ExpiresAt)
 		}
-		if !strings.HasPrefix(got.AgentID, "ag_") || strings.Contains(got.AgentID, "/") || strings.Contains(got.AgentID, "main") {
-			t.Fatalf("agent ID %q is not an opaque ag_ identifier", got.AgentID)
-		}
+		wantAgentNames(t, got)
 	})
 
-	t.Run("agents share the ag_ identifier but not their instance", func(t *testing.T) {
+	t.Run("each agent has its own ag_ identifier, which names it as the actor", func(t *testing.T) {
 		f := setup(t)
 		other := mustOpen(t, f.svc, openRequest("hostS43", alice))
 		otherReg := mustRegisterAt(t, f.svc, registerRequest(other), f.clock.Now)
@@ -86,8 +98,13 @@ func runCredentials(t *testing.T, factory Factory) {
 		if errA != nil || errB != nil {
 			t.Fatalf("VerifyCredential: %v, %v", errA, errB)
 		}
-		if a.AgentID != b.AgentID || a.Agent == b.Agent {
-			t.Fatalf("agents = %+v and %+v, want one ag_ identifier and two instances", a, b)
+		if a.AgentID == b.AgentID || a.Agent == b.Agent {
+			t.Fatalf("agents = %+v and %+v, want two ag_ identifiers and two instances", a, b)
+		}
+		for _, got := range []identitybroker.VerifiedAgent{a, b} {
+			if !strings.HasSuffix(got.Agent.Subject, "/agent/"+got.AgentID) || got.ActorID != got.Agent.Subject {
+				t.Fatalf("verified agent %+v: want its SPIFFE ID, ending in /agent/<ag_ identifier>, as subject and actor", got)
+			}
 		}
 	})
 

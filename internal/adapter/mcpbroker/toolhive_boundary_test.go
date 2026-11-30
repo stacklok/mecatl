@@ -15,18 +15,30 @@ func TestToolHiveImportsStayBehindApprovedAdapterLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed := map[string]bool{
-		"internal/adapter/mcp/source/toolhive.go":                   true,
+		"internal/adapter/mcp/source/toolhive.go": true,
+		// The argument hash is the vMCP's own (callbinding.ArgumentsSHA256).
+		"internal/adapter/mcpbroker/argumenthash.go":                true,
 		"internal/adapter/mcpbroker/authenticated_discovery.go":     true,
 		"internal/adapter/mcpbroker/toolhive_construction.go":       true,
 		"internal/adapter/mcpbroker/toolhive_credential_custody.go": true,
 		"internal/adapter/mcpbroker/sealedauthstorage/storage.go":   true,
 		"internal/adapter/mcpbroker/toolhive_process.go":            true,
 		"internal/adapter/mcpbroker/toolhive_protected_storage.go":  true,
-		"internal/adapter/toolhivellm/tokensource.go":               true,
+		// Test fixture: the sign-in client and store AS-2's tests build it
+		// with (#2533).
+		"internal/adapter/mcpbroker/mcpbrokertest/as2signin/as2signin.go": true,
+		"internal/adapter/toolhivellm/tokensource.go":                     true,
 		// RFC 9728 protected-resource discovery (#1055), a separate ToolHive
 		// import leaf unrelated to the MCP broker's own construction/discovery.
 		"cmd/mecatui/resource_discovery.go":           true,
 		"internal/adapter/resourceurl/resourceurl.go": true,
+		// AS-1, hosted on ToolHive's embedded authorization server (#2490).
+		"internal/identitybroker/adapter/as1server/as1server.go": true,
+		// The identity broker's delegate client at AS-1 (#2607).
+		"internal/identitybroker/adapter/as1server/delegate.go": true,
+		// AS-1's actor-token validator, which implements ToolHive's
+		// interface with the broker's CredentialVerifier (#2654).
+		"internal/identitybroker/adapter/as1server/actorvalidator.go": true,
 	}
 	const toolHiveModule = "github.com/stacklok/toolhive"
 	if err := filepath.WalkDir(root, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
