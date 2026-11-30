@@ -419612,6 +419612,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796047492331,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4423225922c8d63b5975c0b3ea4c7e5fc5597403",
+          "message": "fix(mcpbroker): follow-up to #3030 review on the gateway audit subjects (#3041)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:07:40-05:00",
+          "tree_id": "6658d8ae587a106d719aa1be64b58983680383e7",
+          "url": "https://github.com/stacklok/mecatl/commit/4423225922c8d63b5975c0b3ea4c7e5fc5597403"
+        },
+        "date": 1796048398815,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -605202,6 +605236,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796048394820,
+  "lastUpdate": 1796048399734,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
