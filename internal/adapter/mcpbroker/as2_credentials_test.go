@@ -163,7 +163,7 @@ func sendEcho(t *testing.T, endpoint string, client *http.Client, token, op stri
 	defer cancel()
 	return mcpadapter.SendGatewayCall(ctx, mcpadapter.GatewayCallRequest{
 		Endpoint: endpoint, HTTPClient: client, Token: identitybroker.NewToken(token),
-		OperationID: op, AttemptID: "att_" + op, Tool: "private.echo", Arguments: echoArguments, ArgumentsSHA256: sum,
+		OperationID: op, AttemptID: "att_" + op, RunID: "run_echo", Tool: "private.echo", Arguments: echoArguments, ArgumentsSHA256: sum,
 		SendBy: time.Now().Add(time.Minute), HashArguments: callbinding.ArgumentsSHA256,
 	})
 }
