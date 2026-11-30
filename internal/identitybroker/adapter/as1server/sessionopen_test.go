@@ -34,7 +34,7 @@ func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // open against AS-1 with access tokens for otherAudience, which only this
 // package's tests can have AS-1 issue.
 func TestSessionOpenWithATokenForAnotherAudience(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	keyFile := h.WriteSigningKey(t, t.TempDir())
 	f, signer, _ := startDelegateAS1(t, h, func(c *Config, _ *DelegateClient) { c.SigningKeyFile = keyFile })
 	transport := &countingTransport{next: f.server.InProcessClient().Transport}

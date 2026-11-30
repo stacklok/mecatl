@@ -438,7 +438,7 @@ func TestIdentityBrokerRequiresItsConfigurationFile(t *testing.T) {
 // AS-1 fails on the file's checks, naming the file and the reason;
 // brokerconfig's tests cover each check.
 func TestIdentityBrokerRefusesAnInvalidConfigurationFile(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	sharedKey := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: true})
 	brokerconfigtest.WriteKey(t, sharedKey.AS1SigningKeyFile, sharedKey.BrokerClientKey)
 	noKeySet := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: true})
@@ -548,7 +548,7 @@ func TestIdentityBrokerVerifiesCredentialsOfTheRotatedAgentIssuerKey(t *testing.
 // TestHostedAS1PublishesTheOperatorKeySet: the hosted AS-1 publishes the
 // file's AS-1 signing key and its fallback, the same after a restart.
 func TestHostedAS1PublishesTheOperatorKeySet(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	const issuer = "https://mecatl.test/as1"
 	path := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: true, AS1Fallbacks: 1}).Path
 	as1 := hostedAS1Config(t, h, issuer)
@@ -589,7 +589,7 @@ func TestHostedAS1PublishesTheOperatorKeySet(t *testing.T) {
 // broker's session open converts the access token there, authenticating with
 // the broker client key.
 func TestIdentityBrokerWiringConvertsAtAS1(t *testing.T) {
-	a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), nil)
+	a := as1servertest.Start(t, identityharness.New(t), nil)
 	broker, err := newIdentityBroker(t.Context(), Config{IdentityBrokerAS1: &IdentityBrokerAS1{
 		Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), HTTPClient: a.HTTPClient(),
 	}}, testBrokerFile(t, brokerconfigtest.Options{BrokerClientKey: a.Key}), nil)
@@ -705,7 +705,7 @@ func as1StorageRunning() bool {
 // holding no refresh token; TestHostedAS1SignsTheTUIIn proves the conversion of
 // a real sign-in.
 func TestIdentityBrokerHostsAS1(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	const issuer = "https://mecatl.test/as1"
 	built, err := buildIsolated(t, t.Context(), Config{UseMock: true, NoSoul: true, IdentityBroker: true, IdentityBrokerConfigFile: testHostedAS1BrokerConfigFile(t), IdentityBrokerHostedAS1: hostedAS1Config(t, h, issuer)})
 	if err != nil {
@@ -978,7 +978,7 @@ func TestIdentityDefinitionRefsUnderAHarnessPolicy(t *testing.T) {
 // client to a hosted AS-1 is bounded by the file's as1_request_timeout, and
 // by its default without one.
 func TestHostedAS1RequestsUseTheConfiguredTimeout(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for want, durations := range map[time.Duration]map[string]string{
 		7 * time.Second:  {"as1_request_timeout": "7s"},
 		10 * time.Second: nil,
@@ -1002,7 +1002,7 @@ func TestHostedAS1RequestsUseTheConfiguredTimeout(t *testing.T) {
 // TestBuildRefusesAnUnworkableBrokerDuration: startup fails on a file whose
 // durations cannot work, naming the file.
 func TestBuildRefusesAnUnworkableBrokerDuration(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for name, tc := range map[string]struct {
 		hosted    bool
 		durations map[string]string

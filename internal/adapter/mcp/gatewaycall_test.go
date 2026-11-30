@@ -78,8 +78,8 @@ type gatewayFixture struct {
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
-	f := &gatewayFixture{h: h, g: h.StartGateway(t, identityharness.GatewayOptions{})}
+	h := identityharness.New(t)
+	f := &gatewayFixture{h: h, g: h.StartGateway(t)}
 	f.wire = &recordingTransport{base: h.HTTPClient().Transport}
 	// The stand-in does not verify the token; it records its jti, read
 	// without verifying it, so an unsigned JWT with a jti serves.

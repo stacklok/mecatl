@@ -132,7 +132,6 @@ type Process struct {
 	*mcpbroker.Process
 	harness *identityharness.Harness
 	mux     http.Handler
-	store   as2signin.Store
 }
 
 // SignIn signs user, a user of the company IdP, in at AS-2 as a browser
@@ -144,10 +143,6 @@ func (p *Process) SignIn(t testing.TB, user string) string {
 	t.Helper()
 	return SignIn(t, p.harness, p.mux, p.AS2.Issuer, p.AS2.Resource, user)
 }
-
-// Users is how many users AS-2 has recorded: one per user signed in at AS-2,
-// however often, and none for an ID-JAG redeemed or refused.
-func (p *Process) Users() int { return p.store.Users() }
 
 // StartAS2 starts an MCP broker process with one static protected upstream
 // and AS-2 set up for the broker client brokerClientID, whose public keys
@@ -183,7 +178,6 @@ func StartAS2With(t testing.TB, brokerClientID string, brokerKeySet []byte, as1 
 	if err := os.WriteFile(keySetFile, brokerKeySet, 0o600); err != nil {
 		t.Fatalf("mcpbrokertest: write the broker key set: %v", err)
 	}
-	store := as2signin.NewStore()
 	authorize, token := Provider(t)
 	cfg := mcpbroker.ToolHiveConfig{
 		CallbackURL: CallbackURL,
@@ -198,7 +192,7 @@ func StartAS2With(t testing.TB, brokerClientID string, brokerKeySet []byte, as1 
 		BrokerClient: &mcpbroker.ToolHiveBrokerClient{ID: brokerClientID, KeySetFile: keySetFile},
 		AS1Trust:     Trust(t, as1, issuer),
 		TestSeam:     mcpbroker.NewTestSeam(signInSeam(opts.MaxCallDuration)),
-		AuthStorage:  store.MemoryStorage,
+		AuthStorage:  as2signin.NewStore().MemoryStorage,
 	}
 	process, err := mcpbroker.NewToolHiveProcess(t.Context(), cfg)
 	if err != nil {
@@ -212,5 +206,5 @@ func StartAS2With(t testing.TB, brokerClientID string, brokerKeySet []byte, as1 
 	if err := process.Handlers.Mount(mux, "/callback"); err != nil {
 		t.Fatalf("mcpbrokertest: mount the process's handlers: %v", err)
 	}
-	return &Process{Process: process, harness: as1.Harness, mux: mux, store: store}
+	return &Process{Process: process, harness: as1.Harness, mux: mux}
 }

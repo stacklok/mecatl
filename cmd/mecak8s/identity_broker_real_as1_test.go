@@ -25,7 +25,7 @@ import (
 // calls that do not reach AS-1, and moves the clock back before a new sign-in
 // reopens the session.
 func TestIdentityBrokerAgainstRealAS1(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, nil)
 	// The broker's clock is wall time plus an offset. Its client assertions
 	// stay on wall time, which AS-1 checks them against.

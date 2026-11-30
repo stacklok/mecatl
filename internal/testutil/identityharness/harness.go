@@ -54,10 +54,6 @@ const (
 	Bob   = "bob-317"
 )
 
-// Options configures a Harness. It has no settings yet; the IdP knows Alice,
-// its default user, and Bob.
-type Options struct{}
-
 // Harness is a running set of stand-ins. Create it with New.
 type Harness struct {
 	IdP *IdP
@@ -72,8 +68,9 @@ type Owner struct {
 	Subject string `json:"sub"`
 }
 
-// New starts the stand-ins and stops them when t ends.
-func New(t testing.TB, _ Options) *Harness {
+// New starts the stand-ins and stops them when t ends. The IdP knows Alice,
+// its default user, and Bob.
+func New(t testing.TB) *Harness {
 	t.Helper()
 	idp := newIdP(t)
 	// httptest serves every TLS server with the same loopback certificate, so

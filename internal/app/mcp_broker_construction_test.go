@@ -176,7 +176,7 @@ func newBrokerClientKey(t *testing.T) *ecdsa.PrivateKey {
 // and an in-process client, AS-2 knows the key the broker signs its client
 // assertions with, and it publishes the operator's signing key.
 func TestBuildRecordsAS2(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for name, cfg := range map[string]Config{
 		"external AS-1": {IdentityBrokerAS1: unusedAS1("https://as1.example")},
 		"hosted AS-1":   {IdentityBrokerHostedAS1: hostedAS1Config(t, h, "https://as1.mecatl.test/as1")},
@@ -329,7 +329,7 @@ func TestBuildRecordsNoAS2(t *testing.T) {
 // TestBuildRefusesAS2WithAS1sIssuer: the identity broker refuses a gateway
 // entry whose AS-2 issuer is AS-1's.
 func TestBuildRefusesAS2WithAS1sIssuer(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for name, cfg := range map[string]Config{
 		"hosted AS-1":   {IdentityBrokerHostedAS1: hostedAS1Config(t, h, as2TestIssuer)},
 		"external AS-1": {IdentityBrokerAS1: unusedAS1(as2TestIssuer)},

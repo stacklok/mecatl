@@ -150,7 +150,7 @@ func hostedEntryBuild(t *testing.T, h *identityharness.Harness, gateways []ident
 // needs an AS-1 to issue their calls' ID-JAGs and AS-2 to trust it
 // (IdentityBrokerAS1.AS2Trust), which a hosted AS-1 sets from AS-2's client.
 func TestBuildRefusesGatewayServersAS2DoesNotTrust(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	servers := embeddedEntry(gatewayTestServer)
 	t.Run("no AS-1", func(t *testing.T) {
 		wantBuildRefused(t, entryBuild(t, brokerconfigtest.Options{Gateways: servers}), errGatewayServersWithoutAS1, "")
@@ -175,7 +175,7 @@ func TestBuildRefusesGatewayServersAS2DoesNotTrust(t *testing.T) {
 // embedded gateway entry, which sets AS-2 up, and AS-2's client ID, without
 // which AS-2 trusts no AS-1.
 func TestBuildRefusesAS2SettingsThatWouldDoNothing(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for name, set := range map[string]func(*IdentityBrokerAS2Client){
 		"no setting":             func(*IdentityBrokerAS2Client) {},
 		"client ID":              func(c *IdentityBrokerAS2Client) { c.UpstreamClientID = "mecatl-as2" },
@@ -245,7 +245,7 @@ func TestBuildGatewaySigningKeyRules(t *testing.T) {
 // halves of the embedded gateway's signing key and its fallbacks with every
 // identity broker key.
 func TestBuildRefusesAGatewaySigningKeyThatIsABrokerKey(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	agentFallback := brokerconfigtest.NewKey(t)
 	for name, tc := range map[string]struct {
 		hostedAS1 bool

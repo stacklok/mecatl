@@ -127,7 +127,7 @@ func serveGatewayWith(t *testing.T, as1 trustedAS1, trust bool, edit func(*ToolH
 // at both.
 func serveEntraGateway(t *testing.T) (trustedAS1, *servedGateway) {
 	t.Helper()
-	a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), func(c *as1server.Config, _ *as1server.DelegateClient) {
+	a := as1servertest.Start(t, identityharness.New(t), func(c *as1server.Config, _ *as1server.DelegateClient) {
 		c.Upstream.SubjectClaim = "oid"
 	})
 	as1 := trustedAS1{
