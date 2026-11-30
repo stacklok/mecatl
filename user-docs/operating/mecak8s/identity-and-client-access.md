@@ -637,6 +637,31 @@ gateway's events (`component` `vmcp-server`) record whether the gateway served
 the request; a tool that failed inside a successful response is still
 `success` there.
 
+Each gateway event of a request the gateway admitted names the gateway token it
+accepted and the call that token was issued for, both taken from the token AS-2
+signed. Join a
+gateway event to its decision by these fields rather than by agent, tool, and
+time, which can match two calls an agent makes at once:
+
+|Gateway event|Broker decision|Names|
+|-|-|-|
+|`subjects.gateway_token_jti`|`data.gateway_token.jti`|One attempt of one call|
+|`subjects.operation_id`|`metadata.extra["mecatl.operation_id"]`|The call, across its attempts|
+
+A retried call keeps its operation ID and gets a new gateway token for each
+attempt. A listing event has no operation ID, so join it by token ID only. A
+decision with `data.gateway_token_unreferenced` set names no token ID, so join
+its gateway event by operation ID. To pair each gateway event with its
+decision:
+
+```sh
+jq -s '(map(select(.type == "mecatl_tool_decision" and .data.gateway_token.jti))
+        | INDEX(.data.gateway_token.jti)) as $decision
+       | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
+       | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
+              type, outcome, operation: .subjects.operation_id})' audit.log
+```
+
 The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
 attempt the broker issued, and the broker records it as a
 `mecatl_tool_dispatch` and, for a sent request, a `mecatl_tool_outcome`. Both
