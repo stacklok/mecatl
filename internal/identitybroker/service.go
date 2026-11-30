@@ -293,17 +293,19 @@ func (r FindSessionRequest) Validate() error {
 // SessionID and RootHostSessionID.
 type CloseSessionRequest struct {
 	SessionID string
-	// RootHostSessionID closes a root host session instead, when the host
-	// session is deleted or its scheduled run ends: its open broker session,
-	// if any, and the one an open of it in progress is creating, which that
-	// open then fails and stores nothing for. For a while afterwards, any
-	// other open of the host session's RootHostIncarnation fails with
-	// ReasonSessionClosed before converting anything, so an open that
+	// RootHostSessionID closes an incarnation of a root host session instead,
+	// when the host session is deleted or its scheduled run ends: its open
+	// broker session of RootHostIncarnation, if any, and the one an open of
+	// that incarnation in progress is creating, which that open then fails
+	// and stores nothing for. For a while afterwards, any other open of
+	// RootHostIncarnation fails with ReasonSessionClosed before converting
+	// anything, unless an earlier check refuses it first, so an open that
 	// started before the close gives the host session no new broker session;
-	// on another replica, or once that while has passed, it can. An open of
-	// another incarnation, as when the host session is created again, is
-	// unaffected. The host session's delegation history is forgotten.
-	// Closing a host session with no broker session succeeds.
+	// on another replica, or once that while has passed, it can. A broker
+	// session of another incarnation, as when the host session is created
+	// again under its ID, is neither closed nor refused, and keeps the host
+	// session's delegation history, which is otherwise forgotten. Closing a
+	// host session with no broker session succeeds.
 	RootHostSessionID string
 	// RootHostIncarnation is the closed host session's incarnation, required
 	// with RootHostSessionID and empty otherwise.

@@ -16,6 +16,7 @@ import (
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
@@ -304,5 +305,59 @@ func TestIdentityBrokerRecordsWhoActed(t *testing.T) {
 	}
 	if m := credentialShape.FindString(string(raw)); m != "" {
 		t.Fatalf("an audit event carries a token-shaped value starting %.12q", m)
+	}
+}
+
+// TestIdentityBrokerGatewayEventsNameTheirDecision pins that each embedded
+// gateway's tool-call event joins exactly one broker decision by the gateway
+// token's jti and the call's operation ID (#3023), even when one agent makes
+// two identical calls in one turn, whose events agree on user, agent, tool,
+// and nearly on time. The echo tool is read-only, so the two calls may run
+// in parallel; the checks hold in any order.
+func TestIdentityBrokerGatewayEventsNameTheirDecision(t *testing.T) {
+	d := serveDelegations(t)
+	d.writeScript(t, `{"tool_calls":[`+
+		`{"id":"call-a","name":"mcp__calendar__echo","args":{"a":1}},`+
+		`{"id":"call-b","name":"mcp__calendar__echo","args":{"a":1}}]}`)
+	promptApprovingAsks(t, d.api, d.alice, d.session, "go", nil)
+	d.wantHelperGatewayCalls(t, 0)
+	ops := d.diag.operations(d.session)
+	if len(ops) != 2 || ops[0] == ops[1] {
+		t.Fatalf("gateway calls name operations %v, want two different ones", ops)
+	}
+	// Close sends the records still queued.
+	d.built.Close()
+
+	events := readAuditFile(t, d.auditFile)
+	decisions := map[string]auditLine{} // by gateway token jti
+	var gateway []auditLine
+	for _, ev := range events {
+		switch {
+		case ev.Component == auditsink.Component && ev.Type == identitybroker.TypeToolDecision &&
+			ev.Outcome == "success" && slices.Contains(ops, ev.extra(auditsink.ExtraOperationID)):
+			if _, dup := decisions[ev.Data.GatewayToken.ID]; dup || ev.Data.GatewayToken.ID == "" {
+				t.Fatalf("decision %s names gateway token %q, which is empty or repeats", ev.AuditID, ev.Data.GatewayToken.ID)
+			}
+			decisions[ev.Data.GatewayToken.ID] = ev
+		case ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call":
+			gateway = append(gateway, ev)
+		}
+	}
+	if len(decisions) != 2 || len(gateway) != 2 {
+		t.Fatalf("%d successful decisions and %d gateway tool-call events, want two of each", len(decisions), len(gateway))
+	}
+	joined := map[string]bool{}
+	for _, ev := range gateway {
+		decision, ok := decisions[ev.Subjects["gateway_token_jti"]]
+		if !ok {
+			t.Fatalf("gateway event subjects %v name no decision's gateway token", ev.Subjects)
+		}
+		if joined[decision.AuditID] {
+			t.Fatalf("both gateway events name decision %s", decision.AuditID)
+		}
+		joined[decision.AuditID] = true
+		if got, want := ev.Subjects["operation_id"], decision.extra(auditsink.ExtraOperationID); got != want {
+			t.Fatalf("gateway event with decision %s's token names operation %q, want %q", decision.AuditID, got, want)
+		}
 	}
 }

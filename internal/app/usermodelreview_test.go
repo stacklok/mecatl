@@ -411,7 +411,7 @@ func TestExplicitReflectionUsesPersistedSessionProvider(t *testing.T) {
 	selectedModels := append([]string(nil), requestModels[providerOpenRouter]...)
 	defaultModels := append([]string(nil), requestModels[providerOpenAI]...)
 	requestMu.Unlock()
-	if len(selectedModels) != 2 || selectedModels[0] != "openai/gpt-5" || selectedModels[1] != "openai/gpt-5" {
+	if len(selectedModels) != 2 || selectedModels[0] != "openai/gpt-6.2-sol" || selectedModels[1] != "openai/gpt-6.2-sol" {
 		t.Fatalf("selected provider models = %v, want its own non-empty default for run and reflection", selectedModels)
 	}
 	if len(defaultModels) != 0 {

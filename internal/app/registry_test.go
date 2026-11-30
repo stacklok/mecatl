@@ -425,7 +425,7 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 		t.Errorf("modelID = %q, want gpt-5-mini (the --model flag)", mid)
 	}
 
-	// --model unset, openai available: the per-provider default "gpt-5".
+	// --model unset, openai available: the per-provider default "gpt-6.2-sol".
 	regOpenAI, err := buildProviderRegistry(Config{}, fakeEnv(map[string]string{
 		"OPENAI_API_KEY": "sk",
 	}))
@@ -436,12 +436,12 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 	if pid != "openai" {
 		t.Errorf("providerID = %q, want openai", pid)
 	}
-	if mid != "gpt-5" {
-		t.Errorf("modelID = %q, want gpt-5 (the openai per-provider default)", mid)
+	if mid != "gpt-6.2-sol" {
+		t.Errorf("modelID = %q, want gpt-6.2-sol (the openai per-provider default)", mid)
 	}
 
-	// --model unset, openrouter-only: the per-provider default "openai/gpt-5" — the
-	// hardcoded bare "gpt-5" would be an INVALID id at the OpenRouter endpoint, which
+	// --model unset, openrouter-only: the per-provider default "openai/gpt-6.2-sol" — the
+	// bare openai id would be an INVALID id at the OpenRouter endpoint, which
 	// is the whole point of the per-provider default table.
 	regNoModel, err := buildProviderRegistry(Config{}, fakeEnv(map[string]string{
 		"OPENROUTER_API_KEY": "sk",
@@ -453,8 +453,8 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 	if pid != "openrouter" {
 		t.Errorf("providerID = %q, want openrouter (only available)", pid)
 	}
-	if mid != "openai/gpt-5" {
-		t.Errorf("modelID = %q, want openai/gpt-5 (the openrouter per-provider default)", mid)
+	if mid != "openai/gpt-6.2-sol" {
+		t.Errorf("modelID = %q, want openai/gpt-6.2-sol (the openrouter per-provider default)", mid)
 	}
 
 	// A provider with NO table entry falls back to "" (the adapter/endpoint default).
@@ -468,11 +468,11 @@ func TestResolveDefaultModelPrecedence(t *testing.T) {
 	}
 
 	// The registry stores the resolved default model on itself (ResolvedDefaultModel()).
-	if got := regNoModel.ResolvedDefaultModel(); got != "openai/gpt-5" {
-		t.Errorf("regNoModel.ResolvedDefaultModel() = %q, want openai/gpt-5", got)
+	if got := regNoModel.ResolvedDefaultModel(); got != "openai/gpt-6.2-sol" {
+		t.Errorf("regNoModel.ResolvedDefaultModel() = %q, want openai/gpt-6.2-sol", got)
 	}
-	if got := regOpenAI.ResolvedDefaultModel(); got != "gpt-5" {
-		t.Errorf("regOpenAI.ResolvedDefaultModel() = %q, want gpt-5", got)
+	if got := regOpenAI.ResolvedDefaultModel(); got != "gpt-6.2-sol" {
+		t.Errorf("regOpenAI.ResolvedDefaultModel() = %q, want gpt-6.2-sol", got)
 	}
 }
 
@@ -509,7 +509,7 @@ func TestResolveDefaultModelServerConfiguredDefault(t *testing.T) {
 	// (c) configured provider overrides the preferred provider; with no model
 	// configured anywhere the builtin table entry for THAT provider applies.
 	pid, mid = resolveDefaultModel(Config{DefaultProvider: "openrouter"}, reg)
-	if pid != "openrouter" || mid != "openai/gpt-5" {
+	if pid != "openrouter" || mid != "openai/gpt-6.2-sol" {
 		t.Errorf("(default provider only) = (%q, %q), want (openrouter, openai/gpt-5) — the configured provider must override the openai preference", pid, mid)
 	}
 
@@ -543,7 +543,7 @@ func TestResolveDefaultModelServerConfiguredDefault(t *testing.T) {
 }
 
 // TestBuildProviderOpenRouterDefaultModel: an OpenRouter-only environment with an
-// EMPTY --model resolves the per-provider default "openai/gpt-5" (NOT the bare
+// EMPTY --model resolves the per-provider default "openai/gpt-6.2-sol" (NOT the bare
 // "gpt-5", which is invalid at the OpenRouter endpoint) AND that resolved model is
 // catalogued, so the DefaultCapabilities intersection resolves (image true). This is
 // the integration-ish path: buildProvider through the envDetector +
@@ -566,8 +566,8 @@ func TestBuildProviderOpenRouterDefaultModel(t *testing.T) {
 	if reg.Default() != providerOpenRouter {
 		t.Fatalf("Default() = %q, want openrouter", reg.Default())
 	}
-	if got := reg.ResolvedDefaultModel(); got != "openai/gpt-5" {
-		t.Fatalf("ResolvedDefaultModel() = %q, want openai/gpt-5 (per-provider default)", got)
+	if got := reg.ResolvedDefaultModel(); got != "openai/gpt-6.2-sol" {
+		t.Fatalf("ResolvedDefaultModel() = %q, want openai/gpt-6.2-sol (per-provider default)", got)
 	}
 	// DefaultCapabilities (Build wires modelCapability(reg, reg.Default(), cfg.Model)
 	// with cfg.Model adopted from reg.ResolvedDefaultModel()): the catalog lookup must

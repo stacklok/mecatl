@@ -62,7 +62,9 @@ func identityAgentsFor(cfg Config) *agentcredential.Holder {
 // sess's runEntryMu, so a close or delete cannot race the registration.
 //
 // If registration finds the broker session closed, it opens a new one and
-// registers again, once; closed a second time, it fails as unavailable.
+// registers again, once, unless the open converted the request's token.
+// Closed after a converting open, or a second time, it fails as an open the
+// broker refused with session_closed (closedOpenFailure).
 func (s *Service) openIdentityBrokerSession(ctx context.Context, sess *session.Session) error {
 	owner, mayPresent, ok := s.identityBrokerOpenFor(sess)
 	if !ok {
@@ -75,22 +77,21 @@ func (s *Service) openIdentityBrokerSession(ctx context.Context, sess *session.S
 		}
 		err = s.registerIdentityAgent(ctx, sess, owner, brokerSession)
 		if errors.Is(err, errIdentityBrokerSessionClosed) {
-			if attempt == 0 && presented {
-				// This open took and converted the request's token for the
-				// session that just closed, and a token converts once: a new
-				// broker session needs a fresh one. Only a request's first
-				// presenting open can get here, and every path makes that open
-				// before it changes anything, so the client may refresh and
-				// retry as if nothing happened.
-				s.logIdentityBroker(ctx, "broker session closed after its open converted the request's token", string(sess.ID), brokerSession.ID)
-				return errBrokerSessionClosedAfterToken
-			}
-			if attempt == 0 {
+			if attempt == 0 && !presented {
 				continue
 			}
-			// Closed again: something keeps closing it, such as a delete in
-			// flight. Report it as retryable, like an unavailable broker.
-			return ErrIdentityBrokerUnavailable
+			if presented {
+				// This open took and converted the request's token for the
+				// session that just closed, and a token converts once: a new
+				// broker session needs a fresh one, so it does not reopen.
+				s.logIdentityBroker(ctx, "broker session closed after its open converted the request's token", string(sess.ID), brokerSession.ID)
+			}
+			// Closed after its open, or closed again after a reopen, as by a
+			// delete in flight: answered as an open refused with
+			// session_closed, 404 once the session is gone and 503 while it
+			// remains. A 503 after a presented token has the client refresh
+			// it before retrying.
+			return s.closedOpenFailure(ctx, sess)
 		}
 		return err
 	}
@@ -247,9 +248,10 @@ func (s *Service) preOpenIdentityBrokerSession(ctx context.Context, sess *sessio
 	if err != nil {
 		var refusal *identitybroker.Error
 		if !found && errors.As(err, &refusal) {
-			// The broker pairs a new broker session before it converts, and
-			// keeps it paired when the conversion is refused. This request
-			// created it, and the session it belongs to will not be saved.
+			// The broker closes a new broker session whose open it refused,
+			// and pairs none when its checks refuse it; this closes one left
+			// paired for this request's incarnation and owner anyway, as the
+			// session it belongs to will not be saved.
 			s.closeUnsavedPairing(ctx, host, incarnation, owner)
 		}
 		return "", s.openFailure(ctx, host, owner, err)
@@ -297,9 +299,10 @@ func (s *Service) closeUnsavedPairing(ctx context.Context, host, incarnation str
 }
 
 // closedOpenFailure answers an open of sess, a saved session, that the broker
-// refused with session_closed, with or without the request's token. The
-// broker refuses so when a close lands while the open converts or records,
-// or for a while after a close of the host session, as on a delete or when
+// refused with session_closed, with or without the request's token, or whose
+// broker session closed before its agent registered. The broker refuses so
+// when a close lands while the open converts or records, or for a while
+// after a close of the host session, as on a delete or when
 // a scheduled run ends, which keeps the session for result delivery. Only the
 // store tells these apart. A session that is gone, or was created again
 // under its ID, is ErrNotFound. One that remains gets
@@ -319,9 +322,10 @@ func (s *Service) closedOpenFailure(ctx context.Context, sess *session.Session) 
 	return fmt.Errorf("%w: the identity broker session was closed while it opened", ErrIdentityBrokerUnavailable)
 }
 
-// errBrokerSessionClosedAfterToken is an open's error when the broker session
-// closed while the open converted the request's token (design: the request
-// fails as for a refused token).
+// errBrokerSessionClosedAfterToken is an open's error when the broker refused
+// it with session_closed. A create, fork, or clear, whose session is not saved
+// yet, fails with it as for a refused token (design step (3)); an open of a
+// saved session is answered by closedOpenFailure instead.
 var errBrokerSessionClosedAfterToken = fmt.Errorf("%w: the broker session closed after the access token was used", ErrBearerRejected)
 
 // errIdentityBrokerSessionClosed marks a registration refused because the
@@ -609,9 +613,9 @@ func (s *Service) closeIdentityBrokerSession(ctx context.Context, sess *session.
 //     subject_invalid) or a converted one whose open the broker could not
 //     record (record_not_accepted with CodeUnauthenticated), so the client
 //     refreshes it and retries once;
-//   - ErrBearerRejected for session_closed, a broker session closed while
-//     the open converted the token; an open of a saved session answers it by
-//     what the store holds instead (closedOpenFailure);
+//   - ErrBearerRejected for session_closed on the open of a create, fork, or
+//     clear whose session is not saved yet; an open of a saved session
+//     answers it by what the store holds instead (closedOpenFailure);
 //   - ErrSignInRequired when the user's authority was revoked (signed_out,
 //     upstream_revoked, owner_action_required), so the client signs in again;
 //   - ErrIdentityBrokerSessionRefused for a pairing refusal (owner_mismatch,

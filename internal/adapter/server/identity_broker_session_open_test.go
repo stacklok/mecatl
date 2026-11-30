@@ -1012,46 +1012,80 @@ func TestIdentityBrokerCloseDuringConversionIsRetryable(t *testing.T) {
 }
 
 // TestIdentityBrokerReopenNeverRepresentsAConvertedToken proves that when the
-// broker session closes after the request's token was converted for it, the
-// request fails with the tagged 401, having changed nothing, instead of
-// opening a new broker session with the spent token.
+// broker session closes between an open that converted the request's token
+// and the agent's registration, the request opens no new broker session with
+// the spent token and is answered as an open refused with session_closed
+// (credentials-and-lifecycle.md step (3)): 503 while the session remains, so
+// the client refreshes its token before retrying, and 404 once it is gone,
+// including when it was created again under its ID. Neither is the
+// bearer_rejected 401.
 func TestIdentityBrokerReopenNeverRepresentsAConvertedToken(t *testing.T) {
-	llm := mockllm.New(mockllm.TextTurn("must not run"))
-	f := newSessionOpenFixture(t, llm)
-	// Registration fails at create, so the run below registers the agent, and
-	// the hook can close the broker session in between.
-	f.broker.set(func(b *recordingBroker) { b.registerUnavailable = true })
-	sess, err := f.svc.CreateSession(aliceContext(t), session.ModeDefault, session.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.broker.set(func(b *recordingBroker) { b.registerUnavailable = false })
-	var once sync.Once
-	f.broker.set(func(b *recordingBroker) {
-		b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
-			once.Do(func() {
-				_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
+	for _, tt := range []struct {
+		name string
+		// deleted deletes the session as its broker session closes, as a
+		// delete does; recreated then saves a new session under its ID.
+		deleted, recreated bool
+		want               error
+	}{
+		{name: "the session remains", want: server.ErrIdentityBrokerUnavailable},
+		{name: "the session was deleted", deleted: true, want: server.ErrNotFound},
+		{name: "the session was created again under its ID", deleted: true, recreated: true, want: server.ErrNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			llm := mockllm.New(mockllm.TextTurn("must not run"))
+			f := newSessionOpenFixture(t, llm)
+			// Registration fails at create, so the run below registers the
+			// agent, and the hook can close the broker session in between.
+			f.broker.set(func(b *recordingBroker) { b.registerUnavailable = true })
+			sess, err := f.svc.CreateSession(aliceContext(t), session.ModeDefault, session.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.broker.set(func(b *recordingBroker) { b.registerUnavailable = false })
+			var once sync.Once
+			f.broker.set(func(b *recordingBroker) {
+				b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
+					once.Do(func() {
+						if !tt.deleted {
+							_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
+							return
+						}
+						if err := f.store.Delete(context.Background(), sess.ID); err != nil {
+							t.Error(err)
+						}
+						_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{
+							RootHostSessionID: string(sess.ID), RootHostIncarnation: string(sess.Incarnation()), Reason: identitybroker.ReasonSessionClosed,
+						})
+						if tt.recreated {
+							again := session.New(sess.ID, session.ModeDefault, sess.EnvironmentRef, session.Limits{}, time.Now())
+							if again.Incarnation() == sess.Incarnation() {
+								t.Error("the session created again kept the deleted incarnation")
+							}
+							f.save(t, again)
+						}
+					})
+				}
 			})
-		}
-	})
-	before, opensBefore := f.state(t), f.broker.openCount()
-	if n := f.within(t, func(ctx context.Context) { err = runToEnd(ctx, t, f.svc, sess.ID) }); n != 1 {
-		t.Fatalf("the run presented its token %d times, want once", n)
-	}
-	if !errors.Is(err, server.ErrBearerRejected) {
-		t.Fatalf("run whose broker session closed after converting its token: %v, want ErrBearerRejected", err)
-	}
-	if n := f.as1.exchanges(); n != 1 {
-		t.Fatalf("exchanges = %d, want 1: the spent token was presented again", n)
-	}
-	if n := f.broker.openCount() - opensBefore; n != 1 {
-		t.Fatalf("opens = %d, want 1: no second open in the same request", n)
-	}
-	if after := f.state(t); after != before {
-		t.Fatalf("the refused run changed state:\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	if llm.Calls() != 0 {
-		t.Fatal("the agent ran")
+			before, opensBefore := f.state(t), f.broker.openCount()
+			if n := f.within(t, func(ctx context.Context) { err = runToEnd(ctx, t, f.svc, sess.ID) }); n != 1 {
+				t.Fatalf("the run presented its token %d times, want once", n)
+			}
+			if !errors.Is(err, tt.want) || errors.Is(err, server.ErrBearerRejected) {
+				t.Fatalf("run whose broker session closed after converting its token: %v, want %v without the bearer_rejected tag", err, tt.want)
+			}
+			if n := f.as1.exchanges(); n != 1 {
+				t.Fatalf("exchanges = %d, want 1: the spent token was presented again", n)
+			}
+			if n := f.broker.openCount() - opensBefore; n != 1 {
+				t.Fatalf("opens = %d, want 1: no second open in the same request", n)
+			}
+			if after := f.state(t); !tt.deleted && after != before {
+				t.Fatalf("the refused run changed state:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+			if llm.Calls() != 0 {
+				t.Fatal("the agent ran")
+			}
+		})
 	}
 }
 

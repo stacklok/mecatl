@@ -338,6 +338,7 @@ const gatewaySettings = `mcp:
             - name: echo
               description: echo
               input_schema: {type: object}
+              read_only: true
 `
 
 // TestIdentityBrokerGatewayCallAgainstRealAS1 runs a per-call gateway token
