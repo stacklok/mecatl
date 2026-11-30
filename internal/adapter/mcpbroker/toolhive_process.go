@@ -326,8 +326,12 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// With AS-2's trust in AS-1, provider credentials are kept per AS-2
 			// user, not per AS-2 login, so the gateway token an ID-JAG is
 			// redeemed for, which comes from no login, reads the credentials
-			// its user connected. AS-2's Redis keys have a prefix of their own
-			// (toolHiveAuthStoragePrefix); AS-1 keeps its state in memory.
+			// its user connected. AS-2's Redis prefix (toolHiveAuthStoragePrefix)
+			// separates its keys from Mecatl's session store, not from another
+			// installation's: the prefix is the same everywhere, so two
+			// installations on one Redis database would share provider rows,
+			// which are keyed by user and provider. Each installation needs its
+			// own Redis database. AS-1 keeps its state in memory.
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
