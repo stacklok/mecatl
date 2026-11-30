@@ -297,12 +297,17 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # No 'to' selector = any destination IP on 443: the k8s API server
-    # (Lease coordination) and, when the live provider is enabled, the
-    # external LLM endpoint. Same rationale as the deleted kustomize policy.
+    # No 'to' selector = any destination IP. 443 is the external LLM endpoint
+    # when the live provider is enabled. The k8s API server (Lease
+    # coordination) needs 6443: Kind's network policy engine sees the API
+    # server's endpoint port, after the Service translates 10.96.0.1:443.
+    # Without it, a restarted agent pod reaches the API only when its first
+    # call wins the race against the policy being applied to the new pod.
     - ports:
         - protocol: TCP
           port: 443
+        - protocol: TCP
+          port: 6443
     - to:
         - podSelector:
             matchLabels:
