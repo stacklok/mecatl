@@ -652,10 +652,11 @@ A retried call keeps its operation ID and gets a new gateway token for each
 attempt. A listing event has no operation ID, so join it by token ID only. A
 decision with `data.gateway_token_unreferenced` set names no token ID, so join
 its gateway event by operation ID. To pair each gateway event with its
-decision:
+decision by token ID:
 
 ```sh
-jq -s '(map(select(.type == "mecatl_tool_decision" and .data.gateway_token.jti))
+jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
+                   and .data.gateway_token.jti))
         | INDEX(.data.gateway_token.jti)) as $decision
        | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
        | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
