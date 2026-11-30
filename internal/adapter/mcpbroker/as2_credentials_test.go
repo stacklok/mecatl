@@ -25,6 +25,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
 )
 
 // The tests in this file make gateway calls, an ID-JAG from the real AS-1
@@ -396,8 +397,8 @@ func TestAS2KeysCredentialsByUserOnlyWithTheTrust(t *testing.T) {
 
 // TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential: with
 // AS-2's trust in AS-1, a user's login at the gateway, which signs them in
-// through the company IdP and the provider, without ToolHive's consent page,
-// still runs the MCP broker's protected calls with the provider token it
+// through ToolHive's consent page, the company IdP and the provider, still
+// runs the MCP broker's protected calls with the provider token it
 // connected, and that is the credential the user's gateway calls then read,
 // as ID-JAGs naming the user resolve to the user the login signed in.
 func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing.T) {
@@ -422,11 +423,21 @@ func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing
 		t.Fatalf("PresentAuthorization: %v", err)
 	}
 	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
-	if status, _, _ := get(t, g.browser(t, true), presentation); status != http.StatusOK {
-		t.Fatalf("callback status = %d", status)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, presentation, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if g.visited(toolHiveBasePath + "/oauth/consent") {
-		t.Fatal("the login went through ToolHive's consent page")
+	response, err := oauthbrowser.Approve(g.browser(t, true), request)
+	if err != nil {
+		t.Fatalf("complete the login: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("callback status = %d", response.StatusCode)
+	}
+	// The protected client is not exempt from ToolHive's consent page.
+	if n := g.consentPages.Load(); n != 1 {
+		t.Fatalf("AS-2 served %d consent pages during the login, want 1", n)
 	}
 	connected := g.provider.LastIssued()
 	if connected == "" {

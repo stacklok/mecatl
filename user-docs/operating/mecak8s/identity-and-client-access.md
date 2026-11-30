@@ -524,9 +524,11 @@ the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
 `<AS2_ISSUER>/oauth/callback`, where `<AS2_ISSUER>` is the entry's
 `as2Issuer`. AS-2 reaches the IdP with AS-1's `upstream.caSecret` and
 `upstream.allowPrivateAddresses` settings. AS-2 requests the `openid`,
-`offline_access`, `profile` and `email` scopes and forces no prompt, so the IdP
-must issue it a refresh token without showing a consent screen. Otherwise, a user's gateway
-sign-in stops working when the IdP's access token expires.
+`offline_access`, `profile` and `email` scopes and forces no prompt. The IdP
+client must allow all four scopes; otherwise every gateway sign-in fails. The
+IdP must also issue a refresh token without showing a consent screen.
+Otherwise, a user's gateway sign-in stops working when the IdP's access token
+expires.
 
 With AS-2's client set, every sign-in at the gateway starts at the company IdP,
 including [enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
@@ -565,13 +567,13 @@ then asks the agent to retry. Whoever opens the link is the user who gets
 connected. Users can also connect by signing in at the gateway another way, for
 example by enrolling a protected server. Calls to servers whose provider a user
 hasn't connected fail without reaching them, and canceling any provider fails
-the whole sign-in. The gateway skips its own consent page for these sign-ins;
-the company IdP and each provider still show theirs.
+the whole sign-in. The gateway skips its own consent page only for sign-ins
+started from the connect link; enrollment still shows it. The company IdP and
+each provider still show theirs.
 
-The pod starts at most two sign-ins per second from the link, with bursts of
-20, and holds at most 256 unfinished sign-ins for 10 minutes each, in memory.
-Past those limits, or after a restart during a sign-in, the user opens the
-link again. Provider accounts connected before an upgrade that enables this
+A sign-in from the link must finish in the browser that opened the link,
+within 10 minutes. If it expires, the pod restarts during it, or the user
+finishes it in another browser, the user opens the link again. Provider accounts connected before an upgrade that enables this
 are not read, so users connect them once more.
 
 ### Keep the broker's keys out of sessions

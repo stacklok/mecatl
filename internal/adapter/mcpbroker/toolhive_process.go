@@ -43,6 +43,8 @@ import (
 const (
 	toolHiveBasePath = "/v1/mcp/broker"
 	toolHiveMCPPath  = toolHiveBasePath + "/mcp"
+	// scopeOpenID is the OpenID Connect scope.
+	scopeOpenID = "openid"
 )
 
 type ownedResource struct {
@@ -191,6 +193,12 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return nil, err
 	}
+	var connectClient *oauthRoute
+	if trust != nil {
+		if connectClient, err = newToolHiveConnectClient(issuer, resource); err != nil {
+			return nil, err
+		}
+	}
 	staticRoutes, err := compileStaticProtectedRoutes(construction, protectedTarget, routes, config.Occupied)
 	if err != nil {
 		return nil, err
@@ -270,7 +278,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodClientSecretBasic,
 			GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode, oauthproto.GrantTypeRefreshToken},
 			ResponseTypes:           []string{oauthproto.ResponseTypeCode},
-			Scopes:                  []string{"openid", "offline_access"},
+			Scopes:                  []string{scopeOpenID, "offline_access"},
 			Audience:                []string{resource},
 		})
 		if err != nil {
@@ -305,6 +313,12 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			closeLocalStore()
 			return rollback(fmt.Errorf("mcpbroker: register embedded authorization client: %w", err))
 		}
+		if connectClient != nil {
+			if err := registerConnectClient(processCtx, authStore, connectClient); err != nil {
+				closeLocalStore()
+				return rollback(err)
+			}
+		}
 		if signIn := config.TestSeam.signInClient(); as2 && signIn != nil {
 			if err := registerSignInClient(processCtx, authStore, signIn.ID, signIn.RedirectURI, resource); err != nil {
 				closeLocalStore()
@@ -332,11 +346,13 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
-			// ToolHive's own consent page is skipped for the MCP broker's
-			// protected client, which the user reaches only through Mecatl (the
-			// connect link and workspace enrollment). The company IdP and each
+			// ToolHive's own consent page is skipped only for the connect
+			// client, whose callback accepts only the browser that opened the
+			// connect link, so a sign-in cannot land anywhere but there. The
+			// protected client keeps the page: its callback is not bound to the
+			// browser that started its authorization. The company IdP and each
 			// provider still show theirs.
-			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{protectedTarget.clientID}))
+			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{connectClient.clientID}))
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
@@ -474,11 +490,13 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		}
 		process.Handlers.Callback = callbackHandlers.Callback
 		process.CallbackPath = callbackPath
-		if trust != nil {
-			// The connect link's sign-ins return to the callback above.
-			runtime.enableConnect(protectedTarget)
-			process.Handlers.Connect = runtime.connectHandler()
+	}
+	if connectClient != nil {
+		if err := runtime.enableConnect(connectClient); err != nil {
+			return rollback(fmt.Errorf("mcpbroker: create the connect link's cookie key: %w", err))
 		}
+		process.Handlers.Connect = runtime.connectHandler()
+		process.Handlers.ConnectCallback = runtime.connectCallbackHandler()
 	}
 	return process, nil
 }
@@ -608,7 +626,7 @@ func registerSignInClient(ctx context.Context, store storage.Storage, id, redire
 		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodNone,
 		GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode},
 		ResponseTypes:           []string{oauthproto.ResponseTypeCode},
-		Scopes:                  []string{"openid"},
+		Scopes:                  []string{scopeOpenID},
 		Audience:                []string{resource},
 	})
 	if err == nil {
@@ -616,6 +634,50 @@ func registerSignInClient(ctx context.Context, store storage.Storage, id, redire
 	}
 	if err != nil {
 		return fmt.Errorf("mcpbroker: register the test sign-in client: %w", err)
+	}
+	return nil
+}
+
+// newToolHiveConnectClient is the connect client: a confidential client at
+// AS-2, with an ID and secret made at each start, that only the connect
+// link uses, for resource, asking for openid only, and returning to the
+// connect callback on AS-2's own origin.
+func newToolHiveConnectClient(issuer, resource string) (*oauthRoute, error) {
+	clientID, err := opaque(rand.Read)
+	if err != nil {
+		return nil, fmt.Errorf("%w: create the connect client: %v", ErrInvalidCatalogue, err)
+	}
+	clientSecret, err := registration.GenerateClientSecret()
+	if err != nil {
+		return nil, fmt.Errorf("%w: create the connect client secret: %v", ErrInvalidCatalogue, err)
+	}
+	return &oauthRoute{
+		authorizationEndpoint: issuer + "/oauth/authorize",
+		tokenEndpoint:         issuer + "/oauth/token",
+		callbackURL:           issuerOrigin(issuer) + connectCallbackPath,
+		clientID:              clientID,
+		clientSecret:          clientSecret,
+		scopes:                []string{connectScope},
+		resource:              resource,
+	}, nil
+}
+
+// registerConnectClient registers the connect client in store with the
+// authorization code grant only.
+func registerConnectClient(ctx context.Context, store storage.Storage, connect *oauthRoute) error {
+	client, err := registration.New(registration.Config{
+		ID: connect.clientID, Secret: connect.clientSecret, RedirectURIs: []string{connect.callbackURL},
+		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodClientSecretBasic,
+		GrantTypes:              []string{oauthproto.GrantTypeAuthorizationCode},
+		ResponseTypes:           []string{oauthproto.ResponseTypeCode},
+		Scopes:                  []string{connectScope},
+		Audience:                []string{connect.resource},
+	})
+	if err == nil {
+		err = store.RegisterClient(ctx, client)
+	}
+	if err != nil {
+		return fmt.Errorf("mcpbroker: register the connect client: %w", err)
 	}
 	return nil
 }
@@ -638,7 +700,7 @@ func newToolHiveProtectedTarget(issuer, resource, callbackURL string, required b
 		callbackURL:           callbackURL,
 		clientID:              clientID,
 		clientSecret:          clientSecret,
-		scopes:                []string{"openid", "offline_access"},
+		scopes:                []string{scopeOpenID, "offline_access"},
 		requestRefresh:        true,
 		resource:              resource,
 	}, nil

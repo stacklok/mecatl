@@ -23,16 +23,18 @@ type HandlerBundle struct {
 	JWKS              http.Handler
 	ProtectedResource http.Handler
 	VMCP              http.Handler
-	// Connect serves the connect link; nil without AS-2's trust in AS-1.
-	Connect  http.Handler
-	Callback http.Handler
+	// Connect serves the connect link and ConnectCallback its sign-ins'
+	// callback; both nil without AS-2's trust in AS-1.
+	Connect         http.Handler
+	ConnectCallback http.Handler
+	Callback        http.Handler
 }
 
 // Empty reports whether the process exposes no HTTP surface.
 func (h HandlerBundle) Empty() bool {
 	return h.Authorization == nil && h.Token == nil && h.UpstreamCallback == nil &&
 		h.Discovery == nil && h.JWKS == nil && h.ProtectedResource == nil &&
-		h.VMCP == nil && h.Connect == nil && h.Callback == nil
+		h.VMCP == nil && h.Connect == nil && h.ConnectCallback == nil && h.Callback == nil
 }
 
 type handlerRoute struct {
@@ -78,11 +80,12 @@ func (h HandlerBundle) routes(callbackPath string) ([]handlerRoute, error) {
 		{path: toolHiveBasePath + "/.well-known/oauth-protected-resource", pattern: toolHiveBasePath + "/.well-known/oauth-protected-resource", handler: h.ProtectedResource},
 		{path: toolHiveMCPPath, pattern: toolHiveMCPPath, handler: h.VMCP},
 		{path: connectPath, pattern: connectPath, handler: h.Connect},
+		{path: connectCallbackPath, pattern: connectCallbackPath, handler: h.ConnectCallback},
 	}
 	if err := protectedHandlersComplete(fixed[:7]); err != nil {
 		return nil, err
 	}
-	if h.VMCP != nil || h.Connect != nil {
+	if h.VMCP != nil || h.Connect != nil || h.ConnectCallback != nil {
 		for _, route := range fixed[:7] {
 			if route.handler == nil {
 				return nil, errors.New("mcpbroker: vMCP and connect handlers require the protected authorization bundle")

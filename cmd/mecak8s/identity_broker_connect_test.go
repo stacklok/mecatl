@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -129,13 +130,8 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var visited []string
-	browser := &http.Client{Timeout: 30 * time.Second, Jar: jar,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: browserRoots, MinVersion: tls.VersionTLS12}},
-		CheckRedirect: func(r *http.Request, _ []*http.Request) error {
-			visited = append(visited, r.URL.Path)
-			return nil
-		}}
+	consent := &consentPageWatch{base: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: browserRoots, MinVersion: tls.VersionTLS12}}}
+	browser := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: consent}
 	gw.h.IdP.SignInNextAs(identityharness.Alice)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
 	if err != nil {
@@ -150,8 +146,8 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(page), "Connected as "+identityharness.Alice+"@example.com.") {
 		t.Fatalf("landing page: status %d, body %s; want one naming Alice's account", response.StatusCode, page)
 	}
-	if slices.Contains(visited, "/v1/mcp/broker/oauth/consent") {
-		t.Fatalf("the sign-in went through ToolHive's consent page: %v", visited)
+	if n := consent.pages.Load(); n != 0 {
+		t.Fatalf("AS-2 showed ToolHive's consent page %d times during the connect sign-in, want none", n)
 	}
 	connected := provider.LastIssued()
 	if connected == "" {
@@ -171,6 +167,32 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	if !slices.Equal(ran, []string{"Bearer " + connected}) {
 		t.Fatalf("the calendar backend ran %d calls; want one, with the provider token Alice connected", len(ran))
 	}
+}
+
+// consentPageWatch is a browser transport that counts ToolHive consent pages:
+// ToolHive renders the page in answer to the GET of AS-2's authorization
+// endpoint, as a form that posts the decision to its consent endpoint.
+type consentPageWatch struct {
+	base  http.RoundTripper
+	pages atomic.Int32
+}
+
+func (w *consentPageWatch) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := w.base.RoundTrip(r)
+	if err != nil || r.URL.Path != "/v1/mcp/broker/oauth/authorize" || response.StatusCode != http.StatusOK {
+		return response, err
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	page := string(body)
+	if strings.Contains(page, `name="handle"`) && strings.Contains(page, `name="decision" value="approve"`) && strings.Contains(page, "/oauth/consent") {
+		w.pages.Add(1)
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	return response, nil
 }
 
 // connectToolResult is the result of call callID in Alice's session id.

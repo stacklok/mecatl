@@ -363,7 +363,7 @@ const as2CompanyIdPUpstream = "mecatl-company-idp"
 // offline_access, so ToolHive can refresh the stored tokens interactive
 // requests need, and profile and email, so the connect link's landing page
 // can name the account.
-var as2CompanyIdPScopes = []string{"openid", "offline_access", "profile", "email"}
+var as2CompanyIdPScopes = []string{scopeOpenID, "offline_access", "profile", "email"}
 
 // as2CompanyIdPRunConfig is ToolHive's configuration of the company IdP as
 // AS-2's first upstream, at AS-2's issuer. It forces no prompt, so the step
@@ -404,7 +404,7 @@ func as2DelegateClient(client ToolHiveBrokerClient, resource string) authserver.
 		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodPrivateKeyJWT,
 		JWKSFile:                client.KeySetFile,
 		GrantTypes:              []string{oauthproto.GrantTypeTokenExchange, oauthproto.GrantTypeJWTBearer},
-		Scopes:                  []string{"openid"},
+		Scopes:                  []string{scopeOpenID},
 		Audiences:               []string{resource},
 		TokenExchange:           &authserver.DelegateClientTokenExchange{SelfIssuedSubjectTokens: authserver.SelfIssuedSubjectTokensRestricted},
 	}

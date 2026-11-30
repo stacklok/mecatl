@@ -142,7 +142,7 @@ Test schedule grants:
 Test vMCP and the provider credential:
 
 - vMCP rejects a `V` with the wrong issuer, audience, `typ`, or expiry.
-- vMCP loads the credential for (gateway, native user, routed provider) only for a `V` that carries the delegated-access marker, and answers with an MCP URL-mode elicitation carrying the connect link when none exists; the MCP client passes it through as `mcp_authorization_pending`, and a call the vMCP refused before running is not counted as sent. A `V` without the marker gets no delegated lookup. A row whose owner differs from `V`'s user is refused. One user's `V` never loads another user's credential.
+- vMCP loads the credential for (gateway, native user, routed provider) only for a `V` that carries the delegated-access marker, and answers with an MCP URL-mode elicitation carrying the connect link when none exists; the MCP client passes it through as `mcp_authorization_pending` (until #2592, as the `connection_required` tool error carrying the connect link), and a call the vMCP refused before running is not counted as sent. A `V` without the marker gets no delegated lookup. A row whose owner differs from `V`'s user is refused. One user's `V` never loads another user's credential.
 - Two agent instances acting for the same user get separate vMCP sessions.
 - vMCP records the operation ID mecak8s propagated with each request, marked as reported, and it matches the operation ID in `V`'s entry.
 - mecak8s's MCP client records each operation ID and argument hash before the first dispatch attempt, keeps the record across a restart, and never sends a recorded operation again automatically.

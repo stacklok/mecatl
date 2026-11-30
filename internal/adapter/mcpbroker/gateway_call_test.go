@@ -1341,6 +1341,11 @@ func TestToolHiveProcessInstallsTheEmbeddedGateway(t *testing.T) {
 		gw.Resource() != as2Resource(as2TestIssuer) || gw.Resource() != process.AS2.Resource || gw.HTTPClient() != client {
 		t.Fatalf("gateway = %+v (endpoint passed %q, process gateway %+v), AS-2 resource %q", process.Runtime.gateway, gotEndpoint, process.Gateway, process.AS2.Resource)
 	}
+	// Without AS-2's trust in AS-1 there is no connect link, but a backend's
+	// connect links are still shown only on AS-2's issuer's origin.
+	if gw.ConnectOrigin() != strings.TrimSuffix(as2TestIssuer, toolHiveBasePath) || gw.ConnectLink() != "" {
+		t.Fatalf("gateway connect origin %q, link %q; want AS-2's issuer's origin and no link", gw.ConnectOrigin(), gw.ConnectLink())
+	}
 	if server, routed, err := gw.Route("private", "mcp__private__echo"); server != "private" || routed != "private.echo" || err != nil {
 		t.Fatalf("Route = %q, %q, %v", server, routed, err)
 	}
