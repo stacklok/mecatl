@@ -465092,6 +465092,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796047496308,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4423225922c8d63b5975c0b3ea4c7e5fc5597403",
+          "message": "fix(mcpbroker): follow-up to #3030 review on the gateway audit subjects (#3041)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:07:40-05:00",
+          "tree_id": "6658d8ae587a106d719aa1be64b58983680383e7",
+          "url": "https://github.com/stacklok/mecatl/commit/4423225922c8d63b5975c0b3ea4c7e5fc5597403"
+        },
+        "date": 1796048404001,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13399.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -605236,6 +605275,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796048399734,
+  "lastUpdate": 1796048404963,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
