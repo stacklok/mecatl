@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"net/url"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 )
@@ -20,17 +18,7 @@ const MCPAuthorizationPendingCode = "mcp_authorization_pending"
 // IsMCPAuthorizationPending reports the exact gRPC application condition. It
 // deliberately ignores status text so server wording cannot change the UI flow.
 func IsMCPAuthorizationPending(err error) bool {
-	st, ok := status.FromError(err)
-	if !ok || st.Code() != codes.FailedPrecondition {
-		return false
-	}
-	for _, detail := range st.Details() {
-		info, ok := detail.(*errdetails.ErrorInfo)
-		if ok && info.GetDomain() == "mecatl.stacklok.com" && info.GetReason() == MCPAuthorizationPendingCode {
-			return true
-		}
-	}
-	return false
+	return hasServerReason(err, codes.FailedPrecondition, MCPAuthorizationPendingCode)
 }
 
 // MCPAuthorizationController opens the separate browser-authorization control
@@ -96,7 +84,11 @@ func openAuthorizationControl[Req, Resp any](ctx context.Context, c *Client, ses
 	if err != nil {
 		return nil, err
 	}
-	control := &reopenableStream[Req, Resp]{recv: stream, send: stream, onAnswered: func() { c.noteOpened(sessionID) }}
+	control := &reopenableStream[Req, Resp]{
+		recv: stream, send: stream,
+		onAnswered:   func() { c.noteOpened(sessionID) },
+		onUnanswered: func(err error) { c.noteRunEntryFailure(sessionID, err) },
+	}
 	if c.refreshes {
 		control.armReopen(func() (recvSide[Resp], sendSide[Req], error) {
 			stream, err := open(withFreshToken(ctx))
