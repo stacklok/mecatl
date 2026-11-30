@@ -4656,6 +4656,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	if err := s.deleteSessionFamily(ctx, sess.ID, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
 			s.closeIdentityBrokerSession(ctx, sess)
+			s.recordSessionDeleted(ctx, sess, apiaudit.DeletionOwner, "")
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted session reference: %v", ErrInternal, confirmErr)
 			}
@@ -4678,6 +4679,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
 	s.closeIdentityBrokerSession(ctx, sess)
+	s.recordSessionDeleted(ctx, sess, apiaudit.DeletionOwner, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: session deleted but reference confirmation must be retried", ErrInternal)
 	}
@@ -4703,8 +4705,10 @@ var (
 // DeleteSessionForRetentionCandidate removes one exact planner candidate while
 // keeping the mandatory maintenance/run-entry lease exclusions held through the
 // backend's atomic final metadata comparison and family deletion. Automatic and
-// manual retention intentionally use the same exclusion posture.
-func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candidate port.SessionDiscoveryMeta) error {
+// manual retention intentionally use the same exclusion posture. reason is the
+// limit the planner selected the candidate by ("age" or "cap"); the deletion's
+// audit record names it.
+func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candidate port.SessionDiscoveryMeta, reason string) error {
 	unlock := s.runEntryMu.lock(candidate.ID)
 	defer unlock()
 	deleter, ok := s.cfg.Store.(port.ConditionalPrunableStore)
@@ -4756,6 +4760,7 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
 	s.closeIdentityBrokerSession(ctx, sess)
+	s.recordSessionDeleted(ctx, sess, apiaudit.DeletionRetention, reason)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -4825,6 +4830,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	if err := s.deleteSessionFamily(ctx, id, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
 			s.closeIdentityBrokerSession(ctx, sess)
+			s.recordSessionDeleted(ctx, sess, apiaudit.DeletionRetention, "")
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted retention reference: %v", ErrInternal, confirmErr)
 			}
@@ -4844,6 +4850,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
 	s.closeIdentityBrokerSession(ctx, sess)
+	s.recordSessionDeleted(ctx, sess, apiaudit.DeletionRetention, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}

@@ -1044,7 +1044,7 @@ func TestChildGCRuntimeMaintenanceUnsupportedSettlesUnavailable(t *testing.T) {
 		ChildRetention: time.Hour, ChildGCInterval: time.Millisecond,
 		Diagnostics: port.NopDiagnostics{}, storageMaintenance: health,
 		maintenanceMutationAvailable: func() bool { return true },
-	}, store, func(session.SessionID) bool { return false }, func(context.Context, port.SessionDiscoveryMeta) error {
+	}, store, func(session.SessionID) bool { return false }, func(context.Context, port.SessionDiscoveryMeta, string) error {
 		return server.ErrMaintenanceExclusionUnavailable
 	})
 	defer closeGC()
@@ -1233,7 +1233,7 @@ func TestChildGCCleanupCancelsBlockedDelete(t *testing.T) {
 	blocked := make(chan struct{})
 	done := make(chan struct{})
 	var once sync.Once
-	deleter := func(ctx context.Context, _ port.SessionDiscoveryMeta) error {
+	deleter := func(ctx context.Context, _ port.SessionDiscoveryMeta, _ string) error {
 		once.Do(func() { close(blocked) })
 		defer close(done)
 		<-ctx.Done() // represents a blocked conditional delete or lease acquisition.

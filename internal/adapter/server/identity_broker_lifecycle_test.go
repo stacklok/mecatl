@@ -75,7 +75,7 @@ func TestIdentityBrokerRetentionCandidateDeleteCloses(t *testing.T) {
 	if err != nil || len(page.Sessions) != 1 {
 		t.Fatalf("metadata page = %+v, %v", page, err)
 	}
-	if err := svc.DeleteSessionForRetentionCandidate(t.Context(), page.Sessions[0]); err != nil {
+	if err := svc.DeleteSessionForRetentionCandidate(t.Context(), page.Sessions[0], "age"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := broker.find(t, sess.ID); ok {

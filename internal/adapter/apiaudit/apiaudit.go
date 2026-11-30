@@ -34,6 +34,19 @@ const (
 	// TypeSessionOwnershipCheck records one check that the caller owns a
 	// host session, made for an API request.
 	TypeSessionOwnershipCheck = "mecatl_session_ownership_check"
+	// TypeSessionDeleted records the deletion of one host session, its
+	// transcript included, and why it was deleted (audit.md, "Transcript
+	// retention").
+	TypeSessionDeleted = "mecatl_session_deleted"
+)
+
+// The causes of a host session's deletion.
+const (
+	// DeletionOwner is a delete the session's owner asked for.
+	DeletionOwner = "owner_delete"
+	// DeletionRetention is a delete by session retention: the automatic
+	// sweep, or a cleanup an API request started.
+	DeletionRetention = "retention"
 )
 
 // The Target values of mecak8s's events.
@@ -57,6 +70,7 @@ const sourceInProcess = "in-process"
 var outcomes = map[string][]string{
 	TypeAPIRequest:            {audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeError},
 	TypeSessionOwnershipCheck: {audit.OutcomeSuccess, audit.OutcomeDenied},
+	TypeSessionDeleted:        {audit.OutcomeSuccess},
 }
 
 // The Subjects keys each event type records, every one with a provenance
@@ -69,6 +83,7 @@ var subjectKeys = map[string][]string{
 		ib.SubjectUserClientID, ib.SubjectUserClientIssuer,
 	},
 	TypeSessionOwnershipCheck: {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
+	TypeSessionDeleted:        {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
 }
 
 // TokenIdentity is the verified access token's own identity, as the
@@ -250,6 +265,49 @@ func (r *Recorder) SessionOwnership(ctx context.Context, hostSessionID string, o
 	source := audit.EventSource{Type: audit.SourceTypeLocal, Value: sourceInProcess}
 	target := map[string]string{audit.TargetKeyType: targetTypeSession, audit.TargetKeyName: bounded(hostSessionID)}
 	r.record(TypeSessionOwnershipCheck, outcome, source, subjects, target, data, false)
+}
+
+// SessionDeletion is one deleted host session.
+type SessionDeletion struct {
+	// HostSessionID and Incarnation name the deleted host session; a
+	// session created again under the same ID has another incarnation.
+	HostSessionID string
+	Incarnation   string
+	// Kind is the session's kind, such as main, child, or scheduled.
+	Kind string
+	// Owner is the session's owner, as mecak8s verified it when the session
+	// was created; nil when the session has none.
+	Owner *session.Principal
+	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
+	// a retention delete, the limit that selected it: "age" or "cap".
+	Cause           string
+	RetentionReason string
+}
+
+// SessionDeleted records that a host session was deleted, with its cause. It
+// names the API request that deleted it, if one did; the automatic retention
+// sweep serves none. The record is queued, never waited for: a delete is not
+// held back for its record.
+func (r *Recorder) SessionDeleted(ctx context.Context, d SessionDeletion) {
+	if r == nil {
+		return
+	}
+	subjects := map[string]string{}
+	addOwner(subjects, d.Owner)
+	data := struct {
+		Version         string `json:"version"`
+		Incarnation     string `json:"incarnation,omitempty"`
+		Kind            string `json:"kind,omitempty"`
+		Cause           string `json:"cause"`
+		RetentionReason string `json:"retention_reason,omitempty"`
+		APIRequest      string `json:"api_request,omitempty"`
+	}{
+		Version: TypeSessionDeleted + "/1", Incarnation: d.Incarnation, Kind: d.Kind,
+		Cause: d.Cause, RetentionReason: d.RetentionReason, APIRequest: RequestRecord(ctx),
+	}
+	source := audit.EventSource{Type: audit.SourceTypeLocal, Value: sourceInProcess}
+	target := map[string]string{audit.TargetKeyType: targetTypeSession, audit.TargetKeyName: bounded(d.HostSessionID)}
+	r.record(TypeSessionDeleted, audit.OutcomeSuccess, source, subjects, target, data, false)
 }
 
 // addOwner sets the owner subjects from p; a nil p leaves them unavailable.
