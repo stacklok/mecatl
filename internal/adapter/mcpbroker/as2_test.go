@@ -1717,11 +1717,11 @@ func TestAS2AsksTheCompanyIdPForASilentSignIn(t *testing.T) {
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
 		t.Errorf("code_challenge %q, method %q; want an S256 PKCE challenge", q.Get("code_challenge"), q.Get("code_challenge_method"))
 	}
-	// ToolHive's default scopes for an OIDC upstream. Whether AS-2 should ask
-	// for openid alone is under discussion with ToolHive: AS-2 never uses the
-	// company IdP's tokens, but ToolHive's token validator refuses an
-	// interactive request when any stored upstream token is expired and
-	// cannot be refreshed. Pinned so a change shows up here.
+	// ToolHive's default scopes for an OIDC upstream. AS-2 keeps
+	// offline_access: ToolHive's token validator refuses an interactive
+	// request when any stored upstream token is expired and cannot be
+	// refreshed, and a later on-behalf-of exchange with the company IdP would
+	// need the stored tokens. Pinned so a change shows up here.
 	if got := q.Get("scope"); got != "openid offline_access" {
 		t.Errorf("scope = %q, want %q", got, "openid offline_access")
 	}
