@@ -55,6 +55,15 @@ extraArgs: []
 # session's catalogue immediately, with the credential itself deferred to the
 # model's first attempt to call one — see user-docs/operating/mecak8s.md for a worked
 # GitHub example of both.
+#
+# An oauth server's optional `trust` is for a provider or backend behind a
+# private CA. `trust.caSecret: {secretName, key}` is an existing Secret key
+# holding a PEM CA bundle the embedded MCP gateway trusts, beside the system
+# roots, for the server's OAuth provider and its MCP backend URL; mounted
+# read-only. It does not admit a private provider address: set
+# `trust.allowPrivateAddresses: true` to let the gateway reach the provider at
+# a private address, such as an in-cluster Service. allowPrivateAddresses
+# requires caSecret. The backend URL may be private without it.
 mcp:
   broker:
     # Public HTTPS URL where the browser returns after OAuth. This exact URL

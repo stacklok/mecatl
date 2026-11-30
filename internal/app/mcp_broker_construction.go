@@ -394,6 +394,10 @@ func toolHiveBrokerConfig(routes []permconfig.MCPServerProfile, callbackURL stri
 			} else if oauth.Client.DCR != nil {
 				converted.DCRDiscoveryURL = oauth.Client.DCR.DiscoveryURL
 			}
+			if oauth.Trust != nil {
+				converted.CAFile = oauth.Trust.CAFile
+				converted.AllowPrivateAddresses = oauth.Trust.AllowPrivateAddresses
+			}
 			profile.OAuth = converted
 			profile.Static = make([]mcpbroker.StaticTool, len(oauth.Tools))
 			for j, candidate := range oauth.Tools {

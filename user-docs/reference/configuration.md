@@ -461,6 +461,9 @@ Strict OPERATOR-TIER Streamable HTTP MCP authority configuration. Mode selects o
 | `mcp.servers[].auth.oauth.tools[].description` | `string` | `(empty)` |  |
 | `mcp.servers[].auth.oauth.tools[].input_schema` | `[]uint8` | `(absent)` |  |
 | `mcp.servers[].auth.oauth.tools[].read_only` | `bool` | `false` |  |
+| `mcp.servers[].auth.oauth.trust` | `mcpoauthtrustprofile` | `(absent)` | Trust is broker-only and optional: the CA the embedded MCP gateway trusts for this server's OAuth provider and MCP backend, and whether it may reach the provider at a private address. Global mode refuses it. |
+| `mcp.servers[].auth.oauth.trust.ca_file` | `string` | `(empty)` | CAFile is the required absolute path of a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider (discovery, token, and dynamic client registration requests) and for its MCP backend URL. The gateway reads it at startup for the provider and on each connection to the backend. |
+| `mcp.servers[].auth.oauth.trust.allow_private_addresses` | `bool` | `false` | AllowPrivateAddresses lets the embedded MCP gateway's authorization server reach this server's OAuth provider at a private address, such as an in-cluster provider. It requires CAFile. The MCP backend URL may be a private address without it. |
 
 ## `websearch`
 

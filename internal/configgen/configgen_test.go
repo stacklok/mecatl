@@ -108,6 +108,7 @@ func authoritativeKeys() []string {
 	collect("mcp.servers.auth.oauth.credentials.environment", permconfig.MCPEnvironmentCredentialProfile{})
 	collect("mcp.servers.auth.oauth.network", permconfig.MCPOAuthNetworkProfile{})
 	collect("mcp.servers.auth.oauth.tools", permconfig.MCPStaticToolProfile{})
+	collect("mcp.servers.auth.oauth.trust", permconfig.MCPOAuthTrustProfile{})
 	// posture is a bare scalar Config field, not a *Section.
 	keys = append(keys, "posture")
 	// permissionMode is likewise a bare scalar Config field.

@@ -83,6 +83,9 @@ func validateGlobalOAuth(route permconfig.MCPServerProfile) error {
 	if oauth.Upstream != nil {
 		return fmt.Errorf("%w: MCP server %q: oauth upstream selection is broker-only", ErrMCPProfileInvalid, route.Name)
 	}
+	if oauth.Trust != nil {
+		return fmt.Errorf("%w: MCP server %q: oauth trust is broker-only", ErrMCPProfileInvalid, route.Name)
+	}
 	if oauth.Client.Mode != "dcr" {
 		if len(oauth.Scopes) == 0 {
 			return fmt.Errorf("%w: MCP server %q: global OAuth requires scopes", ErrMCPProfileInvalid, route.Name)

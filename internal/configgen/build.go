@@ -694,6 +694,10 @@ func mcpSubtree(docs Docs) *Subtree {
 			"                    type: integer",
 			"                required: [number]",
 			"              read_only: true",
+			"          # Broker-only: trust a private CA, and a private provider address:",
+			"          # trust:",
+			"          #   ca_file: /etc/mecatl/github-mcp-ca/ca.crt",
+			"          #   allow_private_addresses: true",
 			"  # Global mode additionally supports static_bearer and OIDC identity profiles:",
 			"  # static_bearer:",
 			"  #   # MECATL_MCP_TOKEN_GITHUB wins over auth.yaml mcp.github.api_key:",
@@ -764,6 +768,8 @@ func mcpOAuthFields(docs Docs) []*Field {
 			field.Nested = fieldsOf("MCPOAuthNetworkProfile", permconfig.MCPOAuthNetworkProfile{}, docs)
 		case "tools":
 			field.Nested = fieldsOf("MCPStaticToolProfile", permconfig.MCPStaticToolProfile{}, docs)
+		case "trust":
+			field.Nested = fieldsOf("MCPOAuthTrustProfile", permconfig.MCPOAuthTrustProfile{}, docs)
 		}
 	}
 	return fields

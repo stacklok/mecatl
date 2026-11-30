@@ -371,6 +371,13 @@
                             "readOnly": {"type": "boolean", "default": false}
                           }
                         }
+                      },
+                      "trust": {
+                        "type": "object", "additionalProperties": false,
+                        "properties": {
+                          "caSecret": {"$ref": "#/definitions/optionalSecretKey"},
+                          "allowPrivateAddresses": {"type": "boolean", "default": false}
+                        }
                       }
                     },
                     "oneOf": [

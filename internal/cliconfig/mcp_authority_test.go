@@ -313,6 +313,27 @@ func TestMCPAuthorityModeSpecificOAuth(t *testing.T) {
 	}
 }
 
+func TestMCPAuthorityOAuthTrustIsBrokerOnly(t *testing.T) {
+	trust := &permconfig.MCPOAuthTrustProfile{CAFile: "/etc/mecatl/ca.crt", AllowPrivateAddresses: true}
+	route := brokerOAuthRoute()
+	route.Auth.OAuth.Trust = trust
+	section := &permconfig.MCPSection{Mode: "broker", Broker: permconfig.MCPBrokerProfile{CallbackURL: "https://agent.example/callback"}, Servers: []permconfig.MCPServerProfile{route}}
+	got, err := ResolveMCPAuthority(MCPAuthorityOptions{Operator: section, DefaultMode: mcpauthority.Global, BrokerSupported: true})
+	if err != nil {
+		t.Fatalf("broker trust: %v", err)
+	}
+	if broker, ok := got.Broker(); !ok || broker.Routes[0].Auth.OAuth.Trust != trust {
+		t.Fatalf("broker routes = %#v, want the trust kept", broker.Routes)
+	}
+
+	oauth := environmentOAuth()
+	oauth.Trust = trust
+	global := &permconfig.MCPSection{Mode: "global", Servers: []permconfig.MCPServerProfile{{Name: "oauth", URL: "https://oauth.example/mcp", Auth: permconfig.MCPAuthProfile{Mode: "oauth", OAuth: oauth}}}}
+	if _, err := ResolveMCPAuthority(MCPAuthorityOptions{Operator: global, DefaultMode: mcpauthority.Global}); !errors.Is(err, ErrMCPProfileInvalid) || !strings.Contains(err.Error(), "oauth trust is broker-only") {
+		t.Fatalf("global trust error = %v", err)
+	}
+}
+
 func TestMCPAuthorityBrokerRejectsUnsupportedNetworkControlsBeforeConstruction(t *testing.T) {
 	for _, upstream := range []struct {
 		name  string
