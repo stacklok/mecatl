@@ -88,6 +88,7 @@ forward compatibility. `build_id` is not a semantic-version API.
 |`GET /v1/execution-templates`|Authenticated, enabled catalog only|`200` `{items:[{template:{id,revision},name,description,display_token,extensions}],inventory_revision}`; at most 64 eligible rows|
 |`GET /v1/sessions`|No body|`200` `{sessions: [...]}` with path-free stored-session inventory|
 |`GET /v1/sessions/{id}`|No body|`200` authoritative session snapshot, including title/provenance, title-generation lifecycle, and canonical durable token usage when present|
+|`GET /v1/sessions/{id}/transcript?incarnation=&tool_call_id=`|No body; both query parameters optional|`200` the owned session's current conversation; with a reference, `point` locates the call. See [Transcript at an audit reference](#transcript-at-an-audit-reference).|
 |`GET /v1/sessions/{id}/events`|No body|`200` SSE durable event replay; empty for an unknown ID, `501` without durable storage. See [Durable event replay](#durable-event-replay).|
 |`GET /v1/sessions/{id}/watch?cursor=&run_id=`|No body|`200` SSE durable replay and follow, with `{event, cursor, phase}` frames. See [Durable replay and follow](#durable-replay-and-follow).|
 |`POST /v1/sessions/{id}/rename`|`{title}`|`200` updated session snapshot with operator title provenance; `412` when kind/state/liveness gates reject the stale action, `409` when another replica holds the session lease|
@@ -129,6 +130,17 @@ attenuation for both transports. The same contract forbids client/debug MCP and
 debug targets, preserves binding through fork and clear, and refuses mode changes
 and restart/client-MCP execution resume. Authentication and ownership checks are
 unchanged; feature discovery is not authorization.
+
+### Transcript at an audit reference
+
+`GET /v1/sessions/{id}/transcript` takes an identity-broker audit record's
+`incarnation` and `tool_call_id` as query parameters and answers with `point`,
+whose `status` is `transcript`, `compaction_archive`, `not_kept`, or
+`other_incarnation`, as the
+[gRPC contract](grpc-api.md#transcript-at-an-audit-reference) defines. Clients
+**MUST** require `transcript_point` in `GET /v1/compatibility` `features`
+before relying on it: an older server ignores the parameters. A malformed
+value returns `400`; another caller gets `404`, as without a reference.
 
 ### Durable event replay
 

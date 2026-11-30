@@ -1381,6 +1381,7 @@ export const ServerFeature: {
     readonly SessionAgentDefinitions: "session_agent_definitions";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";
+    readonly TranscriptPoint: "transcript_point";
     readonly WatchSessionEvents: "watch_session_events";
 };
 

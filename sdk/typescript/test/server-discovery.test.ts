@@ -271,6 +271,7 @@ describe("SDK server discovery", () => {
       SessionAgentDefinitions: "session_agent_definitions",
       SessionPermissionModes: "session_permission_modes",
       SkillFiles: "skill_files",
+      TranscriptPoint: "transcript_point",
       WatchSessionEvents: "watch_session_events",
     });
     expect(ServerPosture).toEqual({
@@ -1001,6 +1002,7 @@ describe("SDK server discovery", () => {
         'readonly SessionAgentDefinitions: "session_agent_definitions";',
         'readonly SessionPermissionModes: "session_permission_modes";',
         'readonly SkillFiles: "skill_files";',
+        'readonly TranscriptPoint: "transcript_point";',
         'readonly WatchSessionEvents: "watch_session_events";',
       ]);
       expect(report).toContain(

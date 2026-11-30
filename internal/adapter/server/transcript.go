@@ -27,12 +27,47 @@ type SessionTranscript struct {
 	Activity     ActivityReplayStatus
 	Kind         session.SessionKind
 	Relationship session.SessionRelationship
+	// Point locates the tool call or incarnation the read named; nil when it
+	// named neither.
+	Point *TranscriptPoint
+}
+
+// TranscriptReference names the point an audit record references: the
+// session's incarnation and the tool call its agent made. Either may be empty.
+type TranscriptReference struct {
+	Incarnation session.IncarnationID
+	ToolCallID  session.ToolCallID
+}
+
+// The statuses of a TranscriptPoint.
+const (
+	// PointInTranscript: Messages[MessageIndex] made the call.
+	PointInTranscript = "transcript"
+	// PointInCompactionArchive: compaction removed the call from the
+	// transcript, and ArchivedMessages[MessageIndex] made it.
+	PointInCompactionArchive = "compaction_archive"
+	// PointNotKept: neither the transcript nor a kept compaction archive
+	// holds the call.
+	PointNotKept = "not_kept"
+	// PointOtherIncarnation: the session has another incarnation, so the
+	// transcript shows no conversation.
+	PointOtherIncarnation = "other_incarnation"
+)
+
+// TranscriptPoint is where the referenced tool call was found.
+type TranscriptPoint struct {
+	ToolCallID       session.ToolCallID
+	Status           string
+	MessageIndex     int
+	ArchivedMessages []session.Message
 }
 
 // GetTranscript performs exactly one ownership-checked SessionStore load and
 // returns its current Conversation. It deliberately bypasses run entry: no
 // environment resolution, engine rehydration, lease, or persistence occurs.
-func (s *Service) GetTranscript(ctx context.Context, id session.SessionID) (*SessionTranscript, error) {
+// A non-empty ref also locates the point an audit record references (audit.md,
+// "Following a call in an investigation"); the ownership check is the same.
+func (s *Service) GetTranscript(ctx context.Context, id session.SessionID, ref TranscriptReference) (*SessionTranscript, error) {
 	if s.cfg.OwnershipEnforced {
 		// Option 2: a transcript-load failure is absence-shaped for every caller.
 		// A failed decode leaves no trustworthy owner to compare, and returning an
@@ -42,7 +77,7 @@ func (s *Service) GetTranscript(ctx context.Context, id session.SessionID) (*Ses
 		if err != nil {
 			return nil, err
 		}
-		return s.transcriptFromSession(sess)
+		return s.transcriptAt(ctx, sess, ref)
 	}
 
 	sess, err := s.cfg.Store.Load(ctx, id)
@@ -56,7 +91,78 @@ func (s *Service) GetTranscript(ctx context.Context, id session.SessionID) (*Ses
 	if sess == nil {
 		return nil, fmt.Errorf("%w: load transcript returned nil session", ErrInternal)
 	}
-	return s.transcriptFromSession(sess)
+	return s.transcriptAt(ctx, sess, ref)
+}
+
+// transcriptAt returns sess's transcript and, for a non-empty ref, the point
+// it references. A session of another incarnation is not the conversation
+// the reference names, so its transcript is withheld: the reference leads to
+// no other conversation.
+func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref TranscriptReference) (*SessionTranscript, error) {
+	t, err := s.transcriptFromSession(sess)
+	if err != nil || ref == (TranscriptReference{}) {
+		return t, err
+	}
+	if ref.Incarnation != "" && ref.Incarnation != sess.Incarnation() {
+		return &SessionTranscript{
+			SessionID: sess.ID, Activity: t.Activity,
+			Point: &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointOtherIncarnation},
+		}, nil
+	}
+	if ref.ToolCallID == "" {
+		return t, nil
+	}
+	t.Point = &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointNotKept}
+	if i := callIndex(t.Messages, ref.ToolCallID); i >= 0 {
+		t.Point.Status, t.Point.MessageIndex = PointInTranscript, i
+		return t, nil
+	}
+	archived, i, err := s.archivedCall(ctx, sess.ID, ref.ToolCallID)
+	if err != nil {
+		return nil, err
+	}
+	if i >= 0 {
+		t.Point.Status, t.Point.MessageIndex, t.Point.ArchivedMessages = PointInCompactionArchive, i, archived
+	}
+	return t, nil
+}
+
+// archivedCall returns the projected messages of the first compaction archive
+// in id's event log that holds call, and the index of the message that made
+// it; -1 when none does or the deployment keeps no event log. Each archive
+// holds the history its compaction replaced, so the first one that holds the
+// call is the one that removed it.
+func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int, error) {
+	if s.cfg.EventLog == nil {
+		return nil, -1, nil
+	}
+	for ev, err := range s.cfg.EventLog.Read(ctx, id) {
+		if err != nil {
+			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "compaction archive read failed", "session", id, "error", err)
+			return nil, -1, fmt.Errorf("%w: compaction archive unavailable", ErrInternal)
+		}
+		if ev.Type != session.EvCompactionArchive || ev.CompactionArchive == nil {
+			continue
+		}
+		messages := transcriptMessages(ev.CompactionArchive.Replaced)
+		if i := callIndex(messages, call); i >= 0 {
+			return messages, i, nil
+		}
+	}
+	return nil, -1, nil
+}
+
+// callIndex returns the index of the message in messages that made call, or
+// -1.
+func callIndex(messages []session.Message, call session.ToolCallID) int {
+	for i, m := range messages {
+		for _, c := range m.ToolCalls {
+			if c.ID == call {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func (s *Service) transcriptFromSession(sess *session.Session) (*SessionTranscript, error) {

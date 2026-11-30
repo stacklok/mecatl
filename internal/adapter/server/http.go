@@ -616,9 +616,17 @@ func (h *HTTPHandler) getSession(w http.ResponseWriter, r *http.Request) {
 	h.writeSession(r.Context(), w, http.StatusOK, sess)
 }
 
-// getSessionTranscript handles GET /v1/sessions/{id}/transcript.
+// getSessionTranscript handles GET /v1/sessions/{id}/transcript, with the
+// optional incarnation and tool_call_id query parameters of the
+// transcript_point feature.
 func (h *HTTPHandler) getSessionTranscript(w http.ResponseWriter, r *http.Request) {
-	transcript, err := h.svc.GetTranscript(r.Context(), session.SessionID(r.PathValue("id")))
+	q := r.URL.Query()
+	ref, err := transcriptReference(q.Get("incarnation"), q.Get("tool_call_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	transcript, err := h.svc.GetTranscript(r.Context(), session.SessionID(r.PathValue("id")), ref)
 	if err != nil {
 		writeServiceError(w, err)
 		return

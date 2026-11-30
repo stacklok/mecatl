@@ -651,6 +651,28 @@ returns `UNIMPLEMENTED`; inventory is empty when the store does not implement
 `PrunableStore`. Neither method has a `ServerCapabilities` bit, so clients
 discover support through these results.
 
+### Transcript at an audit reference
+
+`GetSessionTranscript` returns the owned session's current conversation. To
+open the point an identity-broker audit record references, also send the
+record's `incarnation` and `tool_call_id`; either may be sent alone. The
+response's `point.status` says where the call is:
+
+|`status`|Meaning|
+|-|-|
+|`transcript`|`messages[point.message_index]` made the call.|
+|`compaction_archive`|Compaction removed the call, and `point.archived_messages[point.message_index]` made it. The archive comes from the durable event log, which is not authoritative.|
+|`not_kept`|Neither the transcript nor a kept compaction archive holds the call.|
+|`other_incarnation`|The session was deleted and created again under the same ID. The response carries no messages.|
+
+Clients **MUST** require `transcript_point` in
+`GetCompatibilityInfo.features` before sending either field: an older server
+ignores them and returns the whole transcript with no `point`. Each field is
+printable text without spaces, at most 256 bytes; anything else returns
+`INVALID_ARGUMENT`. Ownership is unchanged: another caller gets `NOT_FOUND`,
+as without a reference. [Follow a call to its transcript](/operating/mecak8s/identity-and-client-access.md#read-the-records)
+shows where the reference comes from.
+
 ## The terminal UI (`mecatui`)
 
 `mecatui` uses the same gRPC `Converse` stream as other clients. It builds to
