@@ -464298,6 +464298,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796038616158,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "676805dc10168b0767288f98b2d1a2c1a06d81ae",
+          "message": "feat(mecak8s): record API requests and session ownership checks, and name the run in gateway trace headers (#3026)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T08:25:35-05:00",
+          "tree_id": "562d6780c405c0ca712221925f84668a8cff6238",
+          "url": "https://github.com/stacklok/mecatl/commit/676805dc10168b0767288f98b2d1a2c1a06d81ae"
+        },
+        "date": 1796045962896,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13412.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12903.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -604214,6 +604253,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796045958897,
+  "lastUpdate": 1796045963981,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
