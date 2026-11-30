@@ -563,7 +563,9 @@ without the user. A user who has never signed in at the gateway gets a connect
 link in the agent's tool error: `<AS2_ISSUER>/connect?for=<MARKER>`, where the
 opaque marker binds the link to that user. Opening it signs the user in at the
 company IdP, asks them to approve each provider, and ends on a page that names
-the account that connected; the user then asks the agent to retry. When the
+the account that connected; the user then asks the agent to retry. The gateway
+checks who signed in by `subjectClaim`, so the check holds in Microsoft Entra
+ID, which gives AS-1 and AS-2 different `sub` values for each user. When the
 browser is signed in to the company IdP as someone else, the sign-in ends on a
 page saying the link is for a different account, and the user who asked stays
 unconnected: they sign out of the IdP in that browser and open the link again.
@@ -576,11 +578,13 @@ started from the connect link; enrollment still shows it. The company IdP and
 each provider still show theirs.
 
 A connect link works for 24 hours and until the pod restarts; after that, its
-page asks the user to retry the call for a new link. A sign-in from the link
-must finish in the browser that opened the link, within 10 minutes. If it
-expires or the user finishes it in another browser, the user opens the link
-again. Provider accounts connected before an upgrade that enables this
-are not read, so users connect them once more.
+page asks the user to retry the call for a new link. Connect links share one
+rate limit across all users; past it, the page returns HTTP 429 and asks the
+user to wait and open the link again. A sign-in from the link must finish in
+the browser that opened the link, within 10 minutes. If it expires or the user
+finishes it in another browser, the user opens the link again. Provider
+accounts connected before an upgrade that enables this are not read, so users
+connect them once more.
 
 ### Keep the broker's keys out of sessions
 

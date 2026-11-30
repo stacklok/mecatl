@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/time/rate"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -27,20 +28,24 @@ import (
 // never signed in at the gateway opens to sign in there, connecting their
 // accounts (credentials-and-lifecycle.md, "Pauses and restart"). Each link
 // is for one user, the one whose gateway call asked for it: it carries a
-// marker of that user's company identity, sealed so it reveals nothing and
+// marker of that user's company identity under the identifying claim
+// (credentials-and-lifecycle.md, "Identifying claim"), as the ID-JAG AS-2
+// refused named it in upstream_subject, sealed so it reveals nothing and
 // cannot be altered or made elsewhere. Each open of a link with a valid
 // marker starts a fresh sign-in at AS-2 through the connect client, a client
 // at AS-2 only the connect link uses, asking for openid only; the callback
-// finishes it, checks that the company identity AS-2's token names (its
-// sub_id) is the marker's, names the account that signed in, and keeps no
-// token.
+// finishes it, checks that the company identity AS-2's token names in
+// upstream_subject is the marker's, names the account that signed in, and
+// keeps no token. Not sub_id: AS-1 and AS-2 are separate registrations at the
+// company IdP, which may give each its own sub, as Entra does.
 //
 // The sign-in keeps no server state: its state, PKCE verifier, and the
 // marker's identity travel in an encrypted, authenticated cookie set on the
 // browser that opened the link, and the callback accepts only that browser's
 // cookie with the matching state. The key that seals markers and cookies
 // lives in this process only: after a restart the user retries the call for
-// a new link.
+// a new link. Both routes are anonymous, so one global rate limit bounds
+// them; the callback exchanges its code at AS-2's token endpoint in process.
 //
 // Shortcut: the check at the callback detects a sign-in by someone other than the user the link is for, but does not prevent it: by then AS-2 has signed that person in and connected their providers under their own user; only the user the link is for is protected, told to sign out instead of being asked to connect again and again; removed by stacklok/toolhive#7189 (ToolHive's connect entry point, which binds the connect to the user whose token asked before the provider legs run).
 const (
@@ -66,6 +71,16 @@ const (
 	// maxAccountDisplayBytes bounds the name and the email the landing page
 	// shows.
 	maxAccountDisplayBytes = 256
+	// connectRatePerSec and connectBurst bound the requests the connect
+	// link's two routes answer, together: each open that the browser follows
+	// makes AS-2 store a pending authorization before anyone signs in. Global,
+	// as AS-1's are: behind an ingress every user has the same peer address.
+	connectRatePerSec = 10
+	connectBurst      = 50
+	// upstreamSubjectClaimKey is the claim AS-2's access tokens name their
+	// user's company identity under the identifying claim in: ToolHive's
+	// upstream_subject (claimnames.UpstreamSubjectKey).
+	upstreamSubjectClaimKey = "https://toolhive.dev/upstream_subject"
 )
 
 // connectFlow is the connect link's configuration.
@@ -75,6 +90,11 @@ type connectFlow struct {
 	route oauthRoute
 	// seals seals markers and sign-in cookies with a key made at start.
 	seals cipher.AEAD
+	// tokenClient reaches AS-2's token endpoint in process, and nothing
+	// else, for the callback's code exchange.
+	tokenClient *http.Client
+	// limit bounds the requests both routes answer, on the runtime's clock.
+	limit *rate.Limiter
 }
 
 // connectSignIn is what the sign-in cookie carries. For is the
@@ -87,8 +107,9 @@ type connectSignIn struct {
 }
 
 // enableConnect serves the connect link through client, the connect
-// client at AS-2.
-func (r *Runtime) enableConnect(client *oauthRoute) error {
+// client at AS-2, exchanging codes through tokenClient, which reaches AS-2's
+// token endpoint in process.
+func (r *Runtime) enableConnect(client *oauthRoute, tokenClient *http.Client) error {
 	key := make([]byte, 32)
 	if _, err := r.oauth.random(key); err != nil {
 		return err
@@ -104,29 +125,30 @@ func (r *Runtime) enableConnect(client *oauthRoute) error {
 	route := *client
 	route.scopes = []string{connectScope}
 	route.requestRefresh = false
-	r.connect = &connectFlow{route: route, seals: aead}
+	r.connect = &connectFlow{route: route, seals: aead, tokenClient: tokenClient, limit: rate.NewLimiter(connectRatePerSec, connectBurst)}
 	return nil
 }
 
 // connectIdentity is the digest a marker and a sign-in cookie carry in
-// place of owner, a company identity: an owner's issuer and subject are
-// printable text, so the NUL between them is unambiguous.
-func connectIdentity(owner identitybroker.Owner) []byte {
-	sum := sha256.Sum256([]byte("mecatl/connect-identity\x00" + owner.Issuer + "\x00" + owner.Subject))
+// place of user, a company identity under the identifying claim. Its parts
+// are JSON-encoded together, so no two users share an encoding.
+func connectIdentity(user identitybroker.UpstreamSubject) []byte {
+	parts, _ := json.Marshal([]string{user.Issuer, user.Claim, user.Value}) // strings always encode
+	sum := sha256.Sum256(append([]byte("mecatl/connect-identity\x00"), parts...))
 	return sum[:]
 }
 
-// connectLink is link with a marker for owner, the user whose gateway call
-// asked for it, valid for connectLinkLifetime; empty without the connect
-// link, for an incomplete owner, or when no marker can be made, so a call
-// never carries a link that is not bound to its user.
-func (r *Runtime) connectLink(link string, owner identitybroker.Owner) string {
-	if r.connect == nil || owner.Issuer == "" || owner.Subject == "" {
+// connectLink is link with a marker for user, whose gateway call asked for
+// it, valid for connectLinkLifetime; empty without the connect link, for an
+// incomplete user, or when no marker can be made, so a call never carries a
+// link that is not bound to its user.
+func (r *Runtime) connectLink(link string, user identitybroker.UpstreamSubject) string {
+	if r.connect == nil || !user.Complete() {
 		return ""
 	}
 	expiresAt := r.oauth.now().Add(connectLinkLifetime).Unix()
 	plaintext := binary.BigEndian.AppendUint64(nil, uint64(expiresAt)) //nolint:gosec // G115: a Unix time after now, never negative.
-	marker, err := r.seal(append(plaintext, connectIdentity(owner)...), connectMarkerData)
+	marker, err := r.seal(append(plaintext, connectIdentity(user)...), connectMarkerData)
 	if err != nil {
 		return ""
 	}
@@ -177,6 +199,9 @@ func (r *Runtime) open(value, data string) ([]byte, bool) {
 // link without one gets a page asking for a new link, and no sign-in.
 func (r *Runtime) connectHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if !r.connectAllowed(w) {
+			return
+		}
 		if request.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -283,6 +308,9 @@ func (r *Runtime) openConnectCookie(request *http.Request) (signIn connectSignIn
 // is cleared whatever the outcome, so a callback is answered once.
 func (r *Runtime) connectCallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if !r.connectAllowed(w) {
+			return
+		}
 		ctx := request.Context()
 		if request.Method != http.MethodGet || request.Body != nil && request.ContentLength > 0 || len(request.URL.RawQuery) > maxCallbackQueryBytes {
 			writeConnectPage(w, http.StatusBadRequest, connectPageData{Failed: true})
@@ -315,7 +343,7 @@ func (r *Runtime) connectCallbackHandler() http.Handler {
 		}
 		exchangeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.oauth.timeout)
 		defer cancel()
-		exchangeCtx = context.WithValue(exchangeCtx, oauth2.HTTPClient, r.oauth.httpClient)
+		exchangeCtx = context.WithValue(exchangeCtx, oauth2.HTTPClient, r.connect.tokenClient)
 		transaction := r.connectTransaction(signIn.Verifier)
 		token, err := transaction.oauthConfig(transaction.clientSecret).Exchange(exchangeCtx, values.Get("code"),
 			oauth2.VerifierOption(signIn.Verifier), oauth2.SetAuthURLParam("resource", transaction.route.resource))
@@ -326,10 +354,10 @@ func (r *Runtime) connectCallbackHandler() http.Handler {
 		}
 		// Only who signed in is read; the tokens go no further than here.
 		account := signedInAccount(token.AccessToken)
-		signedIn, ok := signedInOwner(token.AccessToken)
+		signedIn, ok := signedInUser(token.AccessToken)
 		if !ok {
 			// Never taken for the user the link is for.
-			r.logAuthorization(ctx, "", diagnosticEventConnect, diagnosticReasonCallbackFailed, port.LevelWarn, "callback", "cause", "sub_id_missing")
+			r.logAuthorization(ctx, "", diagnosticEventConnect, diagnosticReasonCallbackFailed, port.LevelWarn, "callback", "cause", "upstream_subject_missing")
 			writeConnectPage(w, http.StatusBadGateway, connectPageData{Failed: true})
 			return
 		}
@@ -343,10 +371,22 @@ func (r *Runtime) connectCallbackHandler() http.Handler {
 	})
 }
 
+// connectAllowed reports whether the connect link's limit has room for
+// another request, answering one it has none for with 429 and a page asking
+// the user to wait.
+func (r *Runtime) connectAllowed(w http.ResponseWriter) bool {
+	if r.connect.limit.AllowN(r.oauth.now(), 1) {
+		return true
+	}
+	w.Header().Set("Retry-After", "1")
+	writeConnectPage(w, http.StatusTooManyRequests, connectPageData{Busy: true})
+	return false
+}
+
 // accessTokenPayload is the payload of an access token from AS-2, read
 // without checking its signature: the token came straight from AS-2's token
-// endpoint over TLS, in answer to the connect client's authenticated code
-// exchange, and goes nowhere else.
+// endpoint, reached in process, in answer to the connect client's
+// authenticated code exchange, and goes nowhere else.
 func accessTokenPayload(accessToken string, claims any) bool {
 	parts := strings.Split(accessToken, ".")
 	if len(parts) != 3 {
@@ -356,19 +396,26 @@ func accessTokenPayload(accessToken string, claims any) bool {
 	return err == nil && json.Unmarshal(payload, claims) == nil
 }
 
-// signedInOwner is the company identity an access token from AS-2 was
-// issued to: its sub_id, which AS-2 sets from the company IdP's ID token at
-// sign-in, as AS-1 sets the sub_id session owners come from. ok is false
-// when the token carries no valid one.
-func signedInOwner(accessToken string) (identitybroker.Owner, bool) {
-	var claims struct {
-		SubID json.RawMessage `json:"sub_id"`
+// signedInUser is the company identity an access token from AS-2 was issued
+// to under the identifying claim: its upstream_subject, which AS-2 sets from
+// the company IdP's ID token at sign-in, as AS-1 sets the upstream_subject
+// of the ID-JAGs a marker's user comes from. ok is false unless the claim is
+// an object whose iss, claim, and value are non-empty strings.
+func signedInUser(accessToken string) (identitybroker.UpstreamSubject, bool) {
+	var claims map[string]json.RawMessage
+	if !accessTokenPayload(accessToken, &claims) {
+		return identitybroker.UpstreamSubject{}, false
 	}
-	if !accessTokenPayload(accessToken, &claims) || len(claims.SubID) == 0 {
-		return identitybroker.Owner{}, false
+	var subject struct {
+		Issuer string `json:"iss"`
+		Claim  string `json:"claim"`
+		Value  string `json:"value"`
 	}
-	owner, err := identitybroker.OwnerFromSubjectIdentifier(claims.SubID)
-	return owner, err == nil
+	if json.Unmarshal(claims[upstreamSubjectClaimKey], &subject) != nil {
+		return identitybroker.UpstreamSubject{}, false
+	}
+	user := identitybroker.UpstreamSubject{Issuer: subject.Issuer, Claim: subject.Claim, Value: subject.Value}
+	return user, user.Complete()
 }
 
 // signedInAccount names the user an access token from AS-2 was issued to,
@@ -405,10 +452,11 @@ func displayValue(s string) string {
 
 // connectPageData selects the connect page: LinkInvalid for a link without
 // a valid marker, Failed for a sign-in that did not complete,
-// DifferentAccount for one by someone the link is not for, and otherwise
-// the landing page. Account names who signed in; the page never names the
-// user the link is for.
+// DifferentAccount for one by someone the link is not for, Busy for a
+// request over the rate limit, and otherwise the landing page. Account names
+// who signed in; the page never names the user the link is for.
 type connectPageData struct {
+	Busy             bool
 	LinkInvalid      bool
 	Failed           bool
 	DifferentAccount bool
@@ -418,9 +466,11 @@ type connectPageData struct {
 // connectPage is the connect link's pages. html/template escapes the
 // account, which comes from the company IdP.
 var connectPage = template.Must(template.New("connect").Parse(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{{if .LinkInvalid}}Link expired{{else if .DifferentAccount}}Different account{{else if .Failed}}Sign-in not completed{{else}}Connected{{end}}</title></head>
+<html><head><meta charset="utf-8"><title>{{if .Busy}}Try again shortly{{else if .LinkInvalid}}Link expired{{else if .DifferentAccount}}Different account{{else if .Failed}}Sign-in not completed{{else}}Connected{{end}}</title></head>
 <body style="font-family:system-ui,sans-serif;text-align:center;padding:4rem">
-{{if .LinkInvalid}}<h1>Link expired</h1>
+{{if .Busy}}<h1>Try again shortly</h1>
+<p>The gateway is handling too many sign-ins right now. Wait a moment, then open the link again.</p>
+{{else if .LinkInvalid}}<h1>Link expired</h1>
 <p>This link has expired or is not valid. Go back to your session and retry the call to get a new link.</p>
 {{else if .DifferentAccount}}<h1>This link is for a different account</h1>
 <p>{{if .Account}}You signed in as {{.Account}}, which is not the account this link is for.{{else}}You signed in with an account this link is not for.{{end}} Sign out of your company account in this browser, then open the link again.</p>

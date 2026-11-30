@@ -41,8 +41,11 @@ const connectCallScript = `{"turns":[
 
 // connectGateway is mecak8s with the real AS-1 and the real embedded AS-2,
 // its gateway's host a loopback TLS server the test serves the MCP broker's
-// handlers on, so the MCP broker can finish the connect link's sign-ins there
-// (mcpbrokertest.ConnectSeam). Its calendar route points at a loopback
+// handlers on for the browser. The MCP broker's hardened OAuth client would
+// refuse that host's address and certificate, so a connect sign-in completes
+// only because the callback exchanges its code with AS-2 in process. The
+// company IdP gives AS-2's registration subs of its own, as Entra ID does
+// (serveGatewayIdentityBrokerAt). Its calendar route points at a loopback
 // provider and backend (calendarAuthorityLoader); its other stand-ins are
 // listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
 type connectGateway struct {
@@ -92,7 +95,7 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL, roots: roots}, "", []string{"--mock-script", scriptFile},
+	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL}, "", []string{"--mock-script", scriptFile},
 		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, &connectedCalendar{url: backend.URL, provider: g.provider})
 	mux := http.NewServeMux()
 	if err := g.built.MountMCPBrokerHandlers(mux); err != nil {
@@ -179,8 +182,9 @@ func (g *connectGateway) calls() []string {
 // session's gateway call ends with connection_required, worded for signing
 // in and carrying a connect link for her. She opens the link in a browser,
 // signs in through the company IdP and the calendar's provider, and the
-// landing page names her account: the company identity AS-2's token names
-// is her session's owner. Her next call runs with the provider token she
+// landing page names her account: AS-2's token names her under oid as the
+// refused ID-JAG did, though the company IdP gave AS-2 a sub for her that is
+// not her session owner's. Her next call runs with the provider token she
 // connected.
 //
 // It is not parallel: the protected route's client secret is read from an

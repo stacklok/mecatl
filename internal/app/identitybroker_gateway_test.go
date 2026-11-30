@@ -1193,12 +1193,12 @@ func TestCheckAS2KeysAreNotBrokerKeysFailsClosed(t *testing.T) {
 // resourceGateway is a Gateway with a given endpoint and resource.
 type resourceGateway struct{ endpoint, resource string }
 
-func (g resourceGateway) Endpoint() string                        { return g.endpoint }
-func (g resourceGateway) Resource() string                        { return g.resource }
-func (resourceGateway) HTTPClient() *http.Client                  { return http.DefaultClient }
-func (resourceGateway) ConnectOrigin() string                     { return "" }
-func (resourceGateway) ConnectLink(identitybroker.Owner) string   { return "" }
-func (resourceGateway) Route(b, n string) (string, string, error) { return b, n, nil }
+func (g resourceGateway) Endpoint() string                                { return g.endpoint }
+func (g resourceGateway) Resource() string                                { return g.resource }
+func (resourceGateway) HTTPClient() *http.Client                          { return http.DefaultClient }
+func (resourceGateway) ConnectOrigin() string                             { return "" }
+func (resourceGateway) ConnectLink(identitybroker.UpstreamSubject) string { return "" }
+func (resourceGateway) Route(b, n string) (string, string, error)         { return b, n, nil }
 func (resourceGateway) ListTools(context.Context, string, identitybroker.Token) ([]mcpbroker.GatewayTool, error) {
 	return nil, nil
 }

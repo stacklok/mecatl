@@ -83,6 +83,11 @@ type ToolHiveConfig struct {
 	// trusts no ID-JAG issuer, so AS-2 redeems none, and leaves AS-2's
 	// sign-in as it is.
 	AS1Trust *AS1Trust
+	// ConnectTokenClient, with AS1Trust, serves the connect link, whose
+	// callback exchanges its codes through the client it builds: one that
+	// reaches as2, AS-2's token endpoint handler (AS2.Handler), in process at
+	// tokenEndpoint, and refuses every other URL. Nil serves no connect link.
+	ConnectTokenClient func(as2 http.Handler, tokenEndpoint string) (*http.Client, error)
 	// TestSeam holds what only tests may set; its zero value is production's.
 	TestSeam TestSeam
 	// GatewayCalls, with AS-2 set up, sends tools/call on GatewayCalls.Servers'
@@ -151,15 +156,6 @@ func (t TestSeam) signInClient() *testseam.Client {
 		return nil
 	}
 	return t.s.SignInClient
-}
-
-// runtimeOptions are the runtime options the test asks for; none in
-// production.
-func (t TestSeam) runtimeOptions() []Option {
-	if t.s == nil || t.s.LoopbackTokenEndpoint == nil {
-		return nil
-	}
-	return []Option{WithOAuthLoopbackForTest(t.s.LoopbackTokenEndpoint.T, t.s.LoopbackTokenEndpoint.Roots)}
 }
 
 // callEntryRegistry is AS-2's authorization_details registry: ToolHive's

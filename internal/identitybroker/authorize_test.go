@@ -596,6 +596,49 @@ func TestAuthorizeCallMapsAS2Refusals(t *testing.T) {
 	}
 }
 
+// TestAuthorizeCallSubjectUnknownNamesTheIDJAGsUser: a subject_unknown
+// refusal names the user as the refused ID-JAG's upstream_subject does, and
+// nobody when that claim is missing, incomplete, or not an object of strings.
+func TestAuthorizeCallSubjectUnknownNamesTheIDJAGsUser(t *testing.T) {
+	alice := identitybroker.UpstreamSubject{Issuer: "https://login.example.com", Claim: "oid", Value: "oid-alice"}
+	complete := map[string]any{"iss": alice.Issuer, "claim": alice.Claim, "value": alice.Value}
+	for _, tc := range []struct {
+		name     string
+		upstream any
+		want     identitybroker.UpstreamSubject
+	}{
+		{"complete", complete, alice},
+		{"missing", nil, identitybroker.UpstreamSubject{}},
+		{"without a value", map[string]any{"iss": alice.Issuer, "claim": alice.Claim}, identitybroker.UpstreamSubject{}},
+		{"an empty claim", map[string]any{"iss": alice.Issuer, "claim": "", "value": alice.Value}, identitybroker.UpstreamSubject{}},
+		{"a value not a string", map[string]any{"iss": alice.Issuer, "claim": alice.Claim, "value": 7}, identitybroker.UpstreamSubject{}},
+		{"not an object", alice.Value, identitybroker.UpstreamSubject{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPerCall(t)
+			f.issuer.answer = func(int, identitybroker.IDJAGRequest) (identitybroker.IDJAGResult, error) {
+				claims := map[string]any{"iss": as1Issuer, "sub": "alice", "jti": "jag-" + rand.Text(), "exp": idjagExp().Unix()}
+				if tc.upstream != nil {
+					claims["https://toolhive.dev/upstream_subject"] = tc.upstream
+				}
+				return identitybroker.IDJAGResult{IDJAG: idjagToken(nil, claims)}, nil
+			}
+			f.as2.answer = func(int, identitybroker.Redemption) (identitybroker.GatewayTokenResult, error) {
+				return identitybroker.GatewayTokenResult{}, refusal(400, "access_denied", "subject_unknown")
+			}
+			_, err := f.authorize(callRequest(f.s.ID, f.cred))
+			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSubjectUnknown, f.cred)
+			var brokerErr *identitybroker.Error
+			if !errors.As(err, &brokerErr) || brokerErr.UpstreamSubject != tc.want {
+				t.Fatalf("the refusal names %+v, want %+v", brokerErr, tc.want)
+			}
+			if strings.Contains(err.Error(), "oid-alice") {
+				t.Fatalf("the refusal's text %q names the user", err)
+			}
+		})
+	}
+}
+
 func TestAuthorizeCallMapsAS1Refusals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

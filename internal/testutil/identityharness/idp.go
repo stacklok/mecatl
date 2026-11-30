@@ -47,6 +47,8 @@ type IdP struct {
 type idpClient struct {
 	secret      string
 	redirectURI string
+	// pairwise gives the client's ID tokens a sub of its own for each user.
+	pairwise bool
 }
 
 type idpCode struct {
@@ -94,6 +96,26 @@ func (p *IdP) RegisterClient(id, secret, redirectURI string) {
 	defer p.mu.Unlock()
 	p.clients[id] = idpClient{secret: secret, redirectURI: redirectURI}
 }
+
+// GivePairwiseSubjects makes the ID tokens the IdP issues to clientID, a
+// registered client, name each user in sub by PairwiseSubject, a subject of
+// that client's own, as Entra ID gives each application registration its own
+// sub. The oid claim stays the same for every client.
+func (p *IdP) GivePairwiseSubjects(t testing.TB, clientID string) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	client, ok := p.clients[clientID]
+	if !ok {
+		t.Fatalf("identityharness: GivePairwiseSubjects for an unregistered client %q", clientID)
+	}
+	client.pairwise = true
+	p.clients[clientID] = client
+}
+
+// PairwiseSubject is the sub the IdP's ID tokens to clientID give subject
+// once GivePairwiseSubjects named that client.
+func PairwiseSubject(subject, clientID string) string { return subject + "-at-" + clientID }
 
 // SignInNextAs makes the next authorization request that signs a user in
 // sign in user instead of the one its login_hint names or the default user,
@@ -257,9 +279,15 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
+	sub := code.subject
+	p.mu.Lock()
+	if p.clients[clientID].pairwise {
+		sub = PairwiseSubject(code.subject, clientID)
+	}
+	p.mu.Unlock()
 	now := time.Now()
 	claims := jwt.MapClaims{
-		"iss": p.server.URL, "sub": code.subject, "aud": clientID,
+		"iss": p.server.URL, "sub": sub, "aud": clientID,
 		"iat": now.Unix(), "exp": now.Add(idpIDTokenLife).Unix(),
 		"email": code.subject + "@example.com",
 		"oid":   OID(code.subject),

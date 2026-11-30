@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/ecdsa"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -880,29 +879,40 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 }
 
 // gatewayHost is the gateway's host when a test serves it itself, on
-// loopback TLS: origin is its https origin, and roots verify it.
+// loopback TLS: origin is its https origin. The MCP broker never reaches it:
+// the connect link's callback exchanges its codes with AS-2 in process.
 type gatewayHost struct {
 	origin string
-	roots  *x509.CertPool
 }
 
 // serveGatewayIdentityBrokerAt is serveGatewayIdentityBrokerWith with the
 // gateway on host, when set, in place of broker.example: AS-2's issuer and
-// the MCP broker's callback are on host, which the MCP broker reaches to
-// finish sign-ins, and Alice has never signed in at AS-2.
+// the MCP broker's callback are on host, Alice has never signed in at AS-2,
+// and the company IdP is as Entra ID is: it gives AS-2's registration a sub
+// of its own for each user (identityharness.PairwiseSubject), so AS-1 and
+// AS-2 both key users on oid, the identifying claim.
 func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
 	t.Helper()
-	as2Issuer, resource, callbackURL, seam := gatewayAS2Issuer, gatewayResource, gatewayCallbackURL, mcpbrokertest.SignInSeam()
+	as2Issuer, resource, callbackURL, subjectClaim := gatewayAS2Issuer, gatewayResource, gatewayCallbackURL, ""
 	if host != nil {
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
-		resource, seam = as2Issuer+"/mcp", mcpbrokertest.ConnectSeam(t, host.roots)
+		resource, subjectClaim = as2Issuer+"/mcp", "oid"
 	}
 	h := identityharness.New(t, identityharness.Options{})
 	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, as2Issuer, resource)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
 		d.IDJAGMaxLifetime = gatewayGrantLifetime
+		if subjectClaim != "" {
+			c.Upstream.SubjectClaim = subjectClaim
+		}
 	})
+	as2Trust := mcpbrokertest.Trust(t, mcpbrokertest.AS1{
+		Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h, SubjectClaim: subjectClaim,
+	}, as2Issuer)
+	if host != nil {
+		h.IdP.GivePairwiseSubjects(t, as2Trust.CompanyIdP.ClientID)
+	}
 	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl")}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
 	as1HTTP := a.HTTPClient()
@@ -922,17 +932,15 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), HTTPClient: as1HTTP, ActorTokens: a.Server,
 		// The broker's client assertions stay on wall time, which AS-1 checks
 		// them against.
-		Now: func() time.Time { return time.Now().Add(time.Duration(gw.clockOffset.Load())) },
-		AS2Trust: mcpbrokertest.Trust(t, mcpbrokertest.AS1{
-			Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h,
-		}, as2Issuer),
+		Now:      func() time.Time { return time.Now().Add(time.Duration(gw.clockOffset.Load())) },
+		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
 		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, "calendar")},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
 			cfg.IdentityBrokerAuditFile = gw.auditFile
-			cfg.MCPBrokerTestSeam = seam
+			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
 			if calendar != nil {
 				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, calendar: calendar}
 			}

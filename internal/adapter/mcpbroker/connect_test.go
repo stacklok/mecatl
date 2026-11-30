@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -27,6 +28,9 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
@@ -51,6 +55,9 @@ type servedGateway struct {
 	browserRoots *x509.CertPool
 	// consentPages counts the consent pages AS-2 served.
 	consentPages atomic.Int32
+	// idpClientID is AS-2's client at the company IdP, set by
+	// serveEntraGateway.
+	idpClientID string
 }
 
 // serveGateway starts a servedGateway; with trust, AS-2 trusts as1.
@@ -90,7 +97,8 @@ func serveGatewayWith(t *testing.T, as1 trustedAS1, trust bool, edit func(*ToolH
 	profile := staticProtectedProfile("private")
 	profile.URL = g.backend.url
 	profile.OAuth.AuthorizationEndpoint, profile.OAuth.TokenEndpoint = g.provider.AuthorizationEndpoint, g.provider.TokenEndpoint
-	config := ToolHiveConfig{CallbackURL: callback, Profiles: []ToolHiveProfile{profile}, BrokerClient: g.broker.config, AuthStorage: g.store.MemoryStorage}
+	config := ToolHiveConfig{CallbackURL: callback, Profiles: []ToolHiveProfile{profile}, BrokerClient: g.broker.config, AuthStorage: g.store.MemoryStorage,
+		ConnectTokenClient: inProcessTokenClient}
 	clientID, secretFile, caFile := as2signin.RegisterAtIdP(t, h, issuer)
 	if trust {
 		config.AS1Trust = &AS1Trust{
@@ -115,6 +123,42 @@ func serveGatewayWith(t *testing.T, as1 trustedAS1, trust bool, edit func(*ToolH
 		t.Fatal("the company IdP's CA certificate does not parse")
 	}
 	return g
+}
+
+// inProcessTokenClient reaches as2, AS-2's token endpoint handler, in
+// process at tokenEndpoint, as composition's does, and nothing else.
+func inProcessTokenClient(as2 http.Handler, tokenEndpoint string) (*http.Client, error) {
+	return inprocesshttp.NewClient(as2, func(u *url.URL) error {
+		if u.String() != tokenEndpoint {
+			return errors.New("not AS-2's token endpoint")
+		}
+		return nil
+	}), nil
+}
+
+// serveEntraGateway is serveGateway trusting an AS-1 of its own, with the
+// company IdP as Entra ID is: it gives AS-2's registration a sub of its own
+// for each user (identityharness.PairwiseSubject), so AS-2's sub_id never
+// names a user as AS-1's does, and AS-1 and AS-2 both key users on oid, the
+// identifying claim.
+func serveEntraGateway(t *testing.T) (trustedAS1, *servedGateway) {
+	t.Helper()
+	a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), func(c *as1server.Config, _ *as1server.DelegateClient) {
+		c.Upstream.SubjectClaim = "oid"
+	})
+	as1 := trustedAS1{
+		a:     a,
+		alice: a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice}),
+		bob:   a.SignIn(t, as1servertest.SignIn{User: identityharness.Bob}),
+	}
+	var clientID string
+	g := serveGatewayWith(t, as1, true, func(c *ToolHiveConfig) {
+		c.AS1Trust.CompanyIdP.SubjectClaim = "oid"
+		clientID = c.AS1Trust.CompanyIdP.ClientID
+		a.Harness.IdP.GivePairwiseSubjects(t, clientID)
+	})
+	g.idpClientID = clientID
+	return as1, g
 }
 
 // recordingWriter records the status and the body of a response.
@@ -147,10 +191,10 @@ func isConsentPage(status int, body string) bool {
 		strings.Contains(body, `name="decision" value="approve"`) && strings.Contains(body, "/oauth/consent")
 }
 
-// connectLinkFor is the connect link on the gateway's host for owner.
-func (g *servedGateway) connectLinkFor(t *testing.T, owner identitybroker.Owner) string {
+// connectLinkFor is the connect link on the gateway's host for user.
+func (g *servedGateway) connectLinkFor(t *testing.T, user identitybroker.UpstreamSubject) string {
 	t.Helper()
-	link := g.process.Runtime.connectLink(g.server.URL+connectPath, owner)
+	link := g.process.Runtime.connectLink(g.server.URL+connectPath, user)
 	if link == "" {
 		t.Fatal("no connect link")
 	}
@@ -160,18 +204,19 @@ func (g *servedGateway) connectLinkFor(t *testing.T, owner identitybroker.Owner)
 // connectAlice and connectBob are users connect links are made for in the
 // tests on a stand-in AS-2.
 var (
-	connectAlice = identitybroker.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}
-	connectBob   = identitybroker.Owner{Issuer: "https://login.example.com", Subject: "bob-117"}
+	connectAlice = identitybroker.UpstreamSubject{Issuer: "https://login.example.com", Claim: "oid", Value: "alice-204"}
+	connectBob   = identitybroker.UpstreamSubject{Issuer: "https://login.example.com", Claim: "oid", Value: "bob-117"}
 )
 
-// subIDClaim is the sub_id claim naming owner, as AS-1 and AS-2 set it.
-func subIDClaim(owner identitybroker.Owner) map[string]any {
-	return map[string]any{"format": "iss_sub", "iss": owner.Issuer, "sub": owner.Subject}
+// upstreamSubjectValue is the upstream_subject claim's value naming user,
+// as AS-1 and AS-2 set it.
+func upstreamSubjectValue(user identitybroker.UpstreamSubject) map[string]any {
+	return map[string]any{"iss": user.Issuer, "claim": user.Claim, "value": user.Value}
 }
 
-// subIDOf is the sub_id claim of a JWT, read without the code under test;
-// nil when it has none.
-func subIDOf(t *testing.T, token string) map[string]any {
+// jwtClaim is claim name of a JWT, read without the code under test; nil
+// when it has none.
+func jwtClaim(t *testing.T, token, name string) map[string]any {
 	t.Helper()
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -181,26 +226,27 @@ func subIDOf(t *testing.T, token string) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var claims struct {
-		SubID map[string]any `json:"sub_id"`
-	}
+	var claims map[string]any
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		t.Fatal(err)
 	}
-	return claims.SubID
+	claim, _ := claims[name].(map[string]any)
+	return claim
 }
 
-// ownerOf is the session owner an AS-1 access token names: its sub_id's
-// issuer and subject.
-func ownerOf(t *testing.T, token identitybroker.Token) identitybroker.Owner {
+// upstreamSubjectOf is the user a JWT from AS-1, such as an ID-JAG or the
+// access token one is made from, names in upstream_subject.
+func upstreamSubjectOf(t *testing.T, token string) identitybroker.UpstreamSubject {
 	t.Helper()
-	sub := subIDOf(t, token.Value())
-	issuer, _ := sub["iss"].(string)
-	subject, _ := sub["sub"].(string)
-	if sub["format"] != "iss_sub" || issuer == "" || subject == "" {
-		t.Fatalf("AS-1's token carries sub_id %v, want iss_sub", sub)
+	claim := jwtClaim(t, token, upstreamSubjectClaim)
+	issuer, _ := claim["iss"].(string)
+	name, _ := claim["claim"].(string)
+	value, _ := claim["value"].(string)
+	user := identitybroker.UpstreamSubject{Issuer: issuer, Claim: name, Value: value}
+	if !user.Complete() {
+		t.Fatalf("the token carries upstream_subject %v, want a complete one", claim)
 	}
-	return identitybroker.Owner{Issuer: issuer, Subject: subject}
+	return user
 }
 
 // browser is a browser with its own cookies, trusting the gateway and the
@@ -317,8 +363,9 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 // the embedded gateway's connect origin, the only origin a backend's connect
 // link is shown on, is AS-2's issuer's origin, and its connect link for a
 // user is the MCP broker's on it, with a marker that opens to that user's
-// identity and shows nothing of it. Another user gets another marker; a
-// user with no identity gets no link.
+// identity and shows nothing of it. Another user, even one differing in only
+// the issuer or the claim, gets another marker; a user with an incomplete
+// identity gets no link.
 func TestEmbeddedGatewayKeepsConnectLinksOnAS2sOrigin(t *testing.T) {
 	g := serveGatewayWith(t, startTrustedAS1(t), true, func(c *ToolHiveConfig) {
 		auth := &fakeAuthorizer{}
@@ -349,26 +396,37 @@ func TestEmbeddedGatewayKeepsConnectLinksOnAS2sOrigin(t *testing.T) {
 	if identity, cause := g.process.Runtime.openConnectMarker(bobs); cause != "" || bytes.Equal(identity, connectIdentity(connectAlice)) {
 		t.Fatalf("Bob's marker opens to Alice's identity (%s)", cause)
 	}
-	for _, owner := range []identitybroker.Owner{{}, {Issuer: connectAlice.Issuer}, {Subject: connectAlice.Subject}} {
-		if got := gw.ConnectLink(owner); got != "" {
-			t.Fatalf("connect link for %+v = %q, want none", owner, got)
+	// Users who differ in one part only get markers of their own.
+	for _, other := range []identitybroker.UpstreamSubject{
+		{Issuer: "https://other.example", Claim: connectAlice.Claim, Value: connectAlice.Value},
+		{Issuer: connectAlice.Issuer, Claim: "sub", Value: connectAlice.Value},
+	} {
+		marker, _ := strings.CutPrefix(gw.ConnectLink(other), g.server.URL+connectPath+"?for=")
+		if identity, cause := g.process.Runtime.openConnectMarker(marker); cause != "" || bytes.Equal(identity, connectIdentity(connectAlice)) {
+			t.Fatalf("%+v's marker opens to Alice's identity (%s)", other, cause)
+		}
+	}
+	for _, user := range []identitybroker.UpstreamSubject{{}, {Issuer: connectAlice.Issuer, Claim: connectAlice.Claim},
+		{Issuer: connectAlice.Issuer, Value: connectAlice.Value}, {Claim: connectAlice.Claim, Value: connectAlice.Value}} {
+		if got := gw.ConnectLink(user); got != "" {
+			t.Fatalf("connect link for %+v = %q, want none", user, got)
 		}
 	}
 }
 
-// wantOpaqueMarker fails unless marker, base64url, shows nothing of owner.
-func wantOpaqueMarker(t *testing.T, marker string, owner identitybroker.Owner) {
+// wantOpaqueMarker fails unless marker, base64url, shows nothing of user.
+func wantOpaqueMarker(t *testing.T, marker string, user identitybroker.UpstreamSubject) {
 	t.Helper()
 	raw, err := base64.RawURLEncoding.DecodeString(marker)
 	if err != nil {
 		t.Fatalf("marker %q is not base64url: %v", marker, err)
 	}
-	for _, s := range []string{owner.Issuer, owner.Subject, "login.example", "alice"} {
+	for _, s := range []string{user.Issuer, user.Value, "login.example", "alice"} {
 		if strings.Contains(marker, s) || bytes.Contains(raw, []byte(s)) {
 			t.Fatalf("marker %q shows %q", marker, s)
 		}
 	}
-	sum := connectIdentity(owner)
+	sum := connectIdentity(user)
 	if bytes.Contains(raw, sum) {
 		t.Fatal("the marker shows the identity's digest")
 	}
@@ -394,7 +452,7 @@ func connectTokens(t *testing.T, r *Runtime) func() []string {
 	t.Helper()
 	var mu sync.Mutex
 	var tokens []string
-	base := r.oauth.httpClient
+	base := r.connect.tokenClient
 	client := *base
 	transport := base.Transport
 	if transport == nil {
@@ -421,7 +479,7 @@ func connectTokens(t *testing.T, r *Runtime) func() []string {
 		response.Body = io.NopCloser(bytes.NewReader(body))
 		return response, nil
 	})
-	r.oauth.httpClient = &client
+	r.connect.tokenClient = &client
 	return func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -430,29 +488,34 @@ func connectTokens(t *testing.T, r *Runtime) func() []string {
 }
 
 // TestConnectLinkConnectsTheUserItIsFor is the connect link end to end
-// with the real AS-1 and the real embedded AS-2: Alice has never signed in at
-// the gateway, so AS-2 refuses her ID-JAG as subject_unknown; she opens the
-// connect link made for her session owner, AS-1's sub_id, signs in through
-// the company IdP and the provider without ToolHive's consent page, and the
-// landing page names her account. AS-2's token for the connect client names
-// her in a sub_id equal to AS-1's. The MCP broker keeps no token from the
-// sign-in, and AS-2 issued it no refresh token. Her next gateway call runs
-// with the provider token she connected, and the sign-in's callback cannot
-// be replayed.
+// with the real AS-1 and the real embedded AS-2, at a company IdP that, like
+// Entra ID, gives AS-1's and AS-2's registrations different subs for a user:
+// Alice has never signed in at the gateway, so AS-2 refuses her ID-JAG as
+// subject_unknown; she opens the connect link made for the user that ID-JAG
+// names in upstream_subject, signs in through the company IdP and the
+// provider without ToolHive's consent page, and the landing page names her
+// account. AS-2's token for the connect client names her in upstream_subject
+// as the ID-JAG does, under oid, though its sub_id is not AS-1's. The MCP
+// broker keeps no token from the sign-in, and AS-2 issued it no refresh
+// token. Her next gateway call runs with the provider token she connected,
+// and the sign-in's callback cannot be replayed.
 func TestConnectLinkConnectsTheUserItIsFor(t *testing.T) {
-	as1 := startTrustedAS1(t)
-	g := serveGateway(t, as1, true)
+	as1, g := serveEntraGateway(t)
 	as2 := g.process.AS2
 	issued := connectTokens(t, g.process.Runtime)
 
-	status, body := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-before")
+	status, body, idJAG := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-before")
 	if status != http.StatusBadRequest || body["error"] != "access_denied" || refusalReason(body) != "subject_unknown" {
 		t.Fatalf("redemption before Alice connected: status %d, body %v; want access_denied subject_unknown", status, body)
+	}
+	alice := upstreamSubjectOf(t, idJAG)
+	if alice.Claim != "oid" || alice.Value != identityharness.OID(identityharness.Alice) {
+		t.Fatalf("the refused ID-JAG names %+v, want Alice by oid", alice)
 	}
 
 	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
 	browser := g.browser(t, true)
-	status, page, redirects := signInWith(t, browser, g.connectLinkFor(t, ownerOf(t, as1.alice)))
+	status, page, redirects := signInWith(t, browser, g.connectLinkFor(t, alice))
 	if status != http.StatusOK || !strings.Contains(page, "Connected as "+identityharness.Alice+"@example.com.") ||
 		!strings.Contains(page, "Go back to your session and retry.") {
 		t.Fatalf("landing page: status %d, body %s; want one naming Alice's account", status, page)
@@ -461,9 +524,12 @@ func TestConnectLinkConnectsTheUserItIsFor(t *testing.T) {
 	if len(tokens) != 1 {
 		t.Fatalf("the connect client got %d tokens, want 1", len(tokens))
 	}
-	as1SubID := subIDOf(t, as1.alice.Value())
-	if got := subIDOf(t, tokens[0]); got == nil || !maps.Equal(got, as1SubID) || got["sub"] != identityharness.Alice {
-		t.Fatalf("AS-2's connect token sub_id %v, want AS-1's %v naming Alice", got, as1SubID)
+	if got := upstreamSubjectOf(t, tokens[0]); got != alice {
+		t.Fatalf("AS-2's connect token names %+v in upstream_subject, want the ID-JAG's %+v", got, alice)
+	}
+	as1SubID, as2SubID := jwtClaim(t, as1.alice.Value(), "sub_id"), jwtClaim(t, tokens[0], "sub_id")
+	if as2SubID["sub"] != identityharness.PairwiseSubject(identityharness.Alice, g.idpClientID) || maps.Equal(as1SubID, as2SubID) {
+		t.Fatalf("AS-2's connect token sub_id %v, want Alice's sub at AS-2's registration, not AS-1's %v", as2SubID, as1SubID)
 	}
 	if n := g.consentPages.Load(); n != 0 {
 		t.Fatalf("AS-2 served %d consent pages during the connect sign-in, want none", n)
@@ -525,19 +591,20 @@ func TestConnectLinkConnectsTheUserItIsFor(t *testing.T) {
 // Bob, not Alice, and the MCP broker keeps nothing. Alice is still unknown
 // to AS-2. Bob is now known, with the provider he connected: the check
 // detects the wrong account but cannot stop AS-2's sign-in (the shortcut
-// stacklok/toolhive#7189 removes). Alice's link still works for Alice.
+// stacklok/toolhive#7189 removes). Alice's link still works for Alice. The
+// company IdP gives AS-1's and AS-2's registrations different subs, so only
+// the identifying claim tells the two users apart, and identifies Alice.
 func TestConnectLinkOpenedByAnotherUser(t *testing.T) {
-	as1 := startTrustedAS1(t)
-	g := serveGateway(t, as1, true)
+	as1, g := serveEntraGateway(t)
 	as2 := g.process.AS2
-	alice := ownerOf(t, as1.alice)
+	alice := upstreamSubjectOf(t, as1.alice.Value())
 	link := g.connectLinkFor(t, alice)
 
 	as1.a.Harness.IdP.SignInNextAs(identityharness.Bob)
 	status, page, _ := signInWith(t, g.browser(t, true), link)
 	if status != http.StatusForbidden || !strings.Contains(page, "This link is for a different account") ||
 		!strings.Contains(page, "You signed in as "+identityharness.Bob+"@example.com,") || !strings.Contains(page, "Sign out of your company account") ||
-		strings.Contains(page, "Connected") || strings.Contains(page, alice.Subject) || strings.Contains(page, identityharness.Alice) {
+		strings.Contains(page, "Connected") || strings.Contains(page, alice.Value) || strings.Contains(page, identityharness.Alice) {
 		t.Fatalf("Alice's link signed in as Bob: status %d, body %s; want the different-account page naming only Bob", status, page)
 	}
 	r := g.process.Runtime
@@ -551,7 +618,7 @@ func TestConnectLinkOpenedByAnotherUser(t *testing.T) {
 		t.Fatalf("after the mismatch: %d broker sessions, %d callback states, %d refresh tokens; want none", sessions, states, g.store.Stats().RefreshTokens)
 	}
 
-	status, body := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-alice")
+	status, body, _ := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-alice")
 	if status != http.StatusBadRequest || refusalReason(body) != "subject_unknown" {
 		t.Fatalf("Alice's redemption after Bob opened her link: status %d, body %v; want subject_unknown", status, body)
 	}
@@ -638,8 +705,8 @@ func mustQuery(t *testing.T, raw string) url.Values {
 }
 
 // redeemEcho redeems an ID-JAG of user bound to the echo call of op at as2
-// and returns AS-2's status and body.
-func redeemEcho(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, user identitybroker.Token, op string) (int, map[string]any) {
+// and returns AS-2's status and body, and the ID-JAG.
+func redeemEcho(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, user identitybroker.Token, op string) (int, map[string]any, string) {
 	t.Helper()
 	sum, err := callbinding.ArgumentsSHA256(echoArguments)
 	if err != nil {
@@ -649,10 +716,11 @@ func redeemEcho(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, 
 		"type": identitybroker.CallEntryType, "server": "private", "tool": "private.echo", "arguments_sha256": sum, "operation_id": op,
 	}}
 	idJAG := as1.jwtOf(t, user, as2, as2.Issuer, idJAGType, map[string]any{"resource": as2.Resource, "act": as1.act(), "authorization_details": details})
-	return postAS2Token(t, as2, url.Values{
+	status, body := postAS2Token(t, as2, url.Values{
 		"grant_type": {oauthproto.GrantTypeJWTBearer}, "assertion": {idJAG}, "resource": {as2.Resource},
 		"client_assertion_type": {clientAssertionTyp}, "client_assertion": {broker.assertion(t, as2.Issuer)},
 	})
+	return status, body, idJAG
 }
 
 // TestConsentPageSkippedOnlyForTheConnectClient: with AS-2's trust in AS-1,
@@ -698,7 +766,9 @@ func TestConsentPageSkippedOnlyForTheConnectClient(t *testing.T) {
 }
 
 // connectRuntime is a Runtime serving the connect link through a client at
-// a stand-in AS-2 whose token endpoint is token, with clock now.
+// a stand-in AS-2 whose token endpoint is token, with clock now. Only the
+// connect link's token client reaches token: the runtime's OAuth client,
+// hardened, refuses its loopback address and certificate.
 func connectRuntime(t *testing.T, token *httptest.Server, now func() time.Time) *Runtime {
 	t.Helper()
 	r, err := New(&Catalogue{}, func(context.Context, SessionRef, string, session.ToolCall) (session.ToolResult, error) {
@@ -708,12 +778,11 @@ func connectRuntime(t *testing.T, token *httptest.Server, now func() time.Time) 
 		t.Fatal(err)
 	}
 	r.oauth.now = now
-	r.oauth.httpClient = token.Client()
 	if err := r.enableConnect(&oauthRoute{
 		authorizationEndpoint: "https://as2.example/v1/mcp/broker/oauth/authorize", tokenEndpoint: token.URL + "/oauth/token",
 		callbackURL: "https://as2.example" + connectCallbackPath, clientID: "connect-client", clientSecret: "connect-secret",
 		scopes: []string{connectScope}, resource: "https://as2.example/v1/mcp/broker/mcp",
-	}); err != nil {
+	}, token.Client()); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -735,10 +804,10 @@ func openLink(t *testing.T, r *Runtime, link string) *httptest.ResponseRecorder 
 	return recorder
 }
 
-// standInLink is r's connect link for owner on the stand-in AS-2.
-func standInLink(t *testing.T, r *Runtime, owner identitybroker.Owner) string {
+// standInLink is r's connect link for user on the stand-in AS-2.
+func standInLink(t *testing.T, r *Runtime, user identitybroker.UpstreamSubject) string {
 	t.Helper()
-	link := r.connectLink("https://as2.example"+connectPath, owner)
+	link := r.connectLink("https://as2.example"+connectPath, user)
 	if link == "" {
 		t.Fatal("no connect link")
 	}
@@ -805,7 +874,7 @@ func TestConnectCallbackNamesTheAccountAndKeepsNoToken(t *testing.T) {
 	var exchanged url.Values
 	var basic bool
 	var exchanges atomic.Int32
-	accessToken := unsignedJWT(t, map[string]any{"sub": "u1", "name": `<script>alert("x")</script>`, "email": "alice@example.com", "sub_id": subIDClaim(connectAlice)})
+	accessToken := unsignedJWT(t, map[string]any{"sub": "u1", "name": `<script>alert("x")</script>`, "email": "alice@example.com", upstreamSubjectClaim: upstreamSubjectValue(connectAlice)})
 	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		exchanges.Add(1)
 		_ = r.ParseForm()
@@ -861,7 +930,7 @@ func TestConnectCallbackRefusesCallbacksNotBoundToTheBrowser(t *testing.T) {
 	var exchanges atomic.Int32
 	var tokenStatus atomic.Int32
 	tokenStatus.Store(http.StatusOK)
-	accessToken := unsignedJWT(t, map[string]any{"sub_id": subIDClaim(connectAlice)})
+	accessToken := unsignedJWT(t, map[string]any{upstreamSubjectClaim: upstreamSubjectValue(connectAlice)})
 	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		exchanges.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -988,37 +1057,90 @@ func TestConnectLinkRefusesLinksWithoutAValidMarker(t *testing.T) {
 	refused("expired marker", link)
 }
 
+// TestConnectLinkIsRateLimited: the connect link and its callback share one
+// global limit. Past connectBurst requests in an instant, an open of a valid
+// link starts no sign-in, sets no cookie, and gets 429 with a page asking the
+// user to wait, as does a callback, which exchanges no code; the limit refills
+// at connectRatePerSec.
+func TestConnectLinkIsRateLimited(t *testing.T) {
+	var exchanges atomic.Int32
+	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exchanges.Add(1)
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	}))
+	t.Cleanup(token.Close)
+	var mu sync.Mutex
+	clock := time.Now()
+	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	r := connectRuntime(t, token, now)
+	link := standInLink(t, r, connectAlice)
+	busy := func(name string, got *httptest.ResponseRecorder) {
+		t.Helper()
+		h := got.Header()
+		if got.Code != http.StatusTooManyRequests || !strings.Contains(got.Body.String(), "Wait a moment, then open the link again.") ||
+			h.Get("Location") != "" || len(h.Values("Set-Cookie")) != 0 || h.Get("Retry-After") == "" ||
+			h.Get("Cache-Control") != "no-store" || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") {
+			t.Fatalf("%s: status %d, header %v, body %s; want 429 and the wait page, and no sign-in", name, got.Code, h, got.Body.String())
+		}
+	}
+
+	var signIn started
+	for i := range connectBurst {
+		got := openLink(t, r, link)
+		if got.Code != http.StatusFound {
+			t.Fatalf("open %d of %d in an instant: status %d, want a sign-in", i+1, connectBurst, got.Code)
+		}
+		location, _ := url.Parse(got.Header().Get("Location"))
+		signIn = started{state: location.Query().Get("state"), cookie: got.Result().Cookies()[0]}
+	}
+	busy("an open past the burst", openLink(t, r, link))
+	busy("a callback past the burst", connectCallback(t, r, url.Values{"code": {"c"}, "state": {signIn.state}}, signIn.cookie))
+	if n := exchanges.Load(); n != 0 {
+		t.Fatalf("%d code exchanges past the burst, want none", n)
+	}
+
+	mu.Lock()
+	clock = clock.Add(time.Second / connectRatePerSec)
+	mu.Unlock()
+	if got := openLink(t, r, link); got.Code != http.StatusFound {
+		t.Fatalf("an open once the limit refilled: status %d, want a sign-in", got.Code)
+	}
+	busy("the open after", openLink(t, r, link))
+}
+
 // TestConnectLinkSealsItsUserInTheSignInCookie: the sign-in a link starts
 // carries the identity of the user the link is for in its cookie, sealed.
 func TestConnectLinkSealsItsUserInTheSignInCookie(t *testing.T) {
 	token := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(token.Close)
 	r := connectRuntime(t, token, time.Now)
-	for _, owner := range []identitybroker.Owner{connectAlice, connectBob} {
-		got := openLink(t, r, standInLink(t, r, owner))
+	for _, user := range []identitybroker.UpstreamSubject{connectAlice, connectBob} {
+		got := openLink(t, r, standInLink(t, r, user))
 		cookies := got.Result().Cookies()
 		if got.Code != http.StatusFound || len(cookies) != 1 {
-			t.Fatalf("%s's link: status %d, %d cookies", owner.Subject, got.Code, len(cookies))
+			t.Fatalf("%s's link: status %d, %d cookies", user.Value, got.Code, len(cookies))
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(cookies[0].Value)
-		if err != nil || bytes.Contains(raw, []byte(owner.Subject)) || bytes.Contains(raw, connectIdentity(owner)) {
-			t.Fatalf("%s's sign-in cookie shows the user (%v)", owner.Subject, err)
+		if err != nil || bytes.Contains(raw, []byte(user.Value)) || bytes.Contains(raw, connectIdentity(user)) {
+			t.Fatalf("%s's sign-in cookie shows the user (%v)", user.Value, err)
 		}
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://as2.example"+connectCallbackPath, nil)
 		request.AddCookie(&http.Cookie{Name: cookies[0].Name, Value: cookies[0].Value})
 		signIn, cause := r.openConnectCookie(request)
-		if cause != "" || !bytes.Equal(signIn.For, connectIdentity(owner)) {
-			t.Fatalf("%s's sign-in cookie carries %x (%s), want the link's user", owner.Subject, signIn.For, cause)
+		if cause != "" || !bytes.Equal(signIn.For, connectIdentity(user)) {
+			t.Fatalf("%s's sign-in cookie carries %x (%s), want the link's user", user.Value, signIn.For, cause)
 		}
 	}
 }
 
 // TestConnectCallbackChecksTheLinksUser: after the code exchange, the
-// callback shows the landing page only when the sub_id of AS-2's token is
-// the user the link is for. Another user, at the same IdP or another, gets
-// the different-account page, naming who signed in but not whom the link
-// is for; a token with no valid sub_id gets the failure page. The MCP
-// broker keeps nothing either way.
+// callback shows the landing page only when the upstream_subject of AS-2's
+// token is the user the link is for: the same issuer, identifying claim, and
+// value. Another user, the same value at another IdP or under another claim,
+// or the link's user named only by sub_id, gets the different-account page,
+// naming who signed in but not whom the link is for; a token with no valid
+// upstream_subject gets the failure page. The MCP broker keeps nothing
+// either way.
 func TestConnectCallbackChecksTheLinksUser(t *testing.T) {
 	var accessToken atomic.Value
 	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1028,12 +1150,17 @@ func TestConnectCallbackChecksTheLinksUser(t *testing.T) {
 	t.Cleanup(token.Close)
 	r := connectRuntime(t, token, time.Now)
 	bob := map[string]any{"name": "Bob", "email": "bob@example.com"}
-	claims := func(subID any) map[string]any {
+	claims := func(upstream any) map[string]any {
 		c := maps.Clone(bob)
-		if subID != nil {
-			c["sub_id"] = subID
+		if upstream != nil {
+			c[upstreamSubjectClaim] = upstream
 		}
 		return c
+	}
+	with := func(edit func(*identitybroker.UpstreamSubject)) map[string]any {
+		user := connectAlice
+		edit(&user)
+		return claims(upstreamSubjectValue(user))
 	}
 	for _, c := range []struct {
 		name   string
@@ -1041,13 +1168,19 @@ func TestConnectCallbackChecksTheLinksUser(t *testing.T) {
 		status int
 		want   string
 	}{
-		{"the link's user", map[string]any{"name": "Alice", "sub_id": subIDClaim(connectAlice)}, http.StatusOK, "Connected as Alice."},
-		{"another user", claims(subIDClaim(connectBob)), http.StatusForbidden, "You signed in as Bob (bob@example.com), which is not the account this link is for."},
-		{"the same subject at another IdP", claims(subIDClaim(identitybroker.Owner{Issuer: "https://other.example", Subject: connectAlice.Subject})), http.StatusForbidden, "This link is for a different account"},
-		{"no sub_id", claims(nil), http.StatusBadGateway, "Sign-in not completed"},
-		{"a sub_id of another format", claims(map[string]any{"format": "email", "email": "alice@example.com"}), http.StatusBadGateway, "Sign-in not completed"},
-		{"a sub_id without a subject", claims(map[string]any{"format": "iss_sub", "iss": connectAlice.Issuer}), http.StatusBadGateway, "Sign-in not completed"},
-		{"a sub_id that is not an object", claims(connectAlice.Subject), http.StatusBadGateway, "Sign-in not completed"},
+		{"the link's user", map[string]any{"name": "Alice", upstreamSubjectClaim: upstreamSubjectValue(connectAlice)}, http.StatusOK, "Connected as Alice."},
+		{"the link's user with a sub_id of their own at AS-2", map[string]any{"name": "Alice", upstreamSubjectClaim: upstreamSubjectValue(connectAlice),
+			"sub_id": map[string]any{"format": "iss_sub", "iss": connectAlice.Issuer, "sub": "pairwise-alice"}}, http.StatusOK, "Connected as Alice."},
+		{"another user", claims(upstreamSubjectValue(connectBob)), http.StatusForbidden, "You signed in as Bob (bob@example.com), which is not the account this link is for."},
+		{"the same value at another IdP", with(func(u *identitybroker.UpstreamSubject) { u.Issuer = "https://other.example" }), http.StatusForbidden, "This link is for a different account"},
+		{"the same value under another claim", with(func(u *identitybroker.UpstreamSubject) { u.Claim = "sub" }), http.StatusForbidden, "This link is for a different account"},
+		{"no upstream_subject", claims(nil), http.StatusBadGateway, "Sign-in not completed"},
+		{"the link's user by sub_id only", map[string]any{"name": "Alice", "sub_id": map[string]any{"format": "iss_sub", "iss": connectAlice.Issuer, "sub": connectAlice.Value}}, http.StatusBadGateway, "Sign-in not completed"},
+		{"an upstream_subject without a value", claims(map[string]any{"iss": connectAlice.Issuer, "claim": connectAlice.Claim}), http.StatusBadGateway, "Sign-in not completed"},
+		{"an upstream_subject with an empty claim", claims(map[string]any{"iss": connectAlice.Issuer, "claim": "", "value": connectAlice.Value}), http.StatusBadGateway, "Sign-in not completed"},
+		{"an upstream_subject whose value is not a string", claims(map[string]any{"iss": connectAlice.Issuer, "claim": connectAlice.Claim, "value": 7}), http.StatusBadGateway, "Sign-in not completed"},
+		{"an upstream_subject that is not an object", claims(connectAlice.Value), http.StatusBadGateway, "Sign-in not completed"},
+		{"a null upstream_subject", map[string]any{"name": "Bob", upstreamSubjectClaim: nil}, http.StatusBadGateway, "Sign-in not completed"},
 	} {
 		accessToken.Store(unsignedJWT(t, c.claims))
 		s := startConnect(t, r)
@@ -1056,7 +1189,7 @@ func TestConnectCallbackChecksTheLinksUser(t *testing.T) {
 		if got.Code != c.status || !strings.Contains(page, c.want) {
 			t.Fatalf("%s: status %d, body %s; want %d and %q", c.name, got.Code, page, c.status, c.want)
 		}
-		if c.status != http.StatusOK && (strings.Contains(page, "Connected") || strings.Contains(page, connectAlice.Subject)) {
+		if c.status != http.StatusOK && (strings.Contains(page, "Connected") || strings.Contains(page, connectAlice.Value)) {
 			t.Fatalf("%s: page %s connects or names the link's user", c.name, page)
 		}
 		if c.status == http.StatusForbidden && !strings.Contains(page, "Sign out of your company account in this browser, then open the link again.") {

@@ -858,8 +858,13 @@ func TestAuthorizeCallMapsRealAS2Refusals(t *testing.T) {
 		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSubjectUnknown, f.cred)
 		// AS-2 refuses an unknown user with access_denied and subject_unknown,
 		// which the broker reports as a failed precondition, the user's to
-		// fix by signing in at the gateway, and does not retry with a new
-		// ID-JAG.
+		// fix by signing in at the gateway, naming her as the refused ID-JAG's
+		// upstream_subject does, and does not retry with a new ID-JAG.
+		var brokerErr *identitybroker.Error
+		want := identitybroker.UpstreamSubject{Issuer: f.h.IdP.Issuer(), Claim: "sub", Value: identityharness.Alice}
+		if !errors.As(err, &brokerErr) || brokerErr.UpstreamSubject != want {
+			t.Fatalf("the refusal names %+v, want Alice's upstream subject %+v", brokerErr, want)
+		}
 		f.wantCounts(t, 1, 1)
 		r := requests(f.as2, identityharness.KindRedemption)[0]
 		reason := identitybroker.NewServerRefusal(r.Status, r.Code, r.Reason).Reason

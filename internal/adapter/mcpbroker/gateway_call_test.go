@@ -164,13 +164,13 @@ func (g testGateway) Resource() string         { return g.resource }
 func (g testGateway) HTTPClient() *http.Client { return g.client }
 func (testGateway) ConnectOrigin() string      { return testGatewayConnectOrigin }
 
-// ConnectLink is the gateway's connect link naming owner in plain text, so
+// ConnectLink is the gateway's connect link naming user in plain text, so
 // a test sees whom it was made for.
-func (g testGateway) ConnectLink(owner identitybroker.Owner) string {
+func (g testGateway) ConnectLink(user identitybroker.UpstreamSubject) string {
 	if g.connectLink == "" {
 		return ""
 	}
-	return g.connectLink + "?" + url.Values{"for": {owner.Issuer + " " + owner.Subject}}.Encode()
+	return g.connectLink + "?" + url.Values{"for": {user.Issuer + " " + user.Claim + " " + user.Value}}.Encode()
 }
 
 func (g testGateway) Route(backend, name string) (string, string, error) {
@@ -718,17 +718,24 @@ func TestGatewayCallURLElicitationFailsClosedWithLink(t *testing.T) {
 
 // TestGatewayCallForAUserWhoNeverSignedInAtTheGateway: the identity
 // broker's subject_unknown ends the call, unsent, with connection_required
-// carrying the gateway's connect link for the run's owner, and the log names
-// the broker's reason.
+// carrying the gateway's connect link for the user the refusal names, under
+// the identifying claim, not the run owner's sub_id; and the log names the
+// broker's reason but not the user.
 func TestGatewayCallForAUserWhoNeverSignedInAtTheGateway(t *testing.T) {
 	const base = "https://gateway.example/v1/mcp/broker/connect"
 	f := newGatewayFixture(t, gatewayFixtureOptions{connectLink: base})
-	link := testGateway{connectLink: base}.ConnectLink(gatewayTestOwner)
-	f.auth.script = []error{identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "unknown")}
+	user := identitybroker.UpstreamSubject{Issuer: gatewayTestOwner.Issuer, Claim: "oid", Value: "oid-of-alice"}
+	link := testGateway{connectLink: base}.ConnectLink(user)
+	unknown := identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "unknown")
+	unknown.UpstreamSubject = user
+	f.auth.script = []error{unknown}
 	res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
 	wantRow(t, res, err, outcomeNeverSignedIn(link))
 	if !strings.Contains(res.Content, link) {
-		t.Fatalf("result %q, want the connect link for the run's owner", res.Content)
+		t.Fatalf("result %q, want the connect link for the refusal's user", res.Content)
+	}
+	if strings.Contains(f.diag.String(), user.Value) {
+		t.Fatalf("diagnostics %s name the user's identifying claim", f.diag.String())
 	}
 	if calls := f.g.Calls(); len(calls) != 0 {
 		t.Fatalf("gateway received %d requests", len(calls))
@@ -1358,8 +1365,9 @@ func TestToolHiveProcessInstallsTheEmbeddedGateway(t *testing.T) {
 	}
 	// Without AS-2's trust in AS-1 there is no connect link, but a backend's
 	// connect links are still shown only on AS-2's issuer's origin.
-	if gw.ConnectOrigin() != strings.TrimSuffix(as2TestIssuer, toolHiveBasePath) || gw.ConnectLink(gatewayTestOwner) != "" {
-		t.Fatalf("gateway connect origin %q, link %q; want AS-2's issuer's origin and no link", gw.ConnectOrigin(), gw.ConnectLink(gatewayTestOwner))
+	alice := identitybroker.UpstreamSubject{Issuer: gatewayTestOwner.Issuer, Claim: "oid", Value: "oid-of-alice"}
+	if gw.ConnectOrigin() != strings.TrimSuffix(as2TestIssuer, toolHiveBasePath) || gw.ConnectLink(alice) != "" {
+		t.Fatalf("gateway connect origin %q, link %q; want AS-2's issuer's origin and no link", gw.ConnectOrigin(), gw.ConnectLink(alice))
 	}
 	if server, routed, err := gw.Route("private", "mcp__private__echo"); server != "private" || routed != "private.echo" || err != nil {
 		t.Fatalf("Route = %q, %q, %v", server, routed, err)

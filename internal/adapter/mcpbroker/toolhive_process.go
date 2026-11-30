@@ -195,7 +195,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		return nil, err
 	}
 	var connectClient *oauthRoute
-	if trust != nil {
+	if trust != nil && config.ConnectTokenClient != nil {
 		if connectClient, err = newToolHiveConnectClient(issuer, resource); err != nil {
 			return nil, err
 		}
@@ -212,7 +212,6 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	catalogue := &Catalogue{routes: routes}
 	caller := anonymousCaller(construction.anonymous)
 	runtimeOptions := append([]Option(nil), options.runtimeOptions...)
-	runtimeOptions = append(runtimeOptions, config.TestSeam.runtimeOptions()...)
 	runtimeOptions = append(runtimeOptions,
 		withDiagnostics(diag),
 		WithAuthorizedCaller(toolHiveProtectedCaller(issuer+"/mcp", options.brokerHTTPClient, diag)),
@@ -347,21 +346,26 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
-			// ToolHive's own consent page is skipped only for the connect
-			// client, whose tokens Mecatl discards: its callback delivers a code
-			// only to the browser that opened the connect link. A crafted
-			// authorize URL for this client still connects the providers of
-			// whoever signs in, under their own user, before any callback (see
-			// the shortcut in connect.go). The protected client keeps the
-			// page: its callback is not bound to the browser that started its
-			// authorization. The company IdP and each provider still show theirs.
-			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{connectClient.clientID}))
+			if connectClient != nil {
+				// ToolHive's own consent page is skipped only for the connect
+				// client, whose tokens Mecatl discards: its callback delivers a
+				// code only to the browser that opened the connect link. A
+				// crafted authorize URL for this client still connects the
+				// providers of whoever signs in, under their own user, before
+				// any callback (see the shortcut in connect.go). The protected
+				// client keeps the page: its callback is not bound to the
+				// browser that started its authorization. The company IdP and
+				// each provider still show theirs.
+				authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{connectClient.clientID}))
+			}
 			// Sign-ins for the vMCP, the connect link's among them, get tokens
-			// naming the user's company identity in sub_id: the company IdP's
-			// issuer and subject, as AS-1's tokens, and so session owners,
-			// name them. The connect callback checks the user the link is for
-			// against it. Only Mecatl's own clients sign in for the vMCP, which
-			// is first-party; AS-2 has no dynamic client registration.
+			// naming the user's company identity in upstream_subject: the
+			// company IdP's issuer and the identifying claim's name and value,
+			// as the ID-JAGs from AS-1 name them. The connect callback checks
+			// the user the link is for against it. ToolHive discloses sub_id
+			// with it, which nothing reads. Only Mecatl's own clients sign in
+			// for the vMCP, which is first-party; AS-2 has no dynamic client
+			// registration.
 			authOptions = append(authOptions, runner.WithSubjectIdentifierAudiences([]string{resource}))
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
@@ -444,11 +448,6 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return rollback(fmt.Errorf("mcpbroker: create vMCP handler: %w", err))
 	}
-	if connectClient != nil {
-		if err := runtime.enableConnect(connectClient); err != nil {
-			return rollback(fmt.Errorf("mcpbroker: create the connect link's key: %w", err))
-		}
-	}
 	if as2 && config.GatewayCalls != nil {
 		if config.EmbeddedGatewayClient == nil {
 			return rollback(fmt.Errorf("%w: gateway calls need an HTTP client for the vMCP", ErrInvalidCatalogue))
@@ -508,6 +507,17 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		process.CallbackPath = callbackPath
 	}
 	if connectClient != nil {
+		// The callback exchanges its codes with AS-2 in process: AS-2's
+		// issuer host may resolve, from this process, to an address the
+		// hardened OAuth token client refuses, behind a certificate it does
+		// not trust.
+		tokenClient, err := config.ConnectTokenClient(process.AS2.Handler(), process.AS2.TokenEndpoint)
+		if err != nil {
+			return rollback(fmt.Errorf("mcpbroker: create the connect link's token client: %w", err))
+		}
+		if err := runtime.enableConnect(connectClient, tokenClient); err != nil {
+			return rollback(fmt.Errorf("mcpbroker: create the connect link's key: %w", err))
+		}
 		process.Handlers.Connect = runtime.connectHandler()
 		process.Handlers.ConnectCallback = runtime.connectCallbackHandler()
 	}

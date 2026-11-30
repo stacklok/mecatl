@@ -133,6 +133,25 @@ type Error struct {
 	Code   Code
 	Reason Reason
 	Detail string
+	// UpstreamSubject is set only with ReasonSubjectUnknown: the user the
+	// gateway's authorization server does not know, as the refused ID-JAG
+	// named them; zero when the ID-JAG named nobody completely. It is
+	// personal data, so it stays out of logs and Detail.
+	UpstreamSubject UpstreamSubject
+}
+
+// UpstreamSubject is a user's company identity under the gateway's
+// identifying claim, the same for the user at every application registration
+// of the company IdP: the IdP's issuer, the claim's name, such as oid, and
+// its value. An ID-JAG carries it as upstream_subject, and the gateway's
+// authorization server finds its local user by it.
+type UpstreamSubject struct {
+	Issuer, Claim, Value string
+}
+
+// Complete reports whether every part of s is set.
+func (s UpstreamSubject) Complete() bool {
+	return s.Issuer != "" && s.Claim != "" && s.Value != ""
 }
 
 // NewError returns an *Error. reason may be empty.
