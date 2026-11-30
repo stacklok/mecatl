@@ -233,6 +233,7 @@ func (g *gatewayCall) request(cred agentcredential.Credential, rejectedAttemptID
 		SessionID:         cred.BrokerSessionID,
 		Credential:        cred.Token,
 		OperationID:       g.op,
+		ToolCallID:        string(g.call.ID),
 		RunID:             g.agentRun.ID,
 		DelegationID:      g.delegationID,
 		RunOwner:          g.agentRun.Owner,

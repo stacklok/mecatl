@@ -424,6 +424,7 @@ func TestIdentityBrokerGatewayCallAgainstRealAS1(t *testing.T) {
 		return built.IdentityBroker.AuthorizeCall(t.Context(), identitybroker.AuthorizeCallRequest{
 			SessionID: opened.ID, Credential: agent.Credential, OperationID: operation, RunID: "R1", RunOwner: opened.Owner,
 			Method: identitybroker.MethodToolsCall, Server: "calendar", Tool: "calendar.echo", ArgumentsSHA256: strings.Repeat("ab", 32),
+			ToolCallID: "toolu_" + operation,
 		})
 	}
 	first, err := call("op-1")
@@ -1081,6 +1082,7 @@ func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
 		return built.IdentityBroker.AuthorizeCall(t.Context(), identitybroker.AuthorizeCallRequest{
 			SessionID: opened.ID, Credential: reg.Credential, OperationID: operation, RunID: "R1", RunOwner: owner,
 			Method: identitybroker.MethodToolsCall, Server: "calendar", Tool: "calendar.echo", ArgumentsSHA256: strings.Repeat("ab", 32),
+			ToolCallID: "toolu_" + operation,
 		})
 	}
 	// AS-2 resolves only users signed in at it, so it refuses the ID-JAG

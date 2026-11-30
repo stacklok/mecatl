@@ -508,6 +508,12 @@ type AuthorizeCallRequest struct {
 	Credential Token
 	// OperationID identifies this call.
 	OperationID string
+	// ToolCallID is the ID of the model's tool call this call serves, as
+	// the acting agent's host session records it. With the host session and
+	// incarnation in the acting agent's registration, it names the point in
+	// the transcript where the call was made (audit.md, "Transcript point").
+	// Required for tools/call; a tools/list carries none.
+	ToolCallID string
 	// RunID is the run the call belongs to.
 	RunID string
 	// DelegationID is the delegation the run acts under; empty for a root
@@ -564,9 +570,12 @@ func (r AuthorizeCallRequest) Validate() error {
 		if !isSHA256Hex(r.ArgumentsSHA256) {
 			return invalid("a tools/call must carry its arguments' SHA-256 as 64 lowercase hex characters")
 		}
+		if !isToken(r.ToolCallID) {
+			return invalid("a tools/call must name its tool call ID in printable text without spaces")
+		}
 	case MethodToolsList:
-		if r.Tool != "" || r.ArgumentsSHA256 != "" {
-			return invalid("a tools/list carries no tool and no arguments hash")
+		if r.Tool != "" || r.ArgumentsSHA256 != "" || r.ToolCallID != "" {
+			return invalid("a tools/list carries no tool, no arguments hash, and no tool call ID")
 		}
 	default:
 		return invalid(fmt.Sprintf("method %q is not supported", r.Method))

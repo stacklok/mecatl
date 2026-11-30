@@ -126,9 +126,9 @@ func runSessions(t *testing.T, factory serviceFactory) {
 		if !got.GatewayToken.IsZero() {
 			t.Fatal("a refused AuthorizeCall returned a gateway token")
 		}
-		// A tools/list carries no tool and no arguments hash.
+		// A tools/list carries no tool, no arguments hash, and no tool call ID.
 		list := authorizeRequest(s.ID)
-		list.Method, list.Tool, list.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+		list.Method, list.Tool, list.ArgumentsSHA256, list.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 		_, err = svc.AuthorizeCall(ctx, list)
 		wantError(t, "AuthorizeCall listing tools in a session without a grant", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant)
 	})
@@ -369,17 +369,22 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 			r.ArgumentsSHA256 = strings.ToUpper(r.ArgumentsSHA256)
 		},
 		"a list naming a tool": func(r *identitybroker.AuthorizeCallRequest) {
-			r.Method, r.ArgumentsSHA256 = identitybroker.MethodToolsList, ""
+			r.Method, r.ArgumentsSHA256, r.ToolCallID = identitybroker.MethodToolsList, "", ""
 		},
 		"a list carrying an arguments hash": func(r *identitybroker.AuthorizeCallRequest) {
-			r.Method, r.Tool = identitybroker.MethodToolsList, ""
+			r.Method, r.Tool, r.ToolCallID = identitybroker.MethodToolsList, "", ""
 		},
-		"no method":         func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
-		"an unknown method": func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },
-		"no run":            func(r *identitybroker.AuthorizeCallRequest) { r.RunID = "" },
-		"no run owner":      func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner = identitybroker.Owner{} },
-		"a bad run owner":   func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner.Subject = "alice 204" },
-		"a bad delegation":  func(r *identitybroker.AuthorizeCallRequest) { r.DelegationID = "D 1" },
+		"a list carrying a tool call ID": func(r *identitybroker.AuthorizeCallRequest) {
+			r.Method, r.Tool, r.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+		},
+		"no tool call ID":             func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "" },
+		"a tool call ID with a space": func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "call 1" },
+		"no method":                   func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
+		"an unknown method":           func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },
+		"no run":                      func(r *identitybroker.AuthorizeCallRequest) { r.RunID = "" },
+		"no run owner":                func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner = identitybroker.Owner{} },
+		"a bad run owner":             func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner.Subject = "alice 204" },
+		"a bad delegation":            func(r *identitybroker.AuthorizeCallRequest) { r.DelegationID = "D 1" },
 		"a bad rejected attempt": func(r *identitybroker.AuthorizeCallRequest) {
 			r.RejectedAttemptID = "att\x00"
 		},

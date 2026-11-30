@@ -560,7 +560,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 		SessionID:    s.ID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
 		UserRecord: userRecord, User: user,
 		RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner,
-		OperationID: req.OperationID, RejectedAttemptID: req.RejectedAttemptID,
+		OperationID: req.OperationID, RejectedAttemptID: req.RejectedAttemptID, ToolCallID: req.ToolCallID,
 		Method: req.Method, Server: req.Server, Tool: req.Tool, ArgumentsSHA256: req.ArgumentsSHA256,
 	}
 }

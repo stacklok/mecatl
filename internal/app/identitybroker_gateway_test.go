@@ -204,7 +204,7 @@ func (g *gatewayBuild) call(s identitybroker.Session, cred identitybroker.Token)
 	return identitybroker.AuthorizeCallRequest{
 		SessionID: s.ID, Credential: cred, OperationID: "op-1", RunID: "R42", RunOwner: g.owner(),
 		Method: identitybroker.MethodToolsCall, Server: gatewayTestServer, Tool: "calendar.list_events",
-		ArgumentsSHA256: strings.Repeat("ab", 32),
+		ArgumentsSHA256: strings.Repeat("ab", 32), ToolCallID: "toolu_1",
 	}
 }
 

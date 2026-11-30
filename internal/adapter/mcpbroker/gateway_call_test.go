@@ -531,7 +531,7 @@ func TestGatewayCallSendsTokenAndMeta(t *testing.T) {
 	op := operationID(gatewayTestSession, gatewayTestSession, "call-1")
 	reqs := f.auth.calls()
 	want := identitybroker.AuthorizeCallRequest{
-		SessionID: "bs_test", OperationID: op, RunID: gatewayTestRun,
+		SessionID: "bs_test", OperationID: op, ToolCallID: "call-1", RunID: gatewayTestRun,
 		RunOwner: gatewayTestOwner,
 		Method:   identitybroker.MethodToolsCall, Server: "github", Tool: gatewayTestRouted,
 		ArgumentsSHA256: testHash(t, gatewayTestArgs),

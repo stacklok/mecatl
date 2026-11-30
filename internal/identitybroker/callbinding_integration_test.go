@@ -122,7 +122,7 @@ func (f *harnessFixture) calendarCall(t *testing.T, op, tool, args string) ident
 // calendarListing is a tools/list of the calendar backend, for operation op.
 func (f *harnessFixture) calendarListing(op string) identitybroker.AuthorizeCallRequest {
 	req := ownerCall(f.s, f.cred)
-	req.OperationID, req.Method, req.Server, req.Tool, req.ArgumentsSHA256 = op, identitybroker.MethodToolsList, "calendar", "", ""
+	req.OperationID, req.Method, req.Server, req.Tool, req.ArgumentsSHA256, req.ToolCallID = op, identitybroker.MethodToolsList, "calendar", "", "", ""
 	return req
 }
 
