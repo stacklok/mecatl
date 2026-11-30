@@ -52,6 +52,18 @@ func TestGatewayTokenSubjects(t *testing.T) {
 		mutate(e)
 		return claims([]any{e})
 	}
+	// without and withJTI are a tool call's claims, which the call binding
+	// cannot read: it needs iss, exp, and a jti without a NUL.
+	without := func(claim string) map[string]any {
+		c := claims([]any{callEntry()})
+		delete(c, claim)
+		return c
+	}
+	withJTI := func(jti string) map[string]any {
+		c := claims([]any{callEntry()})
+		c["jti"] = jti
+		return c
+	}
 	both := map[string]string{subjectGatewayTokenJTI: "tok-1", subjectOperationID: "op-1"}
 	jtiOnly := map[string]string{subjectGatewayTokenJTI: "tok-1"}
 	for name, tc := range map[string]struct {
@@ -80,6 +92,9 @@ func TestGatewayTokenSubjects(t *testing.T) {
 			return c
 		}(), nil},
 		"entry the call binding refuses": {withEntry(func(e map[string]any) { e["arguments_sha256"] = "ab12" }), jtiOnly},
+		"no iss":                         {without("iss"), jtiOnly},
+		"no exp":                         {without("exp"), jtiOnly},
+		"jti with a NUL":                 {withJTI("tok\x001"), map[string]string{subjectGatewayTokenJTI: "tok\x001"}},
 		"neither":                        {map[string]any{"sub": "alice"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
