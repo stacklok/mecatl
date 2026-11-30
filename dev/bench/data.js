@@ -421760,6 +421760,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796055603996,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "068bea90f5aea40cec29481c1f358fca644a0a6f",
+          "message": "test(as1server): wait for the storage cleanup goroutine to exit (#3035)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T18:13:26+01:00",
+          "tree_id": "eafe9a42987c04f61b134f10154d6f109109dcb6",
+          "url": "https://github.com/stacklok/mecatl/commit/068bea90f5aea40cec29481c1f358fca644a0a6f"
+        },
+        "date": 1796059589702,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -608268,6 +608302,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796059583000,
+  "lastUpdate": 1796059590540,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
