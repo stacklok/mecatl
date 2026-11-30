@@ -128,14 +128,25 @@ ID, or worktree selector. Omitted `execution` binds the deployment default;
 `execution.none` selects a file-less session and `execution.template` selects
 an operator-owned `{id,revision}`. Invalid selections never fall back to the
 default. The response and `GetSession` expose bounded `PlacementMetadata` and
-effective `session_capabilities.execution_files` and `built_in_shell`. The exact
+the effective `session_capabilities.execution` list (`filesystem`,
+`foreground-command`); clients ignore unknown names. Leave
+`execution.template.capabilities` empty to use the template's capabilities
+narrowed by deployment configuration. A non-empty list is honored exactly or
+refused, never narrowed: an unknown or repeated name returns `INVALID_ARGUMENT`,
+and a request the server can't honor returns `FAILED_PRECONDITION`. Sessions
+must list both names, because file-only sessions aren't supported yet. The
+server also refuses the request on a `--no-shell` deployment, for a template
+that doesn't declare a name, for an agent definition or debug target that
+doesn't allow it, and on a placement that can't enforce capabilities, such as
+local, worktree, or microVM placements. Resume keeps the session's recorded
+capabilities; `/clear` and fork successors request the source's. The exact
 `EnvironmentRef{Kind, ID, Revision}` stays private and is reattached at run entry.
 
 `ListExecutionTemplates` is an authenticated, optional catalog. Check both
 `features` contains `execution_templates` and
 `capabilities.execution_templates` before listing. It returns at most 64 eligible
 inert display rows (`template`, `name`, `description`, `display_token`,
-`extensions`) plus a revision of the caller-filtered inventory. An empty list
+`extensions`, and the declared `capabilities`) plus a revision of the caller-filtered inventory. An empty list
 means enabled but nothing eligible; disabled returns `UNIMPLEMENTED`, unavailable
 returns `UNAVAILABLE`. A list is not a reservation. The host checks the verified
 owner principal under its operator policy; the private mTLS provider separately
@@ -179,6 +190,20 @@ consecutive-failure limit keep the inherited value. `execution.none` further
 removes filesystem and shell access; project memory is unavailable without a
 filesystem.
 
+A bound root gets no MCP broker tools until `mecak8s` routes servers through
+the identity broker's gateway, which it refuses until the gateway's
+authorization server accepts AS-1's tokens; see
+[Declare the embedded gateway](/operating/mecak8s/identity-and-client-access.md#declare-the-embedded-gateway).
+Once it does, with the identity broker and the MCP broker on, the bound root
+gets the gateway tools of each server its definition's `mcpServers` names by
+reference, minus each tool its `disallowedTools` names, and no other MCP broker
+tool. An inline server entry and the definition's `tools` list add no gateway
+tools. It gets only the tools a server declares in
+`mcp.servers[].auth.oauth.tools`, because a bound session cannot use workspace
+enrollment, which discovers the tools of a server that declares none. The
+broker registers the root under its definition and refuses a gateway call
+outside that definition's limit.
+
 Provider/model selection for a bound root follows these five cases:
 
 |Request selector|Result|
@@ -217,8 +242,9 @@ identity, and it does not record the definition's source or revision. Fork and
 clear create new sessions, and an existing bound session is never silently
 rebuilt from a different definition after restart. The authority ceiling bounds
 what a session can be granted; it is not an access-control or revocation
-mechanism. This feature adds no definition-specific access controls, no
-credentialed agent-instance registration, and no broker-side enforcement.
+mechanism. This feature adds no definition-specific access controls. Only the
+identity broker, when it is on, checks the bound root's gateway calls against
+its definition, as above.
 
 ### Dedicated debugger creation
 

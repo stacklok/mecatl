@@ -12,7 +12,35 @@ provider:
   #   - name: provider-client-roots
   #     items: [{key: ca.crt, path: clients.pem}]
   securityManifest: ""
+  # Platform-issued client certificate the provider presents to executor Pods.
+  # Executors trust only the CA bundle and URI SAN configured here.
+  executorClientTLS:
+    # Secret holding the provider's client certificate and key.
+    secretName: ""
+    certificateKey: tls.crt
+    privateKeyKey: tls.key
+    # Exact URI SAN of that certificate, for example
+    # spiffe://example.org/mecatl-execution/provider.
+    uri: ""
+    # Secret holding the CA bundle executors verify the provider against, for
+    # example a trust-manager Bundle target. It must not be secretName: nodes
+    # can read every Secret their Pods reference.
+    caSecretName: ""
+    caKey: ca.crt
   securityReloadInterval: 2s
+  # How often the provider reauthorizes each forwarded file or command call,
+  # closing it once revocation, a lapsed run claim, a revoked template, or a
+  # client policy change would refuse it. Allowed range: 1s to 1m.
+  policyRecheckInterval: 10s
+  # Keepalive between the provider and executor Pods, each 1s to 600s or 1m to
+  # 10m, in whole seconds or minutes. An executor pings after `interval` without
+  # traffic and, when no reply arrives within `timeout`, closes the connection
+  # and stops every command it carried. The provider pings with the same
+  # settings, at most every 10s. Changes apply to executor Pods created
+  # afterwards.
+  executorKeepalive:
+    interval: 10s
+    timeout: 10s
   maxConcurrentStreams: 64
   maxConcurrentRPCs: 128
   maxConcurrentRPCsPerClient: 32
@@ -64,7 +92,8 @@ maintenance:
 
 # Each revision key must be v1- plus the lowercase SHA-256 of
 # "mecatl/execution-template/v1\0" followed by encoding/json of the
-# validated Go ProfileSpec. Keep historical execution definitions for retained
+# validated Go ProfileSpec, with capabilities sorted and an absent list encoded
+# as both. Keep historical execution definitions for retained
 # allocations; display and deprecation/revocation policy may change independently.
 # maxEnvironments is a positive ID-level quota outside the recipe hash. Lowering
 # it below current usage blocks new reservations without evicting allocations.
@@ -96,3 +125,7 @@ maintenance:
 #           maxFileBytes: 5242880
 #           maxCommandBytes: 1048576
 #           maxCommandDuration: 5m
+#           # Optional. The most a session on this revision can get:
+#           # filesystem (file tools) and foreground-command (Shell). Absent
+#           # means both; a set list must name both, in any order.
+#           capabilities: [filesystem, foreground-command]

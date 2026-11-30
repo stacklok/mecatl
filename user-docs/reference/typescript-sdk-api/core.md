@@ -2126,18 +2126,12 @@ Operator-projected eligible revision; never a recipe or execution authority.
 export interface ExecutionTemplateInfo
 ```
 
-<Heading as="h4" id="api-executiontemplateinfo-declaredbuiltinshell-propertysignature"><code>ExecutionTemplateInfo.declaredBuiltInShell</code></Heading>
+<Heading as="h4" id="api-executiontemplateinfo-capabilities-propertysignature"><code>ExecutionTemplateInfo.capabilities</code></Heading>
+
+Declared, not the effective capabilities of a bound session.
 
 ```ts
-readonly declaredBuiltInShell: boolean;
-```
-
-<Heading as="h4" id="api-executiontemplateinfo-declaredexecutionfiles-propertysignature"><code>ExecutionTemplateInfo.declaredExecutionFiles</code></Heading>
-
-Declared affordances, not the effective capabilities of a bound session.
-
-```ts
-readonly declaredExecutionFiles: boolean;
+readonly capabilities: readonly string[];
 ```
 
 <Heading as="h4" id="api-executiontemplateinfo-description-propertysignature"><code>ExecutionTemplateInfo.description</code></Heading>
@@ -5043,16 +5037,12 @@ export interface SessionCapabilities
 readonly audio: boolean;
 ```
 
-<Heading as="h4" id="api-sessioncapabilities-builtinshell-propertysignature"><code>SessionCapabilities.builtInShell</code></Heading>
+<Heading as="h4" id="api-sessioncapabilities-execution-propertysignature"><code>SessionCapabilities.execution</code></Heading>
+
+Effective execution capabilities.
 
 ```ts
-readonly builtInShell: boolean;
-```
-
-<Heading as="h4" id="api-sessioncapabilities-executionfiles-propertysignature"><code>SessionCapabilities.executionFiles</code></Heading>
-
-```ts
-readonly executionFiles: boolean;
+readonly execution: readonly string[];
 ```
 
 <Heading as="h4" id="api-sessioncapabilities-image-propertysignature"><code>SessionCapabilities.image</code></Heading>
@@ -5277,8 +5267,18 @@ readonly providerId: string;
 
 <Heading as="h4" id="api-sessionresolvedmodel-reasoningeffort-propertysignature"><code>SessionResolvedModel.reasoningEffort</code></Heading>
 
+The reasoning effort requests for the session's model carry; absent when none is sent.
+
 ```ts
 readonly reasoningEffort?: string;
+```
+
+<Heading as="h4" id="api-sessionresolvedmodel-requestedreasoningeffort-propertysignature"><code>SessionResolvedModel.requestedReasoningEffort</code></Heading>
+
+The reasoning effort the session asks for; absent for Auto. It differs from `reasoningEffort` when the model doesn't accept the level. Servers without the `model_effort_levels` feature never report it.
+
+```ts
+readonly requestedReasoningEffort?: string;
 ```
 
 <Heading as="h3" id="api-sessions-interface"><code>Sessions</code></Heading>
@@ -7444,7 +7444,7 @@ MECATL_ATTACH_FILTERED_KINDS: readonly ["approval", "compaction.archive", "netwo
 Stable server error codes, kept in parity with the Go registry.
 
 ```ts
-MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_disabled", "schedule_exhausted", "schedule_not_found", "schedule_not_leader", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"]
+MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "bearer_rejected", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_session_refused", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_disabled", "schedule_exhausted", "schedule_not_found", "schedule_not_leader", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "sign_in_required", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"]
 ```
 
 <Heading as="h3" id="api-mecatl-event-kinds-variable"><code>MECATL_EVENT_KINDS</code></Heading>
@@ -7498,6 +7498,7 @@ ServerFeature: {
     readonly ExecutionTemplates: "execution_templates";
     readonly HttpSteer: "http_steer";
     readonly McpServersOnCreate: "mcp_servers_on_create";
+    readonly ModelEffortLevels: "model_effort_levels";
     readonly PromptFreeControls: "prompt_free_controls";
     readonly RefusedModeRecovery: "refused_mode_recovery";
     readonly ServerInfo: "server_info";
@@ -7564,7 +7565,7 @@ StreamProgress: {
 The API major implemented by this SDK.
 
 ```ts
-SUPPORTED_API_MAJOR = 1
+SUPPORTED_API_MAJOR = 2
 ```
 
 <Heading as="h3" id="api-workspaceenrollmentstatus-variable"><code>WorkspaceEnrollmentStatus</code></Heading>

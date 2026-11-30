@@ -6,36 +6,96 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
+	"sync"
 	"testing"
 
+	"google.golang.org/grpc"
+
+	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/fsconformance"
 	"github.com/stacklok/mecatl/engine/adapter/fstools"
+	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/osfs"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executionexecutor"
+	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
+	"github.com/stacklok/mecatl/internal/executorrpc/fileserver"
+	"github.com/stacklok/mecatl/internal/executorrpc/memexecutor"
 )
 
-type executorBackend struct {
-	integrationBackend
-	executor *executionexecutor.Executor
-}
-
-func (b *executorBackend) File(ctx context.Context, _, _ string, q executionenv.FileRequest) (executionenv.FileResponse, error) {
-	r, err := b.executor.Execute(ctx, executionenv.ExecutorRequest{Operation: q.Operation, Path: q.Path, Destination: q.Destination, Pattern: q.Pattern, Data: q.Data, Version: q.Version, Limit: q.Limit})
-	return r.FileResponse, err
+// osfsExecutor serves the executor Files service over osfs at root.
+func osfsExecutor(t *testing.T, root string) grpc.ClientConnInterface {
+	t.Helper()
+	ws, err := osfs.NewWorkspace(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := fileserver.New(
+		ws,
+		fileserver.WithMaxFileBytes(executionenv.MaxFileBytes),
+		fileserver.WithMaxResults(executionenv.MaxListEntries),
+		fileserver.WithMaxPathBytes(executionenv.MaxPathBytes),
+		fileserver.WithPathEscapeErrors(osfs.ErrPathEscape),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serveExecutor(t, func(s *grpc.Server) { executorv1.RegisterFileServiceServer(s, srv) })
 }
 
 func remoteExecutorEnvironment(t *testing.T) tool.Environment {
 	t.Helper()
-	x, err := executionexecutor.New(t.TempDir(), executionexecutor.Limits{})
+	fx := startFixture(t, &integrationBackend{}, nil, osfsExecutor(t, t.TempDir()))
+	t.Cleanup(fx.stop)
+	return acquireRemoteRun(t, fx)
+}
+
+type recordingFiles struct {
+	*fileserver.Server
+	mu       sync.Mutex
+	contexts []*executorv1.RequestContext
+}
+
+func (r *recordingFiles) StatFile(
+	ctx context.Context,
+	req *executorv1.StatFileRequest,
+) (*executorv1.StatFileResponse, error) {
+	r.mu.Lock()
+	r.contexts = append(r.contexts, req.GetContext())
+	r.mu.Unlock()
+	return r.Server.StatFile(ctx, req)
+}
+
+func executorServicesEnvironment(
+	t *testing.T,
+	runner *memexecutor.Runner,
+) (tool.Environment, *recordingFiles) {
+	t.Helper()
+	srv, err := fileserver.New(
+		memfs.NewWorkspace(remoteRoot),
+		fileserver.WithPathEscapeErrors(memfs.ErrPathEscape),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = x.Close() })
-	fx := startFixture(t, &executorBackend{executor: x}, nil)
+	files := &recordingFiles{Server: srv}
+	commands, err := commandserver.New(runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := serveExecutor(t, func(s *grpc.Server) {
+		executorv1.RegisterFileServiceServer(s, files)
+		executorv1.RegisterCommandServiceServer(s, commands)
+	})
+	fx := startFixture(t, &integrationBackend{}, nil, executor)
 	t.Cleanup(fx.stop)
+	return acquireRemoteRun(t, fx), files
+}
+
+func acquireRemoteRun(t *testing.T, fx grpcFixture) tool.Environment {
+	t.Helper()
 	client, err := New(fx.endpoint, fx.clientTLS)
 	if err != nil {
 		t.Fatal(err)
@@ -46,14 +106,23 @@ func remoteExecutorEnvironment(t *testing.T) tool.Environment {
 		t.Fatal(err)
 	}
 	principal := &session.Principal{Issuer: "issuer", Subject: "alice", GrantType: session.GrantTypeUser}
-	binding, err := provider.Bind(t.Context(), server.PlacementBindRequest{Selector: server.DefaultPlacement(), Principal: principal, BindingID: "files"})
+	binding, err := provider.Bind(t.Context(), server.PlacementBindRequest{
+		Selector:  server.DefaultPlacement(),
+		Principal: principal,
+		BindingID: "files",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := binding.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	handle, err := provider.AcquireRun(t.Context(), server.ExecutionRunRequest{Ref: binding.Ref, Principal: principal, BindingID: "files", RunID: "run-files"})
+	handle, err := provider.AcquireRun(t.Context(), server.ExecutionRunRequest{
+		Ref:       binding.Ref,
+		Principal: principal,
+		BindingID: "files",
+		RunID:     "run-files",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,14 +130,56 @@ func remoteExecutorEnvironment(t *testing.T) tool.Environment {
 	return handle.Environment()
 }
 
+var remoteTransports = map[string]func(t *testing.T) tool.Environment{
+	"OSFS": remoteExecutorEnvironment,
+	"MemFS": func(t *testing.T) tool.Environment {
+		env, _ := executorServicesEnvironment(t, memexecutor.NewRunner())
+		return env
+	},
+}
+
 func TestRemoteWorkspaceConformanceThroughSignedGRPC(t *testing.T) {
-	factory := func(t *testing.T) tool.Workspace { return remoteExecutorEnvironment(t).Workspace() }
-	fsconformance.Run(t, factory)
-	fsconformance.RunNamespace(t, factory)
+	for name, environment := range remoteTransports {
+		t.Run(name, func(t *testing.T) {
+			factory := func(t *testing.T) tool.Workspace { return environment(t).Workspace() }
+			fsconformance.Run(t, factory)
+			fsconformance.RunNamespace(t, factory)
+		})
+	}
+}
+
+func TestProxiedCallsCarryTheRunClaim(t *testing.T) {
+	runner := memexecutor.NewRunner()
+	runner.Script("echo hi", memexecutor.Exit("hi\n", "", 0))
+	env, files := executorServicesEnvironment(t, runner)
+	if _, err := env.Workspace().Stat(t.Context(), "absent"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Stat = %v, want not found", err)
+	}
+	files.mu.Lock()
+	got := files.contexts
+	files.mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("server saw %d contexts, want 1", len(got))
+	}
+	rc := got[0]
+	if rc.GetOwner().GetSubject() != "alice" || rc.GetBindingId() != "files" ||
+		rc.GetRunId() != "run-files" || rc.GetClaimId() != "claim" || rc.GetEpoch() == 0 ||
+		rc.GetGrantGeneration() != 1 || rc.GetEnvironment().GetId() == "" {
+		t.Fatalf("request context = %v, want the run claim", rc)
+	}
+	res, err := env.CommandRunner().Run(t.Context(), "echo hi")
+	if err != nil || res.Stdout != "hi\n" {
+		t.Fatalf("Run = %+v, %v", res, err)
+	}
 }
 
 func TestRemoteFileToolsPreserveLedgerAndNamespaceContracts(t *testing.T) {
-	env := remoteExecutorEnvironment(t)
+	for name, environment := range remoteTransports {
+		t.Run(name, func(t *testing.T) { testRemoteFileTools(t, environment(t)) })
+	}
+}
+
+func testRemoteFileTools(t *testing.T, env tool.Environment) {
 	ctx := t.Context()
 	call := func(body tool.Tool, args string, wantError bool, contains string) {
 		t.Helper()

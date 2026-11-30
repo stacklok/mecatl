@@ -49,8 +49,9 @@ Flags:
         API default of 5m elsewhere; set 5m for cheaper cache writes. Other values are
         ignored with a warning.
   --api-key-file string
-        provider credentials YAML path (default: $XDG_CONFIG_HOME/mecatl/auth.yaml);
-        environment credentials take precedence
+        provider, search, and MCP credentials YAML path (default:
+        $XDG_CONFIG_HOME/mecatl/auth.yaml); provider and search environment credentials
+        take precedence
   --approve-soul
         record the current soul content hash as its baseline. Later hash changes
         produce a warning.
@@ -308,6 +309,8 @@ Flags:
         default.
   --no-user-model
         disable the user-model entirely (explicit tools and live operator profile)
+  --oidc-accepted-client-ids value
+        comma-separated OAuth client IDs accepted by --oidc-owner-identity=sub_id
   --oidc-allow-private-https-issuer
         allow an HTTPS issuer or JWKS URL to resolve to a private, loopback, or link-
         local address. Requires --oidc-ca-cert-file; TLS, CA, hostname, redirect, and
@@ -336,6 +339,12 @@ Flags:
         maximum age of cached JWKS signing keys when refresh cannot reach the IdP;
         stale, unrefreshable keys yield 503 instead of validating tokens. 0 disables
         the upper bound; negative values are rejected (default 1h0m0s)
+  --oidc-owner-identity value
+        identity that keys session owners. Empty keys owners by the token's own iss and
+        sub. sub_id keys them by the issuer and subject inside the token's sub_id
+        claim, an RFC 9493 iss_sub subject identifier; it requires RFC 9068 access
+        tokens (typ header at+jwt) whose client_id is listed in --oidc-accepted-client-
+        ids, and other tokens are rejected. Requires --oidc-issuer.
   --oidc-resource value
         canonical external HTTPS URL of the OAuth protected resource
   --oidc-scopes value
@@ -597,8 +606,8 @@ Usage: mecak8s [flags]
         Anthropic endpoint and the ToolHive gateway, the API default elsewhere; other
         values are ignored
   --api-key-file string
-        provider credentials YAML path (API-key providers only; Codex OAuth is
-        unsupported)
+        provider, search, and MCP credentials YAML path (API-key providers and global
+        MCP bearer tokens; Codex OAuth is unsupported)
   --auth-token string
         Bearer token for RPC/API requests. Empty disables static bearer authentication;
         OIDC or mTLS may still apply. Reads MECATL_AUTH_TOKEN when unset
@@ -643,15 +652,21 @@ Usage: mecak8s [flags]
         Start the experimental agent identity broker, which gives each signed-in user's
         session a broker session. Supports a single replica only, requires no shell in
         this process (--no-shell, or --shell "" with Kubernetes execution, which keeps
-        the remote Shell), and blocks the tool calls of agent definitions that have
-        hooks
+        the remote Shell) and no --workspace, and blocks the tool calls of agent
+        definitions that have hooks
   --enable-parallel
         Enable the Parallel tool for isolated child branches
   --enable-teams
         Enable the experimental agent-team capability
+  --execution-allowed-principal ISSUER|SUBJECT
+        Caller allowed to list and bind execution templates, as ISSUER|SUBJECT; both
+        must match the caller's verified owner identity exactly. With --oidc-owner-
+        identity=sub_id, name the issuer and subject in the token's sub_id claim.
+        Repeatable
   --execution-allowed-subjects string
-        Comma-separated OIDC subject allowlist for execution template inventory and
-        binding; empty denies all
+        Deprecated: use --execution-allowed-principal. Comma-separated subjects of --
+        oidc-issuer allowed to list and bind execution templates. Refused with --oidc-
+        owner-identity=sub_id
   --execution-enabled
         Use an independently deployed Kubernetes execution provider for default sessions
   --execution-endpoint string
@@ -685,6 +700,82 @@ Usage: mecak8s [flags]
         authentication (default "0.0.0.0:8081")
   --http-shutdown-timeout value
         Maximum time for graceful HTTP and metrics shutdown (default 5s)
+  --identity-broker-as1-issuer string
+        HTTPS issuer URL of AS-1, the identity broker's sign-in authorization server,
+        hosted under the URL's path on the HTTP listener. Requires --enable-identity-
+        broker, --oidc-audience, --oidc-resource, and --oidc-owner-identity=sub_id;
+        sets --oidc-issuer, --oidc-client-id, and --oidc-accepted-client-ids when
+        unset, and refuses other values. AS-1 keeps sign-ins and refresh tokens in
+        memory. Empty does not host AS-1
+  --identity-broker-as1-signing-key-file value
+        REMOVED: set AS-1's signing key (keys.as1_signing) in the --identity-broker-
+        config file. Any use fails startup
+  --identity-broker-as1-tui-client-id string
+        OAuth client ID of mecatui at AS-1, a public client. Required with --identity-
+        broker-as1-issuer
+  --identity-broker-as1-upstream-allow-private-addresses
+        Let AS-1 reach an upstream identity provider at a private or link-local
+        address, such as an in-cluster Service. Applies to every request AS-1 makes to
+        the upstream identity provider (discovery, the endpoints it discovers, and
+        redirects), not just the issuer host. Also applies to AS-2's sign-ins at the
+        identity provider when --identity-broker-as2-upstream-client-id is set.
+        Requires --identity-broker-as1-upstream-ca-file
+  --identity-broker-as1-upstream-ca-file string
+        PEM CA bundle AS-1 trusts, beside the system roots, for the upstream identity
+        provider's TLS certificate. Also applies to AS-2's sign-ins at the identity
+        provider when --identity-broker-as2-upstream-client-id is set. Does not admit
+        private addresses; see --identity-broker-as1-upstream-allow-private-addresses
+  --identity-broker-as1-upstream-client-id string
+        AS-1's client ID at the upstream identity provider, registered with the
+        redirect URI ISSUER/oauth/callback. Required with --identity-broker-as1-issuer
+  --identity-broker-as1-upstream-client-secret-file string
+        File holding AS-1's client secret at the upstream identity provider. Empty
+        makes AS-1 a public client there
+  --identity-broker-as1-upstream-issuer string
+        HTTPS issuer URL of the OIDC identity provider users sign in at through AS-1.
+        Required with --identity-broker-as1-issuer
+  --identity-broker-as2-as1-allow-private-addresses
+        Let AS-2 fetch AS-1's signing keys from a private or loopback address, such as
+        an in-cluster Service. Without it, an issuer whose host is a private IP address
+        fails startup, and one whose hostname resolves to a private address fails AS-
+        2's first key fetch, so gateway calls fail. Requires --identity-broker-as2-as1-
+        ca-file
+  --identity-broker-as2-as1-ca-file string
+        PEM CA bundle AS-2 trusts, beside the system roots, for AS-1's TLS certificate
+        when it fetches AS-1's signing keys from --identity-broker-as1-issuer. Does not
+        admit private addresses; see --identity-broker-as2-as1-allow-private-addresses.
+        Requires --identity-broker-as2-upstream-client-id
+  --identity-broker-as2-upstream-client-id string
+        OAuth client ID of the embedded MCP gateway's authorization server (AS-2) at
+        the identity provider of --identity-broker-as1-upstream-issuer, registered with
+        the redirect URI AS2_ISSUER/oauth/callback, where AS2_ISSUER is the as2_issuer
+        of the embedded gateway entry in --identity-broker-config:
+        https://HOST/v1/mcp/broker for the HOST of mcp.broker.callback_url. Makes AS-2
+        trust AS-1's ID-JAGs and sign users in at the identity provider first, with AS-
+        1's subject claim, upstream CA file, and upstream private-address setting.
+        Required when the embedded gateway entry lists servers; requires --identity-
+        broker-as1-issuer and an embedded gateway entry
+  --identity-broker-as2-upstream-client-secret-file string
+        File holding AS-2's client secret at the identity provider. Empty makes AS-2 a
+        public client there. Requires --identity-broker-as2-upstream-client-id
+  --identity-broker-audit-file string
+        Absolute path of the file the identity broker's audit records, mecak8s's own
+        API request and session ownership records, and the embedded MCP gateway's audit
+        events are appended to, one toolhive-core audit event per line; each broker
+        record is synced to it before the broker acts on it, while the others are not.
+        Ship the file to storage this process cannot change. Empty writes them to
+        standard output. Only allowed with --enable-identity-broker
+  --identity-broker-config string
+        JSON file the identity broker reads its configuration from: the agent trust
+        domain, the broker audience, and the paths of its keys (the agent issuer key,
+        and with --identity-broker-as1-issuer the broker client key, its public key
+        set, and AS-1's signing key). Required with, and only allowed with, --enable-
+        identity-broker
+  --identity-broker-subject-claim string
+        Upstream identity provider ID-token claim that names the company identity, the
+        same for a user in every application: oid for Entra ID, whose sub differs per
+        application, or sub for a provider whose sub does not. Required with, and only
+        allowed with, --identity-broker-as1-issuer
   --import-claude-permissions
         Import compatible Claude Code permission settings
   --learning-store-url string
@@ -759,11 +850,14 @@ Usage: mecak8s [flags]
         Disable scheduled-task execution. Schedule management APIs remain available;
         one replica runs the scheduler when leasing is enabled
   --no-shell
-        Disable the Shell tool. Overrides --shell
+        Disable the Shell tool and refuse sessions that request foreground-command.
+        Overrides --shell
   --no-soul
         Disable the persona fragment
   --no-user-model
         Disable the user model
+  --oidc-accepted-client-ids value
+        comma-separated OAuth client IDs accepted by --oidc-owner-identity=sub_id
   --oidc-allow-private-https-issuer
         allow an HTTPS issuer or JWKS URL to resolve to a private, loopback, or link-
         local address. Requires --oidc-ca-cert-file; TLS, CA, hostname, redirect, and
@@ -792,6 +886,12 @@ Usage: mecak8s [flags]
         maximum age of cached JWKS signing keys when refresh cannot reach the IdP;
         stale, unrefreshable keys yield 503 instead of validating tokens. 0 disables
         the upper bound; negative values are rejected (default 1h0m0s)
+  --oidc-owner-identity value
+        identity that keys session owners. Empty keys owners by the token's own iss and
+        sub. sub_id keys them by the issuer and subject inside the token's sub_id
+        claim, an RFC 9493 iss_sub subject identifier; it requires RFC 9068 access
+        tokens (typ header at+jwt) whose client_id is listed in --oidc-accepted-client-
+        ids, and other tokens are rejected. Requires --oidc-issuer.
   --oidc-resource value
         canonical external HTTPS URL of the OAuth protected resource
   --oidc-scopes value
@@ -856,8 +956,9 @@ Usage: mecak8s [flags]
         Print product-metrics observations to stderr instead of sending them
   --reasoning-effort string
         Default reasoning effort: auto, low, medium, high, xhigh, or max. Empty or auto
-        uses configured or provider defaults; unsupported or invalid values fall back
-        to a supported default
+        uses configured or provider defaults; invalid values fall back to them, and a
+        model that doesn't accept the level gets the highest level it lists below it,
+        or none
   --redis-allow-plaintext
         Allow unauthenticated plaintext Redis for a disposable local or Kind fixture.
         Production Redis requires CA-verified TLS

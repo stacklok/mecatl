@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 )
 
 // wantRegistered checks the last registration registered sess's main agent in
@@ -31,7 +33,7 @@ func wantRegistered(t *testing.T, broker *recordingBroker, brokerSession identit
 		HostSessionID: string(sess.ID),
 		Owner:         identitybroker.Owner{Issuer: brokerAlice.Issuer, Subject: brokerAlice.Subject},
 		Incarnation:   string(sess.Incarnation()),
-		Definition:    identitybroker.DefinitionRef{Source: "system", Name: "main"},
+		Definition:    conformance.MainDefinition,
 	}
 	if got != want {
 		t.Fatalf("registration = %+v, want %+v", got, want)
@@ -193,8 +195,9 @@ func TestIdentityBrokerRefusesAnotherAgent(t *testing.T) {
 }
 
 func TestIdentityBrokerRefusesAnotherAgentOnRenewal(t *testing.T) {
-	// The renewed agent's ID still ends in the incarnation, so only the
-	// comparison with the agent held before catches it.
+	// The renewed agent is a well-formed agent instance named by its
+	// credential, so only the comparison with the agent held before catches
+	// it.
 	broker := newRecordingBroker()
 	llm := mockllm.New(mockllm.TextTurn("must not run"))
 	svc := newIdentityBrokerService(t, broker, llm)
@@ -217,30 +220,62 @@ func TestIdentityBrokerRefusesAnotherAgentOnRenewal(t *testing.T) {
 	}
 }
 
-func TestIdentityBrokerSessionClosedTwiceDuringRegistrationIsRetryable(t *testing.T) {
-	broker := newRecordingBroker()
-	llm := mockllm.New(mockllm.TextTurn("must not run"))
-	svc := newIdentityBrokerService(t, broker, llm)
-	ctx := aliceContext(t)
-	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := wantBrokerSession(t, broker, sess)
-	if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
-		t.Fatal(err)
-	}
-	// Every registration finds its broker session closed.
-	broker.set(func(b *recordingBroker) {
-		b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
-			_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
-		}
-	})
-	if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, server.ErrIdentityBrokerUnavailable) {
-		t.Fatalf("run when the broker session keeps closing: %v, want ErrIdentityBrokerUnavailable", err)
-	}
-	if n := llm.Calls(); n != 0 {
-		t.Fatalf("the agent ran unregistered: %d model requests", n)
+// TestIdentityBrokerSessionClosedTwiceDuringRegistration proves a run whose
+// reopened broker session is closed again is answered as an open the broker
+// refused with session_closed: 503 while the session remains, so the client
+// retries, and 404 once it was deleted meanwhile, which closes its host
+// session's incarnation. It opens no third time.
+func TestIdentityBrokerSessionClosedTwiceDuringRegistration(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// deleted deletes the session before the second registration.
+		deleted bool
+		want    error
+	}{
+		{name: "the session remains", want: server.ErrIdentityBrokerUnavailable},
+		{name: "the session was deleted", deleted: true, want: server.ErrNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			broker := newRecordingBroker()
+			llm := mockllm.New(mockllm.TextTurn("must not run"))
+			var store port.PrunableStore
+			svc := newIdentityBrokerService(t, broker, llm, func(cfg *server.Config) { store = cfg.Store.(port.PrunableStore) })
+			ctx := aliceContext(t)
+			sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := wantBrokerSession(t, broker, sess)
+			if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+				t.Fatal(err)
+			}
+			// Every registration finds its broker session closed.
+			var registrations int
+			broker.set(func(b *recordingBroker) {
+				b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
+					if registrations++; registrations == 2 && tt.deleted {
+						if err := store.Delete(context.Background(), sess.ID); err != nil {
+							t.Error(err)
+						}
+						_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{
+							RootHostSessionID: string(sess.ID), RootHostIncarnation: string(sess.Incarnation()), Reason: identitybroker.ReasonSessionClosed,
+						})
+						return
+					}
+					_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
+				}
+			})
+			opens := broker.openCount()
+			if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, tt.want) {
+				t.Fatalf("run when the broker session keeps closing: %v, want %v", err, tt.want)
+			}
+			if registrations != 2 || broker.openCount()-opens != 2 {
+				t.Fatalf("registrations = %d, opens = %d; want 2 of each: one reopen", registrations, broker.openCount()-opens)
+			}
+			if n := llm.Calls(); n != 0 {
+				t.Fatalf("the agent ran unregistered: %d model requests", n)
+			}
+		})
 	}
 }
 
@@ -499,8 +534,8 @@ func TestIdentityBrokerHeldCredentialVerifiesForItsSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyCredential of the held credential: %v", err)
 	}
-	if !strings.HasSuffix(got.Agent.Subject, "/inst/"+string(sess.Incarnation())) {
-		t.Fatalf("verified agent = %q, want the session's agent", got.Agent.Subject)
+	if !strings.HasSuffix(got.Agent.Subject, "/agent/"+got.AgentID) || got.ActorID != got.Agent.Subject {
+		t.Fatalf("verified agent = %+v, want its SPIFFE ID, ending in its ag_ identifier, as subject and actor", got)
 	}
 	if !strings.HasPrefix(got.AgentID, "ag_") {
 		t.Fatalf("verified ag_ identifier = %q", got.AgentID)

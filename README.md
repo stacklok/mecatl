@@ -195,6 +195,12 @@ boundaries, and platform limits.
 - [User documentation](./user-docs/intro.md)
 - [Engine compatibility contract](./engine/COMPATIBILITY.md)
 
+## Roadmap
+
+The [Mecatl roadmap](https://mecatl.dev/docs/roadmap) describes what Mecatl
+already does, what is in progress, and where the project is heading.
+[ROADMAP.md](./ROADMAP.md) explains where to propose changes.
+
 ## Contributing, security, and license
 
 Contributions are welcome through pull requests. Start with

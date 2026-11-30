@@ -40,19 +40,90 @@ const (
 	// ReasonSVIDExpired: the agent credential has expired; get a new one and
 	// retry.
 	ReasonSVIDExpired Reason = "svid_expired"
+	// ReasonOwnerMismatch: at session open, the access token's company
+	// identity is not the owner the caller reported; a pairing bug.
+	ReasonOwnerMismatch Reason = "owner_mismatch"
+	// ReasonSubjectInvalid: at session open, the access token is not
+	// acceptable; refresh it and open once more.
+	ReasonSubjectInvalid Reason = "subject_invalid"
+	// ReasonTokenUsed: at session open, the access token was already
+	// converted; refresh it and open once more.
+	ReasonTokenUsed Reason = "token_used"
+	// ReasonSignedOut: the user signed out everywhere; stop the run. At
+	// session open mecak8s answers it with a 401, so the client signs in
+	// again.
+	ReasonSignedOut Reason = "signed_out"
+	// ReasonUpstreamRevoked: the company IdP revoked the user's sign-in; stop
+	// the run. At session open mecak8s answers it with a 401, so the client
+	// signs in again.
+	ReasonUpstreamRevoked Reason = "upstream_revoked"
+	// ReasonOwnerActionRequired: the user must sign in again.
+	ReasonOwnerActionRequired Reason = "owner_action_required"
+	// ReasonNoGrant: the broker session holds no refresh token, so no call
+	// can be authorized in it; open the session with an access token.
+	ReasonNoGrant Reason = "no_grant"
+	// ReasonConsentRequired: the gateway's authorization server needs the
+	// user's consent before it issues a token for the call.
+	ReasonConsentRequired Reason = "consent_required"
+	// ReasonSubjectUnknown: the gateway's authorization server does not know
+	// the user, who has never signed in at the gateway; they sign in there,
+	// connecting their accounts, and the call is made again with a new
+	// authorization. It is not retried with a new ID-JAG.
+	ReasonSubjectUnknown Reason = "subject_unknown"
+	// ReasonCallEntryMissing: AS-2's token response carries no call entry
+	// (step (8a), check 1). The gateway token is discarded; the call fails
+	// with CodeInternal and is not retried.
+	ReasonCallEntryMissing Reason = "call_entry_missing"
+	// ReasonCallEntryMismatch: AS-2's token response carries a call entry
+	// other than the one the broker sent (step (8a), check 2). As for
+	// ReasonCallEntryMissing.
+	ReasonCallEntryMismatch Reason = "call_entry_mismatch"
+	// ReasonRecordNotAccepted: the broker's audit sink did not accept, within
+	// its deadline, a record the operation waits for, so the operation changed
+	// nothing (credentials-and-lifecycle.md, "Error reasons"). What follows
+	// depends on the operation:
+	//   - an open that converted the request's token fails with
+	//     CodeUnauthenticated, as token_used: the token is spent, so the
+	//     client refreshes it and opens again (mecak8s answers a repeat of
+	//     the same caller's failure within a minute as unavailable instead);
+	//   - any other open, an ID-JAG, or a call fails with CodeUnavailable and
+	//     is retried as an infrastructure error;
+	//   - a new helper's or team member's first registration or delegation
+	//     report is not retried: it does not run;
+	//   - the root's registration is retried when its run starts, and a
+	//     re-registration or a delegation reported again after a reopen on
+	//     the agent's next call.
+	// Because of the first variant its code is not always Code(), so
+	// errors.Is with ReasonError(ReasonRecordNotAccepted, "") misses a
+	// converted open: match on the reason, as mecak8s does.
+	ReasonRecordNotAccepted Reason = "record_not_accepted"
 )
 
 // Code returns the code the design assigns to r.
 func (r Reason) Code() Code {
 	switch r {
-	case ReasonSessionClosed:
+	case ReasonSessionClosed, ReasonSignedOut, ReasonOwnerActionRequired, ReasonNoGrant, ReasonConsentRequired, ReasonSubjectUnknown:
 		return CodeFailedPrecondition
-	case ReasonSessionOwned, ReasonDenied:
+	case ReasonSessionOwned, ReasonDenied, ReasonOwnerMismatch, ReasonUpstreamRevoked:
 		return CodePermissionDenied
-	case ReasonSVIDExpired:
+	case ReasonSVIDExpired, ReasonSubjectInvalid, ReasonTokenUsed:
 		return CodeUnauthenticated
+	case ReasonRecordNotAccepted:
+		return CodeUnavailable
 	default:
 		return CodeInternal
+	}
+}
+
+// RequiresSignIn reports whether r is a user-wide revocation of the user's
+// authority (signed_out, upstream_revoked, owner_action_required): a refreshed
+// access token is refused too, so the user signs in again.
+func (r Reason) RequiresSignIn() bool {
+	switch r {
+	case ReasonSignedOut, ReasonUpstreamRevoked, ReasonOwnerActionRequired:
+		return true
+	default:
+		return false
 	}
 }
 

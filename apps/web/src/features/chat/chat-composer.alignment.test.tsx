@@ -48,6 +48,12 @@ const models = [
   },
 ];
 
+/** Records the global shortcuts-help binding so a test can prove it is blocked. */
+function ShortcutProbe({ onOpen }: { onOpen: () => void }) {
+  useShortcut("shortcuts.open", onOpen);
+  return null;
+}
+
 function composerInput() {
   return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message Mecatl" });
 }
@@ -568,7 +574,7 @@ describe("composer pills", () => {
   it("blocks a live chat's pills while its controls are busy or model selection is off", () => {
     const props = {
       liveMode: "plan" as const,
-      liveModel: { id: "deep", providerId: "provider", reasoningEffort: "default" },
+      liveModel: { id: "deep", providerId: "provider", reasoningEffort: "default" as const },
       models,
       onForkModel: vi.fn(),
       onLiveModeChange: vi.fn(),
@@ -638,13 +644,9 @@ describe("composer pills", () => {
   it("blocks app shortcuts while the phone sheet is open", async () => {
     const user = userEvent.setup();
     const openShortcuts = vi.fn();
-    function ShortcutProbe() {
-      useShortcut("shortcuts.open", openShortcuts);
-      return null;
-    }
     render(
       <ShortcutProvider>
-        <ShortcutProbe />
+        <ShortcutProbe onOpen={openShortcuts} />
         <ChatComposer
           configuration={configuration}
           models={models}

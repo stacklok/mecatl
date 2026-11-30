@@ -40,9 +40,10 @@ not conflict with the no-stdio MCP rule, which is about Mecatl spawning processe
 
 The public wire contracts live in `contracts/proto/mecatl/v1/` (`harness.proto`,
 `schedule.proto`, and `local_session_context.proto`, a privileged service registered only
-on local-client-trusted listeners). Two sibling trees serve operators rather than
-clients: `driver/v1` is the protocol remote stores implement, and `execution/v1` is the
-execution-provider protocol.
+on local-client-trusted listeners). Three sibling trees serve operators rather than
+clients: `driver/v1` is the protocol remote stores implement, `execution/v1` is the
+execution-provider protocol, and `executor/v1` is the file and command protocol that the
+execution provider and executors both implement.
 
 `task generate` runs `buf generate` twice: once into `contracts/gen/go` for the server
 and drivers, once into `sdk/typescript/src/gen` for the TypeScript SDK. CI regenerates
@@ -79,7 +80,7 @@ capability is not version skew, and advertisement does not replace authorization
 `resolved_agent_definition_name` and the effective `resolved_model`. It is a build
 fact even with no configured definitions. Clients must require the feature and
 verify the binding echo before relying on it: an older gRPC server can silently
-ignore the request field. These optional fields keep API major 1 and ordinary
+ignore the request field. These optional fields need no major bump, and ordinary
 creation unchanged; required-authority restore checks enforce the bound-session
 contract rather than adding requirements to ordinary legacy records.
 
@@ -220,7 +221,8 @@ not evidence that its owner stopped. Lease probe failures likewise fail closed.
 After a process restart without a lease backend, affinity plus the stale window
 permits reconciliation of the prior process's abandoned work.
 
-The deadline context covers run admission as well as execution. A watchdog logs
+The deadline context covers the whole fire from its claim: placement, session
+creation and run admission as well as execution. A watchdog logs
 `overdue/degraded; termination unconfirmed` before calling `Service.Cancel` and
 logs cancellation errors. Once run admission succeeds, empty `Stop` plus the
 saved elapsed `Deadline` and `ProgressAt` remain the truthful degraded

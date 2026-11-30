@@ -185,7 +185,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	defer func() { agent.stop() }()
 	grpc := portForward(t, ctx, kubeconfig, "service/mecak8s", 8080)
 	defer func() { grpc.stop() }()
-	wire, err := tuiClient.Dial(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
+	wire, err := tuiClient.NewClient(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 		t.Fatalf("published origin reference cannot attach after run: ready=%t code=%s", attached.Ready, remoteErrorCode(err))
 	}
 	probe := executionenv.ReferenceRequest{Environment: ref, Owner: owner, SourceBindingID: origin, BindingID: fmt.Sprintf("borrowed-probe-%d", id), OperationID: fmt.Sprintf("borrowed-probe-op-%d", id)}
-	if err := provider.ReserveSuccessor(ctx, probe); err != nil {
+	if _, err := provider.ReserveSuccessor(ctx, probe); err != nil {
 		t.Fatalf("native provider cannot reserve from completed origin: code=%s err=%v", remoteErrorCode(err), err)
 	}
 	if err := provider.AbortReference(ctx, probe); err != nil {
@@ -297,7 +297,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	if err := wire.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wire, err = tuiClient.Dial(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
+	wire, err = tuiClient.NewClient(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,9 +319,9 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 		t.Fatalf("manual fire reference not attachable: ready=%t code=%s", fireAttach.Ready, remoteErrorCode(err))
 	}
 	fireClaim, release := acquireRun(t, ctx, provider, owner, fireSession, fireAttach, fmt.Sprintf("verify-manual-%d", id))
-	file, fileErr := provider.File(ctx, executionenv.FileRequest{Context: fireClaim, Operation: executionenv.OpFileRead, Path: proofPath("manual")})
+	file, fileErr := provider.Workspace(fireClaim).Read(ctx, proofPath("manual"))
 	release()
-	if fileErr != nil || string(file.Data) != "manual\n" {
+	if fileErr != nil || string(file) != "manual\n" {
 		t.Fatalf("manual fire did not write remote proof: code=%s", remoteErrorCode(fileErr))
 	}
 	if got := waitBorrowedFire(t, ctx, wire, manual, started); got != fireSession {
@@ -352,7 +352,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	if err := wire.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wire, err = tuiClient.Dial(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
+	wire, err = tuiClient.NewClient(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	if err := wire.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wire, err = tuiClient.Dial(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
+	wire, err = tuiClient.NewClient(tuiClient.DialConfig{Server: grpc.addr, AuthToken: token})
 	if err != nil {
 		t.Fatal(err)
 	}

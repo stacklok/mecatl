@@ -24,6 +24,8 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/cliconfig"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
 )
 
 func chartDir(t *testing.T) string {
@@ -47,6 +49,60 @@ func TestExecutionTemplateClientChartRequiresOwnerGrants(t *testing.T) {
 		if output, err := helm(t, append(append([]string{}, base...), invalid...)...); err == nil {
 			t.Fatalf("unsafe execution client values rendered: %s", output)
 		}
+	}
+}
+
+func TestExecutionAllowedPrincipalsChart(t *testing.T) {
+	base := []string{"template", "qualification", ".", "-f", "../../mecatl-execution-kind/mecak8s-values.yaml", "--set-string", "execution.templateRevision=v1-" + strings.Repeat("a", 64), "--set-json", "execution.allowedSubjects=[]"}
+	subID := []string{"--set", "oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui}"}
+	principals := []string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":"alice"},{"issuer":"https://idp.example","subject":"auth0|bob"},{"issuer":"http://127.0.0.1:5556/dex","subject":"team carol"},{"issuer":"https://idp.example/tenant%2Fa","subject":"dave"}]`}
+	for name, extra := range map[string][]string{"owner identity off": nil, "owner identity sub_id": subID} {
+		t.Run(name, func(t *testing.T) {
+			rendered, err := helm(t, slices.Concat(base, principals, extra)...)
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, rendered)
+			}
+			args := deploymentFromRender(t, rendered).Spec.Template.Spec.Containers[0].Args
+			for _, expected := range []string{"--execution-allowed-principal=https://idp.example|alice", "--execution-allowed-principal=https://idp.example|auth0|bob", "--execution-allowed-principal=http://127.0.0.1:5556/dex|team carol", "--execution-allowed-principal=https://idp.example/tenant%2Fa|dave"} {
+				if !slices.Contains(args, expected) {
+					t.Fatalf("args %q omit %q", args, expected)
+				}
+			}
+			if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--execution-allowed-subjects") }) {
+				t.Fatalf("args %q carry an empty subject allowlist", args)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		extra []string
+		want  string
+	}{
+		"subjects with owner identity sub_id": {slices.Concat([]string{"--set-json", "execution.allowedSubjects=[\"alice\"]"}, subID), "use execution.allowedPrincipals"},
+		"both forms":                          {slices.Concat([]string{"--set-json", "execution.allowedSubjects=[\"alice\"]"}, principals), "mutually exclusive"},
+		"neither form":                        {nil, "allowedPrincipals"},
+		"missing issuer":                      {[]string{"--set-json", `execution.allowedPrincipals=[{"subject":"alice"}]`}, "issuer"},
+		"empty subject":                       {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":""}]`}, "subject"},
+		"separator in issuer":                 {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example|x","subject":"alice"}]`}, "issuer"},
+		"padded subject":                      {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":" alice"}]`}, "subject"},
+		"trailing space in subject":           {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":"alice "}]`}, "subject"},
+		"issuer without scheme":               {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"idp.example","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with other scheme":            {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"ftp://idp.example","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer without host":                 {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https:///tenant","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with credentials":             {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://user@idp.example","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with query":                   {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example?x=1","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with fragment":                {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example#x","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with malformed escape":        {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example/%zz","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with truncated escape":        {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example/%4","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with brace in host":           {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp{x}.example","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"issuer with backslash in host":       {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp\\x.example","subject":"alice"}]`}, "must be an https:// or http:// URL"},
+		"duplicate":                           {[]string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":"alice"},{"issuer":"https://idp.example","subject":"alice"}]`}, "allowedPrincipals"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := helm(t, slices.Concat(base, tc.extra)...)
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("render = %v, want failure mentioning %q:\n%s", err, tc.want, output)
+			}
+		})
 	}
 }
 
@@ -120,8 +176,13 @@ func helm(t *testing.T, args ...string) (string, error) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is required for chart render tests")
 	}
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kubeconfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("helm", args...)
 	cmd.Dir = chartDir(t)
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig, "HELM_NAMESPACE=", "HELM_KUBECONTEXT=")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -549,6 +610,450 @@ func TestMecak8sHelmChart_ProtectedResourceProfile(t *testing.T) {
 			}
 			if output, err := helm(t, args...); err == nil {
 				t.Fatalf("unsafe profile rendered successfully:\n%s", output)
+			}
+		})
+	}
+}
+
+func TestMecak8sHelmChart_OwnerIdentity(t *testing.T) {
+	base := []string{"template", "owner", ".", "--set", "mockProvider=true,permissionMode=yolo", "--set", "redis.local.enabled=true", "--set", "oidc.enabled=true,oidc.issuer=https://as1.example.com,oidc.audience=mecatl"}
+	rendered, err := helm(t, append(slices.Clone(base), "--set", "oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui,studio}", "--set", "oidc.resource=https://mecatl.example.com,oidc.clientID=studio")...)
+	if err != nil {
+		t.Fatalf("render owner identity sub_id: %v\n%s", err, rendered)
+	}
+	args := deploymentFromRender(t, rendered).Spec.Template.Spec.Containers[0].Args
+	for _, want := range []string{"--oidc-owner-identity=sub_id", "--oidc-accepted-client-ids=mecatui,studio"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("rendered args missing %q: %v", want, args)
+		}
+	}
+
+	for name, extra := range map[string][]string{"default": nil, "empty": {"--set", "oidc.ownerIdentity="}} {
+		rendered, err = helm(t, append(slices.Clone(base), extra...)...)
+		if err != nil {
+			t.Fatalf("render %s owner identity: %v\n%s", name, err, rendered)
+		}
+		for _, arg := range deploymentFromRender(t, rendered).Spec.Template.Spec.Containers[0].Args {
+			if strings.HasPrefix(arg, "--oidc-owner-identity") || strings.HasPrefix(arg, "--oidc-accepted-client-ids") {
+				t.Fatalf("%s owner identity rendered %v", name, arg)
+			}
+		}
+	}
+
+	unknown := append(slices.Clone(base), "--set", "oidc.ownerIdentity=upstream_subject", "--set", "oidc.acceptedClientIDs={mecatui}")
+	if output, err := helm(t, unknown...); err == nil || !strings.Contains(output, "ownerIdentity") {
+		t.Fatalf("schema: render = %v, want ownerIdentity enum failure:\n%s", err, output)
+	}
+	// The template rule backs the schema enum when schema validation is skipped.
+	const wantUnknown = `oidc.ownerIdentity "upstream_subject" is not supported; accepted values: sub_id`
+	if output, err := helm(t, append(unknown, "--skip-schema-validation")...); err == nil || !strings.Contains(output, wantUnknown) {
+		t.Fatalf("template: render = %v, want failure %q:\n%s", err, wantUnknown, output)
+	}
+
+	// The identity broker is enabled only through identityBroker.enabled, which
+	// also renders its single replica: extraArgs may not enable it in any
+	// spelling, whatever the owner identity, OIDC, or identityBroker.enabled.
+	for _, arg := range []string{"--enable-identity-broker", "-enable-identity-broker", "--enable-identity-broker=true", "-enable-identity-broker=1", "--enable-identity-broker=false"} {
+		want := fmt.Sprintf("extraArgs entry %q enables the identity broker without the single replica it needs; remove it and set identityBroker.enabled=true", arg)
+		for name, extra := range map[string][]string{
+			"without owner identity": nil,
+			"with owner identity":    {"--set", "oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui}"},
+			"without OIDC":           {"--set", "oidc.enabled=false"},
+			"with the broker on":     {"--set", "oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui}", "--set", "identityBroker.enabled=true,replicaCount=1", "--set-string", "extraArgs[1]=--no-shell"},
+		} {
+			args := slices.Concat(base, []string{"--set-string", "extraArgs[0]=" + arg}, extra)
+			if output, err := helm(t, args...); err == nil || !strings.Contains(output, want) {
+				t.Fatalf("extraArgs %s %s: render = %v, want failure %q:\n%s", arg, name, err, want, output)
+			}
+		}
+	}
+
+	const badEntry = "must be non-blank and contain no surrounding spaces, commas, control, or Unicode format characters"
+	for name, tc := range map[string]struct {
+		values []string
+		want   string
+	}{
+		"without client IDs":        {[]string{"oidc.ownerIdentity=sub_id"}, "oidc.ownerIdentity=sub_id requires at least one oidc.acceptedClientIDs entry"},
+		"client IDs without it":     {[]string{"oidc.acceptedClientIDs={mecatui}"}, "oidc.acceptedClientIDs requires oidc.ownerIdentity=sub_id"},
+		"without OIDC":              {[]string{"oidc.enabled=false,oidc.ownerIdentity=sub_id", "oidc.acceptedClientIDs={mecatui}"}, "oidc.ownerIdentity requires oidc.enabled=true"},
+		"comma in client ID":        {[]string{"oidc.ownerIdentity=sub_id", "oidc.acceptedClientIDs[0]=mecatui\\,studio"}, badEntry},
+		"padded client ID":          {[]string{"oidc.ownerIdentity=sub_id", "oidc.acceptedClientIDs[0]= mecatui"}, badEntry},
+		"control char in client ID": {[]string{"oidc.ownerIdentity=sub_id", "oidc.acceptedClientIDs[0]=mecatui\x01"}, badEntry},
+		"advertised client ID not accepted": {
+			[]string{"oidc.ownerIdentity=sub_id", "oidc.acceptedClientIDs={studio}", "oidc.resource=https://mecatl.example.com,oidc.clientID=mecatui"},
+			`oidc.clientID "mecatui" must be listed in oidc.acceptedClientIDs when oidc.ownerIdentity is sub_id`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := slices.Clone(base)
+			for _, value := range tc.values {
+				args = append(args, "--set", value)
+			}
+			output, err := helm(t, args...)
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("render = %v, want failure %q:\n%s", err, tc.want, output)
+			}
+		})
+	}
+}
+
+// identityBrokerBase is the identity broker's required values: its trust
+// domain, audience, and agent issuer key.
+const identityBrokerBase = "identityBroker.trustDomain=agents.example.com,identityBroker.audience=https://broker.example.com," +
+	"identityBroker.keys.agentIssuer.secretName=ib-agent,identityBroker.keys.agentIssuer.key=key.pem"
+
+// identityBrokerAS1Keys are the keys a hosted AS-1 requires.
+const identityBrokerAS1Keys = "identityBroker.keys.brokerClient.secretName=ib-client,identityBroker.keys.brokerClient.key=key.pem," +
+	"identityBroker.keys.brokerClient.keySet.secretName=ib-client,identityBroker.keys.brokerClient.keySet.key=jwks.json," +
+	"identityBroker.keys.as1Signing.secretName=ib-as1,identityBroker.keys.as1Signing.key=signing.pem"
+
+// identityBrokerConfigFromRender is the identity broker's configuration file
+// in rendered's ConfigMap, as written.
+func identityBrokerConfigFromRender(t *testing.T, rendered string) string {
+	t.Helper()
+	for _, document := range strings.Split(rendered, "\n---") {
+		var cm corev1.ConfigMap
+		if err := yaml.Unmarshal([]byte(document), &cm); err != nil || cm.Kind != "ConfigMap" || !strings.HasSuffix(cm.Name, "-identity-broker") {
+			continue
+		}
+		return cm.Data["identity-broker.json"]
+	}
+	t.Fatal("rendered chart has no identity broker ConfigMap")
+	return ""
+}
+
+// TestMecak8sHelmChart_IdentityBrokerConfigAndKeys pins the identity broker's
+// configuration file and the read-only projection of its key Secrets to the
+// paths the file names; with the broker off, neither renders.
+func TestMecak8sHelmChart_IdentityBrokerConfigAndKeys(t *testing.T) {
+	rendered, err := helm(t, "template", "ib", ".", "-f", "ci/production-identity-broker-values.yaml")
+	if err != nil {
+		t.Fatalf("render: %v\n%s", err, rendered)
+	}
+	const dir = "/var/run/secrets/identity-broker/"
+	want := map[string]any{
+		"trust_domain": "agents.example.com", "audience": "https://mecatl.example.com/identity-broker",
+		"keys": map[string]any{
+			"agent_issuer":  map[string]any{"key_file": dir + "agent-issuer/key.pem"},
+			"broker_client": map[string]any{"key_file": dir + "broker-client/key.pem", "key_set_file": dir + "broker-client-key-set/jwks.json"},
+			"as1_signing":   map[string]any{"key_file": dir + "as1-signing/signing-key.pem"},
+		},
+	}
+	raw := identityBrokerConfigFromRender(t, rendered)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("identity-broker.json: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("identity-broker.json = %v, want %v", got, want)
+	}
+	// mecak8s loads the rendered file: with every path moved under a test
+	// directory holding real keys, the broker's own loader accepts it, so a
+	// field the chart and the loader name differently fails here.
+	keys := t.TempDir()
+	writeKey := func(rel string) string {
+		path := filepath.Join(keys, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	client := brokerconfigtest.NewKey(t)
+	brokerconfigtest.WriteKey(t, writeKey("agent-issuer/key.pem"), brokerconfigtest.NewKey(t))
+	brokerconfigtest.WriteKey(t, writeKey("broker-client/key.pem"), client)
+	brokerconfigtest.WriteKeySet(t, writeKey("broker-client-key-set/jwks.json"), client)
+	brokerconfigtest.WriteKey(t, writeKey("as1-signing/signing-key.pem"), brokerconfigtest.NewKey(t))
+	configFile := filepath.Join(t.TempDir(), "identity-broker.json")
+	if err := os.WriteFile(configFile, []byte(strings.ReplaceAll(raw, dir, keys+"/")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := brokerconfig.Load(configFile, brokerconfig.Host{AS1: true})
+	if err != nil {
+		t.Fatalf("brokerconfig.Load of the rendered file: %v", err)
+	}
+	if loaded.Config.TrustDomain != "agents.example.com" || loaded.Config.Audience != "https://mecatl.example.com/identity-broker" {
+		t.Fatalf("loaded configuration = %+v, want the values'", loaded.Config)
+	}
+	spec := deploymentFromRender(t, rendered).Spec.Template.Spec
+	if !slices.Contains(spec.Containers[0].Args, "--identity-broker-config=/etc/mecatl-identity-broker/identity-broker.json") {
+		t.Fatalf("args %v lack the configuration file", spec.Containers[0].Args)
+	}
+	for name, path := range map[string]string{"identity-broker-config": "/etc/mecatl-identity-broker", "identity-broker-keys": "/var/run/secrets/identity-broker"} {
+		m := slices.IndexFunc(spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == name })
+		if m < 0 || !spec.Containers[0].VolumeMounts[m].ReadOnly || spec.Containers[0].VolumeMounts[m].MountPath != path {
+			t.Fatalf("volume %s is not mounted read-only at %s: %+v", name, path, spec.Containers[0].VolumeMounts)
+		}
+	}
+	i := slices.IndexFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "identity-broker-keys" })
+	if i < 0 || spec.Volumes[i].Projected == nil || spec.Volumes[i].Projected.DefaultMode == nil || *spec.Volumes[i].Projected.DefaultMode != 0o440 {
+		t.Fatalf("identity-broker-keys is not a 0440 projected volume: %+v", spec.Volumes)
+	}
+	projected := map[string]string{}
+	for _, source := range spec.Volumes[i].Projected.Sources {
+		for _, item := range source.Secret.Items {
+			projected[item.Path] = source.Secret.Name + "/" + item.Key
+		}
+	}
+	wantProjected := map[string]string{
+		"agent-issuer/key.pem": "identity-broker-agent-issuer/key.pem", "broker-client/key.pem": "identity-broker-client/key.pem",
+		"broker-client-key-set/jwks.json": "identity-broker-client/jwks.json", "as1-signing/signing-key.pem": "as1-signing-key/signing-key.pem",
+	}
+	if !reflect.DeepEqual(projected, wantProjected) {
+		t.Fatalf("projected keys = %v, want %v", projected, wantProjected)
+	}
+
+	// With the broker off, nothing about it renders and no value is required.
+	off, err := helm(t, "template", "off", ".", "--set", "mockProvider=true,permissionMode=yolo", "--set", "redis.local.enabled=true")
+	if err != nil {
+		t.Fatalf("render with the broker off: %v\n%s", err, off)
+	}
+	if strings.Contains(off, "identity-broker") {
+		t.Fatal("the chart rendered identity broker resources with identityBroker.enabled=false")
+	}
+}
+
+// TestMecak8sHelmChart_IdentityBrokerOnlyConfigLoads loads the configuration
+// file a broker without AS-1 renders through the broker's own loader, as a
+// process with no hosted AS-1 does: the file names only the agent issuer key,
+// and nothing in it asks for a broker client key or an AS-1 signing key.
+func TestMecak8sHelmChart_IdentityBrokerOnlyConfigLoads(t *testing.T) {
+	rendered, err := helm(t, "template", "broker", ".", "--set", "mockProvider=true,permissionMode=yolo,replicaCount=1", "--set", "redis.local.enabled=true",
+		"--set", "identityBroker.enabled=true", "--set", identityBrokerBase, "--set", "extraArgs={--no-shell}")
+	if err != nil {
+		t.Fatalf("render: %v\n%s", err, rendered)
+	}
+	const dir = "/var/run/secrets/identity-broker/"
+	raw := identityBrokerConfigFromRender(t, rendered)
+	var got struct {
+		Keys map[string]any `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("identity-broker.json: %v", err)
+	}
+	if len(got.Keys) != 1 || got.Keys["agent_issuer"] == nil {
+		t.Fatalf("keys in the broker-only file = %v, want only agent_issuer", got.Keys)
+	}
+	keys := t.TempDir()
+	keyFile := filepath.Join(keys, "agent-issuer", "key.pem")
+	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	brokerconfigtest.WriteKey(t, keyFile, brokerconfigtest.NewKey(t))
+	configFile := filepath.Join(t.TempDir(), "identity-broker.json")
+	if err := os.WriteFile(configFile, []byte(strings.ReplaceAll(raw, dir, keys+"/")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := brokerconfig.Load(configFile, brokerconfig.Host{})
+	if err != nil {
+		t.Fatalf("brokerconfig.Load of the broker-only file: %v", err)
+	}
+	// Only fields are printed: the loaded value holds the parsed private key.
+	if loaded.Config.TrustDomain != "agents.example.com" || loaded.Keys.BrokerClient != nil || loaded.AS1SigningKeyFile != "" {
+		t.Fatalf("loaded trust domain %q, broker client key present %v, AS-1 signing key file %q; want the values' trust domain and neither key",
+			loaded.Config.TrustDomain, loaded.Keys.BrokerClient != nil, loaded.AS1SigningKeyFile)
+	}
+}
+
+// TestMecak8sHelmChart_IdentityBrokerConfigChecksumDrivesRollout: the broker
+// reads its configuration file only at startup, so a change to it rolls the
+// pods, and a user's podAnnotations entry cannot replace the chart's checksum.
+func TestMecak8sHelmChart_IdentityBrokerConfigChecksumDrivesRollout(t *testing.T) {
+	checksum := func(set ...string) string {
+		t.Helper()
+		args := []string{"template", "ib", ".", "-f", "ci/production-identity-broker-values.yaml"}
+		for _, value := range set {
+			args = append(args, "--set", value)
+		}
+		rendered, err := helm(t, args...)
+		if err != nil {
+			t.Fatalf("render: %v\n%s", err, rendered)
+		}
+		return deploymentFromRender(t, rendered).Spec.Template.Annotations["checksum/identity-broker-config"]
+	}
+	first := checksum()
+	if first == "" {
+		t.Fatal("the chart rendered no checksum/identity-broker-config annotation")
+	}
+	for name, set := range map[string]string{
+		"trust domain":  "identityBroker.trustDomain=agents2.example.com",
+		"key file name": "identityBroker.keys.agentIssuer.key=next.pem",
+	} {
+		if changed := checksum(set); changed == "" || changed == first {
+			t.Errorf("changing the %s left checksum %q; a configuration change must roll the pods", name, changed)
+		}
+	}
+	if overridden := checksum(`podAnnotations.checksum/identity-broker-config=user`); overridden != first {
+		t.Errorf("checksum with a user podAnnotations entry = %q, want the chart's %q", overridden, first)
+	}
+}
+
+func TestMecak8sHelmChart_IdentityBrokerAS1(t *testing.T) {
+	base := []string{"template", "as1", ".", "--set", "mockProvider=true,permissionMode=yolo,replicaCount=1", "--set", "redis.local.enabled=true",
+		"--set", "extraArgs={--no-shell}",
+		"--set", "oidc.enabled=true,oidc.audience=https://mecatl.example.com/api,oidc.ownerIdentity=sub_id,oidc.resource=https://mecatl.example.com",
+		"--set", "identityBroker.enabled=true,identityBroker.subjectClaim=sub",
+		"--set", identityBrokerBase,
+		"--set", identityBrokerAS1Keys,
+		"--set", "identityBroker.as1.issuer=https://mecatl.example.com/as1,identityBroker.as1.tuiClientID=mecatui",
+		"--set", "identityBroker.as1.upstream.issuer=https://login.example.com/tenant/v2.0,identityBroker.as1.upstream.clientID=as1"}
+	with := func(values ...string) []string {
+		args := slices.Clone(base)
+		for _, value := range values {
+			args = append(args, "--set", value)
+		}
+		return args
+	}
+
+	// mecak8s derives the unset OIDC issuer, client ID, and accepted client IDs
+	// from AS-1; the chart renders the same values.
+	rendered, err := helm(t, base...)
+	if err != nil {
+		t.Fatalf("render minimal AS-1: %v\n%s", err, rendered)
+	}
+	deployment := deploymentFromRender(t, rendered)
+	args := deployment.Spec.Template.Spec.Containers[0].Args
+	for _, want := range []string{
+		"--oidc-issuer=https://mecatl.example.com/as1", "--oidc-client-id=mecatui", "--oidc-accepted-client-ids=mecatui", "--oidc-owner-identity=sub_id",
+		"--enable-identity-broker", "--identity-broker-config=/etc/mecatl-identity-broker/identity-broker.json", "--identity-broker-as1-issuer=https://mecatl.example.com/as1", "--identity-broker-as1-tui-client-id=mecatui",
+		"--identity-broker-as1-upstream-issuer=https://login.example.com/tenant/v2.0", "--identity-broker-as1-upstream-client-id=as1",
+		"--identity-broker-subject-claim=sub",
+	} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("rendered args missing %q: %v", want, args)
+		}
+	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--identity-broker-as1-signing-key-file") || strings.HasPrefix(arg, "--identity-broker-as1-upstream-client-secret-file") ||
+			strings.HasPrefix(arg, "--identity-broker-as1-upstream-ca-file") || strings.HasPrefix(arg, "--identity-broker-as1-upstream-allow-private-addresses") {
+			t.Fatalf("minimal AS-1 rendered optional flag %q", arg)
+		}
+	}
+	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Fatalf("identity broker strategy = %q, want Recreate", deployment.Spec.Strategy.Type)
+	}
+
+	// Explicit OIDC values equal to the derived ones, and the optional values.
+	rendered, err = helm(t, with(
+		"oidc.issuer=https://mecatl.example.com/as1", "oidc.clientID=mecatui", "oidc.acceptedClientIDs={studio,mecatui}",
+		"identityBroker.subjectClaim=oid",
+		"identityBroker.as1.upstream.clientSecret.secretName=as1-upstream", "identityBroker.as1.upstream.clientSecret.key=client-secret",
+		"identityBroker.as1.upstream.caSecret.secretName=as1-upstream-ca", "identityBroker.as1.upstream.caSecret.key=ca.crt",
+		"identityBroker.as1.upstream.allowPrivateAddresses=true",
+	)...)
+	if err != nil {
+		t.Fatalf("render full AS-1: %v\n%s", err, rendered)
+	}
+	spec := deploymentFromRender(t, rendered).Spec.Template.Spec
+	args = spec.Containers[0].Args
+	for _, want := range []string{
+		"--oidc-accepted-client-ids=studio,mecatui", "--identity-broker-subject-claim=oid",
+		"--identity-broker-as1-upstream-client-secret-file=/var/run/secrets/as1-upstream-client-secret/client-secret",
+		"--identity-broker-as1-upstream-ca-file=/var/run/secrets/as1-upstream-ca/ca.crt",
+		"--identity-broker-as1-upstream-allow-private-addresses",
+	} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("rendered args missing %q: %v", want, args)
+		}
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg != "--enable-identity-broker" })); n != 1 {
+		t.Fatalf("--enable-identity-broker rendered %d times: %v", n, args)
+	}
+	for volume, secret := range map[string]struct{ name, key string }{"as1-upstream-client-secret": {"as1-upstream", "client-secret"}, "as1-upstream-ca": {"as1-upstream-ca", "ca.crt"}} {
+		i := slices.IndexFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume })
+		if i < 0 || spec.Volumes[i].Secret == nil || spec.Volumes[i].Secret.SecretName != secret.name || len(spec.Volumes[i].Secret.Items) != 1 || spec.Volumes[i].Secret.Items[0].Key != secret.key {
+			t.Fatalf("volume %s does not project %s/%s: %+v", volume, secret.name, secret.key, spec.Volumes)
+		}
+		m := slices.IndexFunc(spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == volume })
+		if m < 0 || !spec.Containers[0].VolumeMounts[m].ReadOnly || spec.Containers[0].VolumeMounts[m].MountPath != "/var/run/secrets/"+volume {
+			t.Fatalf("volume %s is not mounted read-only at /var/run/secrets/%s: %+v", volume, volume, spec.Containers[0].VolumeMounts)
+		}
+	}
+
+	// The identity broker without AS-1 keeps the company IdP as the OIDC issuer,
+	// and, like mecak8s, needs no OIDC at all.
+	brokerOnly := []string{"template", "broker", ".", "--set", "mockProvider=true,permissionMode=yolo,replicaCount=1", "--set", "redis.local.enabled=true",
+		"--set", "identityBroker.enabled=true", "--set", identityBrokerBase}
+	for name, extra := range map[string][]string{
+		"with OIDC":                  {"--set", "extraArgs={--no-shell}", "--set", "oidc.enabled=true,oidc.issuer=https://as1.example.com,oidc.audience=mecatl,oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui}"},
+		"without OIDC":               {"--set", "extraArgs={--no-shell}"},
+		"-no-shell":                  {"--set", "extraArgs={-no-shell}"},
+		"no-shell=1":                 {"--set", "extraArgs={--no-shell=1}"},
+		"shell=":                     {"--set-string", "extraArgs[0]=--shell="},
+		"shell-less Redis workspace": {"--set", "redis.filesystem.enabled=true"},
+	} {
+		rendered, err = helm(t, slices.Concat(brokerOnly, extra)...)
+		if err != nil {
+			t.Fatalf("render broker without AS-1 %s: %v\n%s", name, err, rendered)
+		}
+		args = deploymentFromRender(t, rendered).Spec.Template.Spec.Containers[0].Args
+		if !slices.Contains(args, "--enable-identity-broker") || slices.ContainsFunc(args, func(arg string) bool {
+			return strings.HasPrefix(arg, "--identity-broker-as1-") || strings.HasPrefix(arg, "--identity-broker-subject-claim")
+		}) {
+			t.Fatalf("broker without AS-1 %s rendered %v", name, args)
+		}
+	}
+	for name, extra := range map[string][]string{
+		"no shell flag":           nil,
+		"no-shell turned off":     {"--set", "extraArgs={--no-shell,--no-shell=false}"},
+		"non-empty shell":         {"--set", "extraArgs={--shell=/bin/bash}"},
+		"shell value next":        {"--set", "extraArgs={--shell,/bin/bash}"},
+		"shell reset after empty": {"--set-string", "extraArgs[0]=--shell=", "--set-string", "extraArgs[1]=-shell=/bin/sh"},
+	} {
+		if output, err := helm(t, slices.Concat(brokerOnly, extra)...); err == nil || !strings.Contains(output, "identityBroker.enabled requires no shell in the mecak8s process") {
+			t.Fatalf("render broker %s = %v, want the shell refusal:\n%s", name, err, output)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"AS-1 without OIDC":                {with("oidc.enabled=false"), "identityBroker.as1.issuer requires oidc.enabled=true"},
+		"broker without owner identity":    {with("oidc.ownerIdentity="), "identityBroker.enabled with oidc.enabled requires oidc.ownerIdentity=sub_id"},
+		"broker with a shell":              {with("extraArgs[0]=--shell=/bin/sh"), "identityBroker.enabled requires no shell in the mecak8s process"},
+		"subject claim without AS-1":       {with("identityBroker.subjectClaim=oid", "identityBroker.as1.issuer=", "identityBroker.as1.tuiClientID=", "identityBroker.as1.upstream.issuer=", "identityBroker.as1.upstream.clientID="), "identityBroker.subjectClaim requires identityBroker.as1.issuer"},
+		"AS-1 without subject claim":       {with("identityBroker.subjectClaim="), "identityBroker.subjectClaim is required when identityBroker.as1.issuer is set: oid for Microsoft Entra ID, or sub for an identity provider whose sub is the same across applications"},
+		"broker flag also in extraArgs":    {with("extraArgs[0]=--enable-identity-broker"), `extraArgs entry "--enable-identity-broker" enables the identity broker without the single replica it needs`},
+		"AS-1 flag also in extraArgs":      {with("extraArgs[0]=-identity-broker-as1-issuer=https://x.example.com"), `extraArgs entry "-identity-broker-as1-issuer=https://x.example.com" sets an identity broker flag`},
+		"subject claim in extraArgs":       {with("extraArgs[0]=--identity-broker-subject-claim=oid"), `extraArgs entry "--identity-broker-subject-claim=oid" sets an identity broker flag`},
+		"AS-1 without broker":              {with("identityBroker.enabled=false"), "identityBroker.as1.issuer requires identityBroker.enabled=true"},
+		"AS-1 values without issuer":       {with("identityBroker.as1.issuer=", "identityBroker.subjectClaim="), "identityBroker.as1 values require identityBroker.as1.issuer"},
+		"without TUI client ID":            {with("identityBroker.as1.tuiClientID="), "identityBroker.as1.tuiClientID is required"},
+		"without upstream issuer":          {with("identityBroker.as1.upstream.issuer="), "identityBroker.as1.upstream.issuer is required"},
+		"without upstream client ID":       {with("identityBroker.as1.upstream.clientID="), "identityBroker.as1.upstream.clientID is required"},
+		"plain HTTP issuer":                {with("identityBroker.as1.issuer=http://mecatl.example.com/as1"), "identityBroker.as1.issuer must be an https URL"},
+		"upstream issuer with query":       {with("identityBroker.as1.upstream.issuer=https://login.example.com?x=1"), "identityBroker.as1.upstream.issuer must be an https URL"},
+		"without audience":                 {with("oidc.audience="), "oidc.audience is required with identityBroker.as1.issuer"},
+		"plain-word audience":              {with("oidc.audience=mecatl"), "oidc.audience must be an absolute http or https URL"},
+		"audience with a fragment":         {with("oidc.audience=https://mecatl.example.com/api#x"), "oidc.audience must be an absolute http or https URL"},
+		"without resource":                 {with("oidc.resource="), "oidc.resource is required with identityBroker.as1.issuer"},
+		"private HTTPS issuer":             {with("oidc.allowPrivateHTTPSIssuer=true", "oidc.caSecret=ca", "oidc.caKey=ca.crt"), "oidc.allowPrivateHTTPSIssuer cannot be used with identityBroker.as1.issuer"},
+		"foreign JWKS URI":                 {with("oidc.jwksURI=https://idp.example.com/keys"), "oidc.jwksURI cannot be used with identityBroker.as1.issuer"},
+		"AS-1's own JWKS URI":              {with("oidc.jwksURI=https://mecatl.example.com/as1/.well-known/jwks.json"), "oidc.jwksURI cannot be used with identityBroker.as1.issuer"},
+		"different OIDC issuer":            {with("oidc.issuer=https://idp.example.com"), "oidc.issuer must be empty or equal identityBroker.as1.issuer"},
+		"different OIDC client ID":         {with("oidc.clientID=studio"), "oidc.clientID must be empty or equal identityBroker.as1.tuiClientID"},
+		"accepted IDs without TUI":         {with("oidc.acceptedClientIDs={studio}"), "oidc.acceptedClientIDs must include identityBroker.as1.tuiClientID"},
+		"config flag in extraArgs":         {with("extraArgs[0]=--identity-broker-config=/x.json"), `extraArgs entry "--identity-broker-config=/x.json" sets an identity broker flag`},
+		"without trust domain":             {with("identityBroker.trustDomain="), "identityBroker.trustDomain is required when identityBroker.enabled is true"},
+		"without broker audience":          {with("identityBroker.audience="), "identityBroker.audience is required when identityBroker.enabled is true"},
+		"without agent issuer key":         {with("identityBroker.keys.agentIssuer.secretName=", "identityBroker.keys.agentIssuer.key="), "identityBroker.keys.agentIssuer is required when identityBroker.enabled is true"},
+		"agent issuer Secret without key":  {with("identityBroker.keys.agentIssuer.key="), "identityBroker.keys.agentIssuer.key is required"},
+		"AS-1 without broker client key":   {with("identityBroker.keys.brokerClient.secretName=", "identityBroker.keys.brokerClient.key=", "identityBroker.keys.brokerClient.keySet.secretName=", "identityBroker.keys.brokerClient.keySet.key="), "identityBroker.keys.brokerClient is required when identityBroker.as1.issuer is set"},
+		"broker client key without set":    {with("identityBroker.keys.brokerClient.keySet.secretName=", "identityBroker.keys.brokerClient.keySet.key="), "identityBroker.keys.brokerClient and identityBroker.keys.brokerClient.keySet are required together"},
+		"AS-1 without its signing key":     {with("identityBroker.keys.as1Signing.secretName=", "identityBroker.keys.as1Signing.key="), "identityBroker.keys.as1Signing is required when identityBroker.as1.issuer is set"},
+		"broker values without the broker": {with("identityBroker.enabled=false", "identityBroker.subjectClaim=", "identityBroker.as1.issuer=", "identityBroker.as1.tuiClientID=", "identityBroker.as1.upstream.issuer=", "identityBroker.as1.upstream.clientID="), "identityBroker.trustDomain, audience, and keys require identityBroker.enabled=true"},
+		"client secret key without name":   {with("identityBroker.as1.upstream.clientSecret.key=client-secret"), "identityBroker.as1.upstream.clientSecret.secretName is required"},
+		"upstream CA Secret without key":   {with("identityBroker.as1.upstream.caSecret.secretName=as1-upstream-ca"), "identityBroker.as1.upstream.caSecret.key is required"},
+		"upstream CA key without name":     {with("identityBroker.as1.upstream.caSecret.key=ca.crt"), "identityBroker.as1.upstream.caSecret.secretName is required"},
+		"private addresses without CA":     {with("identityBroker.as1.upstream.allowPrivateAddresses=true"), "identityBroker.as1.upstream.allowPrivateAddresses requires identityBroker.as1.upstream.caSecret"},
+		"upstream CA without issuer":       {with("identityBroker.as1.issuer=", "identityBroker.subjectClaim=", "identityBroker.as1.tuiClientID=", "identityBroker.as1.upstream.issuer=", "identityBroker.as1.upstream.clientID=", "identityBroker.as1.upstream.caSecret.secretName=ca", "identityBroker.as1.upstream.caSecret.key=ca.crt"), "identityBroker.as1 values require identityBroker.as1.issuer"},
+		"private addresses without issuer": {with("identityBroker.as1.issuer=", "identityBroker.subjectClaim=", "identityBroker.as1.tuiClientID=", "identityBroker.as1.upstream.issuer=", "identityBroker.as1.upstream.clientID=", "identityBroker.as1.upstream.allowPrivateAddresses=true"), "identityBroker.as1 values require identityBroker.as1.issuer"},
+		"two replicas":                     {with("replicaCount=2"), "replicaCount"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := helm(t, tc.args...)
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("render = %v, want failure %q:\n%s", err, tc.want, output)
 			}
 		})
 	}

@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -113,6 +115,8 @@ func TestCanonicalSavedTargetFlowsThroughRecoveryRestart(t *testing.T) {
 		NoAltScreen:            true,
 	})
 	model, _ := m.Update(m.Init()())
+	m = model.(ui.Model)
+	model, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = model.(ui.Model)
 	model, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = model.(ui.Model)
@@ -217,7 +221,10 @@ type anonymousConnectServer struct {
 }
 
 func (anonymousConnectServer) GetCompatibilityInfo(context.Context, *mecatlv1.GetCompatibilityInfoRequest) (*mecatlv1.GetCompatibilityInfoResponse, error) {
-	return &mecatlv1.GetCompatibilityInfoResponse{ApiMajor: 1, Capabilities: &mecatlv1.ServerCapabilities{}}, nil
+	return &mecatlv1.GetCompatibilityInfoResponse{
+		ApiMajor:     2,
+		Capabilities: &mecatlv1.ServerCapabilities{},
+	}, nil
 }
 
 func (anonymousConnectServer) CreateSession(context.Context, *mecatlv1.CreateSessionRequest) (*mecatlv1.CreateSessionResponse, error) {
@@ -253,7 +260,7 @@ func TestUnenrolledLocalTargetConnectsAnonymouslyWithoutCreatingAuthState(t *tes
 		t.Fatalf("auth registry root was touched or created: %v", statErr)
 	}
 
-	cl, err := client.Dial(dial)
+	cl, err := client.NewClient(dial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +301,7 @@ func TestUnenrolledRemoteTargetReachesCredentialFreeServer(t *testing.T) {
 	if err != nil || target != listener.Addr().String() || !dial.RemotePlaintextAllowed || dial.AuthToken != "" || dial.TokenSource != nil {
 		t.Fatalf("resolve = target %q dial %#v err %v, want credential-free remote dial", target, dial, err)
 	}
-	cl, err := client.Dial(dial)
+	cl, err := client.NewClient(dial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +340,7 @@ func TestUnenrolledRemoteUnauthenticatedOffersServerAuthoritativeRecovery(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	cl, err := client.Dial(dial)
+	cl, err := client.NewClient(dial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,21 +696,24 @@ func TestConnectUsesSavedServerCAForLazyTLSRPC(t *testing.T) {
 	issuerCA := filepath.Join(root, "issuer-ca.pem")
 	issuer.writeCA(t, issuerCA)
 
-	caPublic, caPrivate, err := ed25519.GenerateKey(rand.Reader)
+	// The macOS platform verifier rejects Ed25519 before reporting an unknown authority.
+	caPrivate, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	caTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "server-root"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caPublic, caPrivate)
+	caDER, err := x509.CreateCertificate(
+		rand.Reader, caTemplate, caTemplate, caPrivate.Public(), caPrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafPublic, leafPrivate, err := ed25519.GenerateKey(rand.Reader)
+	leafPrivate, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	leafTemplate := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "mecated"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, caTemplate, leafPublic, caPrivate)
+	leafDER, err := x509.CreateCertificate(
+		rand.Reader, leafTemplate, caTemplate, leafPrivate.Public(), caPrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +809,7 @@ func TestConnectUsesSavedServerCAForLazyTLSRPC(t *testing.T) {
 			if err != nil || !dial.UseTLS || (dial.TokenSource != nil) != tc.managed {
 				t.Fatalf("resolve dial=%#v err=%v, want parsed TLS dial managed=%v", dial, err, tc.managed)
 			}
-			cl, err := client.Dial(dial)
+			cl, err := client.NewClient(dial)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -813,8 +823,12 @@ func TestConnectUsesSavedServerCAForLazyTLSRPC(t *testing.T) {
 				}
 				return
 			}
-			if callErr == nil || !strings.Contains(callErr.Error(), "x509: certificate signed by unknown authority") {
-				t.Fatalf("CreateSession = %v, want unknown-authority certificate failure", callErr)
+			want := "x509: certificate signed by unknown authority"
+			if tc.savedCA == "" && runtime.GOOS == "darwin" {
+				want = "certificate is not trusted" // macOS platform verifier wording
+			}
+			if callErr == nil || !strings.Contains(callErr.Error(), want) {
+				t.Fatalf("CreateSession = %v, want %q certificate failure", callErr, want)
 			}
 		})
 	}
@@ -965,6 +979,8 @@ func TestRecoveryRestartFailureClearsStaleAuthRecovery(t *testing.T) {
 			m := ui.New(ui.Deps{Connect: staticConnectController{target: target}, ConnectOpen: true, ConnectReason: reopened.connectReason, ConnectTarget: reopened.connectTarget, ConnectResumeSessionID: reopened.connectResumeSessionID, Theme: theme.New("aztec", theme.AztecPalette()), Ctx: t.Context(), NoAltScreen: true})
 			model, _ := m.Update(m.Init()())
 			m = model.(ui.Model)
+			model, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+			m = model.(ui.Model)
 			model, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			m = model.(ui.Model)
 			model, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -1005,7 +1021,7 @@ func TestRestartConnectRejectsUnknownAction(t *testing.T) {
 }
 
 func TestConnectRestartCompatibilityFailureReopensSafeRecovery(t *testing.T) {
-	compatibilityErr := startupCompatibilityCheck(t, 2)
+	compatibilityErr := startupCompatibilityCheck(t, 3)
 	invalidErr := startupCompatibilityCheck(t, 0)
 	for _, tc := range []struct {
 		name     string
@@ -1052,6 +1068,7 @@ func TestConnectRestartCompatibilityFailureReopensSafeRecovery(t *testing.T) {
 				}
 				model := ui.New(ui.Deps{Connect: staticConnectController{target: target}, ConnectOpen: true, ConnectError: recovery.connectError, ConnectReason: recovery.connectReason, ConnectTarget: recovery.connectTarget, ConnectResumeSessionID: recovery.connectResumeSessionID, Theme: theme.New("aztec", theme.AztecPalette()), Ctx: t.Context(), NoAltScreen: true})
 				updated, _ := model.Update(model.Init()())
+				updated, _ = updated.(ui.Model).Update(tea.WindowSizeMsg{Width: 160, Height: 48})
 				view := updated.(ui.Model).View().Content
 				if !strings.Contains(view, tc.want) || (tc.noRemote != "" && strings.Contains(view, tc.noRemote)) || strings.Contains(view, "Authentication needs attention.") {
 					t.Fatalf("recovery UI = %q", view)
@@ -1091,7 +1108,7 @@ func TestConnectRestartCancellationDoesNotReopenRecovery(t *testing.T) {
 func startupCompatibilityCheck(t *testing.T, major int32) error {
 	t.Helper()
 	target := startStartupCompatibilityServer(t, &startupCompatibilityServer{major: major})
-	cl, err := client.Dial(client.DialConfig{Server: target})
+	cl, err := client.NewClient(client.DialConfig{Server: target})
 	if err != nil {
 		t.Fatal(err)
 	}

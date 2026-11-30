@@ -60,46 +60,6 @@ func modelCapability(reg *providerRegistry, providerID, modelID string) port.Pro
 	return modelCapabilityCandidate(reg, view, providerID, modelID)
 }
 
-// modelReasoningSupport reports whether the (provider, model) is known to support
-// reasoning-effort, and whether that fact is known (the reasoning-effort
-// capability gate). A live entry's Reasoning bit is authoritative only when its
-// support is known: Anthropic listings preserve omitted thinking as unknown
-// even when a model row exists. When no live row exists, the embedded catalog
-// supplies a floor; a model with no evidence also fails open, forwarding a configured effort so
-// the provider can reject it. The public inventory's boolean reasoning flag
-// cannot express unknown and does not control this gate. The mock provider is
-// known-incapable so offline tests never send effort to it.
-func modelReasoningSupport(reg *providerRegistry, providerID, modelID string) (supported, known bool) {
-	if providerID == providerMock {
-		return false, true
-	}
-	// (1) Live-first.
-	if reg != nil && reg.meta != nil {
-		if entry, ok := reg.meta.lookup(providerID, modelID); ok {
-			return entry.Reasoning, !entry.reasoningUnknown
-		}
-	}
-	// Preserve the configured default's presence floor for non-Messages protocols.
-	// Anthropic's missing live row is not an explicit unsupported declaration.
-	if reg != nil && modelID != "" {
-		if entry, ok := reg.Lookup(providerID); ok && entry.defaultModel == modelID && entry.protocol != protocolAnthropicMessages {
-			return false, true
-		}
-	}
-	// (2) Catalog floor.
-	if providerID != "" && modelID != "" {
-		if p, ok := providercatalog.Default().Provider(metadataCatalogProviderID(providerID)); ok {
-			for _, m := range p.Models() {
-				if m.ID() == modelID {
-					return m.SupportsReasoning(), true
-				}
-			}
-		}
-	}
-	// (3) Unknown → caller fails open.
-	return false, false
-}
-
 // modelAdapterCaps returns the wired adapter's transmit capabilities for a
 // provider (the AUTHORITY on what it can actually send), or the zero value
 // (text-only) for an unknown/unavailable provider or a nil registry — a provider
@@ -135,8 +95,7 @@ func hasImageModality(modalities []string) bool {
 // hasAudioModality reports whether "audio" is among a model's input modalities. It is
 // the audio twin of hasImageModality so the live modality path computes audio-ness the
 // SAME way the catalog path does (catalogModalities also scans the raw list for "audio").
-// AND'd with adapterCaps.Audio in modelCapability; the P0 adapters are Audio:false, so
-// this is forward-compatible until an audio-capable adapter ships.
+// AND'd with adapterCaps.Audio in modelCapability.
 func hasAudioModality(modalities []string) bool {
 	for _, mod := range modalities {
 		if mod == "audio" {
@@ -150,9 +109,8 @@ func hasAudioModality(modalities []string) bool {
 // audio) for (providerID, modelID) and whether the (provider, model) pair was
 // found in the catalog at all. A miss (unknown provider, uncatalogued model, or an
 // empty modelID) returns (false, false, false) so the caller falls back to
-// adapter-only caps — a passthrough model is NOT a capability denial. The catalog
-// carries no explicit audio modality today, so catAudio derives from the raw
-// input-modality list ("audio") for forward-compatibility (false in the P0 data).
+// adapter-only caps — a passthrough model is NOT a capability denial. Audio
+// derives from the raw input-modality list ("audio").
 func catalogModalities(providerID, modelID string) (image, audio, found bool) {
 	if providerID == "" || modelID == "" {
 		return false, false, false
@@ -170,8 +128,6 @@ func catalogModalities(providerID, modelID string) (image, audio, found bool) {
 	// so the session echo and ListModels provably agree on a model's image-ness
 	// (the anti-divergence guarantee rests on ONE function, not two copies of the
 	// "is image among inputModalities" test, for BOTH the live and embedded paths).
-	// Audio derives from the same raw list for forward-compatibility; it is false
-	// in the P0 data, so the AND in modelCapability is false regardless.
 	mods := m.InputModalities()
 	image = hasImageModality(mods)
 	for _, mod := range mods {

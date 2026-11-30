@@ -75,6 +75,9 @@ import (
 //     multiply the cap by the number of sessions).
 type catalogAssets struct {
 	globalMgr *mcp.Manager
+	// helpers registers helper agents with the identity broker when their
+	// sessions are published; nil without an identity broker.
+	helpers *helperRegistrar
 	// mcpRuntimes owns the revisioned direct MCP manager/provider publication.
 	// Catalog copies select the operation-pinned manager before assembly; cached
 	// engines retain only the returned revision tag.
@@ -295,20 +298,25 @@ func assembleCatalogDetailed(ctx context.Context, cfg Config, reg *providerRegis
 		refMgr = s.clientMgr
 	}
 	var subagentClose func() error
+	// Child sessions are published through a store that registers each helper
+	// agent with the identity broker before it runs, and def-less helpers get
+	// this session's gateway tools.
+	childStore := a.helpers.wrap(store)
+	cfg.helperTools = server.HelperGatewayTools(s.sessionTools)
 	if !s.remote {
 		classified.captureEach(delegationToolClassification, func() {
-			subagentClose = registerSubagentTrio(ctx, cfg, cat, reg, store, hooks, *a, s, refMgr)
+			subagentClose = registerSubagentTrio(ctx, cfg, cat, reg, childStore, hooks, *a, s, refMgr)
 		})
 	}
 	// Parallel is ABSENT under no-FS and remote execution profiles.
 	if !s.noFS && !s.remote {
 		classified.captureEach(delegationToolClassification, func() {
-			registerParallelTool(ctx, cfg, cat, reg, store, hooks, *a, s)
+			registerParallelTool(ctx, cfg, cat, reg, childStore, hooks, *a, s)
 		})
 	}
 	if !s.remote {
 		classified.captureEach(delegationToolClassification, func() {
-			registerTeamTools(ctx, cfg, cat, reg, store, *a, s, refMgr)
+			registerTeamTools(ctx, cfg, cat, reg, childStore, *a, s, refMgr)
 		})
 	}
 	classified.capture(server.ClassificationEntry{Kind: server.KindCallerOwned,
@@ -822,7 +830,64 @@ func newNoFSClassifiedChildCatalog(ctx context.Context, cfg Config, a catalogAss
 		Rationale: "memory tools resolve the verified caller through the caller-partitioned store"}, func() {
 		registerMemoryFamilies(ctx, cfg, cat, a)
 	})
+	registerHelperTools(classified, cfg.helperTools, cfg.diag())
 	return classified
+}
+
+// newNoFSDefinedMemberCatalog is the file-less catalog of a team member
+// that runs def: the file-less core and memory tools def allows (its
+// `tools` allowlist, when set, and not its `disallowedTools`, resolved by
+// scopedToolNamesMode as for a member with a filesystem),
+// def's own MCP tools (defMCPTools: its referenced and inline servers, minus
+// its exclusions) in place of the server-global ones and CallMcpWithQuery,
+// and the session's gateway tools of the servers def references
+// (defGatewayTools). As with a filesystem, `tools` narrows only the core and
+// memory tools; the MCP and gateway tools follow def's server references and
+// exclusions. So the definition narrows the member the same way either way.
+// The returned func closes def's inline MCP servers; it may be nil.
+func newNoFSDefinedMemberCatalog(ctx context.Context, cfg Config, a catalogAssets, member string, def agents.AgentDef, mainMgr *mcp.Manager) (*classifiedCatalog, func() error) {
+	base, baseAssets := cfg, a
+	base.helperTools, baseAssets.globalMgr = nil, nil
+	generic := newNoFSClassifiedChildCatalog(ctx, base, baseAssets)
+	out := newClassifiedCatalog()
+	available := map[string]tool.Tool{}
+	for _, t := range generic.catalog.Tools() {
+		available[t.Spec().Name] = t
+	}
+	// No filesystem means nothing here mutates a workspace, so the
+	// memory writers stay allowed and there is no shell to withhold.
+	names, diags := scopedToolNamesMode(def, available, true, false, "")
+	// Filesystem tools named in `tools` do not exist without a filesystem; that
+	// is the profile working as designed, not a typo, so it logs at Debug.
+	fsTools := map[string]struct{}{tool.ShellToolName: {}}
+	for _, t := range tools.All() {
+		if _, ok := available[t.Spec().Name]; !ok {
+			fsTools[t.Spec().Name] = struct{}{}
+		}
+	}
+	for _, d := range diags {
+		level := port.LevelWarn
+		if _, fs := fsTools[d.tool]; fs {
+			level = port.LevelDebug
+		}
+		cfg.diag().Log(ctx, level, "no-FS team member agent def tool scoping",
+			"member", member, "agent", def.Name, "tool", d.tool, "reason", d.reason)
+	}
+	for _, name := range names {
+		entry := generic.entries[name]
+		out.mustRegister(available[name], &entry)
+	}
+	mcpTools, _, _, closeFn := defMCPTools(ctx, cfg.diag(), def, mainMgr)
+	mcpEntry := classification(server.KindDerived,
+		"member agent-definition MCP tools are scoped to this already authorized team member")
+	for _, mt := range mcpTools {
+		if err := out.register(mt, mcpEntry); err != nil {
+			cfg.diag().Log(ctx, port.LevelWarn, "no-FS team member agent def MCP tool registration failed; skipped",
+				"agent", def.Name, "tool", mt.Spec().Name, "err", err)
+		}
+	}
+	registerHelperTools(out, defGatewayTools(def, cfg.helperTools), cfg.diag())
+	return out, closeFn
 }
 
 func noFSChildCatalog(ctx context.Context, cfg Config, a catalogAssets) *tool.Catalog {

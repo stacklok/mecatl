@@ -39,8 +39,16 @@ func runWorkloads(t *testing.T, factory coreFactory) {
 			wantError(t, "RegisterAgent by another workload", err, identitybroker.CodePermissionDenied, "")
 			_, err = core.AuthorizeCall(ctx, other, authorizeRequest(s.ID))
 			wantError(t, "AuthorizeCall by another workload", err, identitybroker.CodePermissionDenied, "")
+			err = core.ReportDelegation(ctx, other, delegationRequest(s.ID))
+			wantError(t, "ReportDelegation by another workload", err, identitybroker.CodePermissionDenied, "")
 			err = core.CloseSession(ctx, other, identitybroker.CloseSessionRequest{SessionID: s.ID, Reason: identitybroker.ReasonSessionClosed})
 			wantError(t, "CloseSession by another workload", err, identitybroker.CodePermissionDenied, "")
+			// Closing the host session succeeds as for one with no broker
+			// session, and closes nothing.
+			err = core.CloseSession(ctx, other, closeHostRequest("hostS42"))
+			if err != nil {
+				t.Fatalf("CloseSession of the host session by another workload = %v, want nil", err)
+			}
 			if got, ok, err := core.FindSession(ctx, workloadA, findRequest("hostS42")); err != nil || !ok || got != s {
 				t.Fatalf("after refusals, FindSession by its workload = %+v, %v, %v; want %+v, true, nil", got, ok, err, s)
 			}
@@ -58,6 +66,15 @@ func runWorkloads(t *testing.T, factory coreFactory) {
 		_, theirs = core.AuthorizeCall(ctx, workloadB, authorizeRequest(s.ID))
 		_, missing = core.AuthorizeCall(ctx, workloadB, authorizeRequest(unknown.ID))
 		sameError(t, "AuthorizeCall", theirs, missing)
+		theirs = core.ReportDelegation(ctx, workloadB, delegationRequest(s.ID))
+		missing = core.ReportDelegation(ctx, workloadB, delegationRequest(unknown.ID))
+		sameError(t, "ReportDelegation", theirs, missing)
+		// A call report is accepted either way, recorded as a mismatch.
+		theirs = core.ReportCall(ctx, workloadB, callReportRequest(s.ID))
+		missing = core.ReportCall(ctx, workloadB, callReportRequest(unknown.ID))
+		if theirs != nil || missing != nil {
+			t.Fatalf("ReportCall in another workload's session = %v, in an unknown one = %v; want both accepted", theirs, missing)
+		}
 		theirs = core.CloseSession(ctx, workloadB, identitybroker.CloseSessionRequest{SessionID: s.ID, Reason: identitybroker.ReasonSessionClosed})
 		missing = core.CloseSession(ctx, workloadB, identitybroker.CloseSessionRequest{SessionID: unknown.ID, Reason: identitybroker.ReasonSessionClosed})
 		sameError(t, "CloseSession", theirs, missing)
@@ -99,6 +116,8 @@ func runWorkloads(t *testing.T, factory coreFactory) {
 			wantError(t, "RegisterAgent with "+name, err, identitybroker.CodeUnauthenticated, "")
 			_, err = core.AuthorizeCall(ctx, workload, authorizeRequest(s.ID))
 			wantError(t, "AuthorizeCall with "+name, err, identitybroker.CodeUnauthenticated, "")
+			err = core.ReportCall(ctx, workload, callReportRequest(s.ID))
+			wantError(t, "ReportCall with "+name, err, identitybroker.CodeUnauthenticated, "")
 		}
 	})
 }

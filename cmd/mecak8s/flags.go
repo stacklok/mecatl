@@ -26,14 +26,18 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
+	oidcauthn "github.com/stacklok/mecatl/authn/oidc"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -41,6 +45,7 @@ import (
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 	"github.com/stacklok/mecatl/internal/flaghelp"
+	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
 // k8s-native listen defaults. A pod binds 0.0.0.0 (not loopback — the
@@ -113,10 +118,14 @@ type config struct {
 	logLevelWarning string
 	// diagnostics is installed by run after the command root builds its operator
 	// sink; tests and alternate callers may leave it nil for a silent edge.
-	diagnostics               port.Diagnostics
-	grpcAddr                  string
-	httpAddr                  string
-	drainAddr                 string
+	diagnostics port.Diagnostics
+	grpcAddr    string
+	httpAddr    string
+	drainAddr   string
+	// listen binds the gRPC, HTTP, and drain listeners; nil is net.Listen.
+	// Tests hand serve listeners they bound and keep open, so no other test
+	// can take a port between choosing its address and serving it.
+	listen                    func(network, address string) (net.Listener, error)
 	drainTimeout              time.Duration
 	grpcStopTimeout           time.Duration
 	httpShutdownTimeout       time.Duration
@@ -136,6 +145,12 @@ type config struct {
 	defaultProviderFlagSet    bool
 	useOpenAI                 bool
 	openAIBearerTokenFile     string
+
+	// executionAllowedPrincipals holds the repeatable --execution-allowed-principal
+	// entries; executionOwners is the resolved issuer-and-subject allowlist.
+	executionAllowedPrincipals []*session.Principal
+	executionOwners            []*session.Principal
+
 	// providerFlags holds shared provider flag bindings; providerCredentials is
 	// the once-resolved snapshot projected by appConfig without further I/O.
 	providerFlags       *cliconfig.ProviderFlags
@@ -300,6 +315,23 @@ type config struct {
 
 	// enableIdentityBroker starts the experimental agent identity broker.
 	enableIdentityBroker bool
+	// identityBrokerConfig is the identity broker's configuration file,
+	// required with enableIdentityBroker.
+	identityBrokerConfig string
+	// identityBrokerAuditFile is the file the identity broker's audit
+	// records go to; empty writes them to standard output.
+	identityBrokerAuditFile string
+	// removedAS1SigningKeyFile reports a use of the removed
+	// --identity-broker-as1-signing-key-file, which fails startup.
+	removedAS1SigningKeyFile bool
+	// as1 hosts AS-1 beside the identity broker when its issuer is set.
+	as1 as1Flags
+	// as2 makes the embedded gateway's AS-2 trust the hosted AS-1.
+	as2 as2Flags
+	// identityBrokerSubjectClaim is the IdP claim naming the company
+	// identity, explicitly set or not.
+	identityBrokerSubjectClaim    string
+	identityBrokerSubjectClaimSet bool
 
 	// Scheduled tasks (issue #189): the in-process scheduler.
 	// mecak8s is the multi-replica home — the leader-lease (the k8s session-lease
@@ -335,6 +367,26 @@ type config struct {
 	// the no-PII claim before trusting --product-metrics for real.
 	productMetricsDryRun bool
 	installationID       string
+}
+
+// as1Flags are the --identity-broker-as1-* flags.
+type as1Flags struct {
+	issuer                   string
+	tuiClientID              string
+	upstreamIssuer           string
+	upstreamClientID         string
+	upstreamClientSecretFile string
+	upstreamCAFile           string
+	upstreamAllowPrivate     bool
+}
+
+// as2Flags are the --identity-broker-as2-* flags: the embedded gateway's
+// authorization server's (AS-2's) trust in the hosted AS-1.
+type as2Flags struct {
+	upstreamClientID         string
+	upstreamClientSecretFile string
+	as1CAFile                string
+	as1AllowPrivate          bool
 }
 
 // stringList is a repeatable string flag.Value, preserving order across
@@ -376,7 +428,19 @@ func parseFlags(argv []string) (config, error) {
 	fs.StringVar(&cfg.executionEndpoint, "execution-endpoint", "", "Host:port endpoint of the mTLS gRPC execution provider. Requires --execution-enabled")
 	fs.StringVar(&cfg.executionTemplateID, "execution-template-id", "", "Operator-configured default execution template ID")
 	fs.StringVar(&cfg.executionTemplateRevision, "execution-template-revision", "", "Exact versioned default execution template revision")
-	fs.StringVar(&cfg.executionAllowedSubjects, "execution-allowed-subjects", "", "Comma-separated OIDC subject allowlist for execution template inventory and binding; empty denies all")
+	fs.Func("execution-allowed-principal", "Caller allowed to list and bind execution templates, as `ISSUER|SUBJECT`; both must match the caller's verified owner identity exactly. With --oidc-owner-identity=sub_id, name the issuer and subject in the token's sub_id claim. Repeatable",
+		func(raw string) error {
+			principal, err := parseExecutionPrincipal(raw)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(cfg.executionAllowedPrincipals, principal.SameIdentity) {
+				return fmt.Errorf("duplicate entry %q", raw)
+			}
+			cfg.executionAllowedPrincipals = append(cfg.executionAllowedPrincipals, principal)
+			return nil
+		})
+	fs.StringVar(&cfg.executionAllowedSubjects, "execution-allowed-subjects", "", "Deprecated: use --execution-allowed-principal. Comma-separated subjects of --oidc-issuer allowed to list and bind execution templates. Refused with --oidc-owner-identity=sub_id")
 	fs.StringVar(&cfg.executionTLSCA, "execution-tls-ca", "", "Mounted CA bundle used only by the execution client")
 	fs.StringVar(&cfg.executionTLSCert, "execution-tls-cert", "", "Mounted execution-provider mTLS client certificate")
 	fs.StringVar(&cfg.executionTLSKey, "execution-tls-key", "", "Mounted execution-provider mTLS client private key")
@@ -390,7 +454,7 @@ func parseFlags(argv []string) (config, error) {
 	// OPENAI/OPENROUTER/ANTHROPIC_API_KEY — the SAME helper mecated/mecatequi
 	// use, so mecak8s shares the three-mains wiring.
 	cfg.providerFlags = cliconfig.RegisterProviderFlags(fs, cliconfig.ProviderFlagHelp{
-		AuthFile: "provider credentials YAML path (API-key providers only; Codex OAuth is unsupported)",
+		AuthFile: "provider, search, and MCP credentials YAML path (API-key providers and global MCP bearer tokens; Codex OAuth is unsupported)",
 	})
 	// ToolHive LLM gateway (issue #262): a k8s pod naturally has no ToolHive
 	// config file, so this is inert unless an operator mounts one or passes
@@ -403,7 +467,13 @@ func parseFlags(argv []string) (config, error) {
 	fs.BoolVar(&cfg.useMock, "mock", false, "Use an offline mock provider without network access or an API key")
 	fs.StringVar(&cfg.mockScript, "mock-script", "", "Path to an offline JSON mock script. Implies --mock")
 	fs.StringVar(&cfg.shell, "shell", "/bin/sh", "Shell for Shell tool commands. An empty value disables the tool")
-	fs.BoolVar(&cfg.noShell, "no-shell", false, "Disable the Shell tool. Overrides --shell")
+	fs.BoolVar(
+		&cfg.noShell,
+		"no-shell",
+		false,
+		"Disable the Shell tool and refuse sessions that request foreground-command. "+
+			"Overrides --shell",
+	)
 
 	// Storage-free state: --redis-url is the session store + durable
 	// event log. NO --store-dir (mutually exclusive, rejected at Build).
@@ -471,7 +541,7 @@ func parseFlags(argv []string) (config, error) {
 
 	// Reasoning-effort tier: operator-tier only; help text verbatim from mecated.
 	fs.StringVar(&cfg.reasoningEffort, "reasoning-effort", "",
-		"Default reasoning effort: auto, low, medium, high, xhigh, or max. Empty or auto uses configured or provider defaults; unsupported or invalid values fall back to a supported default")
+		"Default reasoning effort: auto, low, medium, high, xhigh, or max. Empty or auto uses configured or provider defaults; invalid values fall back to them, and a model that doesn't accept the level gets the highest level it lists below it, or none")
 
 	// Security (no rate-limit: a pod is fronted by the Service/mesh).
 	fs.StringVar(&cfg.authToken, "auth-token", "", "Bearer token for RPC/API requests. Empty disables static bearer authentication; OIDC or mTLS may still apply. Reads MECATL_AUTH_TOKEN when unset")
@@ -509,7 +579,25 @@ func parseFlags(argv []string) (config, error) {
 	// Fan-out / teams toggles.
 	fs.BoolVar(&cfg.enableParallel, "enable-parallel", false, "Enable the Parallel tool for isolated child branches")
 	fs.BoolVar(&cfg.enableTeams, "enable-teams", false, "Enable the experimental agent-team capability")
-	fs.BoolVar(&cfg.enableIdentityBroker, "enable-identity-broker", false, "Start the experimental agent identity broker, which gives each signed-in user's session a broker session. Supports a single replica only, requires no shell in this process (--no-shell, or --shell \"\" with Kubernetes execution, which keeps the remote Shell), and blocks the tool calls of agent definitions that have hooks")
+	fs.BoolVar(&cfg.enableIdentityBroker, "enable-identity-broker", false, "Start the experimental agent identity broker, which gives each signed-in user's session a broker session. Supports a single replica only, requires no shell in this process (--no-shell, or --shell \"\" with Kubernetes execution, which keeps the remote Shell) and no --workspace, and blocks the tool calls of agent definitions that have hooks")
+	fs.StringVar(&cfg.identityBrokerConfig, "identity-broker-config", "", "JSON file the identity broker reads its configuration from: the agent trust domain, the broker audience, and the paths of its keys (the agent issuer key, and with --identity-broker-as1-issuer the broker client key, its public key set, and AS-1's signing key). Required with, and only allowed with, --enable-identity-broker")
+	fs.StringVar(&cfg.identityBrokerAuditFile, "identity-broker-audit-file", "", "Absolute path of the file the identity broker's audit records, mecak8s's own API request and session ownership records, and the embedded MCP gateway's audit events are appended to, one toolhive-core audit event per line; each broker record is synced to it before the broker acts on it, while the others are not. Ship the file to storage this process cannot change. Empty writes them to standard output. Only allowed with --enable-identity-broker")
+	fs.Func("identity-broker-as1-signing-key-file", "REMOVED: set AS-1's signing key (keys.as1_signing) in the --identity-broker-config file. Any use fails startup", func(string) error {
+		cfg.removedAS1SigningKeyFile = true
+		return nil
+	})
+	fs.StringVar(&cfg.as1.issuer, "identity-broker-as1-issuer", "", "HTTPS issuer URL of AS-1, the identity broker's sign-in authorization server, hosted under the URL's path on the HTTP listener. Requires --enable-identity-broker, --oidc-audience, --oidc-resource, and --oidc-owner-identity=sub_id; sets --oidc-issuer, --oidc-client-id, and --oidc-accepted-client-ids when unset, and refuses other values. AS-1 keeps sign-ins and refresh tokens in memory. Empty does not host AS-1")
+	fs.StringVar(&cfg.as1.tuiClientID, "identity-broker-as1-tui-client-id", "", "OAuth client ID of mecatui at AS-1, a public client. Required with --identity-broker-as1-issuer")
+	fs.StringVar(&cfg.as1.upstreamIssuer, "identity-broker-as1-upstream-issuer", "", "HTTPS issuer URL of the OIDC identity provider users sign in at through AS-1. Required with --identity-broker-as1-issuer")
+	fs.StringVar(&cfg.as1.upstreamClientID, "identity-broker-as1-upstream-client-id", "", "AS-1's client ID at the upstream identity provider, registered with the redirect URI ISSUER/oauth/callback. Required with --identity-broker-as1-issuer")
+	fs.StringVar(&cfg.as1.upstreamClientSecretFile, "identity-broker-as1-upstream-client-secret-file", "", "File holding AS-1's client secret at the upstream identity provider. Empty makes AS-1 a public client there")
+	fs.StringVar(&cfg.as1.upstreamCAFile, "identity-broker-as1-upstream-ca-file", "", "PEM CA bundle AS-1 trusts, beside the system roots, for the upstream identity provider's TLS certificate. Also applies to AS-2's sign-ins at the identity provider when --identity-broker-as2-upstream-client-id is set. Does not admit private addresses; see --identity-broker-as1-upstream-allow-private-addresses")
+	fs.BoolVar(&cfg.as1.upstreamAllowPrivate, "identity-broker-as1-upstream-allow-private-addresses", false, "Let AS-1 reach an upstream identity provider at a private or link-local address, such as an in-cluster Service. Applies to every request AS-1 makes to the upstream identity provider (discovery, the endpoints it discovers, and redirects), not just the issuer host. Also applies to AS-2's sign-ins at the identity provider when --identity-broker-as2-upstream-client-id is set. Requires --identity-broker-as1-upstream-ca-file")
+	fs.StringVar(&cfg.as2.upstreamClientID, "identity-broker-as2-upstream-client-id", "", "OAuth client ID of the embedded MCP gateway's authorization server (AS-2) at the identity provider of --identity-broker-as1-upstream-issuer, registered with the redirect URI AS2_ISSUER/oauth/callback, where AS2_ISSUER is the as2_issuer of the embedded gateway entry in --identity-broker-config: https://HOST/v1/mcp/broker for the HOST of mcp.broker.callback_url. Makes AS-2 trust AS-1's ID-JAGs and sign users in at the identity provider first, with AS-1's subject claim, upstream CA file, and upstream private-address setting. Required when the embedded gateway entry lists servers; requires --identity-broker-as1-issuer and an embedded gateway entry")
+	fs.StringVar(&cfg.as2.upstreamClientSecretFile, "identity-broker-as2-upstream-client-secret-file", "", "File holding AS-2's client secret at the identity provider. Empty makes AS-2 a public client there. Requires --identity-broker-as2-upstream-client-id")
+	fs.StringVar(&cfg.as2.as1CAFile, "identity-broker-as2-as1-ca-file", "", "PEM CA bundle AS-2 trusts, beside the system roots, for AS-1's TLS certificate when it fetches AS-1's signing keys from --identity-broker-as1-issuer. Does not admit private addresses; see --identity-broker-as2-as1-allow-private-addresses. Requires --identity-broker-as2-upstream-client-id")
+	fs.BoolVar(&cfg.as2.as1AllowPrivate, "identity-broker-as2-as1-allow-private-addresses", false, "Let AS-2 fetch AS-1's signing keys from a private or loopback address, such as an in-cluster Service. Without it, an issuer whose host is a private IP address fails startup, and one whose hostname resolves to a private address fails AS-2's first key fetch, so gateway calls fail. Requires --identity-broker-as2-as1-ca-file")
+	fs.StringVar(&cfg.identityBrokerSubjectClaim, "identity-broker-subject-claim", "", "Upstream identity provider ID-token claim that names the company identity, the same for a user in every application: oid for Entra ID, whose sub differs per application, or sub for a provider whose sub does not. Required with, and only allowed with, --identity-broker-as1-issuer")
 
 	// Headless telemetry (issue #343): OPT-IN. --metrics-addr mounts a
 	// SEPARATE loopback /metrics listener (the admin mux — Prometheus scrape).
@@ -567,6 +655,8 @@ func parseFlags(argv []string) (config, error) {
 			cfg.subagentModelRouterSet = true
 		case "product-metrics":
 			cfg.productMetricsSet = true
+		case "identity-broker-subject-claim":
+			cfg.identityBrokerSubjectClaimSet = true
 		}
 		markRetentionCLIFlag(&cfg.retentionCLISet, fl.Name)
 		if fl.Name == "schedule-fire-retention" {
@@ -648,17 +738,20 @@ func parseFlags(argv []string) (config, error) {
 	if cfg.workspace != "" && (!filepath.IsAbs(cfg.workspace) || filepath.Clean(cfg.workspace) != cfg.workspace) {
 		return config{}, fmt.Errorf("--workspace %q must be a clean absolute path (a mounted filesystem root); leave it empty for a file-less deployment", cfg.workspace)
 	}
+	// Resolve AS-1 first: it fills in the caller identity the execution checks
+	// below require.
+	if err := resolveAS1Flags(&cfg); err != nil {
+		return config{}, err
+	}
 	if cfg.executionEnabled {
-		if cfg.executionEndpoint == "" || cfg.executionTemplateID == "" || cfg.executionTemplateRevision == "" || cfg.executionAllowedSubjects == "" || cfg.executionTLSCA == "" || cfg.executionTLSCert == "" || cfg.executionTLSKey == "" {
-			return config{}, errors.New("--execution-enabled requires --execution-endpoint, --execution-template-id, --execution-template-revision, --execution-allowed-subjects, --execution-tls-ca, --execution-tls-cert, and --execution-tls-key")
-		}
-		for _, subject := range strings.Split(cfg.executionAllowedSubjects, ",") {
-			if subject == "" || strings.TrimSpace(subject) != subject {
-				return config{}, errors.New("--execution-allowed-subjects requires nonempty, unpadded OIDC subjects")
-			}
+		if cfg.executionEndpoint == "" || cfg.executionTemplateID == "" || cfg.executionTemplateRevision == "" || (cfg.executionAllowedSubjects == "" && len(cfg.executionAllowedPrincipals) == 0) || cfg.executionTLSCA == "" || cfg.executionTLSCert == "" || cfg.executionTLSKey == "" {
+			return config{}, errors.New("--execution-enabled requires --execution-endpoint, --execution-template-id, --execution-template-revision, --execution-allowed-principal, --execution-tls-ca, --execution-tls-cert, and --execution-tls-key")
 		}
 		if !cfg.oidc.Enabled() {
 			return config{}, errors.New("--execution-enabled requires OIDC caller ownership enforcement")
+		}
+		if cfg.executionOwners, err = resolveExecutionOwners(cfg); err != nil {
+			return config{}, err
 		}
 		if cfg.workspace != "" || cfg.redisFilesystem {
 			return config{}, errors.New("--execution-enabled conflicts with --workspace and --redis-filesystem")
@@ -666,6 +759,26 @@ func parseFlags(argv []string) (config, error) {
 		if cfg.enableParallel || cfg.enableTeams {
 			return config{}, errors.New("remote execution does not support --enable-parallel or --enable-teams")
 		}
+	}
+	// The broker's owner is the company identity AS-1 witnessed in sub_id;
+	// without this it would be AS-1's own issuer and pseudonymous subject.
+	if cfg.enableIdentityBroker && cfg.oidc.Enabled() && cfg.oidc.OwnerIdentity != oidcauthn.OwnerIdentitySubID {
+		return config{}, errors.New("--enable-identity-broker with --oidc-issuer requires --oidc-owner-identity=sub_id")
+	}
+	if cfg.removedAS1SigningKeyFile {
+		return config{}, errors.New("--identity-broker-as1-signing-key-file was removed: set AS-1's signing key (keys.as1_signing) in the --identity-broker-config file")
+	}
+	if cfg.enableIdentityBroker != (cfg.identityBrokerConfig != "") {
+		return config{}, errors.New("--enable-identity-broker and --identity-broker-config require each other")
+	}
+	if cfg.identityBrokerAuditFile != "" && !cfg.enableIdentityBroker {
+		return config{}, errors.New("--identity-broker-audit-file requires --enable-identity-broker")
+	}
+	// Shortcut: the identity broker's keys are files in this process's filesystem, so it refuses a local workspace; removed by #2807 (the broker runs as its own service).
+	// --execution-enabled excludes --workspace, so every mecak8s workspace is
+	// on this process's filesystem: app.Build's rule, refused here first.
+	if cfg.enableIdentityBroker && cfg.workspace != "" {
+		return config{}, errors.New("--enable-identity-broker cannot be used with --workspace: the identity broker cannot run with a workspace on this process's filesystem, as its keys are files there, which sessions' file tools could read; run without --workspace for file-less sessions, or use --redis-filesystem or Kubernetes execution (--execution-enabled) instead")
 	}
 	if cfg.redisFilesystem && cfg.workspace != "" {
 		return config{}, errors.New("--redis-filesystem and --workspace are mutually exclusive")
@@ -695,10 +808,152 @@ func parseFlags(argv []string) (config, error) {
 	return cfg, nil
 }
 
+// resolveAS1Flags checks the hosted AS-1 flags and, with AS-1 on, points
+// caller identity at it: mecak8s validates the access tokens AS-1 issues, for
+// the TUI client, with the --oidc-audience AS-1 issues them for. AS-1's own
+// configuration is checked again when app.Build constructs it.
+//
+//nolint:gocyclo // the startup refusals are one explicit list.
+func resolveAS1Flags(cfg *config) error {
+	as1, oidc := cfg.as1, &cfg.oidc
+	if as1.issuer == "" {
+		if as1 != (as1Flags{}) || cfg.as2 != (as2Flags{}) || cfg.identityBrokerSubjectClaimSet {
+			return errors.New("--identity-broker-as1-*, --identity-broker-as2-*, and --identity-broker-subject-claim require --identity-broker-as1-issuer")
+		}
+		return nil
+	}
+	switch {
+	case !cfg.enableIdentityBroker:
+		return errors.New("--identity-broker-as1-issuer requires --enable-identity-broker")
+	case as1.tuiClientID == "" || as1.upstreamIssuer == "" || as1.upstreamClientID == "":
+		return errors.New("--identity-broker-as1-issuer requires --identity-broker-as1-tui-client-id, --identity-broker-as1-upstream-issuer, and --identity-broker-as1-upstream-client-id")
+	case cfg.identityBrokerSubjectClaim == "":
+		return errors.New("--identity-broker-as1-issuer requires --identity-broker-subject-claim: oid for Entra ID, whose sub differs per application, or sub for an identity provider whose sub is the same across applications")
+	case !strings.HasPrefix(as1.issuer, "https://") || !validIssuerIdentifier(as1.issuer):
+		return errors.New("--identity-broker-as1-issuer must be an https URL with a host and no credentials, query, or fragment")
+	case !strings.HasPrefix(as1.upstreamIssuer, "https://") || !validIssuerIdentifier(as1.upstreamIssuer):
+		return errors.New("--identity-broker-as1-upstream-issuer must be an https URL with a host and no credentials, query, or fragment")
+	case as1.upstreamAllowPrivate && as1.upstreamCAFile == "":
+		return errors.New("--identity-broker-as1-upstream-allow-private-addresses requires --identity-broker-as1-upstream-ca-file")
+	case cfg.as2.as1AllowPrivate && cfg.as2.as1CAFile == "":
+		return errors.New("--identity-broker-as2-as1-allow-private-addresses requires --identity-broker-as2-as1-ca-file")
+	case cfg.as2 != (as2Flags{}) && cfg.as2.upstreamClientID == "":
+		return errors.New("--identity-broker-as2-* require --identity-broker-as2-upstream-client-id")
+	case oidc.Audience == "":
+		return errors.New("--identity-broker-as1-issuer requires --oidc-audience, the Mecatl API audience AS-1 issues access tokens for")
+	case !as1AudienceURI(oidc.Audience):
+		return errors.New("--oidc-audience must be an absolute http or https URL with a host and no fragment when --identity-broker-as1-issuer is set: AS-1 refuses any other audience")
+	case oidc.Resource == "":
+		return errors.New("--identity-broker-as1-issuer requires --oidc-resource: mecatui finds AS-1 through the protected-resource metadata")
+	case oidc.AllowPrivateHTTPSIssuer:
+		return errors.New("--oidc-allow-private-https-issuer cannot be used with --identity-broker-as1-issuer: mecak8s reaches the AS-1 it hosts without the network")
+	case oidc.JWKSURI != "":
+		return errors.New("--oidc-jwks-uri cannot be used with --identity-broker-as1-issuer: AS-1's discovery document supplies its keys")
+	case oidc.Issuer != "" && oidc.Issuer != as1.issuer:
+		return errors.New("--oidc-issuer must be unset or equal --identity-broker-as1-issuer")
+	case oidc.ClientID != "" && oidc.ClientID != as1.tuiClientID:
+		return errors.New("--oidc-client-id must be unset or equal --identity-broker-as1-tui-client-id")
+	case len(oidc.AcceptedClientIDs) != 0 && !slices.Contains(oidc.AcceptedClientIDs, as1.tuiClientID):
+		return errors.New("--oidc-accepted-client-ids must include --identity-broker-as1-tui-client-id")
+	}
+	// mecatui requests an advertised scope list exactly, and AS-1 converts at
+	// session open only an access token issued with offline_access. A parse
+	// error is left to the OIDC profile check.
+	if scopes, err := cliconfig.ParseOIDCScopes(oidc.ScopesCSV); err == nil && len(scopes) != 0 && !slices.Contains(scopes, "offline_access") {
+		return errors.New("--oidc-scopes must include offline_access when --identity-broker-as1-issuer is set: mecatui requests the listed scopes exactly, and AS-1 converts at session open only an access token issued with offline_access")
+	}
+	oidc.Issuer, oidc.ClientID = as1.issuer, as1.tuiClientID
+	if len(oidc.AcceptedClientIDs) == 0 {
+		oidc.AcceptedClientIDs = []string{as1.tuiClientID}
+	}
+	return nil
+}
+
+// as1AudienceURI reports whether audience is one AS-1 accepts: ToolHive
+// requires an absolute http or https URI with a host and no fragment.
+func as1AudienceURI(audience string) bool {
+	u, err := url.Parse(audience)
+	return err == nil && u.IsAbs() && u.Host != "" && u.Fragment == "" && (u.Scheme == "http" || u.Scheme == "https")
+}
+
+// identityBrokerAS1Config is AS-1's composition configuration, or nil when
+// AS-1 is not hosted.
+func identityBrokerAS1Config(cfg config) *app.IdentityBrokerAS1Config {
+	if cfg.as1.issuer == "" {
+		return nil
+	}
+	as1 := &app.IdentityBrokerAS1Config{
+		Issuer: cfg.as1.issuer, Audience: cfg.oidc.Audience,
+		PublicClients:  []app.IdentityBrokerAS1PublicClient{{ID: cfg.as1.tuiClientID, RedirectURIs: []string{oauthlogin.ExactRedirectURL}}},
+		UpstreamIssuer: cfg.as1.upstreamIssuer, UpstreamClientID: cfg.as1.upstreamClientID,
+		UpstreamClientSecretFile: cfg.as1.upstreamClientSecretFile, SubjectClaim: cfg.identityBrokerSubjectClaim,
+		UpstreamCAFile: cfg.as1.upstreamCAFile, UpstreamAllowPrivateAddresses: cfg.as1.upstreamAllowPrivate,
+	}
+	if cfg.as2 != (as2Flags{}) {
+		as1.AS2 = &app.IdentityBrokerAS2Client{
+			UpstreamClientID: cfg.as2.upstreamClientID, UpstreamClientSecretFile: cfg.as2.upstreamClientSecretFile,
+			AS1CAFile: cfg.as2.as1CAFile, AS1AllowPrivateAddresses: cfg.as2.as1AllowPrivate,
+		}
+	}
+	return as1
+}
+
 func selectMockScript(cfg *config) {
 	if cfg.mockScript != "" {
 		cfg.useMock = true
 	}
+}
+
+// parseExecutionPrincipal reads one ISSUER|SUBJECT allowlist entry. It splits
+// at the first "|", which an issuer URL cannot contain, so a subject may.
+func parseExecutionPrincipal(raw string) (*session.Principal, error) {
+	issuer, subject, ok := strings.Cut(raw, "|")
+	if !ok {
+		return nil, errors.New("want ISSUER|SUBJECT")
+	}
+	for _, part := range []string{issuer, subject} {
+		if part == "" || strings.TrimSpace(part) != part || strings.ContainsFunc(part, unicode.IsControl) {
+			return nil, errors.New("issuer and subject must be nonempty, unpadded, and free of control characters")
+		}
+	}
+	if !validIssuerIdentifier(issuer) {
+		return nil, fmt.Errorf("issuer %q must be an https:// or http:// URL with a host and no credentials, spaces, query, or fragment", issuer)
+	}
+	return &session.Principal{Issuer: issuer, Subject: subject}, nil
+}
+
+// validIssuerIdentifier reports whether issuer has an issuer-identifier URL
+// form. mecak8s never contacts it, so plain HTTP is accepted (a local IdP
+// stand-in); the entry is matched byte-exactly, never normalized.
+func validIssuerIdentifier(issuer string) bool {
+	if (!strings.HasPrefix(issuer, "https://") && !strings.HasPrefix(issuer, "http://")) || strings.ContainsAny(issuer, "?# ") {
+		return false
+	}
+	u, err := url.Parse(issuer)
+	return err == nil && u.User == nil && u.Hostname() != ""
+}
+
+// resolveExecutionOwners returns the issuer-and-subject execution allowlist. A
+// subject-only entry names a subject of --oidc-issuer, the only issuer a caller
+// can have unless --oidc-owner-identity takes it from the token's sub_id claim.
+func resolveExecutionOwners(cfg config) ([]*session.Principal, error) {
+	if cfg.executionAllowedSubjects == "" {
+		return cfg.executionAllowedPrincipals, nil
+	}
+	if len(cfg.executionAllowedPrincipals) != 0 {
+		return nil, errors.New("--execution-allowed-subjects and --execution-allowed-principal are mutually exclusive")
+	}
+	if cfg.oidc.OwnerIdentity != "" {
+		return nil, fmt.Errorf("--execution-allowed-subjects matches subjects of --oidc-issuer, but --oidc-owner-identity=%s takes each owner's issuer from the token; use --execution-allowed-principal=ISSUER|SUBJECT", cfg.oidc.OwnerIdentity)
+	}
+	var owners []*session.Principal
+	for _, subject := range strings.Split(cfg.executionAllowedSubjects, ",") {
+		if subject == "" || strings.TrimSpace(subject) != subject {
+			return nil, errors.New("--execution-allowed-subjects requires nonempty, unpadded OIDC subjects")
+		}
+		owners = append(owners, &session.Principal{Issuer: cfg.oidc.Issuer, Subject: subject})
+	}
+	return owners, nil
 }
 
 // mecak8sServerImplementation is the stable family reported to authenticated clients.
@@ -722,8 +977,11 @@ func appConfig(cfg config, diag port.Diagnostics, obs observability) app.Config 
 	ownerAllowed := func(p *session.Principal) bool {
 		return cfg.executionEnabled && cfg.oidc.Enabled() && p != nil && p.Issuer != "" && p.Subject != "" &&
 			(p.GrantType == session.GrantTypeUser || p.GrantType == session.GrantTypeClientCredentials) &&
-			slices.Contains(strings.Split(cfg.executionAllowedSubjects, ","), p.Subject)
+			slices.ContainsFunc(cfg.executionOwners, p.SameIdentity)
 	}
+	credentialSource := cliconfig.NewCredentialSource(cfg.providerFlags, cfg.providerCredentials)
+	mcpLoader := cliconfig.NewMCPProfileResolver(cfg.mcpServers, os.LookupEnv, credentialSource)
+	mcpLoader.SetDiagnostics(diag)
 	out := app.Config{
 		ExecutionTemplateAllowed: func(p *session.Principal, _, _ string) bool {
 			return ownerAllowed(p)
@@ -807,21 +1065,24 @@ func appConfig(cfg config, diag port.Diagnostics, obs observability) app.Config 
 		// Remote MCP servers (issue #341): the static name=URL entries (with any
 		// MCP_<NAME>_TOKEN bearer already resolved into Headers at parse time).
 		MCPServers:       cfg.mcpServers.Servers(),
-		MCPProfileLoader: cliconfig.NewMCPProfileResolver(cfg.mcpServers, os.LookupEnv),
+		MCPProfileLoader: mcpLoader,
 		// MCPAuthorityLoader/MCPAuthorityDefault/MCPBrokerSupported route operator
 		// mcp: config through the mode-aware canonical authority resolver (global
 		// vs broker) instead of MCPProfileLoader.Load's global-mode-only path.
 		// mecak8s defaults configured MCP profiles to session-scoped broker
 		// authority; the Helm chart explicitly selects global mode for an empty
 		// server list so zero-MCP deployments do not start broker resources.
-		MCPAuthorityLoader:       cliconfig.NewMCPProfileResolver(cfg.mcpServers, os.LookupEnv),
+		MCPAuthorityLoader:       mcpLoader,
 		MCPAuthorityDefault:      mcpAuthorityDefault,
 		MCPBrokerSupported:       true,
-		ProviderCredentialLoader: cliconfig.NewProviderCredentialResolver(cfg.providerFlags, cfg.providerCredentials),
+		ProviderCredentialLoader: cliconfig.NewProviderCredentialResolver(credentialSource, cfg.providerCredentials),
 		ProviderOverrides:        cfg.providerFlags.EndpointOverrides(),
 		EnableParallel:           cfg.enableParallel,
 		EnableTeams:              cfg.enableTeams,
 		IdentityBroker:           cfg.enableIdentityBroker,
+		IdentityBrokerConfigFile: cfg.identityBrokerConfig,
+		IdentityBrokerAuditFile:  cfg.identityBrokerAuditFile,
+		IdentityBrokerHostedAS1:  identityBrokerAS1Config(cfg),
 		SoulPath:                 cfg.soulFile,
 		NoSoul:                   cfg.noSoul,
 		UserModelDir:             cfg.userModelDir,

@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/attemptstore"
 	"github.com/stacklok/mecatl/internal/adapter/automaticstore"
 	"github.com/stacklok/mecatl/internal/adapter/dream"
@@ -73,7 +75,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	mcpsource "github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
-	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
 	"github.com/stacklok/mecatl/internal/adapter/modelhook"
@@ -91,8 +92,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
 	"github.com/stacklok/mecatl/internal/adapter/tools"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
+	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 	"github.com/stacklok/mecatl/internal/syscaller"
 	"github.com/stacklok/mecatl/provider/openai"
 )
@@ -689,6 +693,13 @@ type Config struct {
 	// operatorProfileSource is composition-only wiring inherited by user-facing
 	// delegation engines. Internal-purpose classifier/reviewer/judge engines clear it.
 	operatorProfileSource prompt.OperatorProfileSource
+	// helperTools are the identity broker gateway tools of the session whose
+	// catalog is being assembled. Its def-less helper agents (the default and
+	// writable explorers, parallel branches, and generic team members) get
+	// them all (#2555); a helper that runs a named definition gets those of
+	// the servers its definition references (defGatewayTools, #2842). Empty
+	// outside such a per-session catalog.
+	helperTools []tool.Tool
 	// enableDurableEvidence is derived from the actual EventLog selected by Build.
 	// Every user-facing engine inherits it; Sink is deliberately not a proxy.
 	enableDurableEvidence bool
@@ -842,6 +853,9 @@ type Config struct {
 	// fails closed to the write-escape Ask). Default false = the un-routed
 	// posture table (auto read-allow / write-ask).
 	GuardrailsEscape bool
+	// GuardrailsYoloAdvisory opts yolo-mode sessions in to background advisory
+	// review (guardrails.yoloAdvisory). Default false: yolo calls no checker.
+	GuardrailsYoloAdvisory bool
 
 	// ModelAliases maps a short alias (e.g. "sonnet"/"opus"/"haiku"/"fast") to a
 	// concrete provider model id. Resolved only here; the domain/agent always
@@ -970,21 +984,58 @@ type Config struct {
 
 	// MCP: static servers, the resource meta-tools toggle, the prompt-expander
 	// toggle, and the live ToolHive workload source.
-	MCPServers                []mcp.ServerConfig
-	MCPAuthority              *mcpauthority.Result
-	MCPBrokerDiscovered       []mcpbroker.ToolDefinition
-	MCPBrokerCaller           mcpbroker.Caller
-	MCPBrokerAuthorizedCaller mcpbroker.AuthorizedCaller
-	MCPBrokerQueryCaller      mcpbroker.QueryCaller
-	MCPBrokerOptions          []mcpbroker.Option
+	MCPServers   []mcp.ServerConfig
+	MCPAuthority *mcpauthority.Result
+	ConfiguredMCPBroker
 	// IdentityBroker starts the experimental agent identity broker. Only
-	// mecak8s sets it.
+	// mecak8s sets it. Build refuses it while sessions have a shell or a
+	// local Workspace in this process, where its key files are.
 	IdentityBroker bool
 	// identityBrokerCore replaces the real identity broker in tests.
 	identityBrokerCore identitybroker.Core
-	// identityBrokerConfig replaces the real identity broker's interim
-	// configuration in tests.
+	// IdentityBrokerConfigFile is the identity broker's configuration file:
+	// its agent trust domain, audience, and keys (package brokerconfig). It
+	// is required with, and only allowed with, IdentityBroker, and only
+	// mecak8s sets it.
+	IdentityBrokerConfigFile string
+	// IdentityBrokerAuditFile is the absolute path of the file the identity
+	// broker's records, mecak8s's own API request and session ownership
+	// events, and the embedded gateway's audit events are appended to, as
+	// toolhive-core audit events; empty writes them to standard output. Each
+	// broker record is synced to the file before the broker treats it as
+	// accepted; the others are not synced on their own. Only allowed with
+	// IdentityBroker.
+	IdentityBrokerAuditFile string
+	// identityBrokerAuditWriter replaces the identity broker's audit
+	// destination in tests, so they can make it fail or stall; the embedded
+	// gateway still writes to IdentityBrokerAuditFile.
+	identityBrokerAuditWriter auditWriter
+	// identityBrokerConfig replaces the configuration the real identity
+	// broker builds from IdentityBrokerConfigFile in tests; the file's keys
+	// stay.
 	identityBrokerConfig *identitybroker.Config
+	// identityBrokerAS2Transport wraps the identity broker's in-process
+	// transport to AS-2, so tests can observe the ID-JAGs it redeems. It is
+	// test-only and no production path sets it: it sees every ID-JAG
+	// redeemed.
+	identityBrokerAS2Transport func(http.RoundTripper) http.RoundTripper
+	// identityBrokerNow replaces the broker's clock (IdentityBrokerAS1.Now)
+	// on the hosted AS-1 path, so tests can move past a session's hard
+	// expiry. It is test-only; nil selects time.Now.
+	identityBrokerNow func() time.Time
+	// MCPBrokerTestSeam holds the bundled MCP broker's test-only settings,
+	// such as mcpbrokertest.SignInSeam. It is test-only: production leaves it
+	// zero and cannot build another.
+	MCPBrokerTestSeam mcpBrokerTestSeam
+	// IdentityBrokerAS1 connects the real identity broker's session open to an
+	// AS-1, where it converts users' access tokens. No flag sets it; with a
+	// hosted AS-1, Build fills it for that AS-1. Only tests set it directly,
+	// pointing the broker at an AS-1 they run outside mecak8s.
+	IdentityBrokerAS1 *IdentityBrokerAS1
+	// IdentityBrokerHostedAS1 hosts AS-1 beside the identity broker; nil hosts
+	// none. Only mecak8s sets it. Build points session open at the hosted AS-1,
+	// registering the broker client key there as the confidential delegate.
+	IdentityBrokerHostedAS1 *IdentityBrokerAS1Config
 	// MCPProfileLoader resolves operator-tier profiles with the same permission
 	// resolver Build already owns. Command roots install it so settings are not
 	// parsed a second time and secret lookup remains a runtime-only operation.
@@ -1419,6 +1470,10 @@ type Config struct {
 	// captured from settings.yaml. It is unexported because config parsing and model
 	// resolution are both composition details.
 	contextWindows map[string]map[string]int
+	// effortLevels is the operator-tier exact provider/model effort-levels map
+	// captured from settings.yaml (models.effort_levels). An empty list declares
+	// that the model takes no effort.
+	effortLevels map[string]map[string][]string
 
 	// --- Scheduled tasks (issue #189): the in-process scheduler
 	// (internal/adapter/scheduler) owns the tick loop that polls the durable
@@ -1544,13 +1599,38 @@ type ProviderCredentials struct {
 // Built is the result of Build: the assembled server.Service plus a Close func
 // that tears down composition-owned resources. Close is always safe to call.
 type Built struct {
-	Service               *server.Service
-	MCPBroker             *mcpbroker.Runtime
-	MCPBrokerHandlers     mcpbroker.HandlerBundle
+	Service *server.Service
+	// MCPBroker is the MCP broker; nil when Build constructed none.
+	MCPBroker brokercontract.Service
+	// MCPBrokerHandlers is the broker's HTTP surface; nil when it has none.
+	MCPBrokerHandlers     brokercontract.HTTPHandlers
 	MCPBrokerCallbackPath string
 	// IdentityBroker is the agent identity broker, as Mecatl calls it; nil when
 	// it is not enabled. Close releases it.
 	IdentityBroker identitybroker.Service
+	// IdentityBrokerHostedAS1 is the hosted AS-1; nil when
+	// Config.IdentityBrokerHostedAS1 is. Close releases it.
+	IdentityBrokerHostedAS1 *IdentityBrokerAS1Server
+	// APIAudit records mecak8s's own audit events, each API request and
+	// session ownership check, to the identity broker's audit destination;
+	// nil when the broker is not enabled. Close releases it.
+	APIAudit *apiaudit.Recorder
+	// identityBrokerClient signs the identity broker's client assertions at
+	// AS-1 and AS-2; nil without a real identity broker.
+	identityBrokerClient *identitybroker.ClientAssertionSigner
+	// identityBrokerCore is the real identity broker's core, for tests; nil
+	// without a real identity broker.
+	identityBrokerCore *identitybroker.Broker
+	// identityBrokerHostedAS1Server is the hosted AS-1 the identity broker
+	// uses, for tests; nil without one.
+	identityBrokerHostedAS1Server *as1server.Server
+	// identityBrokerAS2 is the MCP gateway's authorization server as the
+	// identity broker's AS-2; nil when startup set none up. Close releases it
+	// with the MCP broker.
+	identityBrokerAS2 *identityBrokerAS2
+	// mcpBrokerGatewayServers are the servers whose calls the MCP broker
+	// sends through the identity broker's gateway, for tests; nil for none.
+	mcpBrokerGatewayServers []string
 	// GuardrailsAdvisory reports a configured checker demoted to advisory for
 	// sessions in the server's default mode (yolo); other modes keep it enforcing.
 	GuardrailsAdvisory bool
@@ -1560,7 +1640,7 @@ type Built struct {
 // MountMCPBrokerHandlers mounts the complete fixed broker bundle on a
 // process-owned HTTP mux. A build with no broker HTTP surface is a no-op.
 func (b *Built) MountMCPBrokerHandlers(mux *http.ServeMux) error {
-	if b.MCPBrokerHandlers.Empty() {
+	if b.MCPBrokerHandlers == nil {
 		return nil
 	}
 	return b.MCPBrokerHandlers.Mount(mux, b.MCPBrokerCallbackPath)
@@ -1850,54 +1930,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	if learningErr != nil {
 		return nil, learningErr
 	}
-	if resolver, ok := cfg.permResolver.(*permconfig.Resolver); ok {
-		if cfg.MCPAuthorityLoader != nil {
-			authority, err := cfg.MCPAuthorityLoader.LoadAuthority(resolver.OperatorMCP(), cfg.MCPAuthorityDefault, cfg.MCPBrokerSupported)
-			if err != nil {
-				return nil, err
-			}
-			if err := applyMCPAuthority(&cfg, authority, &mcpProfileLifecycle); err != nil {
-				return nil, err
-			}
-		} else if cfg.MCPProfileLoader == nil {
-			if mcpCfg := resolver.OperatorMCP(); mcpCfg != nil && len(mcpCfg.Servers) > 0 {
-				cfg.diag().Log(ctx, port.LevelWarn,
-					"operator-tier mcp.servers configured but no MCP profile loader is wired; servers ignored",
-					"count", len(mcpCfg.Servers))
-			}
-		} else {
-			profiles, lifecycle, err := cfg.MCPProfileLoader.Load(resolver.OperatorMCP())
-			if err != nil {
-				return nil, err
-			}
-			cfg.MCPServers = profiles
-			cfg.MCPProfileLifecycle = lifecycle
-			mcpProfileLifecycle = lifecycle
+	// Finalize the shared auth-file source before MCP resolves logical references.
+	for _, loader := range []any{cfg.MCPProfileLoader, cfg.MCPAuthorityLoader} {
+		if receiver, ok := loader.(interface{ SetDiagnostics(port.Diagnostics) }); ok {
+			receiver.SetDiagnostics(cfg.diag())
 		}
-		if models := resolver.OperatorModelPolicy(); models != nil {
-			cfg.contextWindows = map[string]map[string]int(models.ContextWindows)
-		}
-	} else if cfg.MCPAuthorityLoader != nil {
-		authority, err := cfg.MCPAuthorityLoader.LoadAuthority(nil, cfg.MCPAuthorityDefault, cfg.MCPBrokerSupported)
-		if err != nil {
-			return nil, err
-		}
-		if err := applyMCPAuthority(&cfg, authority, &mcpProfileLifecycle); err != nil {
-			return nil, err
-		}
-	} else if cfg.MCPProfileLoader != nil {
-		profiles, lifecycle, err := cfg.MCPProfileLoader.Load(nil)
-		if err != nil {
-			return nil, err
-		}
-		cfg.MCPServers = profiles
-		cfg.MCPProfileLifecycle = lifecycle
-		mcpProfileLifecycle = lifecycle
 	}
-	if err := validateMCPAuthority(cfg); err != nil {
-		return nil, err
-	}
-
 	definitions := cfg.ProviderDefinitions
 	if resolver, ok := cfg.permResolver.(*permconfig.Resolver); ok {
 		var err error
@@ -1932,6 +1970,55 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		cfg.UseOpenAI = cfg.UseOpenAI || credentials.OpenAIKey != ""
 		cfg.ProviderCredentialLifecycle = lifecycle
 		providerCredentialLifecycle = lifecycle
+	}
+
+	if resolver, ok := cfg.permResolver.(*permconfig.Resolver); ok {
+		if cfg.MCPAuthorityLoader != nil {
+			authority, err := cfg.MCPAuthorityLoader.LoadAuthority(resolver.OperatorMCP(), cfg.MCPAuthorityDefault, cfg.MCPBrokerSupported)
+			if err != nil {
+				return nil, err
+			}
+			if err := applyMCPAuthority(&cfg, authority, &mcpProfileLifecycle); err != nil {
+				return nil, err
+			}
+		} else if cfg.MCPProfileLoader == nil {
+			if mcpCfg := resolver.OperatorMCP(); mcpCfg != nil && len(mcpCfg.Servers) > 0 {
+				cfg.diag().Log(ctx, port.LevelWarn,
+					"operator-tier mcp.servers configured but no MCP profile loader is wired; servers ignored",
+					"count", len(mcpCfg.Servers))
+			}
+		} else {
+			profiles, lifecycle, err := cfg.MCPProfileLoader.Load(resolver.OperatorMCP())
+			if err != nil {
+				return nil, err
+			}
+			cfg.MCPServers = profiles
+			cfg.MCPProfileLifecycle = lifecycle
+			mcpProfileLifecycle = lifecycle
+		}
+		if models := resolver.OperatorModelPolicy(); models != nil {
+			cfg.contextWindows = map[string]map[string]int(models.ContextWindows)
+			cfg.effortLevels = map[string]map[string][]string(models.EffortLevels)
+		}
+	} else if cfg.MCPAuthorityLoader != nil {
+		authority, err := cfg.MCPAuthorityLoader.LoadAuthority(nil, cfg.MCPAuthorityDefault, cfg.MCPBrokerSupported)
+		if err != nil {
+			return nil, err
+		}
+		if err := applyMCPAuthority(&cfg, authority, &mcpProfileLifecycle); err != nil {
+			return nil, err
+		}
+	} else if cfg.MCPProfileLoader != nil {
+		profiles, lifecycle, err := cfg.MCPProfileLoader.Load(nil)
+		if err != nil {
+			return nil, err
+		}
+		cfg.MCPServers = profiles
+		cfg.MCPProfileLifecycle = lifecycle
+		mcpProfileLifecycle = lifecycle
+	}
+	if err := validateMCPAuthority(cfg); err != nil {
+		return nil, err
 	}
 
 	// Guardrails operator-tier config (issue #27, decision 3): fold the user-global +
@@ -2044,7 +2131,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	// Resolved default model (multi-provider): when the operator passed no
 	// explicit --model (cfg.Model == ""), adopt the registry's resolved default —
 	// the server-configured --default-model when set, else the per-provider
-	// builtin (e.g. openai => "gpt-5", openrouter => "openai/gpt-5") — so EVERY
+	// builtin (e.g. openai => "gpt-6.2-sol", openrouter => "openai/gpt-6.2-sol") — so EVERY
 	// downstream consumer below — buildEngine, buildCompactor, buildTokenCounter,
 	// providerDiscovery projection, and DefaultCapabilities — uses the provider-appropriate model
 	// rather than one valid only for OpenAI. cfg is a local value here, so this single
@@ -2278,8 +2365,10 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	logMCPInventory(ctx, cfg.diag(), mcpInventory)
 
 	// The identity broker is released after the MCP broker, on startup failure
-	// and on shutdown.
-	identityBroker, releaseIdentityBroker, err := buildIdentityBroker(cfg)
+	// and on shutdown. Its embedded gateway entry must describe the embedded
+	// gateway the MCP broker will run.
+	ib, err := buildIdentityBroker(ctx, cfg, deriveEmbeddedGateway(cfg, brokerDeclaration, brokerSelected),
+		as2SigningKey{file: brokerDeclaration.SigningKeyFile, fallbacks: brokerDeclaration.FallbackKeyFiles})
 	if err != nil {
 		childLiveness.Close()
 		mcpClose()
@@ -2290,99 +2379,68 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	}
 	defer func() {
 		if !profilesTransferred {
-			releaseIdentityBroker()
+			ib.shutdown()
 		}
 	}()
+	// The server registers agents into the holder and closes it; the MCP
+	// broker will present its credentials on gateway calls. The clock is the
+	// server's default, as composition threads none.
+	var agentCredentials *agentcredential.Holder
+	if ib.service != nil {
+		agentCredentials = agentcredential.New(ib.service, time.Now)
+	}
 
-	var brokerRuntime *mcpbroker.Runtime
-	var brokerProcess *mcpbroker.Process
-	var brokerHandlers mcpbroker.HandlerBundle
-	var brokerCallbackPath string
-	brokerConfigured := len(brokerDeclaration.Routes) != 0 || cfg.MCPBrokerCaller != nil ||
-		cfg.MCPBrokerAuthorizedCaller != nil || cfg.MCPBrokerQueryCaller != nil || len(cfg.MCPBrokerDiscovered) != 0 || len(cfg.MCPBrokerOptions) != 0
-	if brokerSelected && brokerConfigured {
+	var broker mcpBrokerParts
+	if brokerSelected && (len(brokerDeclaration.Routes) != 0 || cfg.selectsConfiguredMCPBroker()) {
 		occupied := make([]string, 0)
 		if assets.rootCatalog != nil {
 			for _, registered := range assets.rootCatalog.Tools() {
 				occupied = append(occupied, registered.Spec().Name)
 			}
 		}
-		if cfg.MCPBrokerCaller == nil && cfg.MCPBrokerAuthorizedCaller == nil && cfg.MCPBrokerQueryCaller == nil && len(cfg.MCPBrokerDiscovered) == 0 && len(cfg.MCPBrokerOptions) == 0 {
-			authRedisClient, authStorageClose, err := buildToolHiveAuthRedisClient(cfg)
-			if err != nil {
-				childLiveness.Close()
-				mcpClose()
-				agentClose()
-				storeClose()
-				commandConnClose()
-				return nil, fmt.Errorf("build bundled MCP broker: %w", err)
-			}
-			brokerProcess, err = mcpbroker.NewToolHiveProcess(ctx, toolHiveBrokerConfig(brokerDeclaration.Routes, brokerDeclaration.CallbackURL, occupied, authRedisClient, cfg.diag()))
-			if err != nil {
-				authStorageClose()
-				childLiveness.Close()
-				mcpClose()
-				agentClose()
-				storeClose()
-				commandConnClose()
-				return nil, fmt.Errorf("build bundled MCP broker: %w", err)
-			}
-			brokerRuntime = brokerProcess.Runtime
-			brokerHandlers = brokerProcess.Handlers
-		} else {
-			catalogue, compileErr := mcpbroker.Compile(brokerDeclaration, cfg.MCPBrokerDiscovered, occupied)
-			if compileErr != nil {
-				childLiveness.Close()
-				mcpClose()
-				agentClose()
-				storeClose()
-				commandConnClose()
-				return nil, fmt.Errorf("build MCP broker catalogue: %w", compileErr)
-			}
-			options := append([]mcpbroker.Option(nil), cfg.MCPBrokerOptions...)
-			if cfg.MCPBrokerAuthorizedCaller != nil {
-				options = append(options, mcpbroker.WithAuthorizedCaller(cfg.MCPBrokerAuthorizedCaller))
-			}
-			if cfg.MCPBrokerQueryCaller != nil {
-				options = append(options, mcpbroker.WithQueryCaller(cfg.MCPBrokerQueryCaller))
-			}
-			brokerRuntime, err = mcpbroker.New(catalogue, cfg.MCPBrokerCaller, options...)
-			if err != nil {
-				childLiveness.Close()
-				mcpClose()
-				agentClose()
-				storeClose()
-				commandConnClose()
-				return nil, fmt.Errorf("build MCP broker: %w", err)
+		// Without an embedded gateway entry the MCP broker is built as it is
+		// without the identity broker.
+		var identity mcpBrokerIdentity
+		if ib.gatewayEntry != nil {
+			identity = mcpBrokerIdentity{
+				entry: ib.gatewayEntry, brokerKeys: ib.brokerPublicKeys, clientKeySetFile: ib.clientKeySetFile,
+				as2RequestTimeout: ib.as2RequestTimeout, as1Trust: ib.as1Trust,
 			}
 		}
-		if brokerDeclaration.CallbackURL != "" {
-			if brokerProcess == nil {
-				brokerHandlers, brokerCallbackPath, err = brokerRuntime.Handlers(brokerDeclaration.CallbackURL)
-			} else {
-				brokerCallbackPath, err = mcpBrokerCallbackPath(brokerDeclaration.CallbackURL)
-			}
-			if err != nil {
-				if brokerProcess != nil {
-					_ = brokerProcess.Close()
-				} else {
-					_ = brokerRuntime.Close()
-				}
-				childLiveness.Close()
-				mcpClose()
-				agentClose()
-				storeClose()
-				commandConnClose()
-				return nil, fmt.Errorf("build MCP broker handlers: %w", err)
-			}
+		if ib.gateway && len(ib.gatewayServers) != 0 && agentCredentials != nil {
+			// One list for both sides: the MCP broker sends only these
+			// servers' tools through the gateway, so they are the only helper
+			// gateway tools defGatewayTools can pick, and the identity broker
+			// resolved every definition's ceiling against the same list.
+			identity.gatewayCalls = &mcpBrokerGatewayCalls{service: ib.service, credentials: agentCredentials, servers: ib.gatewayServers}
+		}
+		broker, err = buildMCPBroker(ctx, cfg, brokerDeclaration, occupied, identity)
+		if err != nil {
+			childLiveness.Close()
+			mcpClose()
+			agentClose()
+			storeClose()
+			commandConnClose()
+			return nil, err
 		}
 	}
+	// AS-2 is bound in process after the MCP broker starts (the #2559
+	// shortcut on identitybroker.Broker.BindGatewayAS2).
+	unbindAS2, err := ib.bindAS2(broker.as2)
+	if err != nil {
+		childLiveness.Close()
+		broker.close()
+		mcpClose()
+		agentClose()
+		storeClose()
+		commandConnClose()
+		return nil, err
+	}
+	// AS-2 is unbound, waiting for calls using it, before the MCP broker that
+	// serves it closes.
 	closeBroker := func() {
-		if brokerProcess != nil {
-			_ = brokerProcess.Close()
-		} else if brokerRuntime != nil {
-			_ = brokerRuntime.Close()
-		}
+		unbindAS2()
+		broker.close()
 	}
 	defer func() {
 		if !profilesTransferred {
@@ -2562,6 +2620,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		PlacementProvider:        placementProvider,
 		PlacementScope:           placementScope,
 		ExecutionTemplateAllowed: cfg.ExecutionTemplateAllowed,
+		ExecutionShellDisabled:   cfg.NoShell,
 		ExecutionAccess:          executionAccess(placementProvider),
 		ReferenceIntents:         referenceIntentLifecycle(placementProvider),
 		SessionReadLedger:        sessionReadLedger,
@@ -2631,6 +2690,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		ResolveSessionModel: func(sel server.ProviderSelector, mode session.PermissionMode) server.ResolvedModel {
 			return resolvedSessionProjection(cfg, reg, sel, mode)
 		},
+		AppliedReasoningEffort: reg.appliedEffortFor,
 		// Posture: the resolved server-wide tier as a string, projected into the
 		// ServerCapabilities echo. It tracks the server ceiling (strict/trusted =
 		// accept-edits, auto, yolo), which bounds the modes a client may cycle to.
@@ -2819,7 +2879,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 				if !ok {
 					return server.ReflectionReceipt{}, fmt.Errorf("%w: reflection session provider is unavailable", server.ErrFailedPrecondition)
 				}
-				reflectionProvider = entry.provider
+				reflectionProvider = atAuto(entry.provider)
 				if reflectionCfg.Model == "" {
 					reflectionCfg.Model = reg.DefaultModelFor(sess.ProviderID)
 				}
@@ -2991,7 +3051,11 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 			if cfg.awaitContextWindowObserver != nil {
 				cfg.awaitContextWindowObserver(p, m)
 			}
-			return awaitContextWindow(awaitCtx, reg, p, m)
+			if err := awaitContextWindow(awaitCtx, reg, p, m); err != nil {
+				return err
+			}
+			awaitRunEffortLevels(awaitCtx, reg, p, m)
+			return nil
 		},
 		// Session lease: nil unless a backend was selected;
 		// when nil, the session takes no lease, starts no renewer, and releases
@@ -3006,19 +3070,18 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		PlanModeAutoApprove: cfg.PlanModeAutoApprove,
 		Interactive:         cfg.Interactive,
 	}
-	if brokerRuntime != nil {
-		svcCfg.MCPBroker = brokerRuntime
-	}
+	svcCfg.MCPBroker = broker.service
 	// The session code gets the same boundary Built.IdentityBroker exposes; nil
 	// when the flag is off.
-	svcCfg.IdentityBroker = identityBroker
+	svcCfg.IdentityBroker = ib.service
+	svcCfg.Audit = ib.apiAudit
+	svcCfg.IdentityDefinitions = identityDefinitionRefs(cfg, ib.definitions)
+	svcCfg.IdentityAgents = agentCredentials
 	// Workspace enrollment (pre-prompt authenticate-then-discover) applies only
 	// to the bundled ToolHive Process path: a plain Compile-based Runtime has no
 	// live discovery primitive and never satisfies the enrollment boundary.
-	if brokerProcess != nil {
-		svcCfg.MCPConnectorInspector = brokerProcess.Runtime
-	}
-	svcCfg.WorkspaceEnrollment = brokerProcess.WorkspaceEnrollmentRequired()
+	svcCfg.MCPConnectorInspector = broker.inspector
+	svcCfg.WorkspaceEnrollment = broker.workspaceEnrollment
 	if assets.reflectionRepository == nil || provider == nil {
 		svcCfg.ReflectSession = nil
 	}
@@ -3032,6 +3095,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build service: %w", err)
 	}
+	assets.helpers.bind(svc)
 
 	// Bootstrap, one-shot startup, picker demand and run admission share the
 	// same owner. Startup skips completed attempts and native authentication;
@@ -3108,7 +3172,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		}
 		childLiveness.Close()
 		closeBroker()
-		releaseIdentityBroker()
+		ib.shutdown()
 		mcpClose()
 		closeProfiles()
 		agentClose()
@@ -3127,7 +3191,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		diag.Log(ctx, port.LevelWarn, "durable automatic reservation reconciliation unavailable")
 	})
 	attempts = startAttemptRecovery(ctx, cfg, reg, store, eventLog, assets.attemptRepository, assets.reflectionRepository, assets, placementProvider, placementScope)
-	return &Built{Service: svc, MCPBroker: brokerRuntime, MCPBrokerHandlers: brokerHandlers, MCPBrokerCallbackPath: brokerCallbackPath, IdentityBroker: identityBroker, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
+	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
 }
 
 // resolveAgentSeam resolves the agent-definition registry from cfg: the
@@ -3305,11 +3369,8 @@ func resolvedSessionProjection(cfg Config, reg *providerRegistry, sel server.Pro
 	if strings.TrimSpace(sel.ReasoningEffort) == "" || !ok {
 		effort, _ = NormalizeReasoningEffort(cfg.ReasoningEffort)
 	}
-	effort, _ = clampEffortForProvider(providerID, effort)
-	if supported, known := modelReasoningSupport(reg, providerID, model); effort != "" && known && !supported {
-		effort = ""
-	}
-	return server.ResolvedModel{ProviderID: providerID, ModelID: model, ReasoningEffort: effort}
+	return server.ResolvedModel{ProviderID: providerID, ModelID: model,
+		ReasoningEffort: reg.appliedEffortFor(providerID, model, effort), RequestedReasoningEffort: effort}
 }
 
 // debugSessionEngineFactory builds the deliberately narrow analysis engine for a
@@ -3484,6 +3545,7 @@ func sessionEngineFactoryWithTools(
 	build := func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (server.SessionEngineResult, error) {
 		cfg := cfg // Permission resolver overrides belong to this invocation, not the shared closure.
 		cfg.guardrailSessionMode = mode
+		cfg.NoShell = cfg.NoShell || !foregroundCommandAdmitted(ctx)
 		runtimeAssets := mcpCatalogAssets(ctx, assets)
 		runtimeRevision := mcpRuntimeRevision(ctx)
 		// Pin the CHILD permission resolver to THIS session's base root (issue
@@ -3525,28 +3587,23 @@ func sessionEngineFactoryWithTools(
 			}
 			resolvedProvider = entry.provider
 		}
-		// REASONING EFFORT, re-minted via the engine FACTORY — never a
+		// REASONING EFFORT, wrapped via the engine FACTORY — never a
 		// clone-and-swap-LLM (the "provider FIXED per session" discipline). Precedence:
 		// the per-session selector value OUT-RANKS the operator default; both normalise
 		// through resolveSessionEffort (an unknown token falls back + WARNs). The
-		// resolved neutral token is then per-provider CLAMPED here in composition (xhigh/
-		// max→high for openai, with a diagnostic — the adapter has no port.Diagnostics)
-		// and CAPABILITY-GATED (a model the catalog/live source says has NO reasoning →
-		// DEGRADE: drop the effort + WARN; an UNKNOWN model fails open and sends it, the
-		// thinking-path posture). resolvedEffort is the EFFECTIVE token echoed on
-		// resolved_model. The DEFAULT PATH stays BYTE-IDENTICAL: when the resolved effort
-		// equals the operator default the entry was built with, the shared entry.provider
-		// is reused (no re-mint); a re-mint happens ONLY when effort OR the per-session
-		// capability intersection differs and the entry exposes a remint closure.
-		// utilityProvider is the OPERATOR-DEFAULT provider (the entry's shared
-		// .provider). Reasoning effort binds the AGENT's reasoning (the main engine) and
-		// its SUBAGENTS (the catalog parent below) — NOT the harness's own internal
-		// classifier/one-turn calls. So the three utility engines (the guardrail content
-		// checker, the child-ask reviewer, the model-router classifier) are built off
-		// THIS provider, never the session-re-minted resolvedProvider — a session that
-		// dials reasoning_effort:max must not silently raise the spend of those
-		// cost-sensitive internal calls.
-		utilityProvider := resolvedProvider
+		// session's provider becomes an effortProvider that checks EVERY request against
+		// its own model's effort levels: a model that lists the level, or whose levels
+		// are unknown, gets it; a model that doesn't list it gets none (a WARN, once).
+		// resolvedEffort carries the requested level and the level the session's own
+		// model gets, which is echoed on resolved_model.
+		// utilityProvider runs at Auto. Reasoning effort binds the AGENT's reasoning
+		// (the main engine) and its SUBAGENTS (the catalog parent below) — NOT the
+		// harness's own internal classifier/one-turn calls. So the three utility
+		// engines (the guardrail content checker, the child-ask reviewer, the
+		// model-router classifier) are built off THIS provider, never the session's
+		// wrapped resolvedProvider — a session that dials reasoning_effort:max must not
+		// silently raise the spend of those cost-sensitive internal calls.
+		utilityProvider := atAuto(resolvedProvider)
 		// The per-session input capability is the catalog ∩ adapter INTERSECTION for
 		// the resolved (provider, model), computed HERE in composition — the single
 		// source the server echoes verbatim on session_capabilities. It is a NEUTRAL
@@ -3673,7 +3730,7 @@ func sessionEngineFactoryWithTools(
 		// content checker, over the session's resolved provider/model. OFF-by-default
 		// (returns deps.Hooks unchanged when unconfigured); wired onto the MAIN engine's
 		// hooks only — buildCatalog's child hooks above stay RAW (the recursion guard).
-		// The three utility engines pin utilityProvider (the OPERATOR-DEFAULT effort), NOT
+		// The three utility engines pin utilityProvider (no reasoning effort), NOT
 		// resolvedProvider — reasoning effort binds the agent, not the harness's internal
 		// classifier/one-turn calls.
 		attachGuardrailReviewer(&deps, buildGuardrailsActionReviewer(cfg, reg, utilityProvider, resolvedProviderID, guardrailWaiver), cfg.guardrailDetails)
@@ -3701,11 +3758,11 @@ func sessionEngineFactoryWithTools(
 			// (resolve-at-use), so the echo and the running engine never diverge.
 			ProviderID: resolvedProviderID,
 			ModelID:    resolvedModel,
-			// The EFFECTIVE reasoning-effort this session resolved to: the
-			// normalised + per-provider-clamped + capability-gated token actually wired
-			// into the (possibly re-minted) adapter. The server echoes it on
-			// resolved_model — the SAME single-source discipline as the ids.
-			ReasoningEffort: resolvedEffort,
+			// The EFFECTIVE reasoning-effort requests for the session's model carry
+			// (the per-model check effortProvider applies), echoed on resolved_model,
+			// and the requested level the session keeps.
+			ReasoningEffort:          resolvedEffort.applied,
+			RequestedReasoningEffort: resolvedEffort.requested,
 			// Echo the mode this engine resolved its model for, so the
 			// Service stamps sessionEngine.builtForMode from this one source and detects a
 			// later mode→model staleness — the SAME single-source discipline as the ids.
@@ -4650,7 +4707,7 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 			var result server.SessionEngineResult
 			if root, ok := server.AgentDefSessionSelectionFromContext(ctx); ok {
 				factory := agentDefSessionEngineFactory(sessionCfg, reg, provider, engineStore, sharedPolicy, hooks, mcpProvider, replaceHarnessInstructions(instructions, sessionCfg), sessionAssets, guardrailWaiver)
-				result, err = factory(ctx, selector, profile, mode, root.Limits, root.Name)
+				result, err = factory(ctx, selector, profile, mode, root.Limits, root.Name, extra)
 			} else {
 				factory := sessionEngineFactoryWithTools(sessionCfg, reg, provider, engineStore, sharedPolicy, hooks, mcpProvider, replaceHarnessInstructions(instructions, sessionCfg), sessionAssets, guardrailWaiver)
 				result, err = factory(ctx, selector, specs, profile, workspace, mode, extra, sessionToolKeys)
@@ -4992,7 +5049,8 @@ func engineDepsForProvider(
 	// supplies a request-local budget derived from the live session window and complete
 	// request. The tier-4 Model remains the load-bearing slot swap (the heuristic
 	// compactor has no Model/Counter at all, so it is unaffected).
-	compactorCfg, compactorCounter, compactorProvider, compactorProviderID := modelCfg, counter, provider, providerModel.ProviderID
+	// Compaction runs at Auto: a session's reasoning effort never raises its spend.
+	compactorCfg, compactorCounter, compactorProvider, compactorProviderID := modelCfg, counter, atAuto(provider), providerModel.ProviderID
 	if cp, cpID, cm, ok := resolveAuxiliarySlotTarget(cfg, cfg.modelProviderRegistry, slotCompaction, provider, providerModel.ProviderID, model); ok {
 		compactorProvider, compactorProviderID = cp, cpID
 		compactorCfg = modelCfg
@@ -5001,6 +5059,7 @@ func engineDepsForProvider(
 	}
 	return agent.Deps{
 		LLM:                        provider,
+		AppliedReasoningEffort:     appliedEffortReporter(provider),
 		Policy:                     policy,
 		AuthorityEvaluator:         cfg.authorityEvaluator,
 		Hooks:                      hooks,
@@ -5485,6 +5544,11 @@ func guardrailsPostureLine(cfg Config, model string, src guardrailSource, specs 
 	// reflects the demoted specs for explicit rules; the note states WHY it is advisory.
 	if guardrailsDemoted(cfg) {
 		out += " — YOLO: AI safety checks are advisory only."
+		if cfg.GuardrailsYoloAdvisory {
+			out += " They run in the background and never block."
+		} else {
+			out += " Yolo-mode sessions skip them; set guardrails.yoloAdvisory to run them in the background."
+		}
 	}
 	return out
 }
@@ -6066,6 +6130,7 @@ func buildCatalog(ctx context.Context, cfg Config, reg *providerRegistry, provid
 
 	assets := catalogAssets{
 		globalMgr:            mainMgr,
+		helpers:              newHelperRegistrar(cfg),
 		mcpRuntimes:          mcpRuntimes,
 		mcpReconciler:        mcpReconciler,
 		sharedEngineRevision: sharedEngineRevision,
@@ -6657,7 +6722,7 @@ func buildUserModelReviewEngine(cfg Config, reg *providerRegistry, providerID st
 		}
 	}
 	mustValidateClassifiedCatalog(classified, "user-model review tool catalog")
-	return newChildEngineForProvider(cfg, "usermodel-review", provider, session.ProviderModelID{ProviderID: providerID, ModelID: cfg.Model},
+	return newChildEngineForProvider(cfg, "usermodel-review", atAuto(provider), session.ProviderModelID{ProviderID: providerID, ModelID: cfg.Model},
 		reg.windowResolver(cfg, providerID, cfg.Model), classified.catalog, promptConfig(cfg, cfg.gitStatus), nil)
 }
 
@@ -7181,6 +7246,9 @@ func childEngineDepsForProvider(cfg Config, role string, provider port.LLMProvid
 	)
 	deps.Catalog = cat
 	deps.PromptConfig = applyContextualGuardrailWorkerPosture(pc, guardrailsConfigured(cfg) && len(cat.Tools()) > 0)
+	if roleFamily(role) == "subagent" {
+		deps.PromptConfig = applySubagentVerificationScope(deps.PromptConfig)
+	}
 	if cfg.harnessInstructions != nil {
 		switch role {
 		case "guardrail-reviewer", "ask-reviewer", "model-router", "usermodel-review", "parallel-judge":
@@ -7288,7 +7356,7 @@ func buildChildEngine(cfg Config, provReg *providerRegistry, provider port.LLMPr
 func childExplorerDeps(cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, runner tool.CommandRunner) agent.Deps {
 	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 	return childEngineDepsForProvider(cfg, "task", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
-		readOnlyExplorerCatalog(runner), explorerPromptConfig(modelCfgFor(cfg, model)), nil)
+		readOnlyExplorerCatalog(runner, cfg.helperTools), explorerPromptConfig(modelCfgFor(cfg, model)), nil)
 }
 
 // readOnlyExplorerCatalog builds the canonical read-only explorer tool surface a Subagent
@@ -7301,7 +7369,7 @@ func childExplorerDeps(cfg Config, provReg *providerRegistry, provider port.LLMP
 // (which then layers Edit/Write on top). The team-member catalog is DELIBERATELY NOT
 // built from here: its Shell gating differs (spec.Mutating || roIsolationAvailable, with
 // the isolateReadOnly side-effect), so it keeps its own tiering.
-func readOnlyExplorerCatalog(runner tool.CommandRunner) *tool.Catalog {
+func readOnlyExplorerCatalog(runner tool.CommandRunner, helperTools []tool.Tool) *tool.Catalog {
 	classified := newClassifiedCatalog()
 	cat := classified.catalog
 	workspace := classification(server.KindExempt,
@@ -7318,11 +7386,12 @@ func readOnlyExplorerCatalog(runner tool.CommandRunner) *tool.Catalog {
 		classified.mustRegister(agent.NewShellTool(), workspace)
 		classified.mustRegister(agent.NewShellStatusTool(), workspace)
 	}
+	registerHelperTools(classified, helperTools, nil)
 	mustValidateClassifiedCatalog(classified, "read-only explorer tool catalog")
 	return cat
 }
 
-func writableExplorerCatalog(runner tool.CommandRunner, surface string) *tool.Catalog {
+func writableExplorerCatalog(runner tool.CommandRunner, surface string, helperTools []tool.Tool) *tool.Catalog {
 	classified := newClassifiedCatalog()
 	workspace := classification(server.KindExempt,
 		"bound to the authorized child workspace and constrained by its isolation and tool permissions")
@@ -7338,6 +7407,7 @@ func writableExplorerCatalog(runner tool.CommandRunner, surface string) *tool.Ca
 	classified.mustRegister(fstools.CopyTool{}, workspace)
 	classified.mustRegister(fstools.MoveTool{}, workspace)
 	classified.mustRegister(fstools.RemoveTool{}, workspace)
+	registerHelperTools(classified, helperTools, nil)
 	mustValidateClassifiedCatalog(classified, surface)
 	return classified.catalog
 }
@@ -7409,7 +7479,7 @@ func parallelChildDeps(cfg Config, provReg *providerRegistry, provider port.LLMP
 	// the branch's fork workspace at construction — no per-call workdir passed), so a
 	// branch's Shell runs in its OWN fork. (Subagent/Parallel/ToolSearch stay
 	// excluded — readOnlyExplorerCatalog never adds them — so a branch can't recurse.)
-	childCat := writableExplorerCatalog(runner, "parallel child tool catalog")
+	childCat := writableExplorerCatalog(runner, "parallel child tool catalog", cfg.helperTools)
 
 	return childEngineDepsForProvider(cfg, "parallel", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
 		childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
@@ -7449,7 +7519,7 @@ func buildWritableSubagentChildEngine(cfg Config, provReg *providerRegistry, pro
 // with childWindowFor for the factory — the buildParallelEngineFactory discipline).
 func writableExplorerDeps(cfg Config, provider port.LLMProvider, providerModel session.ProviderModelID, role string, windowFn func() int, runner tool.CommandRunner) agent.Deps {
 	model := providerModel.ModelID
-	childCat := writableExplorerCatalog(runner, "writable subagent tool catalog")
+	childCat := writableExplorerCatalog(runner, "writable subagent tool catalog", cfg.helperTools)
 	return childEngineDepsForProvider(cfg, role, provider, providerModel, windowFn,
 		childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
 }
@@ -7474,7 +7544,7 @@ func buildWritableSubagentTargetEngineFactory(cfg Config, provReg *providerRegis
 			if !ok {
 				return nil, false
 			}
-			provider = entry.provider
+			provider = inheritEffort(parentProvider, entry.provider)
 		}
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
 		deps := writableExplorerDeps(cfg, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, "task:read-write:model="+model, windowFn, mainRunner)
@@ -7498,9 +7568,9 @@ func buildParallelTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 			if !ok {
 				return nil, false
 			}
-			provider = entry.provider
+			provider = inheritEffort(parentProvider, entry.provider)
 		}
-		childCat := writableExplorerCatalog(runner, "routed parallel child tool catalog")
+		childCat := writableExplorerCatalog(runner, "routed parallel child tool catalog", cfg.helperTools)
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
 		deps := childEngineDepsForProvider(cfg, "parallel:model="+model, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, windowFn,
 			childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
@@ -7576,7 +7646,7 @@ func askAdjudicatorDeps(cfg Config, provReg *providerRegistry, provider port.LLM
 	// SUPERSEDES the flag's model (the flag still gates ON/OFF). Otherwise resolve the
 	// flag's value through the alias machinery.
 	model := parentModel
-	reviewerProvider, reviewerProviderID := provider, parentProviderID
+	reviewerProvider, reviewerProviderID := atAuto(provider), parentProviderID
 	if slotProvider, slotProviderID, slotModel, ok := resolveAuxiliarySlotTarget(cfg, provReg, slotAskReviewer, provider, parentProviderID, parentModel); ok {
 		reviewerProvider, reviewerProviderID, model = slotProvider, slotProviderID, slotModel
 	} else if sel != "" {
@@ -7584,7 +7654,7 @@ func askAdjudicatorDeps(cfg Config, provReg *providerRegistry, provider port.LLM
 			model = target.Model
 			if target.ProviderID != parentProviderID && provReg != nil {
 				if entry, found := provReg.Lookup(target.ProviderID); found {
-					reviewerProvider, reviewerProviderID = entry.provider, target.ProviderID
+					reviewerProvider, reviewerProviderID = atAuto(entry.provider), target.ProviderID
 				}
 			}
 		}
@@ -7659,7 +7729,7 @@ func buildModelRouterTask(cfg Config, provReg *providerRegistry, provider port.L
 		return nil
 	}
 	classifierModel := resolveRouterClassifierModel(cfg, parentModel)
-	classifierProvider, classifierProviderID := provider, parentProviderID
+	classifierProvider, classifierProviderID := atAuto(provider), parentProviderID
 	classifierSlot := slotRouter
 	if cfg.RouterClassifierSlot != "" {
 		classifierSlot = cfg.RouterClassifierSlot
@@ -7897,7 +7967,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// remain a v1 scope limit (the factory declines; selectChildEngine reports it).
 	opts = append(opts,
 		agent.WithAgentModelEngineFactory(
-			buildAgentTargetEngineFactory(ctx, cfg, provReg, parentProviderID, reg, skillIdx, hooks, sandboxedRunner, mainMgr)),
+			buildAgentTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, reg, skillIdx, hooks, sandboxedRunner, mainMgr)),
 	)
 	// ROUTABLE agent defs (issue #286): the SET of def names that expressed NO model intent
 	// (absent `model:`), don't switch provider, and have no inline MCP — so the OPT-IN router
@@ -7918,7 +7988,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 		ctx, cfg, provReg, provider, parentProviderID, parentModel, reg, skillIdx, hooks, mainMgr)
 	opts = append(opts,
 		agent.WithAgentWritableEngineFactory(writableAgentFactory),
-		agent.WithAgentWritableModelEngineFactory(buildAgentWritableTargetEngineFactory(ctx, cfg, provReg, parentProviderID, reg, skillIdx, hooks, mainMgr)),
+		agent.WithAgentWritableModelEngineFactory(buildAgentWritableTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, reg, skillIdx, hooks, mainMgr)),
 	)
 	// WRITABLE subagent (mode:"read-write"): a child engine whose catalog
 	// adds Edit/Write over the read-only explorer surface and runs DIRECTLY against
@@ -8004,7 +8074,7 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 				if !ok {
 					return nil, false
 				}
-				childProvider = entry.provider
+				childProvider = inheritEffort(provider, entry.provider)
 			}
 			return newNoFSChild("task:model="+model, childProvider, providerID, model, childWindowFor(cfg, provReg, providerID, model)), true
 		}),
@@ -8121,9 +8191,9 @@ func buildSubagentTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 			if !ok {
 				return nil, false
 			}
-			provider = entry.provider
+			provider = inheritEffort(parentProvider, entry.provider)
 		}
-		childCat := readOnlyExplorerCatalog(runner)
+		childCat := readOnlyExplorerCatalog(runner, cfg.helperTools)
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
 		eng := newChildEngineForProvider(cfg, "task:model="+model, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, windowFn,
 			childCat, explorerPromptConfig(modelCfgFor(cfg, model)), nil)
@@ -8131,7 +8201,7 @@ func buildSubagentTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 	}
 }
 
-func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
+func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
 		agentName, target.Provider, target.Model = strings.TrimSpace(agentName), strings.TrimSpace(target.Provider), strings.TrimSpace(target.Model)
 		if reg == nil || agentName == "" || target.Model == "" {
@@ -8153,7 +8223,7 @@ func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *pro
 			return nil, false
 		}
 		windowFn := childWindowFor(cfg, provReg, target.Provider, target.Model)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), entry.provider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, windowFn,
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), inheritEffort(parentProvider, entry.provider), session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, windowFn,
 			baseSubagentTools(cfg), false /*allowMutating*/, runner != nil, skillIdx, defaultHooks, runner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
@@ -8165,7 +8235,7 @@ func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *pro
 	}
 }
 
-func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
+func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	mainRunner := directWriteCommandRunner(cfg)
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
 		agentName, target.Provider, target.Model = strings.TrimSpace(agentName), strings.TrimSpace(target.Provider), strings.TrimSpace(target.Model)
@@ -8187,7 +8257,7 @@ func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, prov
 		if !found || !entry.available || entry.provider == nil {
 			return nil, false
 		}
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), entry.provider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, childWindowFor(cfg, provReg, target.Provider, target.Model),
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), inheritEffort(parentProvider, entry.provider), session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, childWindowFor(cfg, provReg, target.Provider, target.Model),
 			baseSubagentTools(cfg), true /*allowMutating*/, mainRunner != nil, skillIdx, defaultHooks, mainRunner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
@@ -8362,17 +8432,27 @@ func applyTeamConfig(svcCfg *server.Config, cfg Config, reg *providerRegistry, p
 	// no-FS team exists only inside a no-fs session's in-catalog Team tool.
 	factory, fk, roFk, sharedBaseWorkspace, teamHooks := buildTeamWiring(context.Background(), cfg, reg, provider, reg.Default(), cfg.Model, mainMgr, agentReg, skillIdx, a, false)
 	svcCfg.MemberEngine = factory
-	if a.mcpRuntimes != nil {
-		svcCfg.MemberEngineForOperation = func(ctx context.Context) server.MemberEngineFactory {
-			runtimeAssets := mcpCatalogAssets(ctx, a)
+	// memberEngine builds the RunTeam member factory from the operation-pinned
+	// MCP runtime, if any, giving generic members helperTools: the gateway
+	// tools of a team's root session.
+	memberEngine := func(ctx context.Context, helperTools []tool.Tool) server.MemberEngineFactory {
+		withTools := cfg
+		withTools.helperTools = helperTools
+		assets, manager := a, mainMgr
+		if a.mcpRuntimes != nil {
 			candidate := mcpRuntimeCandidate(ctx)
 			if candidate == nil {
 				return nil
 			}
-			operationFactory, _, _, _, _ := buildTeamWiring(ctx, cfg, reg, provider, reg.Default(), cfg.Model, candidate.manager, agentReg, skillIdx, runtimeAssets, false)
-			return operationFactory
+			assets, manager = mcpCatalogAssets(ctx, a), candidate.manager
 		}
+		factory, _, _, _, _ := buildTeamWiring(ctx, withTools, reg, provider, reg.Default(), withTools.Model, manager, agentReg, skillIdx, assets, false)
+		return factory
 	}
+	if a.mcpRuntimes != nil {
+		svcCfg.MemberEngineForOperation = func(ctx context.Context) server.MemberEngineFactory { return memberEngine(ctx, nil) }
+	}
+	svcCfg.MemberEngineWithHelperTools = memberEngine
 	svcCfg.Forker = fk
 	svcCfg.ReadOnlyForker = roFk
 	svcCfg.SharedBaseWorkspace = sharedBaseWorkspace
@@ -8444,12 +8524,16 @@ func modelCfgFor(cfg Config, model string) Config {
 // buildForceCopyRunner), so untrust withholds ONLY the worktree shell — the
 // asymmetry the trust-gate tests pin.
 // NO-FS PROFILE (issue #55): with noFS true every member — lead included,
-// Mutating or not, def or not — gets the SAME file-less surface: the no-FS child
-// catalog (memory six + WebFetch + global MCP) + the team coordination tools,
-// with the noFSMemberNote prompt posture and no cwd/shell/git in its <env>.
-// Agent-def adoption is deliberately SKIPPED on this branch (a def's scoped
-// catalog is file-oriented — same rationale as buildNoFSSubagentTool); the
-// member still resolves its model through the def-less chain. The catalog's
+// Mutating or not — gets the file-less surface: the no-FS child catalog
+// (memory six + WebFetch + global MCP) + the team coordination tools, with the
+// noFSMemberNote prompt posture and no cwd/shell/git in its <env>. A member
+// that names a def keeps to the def's tool limit (newNoFSDefinedMemberCatalog:
+// its `tools` allowlist, its exclusions, its own MCP servers, its servers'
+// gateway tools) and reports
+// the def, so the identity broker checks the same limit; the rest of the def
+// (prompt, model, hooks) stays file-oriented and is SKIPPED, the same rationale
+// as buildNoFSSubagentTool, and the member resolves its model through the
+// def-less chain. The catalog's
 // non-read-only tools (Remember/RememberUser, MCP) ride MemberBuild.MCPToolNames
 // — the supervisor's documented exemption for non-WORKSPACE mutators — so the
 // base-sharing read-only-member backstop stays sound. `a` is read only when noFS.
@@ -8487,14 +8571,30 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 				if selectedProvider != "" && selectedProvider != childProviderID {
 					entry, ok := provReg.Lookup(selectedProvider)
 					if !ok {
-						_ = generationClose()
+						if generationClose != nil {
+							_ = generationClose()
+						}
 						return agent.MemberBuild{}
 					}
-					childProvider, childProviderID = entry.provider, selectedProvider
+					childProvider, childProviderID = inheritEffort(provider, entry.provider), selectedProvider
 				}
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 			}
-			classified := newNoFSClassifiedChildCatalog(context.Background(), cfg, a)
+			// A member that names a definition keeps to its tool limit even
+			// without a filesystem: its catalog follows the definition's
+			// `tools` allowlist, exclusions and MCP servers, and it reports the
+			// definition, so the identity broker checks its calls against the
+			// same limit. The rest of the definition (prompt, model, hooks)
+			// stays file-oriented and is not applied here.
+			var classified *classifiedCatalog
+			var defClose func() error
+			var definitionName string
+			if def, defined := lookupMemberDef(cfg.diag(), reg, spec); defined {
+				classified, defClose = newNoFSDefinedMemberCatalog(context.Background(), cfg, a, spec.Name, def, mainMgr)
+				definitionName = def.Name
+			} else {
+				classified = newNoFSClassifiedChildCatalog(context.Background(), cfg, a)
+			}
 			cat := classified.catalog
 			// Exempt the catalog's non-workspace mutators (memory writers, MCP
 			// tools) BEFORE the coordination tools are added (those are exempted
@@ -8508,7 +8608,19 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			mustValidateClassifiedCatalog(classified, "no-FS team member tool catalog")
 			pc := applyNoFSPosture(promptConfig(modelCfgFor(cfg, model), ""), noFSMemberNote)
 			eng := newChildEngineForProvider(cfg, "member:"+spec.Name, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, cat, pc, nil)
-			return agent.MemberBuild{Engine: eng, Provider: childProviderID, Close: generationClose, MCPToolNames: exempt}
+			// retainHarnessGeneration returns a nil close when the harness
+			// instructions are not generation-backed, so guard it.
+			memberClose := generationClose
+			if defClose != nil {
+				memberClose = sync.OnceValue(func() error {
+					var generationErr error
+					if generationClose != nil {
+						generationErr = generationClose()
+					}
+					return errors.Join(defClose(), generationErr)
+				})
+			}
+			return agent.MemberBuild{Engine: eng, Provider: childProviderID, Close: memberClose, MCPToolNames: exempt, DefinitionName: definitionName}
 		}
 		classified := newClassifiedCatalog()
 		cat := classified.catalog
@@ -8608,16 +8720,23 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			// supervisor tears them down on member teardown; the MCP tool names are handed
 			// to the supervisor so the read-only-member backstop exempts them (they report
 			// ReadOnly()==false but never touch the workspace).
-			mcpTools, names2, _, cl := defMCPTools(context.Background(), cfg.diag(), def, mainMgr)
+			mcpTools, _, _, cl := defMCPTools(context.Background(), cfg.diag(), def, mainMgr)
 			mcpEntry := classification(server.KindDerived,
 				"member agent-definition MCP tools are scoped to this already authorized team member")
+			var registered []string
+			// defMCPTools already left out the tools the def excludes.
 			for _, mt := range mcpTools {
 				if err := classified.register(mt, mcpEntry); err != nil {
 					cfg.diag().Log(context.Background(), port.LevelWarn, "team member agent def MCP tool registration failed; skipped",
 						"member", spec.Name, "agent", def.Name, "tool", mt.Spec().Name, "err", err)
+					continue
 				}
+				registered = append(registered, mt.Spec().Name)
 			}
-			mcpClose, mcpNames = cl, names2
+			// Gateway tools, like the def's own MCP tools, touch only the remote
+			// server, so the read-only-member backstop exempts them too.
+			registered = append(registered, registerHelperTools(classified, defGatewayTools(def, cfg.helperTools), cfg.diag())...)
+			mcpClose, mcpNames = cl, registered
 			memberLimits = defLimits(def, session.Limits{}) // only def-set fields; AddMember merges with the team default
 			// Resolve the def's (provider, model, window) via the SHARED helper: a
 			// pinned-and-known provider switches the member engine; a def pinning none
@@ -8662,6 +8781,9 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			// not the shared parent base. (Shell can still escape its cwd via absolute
 			// paths / `cd`, the inherent Shell trust model; isolation is the boundary.)
 			isolateReadOnly = registerDefaultMemberTools(classified, spec, runner, mutatingRunner, roIsolationAvailable)
+			// Gateway tools touch only the remote server, never the workspace, so
+			// the supervisor exempts them from the read-only-member backstop.
+			mcpNames = append(mcpNames, registerHelperTools(classified, cfg.helperTools, cfg.diag())...)
 			// OPT-IN model router: the supervisor classified this UNDEFINED
 			// member, so run it on the ALREADY-RESOLVED routed model in place of the
 			// def-less default (a DEFINED member never reaches here — its def pinned the
@@ -8677,10 +8799,12 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 				if selectedProvider != "" && selectedProvider != childProviderID {
 					entry, ok := provReg.Lookup(selectedProvider)
 					if !ok {
-						_ = generationClose()
+						if generationClose != nil {
+							_ = generationClose()
+						}
 						return agent.MemberBuild{}
 					}
-					childProvider, childProviderID = entry.provider, selectedProvider
+					childProvider, childProviderID = inheritEffort(provider, entry.provider), selectedProvider
 				}
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 				pc = promptConfig(modelCfgFor(cfg, model), cfg.gitStatus)
@@ -8713,7 +8837,13 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			}
 			return errors.Join(mcpErr, generationErr)
 		})
-		return agent.MemberBuild{Engine: eng, Provider: childProviderID, Mode: mode, Limits: memberLimits, Close: memberClose, MCPToolNames: mcpNames, IsolateReadOnly: isolateReadOnly}
+		// The definition the member runs: its def's when adopted, none for a
+		// generic member, including one whose agent type was not found.
+		var definitionName string
+		if defined {
+			definitionName = def.Name
+		}
+		return agent.MemberBuild{Engine: eng, Provider: childProviderID, Mode: mode, Limits: memberLimits, Close: memberClose, MCPToolNames: mcpNames, IsolateReadOnly: isolateReadOnly, DefinitionName: definitionName}
 	}
 }
 
@@ -8819,6 +8949,27 @@ func applyContextualGuardrailWorkerPosture(pc prompt.Config, enabled bool) promp
 	return pc
 }
 
+// subagentVerificationScopeNote is the Role suffix of every Subagent child
+// ("task" role family). Children inherit the full project instructions, whose
+// repository-wide gates (full suites, lint, docs) are written for the session
+// that finishes the change; without this note each child re-runs them, which
+// multiplies the slowest step of a turn by the fan-out width.
+const subagentVerificationScopeNote = "You are a subagent: the session that delegated this task owns " +
+	"repository-wide verification. Run only focused tests or checks that exercise your task. Do not run " +
+	"full test suites, lint, docs, or other repository-wide gates unless the delegating brief explicitly " +
+	"asks for it, even if project instructions require them; report what you ran and what still needs " +
+	"verifying instead."
+
+// applySubagentVerificationScope appends subagentVerificationScopeNote to the
+// child's Role, seeding the default role first like the other posture notes.
+func applySubagentVerificationScope(pc prompt.Config) prompt.Config {
+	if pc.Role == "" {
+		pc.Role = prompt.DefaultRole()
+	}
+	pc.Role += "\n\n" + subagentVerificationScopeNote
+	return pc
+}
+
 // noFSPostureNote is the MAIN-engine system-prompt suffix of a "no-fs" profile
 // session (issue #55, the #40 composition-append pattern): the model must learn
 // there is no filesystem from the prompt, not from a trail of unknown-tool
@@ -8872,6 +9023,13 @@ func applyRedisWorkspacePosture(pc prompt.Config, enabled bool) prompt.Config {
 const workspaceRootForPrompt = "/workspace"
 
 const remoteExecutionPostureNote = "This session uses a persistent remote Kubernetes workspace. Use the filesystem tools and foreground Shell for work in /workspace. Local project instructions, rules, project-scoped skills and commands, SkillDraft, Parallel, Team, and Subagent delegation are unavailable; in-chat schedules may borrow this session's exact workspace for future fires, but independent scheduled workspace allocation is unsupported and a fire fails if the workspace is busy; explicitly selected independent commands, operator-global skills, MCP, memory, and web tools remain available. Never assume harness-local files are part of this workspace."
+
+// foregroundCommandAdmitted is false when the service attached a session
+// capability set without foreground-command; the session then gets no Shell.
+func foregroundCommandAdmitted(ctx context.Context) bool {
+	names, ok := server.ExecutionCapabilitiesFromContext(ctx)
+	return !ok || slices.Contains(names, server.ExecutionCapabilityForegroundCommand)
+}
 
 func applyRemoteExecutionPosture(deps agent.Deps, enabled bool) agent.Deps {
 	if !enabled {
@@ -9176,8 +9334,8 @@ const (
 		"`mecatui connect ADDRESS`; mecated the general-purpose gRPC and HTTP/SSE server; mecak8s the " +
 		"Kubernetes-native server keeping session state in Redis; mecatequi a one-shot CI task returning " +
 		"a patch; mecatl-execution-provider the authenticated Kubernetes control plane that owns persistent " +
-		"execution-environment lifecycle; mecatl-executor the credential-free workload helper that performs " +
-		"one confined filesystem or command operation inside an executor Pod."
+		"execution-environment lifecycle; mecatl-executor the credential-free workload server that runs " +
+		"confined filesystem and command operations inside an executor Pod."
 
 	// selfKnowledgePostureAxes is the load-bearing content clause: the three safety
 	// axes, kept distinct. Conflating the per-session permission mode with the

@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 )
 
 var brokerAlice = &session.Principal{Issuer: "https://login.example.com", Subject: "alice-204", GrantType: session.GrantTypeUser}
@@ -37,6 +39,10 @@ type recordingBroker struct {
 	opens     []identitybroker.OpenSessionRequest
 	closes    []identitybroker.CloseSessionRequest
 	registers []identitybroker.RegisterAgentRequest
+	// delegations holds every ReportDelegation request.
+	delegations []identitybroker.ReportDelegationRequest
+	// reportErr, when set, makes ReportDelegation fail with it.
+	reportErr error
 	// registered holds the registrations the broker accepted.
 	registered  []identitybroker.RegisterAgentRequest
 	unavailable bool
@@ -47,19 +53,30 @@ type recordingBroker struct {
 	beforeRegister func(identitybroker.RegisterAgentRequest)
 	// otherAgent makes RegisterAgent return another agent than registered.
 	otherAgent bool
-	// renamedAgent makes RegisterAgent return another agent whose SPIFFE ID
-	// still ends in the registered incarnation.
+	// renamedAgent makes RegisterAgent return another well-formed agent, with
+	// a credential naming it.
 	renamedAgent bool
 	// registerErr, when set, makes RegisterAgent fail with it.
 	registerErr error
+	// helperUnavailable makes only the registrations of helper agents, those
+	// with a parent, fail as unavailable.
+	helperUnavailable bool
 	// editRegistration, when set, changes each registration RegisterAgent
 	// returns.
 	editRegistration func(*identitybroker.Registration)
+	// openErr, when set, makes OpenSession fail with it.
+	openErr error
+	// afterOpen, when set, runs after each OpenSession the broker answered,
+	// and beforeOpen before each reaches the broker.
+	afterOpen, beforeOpen func(identitybroker.OpenSessionRequest)
+	// beforeFind, when set, runs before each FindSession reaches the broker.
+	beforeFind func(identitybroker.FindSessionRequest)
 }
 
 // newRecordingBroker wraps the real identity broker, so these tests exercise
-// the implementation mecak8s runs, not the stand-in.
-func newRecordingBroker() *recordingBroker {
+// the implementation mecak8s runs, not the stand-in. opts configure it, such
+// as identitybroker.WithAuthServer for session open to convert tokens.
+func newRecordingBroker(opts ...identitybroker.Option) *recordingBroker {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		panic(err)
@@ -68,7 +85,7 @@ func newRecordingBroker() *recordingBroker {
 		TrustDomain:        "agents.example.com",
 		Audience:           "https://broker.example.com",
 		CredentialLifetime: 5 * time.Minute,
-	}, nil, key)
+	}, conformance.Definitions(), key, opts...)
 	if err != nil {
 		panic(err)
 	}
@@ -96,15 +113,38 @@ func (b *recordingBroker) OpenSession(ctx context.Context, req identitybroker.Op
 	}
 	b.mu.Lock()
 	b.opens = append(b.opens, req)
+	openErr, before, after := b.openErr, b.beforeOpen, b.afterOpen
 	b.mu.Unlock()
-	return b.inner.OpenSession(ctx, req)
+	if before != nil {
+		before(req)
+	}
+	if openErr != nil {
+		return identitybroker.Session{}, openErr
+	}
+	opened, err := b.inner.OpenSession(ctx, req)
+	if after != nil {
+		after(req)
+	}
+	return opened, err
 }
 
 func (b *recordingBroker) FindSession(ctx context.Context, req identitybroker.FindSessionRequest) (identitybroker.Session, bool, error) {
 	if err := b.down(); err != nil {
 		return identitybroker.Session{}, false, err
 	}
+	b.mu.Lock()
+	hook := b.beforeFind
+	b.mu.Unlock()
+	if hook != nil {
+		hook(req)
+	}
 	return b.inner.FindSession(ctx, req)
+}
+
+func (b *recordingBroker) closeRequests() []identitybroker.CloseSessionRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]identitybroker.CloseSessionRequest(nil), b.closes...)
 }
 
 func (b *recordingBroker) CloseSession(ctx context.Context, req identitybroker.CloseSessionRequest) error {
@@ -125,8 +165,9 @@ func (b *recordingBroker) RegisterAgent(ctx context.Context, req identitybroker.
 	b.registers = append(b.registers, req)
 	registerDown, hook, other, renamed := b.registerUnavailable, b.beforeRegister, b.otherAgent, b.renamedAgent
 	registerErr, edit := b.registerErr, b.editRegistration
+	helperDown := b.helperUnavailable && !req.Parent.IsZero()
 	b.mu.Unlock()
-	if registerDown {
+	if registerDown || helperDown {
 		return identitybroker.Registration{}, identitybroker.NewError(identitybroker.CodeUnavailable, "", "test broker cannot register")
 	}
 	if registerErr != nil {
@@ -145,7 +186,8 @@ func (b *recordingBroker) RegisterAgent(ctx context.Context, req identitybroker.
 		reg.Agent.Subject += "-other"
 	}
 	if err == nil && renamed {
-		reg.Agent.Subject = strings.Replace(reg.Agent.Subject, "/shared/", "/renamed/", 1)
+		reg.Agent.Subject = reg.Agent.Subject[:strings.LastIndex(reg.Agent.Subject, "/")+1] + "ag_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+		reg.Credential = server.UnsignedCredentialForTest(reg.Agent.Subject)
 	}
 	if err == nil && edit != nil {
 		edit(&reg)
@@ -175,10 +217,40 @@ func (b *recordingBroker) AuthorizeCall(ctx context.Context, req identitybroker.
 	return b.inner.AuthorizeCall(ctx, req)
 }
 
+func (b *recordingBroker) ReportCall(ctx context.Context, req identitybroker.ReportCallRequest) error {
+	return b.inner.ReportCall(ctx, req)
+}
+
+func (b *recordingBroker) ReportDelegation(ctx context.Context, req identitybroker.ReportDelegationRequest) error {
+	if err := b.down(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.delegations = append(b.delegations, req)
+	reportErr := b.reportErr
+	b.mu.Unlock()
+	if reportErr != nil {
+		return reportErr
+	}
+	return b.inner.ReportDelegation(ctx, req)
+}
+
+func (b *recordingBroker) delegationRequests() []identitybroker.ReportDelegationRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.delegations)
+}
+
 func (b *recordingBroker) openCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return len(b.opens)
+}
+
+func (b *recordingBroker) openRequests() []identitybroker.OpenSessionRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]identitybroker.OpenSessionRequest(nil), b.opens...)
 }
 
 func (b *recordingBroker) closeCount() int {
@@ -210,8 +282,8 @@ func newIdentityBrokerService(t *testing.T, broker identitybroker.Service, llm *
 	cfg := server.Config{
 		Engine:         eng,
 		Store:          store,
-		IdentityBroker: broker,
-		Now:            func() time.Time { return time.Unix(0, 0) },
+		IdentityBroker: broker, IdentityDefinitions: conformance.DefinitionRefs(),
+		Now: func() time.Time { return time.Unix(0, 0) },
 	}
 	for _, f := range configure {
 		f(&cfg)
@@ -455,11 +527,46 @@ func TestIdentityBrokerClosesOnDeleteOnly(t *testing.T) {
 	}
 }
 
-// hangingFindBroker blocks FindSession until its context ends, as an
-// unresponsive remote broker would.
+// TestIdentityBrokerRecreatedSessionOpensAfterADelete proves that a session
+// deleted and created again under the same explicit ID within the broker's
+// host-closed window opens a broker session: the delete marks only the
+// deleted incarnation.
+func TestIdentityBrokerRecreatedSessionOpensAfterADelete(t *testing.T) {
+	broker := newRecordingBroker()
+	svc := newIdentityBrokerService(t, broker, mockllm.New())
+	ctx := aliceContext(t)
+	create := func() *session.Session {
+		t.Helper()
+		sess, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault, server.WithSessionID("reused"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	deleted := create()
+	wantBrokerSession(t, broker, deleted)
+	if err := svc.DeleteSession(ctx, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := broker.find(t, deleted.ID); ok {
+		t.Fatal("deleting the session left its broker session open")
+	}
+	recreated := create()
+	if recreated.Incarnation() == deleted.Incarnation() {
+		t.Fatal("the recreated session kept the deleted incarnation")
+	}
+	wantBrokerSession(t, broker, recreated)
+	if err := runToEnd(ctx, t, svc, recreated.ID); err != nil {
+		t.Fatalf("a run of the recreated session: %v", err)
+	}
+}
+
+// hangingFindBroker blocks FindSession, and CloseSession while hangClose is
+// set, until its context ends, as an unresponsive remote broker would.
 type hangingFindBroker struct {
 	*recordingBroker
-	hang bool
+	hang      bool
+	hangClose bool
 	// waiting, when set, receives a value each time a hanging FindSession
 	// starts waiting, so a test can act while the call is in flight.
 	waiting chan struct{}
@@ -477,6 +584,14 @@ func (b *hangingFindBroker) FindSession(ctx context.Context, req identitybroker.
 	return b.recordingBroker.FindSession(ctx, req)
 }
 
+func (b *hangingFindBroker) CloseSession(ctx context.Context, req identitybroker.CloseSessionRequest) error {
+	if b.hangClose {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return b.recordingBroker.CloseSession(ctx, req)
+}
+
 func TestIdentityBrokerCloseOnDeleteIsBounded(t *testing.T) {
 	restore := server.SetEngineCloseTimeoutForTest(50 * time.Millisecond)
 	defer restore()
@@ -487,7 +602,7 @@ func TestIdentityBrokerCloseOnDeleteIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broker.hang = true
+	broker.hang, broker.hangClose = true, true
 	done := make(chan error, 1)
 	go func() { done <- svc.DeleteSession(ctx, sess.ID) }()
 	select {
@@ -574,13 +689,28 @@ func TestIdentityBrokerEndScheduledRunCloses(t *testing.T) {
 }
 
 func TestIdentityBrokerTeamRunOpensTheRootSession(t *testing.T) {
-	for _, down := range []bool{false, true} {
-		name := "available"
-		if down {
-			name = "unavailable"
-		}
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+	for _, tc := range []struct {
+		name             string
+		down, memberDown bool
+		// anonymous runs the team with no verified caller.
+		anonymous bool
+		// otherCaller runs the team as a caller other than the root's owner.
+		otherCaller bool
+	}{
+		{name: "available"},
+		{name: "unavailable", down: true},
+		{name: "unavailable for the member", memberDown: true},
+		{name: "no verified caller", anonymous: true},
+		{name: "a caller other than the root's owner", otherCaller: true},
+	} {
+		down := tc.down
+		t.Run(tc.name, func(t *testing.T) {
+			// Alice, the root's owner, runs the team: the team run's owner is
+			// its caller.
+			ctx := session.WithPrincipal(context.Background(), brokerAlice)
+			if tc.anonymous {
+				ctx = context.Background()
+			}
 			store := memstore.New()
 			ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
 			env := tool.MustEnvironment(ref, memfs.NewWorkspace("/ws"), memledger.New(), nil)
@@ -592,7 +722,7 @@ func TestIdentityBrokerTeamRunOpensTheRootSession(t *testing.T) {
 			svc, err := server.NewService(server.Config{
 				Engine: agent.NewEngine(agent.Deps{Catalog: tool.NewCatalog()}), Store: store,
 				PlacementProvider: delegationPlacementProvider{binding: server.PlacementBinding{Environment: env, Ref: ref}},
-				PlacementScope:    "test-scope", MemberEngine: memberEngine, IdentityBroker: broker,
+				PlacementScope:    "test-scope", MemberEngine: memberEngine, IdentityBroker: broker, IdentityDefinitions: conformance.DefinitionRefs(),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -611,7 +741,34 @@ func TestIdentityBrokerTeamRunOpensTheRootSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			broker.setUnavailable(down)
-			_, err = svc.RunTeam(ctx, teamID, nil)
+			broker.set(func(b *recordingBroker) { b.helperUnavailable = tc.memberDown })
+			runCtx := ctx
+			if tc.otherCaller {
+				// Ownership is not enforced here, so another caller may run
+				// Alice's team.
+				runCtx = session.WithPrincipal(context.Background(), &session.Principal{Issuer: brokerAlice.Issuer, Subject: "bob-117", GrantType: session.GrantTypeUser})
+			}
+			_, err = svc.RunTeam(runCtx, teamID, nil)
+			if tc.otherCaller {
+				// The team run is the caller's, not the root owner's: the
+				// member's delegation reports Bob, and the broker, whose
+				// grant is Alice's, refuses it.
+				delegations := broker.delegationRequests()
+				if len(delegations) != 1 || delegations[0].Owner.Subject != "bob-117" {
+					t.Fatalf("delegation reports = %+v, want one owned by the caller", delegations)
+				}
+				if err == nil {
+					t.Fatal("RunTeam by another caller succeeded; want the broker's refusal")
+				}
+				return
+			}
+			if tc.memberDown {
+				// The root registered; the member's refusal keeps its class.
+				if !errors.Is(err, server.ErrIdentityBrokerUnavailable) {
+					t.Fatalf("RunTeam with the broker down for the member: %v, want ErrIdentityBrokerUnavailable", err)
+				}
+				return
+			}
 			if down {
 				if !errors.Is(err, server.ErrIdentityBrokerUnavailable) {
 					t.Fatalf("RunTeam with the identity broker down: %v, want ErrIdentityBrokerUnavailable", err)
@@ -621,7 +778,115 @@ func TestIdentityBrokerTeamRunOpensTheRootSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantRegistered(t, broker, wantBrokerSession(t, broker, source), source)
+			// The root's main agent registers first, then the member, as a
+			// helper whose parent is the root's main agent.
+			brokerSession := wantBrokerSession(t, broker, source)
+			regs := broker.registerRequests()
+			if len(regs) != 2 {
+				t.Fatalf("registrations = %+v, want the main agent and the member", regs)
+			}
+			main := regs[0]
+			if main.HostSessionID != string(source.ID) || !main.Parent.IsZero() || main.SessionID != brokerSession.ID {
+				t.Fatalf("first registration = %+v, want the root's main agent", main)
+			}
+			member := regs[1]
+			if member.Definition != conformance.MemberDefinition || member.ParentHostSessionID != string(source.ID) ||
+				member.Parent.IsZero() || member.SessionID != brokerSession.ID || member.HostSessionID == string(source.ID) {
+				t.Fatalf("member registration = %+v, want a system/member helper of the root's main agent", member)
+			}
+			// The RunTeam call is a run of the root's main agent, which
+			// delegates the member's run.
+			mainAgent, _ := svc.HeldIdentityAgentForTest(source.ID, source.ID)
+			memberAgent, _ := svc.HeldIdentityAgentForTest(source.ID, session.SessionID(member.HostSessionID))
+			delegations := broker.delegationRequests()
+			if tc.anonymous {
+				// A team run with no caller has no owner, so it is no run:
+				// it never takes the root's owner, and its members' gateway
+				// calls fail closed.
+				if len(delegations) != 0 {
+					t.Fatalf("delegation reports = %+v, want none", delegations)
+				}
+				return
+			}
+			if len(delegations) != 1 {
+				t.Fatalf("delegation reports = %+v, want the member's", delegations)
+			}
+			d := delegations[0]
+			if !strings.HasPrefix(d.DelegatingRun, "run_") || d.DelegatingAgent != mainAgent || d.ReceivingAgent != memberAgent ||
+				d.Owner != main.Owner || d.SessionID != brokerSession.ID {
+				t.Fatalf("member delegation = %+v, want a run_ run of the main agent %+v delegating to the member %+v", d, mainAgent, memberAgent)
+			}
 		})
+	}
+}
+
+// TestRunTeamRefusesARecreatedRootIncarnation pins that a team created over
+// the API from a session cannot run once that session was deleted and
+// created again under the same ID: the new session's main agent would
+// otherwise register the team's members as their stand-in parent, though it
+// never stood in for the request that created the team. A team created from
+// the new session runs, with its member's parent marked as a stand-in.
+func TestRunTeamRefusesARecreatedRootIncarnation(t *testing.T) {
+	ctx := session.WithPrincipal(context.Background(), brokerAlice)
+	store := memstore.New()
+	ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
+	env := tool.MustEnvironment(ref, memfs.NewWorkspace("/ws"), memledger.New(), nil)
+	provider := &teamRootCaptureProvider{}
+	memberEngine := func(*team.Team, agent.MemberSpec, string) agent.MemberBuild {
+		return agent.MemberBuild{Engine: agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Model: "test"})}
+	}
+	broker := newRecordingBroker()
+	svc, err := server.NewService(server.Config{
+		Engine: agent.NewEngine(agent.Deps{Catalog: tool.NewCatalog()}), Store: store,
+		PlacementProvider: delegationPlacementProvider{binding: server.PlacementBinding{Environment: env, Ref: ref}},
+		PlacementScope:    "test-scope", MemberEngine: memberEngine, IdentityBroker: broker, IdentityDefinitions: conformance.DefinitionRefs(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	newRoot := func() *session.Session {
+		t.Helper()
+		root := session.New("team-root", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
+		if err := root.RestoreLabels(brokerAlice, session.Authority{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Create(ctx, root); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	first := newRoot()
+	members := []agent.MemberSpec{{Name: "lead", Lead: true}}
+	oldTeam, _, err := svc.CreateTeamForSession(ctx, first.ID, "reviewers", "goal", 0, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := newRoot()
+	if second.Incarnation() == first.Incarnation() {
+		t.Fatal("the recreated root kept its incarnation")
+	}
+
+	if _, err := svc.RunTeam(ctx, oldTeam, nil); !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("RunTeam of a team whose root was recreated = %v, want ErrNotFound", err)
+	}
+	if regs := broker.registerRequests(); len(regs) != 0 {
+		t.Fatalf("registrations = %+v, want none for the recreated root", regs)
+	}
+
+	// Positive control: a team created from the new root runs.
+	newTeam, _, err := svc.CreateTeamForSession(ctx, second.ID, "reviewers-2", "goal", 0, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTeam(ctx, newTeam, nil); err != nil {
+		t.Fatalf("RunTeam of a team created from the new root: %v", err)
+	}
+	regs := broker.registerRequests()
+	if len(regs) != 2 || regs[0].Incarnation != string(second.Incarnation()) || !regs[1].StandInParent {
+		t.Fatalf("registrations = %+v, want the new root's main agent and its member as a stand-in child", regs)
 	}
 }

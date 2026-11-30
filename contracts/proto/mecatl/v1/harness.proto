@@ -595,9 +595,10 @@ message CreateSessionRequest {
   //     operator default (and ultimately the provider default) applies.
   //   - "low" / "medium" / "high" / "xhigh" / "max": the neutral effort tiers.
   //
-  // The server NORMALISES and per-provider CLAMPS the value (OpenAI supports
-  // low/medium/high only, so xhigh/max clamp DOWN to high; Anthropic maps all
-  // five) and CAPABILITY-GATES it (a model with no reasoning support drops it).
+  // The server NORMALISES the value and sends each request the level its model
+  // accepts: the requested level when the model lists it or its levels are
+  // unknown, otherwise the highest level the model lists below it, or none (see
+  // ModelInfo.effort_levels).
   // An unknown value falls back to the operator default with a WARN (it never
   // 400s the request). It OUT-RANKS the operator default and is meaningful WITHOUT
   // a provider_id (it rides the resolved provider). The
@@ -653,6 +654,10 @@ message ExecutionNone {}
 message ExecutionTemplate {
   string id = 1;
   string revision = 2;
+  // "filesystem", "foreground-command". Empty means the template's set narrowed by
+  // deployment configuration (--no-shell, --redis-filesystem). A non-empty request
+  // that cannot be honored exactly is refused with FAILED_PRECONDITION.
+  repeated string capabilities = 3;
 }
 
 // ListExecutionTemplates is authenticated and returns only eligible, bounded
@@ -668,9 +673,10 @@ message ExecutionTemplateInfo {
   string description = 3;
   string display_token = 4;
   map<string, string> extensions = 5;
-  // Declared provider affordances; effective session capabilities may be narrower.
-  bool declared_execution_files = 6;
-  bool declared_built_in_shell = 7;
+  reserved 6, 7;
+  reserved "declared_execution_files", "declared_built_in_shell";
+  // Declared; sessions may be narrower.
+  repeated string capabilities = 8;
 }
 
 // McpServerSpec is one client-provided MCP server on CreateSessionRequest. It
@@ -965,7 +971,11 @@ message CreateSessionResponse {
 // backend locator, exact EnvironmentRef, or reusable selector.
 message PlacementMetadata {
   string kind = 1;
+  // label is provider display text, such as "Local workspace" or, for a git
+  // worktree, the short branch name. It may be empty.
   string label = 2;
+  // branch is the git branch name (for example "feat/x"). It is empty for a
+  // non-git placement, a detached or unknown HEAD, or a rejected name.
   string branch = 3;
   string revision = 4;
 }
@@ -984,19 +994,25 @@ message ResolvedModel {
   string model_id = 2;
   // context_window is the resolved model's context window in tokens (0 = unknown).
   int64 context_window = 3;
-  // reasoning_effort is the EFFECTIVE reasoning-effort tier this session resolved
-  // to, enum-as-string (the same neutral vocabulary as
-  // CreateSessionRequest.reasoning_effort, NO proto enum): "" when unset (the
-  // provider default applies), else the normalised + per-provider-CLAMPED token
-  // actually wired into the adapter — e.g. an OpenAI session that requested "max"
-  // echoes "high". The client renders it (e.g. in the model footer) and never
-  // recomputes it.
+  // reasoning_effort is the EFFECTIVE reasoning-effort tier requests for this
+  // session's model carry, enum-as-string (the same neutral vocabulary as
+  // CreateSessionRequest.reasoning_effort, NO proto enum): "" when none is sent
+  // (Auto, or the model lists no level at or below the requested one, so the
+  // provider default applies), else that level, which is lower than the
+  // requested one when the model doesn't list it. The client renders it (e.g.
+  // in the model footer) and never recomputes it.
   string reasoning_effort = 4;
+  // requested_reasoning_effort is the level the session asks for, normalised: ""
+  // for Auto, else a level, with the server default applied when the session
+  // didn't choose. It differs from reasoning_effort when the model doesn't accept
+  // the level; a later model that accepts it gets it. Additive (feature
+  // model_effort_levels).
+  string requested_reasoning_effort = 5;
 }
 
 // SessionCapabilities is the per-session effective capability projection.
 // Image/audio are the resolved model's media input support (catalog ∩ adapter);
-// execution_files/built_in_shell report actual session environment, tool catalog
+// execution reports actual session environment, tool catalog
 // and authority instead. Unlike ServerCapabilities these bits may differ for
 // two sessions on the same deployment. Reasoning is discovered via ListModels.
 message SessionCapabilities {
@@ -1004,10 +1020,10 @@ message SessionCapabilities {
   bool image = 1;
   // audio is true when the resolved provider+model can consume audio prompt parts.
   bool audio = 2;
-  // execution_files and built_in_shell are effective session tool affordances,
-  // separate from the provider's image/audio input modalities.
-  bool execution_files = 3;
-  bool built_in_shell = 4;
+  reserved 3, 4;
+  reserved "execution_files", "built_in_shell";
+  // Effective: admitted ∩ registered tools ∩ bound authority.
+  repeated string execution = 5;
 }
 
 // GetSessionRequest looks up an existing session by id.
@@ -1145,9 +1161,11 @@ message ListSessionsRequest {
 // An ABSENT principal is an ABSENT message (a nil owner), never a present-but-empty
 // one — "nobody" must never be renderable as an anonymous somebody.
 message Principal {
-  // issuer is the IdP that minted the token (the canonical `iss` claim).
+  // issuer is the identity's issuer: the token's canonical `iss` claim, or the
+  // `iss` inside an accepted `sub_id` claim.
   string issuer = 1;
-  // subject is the caller id within that issuer (the `sub` claim).
+  // subject is the caller id within that issuer: the token's `sub` claim, or the
+  // `sub` inside an accepted `sub_id` claim.
   string subject = 2;
   // grant_type is how the caller authenticated: "user", "client_credentials" or
   // "system". A bare string passthrough (no enum) — the domain owns the closed set.
@@ -3154,7 +3172,11 @@ message ListCommandsResponse {
 message Worktree {
   string selector = 1;
   string kind = 2;
+  // label is provider display text, such as the short branch name or
+  // "Detached worktree". It may be empty.
   string label = 3;
+  // branch is the git branch name (for example "feat/x"). It is empty for a
+  // detached HEAD or a rejected name.
   string branch = 4;
   string revision = 5;
   bool bare = 6;
@@ -3383,6 +3405,21 @@ message ModelInfo {
   // the useful convention, since those cache solely on an explicit ask while an
   // implicit cacher may cache regardless. Additive: an older client reads false.
   bool prompt_cached = 7;
+  // effort_levels are the reasoning-effort levels a session on this model sends,
+  // from low, medium, high, xhigh and max, in that order. A requested level the
+  // list lacks is sent as the highest listed level below it, or not at all.
+  // Meaningful only when effort_levels_known is true; then an empty list means
+  // the model gets no effort. Additive (feature model_effort_levels): a server without the feature
+  // leaves both fields unset, so a client must check the feature before reading
+  // an empty list as "no effort".
+  repeated string effort_levels = 8;
+  // effort_levels_known is true when requests for the model are decided against
+  // effort_levels: the levels the operator's models.effort_levels, the live
+  // listing, or the catalog give, or a provider rule (no effort for an
+  // unconfigured Chat Completions model; low, medium and high for an unknown
+  // model on openai, openai-codex, openrouter and toolhive). False means
+  // unknown: a requested level is sent and the provider may refuse it.
+  bool effort_levels_known = 9;
 }
 
 // ListModelsRequest requests the selectable-model inventory.

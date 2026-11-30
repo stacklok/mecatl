@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/childstore"
 )
 
 // ErrTeamsDisabled is returned by the team methods when no MemberEngine is wired
@@ -99,17 +100,23 @@ type teamDeclarationMessage struct {
 }
 
 type teamState struct {
-	team             *team.Team
-	sup              *agent.Supervisor
-	base             string
-	env              tool.Environment
-	name             string
-	goal             string
-	budget           int
-	specs            []agent.MemberSpec
-	messages         []teamDeclarationMessage
-	owner            *session.Principal
-	rootSessionID    session.SessionID
+	team          *team.Team
+	sup           *agent.Supervisor
+	base          string
+	env           tool.Environment
+	name          string
+	goal          string
+	budget        int
+	specs         []agent.MemberSpec
+	messages      []teamDeclarationMessage
+	owner         *session.Principal
+	rootSessionID session.SessionID
+	// rootIncarnation is the incarnation of the session the team was
+	// created from. With the identity broker on, a run, and each member it
+	// registers, refuses a root session deleted and created again under the
+	// same ID: the new session's main agent must not stand in for the old
+	// one's API request. With the broker off the team still runs there.
+	rootIncarnation  session.IncarnationID
 	releasePlacement func()
 	phase            teamPhase
 
@@ -151,7 +158,7 @@ func (s *Service) CreateTeamOnDefaultPlacement(ctx context.Context, name, goal s
 	if binding.Close != nil {
 		release = func() { _ = binding.Close() }
 	}
-	teamID, roster, err := s.createTeamInEnvironment(ctx, binding.Environment, release, "", name, goal, maxTeamTokens, members)
+	teamID, roster, err := s.createTeamInEnvironment(ctx, binding.Environment, release, "", "", name, goal, maxTeamTokens, members)
 	if err != nil {
 		rollbackUnpublishedPlacement(s, &binding)
 	}
@@ -172,14 +179,14 @@ func (s *Service) CreateTeamForSession(ctx context.Context, source session.Sessi
 		release()
 		return "", nil, fmt.Errorf("%w: session has no filesystem placement", ErrFailedPrecondition)
 	}
-	teamID, roster, err := s.createTeamInEnvironment(ctx, env, release, loaded.ID, name, goal, maxTeamTokens, members)
+	teamID, roster, err := s.createTeamInEnvironment(ctx, env, release, loaded.ID, loaded.Incarnation(), name, goal, maxTeamTokens, members)
 	if err != nil {
 		release()
 	}
 	return teamID, roster, err
 }
 
-func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environment, releasePlacement func(), rootSessionID session.SessionID, name, goal string, maxTeamTokens int, members []agent.MemberSpec) (string, []team.Member, error) {
+func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environment, releasePlacement func(), rootSessionID session.SessionID, rootIncarnation session.IncarnationID, name, goal string, maxTeamTokens int, members []agent.MemberSpec) (string, []team.Member, error) {
 	if s.cfg.MemberEngine == nil {
 		return "", nil, ErrTeamsDisabled
 	}
@@ -219,7 +226,7 @@ func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environ
 	state := &teamState{
 		team: t, base: workspace, env: base, name: name, goal: goal,
 		budget: maxTeamTokens, specs: append([]agent.MemberSpec(nil), members...),
-		owner: session.PrincipalFromContext(ctx).Clone(), rootSessionID: rootSessionID,
+		owner: session.PrincipalFromContext(ctx).Clone(), rootSessionID: rootSessionID, rootIncarnation: rootIncarnation,
 		releasePlacement: releasePlacement,
 	}
 	if err := s.declareInitialRoster(t, id, members); err != nil {
@@ -356,8 +363,15 @@ func (s *Service) SpawnTeammate(ctx context.Context, teamID string, spec agent.M
 //     member handed a workspace-mutating tool → FailedPrecondition.
 //   - Server-internal fault: workspace fork I/O failure, or a factory that returned
 //     a nil Engine → Internal.
+//   - A failure the member's child store already classified, such as an
+//     unavailable identity broker when it registers the member → unchanged.
 func classifyAddMemberErr(err error) error {
 	switch {
+	case errors.Is(err, ErrIdentityBrokerUnavailable), errors.Is(err, ErrSessionLeasedElsewhere),
+		errors.Is(err, ErrUnavailable), errors.Is(err, ErrInternal):
+		// The member's child store already classified it: registering the
+		// member as a helper agent failed, or the session cannot run here.
+		return err
 	case errors.Is(err, agent.ErrMemberNameRequired),
 		errors.Is(err, agent.ErrMemberAlreadyAdded),
 		errors.Is(err, team.ErrMemberExists),
@@ -446,6 +460,19 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 	if s.cfg.MemberEngineForOperation != nil {
 		memberEngine = s.cfg.MemberEngineForOperation(ctx)
 	}
+	// Generic members of a team rooted in a session get the root's gateway
+	// tools, as the root's own def-less helpers do.
+	helperTools, helperToolNames, err := s.teamHelperTools(ctx, ts.rootSessionID, ts.rootIncarnation)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(helperTools) != 0 {
+		if withTools := s.cfg.MemberEngineWithHelperTools(ctx, helperTools); withTools != nil {
+			memberEngine = withTools
+		} else {
+			helperToolNames = nil
+		}
+	}
 	if memberEngine == nil {
 		return nil, nil, ErrTeamsDisabled
 	}
@@ -460,9 +487,9 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 		agent.WithTeamReadLedgerFactory(func() tool.ReadLedger { return memledger.New() }),
 	}
 	if s.cfg.RootAuthorityForOperation != nil {
-		opts = append(opts, agent.WithRootAuthority(s.cfg.RootAuthorityForOperation(ctx, session.SessionKindTeamMember)))
+		opts = append(opts, agent.WithRootAuthority(withHelperToolNames(s.cfg.RootAuthorityForOperation(ctx, session.SessionKindTeamMember), helperToolNames)))
 	} else if s.cfg.RootAuthority != nil {
-		opts = append(opts, agent.WithRootAuthority(s.cfg.RootAuthority(session.SessionKindTeamMember)))
+		opts = append(opts, agent.WithRootAuthority(withHelperToolNames(s.cfg.RootAuthority(session.SessionKindTeamMember), helperToolNames)))
 	}
 	if s.cfg.TeamGoalUntrusted {
 		opts = append(opts, agent.WithUntrustedGoal(true))
@@ -480,7 +507,7 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 		opts = append(opts, agent.WithTeamHooks(s.cfg.TeamHooks))
 	}
 	if s.cfg.Store != nil {
-		opts = append(opts, agent.WithMemberStore(s.cfg.Store))
+		opts = append(opts, agent.WithMemberStore(s.memberStore()))
 	}
 	if s.cfg.SessionLiveness != nil {
 		opts = append(opts, agent.WithMemberLiveness(s.cfg.SessionLiveness))
@@ -489,8 +516,11 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 		opts = append(opts, agent.WithTeamTokenBudget(budget))
 	}
 	sup := agent.NewSupervisor(t, ts.env, factory, opts...)
+	// Members are published, and registered as helpers, under the team's root
+	// session, as RunTeam later runs them; a default-placement team has none.
+	memberCtx := withTeamRoot(ctx, ts.rootSessionID, ts.rootIncarnation)
 	for _, spec := range ts.specs {
-		if err := sup.AddMember(ctx, spec); err != nil {
+		if err := sup.AddMember(memberCtx, spec); err != nil {
 			sup.Close()
 			return nil, nil, classifyAddMemberErr(err)
 		}
@@ -549,7 +579,7 @@ func (s *Service) RunTeam(ctx context.Context, teamID string, sink func(agent.Te
 	if err != nil {
 		return agent.TeamOutcome{}, err
 	}
-	if err := s.openTeamRootIdentityBrokerSession(ctx, ts.rootSessionID); err != nil {
+	if ctx, err = s.startTeamRootRun(ctx, ts.rootSessionID, ts.rootIncarnation); err != nil {
 		return agent.TeamOutcome{}, err
 	}
 	// Claim startup under the per-team lock. teamStarting keeps cancellation and
@@ -615,7 +645,7 @@ func (s *Service) RunTeam(ctx context.Context, teamID string, sink func(agent.Te
 	// A team created from a source session roots every member in that session. A
 	// default-placement team has no source conversation, so the empty value masks
 	// any root on the caller's ctx and prepareRun roots each member in itself.
-	ctx = port.WithRootSessionID(ctx, ts.rootSessionID)
+	ctx = withTeamRoot(ctx, ts.rootSessionID, ts.rootIncarnation)
 	return sup.Run(ctx, sink), nil
 }
 
@@ -673,4 +703,14 @@ func (s *Service) CleanupTeam(ctx context.Context, teamID string) error {
 		ts.releasePlacement()
 	}
 	return nil
+}
+
+// memberStore is the store team members are published to: the service's
+// store, registering each member as a helper agent when an identity broker is
+// configured.
+func (s *Service) memberStore() port.SessionStore {
+	if s.cfg.IdentityBroker == nil {
+		return s.cfg.Store
+	}
+	return childstore.New(s.cfg.Store, helperAdmitter{s: s})
 }

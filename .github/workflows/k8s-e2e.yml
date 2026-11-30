@@ -2,9 +2,10 @@
 #
 # Spins a real kind cluster + Redis StatefulSet + two storage-free mecak8s agent
 # replicas and asserts lease exclusion, graceful failover, session persistence,
-# and caller identity against an in-cluster Dex OIDC provider. The suite lives
-# under e2e/k8s/ (build tag `kind_e2e`); `task e2e:k8s` runs
-# `GOWORK=off go test -tags kind_e2e -count=1 -timeout 30m ./e2e/k8s/...`. Slow
+# caller identity against an in-cluster Dex OIDC provider, and mecatui sign-in at
+# the hosted AS-1 of a second release in front of an HTTPS Dex. The suite lives
+# under e2e/k8s/ (build tag `kind_e2e`); `task e2e:k8s` tests checkout siblings
+# by default, while `task e2e:k8s:pinned` selects declared dependencies. Slow
 # (~5-8 min) and needs Docker, so it is NOT part of `task test` and runs only on
 # changes (the mecak8s binary, the Redis store, the server surface it composes, the
 # deploy manifests, the suite itself, and the build config).
@@ -47,11 +48,14 @@ on:
       - contracts/gen/go/mecatl/driver/**
       - go.work
       - go.work.sum
-      - internal/adapter/server/authn.go
-      - internal/adapter/server/service.go
-      - internal/adapter/server/errors.go
-      - internal/adapter/server/grpc.go
-      - internal/adapter/server/http.go
+      - internal/identitybroker/**
+      - internal/app/identitybroker.go
+      - internal/app/build.go
+      - internal/adapter/clientauth/**
+      - internal/adapter/server/**
+      - agentdef/**
+      - authn/oidc/**
+      - mcp/oauthlogin/**
       - deploy/helm/mecak8s/**
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
@@ -81,11 +85,14 @@ on:
       - internal/adaptersupport/**
       - contracts/gen/go/mecatl/driver/**
       - go.work
-      - internal/adapter/server/authn.go
-      - internal/adapter/server/service.go
-      - internal/adapter/server/errors.go
-      - internal/adapter/server/grpc.go
-      - internal/adapter/server/http.go
+      - internal/identitybroker/**
+      - internal/app/identitybroker.go
+      - internal/app/build.go
+      - internal/adapter/clientauth/**
+      - internal/adapter/server/**
+      - agentdef/**
+      - authn/oidc/**
+      - mcp/oauthlogin/**
       - deploy/helm/mecak8s/**
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
@@ -135,7 +142,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -153,9 +160,9 @@ jobs:
       # suite. The Dex fixture adds its test-only private-issuer relaxation
       # imperatively, so it cannot prove the operator-facing chart remains safe
       # or well-formed. Match the Helm version used to package releases.
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.22.0
+          version: v4.3.2
 
       - name: Install deploy manifest validators
         run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
@@ -180,9 +187,8 @@ jobs:
 
       # kubectl is pre-installed on ubuntu-24.04 runners.
 
-      # `task e2e:k8s` == `task build` (deps), then
-      # `GOWORK=off go test -tags kind_e2e -count=1 -timeout 30m ./e2e/k8s/...`.
-      # The suite builds the image with `ko build` under a deterministic
+      # The suite inherits Task's workspace default, builds both images itself
+      # with `ko build`, and uses a deterministic
       # ko.local/mecak8s:e2e ref (the test itself pins KO_DOCKER_REPO, so this
       # step's env is a documentation-only fallback), then `<runtime> save` +
       # `kind load image-archive` loads the tarball into the kind node —
@@ -243,7 +249,7 @@ jobs:
       # never warms ko's -trimpath builds. This job owns its own entry:
       # restored everywhere, saved once per go.sum by shard 1 outside PRs.
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
           cache: false
@@ -260,9 +266,9 @@ jobs:
         with:
           version: 3.54.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.22.0
+          version: v4.3.2
       - name: Install pinned Kind and ko
         run: |
           go install sigs.k8s.io/kind@v0.33.0

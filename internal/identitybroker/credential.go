@@ -16,18 +16,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// credentialClockSkew is how far a verifier's clock may lag the issuer's when
-// checking a credential's expiry. The value is an interim choice until
-// operator configuration sets it.
-const credentialClockSkew = 30 * time.Second
-
 // es256 is the only algorithm agent credentials use.
 const es256 = "ES256"
 
-// sharedAgentPath is the SPIFFE ID path prefix of the shared agent identity,
-// before /inst/<incarnation>. Its single segment cannot be read as the
-// <source>/<name> pair of a per-definition identity.
-const sharedAgentPath = "/mecatl/agent/shared"
+// agentPath is the SPIFFE ID path of agent instances, before
+// /<ag_ identifier>.
+const agentPath = "/agent"
 
 // credentialIssuer signs and verifies agent credentials: JWT-SVIDs carrying
 // only sub, aud, and exp, with alg and kid in the header.
@@ -35,14 +29,19 @@ type credentialIssuer struct {
 	trustDomain string
 	audience    string
 	lifetime    time.Duration
-	signer      crypto.Signer
-	publicKey   *ecdsa.PublicKey
-	// kid is the RFC 7638 JWK thumbprint of publicKey.
+	// skew is Config.ClockSkew, allowed past a credential's exp.
+	skew   time.Duration
+	signer crypto.Signer
+	// kid is the RFC 7638 JWK thumbprint of the signer's public key.
 	kid string
+	// keys are the public keys credentials verify with, by kid: the signer's
+	// and its fallbacks', earlier agent issuer keys whose credentials still
+	// verify during a rotation.
+	keys map[string]*ecdsa.PublicKey
 }
 
 func newCredentialIssuer(config Config, signer crypto.Signer, pub *ecdsa.PublicKey) (credentialIssuer, error) {
-	kid, err := keyID(pub)
+	jwk, err := publicJWK(pub)
 	if err != nil {
 		return credentialIssuer{}, err
 	}
@@ -50,16 +49,34 @@ func newCredentialIssuer(config Config, signer crypto.Signer, pub *ecdsa.PublicK
 		trustDomain: config.TrustDomain,
 		audience:    config.Audience,
 		lifetime:    config.CredentialLifetime,
+		skew:        config.ClockSkew,
 		signer:      signer,
-		publicKey:   pub,
-		kid:         kid,
+		kid:         jwk.KeyID,
+		keys:        map[string]*ecdsa.PublicKey{jwk.KeyID: pub},
 	}, nil
 }
 
-// subject returns the SPIFFE ID of the shared agent identity's instance with
-// incarnation, which the caller has validated as a path segment.
-func (c credentialIssuer) subject(incarnation string) string {
-	return "spiffe://" + c.trustDomain + sharedAgentPath + "/inst/" + incarnation
+// addFallbacks has c also verify credentials signed by the fallback keys,
+// each an ECDSA P-256 public key, which it copies.
+func (c credentialIssuer) addFallbacks(fallbacks []crypto.PublicKey) error {
+	for i, fallback := range fallbacks {
+		dup, err := copyP256Public(fallback)
+		if err != nil {
+			return fmt.Errorf("agent issuer fallback key %d: %w", i, err)
+		}
+		jwk, err := publicJWK(dup)
+		if err != nil {
+			return err
+		}
+		c.keys[jwk.KeyID] = dup
+	}
+	return nil
+}
+
+// subject returns the SPIFFE ID of the agent instance with ag_ identifier
+// agentID.
+func (c credentialIssuer) subject(agentID string) string {
+	return ActorIssuer(c.trustDomain) + agentPath + "/" + agentID
 }
 
 // issue returns a credential for subject that expires a lifetime after now,
@@ -88,11 +105,11 @@ type verifiedCredential struct {
 }
 
 // verify applies the design's credential checks 1 to 6, in order: the subject
-// is a SPIFFE ID in the agent trust domain, kid selects the agent issuer key,
-// alg is ES256, the signature verifies, aud is exactly the broker audience,
-// and exp has not passed (allowing clock skew) and is no further away than
-// the credential lifetime. An expired credential fails with
-// ReasonSVIDExpired; every other failure with ReasonDenied.
+// is a SPIFFE ID in the agent trust domain, kid selects the agent issuer key
+// or one of its fallbacks, alg is ES256, the signature verifies, aud is
+// exactly the broker audience, and exp has not passed (allowing clock skew)
+// and is no further away than the credential lifetime. An expired credential
+// fails with ReasonSVIDExpired; every other failure with ReasonDenied.
 func (c credentialIssuer) verify(credential Token, now time.Time) (verifiedCredential, error) {
 	var claims jwt.RegisteredClaims
 	_, err := jwt.ParseWithClaims(credential.Value(), &claims, func(t *jwt.Token) (any, error) {
@@ -100,34 +117,38 @@ func (c credentialIssuer) verify(credential Token, now time.Time) (verifiedCrede
 		if !strings.HasPrefix(sub, "spiffe://"+c.trustDomain+"/") {
 			return nil, errors.New("the subject is not a SPIFFE ID in the agent trust domain")
 		}
-		if kid, _ := t.Header["kid"].(string); kid != c.kid {
+		kid, _ := t.Header["kid"].(string)
+		key, ok := c.keys[kid]
+		if !ok {
 			return nil, errors.New("the key ID does not select the agent issuer key")
 		}
 		if t.Method.Alg() != es256 {
 			return nil, errors.New("the algorithm is not allowed")
 		}
-		return c.publicKey, nil
+		return key, nil
 	}, jwt.WithoutClaimsValidation())
 	if err != nil {
-		return verifiedCredential{}, credentialDenied("the credential is not valid")
+		return verifiedCredential{}, deniedError("the credential is not valid")
 	}
 	if len(claims.Audience) != 1 || claims.Audience[0] != c.audience {
-		return verifiedCredential{}, credentialDenied("the credential's audience is not the broker's alone")
+		return verifiedCredential{}, deniedError("the credential's audience is not the broker's alone")
 	}
 	if claims.ExpiresAt == nil {
-		return verifiedCredential{}, credentialDenied("the credential has no expiry")
+		return verifiedCredential{}, deniedError("the credential has no expiry")
 	}
 	exp := claims.ExpiresAt.Time
-	if !now.Before(exp.Add(credentialClockSkew)) {
+	if !now.Before(exp.Add(c.skew)) {
 		return verifiedCredential{}, ReasonError(ReasonSVIDExpired, "the credential has expired")
 	}
-	if exp.After(now.Add(c.lifetime + credentialClockSkew)) {
-		return verifiedCredential{}, credentialDenied("the credential's expiry exceeds the credential lifetime")
+	if exp.After(now.Add(c.lifetime + c.skew)) {
+		return verifiedCredential{}, deniedError("the credential's expiry exceeds the credential lifetime")
 	}
 	return verifiedCredential{subject: claims.Subject, expiresAt: exp}, nil
 }
 
-func credentialDenied(detail string) error {
+// deniedError is a PERMISSION_DENIED refusal of a credential, run, or
+// delegation check, with detail saying which.
+func deniedError(detail string) error {
 	return ReasonError(ReasonDenied, detail)
 }
 
@@ -166,22 +187,64 @@ func (signerES256) Sign(signingString string, key any) ([]byte, error) {
 	return out, nil
 }
 
-// keyID returns the RFC 7638 JWK thumbprint of a P-256 public key, so the key
-// ID stays the same wherever the key is later published.
-func keyID(pub *ecdsa.PublicKey) (string, error) {
+// publicJWK returns a P-256 public key as an ES256 signing JWK (RFC 7518
+// §6.2.1) whose kid is its RFC 7638 thumbprint, so the key ID stays the same
+// wherever the key is later published.
+func publicJWK(pub *ecdsa.PublicKey) (JWK, error) {
 	point, err := pub.Bytes()
 	if err != nil || len(point) != 65 {
-		return "", errors.New("the signer's public key is not an uncompressed P-256 point")
+		return JWK{}, errors.New("the signer's public key is not an uncompressed P-256 point")
 	}
 	enc := base64.RawURLEncoding
 	x, y := enc.EncodeToString(point[1:33]), enc.EncodeToString(point[33:])
 	// The required members in lexicographic order, no whitespace.
 	thumbprint := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + x + `","y":"` + y + `"}`))
-	return enc.EncodeToString(thumbprint[:]), nil
+	return JWK{
+		KeyType: "EC", Curve: "P-256", X: x, Y: y,
+		KeyID: enc.EncodeToString(thumbprint[:]), Use: "sig", Algorithm: es256,
+	}, nil
 }
 
 // newAgentID returns a random ag_ identifier in the same lowercase base32 form
 // as broker session IDs.
 func newAgentID() string {
 	return "ag_" + strings.ToLower(rand.Text())
+}
+
+// isAgentID reports whether s has the form newAgentID returns: ag_ and 26
+// lowercase base32 characters.
+func isAgentID(s string) bool {
+	rest, ok := strings.CutPrefix(s, "ag_")
+	if !ok || len(rest) != 26 {
+		return false
+	}
+	for _, c := range rest {
+		if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
+}
+
+// CheckRegistration reports whether reg has the form of a registration's
+// answer: its agent is an agent instance's SPIFFE ID,
+// spiffe://<trust domain>/agent/<ag_ identifier>, and its credential's sub
+// names that agent. It reads the credential without verifying it: the broker
+// that issued it verifies it on use. A caller that holds an earlier
+// registration of the same incarnation also checks that reg names the same
+// agent, since the ID carries nothing a caller could predict.
+func CheckRegistration(reg Registration) error {
+	rest, scheme := strings.CutPrefix(reg.Agent.Subject, "spiffe://")
+	trustDomain, agentID, cut := strings.Cut(rest, agentPath+"/")
+	if !scheme || !cut || ValidateTrustDomain(trustDomain) != nil || !isAgentID(agentID) {
+		return fmt.Errorf("the agent %q is not an agent instance's SPIFFE ID", reg.Agent.Subject)
+	}
+	var claims jwt.RegisteredClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(reg.Credential.Value(), &claims); err != nil {
+		return errors.New("the credential is not a JWT")
+	}
+	if claims.Subject != reg.Agent.Subject {
+		return errors.New("the credential names another agent")
+	}
+	return nil
 }

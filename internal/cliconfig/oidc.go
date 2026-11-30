@@ -15,10 +15,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	oidcauthn "github.com/stacklok/mecatl/authn/oidc"
 	"github.com/stacklok/mecatl/internal/adapter/resourceurl"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/syscaller"
@@ -58,9 +60,12 @@ type OIDCConfig struct {
 	// force a startup failure; it is not a deployment extension point.
 	NewValidator func(ctx context.Context, c OIDCConfig) (server.PrincipalValidator, error)
 
-	// httpClient is an in-package test seam for a local TLS issuer's private CA.
-	// Production flag parsing leaves it nil, preserving the hardened client.
-	httpClient *http.Client
+	// HTTPClient, when set, fetches the issuer's discovery document and keys
+	// in place of the hardened client. It is for an issuer this process
+	// serves itself, such as mecak8s's hosted AS-1, reached without a
+	// listener. Flag parsing leaves it nil, and authn/oidc refuses it with
+	// AllowPrivateHTTPSIssuer.
+	HTTPClient *http.Client
 
 	// InsecureAllowPrivateIssuer is the deprecated legacy escape hatch. It permits
 	// BOTH HTTP and private issuer/JWKS addresses; use AllowPrivateHTTPSIssuer
@@ -72,6 +77,15 @@ type OIDCConfig struct {
 	AllowPrivateHTTPSIssuer bool
 	// TrustedCAFile is the PEM CA bundle required by AllowPrivateHTTPSIssuer.
 	TrustedCAFile string
+
+	// OwnerIdentity is the parsed --oidc-owner-identity value; empty is off.
+	// oidcauthn.OwnerIdentitySubID keys the caller by the iss_sub identity in
+	// the token's sub_id claim and requires at+jwt access tokens from
+	// AcceptedClientIDs. authn/oidc enforces the pairing with
+	// AcceptedClientIDs; both require Issuer.
+	OwnerIdentity oidcauthn.OwnerIdentity
+	// AcceptedClientIDs is the parsed --oidc-accepted-client-ids list.
+	AcceptedClientIDs []string
 }
 
 // InsecureIssuerWarning returns the operator-facing warning for a configuration
@@ -133,6 +147,30 @@ func RegisterOIDCFlags(fs *flag.FlagSet, c *OIDCConfig) {
 		"optional comma-separated OAuth scopes to advertise in protected-resource metadata")
 	fs.DurationVar(&c.MaxJWKSStaleness, "oidc-max-jwks-staleness", DefaultMaxJWKSStaleness,
 		"maximum age of cached JWKS signing keys when refresh cannot reach the IdP; stale, unrefreshable keys yield 503 instead of validating tokens. 0 disables the upper bound; negative values are rejected")
+	fs.Func("oidc-owner-identity",
+		"identity that keys session owners. Empty keys owners by the token's own iss and sub. sub_id keys them by the issuer and subject inside the token's sub_id claim, an RFC 9493 iss_sub subject identifier; it requires RFC 9068 access tokens (typ header at+jwt) whose client_id is listed in --oidc-accepted-client-ids, and other tokens are rejected. Requires --oidc-issuer.",
+		func(raw string) error {
+			switch identity := oidcauthn.OwnerIdentity(raw); identity {
+			case "", oidcauthn.OwnerIdentitySubID:
+				c.OwnerIdentity = identity
+				return nil
+			}
+			return fmt.Errorf("accepted values: %s", oidcauthn.OwnerIdentitySubID)
+		})
+	fs.Func("oidc-accepted-client-ids",
+		"comma-separated OAuth client IDs accepted by --oidc-owner-identity=sub_id",
+		func(raw string) error {
+			c.AcceptedClientIDs = nil
+			for _, part := range strings.Split(raw, ",") {
+				if id := strings.TrimSpace(part); id != "" {
+					c.AcceptedClientIDs = append(c.AcceptedClientIDs, id)
+				}
+			}
+			if len(c.AcceptedClientIDs) == 0 {
+				return errors.New("must list at least one client ID")
+			}
+			return nil
+		})
 }
 
 type oidcStringValue struct {
@@ -165,17 +203,20 @@ type OIDCProfileProjection struct {
 	Issuer   string
 	Audience string
 	Scopes   []string
+	// IdentityBrokerSignIn is derived from OwnerIdentity, not separately configured.
+	IdentityBrokerSignIn bool
 }
 
 // ProtectedResourceProfile converts this validated projection to the public
 // metadata shape. It deliberately exposes only fields RFC 9728 permits here.
 func (p OIDCProfileProjection) ProtectedResourceProfile() server.ProtectedResourceProfile {
 	return server.ProtectedResourceProfile{
-		Resource: p.Resource,
-		Issuer:   p.Issuer,
-		Audience: p.Audience,
-		ClientID: p.ClientID,
-		Scopes:   append([]string(nil), p.Scopes...),
+		Resource:             p.Resource,
+		Issuer:               p.Issuer,
+		Audience:             p.Audience,
+		ClientID:             p.ClientID,
+		Scopes:               append([]string(nil), p.Scopes...),
+		IdentityBrokerSignIn: p.IdentityBrokerSignIn,
 	}
 }
 
@@ -246,7 +287,12 @@ func (c *OIDCConfig) ProfileProjection() (OIDCProfileProjection, error) {
 	if err := c.ValidateOIDCProfile(); err != nil {
 		return OIDCProfileProjection{}, err
 	}
-	return OIDCProfileProjection{Resource: c.Resource, ClientID: c.ClientID, Issuer: c.Issuer, Audience: c.Audience, Scopes: append([]string(nil), c.Scopes...)}, nil
+	return OIDCProfileProjection{
+		Resource: c.Resource, ClientID: c.ClientID, Issuer: c.Issuer, Audience: c.Audience, Scopes: append([]string(nil), c.Scopes...),
+		// The sub_id owner identity is the AS-1 token profile, whose
+		// authorization server binds tokens to the RFC 8707 resource.
+		IdentityBrokerSignIn: c.OwnerIdentity == oidcauthn.OwnerIdentitySubID,
+	}, nil
 }
 
 // ErrOIDCMisconfigured is returned when caller identity or its protected
@@ -281,7 +327,15 @@ func OIDCValidator(ctx context.Context, c OIDCConfig) (server.PrincipalValidator
 		return nil, err
 	}
 	if !c.Enabled() {
+		// authn/oidc validates these only when it is constructed.
+		if c.OwnerIdentity != "" || len(c.AcceptedClientIDs) != 0 {
+			return nil, fmt.Errorf("%w: --oidc-owner-identity and --oidc-accepted-client-ids require --oidc-issuer", ErrOIDCMisconfigured)
+		}
 		return nil, nil
+	}
+	// mecatui signs in as the advertised client; its tokens would all be refused.
+	if c.OwnerIdentity == oidcauthn.OwnerIdentitySubID && c.ClientID != "" && !slices.Contains(c.AcceptedClientIDs, c.ClientID) {
+		return nil, fmt.Errorf("%w: --oidc-client-id %q must be listed in --oidc-accepted-client-ids when --oidc-owner-identity=sub_id is set", ErrOIDCMisconfigured, c.ClientID)
 	}
 	if c.AllowPrivateHTTPSIssuer && c.TrustedCAFile == "" {
 		return nil, fmt.Errorf("%w: --oidc-allow-private-https-issuer requires --oidc-ca-cert-file", ErrOIDCMisconfigured)

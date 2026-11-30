@@ -29,12 +29,8 @@ A session can instead select `execution.none` for research, coordination, or
 remote deployments that must not expose a local filesystem. When advertised by
 the server, `execution.template` pins an eligible operator-approved ID and
 revision; catalog listing does not reserve capacity and selection is rechecked
-on creation. Catalog rows expose `declaredExecutionFiles` and
-`declaredBuiltInShell` in the SDK and Studio (`declared_execution_files` and
-`declared_built_in_shell` on HTTP/gRPC). Studio and the TUI label these as
-**declared** affordances: they neither reserve capacity nor grant tools. The
-bound session reports effective filesystem and built-in Shell capabilities,
-which can be narrower because of host tooling or session authority.
+on creation. Each catalog row lists the template's declared
+[execution capabilities](#execution-capabilities).
 
 If creation rejects a stale revision or unavailable capacity, Studio keeps the
 draft and exact selection. Use **Refresh templates** or choose another revision;
@@ -74,6 +70,52 @@ file-less tool set and cannot create a shell or fork a workspace.
 The selection is fixed at session creation. The model cannot switch it during a
 run. See [Core tools](/features/sessions/tools.md) for the complete catalog.
 
+## Execution capabilities
+
+Execution capabilities name what a session's environment provides: `filesystem`
+for the file tools and `foreground-command` for the built-in `Shell`. Each
+template revision declares the most its environments provide, and catalog rows
+list that declared set. Studio and the TUI label it **declared**, because
+listing a template neither reserves capacity nor grants tools.
+
+The session reports its effective capabilities in
+`session_capabilities.execution`. They can be narrower than the declared set:
+`--no-shell`, the tools the server registers, and an agent definition's
+authority each remove capabilities. On a `--no-shell` deployment, a Kubernetes
+session has no `Shell` tool and no command runner.
+
+A client that needs specific capabilities lists them when it selects a
+template:
+
+```json
+{
+  "execution": {
+    "template": {
+      "id": "coding",
+      "revision": "<REVISION>",
+      "capabilities": ["filesystem", "foreground-command"]
+    }
+  }
+}
+```
+
+The server grants exactly that list or refuses to create the session; it never
+grants a narrower set. Only `mecak8s` with Kubernetes execution can honor a
+request. File-only sessions aren't supported yet, so a request must list both
+names, and a deployment running with `--no-shell` refuses every request. The
+server also refuses a request when:
+
+- The session's agent definition doesn't allow a requested capability.
+- The request creates a debug session.
+- The placement can't enforce capabilities, as with local, worktree, and
+  microVM placements.
+
+The error names the reason. Leave `capabilities` empty to accept the template's
+declared set narrowed by deployment configuration. The
+[gRPC](/reference/grpc-api.md#server-owned-execution) and
+[HTTP](/reference/http-sse-api.md) references own the exact fields and status
+codes.
+
 ## Child environments
 
 Different delegation modes use different environment strategies:
@@ -104,6 +146,14 @@ resumes, Mecatl reattaches the exact identity through the deployment's placement
 provider. If the provider cannot reattach it or returns a different environment,
 the run fails instead of falling back to a local workspace.
 
+On `mecak8s` with Kubernetes execution, resume reattaches with the session's
+recorded capabilities without requesting them again. The run fails if the
+environment no longer provides them. `/clear`, fork, and scheduled runs that
+borrow the session's workspace request the source session's recorded
+capabilities. The server refuses them when the source has `foreground-command`
+and the deployment now runs with `--no-shell`; `/clear` refuses before it
+cancels the source.
+
 ## Native Kubernetes lifecycle and retention
 
 The native provider is designed for an operator-controlled cluster and
@@ -132,14 +182,15 @@ content reads; Remove remains non-recursive.
 The optional Kubernetes execution provider stores environment ownership in a
 namespaced `ExecutionEnvironment`. Provider replicas coordinate through
 Kubernetes resource-version compare-and-swap; a replica restart does not clear
-another replica's operation. When a caller resolves a persisted ordinary
+another replica's run claim. File and command calls on one environment can run
+concurrently, and the provider writes no Kubernetes state for an individual call.
+When a caller resolves a persisted ordinary
 approval after a server restart, the server reacquires native run ownership,
-renews it while the resumed run drains, and releases it after the drain. A lost
-or cancelled operation can still leave the environment in `FenceUnknown`, which
-requires the documented manual recovery path. There is no force takeover.
+renews it while the resumed run drains, and releases it after the drain. An
+environment in `FenceUnknown` requires the documented manual recovery path.
+There is no force takeover.
 
-Operation lease expiry fences the environment and retains the unresolved
-operation identity for administrator recovery. A `503` response with
+A `503` response with
 `placement_unavailable` is generic: check provider readiness, the configured
 profile's capacity, and retained allocations. Use the existing
 [administrative lifecycle operation](/operating/mecak8s/execution-provider-lifecycle.md#run-an-administrative-lifecycle-operation)
@@ -164,7 +215,7 @@ provider workflow is unsupported. Do not remove the retention or executor
 finalizers manually; follow the operator's external-fencing runbook when the
 provider cannot independently observe terminal compute.
 
-Execution environments require schema version 2 in both spec and status. Missing,
+Execution environments require schema version 3 in both spec and status. Missing,
 unsupported, or mismatched versions fail closed. Preserve the objects, PVCs, and
 authority records when diagnosing a schema rejection; do not edit version fields,
 reset ledgers, or delete workspace data to bypass validation.
@@ -202,8 +253,8 @@ client authorization policy and names the TLS files:
 }
 ```
 
-The provider checks the original peer certificate and current client policy at
-admission, renewal, and completion. A policy change increments `generation`;
+The provider checks the peer certificate and current client policy when each
+call starts. A policy change increments `generation`;
 TLS certificate or trust renewal is independent of that generation. Service
 mTLS identifies `mecak8s` or an administrator; the session owner remains the
 user's verified OIDC issuer and subject. The workload helper receives no client
@@ -238,8 +289,8 @@ rejected. The provider reloads renewed valid TLS material independently of the
 client-policy manifest. For client-policy changes, publish a higher-generation
 manifest and verify provider readiness. A stale replica denies requests rather
 than using a rolled-back policy. TLS trust withdrawal or certificate expiry
-aborts affected in-flight operations; old RPCs drain only while their original
-peer identity remains authorized. See the
+refuses the affected client's new calls and
+[closes its calls in progress](#calls-in-progress). See the
 [policy and TLS rotation procedure](/operating/mecak8s/execution-provider-lifecycle.md#rotate-execution-provider-authority).
 
 ### Template policy
@@ -249,15 +300,58 @@ allocations to use it. Revocation blocks use as well as selection. Run acquisiti
 renewal, and exact replay check current template and client policy; a retained
 claim cannot bypass withdrawn authority. Reference release and authorized
 administrative cleanup remain available, subject to their identity and fencing
-checks. Policy withdrawal does not prove that an executor has stopped.
+checks. The provider deletes the executor Pod of an environment whose revision is
+revoked and [closes its calls in progress](#calls-in-progress). Policy
+withdrawal does not prove that an executor has stopped.
 
 ### Revocation
 
 `RevokeEnvironment` is an administrator-only, exact-reference CAS. Supply the
 current positive `grant_generation` (the wire name for the durable revocation
-fence); success increments it without changing the execution epoch. Old operations then cannot renew or authorize more work.
+fence); success increments it without changing the execution epoch. The provider
+then refuses calls under the old generation. The replica that served the
+revocation closes that environment's calls in progress at once; other replicas
+close them at their next [policy recheck](#calls-in-progress).
 Revocation is not executor termination proof; a new run needs a fresh claim
 after the old claim is released or fenced.
+
+### Calls in progress
+
+The provider rechecks the authority of every file and command call it is
+forwarding at the policy recheck interval, 10 seconds by default. Once
+revocation, a lapsed run claim, a revoked template, or a client policy or TLS
+trust change ends that authority, the provider stops relaying the call and asks
+the executor to stop the command and every process it started. It waits up to
+30 seconds for the outcome before closing the call, and fences the environment
+if the executor doesn't confirm in that time that the command ended. Releasing the
+environment's last reference, an unavailable executor, and lifecycle work don't
+close calls in progress. A call survives one recheck that can't confirm its
+authority, for example because the Kubernetes API is briefly unavailable or this
+replica hasn't loaded a newer security policy yet, and closes if the next
+recheck can't confirm it either. The caller receives the same status a new call
+would; a closed command ends with an unknown outcome and isn't retried, and
+files written before the close stay written.
+
+### Withdrawal timing
+
+Withdrawal has no fixed deadline. Three intervals bound how long a call in
+progress outlives its authority:
+
+|Interval|What it bounds|Default|
+|-|-|-|
+|Policy recheck|How long the provider takes to close calls after a policy or trust change, a lapsed run claim, or a revocation served by another replica|10 seconds|
+|Executor keepalive interval and timeout|How long an executor takes to stop the commands of a provider that stopped responding|10 seconds each, about 20 seconds in total|
+|Run claim lifetime|How long a run's claim stays current after `mecak8s` stops renewing it|1 minute, renewed every 20 seconds|
+
+A lapsed run claim closes calls at the next policy recheck, so when a `mecak8s`
+replica stops renewing, its calls can stay open for up to the claim lifetime
+plus one recheck interval.
+
+Shorter intervals withdraw access faster at the cost of more traffic between the
+provider, the Kubernetes API, and executor Pods. Operators set the policy
+recheck and keepalive intervals on the provider; the run claim lifetime is
+fixed. See
+[Set withdrawal intervals](/operating/mecak8s/native-execution.md#set-withdrawal-intervals).
 
 ### Network and resource limits
 
@@ -270,7 +364,8 @@ controller caches, and Kubernetes access. Liveness reports process health only.
 Production values require two or more provider replicas, explicit
 provider-client selectors, API-server and DNS CIDRs, and finite
 ResourceQuota/LimitRange values. Executor pods are default-deny for ingress and
-egress. Add only profile-specific CIDR and port egress under
+egress, except ingress from provider pods to the executor server on TCP port
+7443. Add only profile-specific CIDR and port egress under
 `networkPolicy.workloadProfiles`; there is no implicit DNS, metadata-service,
 API-server, provider, or peer access. Each profile requires an explicit
 RuntimeClass supplied by the cluster, but do not treat a RuntimeClass name alone
@@ -298,7 +393,7 @@ same-release reinstalls. A missing ledger with retained allocations is not a new
 installation: do not bootstrap it at generation 1. See the
 [provider lifecycle procedure](/operating/mecak8s/execution-provider-lifecycle.md#upgrade-uninstall-and-reinstall-the-execution-provider)
 for ownership checks, retained network protection, and quiesced CRD/provider
-upgrade order. Verify that retained environments use schema version 2 before
+upgrade order. Verify that retained environments use schema version 3 before
 enabling new sessions.
 
 ## Limitations

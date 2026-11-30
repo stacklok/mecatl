@@ -17,11 +17,16 @@ Client authorization policy and TLS materials rotate independently. Publish a
 higher `provider.securityManifest` generation for changed client URI, owner, or
 template scope. A policy update is durable only after provider replicas agree on
 the new generation; a lagging replica fails closed. For provider/client
-certificates and CA bundles, use platform PKI and projected Secrets. Stage trust
+certificates, the provider's executor client certificate, and CA bundles, use
+platform PKI and projected Secrets. Stage trust
 overlap, renew identities, and withdraw old trust only after the new chain is
 accepted. Valid TLS renewals need no policy-generation increment; expiry or
-trust withdrawal aborts affected in-flight RPCs. Do not reuse a policy
-generation for different policy bytes or reset the authority ConfigMap to
+trust withdrawal refuses new calls and closes file and command calls in
+progress within `provider.policyRecheckInterval` (default `10s`, from `1s` to
+`1m`). A shorter interval withdraws access sooner at the cost of more
+Kubernetes API reads: each recheck reads every environment with calls in
+progress and the security authority once. Do not reuse a
+policy generation for different policy bytes or reset the authority ConfigMap to
 bypass a failed check. Verify readiness and a known authorized operation after
 each change without logging private keys or credential values.
 
@@ -38,6 +43,9 @@ source mode**. Keep both values files in your operator configuration store:
 
 Pass both files to every install or upgrade. Keep operator-owned Secrets and
 TLS trust overlap independently; the chart neither owns nor reads Secret contents.
+The provider creates and deletes only its per-executor certificate Secrets.
+
+Upgrade the provider and `mecak8s` together, from the same release.
 
 Finish and verify any external authority rotation before starting a chart
 upgrade. Do not rotate the authority ConfigMap while Helm is writing chart
@@ -64,9 +72,17 @@ rewriting the ledger. Never reset or copy reservations to make an upgrade pass.
 
 ### Upgrade a compatible release
 
+:::warning[Upgrading from v0.0.52 or earlier deletes every environment]
+
+Don't use this procedure for an upgrade from v0.0.52 or earlier. Follow
+[Upgrade from v0.0.52 or earlier](#upgrade-from-v0052-or-earlier) instead.
+
+:::
+
 For a compatible provider upgrade:
 
-1. Stop new client traffic and finish or explicitly fence active work. Stop all
+1. Stop new client traffic and finish or explicitly fence active work,
+   including any executor replacement or retirement in progress. Stop all
    provider replicas before Helm reads the ledgers:
 
    ```sh
@@ -103,10 +119,163 @@ For a compatible provider upgrade:
    ```
 
 4. Verify readiness, exact environment/PVC UIDs, data, and network confinement
-   before resuming traffic. Every environment requires schema version 2 in spec
+   before resuming traffic. Every environment requires schema version 3 in spec
    and status. Preserve rejected objects and their data while diagnosing a
    mismatch; do not reset or delete them to bypass validation. Run the same
    provider version on all replicas.
+
+### Upgrade from v0.0.52 or earlier
+
+:::warning[This upgrade deletes every workspace]
+
+Releases after v0.0.52 store execution environments at schema version 3 and
+can't use an earlier environment. Retire and delete every environment through
+the old provider before you upgrade. This deletes their PVCs, so copy out any
+workspace data you need first.
+
+:::
+
+The new workload image carries a new executor, so every template revision
+changes, and `mecak8s` must come from the same release as the provider.
+
+1. While the old `mecak8s` and provider are still running, delete every session
+   that uses an execution environment, including forks. The provider can't retire
+   an environment that a session still references. `status.references` lists the
+   ID of every session that holds each environment, with the state of its
+   reference:
+
+   ```sh
+   kubectl --namespace <NAMESPACE> get executionenvironments \
+     -o custom-columns='NAME:.metadata.name,SESSIONS:.status.references[*].bindingID,STATES:.status.references[*].state,OPERATIONS:.status.references[*].operationID'
+   ```
+
+   Each owner deletes their sessions permanently with
+   `POST /v1/sessions/<SESSION_ID>/delete` or the gRPC `DeleteSession` call,
+   which releases the session's reference. Closing a session with
+   `DELETE /v1/sessions/<SESSION_ID>` keeps its reference.
+
+   Keep `mecak8s` running until every remaining reference is `Published`. It
+   settles pending references once a minute, and the provider can't release a
+   pending one after `mecak8s` stops. A `PendingDelete` reference that stays
+   means its session still exists: delete the session again. A `PendingCreate`
+   reference whose session doesn't exist stays until you abort it in step 3.
+
+2. Stop `mecak8s`:
+
+   ```sh
+   kubectl --namespace <MECAK8S_NAMESPACE> scale deployment/<MECAK8S_DEPLOYMENT> --replicas=0
+   ```
+
+3. For each environment,
+   [capture its identity](#capture-the-exact-environment-identity), then run
+   `RetireEnvironment` and `DeleteRetiredEnvironment` against the old provider
+   as in [Replace or retire an executor](#replace-or-retire-an-executor), using
+   `contracts/proto` from the old release's tag. If a run claim left by the
+   stopped `mecak8s` blocks retirement, retry the same request with the same
+   operation ID after it expires. Retirement also fails with `conflict` while
+   `status.references` is nonempty.
+
+   When a remaining reference doesn't belong to a session you can delete,
+   remove it with the `mecak8s` client identity: the provider accepts these
+   calls only from the client that created the environment, with
+   `mayAttestOwner: true` in its policy. The administration Pod can't present
+   that identity, and `mecak8s` is stopped. Run the calls from a temporary Pod
+   in `<MECAK8S_NAMESPACE>` with the Pod labels that your `mecak8s` entry in
+   `provider.clientIngressSelectors` matches, with the Secret named by
+   `execution.tlsSecret` in the `mecak8s` values mounted read-only. Delete the
+   Pod when you finish. Keep the administration identity in `CERT_FILE` and
+   `KEY_FILE` for the retirement calls, and point separate variables at the
+   `mecak8s` certificate:
+
+   ```sh
+   MECAK8S_CERT_FILE=<MECAK8S_TLS_MOUNT>/tls.crt
+   MECAK8S_KEY_FILE=<MECAK8S_TLS_MOUNT>/tls.key
+   ```
+
+   Release a `Published` reference with `ReleaseReference`:
+
+   ```sh
+   grpcurl -cacert "$CA_FILE" -cert "$MECAK8S_CERT_FILE" -key "$MECAK8S_KEY_FILE" \
+     -import-path contracts/proto -proto "$PROTO" \
+     -d '{"context":{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"bindingId":"<BINDING_ID>"}}' \
+     "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/ReleaseReference
+   ```
+
+   Abort a `PendingCreate` reference with `AbortReference`, passing the
+   reference's `operationID` from step 1. `ReleaseReference` returns `conflict`
+   for a pending reference.
+
+   ```sh
+   grpcurl -cacert "$CA_FILE" -cert "$MECAK8S_CERT_FILE" -key "$MECAK8S_KEY_FILE" \
+     -import-path contracts/proto -proto "$PROTO" \
+     -d '{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"bindingId":"<BINDING_ID>","operationId":"<OPERATION_ID>"}' \
+     "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/AbortReference
+   ```
+
+   Both calls succeed without changing anything when no reference matches
+   `<BINDING_ID>`, so rerun the step 1 query and confirm the reference is gone
+   before retrying retirement.
+
+   Continue when the namespace has no `ExecutionEnvironment` left:
+
+   ```sh
+   kubectl --namespace <NAMESPACE> get executionenvironments
+   ```
+
+4. Rebuild each derivative workload image from the new release's
+   `mecatl-execution-workload` image, as in
+   [Build a downstream workload image](native-execution.md#build-a-downstream-workload-image).
+   Regenerate each recipe with the new image digest using the new release's
+   [`deploy/execution-templates`](native-execution.md#author-and-validate-template-revisions-offline).
+   Replace `template-values.yaml` with the generated file rather than merging
+   it: no environment uses an old revision, and the generated file sets each
+   template ID's `default` to its new revision.
+5. Stop the provider and apply the new CRD as in steps 1 and 2 of
+   [Upgrade a compatible release](#upgrade-a-compatible-release). The old
+   revisions leave retained history in this upgrade, which the chart allows
+   only with explicit consent for every removed revision of every template ID.
+   Build that consent from the retained history, then upgrade:
+
+   ```sh
+   kubectl --namespace <NAMESPACE> get configmap mecatl-execution-templates \
+     -o jsonpath='{.data.lifetime\.json}' |
+     jq '{maintenance: {pruneRevisions: (.definitions | map_values(keys))}}' \
+     > prune-values.yaml
+   HELM_APPLY_MODE=
+   case "$(helm version --template '{{.Version}}')" in
+     v4.*) HELM_APPLY_MODE=--server-side=false ;;
+   esac
+   helm upgrade mecatl-execution oci://ghcr.io/stacklok/mecatl/charts/mecatl-execution \
+     --version <VERSION> \
+     --namespace <NAMESPACE> --values execution-values.yaml \
+     --values template-values.yaml --values prune-values.yaml \
+     --wait --timeout=4m $HELM_APPLY_MODE
+   ```
+
+   Steps 1 to 3 of this procedure already did the
+   [pruning procedure's](#prune-an-unused-retained-revision) retirement step.
+   Its inspection step is optional here: the chart repeats those checks and
+   fails if the provider Deployment hasn't observed zero replicas, a capacity
+   ledger still lists a reservation, or an execution Pod or PVC remains. Omit
+   `prune-values.yaml` from later upgrades.
+6. Set `execution.templateRevision` in the `mecak8s` values to the regenerated
+   key, then upgrade `mecak8s` to the same release. Helm restores the replica
+   count from `replicaCount` in your values. `kubectl scale` in step 2 took
+   ownership of the replica count, so keep client-side field ownership for
+   Helm 4:
+
+   ```sh
+   HELM_APPLY_MODE=
+   case "$(helm version --template '{{.Version}}')" in
+     v4.*) HELM_APPLY_MODE=--server-side=false ;;
+   esac
+   helm upgrade <MECAK8S_RELEASE> oci://ghcr.io/stacklok/mecatl/charts/mecak8s \
+     --version <VERSION> --namespace <MECAK8S_NAMESPACE> \
+     --values <MECAK8S_VALUES_FILE> $HELM_APPLY_MODE
+   ```
+
+   Check that the provider is ready and `mecak8s` starts, then run the
+   [deployed-image smoke test](native-execution.md#smoke-test-the-deployed-image).
 
 <span id="reuse-a-full-template-history"></span>
 
@@ -295,7 +464,8 @@ will not disclose another creator's data to diagnose a scope mismatch.
 
 ### Capture the exact environment identity
 
-First capture the private identity while the environment still has a reference:
+First capture the private identity while the environment exists. Its spec
+keeps the owner fields after the last reference is released:
 
 ```sh
 kubectl --namespace <NAMESPACE> get executionenvironment <ENVIRONMENT_ID> \
@@ -305,8 +475,8 @@ kubectl --namespace <NAMESPACE> get executionenvironment <ENVIRONMENT_ID> \
 Record those seven lines as `<REVISION>`, `<OWNER_ISSUER>`, `<OWNER_SUBJECT>`,
 `<EPOCH>`, `<POD_UID>`, `<PVC_UID>`, and `<GRANT_GENERATION>`. The owner hash is
 not reversible, so retain the bounded `spec.ownerIssuer` and `spec.ownerSubject`
-attestation in your authorized operations record before removing the final
-reference.
+attestation in your authorized operations record before deleting the
+environment.
 
 Obtain `contracts/proto` from the
 [Mecatl source](https://github.com/stacklok/mecatl) at the same release tag as
@@ -361,7 +531,10 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
 Revoke an environment using its durable `grantGeneration` fence (the wire name),
 not a signed grant. Supply the current generation and a stable operation ID. The
 response returns the new generation; retrying the identical request returns the
-same receipt. Earlier operations cannot renew after this CAS succeeds.
+same receipt. After this CAS succeeds, the provider refuses new calls under the
+earlier generation and closes the environment's file and command calls in
+progress: at once on the replica that served the request, and within
+`provider.policyRecheckInterval` on the others.
 
 ```sh
 grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
@@ -370,11 +543,13 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/RevokeEnvironment
 ```
 
-Foreground command cancellation is cooperative and bounded. The helper attempts
-to terminate the command process group and reports a terminal receipt. If it
-cannot prove termination, the environment is fenced instead of admitting more
-work. There is no detached command status or cancellation API for this
-deployment.
+Foreground command cancellation is cooperative and bounded. The executor kills
+the command's process group and reports the result. If it cannot confirm that
+every process the command started has ended, or the provider's stream to the
+executor breaks after the command started and before its result, the provider
+fences the environment.
+[Recover it](#recover-a-fenced-environment) once the executor Pod is terminal.
+There is no detached command status or cancellation API for this deployment.
 
 ## Recover a fenced environment
 
@@ -391,6 +566,11 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   -d '{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"expectedExecutionEpoch":"<EPOCH>","expectedPodUid":"<POD_UID>","expectedPvcUid":"<PVC_UID>","operationId":"recover-<STABLE_UUID>"}' \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/RecoverEnvironment
 ```
+
+An environment fenced because its PVC is `Lost` stays healthy after recovery
+while the recovered executor is the current one, so you can then
+[retire it and delete its storage](#run-an-administrative-lifecycle-operation).
+Replacing its executor fences it again.
 
 ## Next steps
 

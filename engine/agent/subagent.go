@@ -608,7 +608,7 @@ var subagentSchema = json.RawMessage(`{
     "mode": {
       "type": "string",
       "enum": ["read-only", "read-write"],
-      "description": "Workspace mode (default 'read-only'). 'read-write' gives the subagent the Edit and Write tools and lets it change files DIRECTLY in your workspace — exactly as you do — so its edits land immediately, with no copy or merge step. There is no isolation: a read-write subagent that crashes or goes wrong can leave partial edits in your working tree, the same as any interrupted edit; recover with git (git diff / git checkout / git stash) since your repository is the safety net. Use 'read-write' when you want a focused subagent to actually make and keep file changes (e.g. 'implement this fix and edit the files'); omit (or 'read-only') for an investigation that must not touch your files. Runs serially — never concurrently with your other tools — so it cannot race your own reads or writes. Cannot be combined with 'background' or with 'agent'+'model' together; 'read-write'+'agent' alone runs the named specialist writable (its scoped catalog + Edit/Write against your workspace); 'read-write'+'model' (no 'agent') runs the writable explorer on that model. Composes with 'fork', 'resume', 'output_schema'."
+      "description": "Workspace mode (default 'read-only'). 'read-write' gives the subagent the Edit and Write tools and lets it change files DIRECTLY in your workspace — exactly as you do — so its edits land immediately, with no copy or merge step. There is no isolation: a read-write subagent that crashes or goes wrong can leave partial edits in your working tree, the same as any interrupted edit; recover with git (git diff / git checkout / git stash) since your repository is the safety net. 'read-write' keeps the subagent's file changes; omit (or 'read-only') for an investigation that must not touch your files. Runs serially — never concurrently with your other tools — so it cannot race your own reads or writes. Cannot be combined with 'background' or with 'agent'+'model' together; 'read-write'+'agent' alone runs the named specialist writable (its scoped catalog + Edit/Write against your workspace); 'read-write'+'model' (no 'agent') runs the writable explorer on that model. Composes with 'fork', 'resume', 'output_schema'."
     }
   },
   "required": ["prompt"]
@@ -1425,25 +1425,25 @@ func (t *SubagentTool) Spec() tool.ToolSpec {
 		shellClause = "By default the subagent is READ-ONLY — " + t.shellDisabledNote + " — with no Edit/Write"
 	}
 	desc := "Delegate ONE focused, self-contained task to a subagent with its own fresh context. " +
+		"Delegation has a real cost: the subagent starts empty, re-reads what you already have, and " +
+		"returns only its final message, so detail you did not ask for is lost. Do the work yourself " +
+		"when it is a handful of tool calls or depends on context you already hold. Delegate a " +
+		"read-only investigation whose intermediate output you do not need: a broad search ('search → " +
+		"summarize'), a code path traced across many files, or history work ('bisect the history'). " +
 		"For two or more independent READ-ONLY tasks, prefer one Subagent call per task in the SAME " +
 		"assistant turn; eligible calls execute concurrently and return separate results. Do not wait " +
-		"for one before launching the next unless a later task depends on an earlier result. Use it for " +
-		"a multi-step investigation ('search → summarize', 'trace this code path'), build/test/git " +
-		"work ('run the tests and report failures', 'bisect the history'), or an implementation task " +
-		"('implement this fix and edit the files'). " +
+		"for one before launching the next unless a later task depends on an earlier result. " +
+		"Run full test suites and repository-wide checks yourself; subagents run only focused checks. " +
 		shellClause + ". " +
-		"Set mode:\"read-write\" to let it edit and write files DIRECTLY in your workspace — exactly " +
-		"as you do — so its edits land immediately, with no copy or merge step. This is how you " +
-		"delegate an implementation task and have the edits LAND. Serial execution applies only to a " +
-		"mode:\"read-write\" call (it never runs alongside your other tools), so it cannot race you; " +
-		"there is no isolation, so review its result with `git diff`/`git status` and undo with " +
-		"`git checkout`/`git stash` if needed. " +
+		"mode:\"read-write\" lets it edit and write files DIRECTLY in your workspace, with no copy or " +
+		"merge step. Serial execution applies only to a mode:\"read-write\" call (it never runs " +
+		"alongside your other tools), so it cannot race you; there is no isolation, so review its " +
+		"result with `git diff`/`git status` and undo with `git checkout`/`git stash` if needed. " +
 		"The subagent cannot delegate further. " +
 		"The subagent's FINAL MESSAGE is its deliverable — you receive only that " +
 		"(see `prompt`; with `background: true` the call instead returns at once and you collect the " +
 		"result later). Do NOT use it when you need the intermediate outputs in this conversation " +
-		"(do the work yourself) or when workers must coordinate (use Team) — and don't delegate a " +
-		"single quick read you can do with Read/Grep." +
+		"or when workers must coordinate (use Team)." +
 		" Inline context you already hold (e.g. a diff, file contents, prior findings) directly in " +
 		"`prompt` rather than making the subagent re-fetch it — that saves its limited turn/tool " +
 		"budget for the actual task." +
@@ -1453,7 +1453,8 @@ func (t *SubagentTool) Spec() tool.ToolSpec {
 		"conversation survives)." +
 		" Set `fork: true` to seed the subagent with a COPY of THIS conversation (your full context " +
 		"so far) instead of a fresh, empty one — for a focused continuation that needs everything " +
-		"you have already gathered; it runs on your own model (no model/agent/resume)."
+		"you have already gathered; it runs on your own model (no model/agent/resume)." +
+		" When in doubt, don't spawn: do the work yourself."
 	desc += t.agentEnumeration()
 	return tool.ToolSpec{
 		Name:        subagentToolName,
@@ -2646,10 +2647,13 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	// tool-call id, so an overwrite would clobber another owner's transcript. A
 	// resume loads an existing snapshot and must not be re-created.
 	if !resuming {
-		if err := createSessionIfSupported(ctx, t.store, child); err != nil {
+		if err := createChildSession(ctx, t.store, child, args.Agent); err != nil {
 			_ = cleanupWS()
 			return session.NewToolError(call.ID, fmt.Sprintf("Subagent: durable child session could not be created: %v", err)), nil
 		}
+	} else if err := resumeChildSession(ctx, t.store, child); err != nil {
+		_ = cleanupWS()
+		return session.NewToolError(call.ID, fmt.Sprintf("Subagent: resumed child session was not admitted: %v", err)), nil
 	}
 	// Tear down the run workspace after the child fully drains. For a writable
 	// (direct-write) child this is a no-op — cleanupWS is the no-op returned by
@@ -3019,11 +3023,15 @@ func (t *SubagentTool) driveBackground(ctx context.Context, b backgroundChild) {
 	}
 	// Create-only for a fresh background child, same reason as the foreground path.
 	if !b.resuming {
-		if err := createSessionIfSupported(ctx, t.store, child); err != nil {
+		if err := createChildSession(ctx, t.store, child, b.args.Agent); err != nil {
 			endOnError(session.NewToolError(b.call.ID,
 				fmt.Sprintf("Subagent: durable child session could not be created: %v", err)))
 			return
 		}
+	} else if err := resumeChildSession(ctx, t.store, child); err != nil {
+		endOnError(session.NewToolError(b.call.ID,
+			fmt.Sprintf("Subagent: resumed child session was not admitted: %v", err)))
+		return
 	}
 	// RESUME-START persist, mirroring prepareChildSession: refresh the resumed
 	// snapshot's last-modified time so the child-session GC's age pass never
@@ -4782,6 +4790,27 @@ func createSessionIfSupported(ctx context.Context, store port.SessionStore, sess
 		return nil
 	}
 	return creator.Create(ctx, sess)
+}
+
+// createChildSession first-publishes a child session. A store that implements
+// port.ChildSessionCreator gets CreateChild, with the definition the child runs,
+// so the host can admit the child before it starts; any other store gets the
+// create-only publication createSessionIfSupported performs.
+func createChildSession(ctx context.Context, store port.SessionStore, sess *session.Session, definitionName string) error {
+	if creator, ok := store.(port.ChildSessionCreator); ok {
+		return creator.CreateChild(ctx, sess, port.ChildSessionInfo{DefinitionName: definitionName})
+	}
+	return createSessionIfSupported(ctx, store, sess)
+}
+
+// resumeChildSession admits a resumed child through a store that implements
+// port.ChildSessionResumer; any other store needs nothing. A resumed subagent
+// continues on the default explorer, so it names no definition.
+func resumeChildSession(ctx context.Context, store port.SessionStore, sess *session.Session) error {
+	if resumer, ok := store.(port.ChildSessionResumer); ok {
+		return resumer.ResumeChild(ctx, sess, port.ChildSessionInfo{})
+	}
+	return nil
 }
 
 func (t *SubagentTool) persistChild(ctx context.Context, child *session.Session) {

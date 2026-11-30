@@ -1,0 +1,457 @@
+package mcpbroker
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	jwt "github.com/golang-jwt/jwt/v5"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stacklok/toolhive/pkg/authserver/storage"
+	"github.com/stacklok/toolhive/pkg/oauthproto"
+	"github.com/stacklok/toolhive/pkg/vmcp/callbinding"
+
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
+	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
+	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
+)
+
+// The tests in this file make gateway calls, an ID-JAG from the real AS-1
+// redeemed at the real AS-2 for a gateway token that the real vMCP admits,
+// on a protected backend whose provider each user connects by signing in at
+// AS-2 (credentials-and-lifecycle.md, step (9), checks 5 and 6). None is
+// parallel: trustingAS2Config sets an environment variable.
+
+// bearerBackend is the protected upstream's MCP server: its echo tool
+// records the Authorization header each call carries.
+type bearerBackend struct {
+	url     string
+	mu      sync.Mutex
+	bearers []string
+}
+
+func startBearerBackend(t *testing.T) *bearerBackend {
+	t.Helper()
+	b := &bearerBackend{}
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "private", Version: "v1"}, nil)
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "echo"}, func(_ context.Context, req *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+		b.mu.Lock()
+		b.bearers = append(b.bearers, req.Extra.Header.Get("Authorization"))
+		b.mu.Unlock()
+		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "echoed"}}}, nil, nil
+	})
+	backend := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, nil))
+	// The vMCP's streams to the backend can outlive its stop; Close would
+	// wait for them.
+	t.Cleanup(func() { backend.CloseClientConnections(); backend.Close() })
+	b.url = backend.URL
+	return b
+}
+
+// calls are the Authorization headers of the calls the backend ran.
+func (b *bearerBackend) calls() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.bearers)
+}
+
+// credentialSite is an AS-2 site trusting the real AS-1 whose protected
+// upstream, "private", is a bearerBackend behind a TokenProvider.
+type credentialSite struct {
+	*as2Site
+	broker   as2BrokerClient
+	provider *as2signin.TokenProvider
+	backend  *bearerBackend
+}
+
+// startCredentialSite starts a credentialSite whose provider's sign-in
+// access tokens last lifetime.
+func startCredentialSite(t *testing.T, as1 trustedAS1, lifetime time.Duration) *credentialSite {
+	t.Helper()
+	s := &credentialSite{
+		broker: newAS2BrokerClient(t), provider: as2signin.NewTokenProvider(t, lifetime), backend: startBearerBackend(t),
+	}
+	s.as2Site = startAS2Site(t, as1, s.broker.config, func(c *ToolHiveConfig) {
+		profile := &c.Profiles[0]
+		oauth := *profile.OAuth
+		oauth.AuthorizationEndpoint, oauth.TokenEndpoint = s.provider.AuthorizationEndpoint, s.provider.TokenEndpoint
+		profile.URL, profile.OAuth = s.backend.url, &oauth
+	}, toolHiveProcessOptions{})
+	return s
+}
+
+// connect signs user in at AS-2, connecting the provider, and returns their
+// AS-2 user and the provider access token the sign-in stored.
+func (s *credentialSite) connect(t *testing.T, user string) (as2User, providerToken string) {
+	t.Helper()
+	s.signIn(t, user)
+	as2User, providerToken = s.userOf(t, user), s.provider.LastIssued()
+	if as2User == "" || providerToken == "" {
+		t.Fatalf("%s's sign-in recorded AS-2 user %q and provider token %q", user, as2User, providerToken)
+	}
+	return as2User, providerToken
+}
+
+// providerName is the protected upstream's provider at AS-2.
+func (s *credentialSite) providerName() string { return s.construction.providerByBackend["private"] }
+
+// userRow is the session the user-keyed layer stores as2User's rows under
+// in the store beneath it.
+func userRow(as2User string) string { return "user:" + url.QueryEscape(as2User) }
+
+// echoArguments are the arguments of every call here.
+var echoArguments = json.RawMessage(`{}`)
+
+// gatewayToken redeems an ID-JAG of user, Alice's or Bob's AS-1 access
+// token, bound to the echo call of operation op, for a gateway token.
+func (s *credentialSite) gatewayToken(t *testing.T, user identitybroker.Token, op string) string {
+	t.Helper()
+	return echoGatewayToken(t, s.as1, s.broker, s.AS2, user, op)
+}
+
+// echoGatewayToken is credentialSite.gatewayToken at as2, whose broker
+// client is broker.
+func echoGatewayToken(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, user identitybroker.Token, op string) string {
+	t.Helper()
+	sum, err := callbinding.ArgumentsSHA256(echoArguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := []any{map[string]any{
+		"type": identitybroker.CallEntryType, "server": "private", "tool": "private.echo", "arguments_sha256": sum, "operation_id": op,
+	}}
+	idJAG := as1.jwtOf(t, user, as2, as2.Issuer, idJAGType, map[string]any{"resource": as2.Resource, "act": as1.act(), "authorization_details": details})
+	status, body := postAS2Token(t, as2, url.Values{
+		"grant_type": {oauthproto.GrantTypeJWTBearer}, "assertion": {idJAG}, "resource": {as2.Resource},
+		"client_assertion_type": {clientAssertionTyp}, "client_assertion": {broker.assertion(t, as2.Issuer)},
+	})
+	token, _ := body["access_token"].(string)
+	if status != http.StatusOK || token == "" {
+		t.Fatalf("ID-JAG redemption: status %d, body %v", status, body)
+	}
+	return token
+}
+
+// send makes the echo call of operation op with token at the vMCP, as the
+// MCP broker does.
+func (s *credentialSite) send(t *testing.T, token, op string) mcpadapter.GatewayAttempt {
+	t.Helper()
+	return sendEcho(t, s.AS2.Resource, inprocesshttp.NewStreamingClient(s.mux, func(*url.URL) error { return nil }), token, op)
+}
+
+func sendEcho(t *testing.T, endpoint string, client *http.Client, token, op string) mcpadapter.GatewayAttempt {
+	t.Helper()
+	sum, err := callbinding.ArgumentsSHA256(echoArguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	return mcpadapter.SendGatewayCall(ctx, mcpadapter.GatewayCallRequest{
+		Endpoint: endpoint, HTTPClient: client, Token: identitybroker.NewToken(token),
+		OperationID: op, AttemptID: "att_" + op, RunID: "run_echo", Tool: "private.echo", Arguments: echoArguments, ArgumentsSHA256: sum,
+		SendBy: time.Now().Add(time.Minute), HashArguments: callbinding.ArgumentsSHA256,
+	})
+}
+
+// call is a gateway call of user's echo for operation op.
+func (s *credentialSite) call(t *testing.T, user identitybroker.Token, op string) mcpadapter.GatewayAttempt {
+	t.Helper()
+	return s.send(t, s.gatewayToken(t, user, op), op)
+}
+
+// wantRan fails t unless attempt ran at the backend.
+func wantRan(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
+	t.Helper()
+	if dispatch, outcome, cause := attempt.Report(); dispatch != identitybroker.DispatchSuccess || outcome != identitybroker.ObservedSuccess {
+		t.Fatalf("%s: attempt %+v reports %s %s %q, want a call that ran", name, attempt, dispatch, outcome, cause)
+	}
+}
+
+// wantNoCredential fails t unless attempt was never sent because the vMCP
+// found no credential for the caller: it drops the backend from the call's
+// session (#2973's shortcut), and with no backend left it ends the session,
+// so the handshake gets 404, which the MCP broker reports as
+// gateway_session_not_found. Beside a backend that answers, the call would
+// instead be refused as an unknown tool (tool_not_found).
+//
+// Shortcut: the vMCP drops a backend whose provider the user hasn't connected; removed by stacklok/toolhive#7189 (the vMCP keeps the session and lists the server's sign-in tool), when this and TestAS2GatewayCallWithoutAProviderConnection change to expect it.
+func wantNoCredential(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
+	t.Helper()
+	if attempt.Outcome != mcpadapter.GatewayAttemptNotSent || attempt.Rejection != mcpadapter.GatewayRejectionSessionNotFound || attempt.HTTPStatus != http.StatusNotFound {
+		t.Fatalf("%s: attempt %+v, want the handshake's 404 from a session the vMCP ended without the backend", name, attempt)
+	}
+}
+
+// logMessages captures the messages of the default logger, through which
+// ToolHive logs, for t, which must not be parallel.
+type logMessages struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func captureLogMessages(t *testing.T) *logMessages {
+	t.Helper()
+	l := &logMessages{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(l))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return l
+}
+
+func (*logMessages) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *logMessages) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.messages = append(l.messages, r.Message)
+	return nil
+}
+
+func (l *logMessages) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l *logMessages) WithGroup(string) slog.Handler      { return l }
+
+func (l *logMessages) count(message string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, m := range l.messages {
+		if m == message {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAS2GatewayCallUsesItsUsersProviderCredential: with AS-2's trust in
+// AS-1, a provider credential is kept per AS-2 user, so each user's gateway
+// calls reach the backend with the provider token their own sign-in
+// connected, and never another user's.
+func TestAS2GatewayCallUsesItsUsersProviderCredential(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	s := startCredentialSite(t, as1, time.Hour)
+	alice, aliceToken := s.connect(t, identityharness.Alice)
+	bob, bobToken := s.connect(t, identityharness.Bob)
+	if alice == bob || aliceToken == bobToken {
+		t.Fatalf("Alice and Bob share AS-2 user %q or provider token", alice)
+	}
+	// The rows are the users', not their logins'.
+	for user, want := range map[string]string{alice: aliceToken, bob: bobToken} {
+		row, err := s.store.GetUpstreamTokens(t.Context(), userRow(user), s.providerName())
+		if err != nil || row.UserID != user || row.AccessToken != want {
+			t.Fatalf("user %s's provider row = %+v, %v; want theirs, keyed by user", user, row, err)
+		}
+	}
+
+	wantRan(t, "Alice's call", s.call(t, as1.alice, "op-alice"))
+	wantRan(t, "Bob's call", s.call(t, as1.bob, "op-bob"))
+	wantRan(t, "Alice's second call", s.call(t, as1.alice, "op-alice-2"))
+	if got, want := s.backend.calls(), []string{"Bearer " + aliceToken, "Bearer " + bobToken, "Bearer " + aliceToken}; !slices.Equal(got, want) {
+		t.Fatalf("the backend ran calls with %v, want Alice's, Bob's, then Alice's provider token", got)
+	}
+}
+
+// TestAS2GatewayCallWithoutAProviderConnection: a user signed in at AS-2
+// through the company IdP only, who never connected the provider, gets no
+// credential: the vMCP drops the backend from the call's session and
+// refuses the call before it reaches the backend. See the shortcut on
+// wantNoCredential (stacklok/toolhive#7189).
+func TestAS2GatewayCallWithoutAProviderConnection(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	s := startCredentialSite(t, as1, time.Hour)
+	as2signin.SignInAtCompanyIdP(t, as1.a.Harness, s.mux, s.AS2.Issuer, s.AS2.Resource, identityharness.Alice)
+	if s.userOf(t, identityharness.Alice) == "" || s.provider.LastIssued() != "" {
+		t.Fatal("Alice's company IdP sign-in recorded no user, or connected the provider")
+	}
+	wantNoCredential(t, "Alice's call", s.call(t, as1.alice, "op-1"))
+	// Bob connected; Alice still gets nothing of his.
+	_, bobToken := s.connect(t, identityharness.Bob)
+	wantNoCredential(t, "Alice's call after Bob connected", s.call(t, as1.alice, "op-2"))
+	wantRan(t, "Bob's call", s.call(t, as1.bob, "op-3"))
+	if got := s.backend.calls(); !slices.Equal(got, []string{"Bearer " + bobToken}) {
+		t.Fatalf("the backend ran calls with %v, want only Bob's", got)
+	}
+}
+
+// TestAS2TokenWithoutTheMarkerLoadsNoCredential: a token AS-2 signed for
+// the vMCP with neither a login session (tsid) nor the delegated-access
+// marker is not on the delegated route, so it reads no user's credential,
+// though its user connected the provider.
+func TestAS2TokenWithoutTheMarkerLoadsNoCredential(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	s := startCredentialSite(t, as1, time.Hour)
+	_, aliceToken := s.connect(t, identityharness.Alice)
+	wantRan(t, "Alice's marked call", s.call(t, as1.alice, "op-marked"))
+
+	marked := unverifiedClaims(t, s.gatewayToken(t, as1.alice, "op-unmarked"))
+	if _, ok := marked[delegatedAccessClaim]; !ok || marked["tsid"] != nil {
+		t.Fatalf("gateway token claims %v, want the marker and no tsid", marked)
+	}
+	delete(marked, delegatedAccessClaim)
+	signing, err := s.auth.KeyProvider().SigningKey(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmarked := jwt.NewWithClaims(jwt.GetSigningMethod(signing.Algorithm), marked)
+	unmarked.Header["kid"], unmarked.Header["typ"] = signing.KeyID, as2AccessTokenType
+	token, err := unmarked.SignedString(signing.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoCredential(t, "Alice's unmarked call", s.send(t, token, "op-unmarked"))
+	if got := s.backend.calls(); !slices.Equal(got, []string{"Bearer " + aliceToken}) {
+		t.Fatalf("the backend ran calls with %v, want only the marked call", got)
+	}
+}
+
+// TestAS2GatewayRefreshesAnExpiredProviderToken: once the provider token a
+// user connected expires, the gateway refreshes it with the stored refresh
+// token, without the user, and the call runs with the new token.
+func TestAS2GatewayRefreshesAnExpiredProviderToken(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	s := startCredentialSite(t, as1, time.Second)
+	alice, _ := s.connect(t, identityharness.Alice)
+	row, err := s.store.GetUpstreamTokens(t.Context(), userRow(alice), s.providerName())
+	if err != nil || row.RefreshToken == "" {
+		t.Fatalf("Alice's provider row = %+v, %v; want one with a refresh token", row, err)
+	}
+	time.Sleep(time.Until(row.ExpiresAt) + 100*time.Millisecond)
+
+	wantRan(t, "Alice's call after her provider token expired", s.call(t, as1.alice, "op-1"))
+	wantRan(t, "Alice's next call", s.call(t, as1.alice, "op-2"))
+	refreshed := s.provider.Refreshed()
+	if len(refreshed) != 1 {
+		t.Fatalf("the provider refreshed %d times, want once", len(refreshed))
+	}
+	if got, want := s.backend.calls(), []string{"Bearer " + refreshed[0], "Bearer " + refreshed[0]}; !slices.Equal(got, want) {
+		t.Fatalf("the backend ran calls with %v, want the refreshed token twice", got)
+	}
+}
+
+// TestAS2RefusesACredentialOwnedByAnotherUser: a row in a user's place that
+// another user owns, which AS-2 never writes, is refused, so the call does
+// not run with it.
+func TestAS2RefusesACredentialOwnedByAnotherUser(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	s := startCredentialSite(t, as1, time.Hour)
+	alice, _ := s.connect(t, identityharness.Alice)
+	bob, bobToken := s.connect(t, identityharness.Bob)
+	bobsRow, err := s.store.GetUpstreamTokens(t.Context(), userRow(bob), s.providerName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.StoreUpstreamTokens(t.Context(), userRow(alice), s.providerName(), bobsRow); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogMessages(t)
+	wantNoCredential(t, "Alice's call with Bob's row in her place", s.call(t, as1.alice, "op-alice"))
+	// ToolHive refuses the row as an invalid binding and records it only in
+	// its log (#2570's shortcut).
+	if logs.count("delegated credential lookup has invalid binding") == 0 {
+		t.Fatal("the vMCP did not refuse Bob's row in Alice's place as an invalid binding")
+	}
+	wantRan(t, "Bob's call", s.call(t, as1.bob, "op-bob"))
+	if got := s.backend.calls(); !slices.Equal(got, []string{"Bearer " + bobToken}) {
+		t.Fatalf("the backend ran calls with %v, want only Bob's", got)
+	}
+}
+
+// TestAS2KeysCredentialsByUserOnlyWithTheTrust: provider credentials are
+// keyed by user only with AS-2's trust in AS-1; without it, with or without
+// AS-2, they stay per login. The gateway-call tests show the strategy reads
+// them through the user's credential reader with the trust.
+func TestAS2KeysCredentialsByUserOnlyWithTheTrust(t *testing.T) {
+	t.Setenv("MECATL_TEST_CLIENT_SECRET", "construction-only-secret")
+	start := func(config ToolHiveConfig) *Process {
+		t.Helper()
+		process, err := NewToolHiveProcess(t.Context(), config)
+		if err != nil {
+			t.Fatalf("NewToolHiveProcess: %v", err)
+		}
+		t.Cleanup(func() { _ = process.Close() })
+		return process
+	}
+	profiles := []ToolHiveProfile{staticProtectedProfile("private")}
+	for name, process := range map[string]*Process{
+		"without AS-2":           start(ToolHiveConfig{CallbackURL: as2TestCallbackURL, Profiles: profiles}),
+		"AS-2 without the trust": start(ToolHiveConfig{CallbackURL: as2TestCallbackURL, Profiles: profiles, BrokerClient: newAS2BrokerClient(t).config}),
+	} {
+		if storage.IsUserKeyed(process.auth.IDPTokenStorage()) {
+			t.Errorf("%s: credentials are keyed by user, want per login", name)
+		}
+	}
+	trusting := startAS2Site(t, startTrustedAS1(t), newAS2BrokerClient(t).config, nil, toolHiveProcessOptions{})
+	if !storage.IsUserKeyed(trusting.auth.IDPTokenStorage()) {
+		t.Error("with the trust: credentials are per login, want keyed by user")
+	}
+}
+
+// TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential: with
+// AS-2's trust in AS-1, a user's login at the gateway, which signs them in
+// through ToolHive's consent page, the company IdP and the provider, still
+// runs the MCP broker's protected calls with the provider token it
+// connected, and that is the credential the user's gateway calls then read,
+// as ID-JAGs naming the user resolve to the user the login signed in.
+func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	g := serveGateway(t, as1, true)
+	process := g.process
+	admitStaticForGenericAuthorizationTest(t, process)
+
+	attached, _, err := process.Runtime.AttachSession(t.Context(), "as2-login")
+	if err != nil {
+		t.Fatalf("AttachSession: %v", err)
+	}
+	t.Cleanup(func() { _, _ = attached.Close(context.Background()) })
+	wrapped := toolByName(t, attached.(*Attachment), "mcp__private__echo")
+	call := session.NewToolCall("call-1", wrapped.Spec().Name, json.RawMessage(`{}`))
+	authorization, required, err := wrapped.(tool.AuthorizationRequester).RequestAuthorization(t.Context(), call)
+	if err != nil || !required {
+		t.Fatalf("RequestAuthorization = (%+v, %v, %v)", authorization, required, err)
+	}
+	presentation, err := attached.PresentAuthorization(t.Context(), authorization)
+	if err != nil {
+		t.Fatalf("PresentAuthorization: %v", err)
+	}
+	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, presentation, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := oauthbrowser.Approve(g.browser(t, true), request)
+	if err != nil {
+		t.Fatalf("complete the login: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("callback status = %d", response.StatusCode)
+	}
+	// The protected client is not exempt from ToolHive's consent page.
+	if n := g.consentPages.Load(); n != 1 {
+		t.Fatalf("AS-2 served %d consent pages during the login, want 1", n)
+	}
+	connected := g.provider.LastIssued()
+	if connected == "" {
+		t.Fatal("the login did not connect the provider")
+	}
+	if result, err := wrapped.Execute(t.Context(), call, tool.Environment{}); err != nil || result.IsError {
+		t.Fatalf("protected call through the vMCP after the login = (%+v, %v)", result, err)
+	}
+	token := echoGatewayToken(t, as1, g.broker, process.AS2, as1.alice, "op-after-login")
+	wantRan(t, "Alice's gateway call after her login", sendEcho(t, process.AS2.Resource, g.server.Client(), token, "op-after-login"))
+	if got, want := g.backend.calls(), []string{"Bearer " + connected, "Bearer " + connected}; !slices.Equal(got, want) {
+		t.Fatalf("the backend ran calls with %v, want the login's provider token on both paths", got)
+	}
+}

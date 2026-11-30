@@ -9,21 +9,26 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"golang.org/x/time/rate"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
-	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 	"github.com/stacklok/mecatl/internal/adapter/tlsreload"
+	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
+	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
 // brokerControlVerifiedIdentity reports whether the API verifies the caller,
@@ -40,10 +45,10 @@ func brokerControlVerifiedIdentity(cfg config, tlsCfg *tls.Config) bool {
 // dance itself) unless the deployment either verifies caller identity on its
 // OWN API surface (so at least the rest of the process is not wide open) or is
 // explicitly loopback-only. Mirrors the equivalent guard on the working
-// acc/session-vmcp-authorization branch; this branch's HandlerBundle has no
-// caller-identity concept of its own.
-func validateBrokerControlOwnership(addr string, verifiedIdentity, ownerlessLoopback bool, handlers mcpbroker.HandlerBundle) error {
-	if handlers.Empty() {
+// acc/session-vmcp-authorization branch; the broker's HTTPHandlers have no
+// caller-identity concept of their own.
+func validateBrokerControlOwnership(addr string, verifiedIdentity, ownerlessLoopback bool, handlers brokercontract.HTTPHandlers) error {
+	if handlers == nil {
 		return nil
 	}
 	if verifiedIdentity || ownerlessLoopback && cliconfig.IsLoopbackAddr(addr) {
@@ -54,14 +59,14 @@ func validateBrokerControlOwnership(addr string, verifiedIdentity, ownerlessLoop
 
 // mountBrokerHandlers registers the broker's fixed HTTP surface on mux. It
 // MUST be called AFTER every other route (health/drain/API) is already
-// registered: HandlerBundle.Mount's own registeredHandlerRouteConflict check
+// registered: HTTPHandlers.Mount's own route-conflict check
 // rejects a broker route that would shadow an already-registered one, which is
 // this branch's answer to the reserved-path collision review-P16-FOLLOWUPS.md
 // flagged as still needing a real-mux integration proof — calling Mount last
 // on the SAME mux the rest of serve() just built IS that proof, not a second
 // hand-maintained reserved-path list.
-func mountBrokerHandlers(mux *http.ServeMux, addr string, verifiedIdentity, ownerlessLoopback bool, handlers mcpbroker.HandlerBundle, callbackPath string) error {
-	if handlers.Empty() {
+func mountBrokerHandlers(mux *http.ServeMux, addr string, verifiedIdentity, ownerlessLoopback bool, handlers brokercontract.HTTPHandlers, callbackPath string) error {
+	if handlers == nil {
 		return nil
 	}
 	if err := validateBrokerControlOwnership(addr, verifiedIdentity, ownerlessLoopback, handlers); err != nil {
@@ -95,7 +100,10 @@ func mountBrokerHandlers(mux *http.ServeMux, addr string, verifiedIdentity, owne
 // non-empty) is mounted in front of the authenticated API, same as mecated —
 // it must stay reachable without credentials, and outside the drain listener
 // since it is discovery metadata, not a lifecycle operation.
-func normalHTTPMux(svc *server.Service, auth *server.Authenticator, profile server.ProtectedResourceProfile, addr string, authed bool, brokerHandlers mcpbroker.HandlerBundle, brokerCallbackPath string) (http.Handler, error) {
+//
+// The hosted AS-1's anonymous OAuth routes, when built.as1 is non-nil, are
+// mounted after the broker's with the same kind of conflict check.
+func normalHTTPMux(svc *server.Service, auth *server.Authenticator, profile server.ProtectedResourceProfile, addr string, authed bool, built builtServing) (http.Handler, error) {
 	ready := server.ReadyFunc(func() bool {
 		if svc.IsDraining() {
 			return false
@@ -109,12 +117,90 @@ func normalHTTPMux(svc *server.Service, auth *server.Authenticator, profile serv
 	server.NewHealthHandler(ready).RegisterHealth(mux)
 	mux.Handle("/", server.WithProtectedResourceMetadata(profile, auth.Middleware(server.NewHTTPHandler(svc))))
 	// Broker routes are mounted LAST, after every other route above, so
-	// HandlerBundle.Mount's own route-conflict check is checked against the
+	// HTTPHandlers.Mount's own route-conflict check is checked against the
 	// real, fully-populated mux — see mountBrokerHandlers' doc comment.
-	if err := mountBrokerHandlers(mux, addr, authed, false, brokerHandlers, brokerCallbackPath); err != nil {
+	if err := mountBrokerHandlers(mux, addr, authed, false, built.brokerHandlers, built.brokerCallbackPath); err != nil {
 		return nil, fmt.Errorf("mount MCP broker handlers: %w", err)
 	}
+	if err := mountAS1(mux, built.as1, profile); err != nil {
+		return nil, fmt.Errorf("mount AS-1: %w", err)
+	}
 	return mux, nil
+}
+
+// mountAS1 registers the hosted AS-1's routes on mux, which must already hold
+// every other route. A route another pattern on mux already serves is a
+// conflict, as is one the API behind the "/" fallback owns: its /v1 namespace
+// and the protected-resource metadata document.
+func mountAS1(mux *http.ServeMux, as1 *app.IdentityBrokerAS1Server, profile server.ProtectedResourceProfile) error {
+	if as1 == nil {
+		return nil
+	}
+	metadataPath := ""
+	if profile.Resource != "" {
+		if u, err := url.Parse(server.WellKnownProtectedResourceURL(profile.Resource)); err == nil {
+			metadataPath = u.Path
+		}
+	}
+	conflicts := func(route string) bool {
+		if route == "/v1" || strings.HasPrefix(route, "/v1/") || route == metadataPath {
+			return true
+		}
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace} {
+			if _, pattern := mux.Handler(&http.Request{Method: method, URL: &url.URL{Path: route}}); pattern != "" && pattern != "/" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, route := range as1.Routes {
+		if conflicts(route) {
+			return fmt.Errorf("route %q conflicts with a mecak8s route; choose another --identity-broker-as1-issuer path", route)
+		}
+	}
+	signIn := limitAS1(as1.Handler, rate.NewLimiter(as1SignInRatePerSec, as1SignInBurst))
+	token := limitAS1(as1.Handler, rate.NewLimiter(as1TokenRatePerSec, as1TokenBurst))
+	for _, route := range as1.Routes {
+		if strings.HasSuffix(route, "/oauth/token") {
+			mux.Handle(route, token)
+		} else {
+			mux.Handle(route, signIn)
+		}
+	}
+	return nil
+}
+
+// Bounds on AS-1's anonymous routes. /oauth/authorize stores a pending
+// authorization before anyone signs in, so request size and rate bound the
+// memory an unauthenticated caller can make AS-1 hold. mecak8s does not trust
+// forwarded headers, so behind an ingress every user has the same peer
+// address: the rates are global, with the browser sign-in routes and the
+// token endpoint in separate buckets so a flood of one cannot starve the
+// other.
+const (
+	as1MaxQueryBytes    = 8 << 10
+	as1MaxBodyBytes     = 64 << 10
+	as1SignInRatePerSec = 50
+	as1SignInBurst      = 200
+	as1TokenRatePerSec  = 50
+	as1TokenBurst       = 200
+)
+
+// limitAS1 refuses a request limiter has no room for with 429, refuses an
+// oversized query, and caps the request body.
+func limitAS1(next http.Handler, limiter *rate.Limiter) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !limiter.Allow() {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		if len(r.URL.RawQuery) > as1MaxQueryBytes {
+			http.Error(w, "query too long", http.StatusRequestURITooLong)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, as1MaxBodyBytes)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func drainHTTPMux(svc *server.Service, wait func(time.Duration)) http.Handler {
@@ -136,16 +222,20 @@ func drainHTTPMux(svc *server.Service, wait func(time.Duration)) http.Handler {
 }
 
 func listenCoreListeners(cfg config) (net.Listener, net.Listener, net.Listener, error) {
-	grpcLis, err := net.Listen("tcp", cfg.grpcAddr)
+	listen := cfg.listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	grpcLis, err := listen("tcp", cfg.grpcAddr)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("listen grpc %q: %w", cfg.grpcAddr, err)
 	}
-	httpLis, err := net.Listen("tcp", cfg.httpAddr)
+	httpLis, err := listen("tcp", cfg.httpAddr)
 	if err != nil {
 		_ = grpcLis.Close()
 		return nil, nil, nil, fmt.Errorf("listen http %q: %w", cfg.httpAddr, err)
 	}
-	drainLis, err := net.Listen("tcp", cfg.drainAddr)
+	drainLis, err := listen("tcp", cfg.drainAddr)
 	if err != nil {
 		_ = httpLis.Close()
 		_ = grpcLis.Close()
@@ -154,16 +244,16 @@ func listenCoreListeners(cfg config) (net.Listener, net.Listener, net.Listener, 
 	return grpcLis, httpLis, drainLis, nil
 }
 
-func startMetricsServer(addr string, obs observability, errCh chan<- error) (*http.Server, error) {
+func startMetricsServer(addr string, obs observability, errCh chan<- error) (*http.Server, net.Addr, error) {
 	if addr == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if obs.Registry == nil {
-		return nil, fmt.Errorf("metrics-addr %q set but telemetry registry is nil", addr)
+		return nil, nil, fmt.Errorf("metrics-addr %q set but telemetry registry is nil", addr)
 	}
 	metricsLis, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("listen metrics %q: %w", addr, err)
+		return nil, nil, fmt.Errorf("listen metrics %q: %w", addr, err)
 	}
 	metricsSrv := &http.Server{
 		Addr:              addr,
@@ -176,14 +266,27 @@ func startMetricsServer(addr string, obs observability, errCh chan<- error) (*ht
 			errCh <- fmt.Errorf("metrics serve: %w", serveErr)
 		}
 	}()
-	return metricsSrv, nil
+	return metricsSrv, metricsLis.Addr(), nil
 }
 
-func serve(ctx context.Context, cfg config, svc *server.Service, obs observability, brokerHandlers mcpbroker.HandlerBundle, brokerCallbackPath string) error {
-	return serveWithDrainWait(ctx, cfg, svc, obs, time.Sleep, brokerHandlers, brokerCallbackPath)
+// builtServing is what serve takes from app.Build.
+type builtServing struct {
+	brokerHandlers     brokercontract.HTTPHandlers
+	brokerCallbackPath string
+	as1                *app.IdentityBrokerAS1Server
+	// audit records each API request; nil records none.
+	audit *apiaudit.Recorder
 }
 
-func serveWithDrainWait(ctx context.Context, cfg config, svc *server.Service, obs observability, drainWait func(time.Duration), brokerHandlers mcpbroker.HandlerBundle, brokerCallbackPath string) error {
+func serve(ctx context.Context, cfg config, svc *server.Service, obs observability, built builtServing) error {
+	return serveWithDrainWait(ctx, cfg, svc, obs, time.Sleep, built)
+}
+
+func serveWithDrainWait(ctx context.Context, cfg config, svc *server.Service, obs observability, drainWait func(time.Duration), built builtServing) error {
+	return serveWithHooks(ctx, cfg, svc, obs, drainWait, nil, built)
+}
+
+func serveWithHooks(ctx context.Context, cfg config, svc *server.Service, obs observability, drainWait func(time.Duration), metricsListening func(net.Addr), built builtServing) error {
 	tlsCfg, tlsLifecycle, err := buildTLSConfig(cfg)
 	if err != nil {
 		return err
@@ -196,7 +299,7 @@ func serveWithDrainWait(ctx context.Context, cfg config, svc *server.Service, ob
 		}
 	}
 
-	auth, err := newAuthenticator(ctx, cfg)
+	auth, err := newAuthenticator(ctx, cfg, built.as1, built.audit)
 	if err != nil {
 		return err
 	}
@@ -223,7 +326,7 @@ func serveWithDrainWait(ctx context.Context, cfg config, svc *server.Service, ob
 	// A bearer token, OIDC, or verified mTLS authenticates callers. Ordinary
 	// server TLS only authenticates the server.
 	authed := callerAuthenticationConfigured(cfg, tlsCfg)
-	normalMux, err := normalHTTPMux(svc, auth, protectedResourceProfile(cfg.oidc), cfg.httpAddr, authed, brokerHandlers, brokerCallbackPath)
+	normalMux, err := normalHTTPMux(svc, auth, protectedResourceProfile(cfg.oidc), cfg.httpAddr, authed, built)
 	if err != nil {
 		return err
 	}
@@ -253,9 +356,12 @@ func serveWithDrainWait(ctx context.Context, cfg config, svc *server.Service, ob
 
 	errCh := make(chan error, 4)
 
-	metricsSrv, err := startMetricsServer(cfg.metricsAddr, obs, errCh)
+	metricsSrv, metricsAddr, err := startMetricsServer(cfg.metricsAddr, obs, errCh)
 	if err != nil {
 		return err
+	}
+	if metricsAddr != nil && metricsListening != nil {
+		metricsListening(metricsAddr)
 	}
 
 	go func() {
@@ -312,14 +418,22 @@ func protectedResourceProfile(c cliconfig.OIDCConfig) server.ProtectedResourcePr
 // newAuthenticator constructs the caller-identity boundary with the server-root
 // context so its JWKS refresh survives individual requests. A broken OIDC setup
 // is fatal: the pod must not silently serve unauthenticated traffic.
-func newAuthenticator(ctx context.Context, cfg config) (*server.Authenticator, error) {
+//
+// A non-nil as1 is the hosted AS-1, whose discovery document and keys the
+// validator fetches in process: listeners are not serving yet. Without it a
+// hosted issuer is fetched over the network, which fails startup closed.
+func newAuthenticator(ctx context.Context, cfg config, as1 *app.IdentityBrokerAS1Server, audit *apiaudit.Recorder) (*server.Authenticator, error) {
 	// Log before construction so an insecure test-only relaxation is visible even
 	// when validator construction then fails.
 	warnInsecureIssuer(cfg.oidc)
 	if err := cliconfig.ValidateOIDCAuthToken(cfg.oidc, cfg.authToken); err != nil {
 		return nil, err
 	}
-	validator, err := cliconfig.OIDCValidator(ctx, cfg.oidc)
+	oidc := cfg.oidc
+	if as1 != nil {
+		oidc.HTTPClient = as1.HTTPClient
+	}
+	validator, err := cliconfig.OIDCValidator(ctx, oidc)
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +441,7 @@ func newAuthenticator(ctx context.Context, cfg config) (*server.Authenticator, e
 		AuthToken:   cfg.authToken,
 		Validator:   validator,
 		Diagnostics: cfg.diagnostics,
+		Audit:       audit,
 		// No rate limiting on a pod: it is fronted by the Service/mesh, not a
 		// raw public port. RateBurst 0 leaves the authenticator's rate limiter
 		// disabled.

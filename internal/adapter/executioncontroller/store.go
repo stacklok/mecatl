@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -31,39 +30,31 @@ var ExecutionEnvironmentGVR = schema.GroupVersionResource{Group: "execution.meca
 const (
 	maxReferences              = 64
 	environmentNotFoundMessage = "environment not found"
-	currentSchemaVersion       = int64(2)
-	operationLeaseTTL          = 30 * time.Second
+	currentSchemaVersion       = int64(3)
 	transitioningMessage       = "environment is transitioning"
 	templateRevokedMessage     = "execution template revoked or missing"
 	operationIDField           = "operationID"
 	activeDesired              = "Active"
 )
 
-// ExecutorTransport dispatches one request to a fixed workload helper.
-type ExecutorTransport interface {
-	Execute(context.Context, string, executionenv.ExecutorRequest) (executionenv.ExecutorResponse, error)
-}
-
 // Store persists authorization and fencing state in ExecutionEnvironment status.
 type Store struct {
 	resources dynamic.ResourceInterface
 	profiles  *Profiles
-	executor  ExecutorTransport
 	kube      kubernetes.Interface
 	security  *SecurityManager
 	namespace string
-	holderID  string
 	now       func() time.Time
-	opTTL     time.Duration
 }
 
 // NewStore constructs a namespace-scoped execution state store.
-func NewStore(client dynamic.Interface, namespace string, profiles *Profiles, executor ExecutorTransport) *Store {
-	holder, err := randomID()
-	if err != nil {
-		holder = "unavailable"
+func NewStore(client dynamic.Interface, namespace string, profiles *Profiles) *Store {
+	return &Store{
+		resources: client.Resource(ExecutionEnvironmentGVR).Namespace(namespace),
+		profiles:  profiles,
+		namespace: namespace,
+		now:       func() time.Time { return time.Now().UTC() },
 	}
-	return &Store{resources: client.Resource(ExecutionEnvironmentGVR).Namespace(namespace), profiles: profiles, executor: executor, namespace: namespace, holderID: holder, now: func() time.Time { return time.Now().UTC() }, opTTL: 30 * time.Second}
 }
 
 // WithKubeClient enables provider-owned executor and retained-volume lifecycle operations.
@@ -78,25 +69,67 @@ func (s *Store) WithSecurityManager(security *SecurityManager) *Store {
 	return s
 }
 
-// EnsurePendingOwnedRevision binds an exact eligible definition. Repeated requests
-// for the final binding ID must supply the same revision and fingerprint.
-func (s *Store) EnsurePendingOwnedRevision(ctx context.Context, client, expectedOwnerHash string, owner executionenv.Owner, binding, id, revision, fp, operationID string) (Allocation, error) {
+// EnsurePendingOwnedRevision binds an exact eligible definition and admits the
+// requested capabilities against it. Repeated requests for the final binding ID
+// must supply the same revision, fingerprint, and admitted capability set.
+func (s *Store) EnsurePendingOwnedRevision(
+	ctx context.Context,
+	client string,
+	expectedOwnerHash string,
+	owner executionenv.Owner,
+	binding string,
+	id string,
+	revision string,
+	fp string,
+	operationID string,
+	capabilities []string,
+) (Allocation, error) {
 	if owner.Issuer == "" || owner.Subject == "" || ownerHash(owner) != expectedOwnerHash {
 		return Allocation{}, &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "owner attestation is invalid"}
 	}
-	return s.ensurePending(ctx, client, expectedOwnerHash, owner, binding, id, revision, fp, operationID)
+	return s.ensurePending(
+		ctx,
+		client,
+		expectedOwnerHash,
+		owner,
+		binding,
+		id,
+		revision,
+		fp,
+		operationID,
+		capabilities,
+	)
 }
 
 //nolint:gocyclo // The full admission transition is intentionally audited in one method.
-func (s *Store) ensurePending(ctx context.Context, client, owner string, attested executionenv.Owner, binding, profile, templateRevision, fp, operationID string) (Allocation, error) {
+func (s *Store) ensurePending(
+	ctx context.Context,
+	client string,
+	owner string,
+	attested executionenv.Owner,
+	binding string,
+	profile string,
+	templateRevision string,
+	fp string,
+	operationID string,
+	requested []string,
+) (Allocation, error) {
 	name := allocationName(client, owner, binding)
 	cur, err := s.resources.Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		if err := allocationIdentityMatches(cur, client, owner, binding, profile, templateRevision, fp); err != nil {
 			return Allocation{}, err
 		}
-		if s.profiles.isRevoked(cur) {
+		existing, ok := s.profiles.forEnvironment(cur)
+		if !ok {
 			return Allocation{}, &executionenv.Error{Code: executionenv.CodeNotFound, Message: "execution template not found"}
+		}
+		admitted, admitErr := admitCapabilities(requested, existing.Spec.Capabilities)
+		if admitErr != nil {
+			return Allocation{}, admitErr
+		}
+		if err := s.profiles.admittedCapabilitiesMatch(cur, admitted); err != nil {
+			return Allocation{}, err
 		}
 		if err := s.initializeStatus(ctx, cur, client, owner, binding, profile, templateRevision, fp, operationID); err != nil {
 			return Allocation{}, err
@@ -108,7 +141,7 @@ func (s *Store) ensurePending(ctx context.Context, client, owner string, atteste
 		if !referenceOperationMatches(cur, binding, operationID) {
 			return Allocation{}, &executionenv.Error{Code: executionenv.CodeConflict, Message: "reference operation conflicts with existing environment"}
 		}
-		return allocationFromRevision(cur, client, owner, binding, profile, templateRevision, fp)
+		return s.allocationFromRevision(cur, client, owner, binding, profile, templateRevision, fp)
 	}
 	if !apierrors.IsNotFound(err) {
 		return Allocation{}, fmt.Errorf("get execution environment: %w", err)
@@ -116,6 +149,10 @@ func (s *Store) ensurePending(ctx context.Context, client, owner string, atteste
 	p, ok := s.profiles.selectRevision(profile, templateRevision)
 	if !ok {
 		return Allocation{}, &executionenv.Error{Code: executionenv.CodeNotFound, Message: "execution template not found"}
+	}
+	admitted, err := admitCapabilities(requested, p.Spec.Capabilities)
+	if err != nil {
+		return Allocation{}, err
 	}
 	revision, err := randomID()
 	if err != nil {
@@ -128,6 +165,7 @@ func (s *Store) ensurePending(ctx context.Context, client, owner string, atteste
 		}
 	}
 	spec := map[string]any{"schemaVersion": currentSchemaVersion, "allocationID": name, "revision": revision, "ownerHash": owner, "clientHash": hashText(client), "bindingID": binding, "requestFingerprint": fp, "templateID": profile, "templateRevision": templateRevision, "templateDigest": p.Digest, "image": p.Spec.Image, "storageClass": p.Spec.StorageClass, "storageSize": p.Spec.StorageSize, "resources": map[string]any{"cpuRequest": p.Spec.CPURequest, "memoryRequest": p.Spec.MemoryRequest, "cpuLimit": p.Spec.CPULimit, "memoryLimit": p.Spec.MemoryLimit}, "desired": activeDesired}
+	spec[admittedCapabilitiesField] = toAnySlice(admitted)
 	if attested.Issuer != "" && attested.Subject != "" {
 		spec["ownerIssuer"] = attested.Issuer
 		spec["ownerSubject"] = attested.Subject
@@ -157,6 +195,9 @@ func (s *Store) ensurePending(ctx context.Context, client, owner string, atteste
 		}
 		return Allocation{}, err
 	}
+	if err := s.profiles.admittedCapabilitiesMatch(created, admitted); err != nil {
+		return Allocation{}, err
+	}
 	if err := s.initializeStatus(ctx, created, client, owner, binding, profile, templateRevision, fp, operationID); err != nil {
 		return Allocation{}, err
 	}
@@ -164,7 +205,7 @@ func (s *Store) ensurePending(ctx context.Context, client, owner string, atteste
 	if err != nil {
 		return Allocation{}, err
 	}
-	return allocationFromRevision(created, client, owner, binding, profile, templateRevision, fp)
+	return s.allocationFromRevision(created, client, owner, binding, profile, templateRevision, fp)
 }
 
 func definitiveCreateRejection(err error) bool {
@@ -340,11 +381,32 @@ func allocationIdentityMatches(o *unstructured.Unstructured, client, owner, bind
 	}
 	return nil
 }
-func allocationFromRevision(o *unstructured.Unstructured, client, owner, binding, profile, templateRevision, fp string) (Allocation, error) {
+func (s *Store) allocationFromRevision(
+	o *unstructured.Unstructured,
+	client string,
+	owner string,
+	binding string,
+	profile string,
+	templateRevision string,
+	fp string,
+) (Allocation, error) {
 	if err := allocationIdentityMatches(o, client, owner, binding, profile, templateRevision, fp); err != nil {
 		return Allocation{}, err
 	}
-	return exactAllocation(o, client, owner, binding)
+	return s.admittedAllocation(o, client, owner, binding)
+}
+func (s *Store) admittedAllocation(
+	o *unstructured.Unstructured,
+	client string,
+	owner string,
+	binding string,
+) (Allocation, error) {
+	a, err := exactAllocation(o, client, owner, binding)
+	if err != nil {
+		return Allocation{}, err
+	}
+	a.AdmittedCapabilities, err = s.profiles.admittedCapabilities(o)
+	return a, err
 }
 func exactAllocation(o *unstructured.Unstructured, client, owner, binding string) (Allocation, error) {
 	spec, _, _ := unstructured.NestedMap(o.Object, "spec")
@@ -377,7 +439,7 @@ func (s *Store) Attach(ctx context.Context, ref executionenv.EnvironmentRef, cli
 		if err := requireCurrentSchema(o); err != nil {
 			return err
 		}
-		a, err := exactAllocation(o, client, owner, binding)
+		a, err := s.admittedAllocation(o, client, owner, binding)
 		if err != nil {
 			return err
 		}
@@ -432,175 +494,6 @@ func (s *Store) ReleaseReference(ctx context.Context, ref executionenv.Environme
 	})
 }
 
-// File performs one claimed and fenced filesystem operation.
-func (s *Store) File(ctx context.Context, client, owner string, q executionenv.FileRequest) (executionenv.FileResponse, error) {
-	req := executionenv.ExecutorRequest{Operation: q.Operation, Path: q.Path, Destination: q.Destination, Pattern: q.Pattern, Data: q.Data, Version: q.Version, Limit: q.Limit}
-	resp, err := s.execute(ctx, client, owner, q.Context, req)
-	return resp.FileResponse, err
-}
-
-// StartCommand performs one claimed foreground command through terminal receipt.
-func (s *Store) StartCommand(ctx context.Context, client, owner string, q executionenv.CommandStartRequest) (executionenv.CommandStartResponse, error) {
-	id, err := randomID()
-	if err != nil {
-		return executionenv.CommandStartResponse{}, err
-	}
-	resp, err := s.execute(ctx, client, owner, q.Context, executionenv.ExecutorRequest{Operation: executionenv.OpCommandStart, Command: q.Command, CommandID: id, TimeoutMillis: q.TimeoutMillis})
-	if err != nil {
-		return executionenv.CommandStartResponse{}, err
-	}
-	if resp.Command == nil {
-		return executionenv.CommandStartResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "executor returned no terminal command receipt"}
-	}
-	return executionenv.CommandStartResponse{CommandID: id, State: resp.Command.State, Result: *resp.Command}, nil
-}
-
-// CommandStatus reports that foreground-only commands have no detached status API.
-func (*Store) CommandStatus(context.Context, string, string, executionenv.CommandQueryRequest) (executionenv.CommandStatusResponse, error) {
-	return executionenv.CommandStatusResponse{}, &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "foreground commands have no resumable status stream"}
-}
-
-// CancelCommand refuses cancellation without an attached foreground control stream.
-func (*Store) CancelCommand(context.Context, string, string, executionenv.CommandQueryRequest) (executionenv.CommandStatusResponse, error) {
-	return executionenv.CommandStatusResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "no active foreground stream is attached; external fencing is required"}
-}
-func (s *Store) execute(ctx context.Context, client, owner string, rc executionenv.RequestContext, req executionenv.ExecutorRequest) (executionenv.ExecutorResponse, error) { //nolint:gocyclo // Atomic claim, dispatch, and fencing remain one auditable transaction.
-	if rc.Epoch == 0 || rc.Epoch > math.MaxInt64 || rc.GrantGeneration == 0 || rc.GrantGeneration > math.MaxInt64 {
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "invalid execution epoch or grant generation"}
-	}
-	epochStatus := int64(rc.Epoch) //nolint:gosec // bounded above by MaxInt64.
-	if s.executor == nil {
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeNotReady, Message: "executor transport unavailable", Retryable: true}
-	}
-	opID, err := randomID()
-	if err != nil {
-		return executionenv.ExecutorResponse{}, err
-	}
-	var pod string
-	var maxFileBytes, maxCommandBytes int64
-	err = s.retryUpdateStatusRaw(ctx, rc.Environment.ID, func(o *unstructured.Unstructured) error {
-		if textNested(o.Object, "spec", "ownerHash") != owner || textNested(o.Object, "spec", "clientHash") != hashText(client) {
-			return &executionenv.Error{Code: executionenv.CodeNotFound, Message: environmentNotFoundMessage}
-		}
-		if err := requireCurrentSchema(o); err != nil {
-			return err
-		}
-		if s.profiles.isRevoked(o) {
-			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: templateRevokedMessage}
-		}
-		if textNested(o.Object, "status", "lifecycleOperation", "id") != "" {
-			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: transitioningMessage}
-		}
-		profile, ok := s.profiles.forEnvironment(o)
-		if !ok {
-			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "environment profile is unavailable"}
-		}
-		maxFileBytes, maxCommandBytes = profile.Spec.MaxFileBytes, profile.Spec.MaxCommandBytes
-		if int64(len(req.Data)) > maxFileBytes || int64(len(req.Command)) > maxCommandBytes {
-			return &executionenv.Error{Code: executionenv.CodeResourceExhausted, Message: "operation exceeds profile bounds"}
-		}
-		if req.Operation == executionenv.OpCommandStart {
-			maxMillis := profile.Spec.MaxCommandDuration.Milliseconds()
-			if req.TimeoutMillis <= 0 {
-				req.TimeoutMillis = maxMillis
-			} else if req.TimeoutMillis > maxMillis {
-				return &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "command timeout exceeds profile bound"}
-			}
-		}
-		refs, refsErr := referenceRecords(o)
-		if refsErr != nil {
-			return refsErr
-		}
-		claim, _, expiry, claimOK := activeRunFrom(o)
-		if !publishedReference(refs, rc.BindingID) {
-			return &executionenv.Error{Code: executionenv.CodeNotFound, Message: environmentNotFoundMessage}
-		}
-		if !claimOK || !s.now().Before(expiry) || claim.BindingID != rc.BindingID || claim.RunID != rc.RunID || claim.ClaimID != rc.ClaimID || claim.Epoch != rc.Epoch || claim.GrantGeneration != rc.GrantGeneration || !generationMatches(o, rc.GrantGeneration) {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "run claim is not current"}
-		}
-		if textNested(o.Object, "spec", "revision") != rc.Environment.Revision || !epochMatches(o, rc.Epoch) || textNested(o.Object, "spec", "desired") != "Active" || !conditionTrue(o, "Ready") || textNested(o.Object, "status", "fenceState") != fenceHealthy {
-			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "environment is not ready at requested epoch"}
-		}
-		if textNested(o.Object, "status", "activeOperation", "id") != "" {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment already has an active operation", Retryable: true}
-		}
-		pod = textNested(o.Object, "status", "pod", "name")
-		if pod == "" {
-			return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "executor pod is unavailable", Retryable: true}
-		}
-		now := s.now()
-		return unstructured.SetNestedMap(o.Object, map[string]any{"id": opID, "operation": string(req.Operation), "startedAt": now.Format(time.RFC3339Nano), "claimID": rc.ClaimID, "runID": rc.RunID, "epoch": epochStatus, "holderID": s.holderID, "renewedAt": now.Format(time.RFC3339Nano), "expiresAt": now.Add(s.opTTL).Format(time.RFC3339Nano)}, "status", "activeOperation")
-	})
-	if err != nil {
-		return executionenv.ExecutorResponse{}, err
-	}
-	authority := operationLeaseAuthority{
-		environment: rc.Environment.ID, revision: rc.Environment.Revision, operationID: opID,
-		bindingID: rc.BindingID, runID: rc.RunID, claimID: rc.ClaimID,
-		client: client, owner: owner, epoch: rc.Epoch, grantGeneration: rc.GrantGeneration,
-	}
-	current, err := s.resources.Get(ctx, rc.Environment.ID, metav1.GetOptions{})
-	if err != nil || !operationLeaseCurrent(current, authority, s.holderID, s.now()) || !s.operationAuthorityCurrent(current, authority) || !s.operationPolicyCurrent(ctx, authority, current) {
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "operation identity changed before executor dispatch"}
-	}
-	opCtx, stopExecution := context.WithCancel(ctx)
-	leaseDone := make(chan error, 1)
-	go func() {
-		leaseErr := s.renewOperationLease(opCtx, authority)
-		if leaseErr != nil {
-			stopExecution()
-		}
-		leaseDone <- leaseErr
-	}()
-	resp, dispatchErr := s.executor.Execute(opCtx, pod, req)
-	stopExecution()
-	leaseErr := <-leaseDone
-	authorityLost := leaseErr != nil
-	if authorityLost {
-		fenceErr := &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "operation lease renewal failed"}
-		if dispatchErr != nil {
-			dispatchErr = errors.Join(fenceErr, dispatchErr)
-		} else {
-			dispatchErr = fenceErr
-		}
-	}
-	if dispatchErr == nil && (int64(len(resp.Data)) > maxFileBytes || resp.Command != nil && int64(len(resp.Command.Stdout)+len(resp.Command.Stderr)) > maxCommandBytes) {
-		dispatchErr = &executionenv.Error{Code: executionenv.CodeResourceExhausted, Message: "executor response exceeds profile bound"}
-	}
-	var controlledErr *executionenv.Error
-	controlledTerminal := !authorityLost && errors.As(dispatchErr, &controlledErr) && controlledErr.Code != executionenv.CodeFenceUnknown
-	terminal := !authorityLost && (controlledTerminal || dispatchErr == nil && (req.Operation != executionenv.OpCommandStart || resp.Command != nil && resp.Command.TerminalReceipt != ""))
-	completionAuthorityLost := false
-	finishErr := s.retryUpdateStatus(context.WithoutCancel(ctx), rc.Environment.ID, func(o *unstructured.Unstructured) error {
-		if !operationMatches(o, authority, s.holderID) {
-			return &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "operation ownership changed before completion"}
-		}
-		if terminal && operationLeaseCurrent(o, authority, s.holderID, s.now()) && s.operationAuthorityCurrent(o, authority) && s.operationPolicyCurrent(context.WithoutCancel(ctx), authority, o) {
-			unstructured.RemoveNestedField(o.Object, "status", "activeOperation")
-			return nil
-		}
-		if terminal {
-			completionAuthorityLost = true
-		}
-		return unstructured.SetNestedField(o.Object, "FenceUnknown", "status", "fenceState")
-	})
-	if finishErr != nil {
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "could not persist terminal operation state"}
-	}
-	if completionAuthorityLost {
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "operation authority changed before completion"}
-	}
-	if controlledTerminal {
-		return executionenv.ExecutorResponse{}, controlledErr
-	}
-	if !terminal {
-		if authorityLost {
-			return executionenv.ExecutorResponse{}, dispatchErr
-		}
-		return executionenv.ExecutorResponse{}, &executionenv.Error{Code: executionenv.CodeFenceUnknown, Message: "executor termination is unconfirmed; environment fenced", Retryable: false}
-	}
-	return resp, nil
-}
 func (s *Store) retryUpdateStatus(ctx context.Context, name string, mutate func(*unstructured.Unstructured) error) error {
 	return s.retryUpdateStatusRaw(ctx, name, func(o *unstructured.Unstructured) error {
 		if err := requireCurrentSchema(o); err != nil {
@@ -640,7 +533,10 @@ func requireCurrentSchema(o *unstructured.Unstructured) error {
 }
 
 func incompatibleSchemaError() error {
-	return &executionenv.Error{Code: executionenv.CodeNotReady, Message: "environment schema is incompatible; only schema version 2 is supported"}
+	return &executionenv.Error{
+		Code:    executionenv.CodeNotReady,
+		Message: "environment schema is incompatible; only schema version 3 is supported",
+	}
 }
 
 func epochValue(o *unstructured.Unstructured) (uint64, bool) {

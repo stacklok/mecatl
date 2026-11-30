@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -58,6 +62,27 @@ func TestProtectedResourceMetadataFields(t *testing.T) {
 	for _, forbidden := range []string{"secret", "ca-cert", "127.0.0.1:808", "private-key"} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("metadata leaked %q: %s", forbidden, body)
+		}
+	}
+}
+
+// TestProtectedResourceMetadataIdentityBrokerSignIn pins that the private
+// resource-indicator field is published as true when set and omitted, not
+// false, otherwise.
+func TestProtectedResourceMetadataIdentityBrokerSignIn(t *testing.T) {
+	const field = "com.stacklok.mecatl.identity_broker_sign_in"
+	for _, on := range []bool{false, true} {
+		profile := protectedResourceProfile()
+		profile.IdentityBrokerSignIn = on
+		rec := httptest.NewRecorder()
+		server.NewProtectedResourceHandler(profile).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mecatl/v1", nil))
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode metadata: %v", err)
+		}
+		value, present := got[field]
+		if present != on || on && value != true {
+			t.Errorf("IdentityBrokerSignIn=%v: metadata[%q] = %#v (present %v)", on, field, value, present)
 		}
 	}
 }
@@ -168,13 +193,57 @@ type protectedResourceMetadataDocument struct {
 	AuthorizationServers []string `json:"authorization_servers"`
 }
 
-func TestProtectedResourceChallengeIsAlwaysGeneric(t *testing.T) {
+// TestMissingBearerChallengeIsBare pins that a request without credentials is
+// challenged with the bare scheme and no resource-specific parameters.
+func TestMissingBearerChallengeIsBare(t *testing.T) {
 	auth := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static-token"})
 	defer auth.Close()
 	rec := httptest.NewRecorder()
 	auth.Middleware(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions", nil))
 	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
 		t.Fatalf("challenge = %q, want bare Bearer", got)
+	}
+}
+
+// TestRejectedBearerChallengeCarriesInvalidToken pins RFC 6750 §3: a presented
+// but rejected bearer is challenged with error="invalid_token", a missing one
+// with the bare scheme, and gRPC stays Unauthenticated either way.
+func TestRejectedBearerChallengeCarriesInvalidToken(t *testing.T) {
+	static := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static-token"})
+	defer static.Close()
+	identity := oidcOnly(t, fakeValidator{ok: map[string]session.Principal{"good": edgeAlice}}, 0, 0)
+	defer identity.Close()
+	for _, tc := range []struct {
+		name   string
+		auth   *server.Authenticator
+		header string
+		want   string
+	}{
+		{name: "static missing", auth: static, want: "Bearer"},
+		{name: "static rejected", auth: static, header: "Bearer wrong-token", want: `Bearer error="invalid_token"`},
+		{name: "identity missing", auth: identity, want: "Bearer"},
+		{name: "identity non-bearer scheme", auth: identity, header: "Basic Zm9vOmJhcg==", want: "Bearer"},
+		{name: "identity rejected", auth: identity, header: "Bearer rejected", want: `Bearer error="invalid_token"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			tc.auth.Middleware(http.NotFoundHandler()).ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", rec.Code)
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); got != tc.want {
+				t.Fatalf("challenge = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for _, bearer := range []string{"", "rejected"} {
+		if _, err := callUnary(identity, bearer); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("gRPC bearer %q: code = %v, want Unauthenticated", bearer, status.Code(err))
+		}
 	}
 }
 

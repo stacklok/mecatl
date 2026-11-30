@@ -51,6 +51,17 @@
       "enabled": false
     },
     {
+      "description": "typescript-6 stays on the 6.x line: it supplies the JavaScript compiler API that TypeScript 7 no longer ships, and the TypeScript 6 declaration compatibility check",
+      "matchDepNames": ["typescript-6"],
+      "allowedVersions": "6.x"
+    },
+    {
+      "description": "Studio contracts generation stays on TypeScript 6: @hey-api/openapi-ts 0.99 imports the JavaScript compiler API that TypeScript 7 no longer ships (hey-api/hey-api#4235)",
+      "matchFileNames": ["apps/contracts/package.json"],
+      "matchDepNames": ["typescript"],
+      "allowedVersions": "6.x"
+    },
+    {
       "description": "Node and Deno versions in workflows are deliberate: SDK engine floors (Node 22, Deno 2.9.3) and exact publish-toolchain pins",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["uses-with"],
@@ -88,6 +99,17 @@
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "javascript dependencies",
       "groupSlug": "javascript-dependencies"
+    },
+    {
+      "description": "Keep Playwright npm packages and the matching browser container in one update, including major upgrades",
+      "matchPackageNames": [
+        "@playwright/test",
+        "playwright",
+        "playwright-core",
+        "mcr.microsoft.com/playwright"
+      ],
+      "groupName": "playwright",
+      "groupSlug": "playwright"
     },
     {
       "description": "Keep approval-gated runner upgrades out of the routine batch so they cannot hold it up",

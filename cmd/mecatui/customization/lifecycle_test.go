@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -25,18 +26,21 @@ func TestStatusLine_Scenario4_DebounceTemplateRefreshAndClock(t *testing.T) {
 		t.Fatalf("command footer = %q, want latest refresh", got)
 	}
 
-	templates := NewTemplateSource(TemplateSet{Footer: SurfaceTemplates{Full: `<footer><text>{{.Clock.Now.Format "15:04:05"}}</text></footer>`}}, time.Second)
+	// Interval ticks carry the clock value; drive them by hand so the refresh
+	// never lands in the same wall-clock second as the first render.
+	ticks := make(chan time.Time)
+	templates := newTemplateSourceWithTicks(TemplateSet{Footer: SurfaceTemplates{Full: `<footer><text>{{.Clock.Now.Format "15:04:05"}}</text></footer>`}}, ticks)
 	t.Cleanup(func() { _ = templates.Close(context.Background()) })
+	templates.now = func() time.Time { return time.Date(2026, time.August, 28, 12, 0, 0, 0, time.UTC) }
 	templates.Submit(Input{Terminal: Terminal{FooterAvailCols: 80}})
 	waitStatusChange(t, templates)
-	first := statusSurfaceText(templates.Latest().Footer)
-	select {
-	case <-templates.Changed():
-	case <-time.After(1500 * time.Millisecond):
-		t.Fatal("template clock did not refresh on its interval")
+	if got := statusSurfaceText(templates.Latest().Footer); got != "12:00:00" {
+		t.Fatalf("template footer = %q, want submit-time clock", got)
 	}
-	if got := statusSurfaceText(templates.Latest().Footer); got == first {
-		t.Fatalf("template clock did not advance: %q", got)
+	ticks <- time.Date(2026, time.August, 28, 12, 0, 1, 0, time.UTC)
+	waitStatusChange(t, templates)
+	if got := statusSurfaceText(templates.Latest().Footer); got != "12:00:01" {
+		t.Fatalf("template footer = %q, want interval-tick clock", got)
 	}
 }
 
@@ -192,22 +196,53 @@ func TestStatusLine_Scenario4_OptionalInterval(t *testing.T) {
 	}
 }
 
-func TestStatusLine_Scenario4_ProcessLifecycleAndGenerationGuard(t *testing.T) {
-	command := commandTest(t.TempDir(), "latest")
-	source := NewCommandSource(command)
-	t.Cleanup(func() { _ = source.Close(context.Background()) })
+func TestStatusLineReplacementWaitsForRenderJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 2)
+		cancelled := make(chan struct{})
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		source := newSourceWithOptions(nil, func(ctx context.Context, input Input) renderedStatusLine {
+			started <- input.Session.Title
+			if input.Session.Title == "first" {
+				<-ctx.Done()
+				close(cancelled)
+				<-release
+			}
+			return renderedStatusLine{line: Result{Footer: Surface{Present: true, Spans: []Span{{Text: input.Session.Title}}}}}
+		}, false, commandDebounce, 0)
+		t.Cleanup(func() {
+			unblock()
+			if err := source.Close(context.Background()); err != nil {
+				t.Errorf("close source: %v", err)
+			}
+		})
 
-	source.Submit(Input{Session: Session{Title: "first"}, Terminal: Terminal{FooterAvailCols: 80}})
-	time.Sleep(300 * time.Millisecond) // let the debounced first tree start
-	source.Submit(Input{Session: Session{Title: "latest"}, Terminal: Terminal{FooterAvailCols: 80}})
-	select {
-	case <-source.Changed():
-	case <-time.After(2 * time.Second):
-		t.Fatal("replacement did not cancel and join the older command tree")
-	}
-	if got := statusSurfaceText(source.Latest().Footer); got != "latest" {
-		t.Fatalf("stale command completion won: footer = %q", got)
-	}
+		source.Submit(Input{Session: Session{Title: "first"}})
+		if got := <-started; got != "first" {
+			t.Fatalf("started %q, want first", got)
+		}
+		source.Submit(Input{Session: Session{Title: "latest"}})
+		<-cancelled
+		// Advance fake time past replacement readiness, then settle all goroutines
+		// while the cancelled renderer remains deliberately unjoined.
+		time.Sleep(2 * commandDebounce)
+		synctest.Wait()
+		select {
+		case got := <-started:
+			t.Fatalf("replacement %q started before the first renderer joined", got)
+		default:
+		}
+
+		unblock()
+		if got := <-started; got != "latest" {
+			t.Fatalf("started %q after join, want latest", got)
+		}
+		waitStatusChange(t, source)
+		if got := statusSurfaceText(source.Latest().Footer); got != "latest" {
+			t.Fatalf("stale command completion won: footer = %q", got)
+		}
+	})
 }
 
 func TestStatusLine_Scenario4_FailureDegradesWithoutLeakage(t *testing.T) {

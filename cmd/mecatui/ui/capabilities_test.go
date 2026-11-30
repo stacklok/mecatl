@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -64,12 +65,12 @@ func TestCreateSessionCmdCarriesCaps(t *testing.T) {
 	if ready.SessionID != "sess-test-0001" {
 		t.Fatalf("SessionID = %q, want sess-test-0001", ready.SessionID)
 	}
-	if ready.Capabilities != want {
+	if !reflect.DeepEqual(ready.Capabilities, want) {
 		t.Fatalf("Capabilities = %+v, want %+v", ready.Capabilities, want)
 	}
 
 	got := applyAll(m, tea.WindowSizeMsg{Width: 100, Height: 30}, ready)
-	if got.caps != want {
+	if !reflect.DeepEqual(got.caps, want) {
 		t.Fatalf("model caps = %+v, want %+v", got.caps, want)
 	}
 }
@@ -89,10 +90,10 @@ func TestInitialCreateAuthFailureOpensTargetAwareConnectRecovery(t *testing.T) {
 		t.Fatal("auth create failure was not handled")
 	}
 	model := got.(Model)
-	if model.connect.failedTarget != "remote.example:443" {
-		t.Fatalf("failed target=%q", model.connect.failedTarget)
+	if model.modal.(*connectState).failedTarget != "remote.example:443" {
+		t.Fatalf("failed target=%q", model.modal.(*connectState).failedTarget)
 	}
-	if !strings.Contains(model.connect.err+" "+connectAuthHint(model.connect.reason, model.connect.failedTarget), "remote.example:443") {
+	if !strings.Contains(model.modal.(*connectState).err+" "+connectAuthHint(model.modal.(*connectState).reason, model.modal.(*connectState).failedTarget), "remote.example:443") {
 		t.Fatal("recovery lost target-aware not-enrolled context")
 	}
 }
@@ -105,11 +106,11 @@ func TestSessionReadyDefaultCapsAllFalse(t *testing.T) {
 		Ctx:     context.Background(),
 	})
 	ready := m.createSessionCmd()().(client.SessionReadyMsg)
-	if (ready.Capabilities != client.Capabilities{}) {
+	if !reflect.DeepEqual(ready.Capabilities, client.Capabilities{}) {
 		t.Fatalf("default caps = %+v, want all-false zero value", ready.Capabilities)
 	}
 	got := applyAll(m, tea.WindowSizeMsg{Width: 100, Height: 30}, ready)
-	if (got.caps != client.Capabilities{}) {
+	if !reflect.DeepEqual(got.caps, client.Capabilities{}) {
 		t.Fatalf("model caps = %+v, want all-false zero value", got.caps)
 	}
 }

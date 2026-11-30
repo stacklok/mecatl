@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestChartRetainsCRDAndDoesNotGrantSecretAPI(t *testing.T) {
+func TestChartRetainsCRDAndScopesSecretAPI(t *testing.T) {
 	crd, err := os.ReadFile("crds/executionenvironment.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -18,8 +18,9 @@ func TestChartRetainsCRDAndDoesNotGrantSecretAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(rbac), "secrets") {
-		t.Fatal("provider RBAC must have no Secret access")
+	secretRule := "- apiGroups: [\"\"]\n  resources: [\"secrets\"]\n  verbs: [\"create\", \"get\", \"delete\"]\n"
+	if strings.Count(string(rbac), "secrets") != 1 || !strings.Contains(string(rbac), secretRule) {
+		t.Fatal("provider Secret access must be exactly create, get, and delete")
 	}
 	for _, required := range []string{"kind: ClusterRole", `resources: ["runtimeclasses"]`, `resources: ["storageclasses"]`, "resourceNames:", `verbs: ["get"]`} {
 		if !strings.Contains(string(rbac), required) {
@@ -28,6 +29,9 @@ func TestChartRetainsCRDAndDoesNotGrantSecretAPI(t *testing.T) {
 	}
 	if strings.Contains(string(rbac), `resources: ["*"]`) {
 		t.Fatal("cluster-scoped profile preflight RBAC must not grant wildcard resources")
+	}
+	if strings.Contains(string(rbac), "pods/exec") {
+		t.Fatal("provider must not be granted Pod exec")
 	}
 }
 func TestChartHasNoDeletionHook(t *testing.T) {
@@ -74,5 +78,21 @@ func TestProductionHardeningIsFailClosed(t *testing.T) {
 	}
 	if strings.Contains(string(network), "0.0.0.0/0") || !strings.Contains(string(values), `"minimum":2`) {
 		t.Fatal("chart permits an unsafe replica or egress default")
+	}
+}
+
+func TestChartPassesThePolicyRecheckInterval(t *testing.T) {
+	provider, err := os.ReadFile("templates/provider.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := os.ReadFile("values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arg := "--policy-recheck-interval={{ .Values.provider.policyRecheckInterval }}"
+	if !strings.Contains(string(provider), arg) ||
+		!strings.Contains(string(values), "\n  policyRecheckInterval: 10s\n") {
+		t.Fatal("chart must pass provider.policyRecheckInterval, default 10s")
 	}
 }

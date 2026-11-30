@@ -38,6 +38,18 @@ run time. Recorders include the telemetry adapter, the anonymous product-metrics
 adapter (`internal/adapter/productmetrics`), and the JSONL and Redis stores, which
 keep a per-session tool sidecar.
 
+The identity broker keeps a separate audit stream of who acted, for whom, and
+what it decided. Its `identitybroker.Recorder` sink
+(`internal/identitybroker/adapter/auditsink`) writes each record as a
+toolhive-core audit event and reports a failed write back to the broker. For a
+record the broker waits for, it then withholds what the record covers, such as
+a call's gateway token; closes and refusals take effect anyway. mecak8s's own
+records, each API request its edge admits or refuses and each session ownership
+check made for one, come from `internal/adapter/apiaudit`. They go through the
+same sink, so the two streams never interleave a line, but are queued and written
+without a sync of their own: no request waits on the destination, and a crash
+can lose the most recent ones.
+
 ### Live events and the durable log
 
 `port.EventSink` is a synchronous mirror: the run writes each sequenced event to

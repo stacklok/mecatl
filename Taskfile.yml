@@ -1,7 +1,7 @@
 # Taskfile for mecatl (https://taskfile.dev).
 #
 # Required tools (assumed on PATH; install commands below):
-#   - go            >= 1.27     (the toolchain)
+#   - go            >= 1.27.3   (the toolchain)
 #   - golangci-lint (version in scripts/install-golangci-lint.sh)
 #                               task tools:golangci-lint (installs the CI-matching
 #                               official release binary into .tools/bin)
@@ -37,11 +37,18 @@ includes:
   mecak8s-vmcp:
     taskfile: deploy/mecak8s-vmcp/Taskfile.yml
     dir: .
+  mecak8s-idbroker:
+    taskfile: deploy/mecak8s-idbroker/Taskfile.yml
+    dir: .
 
 vars:
+  # Resolve the checkout workspace in Task's directory, independent of ROOT_DIR.
+  GO_WORKFILE:
+    sh: 'printf "%s/go.work" "$(pwd -P)"'
   GO_MODULES:
     - '.'
     - engine
+    - agentdef
     - internal/adaptersupport
     - contracts/gen/go/mecatl/driver
     - adapters
@@ -69,6 +76,16 @@ vars:
   # .goreleaser.yaml is loaded STRICTLY, so a config field newer than this pin
   # is a hard failure rather than a warning.
   GORELEASER_VERSION: v2.16.0
+  # -race needs cgo on Linux.
+  RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
+
+# Release binaries build with CGO_ENABLED=0; test the same configuration.
+# The checkout workspace is the default; an inherited GOWORK (including off) wins.
+# This is different from Makefile and appears to be controversial as there is an experiment
+# (https://taskfile.dev/docs/experiments/env-precedence) to change it.
+env:
+  CGO_ENABLED: '0'
+  GOWORK: '{{.GO_WORKFILE}}'
 
 tasks:
   default:
@@ -98,6 +115,9 @@ tasks:
       - cd internal/adaptersupport && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
+      # agentdef is the agent definition format shared by the identity broker
+      # and the harness; it imports nothing from Mecatl.
+      - cd agentdef && go build ./...
       # authn/oidc is the opt-in caller-identity adapter module,
       # separate from both the dependency-free engine and provider modules.
       - cd authn/oidc && go build ./...
@@ -361,14 +381,14 @@ tasks:
       vars: [MODULE]
     vars:
       RACE: '{{default "" .RACE}}'
-      TEST_GOWORK: '{{default "off" .TEST_GOWORK}}'
+      TEST_GOWORK: '{{default "" .TEST_GOWORK}}'
     preconditions:
       - sh: '{{if has .MODULE .GO_MODULES}}true{{else}}false{{end}}'
         msg: 'MODULE must be one of: {{join ", " .GO_MODULES}}'
     cmds:
       # Go's default 10m per-package budget is too tight for cmd/mecatui/ui under
       # -race (about 400-600s on CI runners); the job-level timeout still bounds the run.
-      - cd {{.MODULE | shellQuote}} && GOWORK={{.TEST_GOWORK | shellQuote}} go test -mod=readonly -timeout=20m {{.RACE}} ./...
+      - cd {{.MODULE | shellQuote}} && {{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}{{if .RACE}}{{.RACE_CGO}} {{end}}go test -mod=readonly -timeout=20m {{.RACE}} ./...
 
   test:_suite:
     internal: true
@@ -387,8 +407,8 @@ tasks:
     desc: Build the opt-in microvmd and Linux guest-agent artifacts without widening standard binaries.
     cmds:
       - mkdir -p bin/microvm
-      - cd environment/microvm && GOWORK=off go build -o ../../bin/microvm/mecatl-microvmd ./cmd/mecatl-microvmd
-      - cd environment/microvm && GOWORK=off CGO_ENABLED=0 GOOS=linux go build -o ../../bin/microvm/mecatl-guest-agent ./cmd/mecatl-guest-agent
+      - cd environment/microvm && go build -o ../../bin/microvm/mecatl-microvmd ./cmd/mecatl-microvmd
+      - cd environment/microvm && CGO_ENABLED=0 GOOS=linux go build -o ../../bin/microvm/mecatl-guest-agent ./cmd/mecatl-guest-agent
 
   microvm:package:
     desc: Package the independently admitted guest-agent artifact.
@@ -434,6 +454,9 @@ tasks:
 
   e2e:microvm:
     desc: Run the deterministic mock-provider Linux amd64 KVM or Darwin arm64 HVF production-composed journey (artifact network required; no live LLM; never part of task test).
+    preconditions:
+      - sh: '[ "${MECATL_MICROVM_E2E_PREPARED:-}" = "1" ] || command -v cosign >/dev/null 2>&1'
+        msg: "cosign is not installed (https://docs.sigstore.dev/cosign/)"
     cmds:
       - cmd: |
           set -eu
@@ -457,7 +480,7 @@ tasks:
           INSTALL_ROOT="${E2E_STATE_ROOT}/mecatl-release-install-${PLATFORM}-$$"
           rm -rf "${INSTALL_ROOT}"
           trap 'rm -rf "${INSTALL_ROOT}"' EXIT
-          (cd environment/microvm && GOWORK=off go build -o "${MICROVMD_BIN}" ./cmd/mecatl-microvmd)
+          (cd environment/microvm && go build -o "${MICROVMD_BIN}" ./cmd/mecatl-microvmd)
           # The focused live test crosses ordinary first-use readiness and the
           # production UDS through the server-owned microVM default. It drives
           # filesystem Read/Write/Shell, source and host-path isolation, logical-child
@@ -521,7 +544,7 @@ tasks:
     desc: Run the complete offline test suite without the race detector
     cmds:
       - task: test:_suite
-        vars: {RACE: '', TEST_GOWORK: ''}
+        vars: {RACE: ''}
 
   test:non-race:
     desc: Compatibility alias for the complete offline test suite
@@ -532,20 +555,33 @@ tasks:
     desc: Run the complete offline test suite with the race detector
     cmds:
       - task: test:_suite
-        vars: {RACE: '-race', TEST_GOWORK: ''}
+        vars: {RACE: '-race'}
 
+  # Unlike ordinary test tasks, workspace variants explicitly select this checkout.
   test:workspace:
-    desc: Run the complete offline test suite against this checkout's workspace
-    # Resolve in Task's checkout directory; ROOT_DIR is CLI-overridable.
+    desc: Run the complete offline workspace test suite against this checkout
     cmds:
       - task: test:_suite
         vars: {RACE: '', TEST_GOWORK: {sh: 'printf "%s/go.work" "$(pwd -P)"'}}
 
   test:workspace:race:
-    desc: Run the complete offline workspace test suite with the race detector
+    desc: Run the complete offline workspace race suite against this checkout
     cmds:
       - task: test:_suite
         vars: {RACE: '-race', TEST_GOWORK: {sh: 'printf "%s/go.work" "$(pwd -P)"'}}
+
+  # Standalone tasks deliberately prove the consumer dependency closure.
+  test:standalone:
+    desc: Run the complete offline test suite with GOWORK=off
+    cmds:
+      - task: test:_suite
+        vars: {RACE: '', TEST_GOWORK: 'off'}
+
+  test:standalone:race:
+    desc: Run the complete offline test suite with GOWORK=off and the race detector
+    cmds:
+      - task: test:_suite
+        vars: {RACE: '-race', TEST_GOWORK: 'off'}
 
   test:module:
     desc: Run one module's tests with GOWORK=off (MODULE=. for root)
@@ -576,11 +612,24 @@ tasks:
     cmds:
       - sh .github/scripts/module-metadata.sh
 
+  test:workspace-sync:
+    desc: Synchronize this checkout's workspace dependencies and require committed metadata (may modify files)
+    cmds:
+      - task: deps:sync
+      - task: test:module-metadata
+
   test:workspace-infrastructure:
     desc: Run offline workspace and module-metadata task regression tests
     cmds:
       - python3 .github/scripts/module-metadata_test.py
       - PATH="$(go env GOROOT)/bin:$PATH" python3 .github/scripts/workspace-tests_test.py
+
+  test:module-publication-tools:
+    desc: Run offline bounded-publication helper and workflow regression tests
+    cmds:
+      - PATH="$(go env GOROOT)/bin:$PATH" python3 .github/scripts/module-publication_test.py
+      - PATH="$(go env GOROOT)/bin:$PATH" python3 .github/scripts/module-publication-writer_test.py
+      - go test .github/scripts/module-publication-workflow_test.go
 
   test:module-publication:
     desc: Check releaseable module pins against main and compile the published adapters tag through the public Go proxy without workspace replacements.
@@ -604,7 +653,7 @@ tasks:
       RACE: '{{default "" .RACE}}'
       TEST_GOWORK: '{{default "" .TEST_GOWORK}}'
     cmds:
-      - '{{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}go test -mod=readonly {{if .TEST_GOWORK}}-timeout=20m {{end}}{{.RACE}} -tags=microvm_dev ./internal/adapter/microvmmanager ./cmd/mecated ./cmd/mecatui'
+      - '{{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}{{if .RACE}}{{.RACE_CGO}} {{end}}go test -mod=readonly {{if .TEST_GOWORK}}-timeout=20m {{end}}{{.RACE}} -tags=microvm_dev ./internal/adapter/microvmmanager ./cmd/mecated ./cmd/mecatui'
 
   test:microvm-standalone:
     desc: Prove the opt-in microVM module builds and tests with GOWORK=off.
@@ -632,8 +681,7 @@ tasks:
       Prove the opt-in provider/ submodules build + test with NO workspace
       (GOWORK=off), the same hygiene gate as test:engine-standalone. All four
       provider modules are checked with their own published dependency closures.
-      CI covers this through `task test:race`, which tests every module with
-      GOWORK=off. To prove the closure needs no network over a warmed module
+      To prove the closure needs no network over a warmed module
       cache, run `task test:provider-standalone GOPROXY=off`.
     vars:
       GOPROXY: '{{.GOPROXY | default ""}}'
@@ -687,6 +735,20 @@ tasks:
       # flake attempts sum to ~50m worst-case (see e2e/suite_test.go).
       - go test -tags e2e -count=1 -timeout 60m ./e2e/...
 
+  executor:smoke:
+    desc: |
+      Build the executor workload image, serve it with throwaway mTLS certificates,
+      and check files, commands, and client authentication through mecaexec. Pass
+      `-- --keep` to leave the container running for manual testing. NOT part of
+      `task test`.
+    preconditions:
+      - sh: command -v docker >/dev/null 2>&1
+        msg: "docker is not installed"
+      - sh: command -v openssl >/dev/null 2>&1
+        msg: "openssl is not installed"
+    cmds:
+      - sh scripts/executor-smoke.sh {{.CLI_ARGS}}
+
   e2e:k8s:
     desc: |
       Run the kind-based k8s e2e suite (e2e/k8s/, build tag kind_e2e).
@@ -699,7 +761,20 @@ tasks:
       `CONTAINER_ENGINE=podman` (Kind's `k8s-file` Podman log driver is required;
       see https://kind.sigs.k8s.io/docs/user/rootless/). NOT part of `task test`
       (slow ~5-8 min mock-only, ~10-15 min with live).
-    deps: [build]
+    cmds:
+      - task: e2e:_k8s
+
+  # This release-parity variant deliberately tests declared published dependencies.
+  e2e:k8s:pinned:
+    desc: Run the same Kind E2E suite and image builds with published sibling dependencies
+    cmds:
+      - task: e2e:_k8s
+        vars: {K8S_GOWORK: 'off'}
+
+  e2e:_k8s:
+    internal: true
+    vars:
+      K8S_GOWORK: '{{default "" .K8S_GOWORK}}'
     preconditions:
       - sh: command -v kind >/dev/null 2>&1
         msg: "kind is not installed (https://kind.sigs.k8s.io/docs/user/quick-start/#installation)"
@@ -726,8 +801,7 @@ tasks:
       # real haiku turn takes 10-30s, the live lease/persistence specs each drive
       # 2-3 turns with FlakeAttempts(2), and the provider patch + rollout adds
       # ~1-2 min. Without the key the live specs Skip and the suite fits in 15m;
-      # the outer bound only matters when the live variant runs. GOWORK=off proves
-      # the image uses tagged external dependencies rather than workspace overlays.
+      # the outer bound only matters when the live variant runs.
       - cmd: |
           runtime="${CONTAINER_ENGINE:-${KIND_EXPERIMENTAL_PROVIDER:-docker}}"
           case "$runtime:${KIND_EXPERIMENTAL_PROVIDER:-}" in
@@ -735,7 +809,7 @@ tasks:
             podman:) export KIND_EXPERIMENTAL_PROVIDER=podman ;;
             *) echo "CONTAINER_ENGINE and KIND_EXPERIMENTAL_PROVIDER disagree" >&2; exit 2 ;;
           esac
-          GOWORK=off go test -tags kind_e2e -count=1 -timeout 30m ./e2e/k8s/...
+          {{if .K8S_GOWORK}}GOWORK={{.K8S_GOWORK | shellQuote}} {{end}}go test -tags kind_e2e -count=1 -timeout 30m ./e2e/k8s/...
 
   e2e:k8s:execution:
     desc: |
@@ -1040,26 +1114,47 @@ tasks:
     desc: Run tests with coverage and write coverage/coverage.{out,html} (root module + engine module)
     cmds:
       - mkdir -p coverage
-      - go test -race -coverprofile=coverage/coverage.out -covermode=atomic ./...
+      - '{{.RACE_CGO}} go test -race -coverprofile=coverage/coverage.out -covermode=atomic ./...'
       - go tool cover -func=coverage/coverage.out
       - go tool cover -html=coverage/coverage.out -o coverage/coverage.html
       - 'echo "HTML coverage report: coverage/coverage.html"'
       # engine/ is a separate module — cover it in its own pass (sibling profile).
-      - cd engine && go test -race -coverprofile=../coverage/engine.out -covermode=atomic ./...
+      - cd engine && {{.RACE_CGO}} go test -race -coverprofile=../coverage/engine.out -covermode=atomic ./...
       - go tool cover -func=coverage/engine.out
       - go tool cover -html=coverage/engine.out -o coverage/engine.html
       - 'echo "HTML engine coverage report: coverage/engine.html"'
-      - cd authn/oidc && go test -race -coverprofile=../../coverage/authn-oidc.out -covermode=atomic ./...
+      - cd authn/oidc && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/authn-oidc.out -covermode=atomic ./...
       - go tool cover -func=coverage/authn-oidc.out
       - go tool cover -html=coverage/authn-oidc.out -o coverage/authn-oidc.html
-      - cd environment/microvm && go test -race -coverprofile=../../coverage/environment-microvm.out -covermode=atomic ./...
+      - cd environment/microvm && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/environment-microvm.out -covermode=atomic ./...
       - go tool cover -func=coverage/environment-microvm.out
       - go tool cover -html=coverage/environment-microvm.out -o coverage/environment-microvm.html
       # provider/ submodules — sibling profiles per module.
-      - cd provider/ssefilter && go test -race -coverprofile=../../coverage/provider-ssefilter.out -covermode=atomic ./...
-      - cd provider/anthropic && go test -race -coverprofile=../../coverage/provider-anthropic.out -covermode=atomic ./...
-      - cd provider/openai && go test -race -coverprofile=../../coverage/provider-openai.out -covermode=atomic ./...
-      - cd provider/openaichat && go test -race -coverprofile=../../coverage/provider-openaichat.out -covermode=atomic ./...
+      - cd provider/ssefilter && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/provider-ssefilter.out -covermode=atomic ./...
+      - cd provider/anthropic && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/provider-anthropic.out -covermode=atomic ./...
+      - cd provider/openai && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/provider-openai.out -covermode=atomic ./...
+      - cd provider/openaichat && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/provider-openaichat.out -covermode=atomic ./...
+
+  lint:cgo:
+    desc: Fail when a dependency outside the allowlist compiles cgo files
+    silent: true
+    vars:
+      CGO_ALLOWED: >-
+        github.com/1password/onepassword-sdk-go/internal
+        github.com/google/certificate-transparency-go/x509
+        github.com/prometheus/client_golang/prometheus
+    cmds:
+      - for: {var: GO_MODULES}
+        cmd: |
+          set -o pipefail
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            (cd {{.ITEM | shellQuote}} && CGO_ENABLED=1 GOOS=${target%/*} GOARCH=${target#*/} go list -deps -test -f '{{"{{"}}if .CgoFiles{{"}}"}}{{"{{"}}.ImportPath{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)
+          done | sort -u | while read -r pkg; do
+            case " runtime/cgo net os/user plugin {{.CGO_ALLOWED}} " in
+              *" $pkg "*) ;;
+              *) echo "{{.ITEM}}: $pkg uses cgo; release builds set CGO_ENABLED=0" >&2; exit 1 ;;
+            esac
+          done
 
   tools:golangci-lint:
     desc: Install the CI-matching golangci-lint release into .tools/bin
@@ -1083,6 +1178,7 @@ tasks:
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       # authn/oidc and environment/microvm are separate opt-in adapter modules,
       # sharing the root config.
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
@@ -1122,6 +1218,7 @@ tasks:
       # module boundary, so its scan is a second invocation against engine/go.mod.
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
@@ -1143,6 +1240,7 @@ tasks:
     cmds:
       - '"$GOLANGCI_LINT" run --allow-parallel-runners --fix ./...'
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
+      - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/ssefilter && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
@@ -1171,15 +1269,18 @@ tasks:
       # ref as "invalid format". Upstream request: rhysd/actionlint#711. Drop the flag
       # when it lands — it is scoped to that one message, so every other `uses:` error
       # still fails the build.
-      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -ignore 'specifying action "\$/.*" in invalid format'
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore 'specifying action "\$/.*" in invalid format'
       - task: lint:action-templates
       - task: test:workspace-infrastructure
+      - task: test:module-publication-tools
       - bash .github/scripts/ensure-perf-dashboard-noindex_test.sh
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
+      - python3 .github/scripts/playwright-ci_test.py
+      - python3 .github/scripts/ci-gate_test.py
 
   lint:action-templates:
     desc: |
@@ -1206,6 +1307,7 @@ tasks:
       - cmd: test -z "$(gofmt -l .)" || { echo "gofmt needs to run on:"; gofmt -l .; exit 1; }
 
   tidy:module:
+    # Deliberately resolve declared published requirements, not workspace replacements.
     desc: Tidy one module with GOWORK=off, without workspace synchronization
     requires:
       vars: [MODULE]
@@ -1215,32 +1317,50 @@ tasks:
     cmds:
       - cd {{.MODULE | shellQuote}} && GOWORK=off go mod tidy
 
-  tidy:
-    desc: Tidy root and every nested module, including standalone adapters
+  deps:sync:
+    desc: Synchronize member dependency versions with this checkout's workspace
     cmds:
-      - go mod tidy
-      - go work sync
-      - cd engine && GOWORK=off go mod tidy
-      - cd internal/adaptersupport && GOWORK=off go mod tidy
-      - cd contracts/gen/go/mecatl/driver && GOWORK=off go mod tidy
-      - cd adapters && GOWORK=off go mod tidy
-      # OIDC resolves its published engine baseline independently of the workspace.
-      - cd authn/oidc && GOWORK=off go mod tidy
-      # The microVM runtime is isolated in its own module; its tools-tag anchor
-      # retains the future runtime dependency without linking it by default.
-      - cd environment/microvm && GOWORK=off go mod tidy
-      - cd integration/microvm && GOWORK=off go mod tidy
-      # All provider modules now use resolvable standalone dependencies. The
-      # OpenAI-family modules pin the ssefilter module to an immutable revision
-      # until the provider module release tags are cut.
-      - cd provider/ssefilter && GOWORK=off go mod tidy
-      - cd provider/anthropic && GOWORK=off go mod tidy
-      - cd provider/openai && GOWORK=off go mod tidy
-      - cd provider/openaichat && GOWORK=off go mod tidy
+      - GOWORK={{.GO_WORKFILE | shellQuote}} go work sync
+
+  tidy:
+    desc: Alias for deps:sync (workspace synchronization, not standalone tidy)
+    cmds:
+      - task: deps:sync
+
+  generate:timezones:
+    # Isolate the generator from the workspace so generated data follows only its module.
+    desc: Refresh the client timezone catalog from the active Go toolchain
+    cmds:
+      # Explicit maintenance only: compiler upgrades do not require a catalog refresh.
+      # Record the active Go version/archive checksum as provenance, not a toolchain pin.
+      # The catalog contains names, not the runtime's DST rules.
+      - GOWORK=off go run ./internal/timezonegen/cmd/timezonegen --output cmd/mecatui/internal/timezones/zones.json
+
+  generate:codecs:
+    desc: Compatibility alias for generate:data
+    cmds:
+      - task: generate:data
+
+  generate:codecs:check:
+    desc: Compatibility alias for generate:data:check
+    cmds:
+      - task: generate:data:check
+
+  generate:data:
+    # Isolate the generator from the workspace to keep DTO output deterministic.
+    desc: Regenerate isolated kernel DTO operations
+    cmds:
+      - GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo .
+
+  generate:data:check:
+    desc: Check DTO artifact inventory and bytes without modifying generated files
+    cmds:
+      - GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo . -check
 
   generate:
-    desc: Regenerate Go and TypeScript contracts from contracts/proto via buf
+    desc: Regenerate contracts, DTO operations and configuration reference
     cmds:
+      - task: generate:data
       # Regenerates the gRPC contracts — the harness API (contracts/proto/
       # mecatl/v1) AND the store-driver protocol (contracts/proto/mecatl/
       # driver/v1) — into contracts/gen (never hand-edit the output). The buf
@@ -1259,6 +1379,20 @@ tasks:
       # Regenerate the committed configuration-reference + settings.yaml skeleton
       # from the permconfig schema (the CI freshness gate enforces this).
       - task: docs:configref
+
+  lint:proto:
+    desc: Run buf lint and, once the base ref has it, buf breaking on the executor protocol (BUF_AGAINST_REF, default main)
+    vars:
+      PROTO_PATH: contracts/proto/mecatl/executor
+      AGAINST_REF: '{{.BUF_AGAINST_REF | default "main"}}'
+    cmds:
+      - buf lint --path {{.PROTO_PATH}}
+      - cmd: |
+          if ! git cat-file -e "{{.AGAINST_REF}}:{{.PROTO_PATH}}" 2>/dev/null; then
+            echo "skip buf breaking: {{.PROTO_PATH}} is absent at {{.AGAINST_REF}}"
+            exit 0
+          fi
+          buf breaking --against ".git#ref={{.AGAINST_REF}}" --path {{.PROTO_PATH}}
 
   docs:configref:
     desc: Regenerate the committed config-init skeleton + rendered configuration reference from the permconfig schema
@@ -1318,13 +1452,46 @@ tasks:
       - task: docs:check
 
   ci:
-    desc: Full local CI gate (tidy, fmt, lint, race test, build)
+    desc: Full local CI gate (workspace sync, fmt, lint, race test, build)
     cmds:
-      - task: tidy
+      - task: test:workspace-sync
       - task: fmt
       - task: lint
       - task: test:race
       - task: build
+
+  check:pr:
+    desc: Offline CI checks that lint and test:race miss; run before a PR is ready
+    # Mirrors the offline jobs in .github/workflows/ci.yml. CI-only: kind, KVM,
+    # macOS runners, live providers, browsers, images, fuzz, and govulncheck.
+    cmds:
+      - sh scripts/vet-build-tags.sh
+      - task: lint:cgo
+      - task: test:workspace-sync
+      - bash .github/scripts/macos-closure-guard.sh
+      - task: test:workspace:module
+        vars: {MODULE: engine}
+      - task: sdk:install
+      - task: generate:data:check
+      - task: generate
+      - task: docs:grpc-ref
+      - task: docs:model
+      - >-
+        git diff --exit-code -- contracts/gen sdk/typescript/src/gen
+        cmd/mecatui/internal/timezones/zones.json internal/configgen/settings.skeleton.yaml
+        user-docs/reference/configuration.md user-docs/reference/grpc-schema.md
+        docs/architecture/mecatl.modelith.md
+      - task: lint:proto
+        vars: {BUF_AGAINST_REF: origin/main}
+      - task: sdk:e2e
+      - task: sdk:lint
+      - task: sdk:typecheck
+      - task: sdk:test
+      - task: sdk:examples:typecheck
+      - task: sdk:api:check
+      - task: sdk:docs:check
+      - task: docs:server-cli:check
+      - task: docs:check
 
   all:
     desc: Alias for the ci task

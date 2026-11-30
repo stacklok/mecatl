@@ -735,7 +735,7 @@ CreateSessionRequest opens a new session.
 | `provider_id` | `string` |  |  | provider_id selects which configured provider backs this session, by its stable registry id (&#34;openai&#34; / &#34;openrouter&#34;). Empty =&gt; the agent definition&#39;s base provider when bound, otherwise the server default provider. An unknown/unavailable id is a loud InvalidArgument, never a silent fallback. The provider is FIXED for the session lifetime (reasoning-replay + byte-stable prefix are provider-private); &#34;switch provider&#34; = new session. Keys are NEVER on the wire — only this id. (multi-provider Phase 0, S3.) |
 | `model_id` | `string` |  |  | model_id is an opaque literal model selector, never expanded as an alias. With provider_id alone, the provider&#39;s default model applies. With neither field, an agent-bound session uses its definition&#39;s base provider/model pair; an ordinary session uses the deployment default. An id ListModels did not advertise is passed through VERBATIM. Provider and model are distinct fields, never slash-joined. model_id WITHOUT provider_id requires agent_definition_name to supply the base provider; otherwise it is InvalidArgument. |
 | `execution` | `ExecutionSelection` |  |  | execution selects the deployment default when omitted, explicit no-filesystem attenuation, or one exact operator-owned template revision. |
-| `reasoning_effort` | `string` |  |  | reasoning_effort sets this session&#39;s reasoning-effort tier, enum-as-string (the Result.stop string idiom — NO proto enum, additive values):   - &#34;&#34; or &#34;auto&#34;: UNSET — do not send a reasoning-effort field; the operator default (and ultimately the provider default) applies. - &#34;low&#34; / &#34;medium&#34; / &#34;high&#34; / &#34;xhigh&#34; / &#34;max&#34;: the neutral effort tiers.  The server NORMALISES and per-provider CLAMPS the value (OpenAI supports low/medium/high only, so xhigh/max clamp DOWN to high; Anthropic maps all five) and CAPABILITY-GATES it (a model with no reasoning support drops it). An unknown value falls back to the operator default with a WARN (it never 400s the request). It OUT-RANKS the operator default and is meaningful WITHOUT a provider_id (it rides the resolved provider). The EFFECTIVE resolved value is echoed back on resolved_model.reasoning_effort. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort sets this session&#39;s reasoning-effort tier, enum-as-string (the Result.stop string idiom — NO proto enum, additive values):   - &#34;&#34; or &#34;auto&#34;: UNSET — do not send a reasoning-effort field; the operator default (and ultimately the provider default) applies. - &#34;low&#34; / &#34;medium&#34; / &#34;high&#34; / &#34;xhigh&#34; / &#34;max&#34;: the neutral effort tiers.  The server NORMALISES the value and sends each request the level its model accepts: the requested level when the model lists it or its levels are unknown, otherwise the highest level the model lists below it, or none (see ModelInfo.effort_levels). An unknown value falls back to the operator default with a WARN (it never 400s the request). It OUT-RANKS the operator default and is meaningful WITHOUT a provider_id (it rides the resolved provider). The EFFECTIVE resolved value is echoed back on resolved_model.reasoning_effort. |
 | `debug_target_session_id` | `string` |  |  | debug_target_session_id creates a separate diagnostic no-FS session. |
 | `debug_mcp_servers` | `string` | repeated |  | debug_mcp_servers explicitly selects already-configured server-global streaming-HTTP MCP servers for this debug session. Legal only with a debug target; names are bounded and unique. No URL, header, or inline MCP config is accepted, and selection never implies publication authority. |
 | `mcp_servers` | `McpServerSpec` | repeated |  | mcp_servers are CLIENT-PROVIDED streaming-HTTP MCP servers to mount for the lifetime of this session, via a per-session engine. Empty (the default) is byte-identical to today: the session takes the shared-engine path.  LISTENER-SCOPED: accepting an MCP endpoint plus its auth headers from an API caller combines a remote principal with the server&#39;s ambient outbound network authority, so it is a DEPLOYMENT policy, not an inference from the request. A deployment whose API listeners are all local (a UNIX socket, a disabled HTTP listener) permits this field; a deployment with any network-facing API listener refuses every non-empty value with the typed `client_mcp_unsupported` error (UNIMPLEMENTED / 501) rather than mounting it. The refusal is the SERVER&#39;s, so it holds against a client that never checked. A client discovers whether the field is usable from `mcp_servers_on_create` in GetCompatibilityInfo.features.  Transport is streaming-HTTP ONLY, on EVERY listener and regardless of that policy: a stdio entry and an sse entry are hard-rejected as such (AGENTS.md: &#34;No stdio MCP, ever&#34; — mecatl never spawns an MCP server process). |
@@ -1037,6 +1037,7 @@ ExecutionSelection is an exclusive choice; absence means deployment default.
 |---|---|---|---|---|
 | `id` | `string` |  |  |  |
 | `revision` | `string` |  |  |  |
+| `capabilities` | `string` | repeated |  | &#34;filesystem&#34;, &#34;foreground-command&#34;. Empty means the template&#39;s set narrowed by deployment configuration (--no-shell, --redis-filesystem). A non-empty request that cannot be honored exactly is refused with FAILED_PRECONDITION. |
 
 
 
@@ -1052,8 +1053,7 @@ ExecutionSelection is an exclusive choice; absence means deployment default.
 | `description` | `string` |  |  |  |
 | `display_token` | `string` |  |  |  |
 | `extensions` | `ExecutionTemplateInfo.ExtensionsEntry` | repeated |  |  |
-| `declared_execution_files` | `bool` |  |  | Declared provider affordances; effective session capabilities may be narrower. |
-| `declared_built_in_shell` | `bool` |  |  |  |
+| `capabilities` | `string` | repeated |  | Declared; sessions may be narrower. |
 
 
 
@@ -2360,6 +2360,8 @@ informs the picker&#39;s display only (the server is the cap authority).
 | `reasoning` | `bool` |  |  | reasoning is true when the model emits reasoning/thinking (catalog flag). |
 | `context_limit` | `int64` |  |  | context_limit is the model&#39;s total context window in tokens (0 when unknown). |
 | `prompt_cached` | `bool` |  |  | prompt_cached is true when mecatl ASKS the upstream to cache this (provider, model) pair&#39;s conversation prefix. Mecatl arms the protocol-native breakpoint on EVERY Responses endpoint, so false means caching is off harness-wide (the server&#39;s --no-prompt-cache), NOT that this endpoint cannot cache. Whether an upstream HONOURS the ask is not statically knowable and this field does not claim it. Clients SHOULD mark a false row rather than hide it; scoping the mark to Anthropic-family ids is the useful convention, since those cache solely on an explicit ask while an implicit cacher may cache regardless. Additive: an older client reads false. |
+| `effort_levels` | `string` | repeated |  | effort_levels are the reasoning-effort levels a session on this model sends, from low, medium, high, xhigh and max, in that order. A requested level the list lacks is sent as the highest listed level below it, or not at all. Meaningful only when effort_levels_known is true; then an empty list means the model gets no effort. Additive (feature model_effort_levels): a server without the feature leaves both fields unset, so a client must check the feature before reading an empty list as &#34;no effort&#34;. |
+| `effort_levels_known` | `bool` |  |  | effort_levels_known is true when requests for the model are decided against effort_levels: the levels the operator&#39;s models.effort_levels, the live listing, or the catalog give, or a provider rule (no effort for an unconfigured Chat Completions model; low, medium and high for an unknown model on openai, openai-codex, openrouter and toolhive). False means unknown: a requested level is sent and the provider may refuse it. |
 
 
 
@@ -2512,8 +2514,8 @@ backend locator, exact EnvironmentRef, or reusable selector.
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
 | `kind` | `string` |  |  |  |
-| `label` | `string` |  |  |  |
-| `branch` | `string` |  |  |  |
+| `label` | `string` |  |  | label is provider display text, such as &#34;Local workspace&#34; or, for a git worktree, the short branch name. It may be empty. |
+| `branch` | `string` |  |  | branch is the git branch name (for example &#34;feat/x&#34;). It is empty for a non-git placement, a detached or unknown HEAD, or a rejected name. |
 | `revision` | `string` |  |  |  |
 
 
@@ -2575,8 +2577,8 @@ one — &#34;nobody&#34; must never be renderable as an anonymous somebody.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
-| `issuer` | `string` |  |  | issuer is the IdP that minted the token (the canonical `iss` claim). |
-| `subject` | `string` |  |  | subject is the caller id within that issuer (the `sub` claim). |
+| `issuer` | `string` |  |  | issuer is the identity&#39;s issuer: the token&#39;s canonical `iss` claim, or the `iss` inside an accepted `sub_id` claim. |
+| `subject` | `string` |  |  | subject is the caller id within that issuer: the token&#39;s `sub` claim, or the `sub` inside an accepted `sub_id` claim. |
 | `grant_type` | `string` |  |  | grant_type is how the caller authenticated: &#34;user&#34;, &#34;client_credentials&#34; or &#34;system&#34;. A bare string passthrough (no enum) — the domain owns the closed set. |
 | `name` | `string` |  |  | name is an optional human-readable display label. It is NEVER part of identity — display only. |
 
@@ -2856,7 +2858,8 @@ display_name is carried here.
 | `provider_id` | `string` |  |  | provider_id is the resolved provider (e.g. &#34;openai&#34;, &#34;anthropic&#34;). |
 | `model_id` | `string` |  |  | model_id is the resolved model id (the opaque id the adapter was given). |
 | `context_window` | `int64` |  |  | context_window is the resolved model&#39;s context window in tokens (0 = unknown). |
-| `reasoning_effort` | `string` |  |  | reasoning_effort is the EFFECTIVE reasoning-effort tier this session resolved to, enum-as-string (the same neutral vocabulary as CreateSessionRequest.reasoning_effort, NO proto enum): &#34;&#34; when unset (the provider default applies), else the normalised + per-provider-CLAMPED token actually wired into the adapter — e.g. an OpenAI session that requested &#34;max&#34; echoes &#34;high&#34;. The client renders it (e.g. in the model footer) and never recomputes it. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the EFFECTIVE reasoning-effort tier requests for this session&#39;s model carry, enum-as-string (the same neutral vocabulary as CreateSessionRequest.reasoning_effort, NO proto enum): &#34;&#34; when none is sent (Auto, or the model lists no level at or below the requested one, so the provider default applies), else that level, which is lower than the requested one when the model doesn&#39;t list it. The client renders it (e.g. in the model footer) and never recomputes it. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the level the session asks for, normalised: &#34;&#34; for Auto, else a level, with the server default applied when the session didn&#39;t choose. It differs from reasoning_effort when the model doesn&#39;t accept the level; a later model that accepts it gets it. Additive (feature model_effort_levels). |
 
 
 
@@ -3112,7 +3115,7 @@ Session is a snapshot of server-side session state.
 
 SessionCapabilities is the per-session effective capability projection.
 Image/audio are the resolved model&#39;s media input support (catalog ∩ adapter);
-execution_files/built_in_shell report actual session environment, tool catalog
+execution reports actual session environment, tool catalog
 and authority instead. Unlike ServerCapabilities these bits may differ for
 two sessions on the same deployment. Reasoning is discovered via ListModels.
 
@@ -3120,8 +3123,7 @@ two sessions on the same deployment. Reasoning is discovered via ListModels.
 |---|---|---|---|---|
 | `image` | `bool` |  |  | image is true when the resolved provider+model can consume image prompt parts. |
 | `audio` | `bool` |  |  | audio is true when the resolved provider+model can consume audio prompt parts. |
-| `execution_files` | `bool` |  |  | execution_files and built_in_shell are effective session tool affordances, separate from the provider&#39;s image/audio input modalities. |
-| `built_in_shell` | `bool` |  |  |  |
+| `execution` | `string` | repeated |  | Effective: admitted ∩ registered tools ∩ bound authority. |
 
 
 
@@ -3984,8 +3986,8 @@ caller/source scoped, and accepted only by ClearSession or ForkSession.
 |---|---|---|---|---|
 | `selector` | `string` |  |  |  |
 | `kind` | `string` |  |  |  |
-| `label` | `string` |  |  |  |
-| `branch` | `string` |  |  |  |
+| `label` | `string` |  |  | label is provider display text, such as the short branch name or &#34;Detached worktree&#34;. It may be empty. |
+| `branch` | `string` |  |  | branch is the git branch name (for example &#34;feat/x&#34;). It is empty for a detached HEAD or a rejected name. |
 | `revision` | `string` |  |  |  |
 | `bare` | `bool` |  |  |  |
 

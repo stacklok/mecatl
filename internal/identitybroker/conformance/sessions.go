@@ -118,6 +118,33 @@ func runSessions(t *testing.T, factory serviceFactory) {
 		wantError(t, "CloseSession of an unknown session", err, identitybroker.CodePermissionDenied, "")
 	})
 
+	t.Run("a session opened without a token has no grant", func(t *testing.T) {
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest("hostS42", alice))
+		got, err := svc.AuthorizeCall(ctx, authorizeRequest(s.ID))
+		wantError(t, "AuthorizeCall in a session without a grant", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant)
+		if !got.GatewayToken.IsZero() {
+			t.Fatal("a refused AuthorizeCall returned a gateway token")
+		}
+		// A tools/list carries no tool and no arguments hash.
+		list := authorizeRequest(s.ID)
+		list.Method, list.Tool, list.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+		_, err = svc.AuthorizeCall(ctx, list)
+		wantError(t, "AuthorizeCall listing tools in a session without a grant", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant)
+	})
+
+	t.Run("a rejection report for an attempt never issued is refused", func(t *testing.T) {
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest("hostS42", alice))
+		req := authorizeRequest(s.ID)
+		req.RejectedAttemptID = "att_unknown"
+		_, err := svc.AuthorizeCall(ctx, req)
+		wantError(t, "AuthorizeCall reporting an attempt never issued", err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied)
+		mustClose(t, svc, s.ID)
+		_, err = svc.AuthorizeCall(ctx, req)
+		wantError(t, "AuthorizeCall reporting an attempt in a closed session", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSessionClosed)
+	})
+
 	t.Run("registration under another owner is refused", func(t *testing.T) {
 		svc := factory(t)
 		s := mustOpen(t, svc, openRequest("hostS42", alice))
@@ -168,6 +195,43 @@ func runClosedSessions(t *testing.T, factory serviceFactory) {
 		}
 	})
 
+	t.Run("closing a host session closes its broker session", func(t *testing.T) {
+		const host = "hostS42"
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest(host, alice))
+		if err := svc.CloseSession(ctx, closeHostRequest(host)); err != nil {
+			t.Fatalf("CloseSession(host): %v", err)
+		}
+		if _, ok, err := svc.FindSession(ctx, findRequest(host)); err != nil || ok {
+			t.Fatalf("FindSession after the host session's close = %v, %v; want false, nil", ok, err)
+		}
+		// The closed incarnation gets no new broker session, so an open that
+		// started before the close cannot give it one.
+		_, err := svc.OpenSession(ctx, openRequest(host, alice))
+		wantError(t, "OpenSession of the closed host session", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSessionClosed)
+		_, err = svc.RegisterAgent(ctx, registerRequest(s))
+		wantError(t, "RegisterAgent in the closed host session's broker session", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSessionClosed)
+		// A host session created again under the same ID is a new
+		// incarnation, which opens.
+		recreated := openRequest(host, alice)
+		recreated.Incarnation = incarnation(host + " created again")
+		again := mustOpen(t, svc, recreated)
+		if again.ID == s.ID {
+			t.Fatalf("the recreated host session reuses closed broker session %q", s.ID)
+		}
+		// Closing the closed incarnation again, or a host session with none,
+		// succeeds, and leaves the recreated incarnation's broker session
+		// open.
+		for _, other := range []string{host, host, "hostS99"} {
+			if err := svc.CloseSession(ctx, closeHostRequest(other)); err != nil {
+				t.Fatalf("CloseSession(%s): %v", other, err)
+			}
+		}
+		if found, ok, err := svc.FindSession(ctx, findRequest(host)); err != nil || !ok || found.ID != again.ID {
+			t.Fatalf("FindSession after a late close of the closed incarnation = %+v, %v, %v; want %s open", found, ok, err, again.ID)
+		}
+	})
+
 	t.Run("reopening opens a new session and the closed one stays closed", func(t *testing.T) {
 		svc := factory(t)
 		old := mustOpen(t, svc, openRequest("hostS42", alice))
@@ -208,12 +272,39 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 	}
 
 	closes := map[string]identitybroker.CloseSessionRequest{
-		"no session":     {Reason: identitybroker.ReasonSessionClosed},
-		"no reason":      {SessionID: s.ID},
-		"unknown reason": {SessionID: s.ID, Reason: identitybroker.ReasonDenied},
+		"no session":                        {Reason: identitybroker.ReasonSessionClosed},
+		"no reason":                         {SessionID: s.ID},
+		"unknown reason":                    {SessionID: s.ID, Reason: identitybroker.ReasonDenied},
+		"both a session and a host session": {SessionID: s.ID, RootHostSessionID: "hostS42", Reason: identitybroker.ReasonSessionClosed},
+		"spaced host session":               {RootHostSessionID: "host S42", RootHostIncarnation: incarnation("hostS42"), Reason: identitybroker.ReasonSessionClosed},
+		"host session with no reason":       {RootHostSessionID: "hostS42", RootHostIncarnation: incarnation("hostS42")},
+		"host session with no incarnation":  {RootHostSessionID: "hostS42", Reason: identitybroker.ReasonSessionClosed},
+		"malformed host incarnation":        {RootHostSessionID: "hostS42", RootHostIncarnation: "inc_hostS42", Reason: identitybroker.ReasonSessionClosed},
+		"session with a host incarnation":   {SessionID: s.ID, RootHostIncarnation: incarnation("hostS42"), Reason: identitybroker.ReasonSessionClosed},
 	}
 	for name, req := range closes {
 		wantError(t, "CloseSession with "+name, svc.CloseSession(ctx, req), identitybroker.CodeInvalidArgument, "")
+	}
+
+	reports := map[string]func(*identitybroker.ReportCallRequest){
+		"no broker session": func(r *identitybroker.ReportCallRequest) { r.SessionID = "" },
+		"no attempt":        func(r *identitybroker.ReportCallRequest) { r.AttemptID = "" },
+		"a dispatch outside its set": func(r *identitybroker.ReportCallRequest) {
+			r.Dispatch = identitybroker.DispatchOutcome(identitybroker.OutcomeDenied)
+		},
+		"an outcome outside its set": func(r *identitybroker.ReportCallRequest) {
+			r.Outcome = identitybroker.ObservedOutcome(identitybroker.OutcomeDenied)
+		},
+		"an outcome of no dispatch":      func(r *identitybroker.ReportCallRequest) { r.Dispatch = identitybroker.DispatchFailure },
+		"an unknown late result":         func(r *identitybroker.ReportCallRequest) { r.LateResult = true },
+		"a cause that is not a code":     func(r *identitybroker.ReportCallRequest) { r.Cause = "Bearer x" },
+		"a dispatched call no outcome":   func(r *identitybroker.ReportCallRequest) { r.Outcome = "" },
+		"a dispatch that is not a value": func(r *identitybroker.ReportCallRequest) { r.Dispatch = "sent" },
+	}
+	for name, mutate := range reports {
+		req := callReportRequest(s.ID)
+		mutate(&req)
+		wantError(t, "ReportCall with "+name, svc.ReportCall(ctx, req), identitybroker.CodeInvalidArgument, "")
 	}
 
 	registers := map[string]func(*identitybroker.RegisterAgentRequest){
@@ -240,7 +331,14 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 		"bad definition": func(r *identitybroker.RegisterAgentRequest) { r.Definition.Name = "../main" },
 		"bad source":     func(r *identitybroker.RegisterAgentRequest) { r.Definition.Source = "../system" },
 		"bad revision":   func(r *identitybroker.RegisterAgentRequest) { r.Definition.Revision = "v 1" },
-		"bad parent":     func(r *identitybroker.RegisterAgentRequest) { r.Parent.Subject = "spiffe://x/ y" },
+		"bad parent": func(r *identitybroker.RegisterAgentRequest) {
+			r.Parent.Subject = "spiffe://x/ y"
+			r.ParentHostSessionID = r.HostSessionID
+		},
+		"a parent with no parent host session": func(r *identitybroker.RegisterAgentRequest) {
+			r.Parent.Subject = "spiffe://agents.example.com/agent/ag_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+		},
+		"a parent host session with no parent": func(r *identitybroker.RegisterAgentRequest) { r.ParentHostSessionID = r.HostSessionID },
 	}
 	// base32 has no 0, 1, 8, or 9.
 	for _, digit := range "0189" {
@@ -259,8 +357,32 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 		"no session":    func(r *identitybroker.AuthorizeCallRequest) { r.SessionID = "" },
 		"no credential": func(r *identitybroker.AuthorizeCallRequest) { r.Credential = identitybroker.Token{} },
 		"no operation":  func(r *identitybroker.AuthorizeCallRequest) { r.OperationID = "" },
-		"no target":     func(r *identitybroker.AuthorizeCallRequest) { r.Target = "" },
+		"no server":     func(r *identitybroker.AuthorizeCallRequest) { r.Server = "" },
 		"no tool":       func(r *identitybroker.AuthorizeCallRequest) { r.Tool = "" },
+		"no arguments hash": func(r *identitybroker.AuthorizeCallRequest) {
+			r.ArgumentsSHA256 = ""
+		},
+		"a 63-character arguments hash": func(r *identitybroker.AuthorizeCallRequest) {
+			r.ArgumentsSHA256 = r.ArgumentsSHA256[:63]
+		},
+		"an uppercase arguments hash": func(r *identitybroker.AuthorizeCallRequest) {
+			r.ArgumentsSHA256 = strings.ToUpper(r.ArgumentsSHA256)
+		},
+		"a list naming a tool": func(r *identitybroker.AuthorizeCallRequest) {
+			r.Method, r.ArgumentsSHA256 = identitybroker.MethodToolsList, ""
+		},
+		"a list carrying an arguments hash": func(r *identitybroker.AuthorizeCallRequest) {
+			r.Method, r.Tool = identitybroker.MethodToolsList, ""
+		},
+		"no method":         func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
+		"an unknown method": func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },
+		"no run":            func(r *identitybroker.AuthorizeCallRequest) { r.RunID = "" },
+		"no run owner":      func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner = identitybroker.Owner{} },
+		"a bad run owner":   func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner.Subject = "alice 204" },
+		"a bad delegation":  func(r *identitybroker.AuthorizeCallRequest) { r.DelegationID = "D 1" },
+		"a bad rejected attempt": func(r *identitybroker.AuthorizeCallRequest) {
+			r.RejectedAttemptID = "att\x00"
+		},
 	}
 	for name, mutate := range authorizes {
 		req := authorizeRequest(s.ID)

@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -30,12 +31,14 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
+	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
 )
 
 const (
@@ -249,7 +252,7 @@ func dial(endpoint string, cfg *tls.Config) (*grpc.ClientConn, error) {
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(executionenv.MaxMessageBytes), grpc.MaxCallSendMsgSize(executionenv.MaxMessageBytes)),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("execution client: connect: %w", err)
+		return nil, fmt.Errorf("execution client: new client: %w", err)
 	}
 	return conn, nil
 }
@@ -425,11 +428,52 @@ func bindOperationID(owner executionenv.Owner, binding, profile string) string {
 }
 
 func (c *Client) EnsureTemplate(ctx context.Context, binding, id, revision string, owner executionenv.Owner, operationID string) (executionenv.EnsureEnvironmentResponse, error) {
-	v, err := c.rpc.EnsureTemplate(ctx, &executionv1.EnsureTemplateRequest{BindingId: binding, Template: &executionv1.TemplateSelector{Id: id, Revision: revision}, Owner: ownerToProto(owner), OperationId: operationID})
+	return c.EnsureTemplateCapabilities(ctx, binding, id, revision, owner, operationID, nil)
+}
+
+// EnsureTemplateCapabilities is EnsureTemplate with a capability request. A
+// refusal keeps the provider's message, which the provider limits to safe text.
+func (c *Client) EnsureTemplateCapabilities(
+	ctx context.Context,
+	binding string,
+	id string,
+	revision string,
+	owner executionenv.Owner,
+	operationID string,
+	capabilities []string,
+) (executionenv.EnsureEnvironmentResponse, error) {
+	v, err := c.rpc.EnsureTemplate(ctx, &executionv1.EnsureTemplateRequest{
+		BindingId:    binding,
+		Template:     &executionv1.TemplateSelector{Id: id, Revision: revision},
+		Owner:        ownerToProto(owner),
+		OperationId:  operationID,
+		Capabilities: capabilities,
+	})
 	if err != nil {
-		return executionenv.EnsureEnvironmentResponse{}, decodeError(ctx, err)
+		return executionenv.EnsureEnvironmentResponse{}, decodeAdmissionError(ctx, err)
 	}
 	return ensureFromProto(v)
+}
+
+func decodeAdmissionError(ctx context.Context, err error) error {
+	decoded := decodeError(ctx, err)
+	var remote *executionenv.Error
+	if !errors.As(decoded, &remote) {
+		return decoded
+	}
+	switch remote.Code {
+	case executionenv.CodeInvalidArgument,
+		executionenv.CodePermissionDenied,
+		executionenv.CodeConflict:
+	default:
+		return decoded
+	}
+	message := status.Convert(err).Message()
+	if message == genericProviderMessage || len(message) > 256 || !utf8.ValidString(message) ||
+		strings.IndexFunc(message, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return decoded
+	}
+	return &executionenv.Error{Code: remote.Code, Message: message}
 }
 
 // ListExecutionTemplates returns only operator-authorized display projections.
@@ -491,9 +535,26 @@ func (c *Client) ConfirmReferenceDelete(ctx context.Context, req executionenv.Re
 func (c *Client) CancelReferenceDelete(ctx context.Context, req executionenv.ReferenceRequest) error {
 	return c.referenceMutation(ctx, req, c.rpc.CancelReferenceDelete)
 }
-func (c *Client) ReserveSuccessor(ctx context.Context, req executionenv.ReferenceRequest) error {
-	_, err := c.rpc.ReserveSuccessor(ctx, &executionv1.ReserveSuccessorRequest{Environment: refToProto(req.Environment), Owner: ownerToProto(req.Owner), SourceBindingId: req.SourceBindingID, DestinationBindingId: req.BindingID, OperationId: req.OperationID})
-	return decodeError(ctx, err)
+
+// ReserveSuccessor reserves a successor reference and returns the admitted
+// set it inherits from the source environment.
+func (c *Client) ReserveSuccessor(
+	ctx context.Context, req executionenv.ReferenceRequest,
+) ([]string, error) {
+	v, err := c.rpc.ReserveSuccessor(ctx, &executionv1.ReserveSuccessorRequest{
+		Environment:          refToProto(req.Environment),
+		Owner:                ownerToProto(req.Owner),
+		SourceBindingId:      req.SourceBindingID,
+		DestinationBindingId: req.BindingID,
+		OperationId:          req.OperationID,
+	})
+	if err != nil {
+		return nil, decodeError(ctx, err)
+	}
+	if !executionenv.ValidAdmittedCapabilities(v.GetAdmittedCapabilities()) {
+		return nil, sanitizedProviderError()
+	}
+	return v.GetAdmittedCapabilities(), nil
 }
 
 func (c *Client) ListReferenceIntents(ctx context.Context, owner executionenv.Owner) ([]executionenv.ReferenceIntent, error) {
@@ -542,45 +603,6 @@ func (c *Client) listReferenceIntents(ctx context.Context, req *executionv1.List
 		out = append(out, executionenv.ReferenceIntent{Environment: refFromProto(intent.GetEnvironment()), Owner: owner, BindingID: intent.GetBindingId(), State: state, OperationID: intent.GetOperationId(), SourceBindingID: intent.GetSourceBindingId(), CreatedAt: created})
 	}
 	return out, nil
-}
-
-// File executes one authorized filesystem operation.
-func (c *Client) File(ctx context.Context, req executionenv.FileRequest) (executionenv.FileResponse, error) {
-	if req.Limit < 0 || req.Limit > executionenv.MaxListEntries {
-		return executionenv.FileResponse{}, &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "invalid file request limit"}
-	}
-	v, err := c.rpc.Files(ctx, &executionv1.FileRequest{Context: contextToProto(req.Context), Operation: fileOperationToProto(req.Operation), Path: req.Path, Destination: req.Destination, Pattern: req.Pattern, Data: req.Data, Version: []byte(req.Version), Limit: int32(req.Limit)}) //nolint:gosec // bounded above
-	if err != nil {
-		return executionenv.FileResponse{}, decodeError(ctx, err)
-	}
-	return fileFromProto(v), nil
-}
-
-// StartCommand executes one foreground command.
-func (c *Client) StartCommand(ctx context.Context, req executionenv.CommandStartRequest) (executionenv.CommandStartResponse, error) {
-	v, err := c.rpc.StartCommand(ctx, &executionv1.CommandStartRequest{Context: contextToProto(req.Context), Command: req.Command, TimeoutMillis: req.TimeoutMillis})
-	if err != nil {
-		return executionenv.CommandStartResponse{}, decodeError(ctx, err)
-	}
-	return commandStartFromProto(v)
-}
-
-// CommandStatus queries a command after the request has been authorized.
-func (c *Client) CommandStatus(ctx context.Context, req executionenv.CommandQueryRequest) (executionenv.CommandStatusResponse, error) {
-	v, err := c.rpc.CommandStatus(ctx, &executionv1.CommandQueryRequest{Context: contextToProto(req.Context), CommandId: req.CommandID, Offset: req.Offset})
-	if err != nil {
-		return executionenv.CommandStatusResponse{}, decodeError(ctx, err)
-	}
-	return commandStatusFromProto(v)
-}
-
-// CancelCommand cancels a command after the request has been authorized.
-func (c *Client) CancelCommand(ctx context.Context, req executionenv.CommandQueryRequest) (executionenv.CommandStatusResponse, error) {
-	v, err := c.rpc.CancelCommand(ctx, &executionv1.CommandQueryRequest{Context: contextToProto(req.Context), CommandId: req.CommandID, Offset: req.Offset})
-	if err != nil {
-		return executionenv.CommandStatusResponse{}, decodeError(ctx, err)
-	}
-	return commandStatusFromProto(v)
 }
 
 // ReleaseReference releases one durable binding reference.
@@ -641,11 +663,17 @@ func decodeError(ctx context.Context, err error) error {
 	if !code.Valid() || st.Code() != grpcCodeForError(code) || (detail.Retryable && code != executionenv.CodeNotReady && code != executionenv.CodeUnauthenticated) {
 		return sanitizedProviderError()
 	}
-	return &executionenv.Error{Code: code, Message: "execution provider request failed", Retryable: detail.Retryable}
+	return &executionenv.Error{
+		Code:      code,
+		Message:   genericProviderMessage,
+		Retryable: detail.Retryable,
+	}
 }
 
+const genericProviderMessage = "execution provider request failed"
+
 func sanitizedProviderError() error {
-	return &executionenv.Error{Code: executionenv.CodeInternal, Message: "execution provider request failed"}
+	return &executionenv.Error{Code: executionenv.CodeInternal, Message: genericProviderMessage}
 }
 
 func grpcCodeForError(code executionenv.ErrorCode) codes.Code {
@@ -696,13 +724,31 @@ func ensureFromProto(v *executionv1.EnsureEnvironmentResponse) (executionenv.Ens
 	if v == nil {
 		return executionenv.EnsureEnvironmentResponse{}, sanitizedProviderError()
 	}
-	return executionenv.EnsureEnvironmentResponse{Environment: refFromProto(v.GetEnvironment()), Epoch: v.GetEpoch(), Ready: v.GetReady(), GrantGeneration: v.GetGrantGeneration()}, nil
+	if !executionenv.ValidAdmittedCapabilities(v.GetAdmittedCapabilities()) {
+		return executionenv.EnsureEnvironmentResponse{}, sanitizedProviderError()
+	}
+	return executionenv.EnsureEnvironmentResponse{
+		Environment:          refFromProto(v.GetEnvironment()),
+		Epoch:                v.GetEpoch(),
+		Ready:                v.GetReady(),
+		GrantGeneration:      v.GetGrantGeneration(),
+		AdmittedCapabilities: v.GetAdmittedCapabilities(),
+	}, nil
 }
 func attachFromProto(v *executionv1.AttachEnvironmentResponse) (executionenv.AttachEnvironmentResponse, error) {
 	if v == nil {
 		return executionenv.AttachEnvironmentResponse{}, sanitizedProviderError()
 	}
-	return executionenv.AttachEnvironmentResponse{Environment: refFromProto(v.GetEnvironment()), Epoch: v.GetEpoch(), Ready: v.GetReady(), GrantGeneration: v.GetGrantGeneration()}, nil
+	if !executionenv.ValidAdmittedCapabilities(v.GetAdmittedCapabilities()) {
+		return executionenv.AttachEnvironmentResponse{}, sanitizedProviderError()
+	}
+	return executionenv.AttachEnvironmentResponse{
+		Environment:          refFromProto(v.GetEnvironment()),
+		Epoch:                v.GetEpoch(),
+		Ready:                v.GetReady(),
+		GrantGeneration:      v.GetGrantGeneration(),
+		AdmittedCapabilities: v.GetAdmittedCapabilities(),
+	}, nil
 }
 func checkedTime(v interface {
 	CheckValid() error
@@ -716,94 +762,6 @@ func checkedTime(v interface {
 	}
 	return v.AsTime(), nil
 }
-func fileOperationToProto(op executionenv.Operation) executionv1.FileOperation {
-	switch op {
-	case executionenv.OpFileRead:
-		return executionv1.FileOperation_FILE_OPERATION_READ
-	case executionenv.OpFileResolveAuthority:
-		return executionv1.FileOperation_FILE_OPERATION_RESOLVE_AUTHORITY
-	case executionenv.OpFileStat:
-		return executionv1.FileOperation_FILE_OPERATION_STAT
-	case executionenv.OpFileCreate:
-		return executionv1.FileOperation_FILE_OPERATION_CREATE
-	case executionenv.OpFileReplace:
-		return executionv1.FileOperation_FILE_OPERATION_REPLACE
-	case executionenv.OpFileList:
-		return executionv1.FileOperation_FILE_OPERATION_LIST
-	case executionenv.OpFileRemove:
-		return executionv1.FileOperation_FILE_OPERATION_REMOVE
-	case executionenv.OpFileRename:
-		return executionv1.FileOperation_FILE_OPERATION_RENAME
-	case executionenv.OpFileCopy:
-		return executionv1.FileOperation_FILE_OPERATION_COPY
-	case executionenv.OpFileGlob:
-		return executionv1.FileOperation_FILE_OPERATION_GLOB
-	case executionenv.OpFileGrep:
-		return executionv1.FileOperation_FILE_OPERATION_GREP
-	}
-	return executionv1.FileOperation_FILE_OPERATION_UNSPECIFIED
-}
-func fileFromProto(v *executionv1.FileResponse) executionenv.FileResponse {
-	r := executionenv.FileResponse{Data: v.GetData(), Version: string(v.GetVersion()), Paths: v.GetPaths(), AuthorityTarget: v.GetAuthorityTarget(), AuthorityWorkspace: v.GetAuthorityWorkspace()}
-	if v.Info != nil {
-		x := fileInfoFromProto(v.Info)
-		r.Info = &x
-	}
-	for _, x := range v.Entries {
-		r.Entries = append(r.Entries, fileInfoFromProto(x))
-	}
-	for _, x := range v.Matches {
-		r.Matches = append(r.Matches, executionenv.GrepMatch{Path: x.Path, Line: int(x.Line), Text: x.Text})
-	}
-	return r
-}
-func fileInfoFromProto(v *executionv1.FileInfo) executionenv.FileInfo {
-	var mt time.Time
-	if v.ModTime != nil && v.ModTime.CheckValid() == nil {
-		mt = v.ModTime.AsTime()
-	}
-	return executionenv.FileInfo{Name: v.Name, Size: v.Size, Mode: v.Mode, ModTime: mt, IsDir: v.IsDir}
-}
-func commandStartFromProto(v *executionv1.CommandStartResponse) (executionenv.CommandStartResponse, error) {
-	if v == nil {
-		return executionenv.CommandStartResponse{}, sanitizedProviderError()
-	}
-	state, ok := commandStateFromProto(v.GetState())
-	if !ok {
-		return executionenv.CommandStartResponse{}, sanitizedProviderError()
-	}
-	result, err := commandStatusFromProto(v.GetResult())
-	if err != nil {
-		return executionenv.CommandStartResponse{}, err
-	}
-	return executionenv.CommandStartResponse{CommandID: v.GetCommandId(), State: state, Result: result}, nil
-}
-func commandStatusFromProto(v *executionv1.CommandStatusResponse) (executionenv.CommandStatusResponse, error) {
-	if v == nil {
-		return executionenv.CommandStatusResponse{}, sanitizedProviderError()
-	}
-	state, ok := commandStateFromProto(v.State)
-	if !ok {
-		return executionenv.CommandStatusResponse{}, sanitizedProviderError()
-	}
-	return executionenv.CommandStatusResponse{CommandID: v.CommandId, State: state, ExitCode: int(v.ExitCode), Stdout: v.Stdout, Stderr: v.Stderr, NextOffset: v.NextOffset, Truncated: v.Truncated, TerminalReceipt: v.TerminalReceipt}, nil
-}
-func commandStateFromProto(v executionv1.CommandState) (executionenv.CommandState, bool) {
-	switch v {
-	case executionv1.CommandState_COMMAND_STATE_RUNNING:
-		return executionenv.CommandRunning, true
-	case executionv1.CommandState_COMMAND_STATE_SUCCEEDED:
-		return executionenv.CommandSucceeded, true
-	case executionv1.CommandState_COMMAND_STATE_FAILED:
-		return executionenv.CommandFailed, true
-	case executionv1.CommandState_COMMAND_STATE_CANCELLED:
-		return executionenv.CommandCancelled, true
-	case executionv1.CommandState_COMMAND_STATE_FENCE_UNKNOWN:
-		return executionenv.CommandFenceUnknown, true
-	default:
-		return "", false
-	}
-}
 
 // Provider adapts the execution service to server placement binding.
 type Provider struct {
@@ -813,7 +771,7 @@ type Provider struct {
 }
 
 // NewTemplateProvider pins the deployment default to an exact execution revision.
-func NewTemplateProvider(client *Client, id, revision string) (*Provider, error) {
+func NewTemplateProvider(client *Client, id string, revision string) (*Provider, error) {
 	if client == nil || id == "" || len(revision) != 67 || !strings.HasPrefix(revision, "v1-") || revision != strings.ToLower(revision) {
 		return nil, errors.New("execution client: template ID and exact v1 revision are required")
 	}
@@ -888,14 +846,27 @@ func (p *Provider) ReserveSuccessor(ctx context.Context, req server.PlacementSuc
 		defer cancel()
 		_ = p.client.AbortReference(cleanupCtx, reservation)
 	}
-	if err := p.client.ReserveSuccessor(ctx, reservation); err != nil {
+	inherited, err := p.client.ReserveSuccessor(ctx, reservation)
+	if err != nil {
 		abort()
 		return server.PlacementBinding{}, mapPlacementError(err)
+	}
+	for _, name := range req.Capabilities {
+		if !slices.Contains(inherited, name) {
+			abort()
+			return server.PlacementBinding{}, &server.ExecutionCapabilityRefusal{
+				Reason: fmt.Sprintf("the source environment was not admitted for %q", name),
+			}
+		}
 	}
 	attached, err := p.client.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: ref, Owner: owner, BindingID: string(req.SourceBindingID)}, Purpose: executionenv.PurposeSession})
 	if err != nil {
 		abort()
 		return server.PlacementBinding{}, mapPlacementError(err)
+	}
+	if !sameCapabilitySet(inherited, attached.AdmittedCapabilities) {
+		abort()
+		return server.PlacementBinding{}, server.ErrPlacementChanged
 	}
 	base, err := p.binding(owner, string(req.DestinationBindingID), attached)
 	if err != nil {
@@ -1041,9 +1012,12 @@ func (p *Provider) AcquireRun(ctx context.Context, req server.ExecutionRunReques
 		return nil, server.ErrPlacementChanged
 	}
 	credentials := &runContext{client: p.client, context: executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: claim.BindingID, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}, expiresAt: claim.ExpiresAt}
-	ws := &workspace{credentials: credentials}
-	runner := &runner{credentials: credentials}
-	env, envErr := tool.NewEnvironment(req.Ref, ws, memledger.New(), runner)
+	ws := &runWorkspace{
+		Workspace:   executorclient.NewWorkspace(p.client, remoteRoot, credentials.executorContext),
+		credentials: credentials,
+	}
+	commands := executorclient.NewRunner(p.client, remoteRoot, credentials.executorContext)
+	env, envErr := tool.NewEnvironment(req.Ref, ws, memledger.New(), commands)
 	if envErr != nil {
 		return nil, server.ErrPlacementUnavailable
 	}
@@ -1066,15 +1040,25 @@ func (p *Provider) ListExecutionTemplates(ctx context.Context, principal *sessio
 	}
 	items := make([]server.ExecutionTemplateInfo, 0, len(response.GetItems()))
 	for _, item := range response.GetItems() {
-		items = append(items, server.ExecutionTemplateInfo{ID: item.GetTemplate().GetId(), Revision: item.GetTemplate().GetRevision(), Name: item.GetName(), Description: item.GetDescription(), DisplayToken: item.GetDisplayToken(), Extensions: item.GetExtensions(), DeclaredExecutionFiles: slices.Contains(item.GetCapabilities(), "filesystem"), DeclaredBuiltInShell: slices.Contains(item.GetCapabilities(), "foreground-command")})
+		items = append(items, server.ExecutionTemplateInfo{
+			ID:           item.GetTemplate().GetId(),
+			Revision:     item.GetTemplate().GetRevision(),
+			Name:         item.GetName(),
+			Description:  item.GetDescription(),
+			DisplayToken: item.GetDisplayToken(),
+			Extensions:   item.GetExtensions(),
+			Capabilities: slices.Clone(item.GetCapabilities()),
+		})
 	}
 	return items, response.GetInventoryRevision(), nil
 }
 
-// ValidatePlacement performs side-effect-free profile preflight.
+// ValidatePlacement performs side-effect-free profile and service preflight.
 func (p *Provider) ValidatePlacement(ctx context.Context) error {
-	_, err := p.client.ValidateTemplate(ctx, p.profile, p.revision)
-	return mapPlacementError(err)
+	if _, err := p.client.ValidateTemplate(ctx, p.profile, p.revision); err != nil {
+		return mapPlacementError(err)
+	}
+	return p.client.CheckExecutorServices(ctx)
 }
 
 func ownerOf(principal *session.Principal) (executionenv.Owner, error) {
@@ -1102,8 +1086,20 @@ func (p *Provider) Bind(ctx context.Context, req server.PlacementBindRequest) (s
 	}
 	operationID := bindOperationID(owner, string(req.BindingID), id+"\x00"+revision)
 	ensureDone := creatediag.Begin(ctx, "bind_ensure")
-	ensured, err := p.client.EnsureTemplate(ctx, string(req.BindingID), id, revision, owner, operationID)
+	ensured, err := p.client.EnsureTemplateCapabilities(
+		ctx,
+		string(req.BindingID),
+		id,
+		revision,
+		owner,
+		operationID,
+		req.Capabilities,
+	)
 	ensureDone(err)
+	var remote *executionenv.Error
+	if errors.As(err, &remote) && remote.Message != genericProviderMessage {
+		return server.PlacementBinding{}, &server.ExecutionCapabilityRefusal{Reason: remote.Message}
+	}
 	if err != nil {
 		return server.PlacementBinding{}, mapPlacementError(err)
 	}
@@ -1205,16 +1201,53 @@ func (p *Provider) binding(owner executionenv.Owner, binding string, attached ex
 	if !attached.Ready || attached.Environment.ID == "" || attached.Environment.Revision == "" || attached.Epoch == 0 {
 		return server.PlacementBinding{}, server.ErrPlacementUnavailable
 	}
+	// The engine requires a workspace, so a set without filesystem is unusable.
+	if !slices.Contains(attached.AdmittedCapabilities, executionenv.CapabilityFilesystem) {
+		return server.PlacementBinding{}, server.ErrPlacementUnavailable
+	}
 	credentials := &runContext{client: p.client, context: executionenv.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding, Epoch: attached.Epoch, GrantGeneration: attached.GrantGeneration}, expiresAt: time.Time{}}
-	ws := &workspace{credentials: credentials}
-	runner := &runner{credentials: credentials}
+	ws := &runWorkspace{
+		Workspace:   executorclient.NewWorkspace(p.client, remoteRoot, credentials.executorContext),
+		credentials: credentials,
+	}
+	var commands tool.CommandRunner
+	if slices.Contains(attached.AdmittedCapabilities, executionenv.CapabilityForegroundCommand) {
+		commands = executorclient.NewRunner(p.client, remoteRoot, credentials.executorContext)
+	}
 	sref := toSessionRef(attached.Environment)
-	env, err := tool.NewEnvironment(sref, ws, memledger.New(), runner)
+	env, err := tool.NewEnvironment(sref, ws, memledger.New(), commands)
 	if err != nil {
 		return server.PlacementBinding{}, server.ErrPlacementUnavailable
 	}
-	return server.PlacementBinding{Environment: env, Ref: sref, Metadata: server.PlacementMetadata{Kind: "kubernetes", Label: "Remote Kubernetes workspace", Revision: attached.Environment.Revision}}, nil
+	return server.PlacementBinding{
+		Environment: env,
+		Ref:         sref,
+		Metadata: server.PlacementMetadata{
+			Kind:     "kubernetes",
+			Label:    "Remote Kubernetes workspace",
+			Revision: attached.Environment.Revision,
+		},
+		AdmittedCapabilities: slices.Clone(attached.AdmittedCapabilities),
+	}, nil
 }
+
+// EnforcesExecutionCapabilities reports that every environment Bind allocates
+// is admitted by the trusted service.
+func (*Provider) EnforcesExecutionCapabilities(selector server.PlacementSelector) bool {
+	return selector.IsDefault() || selector.IsTemplate()
+}
+func sameCapabilitySet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, name := range a {
+		if !slices.Contains(b, name) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *Provider) withSharedInitialReferenceTransaction(binding server.PlacementBinding, owner executionenv.Owner, bindingID, operationID string) server.PlacementBinding {
 	// Initial Bind reservations are deterministic and may be shared by another
 	// replica, so local pre-publication cleanup must retain them.
@@ -1301,6 +1334,29 @@ func (g *runContext) current(_ context.Context) (executionenv.RequestContext, er
 	return g.context, nil
 }
 
+func (g *runContext) executorContext(ctx context.Context) (*executorv1.RequestContext, error) {
+	rc, err := g.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return executorContext(rc), nil
+}
+
+func executorContext(rc executionenv.RequestContext) *executorv1.RequestContext {
+	return &executorv1.RequestContext{
+		Environment: &executorv1.EnvironmentRef{
+			Id:       rc.Environment.ID,
+			Revision: rc.Environment.Revision,
+		},
+		Owner:           &executorv1.Owner{Issuer: rc.Owner.Issuer, Subject: rc.Owner.Subject},
+		BindingId:       rc.BindingID,
+		Epoch:           rc.Epoch,
+		RunId:           rc.RunID,
+		ClaimId:         rc.ClaimID,
+		GrantGeneration: rc.GrantGeneration,
+	}
+}
+
 func (g *runContext) refresh(ctx context.Context) (executionenv.RequestContext, error) {
 	g.mu.Lock()
 	before := g.expiresAt
@@ -1337,204 +1393,4 @@ func (g *runContext) replace(claim executionenv.RunClaim) {
 	defer g.mu.Unlock()
 	g.context.RunID, g.context.ClaimID, g.context.Epoch, g.context.GrantGeneration = claim.RunID, claim.ClaimID, claim.Epoch, claim.GrantGeneration
 	g.expiresAt = claim.ExpiresAt
-}
-
-// workspace is bound to one provider-authorized durable run.
-type workspace struct {
-	credentials *runContext
-	opMu        sync.Mutex
-}
-
-var _ tool.AuthorityResourceResolver = (*workspace)(nil)
-
-func (*workspace) Root() string { return remoteRoot }
-
-// AuthorityResourcePath asks the authenticated executor to derive the same
-// physical, confined identity that the subsequent filesystem operation uses.
-func (w *workspace) AuthorityResourcePath(path string) (target, root string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), authorityResolveRequestTimeout)
-	defer cancel()
-	response, err := w.call(ctx, executionenv.OpFileResolveAuthority, path, "", "", nil, "")
-	if err != nil {
-		return "", "", err
-	}
-	if response.AuthorityWorkspace != remoteRoot || (response.AuthorityTarget != remoteRoot && !strings.HasPrefix(response.AuthorityTarget, remoteRoot+"/")) {
-		return "", "", errors.New("execution provider returned an invalid authority resource identity")
-	}
-	return response.AuthorityTarget, response.AuthorityWorkspace, nil
-}
-
-func (w *workspace) call(ctx context.Context, op executionenv.Operation, path, dest, pattern string, data []byte, version string) (executionenv.FileResponse, error) {
-	// The provider's CRD deliberately carries one active operation. The engine may
-	// dispatch read-only sibling tools concurrently, so serialize this bound
-	// workspace before claiming that provider-side operation slot.
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
-	credentials, err := w.credentials.current(ctx)
-	if err != nil {
-		return executionenv.FileResponse{}, mapFileError(path, err)
-	}
-	limit := 0
-	if op == executionenv.OpFileList || op == executionenv.OpFileGlob || op == executionenv.OpFileGrep {
-		limit = executionenv.MaxListEntries
-	}
-	request := executionenv.FileRequest{Context: credentials, Operation: op, Path: path, Destination: dest, Pattern: pattern, Data: data, Version: version, Limit: limit}
-	out, err := w.credentials.client.File(ctx, request)
-	if isDefinitiveAuthDenial(err) && readOnlyFileOperation(op) {
-		credentials, refreshErr := w.credentials.refresh(ctx)
-		if refreshErr != nil {
-			return executionenv.FileResponse{}, mapFileError(path, refreshErr)
-		}
-		request.Context = credentials
-		out, err = w.credentials.client.File(ctx, request)
-	}
-	return out, mapFileError(path, err)
-}
-
-func isDefinitiveAuthDenial(err error) bool {
-	var remote *executionenv.Error
-	return errors.As(err, &remote) && remote.Code == executionenv.CodeUnauthenticated && remote.Retryable
-}
-
-func readOnlyFileOperation(op executionenv.Operation) bool {
-	switch op {
-	case executionenv.OpFileRead, executionenv.OpFileResolveAuthority, executionenv.OpFileStat, executionenv.OpFileList, executionenv.OpFileGlob, executionenv.OpFileGrep:
-		return true
-	default:
-		return false
-	}
-}
-func (w *workspace) Read(ctx context.Context, path string) ([]byte, error) {
-	r, e := w.call(ctx, executionenv.OpFileRead, path, "", "", nil, "")
-	return r.Data, e
-}
-func (w *workspace) ReadVersion(ctx context.Context, path string) ([]byte, tool.FileVersion, error) {
-	r, e := w.call(ctx, executionenv.OpFileRead, path, "", "", nil, "")
-	if e != nil {
-		return nil, tool.FileVersion{}, e
-	}
-	return r.Data, tool.DecodeFileVersion(r.Version), nil
-}
-func (w *workspace) Stat(ctx context.Context, path string) (tool.FileInfo, error) {
-	r, e := w.call(ctx, executionenv.OpFileStat, path, "", "", nil, "")
-	if e != nil {
-		return tool.FileInfo{}, e
-	}
-	if r.Info == nil {
-		return tool.FileInfo{}, errors.New("execution provider omitted file metadata")
-	}
-	return fileInfo(*r.Info), nil
-}
-func (w *workspace) CreateFile(ctx context.Context, path string, data []byte) (tool.FileVersion, error) {
-	r, e := w.call(ctx, executionenv.OpFileCreate, path, "", "", data, "")
-	if e != nil {
-		return tool.FileVersion{}, e
-	}
-	return tool.DecodeFileVersion(r.Version), nil
-}
-func (w *workspace) ReplaceFile(ctx context.Context, path string, old tool.FileVersion, data []byte) (tool.FileVersion, error) {
-	v, e := tool.EncodeFileVersion(old)
-	if e != nil {
-		if _, statErr := w.Stat(ctx, path); statErr != nil {
-			return tool.FileVersion{}, statErr
-		}
-		return tool.FileVersion{}, e
-	}
-	r, e := w.call(ctx, executionenv.OpFileReplace, path, "", "", data, v)
-	if e != nil {
-		return tool.FileVersion{}, e
-	}
-	return tool.DecodeFileVersion(r.Version), nil
-}
-func (w *workspace) ReadDir(ctx context.Context, path string) ([]tool.FileInfo, error) {
-	r, e := w.call(ctx, executionenv.OpFileList, path, "", "", nil, "")
-	if e != nil {
-		return nil, e
-	}
-	out := make([]tool.FileInfo, len(r.Entries))
-	for i := range r.Entries {
-		out[i] = fileInfo(r.Entries[i])
-	}
-	return out, nil
-}
-func (w *workspace) Remove(ctx context.Context, path string) error {
-	_, e := w.call(ctx, executionenv.OpFileRemove, path, "", "", nil, "")
-	return e
-}
-func (w *workspace) Rename(ctx context.Context, a, b string) error {
-	_, e := w.call(ctx, executionenv.OpFileRename, a, b, "", nil, "")
-	return e
-}
-func (w *workspace) CopyFile(ctx context.Context, a, b string) (tool.FileVersion, error) {
-	r, e := w.call(ctx, executionenv.OpFileCopy, a, b, "", nil, "")
-	if e != nil {
-		return tool.FileVersion{}, e
-	}
-	return tool.DecodeFileVersion(r.Version), nil
-}
-func (w *workspace) Glob(ctx context.Context, pattern string) ([]string, error) {
-	r, e := w.call(ctx, executionenv.OpFileGlob, "", "", pattern, nil, "")
-	return r.Paths, e
-}
-func (w *workspace) Grep(ctx context.Context, pattern, pathGlob string) ([]tool.GrepMatch, error) {
-	r, e := w.call(ctx, executionenv.OpFileGrep, pathGlob, "", pattern, nil, "")
-	if e != nil {
-		return nil, e
-	}
-	out := make([]tool.GrepMatch, len(r.Matches))
-	for i, m := range r.Matches {
-		out[i] = tool.GrepMatch{Path: m.Path, Line: m.Line, Text: m.Text}
-	}
-	return out, nil
-}
-func fileInfo(i executionenv.FileInfo) tool.FileInfo {
-	return tool.FileInfo{Name: i.Name, Size: i.Size, Mode: fs.FileMode(i.Mode), ModTime: i.ModTime, IsDir: i.IsDir}
-}
-func mapFileError(path string, err error) error {
-	if err == nil {
-		return nil
-	}
-	var remote *executionenv.Error
-	if errors.As(err, &remote) {
-		switch remote.Code {
-		case executionenv.CodeNotFound:
-			return fmt.Errorf("%s: %w", path, fs.ErrNotExist)
-		case executionenv.CodeAlreadyExists:
-			return fmt.Errorf("%s: %w", path, fs.ErrExist)
-		case executionenv.CodeVersionMismatch:
-			return &tool.VersionMismatchError{Path: path}
-		case executionenv.CodeDirectoryNotEmpty:
-			return fmt.Errorf("%s: %w", path, tool.ErrDirectoryNotEmpty)
-		}
-	}
-	return err
-}
-
-// runner deliberately implements only foreground CommandRunner.
-type runner struct {
-	credentials *runContext
-}
-
-func (*runner) BoundWorkspaceRoot() string { return remoteRoot }
-func (r *runner) Run(ctx context.Context, command string) (tool.CommandResult, error) {
-	credentials, err := r.credentials.current(ctx)
-	if err != nil {
-		return tool.CommandResult{}, err
-	}
-	resp, err := r.credentials.client.StartCommand(ctx, executionenv.CommandStartRequest{Context: credentials, Command: command})
-	if err != nil {
-		return tool.CommandResult{}, err
-	}
-	result := resp.Result
-	out := tool.CommandResult{Stdout: session.ToValidUTF8(string(result.Stdout)), Stderr: session.ToValidUTF8(string(result.Stderr)), ExitCode: result.ExitCode}
-	switch result.State {
-	case executionenv.CommandSucceeded, executionenv.CommandFailed:
-		return out, nil
-	case executionenv.CommandCancelled:
-		return out, context.Canceled
-	case executionenv.CommandFenceUnknown:
-		return out, errors.New("execution provider lost terminal command receipt; environment fencing is unknown")
-	default:
-		return out, errors.New("execution provider returned a non-terminal foreground command")
-	}
 }

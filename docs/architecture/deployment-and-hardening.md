@@ -20,8 +20,10 @@ Three optional mechanisms are enforced by the gRPC interceptors and HTTP middlew
 - **TLS and mutual TLS.** A client CA bundle makes the server require and verify client
   certificates. mTLS authenticates the transport, not a caller.
 - **OIDC.** A `server.PrincipalValidator` turns a JWT into a `session.Principal`
-  identified by its `(Issuer, Subject)` pair. The shipped validator lives in the
-  separate `authn/oidc` module, keeping JWT and IdP dependencies out of the engine.
+  identified by its `(Issuer, Subject)` pair: the token's `iss` and `sub`, or, with
+  owner identity `sub_id` selected, the `iss` and `sub` inside its `sub_id` claim. The
+  shipped validator lives in the separate `authn/oidc` module, keeping JWT and IdP
+  dependencies out of the engine.
 
 Static bearer and OIDC are mutually exclusive (`cliconfig.ValidateOIDCAuthToken`), and
 every OIDC misconfiguration is fatal at startup (`cliconfig.OIDCValidator`): degrading
@@ -74,7 +76,8 @@ owner when the session binds.
 The provider persists an exact environment reference, owner binding, execution
 epoch, run claim, and revocation generation. A resumed session reattaches that
 same reference rather than using the current default. Provider replicas use
-Kubernetes compare-and-swap operations and claims to serialize environment work.
+Kubernetes compare-and-swap operations and claims to serialize environment
+lifecycle and run ownership; file and command calls write no Kubernetes state.
 A lost claim or unprovable executor state fences the environment. Recovery and
 retirement require the administrator to supply the recorded environment, epoch,
 Pod UID, and PVC UID. Workspace PVCs remain retained until the separate delete
@@ -103,21 +106,28 @@ workspaces remain intact. The offline `deploy/execution-templates` generator and
 provider loader share `CanonicalTemplateRevision` as the v1 recipe hash source.
 It computes `v1-` followed by SHA-256 of `mecatl/execution-template/v1`, a NUL
 byte, and Go's `encoding/json` representation of the typed `ProfileSpec`, not
-the YAML text. Generation validates before creating a new values file;
+the YAML text. Its capability set is sorted first, and an absent set is encoded
+as both capabilities, so the revision pins the set. Generation validates before creating a new values file;
 validation of merged history uses the same loader without contacting Kubernetes.
 The provider's ID-level default does not rewrite `mecak8s`'s explicitly pinned
 `execution.templateRevision` or an existing session's binding.
 
 Provider TLS and client authorization are separate controls. Platform PKI issues
-and projects the provider and client certificates and trust bundles. The provider
+and projects the provider and client certificates and trust bundles, including
+the client certificate the provider presents to executors. Executor server
+certificates are self-signed per Pod by the provider, which holds no signing key
+and dials only the Pod UID and certificate fingerprint pinned in the
+environment's status, and rechecks the Pod after the handshake. The provider
 reloads valid projected TLS files independently of the client-policy manifest.
 The manifest generation changes only for authorization policy updates. A valid
 mTLS client still needs the manifest's exact client URI, template scope, owner
-binding, run epoch, claim, and revocation checks for each operation. Run acquire,
+binding, run epoch, claim, and revocation checks for each operation. A forwarded
+file or command call repeats them at the policy recheck interval and closes when
+they fail; a revocation closes the serving replica's calls at once. Run acquire,
 renew, and replay recheck template revocation and current client policy;
 reference release and authorized lifecycle cleanup remain possible. The helper
 has no service credentials or Kubernetes API token. mTLS authenticates services;
-the verified OIDC issuer/subject still supplies the session owner. See
+the verified OIDC principal (see [Edge authentication](#edge-authentication)) still supplies the session owner. See
 [Configure the Kubernetes execution provider](../../user-docs/operating/mecak8s/native-execution.md)
 for the operator workflow.
 
@@ -128,7 +138,7 @@ From a checkout with the Taskfile's Kind prerequisites, run
 ceiling), followed by mandatory `TestKindExecutionInFlightAutomaticRenewal`
 (8-minute test ceiling, 7-minute context, 10-minute outer process deadline).
 This test requests controlled renewal with the supported `cmctl renew` command
-only after observing both the active operation and its started marker. The
+only after observing the command's started marker. The
 production fixture installs cmctl v2.6.1 into its private, owned tools directory;
 HTTPS downloads are checked against repository-pinned SHA-256 hashes before
 making the binary executable. Each certificate has a separate renewal request.
@@ -140,9 +150,9 @@ and server certificate revisions, changed client and server serials, and a
 verified handshake against the provider's renewed projected identity. The test
 atomically publishes the issued host client pair and calls `ReloadTLS` on the
 same client during the active RPC. Fixture-admin exec releases the barrier on
-the captured executor Pod, with its name, UID, environment, and active operation
-verified before release. The original RPC must return a successful terminal
-receipt, output, and workspace mutation with unchanged Pod/PVC, epoch, and grant.
+the captured executor Pod, with its name, UID, and environment verified before
+release. The original RPC must return a successful result with a known
+outcome, output, and workspace mutation with unchanged Pod/PVC, epoch, and grant.
 
 The active-renewal budget is 180 seconds; the command's self-barrier expires
 after 210 seconds, its timeout is 240 seconds, and the run claim lasts five
@@ -234,9 +244,8 @@ Coverage is split by the regression each layer can establish:
 | `executioncontroller/security_rotation_test.go` | Coherent `..data` reads despite projection switches; incomplete or mismatched TLS fails closed; ordinary TLS reload preserves policy. Injected `SecurityManager.now` checks snapshot readiness, TLS admission, and authorization immediately before, at, and after expiry, then recovery without a policy change. |
 | `executionclient/client_test.go` | Invalid or mismatched client reload closes the stale transport and valid material restores a fresh transport. |
 | `executionclient/renewal_test.go` | Verified same-identity RPCs drain across replacement; synctest advances retired-channel expiry and checks reference cleanup; withdrawn trust terminates active RPCs. |
-| `executioncontroller/operation_peer_test.go` | Original-peer expiry and CA/policy withdrawal fail closed at admission, during a command, and at completion; ordinary renewal preserves authority. |
 | `e2e/k8s_execution/production_qualification_test.go` | Real projected Secret/policy updates, invalid-generation denial and recovery, trust withdrawal, durable authorization, and operation fencing across deployed replicas. Included in the unchanged serial suite. |
-| Mandatory in-flight controlled renewal | Real cmctl-triggered issuer/client and projected provider renewal behind an active command barrier; explicit mirrored-client reload before release; terminal receipt, exit status and output, workspace mutation, preserved Pod/PVC, epoch and grant, and a later mutation without fencing. Session continuity is also covered by the serial mock journey. |
+| Mandatory in-flight controlled renewal | Real cmctl-triggered issuer/client and projected provider renewal behind an active command barrier; explicit mirrored-client reload before release; known-outcome result, exit status and output, workspace mutation, preserved Pod/PVC, epoch and grant, and a later mutation without fencing. Session continuity is also covered by the serial mock journey. |
 | Explicit natural-expiry renewal | Deployed `mecak8s` automatic client reload across repeated issuer renewals and original expiry; remote-tool session/PVC continuity and unchanged policy. |
 | Full mock qualification | Ordinary runs execute it in the serial suite. Native handoff executes it exactly once after all serial/renewal mutations, proving the final installed authority/catalog and leaving the qualified reattach deployment. |
 | `deploy/mecatl-execution-kind/{fixture_tls,repair,ci}_test.go` | Behavioral shell fixtures exercise proof ordering and failure publication, clean-environment selectors, valid no-rebuild reuse, standalone mock-before-stage, and rejection of SHA/run/attempt/state/cluster/config/spec/image/catalog/authority drift before credentialloader. |
@@ -269,8 +278,9 @@ With OIDC configured, `mecated` and `mecak8s` can publish RFC 9728 protected-res
 metadata (`protected_resource.go`) advertising the issuer, audience, public client ID,
 and scopes, which `mecatui login` uses to enroll. The resource URL is explicit operator
 configuration, never inferred from listeners or the untrusted `Host`. For the same
-reason, protected API routes return a generic `Bearer` challenge: a subordinate path
-cannot prove the exact resource identity. The anonymous metadata endpoint is HTTP-only.
+reason, protected API routes return a generic challenge without resource parameters: a
+subordinate path cannot prove the exact resource identity. It is the bare `Bearer` scheme
+when no bearer was presented and `Bearer error="invalid_token"` for a rejected one. The anonymous metadata endpoint is HTTP-only.
 
 ## Internal credential store
 

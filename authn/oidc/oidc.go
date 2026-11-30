@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,7 +69,28 @@ type Config struct {
 	// the validator's hardened client. When set, the caller is responsible for
 	// preserving equivalent redirect and private-address protections.
 	HTTPClient *http.Client
+	// OwnerIdentity selects which identity keys the returned principal. The
+	// zero value keys it by the token's own `iss` and `sub`; see
+	// OwnerIdentitySubID. Any other value is rejected with ErrInvalidConfig.
+	OwnerIdentity OwnerIdentity
+	// AcceptedClientIDs lists the OAuth clients whose access tokens are accepted.
+	// It is required, and only allowed, with OwnerIdentitySubID.
+	AcceptedClientIDs []string
 }
+
+// OwnerIdentity names the token identity that keys the returned principal.
+type OwnerIdentity string
+
+// OwnerIdentitySubID keys the returned principal by the `iss` and `sub` inside
+// the token's `sub_id` claim, an RFC 9493 `iss_sub` subject identifier, rather
+// than by the token's own `iss` and `sub`. As preconditions it requires an RFC
+// 9068 access token (`typ` header `at+jwt`) whose `client_id` claim is in
+// AcceptedClientIDs, and it requires Audience with AllowAnyAudience off.
+const OwnerIdentitySubID OwnerIdentity = "sub_id"
+
+// accessTokenType is the RFC 9068 JWT access-token media type. toolhive-core
+// also accepts the `application/` prefix and rejects a missing `typ`.
+const accessTokenType = "at+jwt"
 
 // ErrInvalidToken identifies a malformed, invalid, or otherwise inadmissible
 // bearer credential.
@@ -92,6 +114,14 @@ type Validator struct {
 	healthClient   *http.Client
 	healthURL      string
 	closeOnce      sync.Once
+	// subIDOwner is non-nil exactly when OwnerIdentity is OwnerIdentitySubID.
+	// It is a pointer so Validator stays comparable.
+	subIDOwner *subIDOwner
+}
+
+// subIDOwner holds the OwnerIdentitySubID settings; acceptedClientIDs is non-empty.
+type subIDOwner struct {
+	acceptedClientIDs []string
 }
 
 // NewValidator constructs a fail-closed OIDC validator. Issuer must be non-empty;
@@ -109,6 +139,9 @@ func NewValidator(ctx context.Context, cfg Config) (*Validator, error) {
 	}
 	if cfg.AllowPrivateHTTPSIssuer && cfg.HTTPClient != nil {
 		return nil, fmt.Errorf("%w: custom HTTP client is not allowed with private HTTPS issuer mode", ErrInvalidConfig)
+	}
+	if err := validateOwnerIdentity(cfg); err != nil {
+		return nil, err
 	}
 	toolhiveConfig := authnConfig(cfg)
 	var internalClient *http.Client
@@ -138,7 +171,41 @@ func NewValidator(ctx context.Context, cfg Config) (*Validator, error) {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 		}
 	}
-	return &Validator{validator: validator, internalClient: internalClient, healthClient: healthClient, healthURL: cfg.JWKSURI}, nil
+	out := &Validator{validator: validator, internalClient: internalClient, healthClient: healthClient, healthURL: cfg.JWKSURI}
+	// validateOwnerIdentity guarantees the client list is non-empty exactly
+	// when OwnerIdentitySubID is selected.
+	if cfg.OwnerIdentity == OwnerIdentitySubID {
+		out.subIDOwner = &subIDOwner{acceptedClientIDs: slices.Clone(cfg.AcceptedClientIDs)}
+	}
+	return out, nil
+}
+
+// validateOwnerIdentity rejects an unknown owner identity, requires a
+// non-empty, well-formed client list exactly when OwnerIdentitySubID is
+// selected, so neither half is a silent no-op, and requires a bound audience
+// with it.
+func validateOwnerIdentity(cfg Config) error {
+	switch cfg.OwnerIdentity {
+	case "":
+		if len(cfg.AcceptedClientIDs) != 0 {
+			return fmt.Errorf("%w: accepted client IDs require owner identity sub_id", ErrInvalidConfig)
+		}
+		return nil
+	case OwnerIdentitySubID:
+	default:
+		return fmt.Errorf("%w: unknown owner identity %q (accepted: %s)", ErrInvalidConfig, cfg.OwnerIdentity, OwnerIdentitySubID)
+	}
+	// RFC 9068 §4: an access token's aud must name this resource server.
+	if cfg.Audience == "" || cfg.AllowAnyAudience {
+		return fmt.Errorf("%w: owner identity sub_id requires an audience", ErrInvalidConfig)
+	}
+	if len(cfg.AcceptedClientIDs) == 0 {
+		return fmt.Errorf("%w: owner identity sub_id requires accepted client IDs", ErrInvalidConfig)
+	}
+	if slices.Contains(cfg.AcceptedClientIDs, "") {
+		return fmt.Errorf("%w: accepted client IDs must not be empty", ErrInvalidConfig)
+	}
+	return nil
 }
 
 // readinessClient returns the client Ready uses when the validator owns no
@@ -179,30 +246,80 @@ func authnConfig(cfg Config) authn.Config {
 	if allowAnyAudience {
 		audiences = nil
 	}
+	var tokenTypes []string
+	if cfg.OwnerIdentity == OwnerIdentitySubID {
+		tokenTypes = []string{accessTokenType}
+	}
 	return authn.Config{
-		Issuer:            cfg.Issuer,
-		Audiences:         audiences,
-		JWKSURL:           cfg.JWKSURI,
-		MaxJWKSStaleness:  cfg.MaxJWKSStaleness,
-		AllowAnyAudience:  allowAnyAudience,
-		InsecureAllowHTTP: cfg.InsecureAllowPrivateIssuer,
-		AllowPrivateIP:    cfg.InsecureAllowPrivateIssuer,
-		CACertPath:        cfg.TrustedCAFile,
+		AcceptedTokenTypes: tokenTypes,
+		Issuer:             cfg.Issuer,
+		Audiences:          audiences,
+		JWKSURL:            cfg.JWKSURI,
+		MaxJWKSStaleness:   cfg.MaxJWKSStaleness,
+		AllowAnyAudience:   allowAnyAudience,
+		InsecureAllowHTTP:  cfg.InsecureAllowPrivateIssuer,
+		AllowPrivateIP:     cfg.InsecureAllowPrivateIssuer,
+		CACertPath:         cfg.TrustedCAFile,
 	}
 }
 
 // Validate verifies bearer and returns its caller identity. A successfully
 // verified claim set without a usable issuer and subject is rejected.
 func (v *Validator) Validate(ctx context.Context, bearer string) (*session.Principal, error) {
+	principal, _, err := v.ValidateToken(ctx, bearer)
+	return principal, err
+}
+
+// TokenIdentity is a verified access token's own identity, read from the
+// claims Validate verified: its issuer and subject, the client it was issued
+// to, and its token ID. It holds no part of the token's value. A field the
+// token does not carry as a string is empty.
+type TokenIdentity struct {
+	Issuer, Subject, ClientID, ID string
+}
+
+// ValidateToken verifies bearer as Validate does, and also returns the
+// token's own identity, so a caller that records the request need not parse
+// the token again. With OwnerIdentitySubID the principal is the sub_id
+// identity, while TokenIdentity keeps the token's own issuer and subject.
+func (v *Validator) ValidateToken(ctx context.Context, bearer string) (*session.Principal, TokenIdentity, error) {
 	principal, err := v.validator.Validate(ctx, bearer)
 	if err != nil {
-		return nil, mapError(err)
+		return nil, TokenIdentity{}, mapError(err)
 	}
 	out := session.PrincipalFromClaims(principal.Claims)
 	if out == nil {
-		return nil, fmt.Errorf("%w: verified claims have no issuer or subject", ErrInvalidToken)
+		return nil, TokenIdentity{}, fmt.Errorf("%w: verified claims have no issuer or subject", ErrInvalidToken)
 	}
-	return out, nil
+	str := func(key string) string { s, _ := principal.Claims[key].(string); return s }
+	token := TokenIdentity{Issuer: str("iss"), Subject: str("sub"), ClientID: str("client_id"), ID: str("jti")}
+	if v.subIDOwner == nil {
+		return out, token, nil
+	}
+	if !slices.Contains(v.subIDOwner.acceptedClientIDs, token.ClientID) {
+		return nil, TokenIdentity{}, subIDRejection("client_id claim is missing or not an accepted client")
+	}
+	identity := issSubIdentifier(principal.Claims["sub_id"])
+	if identity == nil {
+		return nil, TokenIdentity{}, subIDRejection("sub_id claim is missing or not a well-formed iss_sub identifier")
+	}
+	out.Issuer, out.Subject = identity.Issuer, identity.Subject
+	return out, token, nil
+}
+
+// issSubIdentifier reads an RFC 9493 `iss_sub` subject identifier, applying the
+// same identity rule as the token's own `iss` and `sub`: both non-empty strings
+// free of the reserved owner-key separator. Nil means it is not usable.
+func issSubIdentifier(claim any) *session.Principal {
+	subID, isObject := claim.(map[string]any)
+	if !isObject || subID["format"] != "iss_sub" {
+		return nil
+	}
+	return session.PrincipalFromClaims(subID)
+}
+
+func subIDRejection(reason string) error {
+	return authenticationRejection{category: "invalid_token", err: fmt.Errorf("%w: %s", ErrInvalidToken, reason)}
 }
 
 // Ready performs a bounded, read-only check that the configured JWKS endpoint

@@ -15,7 +15,7 @@ network connection.
 
 ## Prerequisites
 
-You need **Go 1.27 or newer** and a local clone of the Mecatl repository:
+You need **Go 1.27.3 or newer** and a local clone of the Mecatl repository:
 
 ```sh
 git clone https://github.com/stacklok/mecatl
@@ -129,7 +129,7 @@ the OpenAI Responses API:
 
 ```sh
 export OPENAI_API_KEY='<OPENAI_API_KEY>'
-go run ./cmd/mecademo --openai --model gpt-5
+go run ./cmd/mecademo --openai --model gpt-6.2-sol
 ```
 
 |Flag|Default|Description|
