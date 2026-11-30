@@ -465886,6 +465886,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796049138807,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe8101cd5defc28fc6fdf0cc0392b01cb3f10069",
+          "message": "fix(identitybroker): run session-open checks in design order and close only the deleted incarnation (#3033)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:31:34-05:00",
+          "tree_id": "9b84c060addffbf53b8796411cf0601ceb13d26d",
+          "url": "https://github.com/stacklok/mecatl/commit/fe8101cd5defc28fc6fdf0cc0392b01cb3f10069"
+        },
+        "date": 1796049867377,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -606258,6 +606297,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796049863016,
+  "lastUpdate": 1796049868243,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
