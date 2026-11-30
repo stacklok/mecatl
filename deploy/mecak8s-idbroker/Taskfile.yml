@@ -60,9 +60,8 @@ tasks:
     desc: >-
       Rebuild the mecak8s image from the current tree, load it into
       mecatl-idbroker, and restart mecak8s (no cluster reset). The gateway
-      fixture's image is not rebuilt. The restart signs everyone out of AS-1
-      and invalidates outstanding connect links; access tokens keep verifying
-      until they expire.
+      fixture's image is not rebuilt. The restart signs everyone out of AS-1;
+      access tokens keep verifying until they expire.
     cmds:
       - task: image-load
         vars: {MECAK8S_ONLY: 'true'}

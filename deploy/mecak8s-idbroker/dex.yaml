@@ -10,7 +10,7 @@
 # and identityBroker.as2.upstream.clientSecret.
 #
 # Sessions let a user who signed in through AS-1 sign in through the embedded
-# gateway's AS-2 (behind a connect link) without the password form again: Dex
+# gateway's AS-2 (through the connect link) without the password form again: Dex
 # shares a session only from the client the user signed in through first, so
 # AS-1's client shares it with AS-2's.
 apiVersion: v1

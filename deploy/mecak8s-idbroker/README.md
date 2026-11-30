@@ -98,14 +98,17 @@ Export `OPENROUTER_API_KEY` before `kind-setup`: the mock model calls no tools
 without a script. After `login` and `connect`, ask the agent to call the
 `calendar` server's `echo` tool:
 
-1. The first call returns `connection_required` with a connect link under
-   AS-2's issuer.
-2. Open the link in the browser you signed in with. Dex reuses that sign-in,
-   then the provider's form asks for a username: any value works.
+1. The first call returns `connection_required` with the connect link,
+   AS-2's issuer plus `/connect`, the same for every user.
+2. Open the link in the browser you signed in with and approve AS-2's consent
+   page. Dex reuses that sign-in, then the provider's form asks for a
+   username: any value works. The sign-in ends on a page asking you to go back
+   and retry the call.
 3. Ask again: the tool returns `echoed`, called with your own provider token.
 
-A `mecak8s` restart invalidates outstanding connect links. Tool listing shows
-the values file's static `echo` definition until #2729.
+Whoever opens the link connects their own account; if the retry returns the
+link again, you signed in as someone else. Tool listing shows the values
+file's static `echo` definition until #2729.
 
 ## Poke it
 
