@@ -159,10 +159,10 @@ func helperParentHost(sess *session.Session, root string) (parentHost string, st
 // main agent's run on ctx or the parent helper's own delegated run, to a new
 // run of the helper with the same owner. standIn marks the main agent's run as
 // standing in for the API request that started the helper's team. Each call
-// is a new delegation and a new run. A parent with no run (a run entry that carries none, or a parent
-// helper whose delegation failed) is logged and the helper starts with none,
-// so its gateway calls fail closed. A failed report stops the helper as a
-// failed registration does.
+// is a new delegation and a new run. A parent with no run (a run entry that
+// carries none, or a parent helper whose delegation failed) is logged and the
+// helper starts with none, so its gateway calls fail closed. A failed report
+// stops the helper as a failed registration does.
 func (s *Service) reportHelperDelegation(ctx context.Context, root, host, parentHost string, standIn bool, parent agentcredential.Credential) error {
 	var delegating agentcredential.Run
 	if parentHost == root {

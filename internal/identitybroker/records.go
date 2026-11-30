@@ -376,8 +376,8 @@ type RegistrationRecord struct {
 	User       User
 	// LineageProvenance marks the instance's place in the tree, which only
 	// mecak8s observes: HostSessionID, Incarnation, Definition, Parent,
-	// ParentHostSessionID, StandInParent, and the records they lead to. It is always
-	// reported by mecak8s (audit.md, "Lineage").
+	// ParentHostSessionID, StandInParent, and the records they lead to. It
+	// is always reported by mecak8s (audit.md, "Lineage").
 	LineageProvenance SubjectProvenance
 }
 

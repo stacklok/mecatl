@@ -841,8 +841,9 @@ func TestLineageRecordsCarryTheStandInMarks(t *testing.T) {
 	// the mark it reported.
 	wantError(t, report("D45", "R42", f.helper.Agent, "R45", member.Agent, true), identitybroker.CodePermissionDenied, identitybroker.ReasonDenied)
 	d = f.sink.Delegations()
-	if refused := d[len(d)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInDelegatingRun {
-		t.Fatalf("refused delegation record = %+v, want denied with the reported mark", refused)
+	if refused := d[len(d)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInDelegatingRun ||
+		refused.ParentDelegationRecord != d[0].AuditID {
+		t.Fatalf("refused delegation record = %+v, want denied with the reported mark, naming the delegation %s its run acts under", refused, d[0].AuditID)
 	}
 }
 

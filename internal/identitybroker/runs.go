@@ -287,17 +287,17 @@ func (t *sessionTable) checkDelegationLocked(workload Workload, req ReportDelega
 	if err != nil {
 		return delegationPlan{}, err
 	}
+	if rec != nil {
+		rec.DelegatingRunRecorded = !known && delegating.delegationID == ""
+		if delegating.delegationID != "" {
+			rec.ParentDelegationRecord = runs.delegations[delegating.delegationID].record
+		}
+	}
 	// A stand-in delegating run belongs to the root instance: a root run,
 	// not one delegated to it.
 	if req.StandInDelegatingRun {
 		if agent := t.agents[req.DelegatingAgent.Subject]; agent == nil || !agent.parent.IsZero() || delegating.delegationID != "" {
 			return delegationPlan{}, deniedError("a stand-in delegating run must be a root run of the broker session's root agent")
-		}
-	}
-	if rec != nil {
-		rec.DelegatingRunRecorded = !known && delegating.delegationID == ""
-		if delegating.delegationID != "" {
-			rec.ParentDelegationRecord = runs.delegations[delegating.delegationID].record
 		}
 	}
 	// Check 4: the receiving agent is registered to the session.
