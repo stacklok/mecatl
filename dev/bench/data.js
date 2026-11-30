@@ -419970,6 +419970,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796048398815,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cd7cdc2b5fb1185f6f64f4add3e0936fa721d099",
+          "message": "fix(app): default openai and openrouter to gpt-6.2-sol (#3022)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-authored-by: Radoslav Dimitrov <radoslav@stacklok.com>",
+          "timestamp": "2026-11-30T09:19:44-05:00",
+          "tree_id": "5ecd8a3e0e5b75275216b033bc6247fddc31cac1",
+          "url": "https://github.com/stacklok/mecatl/commit/cd7cdc2b5fb1185f6f64f4add3e0936fa721d099"
+        },
+        "date": 1796049134059,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -605713,6 +605747,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796049130217,
+  "lastUpdate": 1796049135078,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
