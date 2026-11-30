@@ -464695,6 +464695,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796045962896,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d4ea7e86a022091f5c52c72da458733149524884",
+          "message": "feat(mcpbroker): name the gateway token and its operation on the vMCP's audit events (#3030)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T15:53:04+02:00",
+          "tree_id": "1ce305219cc6c06660c7ac8a9274875b196e6359",
+          "url": "https://github.com/stacklok/mecatl/commit/d4ea7e86a022091f5c52c72da458733149524884"
+        },
+        "date": 1796047496308,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -604725,6 +604764,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796047492987,
+  "lastUpdate": 1796047496968,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
