@@ -423550,6 +423550,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796077755874,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2dbe4d745ff7114ce3eb3edfd3f0216f4e38e184",
+          "message": "test(mcpbroker): bind AS-2's stored company identities to their IdP and claim (#3064)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T22:36:46Z",
+          "tree_id": "98fbc6dcf6b39c49a3bf20f0e66d6275ded82465",
+          "url": "https://github.com/stacklok/mecatl/commit/2dbe4d745ff7114ce3eb3edfd3f0216f4e38e184"
+        },
+        "date": 1796078977931,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -610823,6 +610857,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796078973749,
+  "lastUpdate": 1796078978912,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
