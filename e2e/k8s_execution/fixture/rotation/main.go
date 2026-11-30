@@ -50,7 +50,14 @@ func generate(initial, out string) {
 }
 
 func manifest(generation uint64, enabled bool, cert, privateKey, clients string) map[string]any {
-	templates := []string{"go", "incompatible-derivative", "operator-utility", "quota-cas", "quota-kube"}
+	templates := []string{
+		"go",
+		"incompatible-derivative",
+		"operator-utility",
+		"quota-cas",
+		"quota-kube",
+		"workspace-delete",
+	}
 	if !enabled {
 		templates = nil
 	}

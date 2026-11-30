@@ -203,7 +203,15 @@ func reconcileInputsEqual(oldEnv, newEnv *unstructured.Unstructured) bool {
 			return false
 		}
 	}
-	return true
+	return !claimReleasedUnreferenced(oldEnv, newEnv)
+}
+
+// claimReleasedUnreferenced lets automatic retirement follow a run release
+// instead of waiting for the claim's expiry.
+func claimReleasedUnreferenced(oldEnv, newEnv *unstructured.Unstructured) bool {
+	return unreferenced(newEnv) &&
+		textNested(oldEnv.Object, statusField, "activeRun", "claimID") != "" &&
+		textNested(newEnv.Object, statusField, "activeRun", "claimID") == ""
 }
 
 func (r *Reconciler) enqueueRuntime(obj any) {
@@ -240,8 +248,6 @@ func (r *Reconciler) process(ctx context.Context) bool {
 }
 
 // Reconcile converges one ExecutionEnvironment and its runtime resources.
-//
-//nolint:gocyclo // Reconciliation order preserves lifecycle and fencing invariants.
 func (r *Reconciler) Reconcile(ctx context.Context, name string) error {
 	res := r.dynamic.Resource(ExecutionEnvironmentGVR).Namespace(r.namespace)
 	env, err := res.Get(ctx, name, metav1.GetOptions{})
@@ -251,6 +257,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	return errors.Join(r.reconcileEnvironment(ctx, res, env), r.reconcileUnreferenced(ctx, env))
+}
+
+//nolint:gocyclo // Reconciliation order preserves lifecycle and fencing invariants.
+func (r *Reconciler) reconcileEnvironment(
+	ctx context.Context,
+	res dynamic.ResourceInterface,
+	env *unstructured.Unstructured,
+) error {
+	name := env.GetName()
 	revoked := r.profiles.isRevoked(env)
 	var stopErr error
 	if revoked {

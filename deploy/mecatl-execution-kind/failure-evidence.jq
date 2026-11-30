@@ -20,7 +20,15 @@ def quota_keys:
    pvc_present:($pvc != null), pvc_uid_matches:($pvc != null and .status.pvc.uid != null and .status.pvc.uid == $pvc.metadata.uid),
    operation_pvc_uid_matches:(.status.lifecycleOperation.expectedPVCUID != null and .status.lifecycleOperation.expectedPVCUID == .status.pvc.uid),
    operation_pod_uid_matches:(.status.lifecycleOperation.expectedPodUID != null and .status.lifecycleOperation.expectedPodUID == .status.pod.uid),
-   conditions:[.status.conditions[:16][]? | {type:(.type | known(["Ready","Retired","ExecutorTerminated","DeletionBlocked"])), status:(.status | known(["True","False","Unknown"])), reason:(.reason | known(["FenceUnknown","ExactLifecycleRequired","WorkspaceRetained","TerminalPodProof","AwaitingTerminalExecutor","Retained","ReplacementStarting","ReplacementReady","PVCUnavailable","ExecutorUnavailable","Reconciled","InvalidProfile","IncompatibleSchema"]))}]}),
+   conditions:[.status.conditions[:16][]? | {
+     type:(.type | known([
+       "Ready","Retired","ExecutorTerminated","DeletionBlocked","ReclaimBlocked"])),
+     status:(.status | known(["True","False","Unknown"])),
+     reason:(.reason | known([
+       "FenceUnknown","ExactLifecycleRequired","WorkspaceRetained","TerminalPodProof",
+       "AwaitingTerminalExecutor","Retained","ReplacementStarting","ReplacementReady",
+       "PVCUnavailable","ExecutorUnavailable","Reconciled","InvalidProfile","IncompatibleSchema",
+       "TemplateRevoked","ExecutorFenced","ExecutorNotReady","RunClaimUnusable"]))}]}),
 ($pods[:64][] | {kind:"pod", deleting:(.metadata.deletionTimestamp != null), finalizers:finalizers,
  phase:(.status.phase | known(["Pending","Running","Succeeded","Failed","Unknown"])),
  containers:([.status.containerStatuses[]?, .status.initContainerStatuses[]?, .status.ephemeralContainerStatuses[]?][:16] | map({terminated:(.state.terminated != null), reason:((.state.terminated.reason // .state.waiting.reason) | known(["Completed","Error","OOMKilled","ContainerStatusUnknown","CrashLoopBackOff","ImagePullBackOff","ErrImagePull","ContainerCreating"]))}))}),
