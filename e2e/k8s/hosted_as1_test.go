@@ -426,11 +426,11 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		results := as1Prompt(ctx, client, gwToken, gwSession, "call the calendar")
 		got, ok := results["call-before"]
 		gomega.Expect(ok).To(gomega.BeTrue(), "the run has no result for call-before: %v", results)
-		const head, suffix = "MCP gateway call not run: sign in at the gateway to connect your accounts, then retry: ", " (code connection_required)."
+		// The link is the same for every user.
+		gwLink = as2Issuer + "/connect"
 		gomega.Expect(got.IsError).To(gomega.BeTrue(), "call-before = %+v", got)
-		gomega.Expect(got.Content).To(gomega.HavePrefix(head+as2Issuer+"/connect?for="), "call-before = %+v", got)
-		gomega.Expect(got.Content).To(gomega.HaveSuffix(suffix), "call-before = %+v", got)
-		gwLink = strings.TrimSuffix(strings.TrimPrefix(got.Content, head), suffix)
+		gomega.Expect(got.Content).To(gomega.Equal("MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: "+
+			gwLink+" (code connection_required)."), "call-before = %+v", got)
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.BeEmpty(), "the backend ran a call before alice connected")
 	})
 
@@ -442,10 +442,11 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		steps := gwBrowser.steps[before:]
 		ginkgo.GinkgoWriter.Printf("alice's connect steps: %s\n", strings.Join(steps, " -> "))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open the connect link")
-		gomega.Expect(status).To(gomega.Equal(http.StatusOK), "landing page: %.1000s", page)
-		// Dex signs her in from its session, and neither Dex nor AS-2 asks
-		// for approval: the provider's form is the only page she answers.
-		gomega.Expect(steps).To(gomega.Equal([]string{"provider login"}))
+		expectRetryPage(status, page)
+		// She approves ToolHive's consent page once, Dex signs her in from
+		// its session without its password form, and she answers the
+		// provider's form.
+		gomega.Expect(steps).To(gomega.Equal([]string{"as2 consent", "provider login"}))
 		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.BeEmpty(), "the provider issued alice no token")
 	})
 
@@ -545,7 +546,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before), "the backend ran a call for a refused request")
 	})
 
-	ginkgo.It("gateway: shows bob, opening alice's link, the different-account page, and runs no call with alice's provider token for him", func() {
+	// The connect link is unbound (the shortcut stacklok/toolhive#7411
+	// removes): bob, opening alice's link, connects his own provider account
+	// under his own AS-2 user, never alice's.
+	ginkgo.It("gateway: connects bob's own provider account when he opens alice's link, and runs no call for it", func() {
 		ctx, cancel := shortCtx(90 * time.Second)
 		defer cancel()
 		before := gatewayBackendCalls(ctx, client)
@@ -554,15 +558,14 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		status, page, err := bob.open(ctx, gwLink)
 		ginkgo.GinkgoWriter.Printf("bob's connect steps: %s\n", strings.Join(bob.steps, " -> "))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open alice's connect link as bob")
-		gomega.Expect(bob.steps).To(gomega.ContainElement("dex login"), "bob did not sign in at Dex")
-		gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "page: %.1000s", page)
-		gomega.Expect(page).To(gomega.ContainSubstring("This link is for a different account"))
-		// Bob makes no call, so the backend runs none, and none with
-		// alice's provider token on his behalf.
+		expectRetryPage(status, page)
+		gomega.Expect(bob.steps).To(gomega.ContainElements("as2 consent", "dex login", "provider login"))
+		gomega.Expect(gatewayProviderIssued(ctx, client, "bob")).NotTo(gomega.BeEmpty(), "the provider issued bob no token")
+		// Bob makes no call, so the backend runs none.
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before))
 	})
 
-	ginkgo.It("gateway: runs bob's own call with a provider token issued to bob, not alice", func() {
+	ginkgo.It("gateway: runs bob's own call with the provider token he connected, not alice's", func() {
 		ctx, cancel := shortCtx(2 * time.Minute)
 		defer cancel()
 		before := gatewayBackendCalls(ctx, client)
@@ -1531,7 +1534,7 @@ func (b *as1Browser) authorize(ctx context.Context, authorizationURL string) (ur
 }
 
 // open follows link as a browser would until a page it has no form to act
-// on, such as the connect link's landing page, and returns that page's
+// on, such as the connect callback's retry page, and returns that page's
 // status and body.
 func (b *as1Browser) open(ctx context.Context, link string) (int, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
@@ -1573,6 +1576,15 @@ func (b *as1Browser) open(ctx context.Context, link string) (int, string, error)
 		}
 	}
 	return 0, "", errors.New("the link did not settle on a page within 20 requests")
+}
+
+// expectRetryPage fails unless the connect callback answered with the page
+// asking the user to retry, and telling them what being asked again means.
+func expectRetryPage(status int, page string) {
+	ginkgo.GinkgoHelper()
+	gomega.Expect(status).To(gomega.Equal(http.StatusOK), "retry page: %.1000s", page)
+	gomega.Expect(page).To(gomega.ContainSubstring("If you finished signing in, go back and retry the call."))
+	gomega.Expect(page).To(gomega.ContainSubstring("If you're asked to connect again, you signed in with a different company account: sign out of it in this browser and open the new link."))
 }
 
 // choose picks the form on page the browser acts on, with the values it
