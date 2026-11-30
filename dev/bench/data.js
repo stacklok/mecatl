@@ -423908,6 +423908,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796078977931,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "61f191130090e538ba3ca09a222093baaf8967e0",
+          "message": "feat(deploy): run the embedded gateway in the idbroker Kind profile (#3063)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T23:37:48Z",
+          "tree_id": "a06cc600c322f4a8b927a2e0d1966450b0fab0c8",
+          "url": "https://github.com/stacklok/mecatl/commit/61f191130090e538ba3ca09a222093baaf8967e0"
+        },
+        "date": 1796082568004,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -611334,6 +611368,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796082564066,
+  "lastUpdate": 1796082568826,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
