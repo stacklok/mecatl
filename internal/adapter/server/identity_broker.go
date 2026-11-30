@@ -506,8 +506,11 @@ func loadedDefinitionRef(loaded []identitybroker.DefinitionRef, name, builtin st
 // who started it, and each member's run is delegated from it, the main agent
 // being the members' stand-in creation parent. A team with no broker, no root
 // session, or no verified caller has no such run, and its members' gateway
-// calls fail closed.
-func (s *Service) startTeamRootRun(ctx context.Context, root session.SessionID) (context.Context, error) {
+// calls fail closed. A root whose incarnation is no longer incarnation, the
+// one the team was created from, was deleted and created again under the
+// same ID: the run is refused as not found, so the new session's main agent
+// never stands in for the request that created the team.
+func (s *Service) startTeamRootRun(ctx context.Context, root session.SessionID, incarnation session.IncarnationID) (context.Context, error) {
 	if s.cfg.IdentityBroker == nil {
 		return ctx, nil
 	}
@@ -535,6 +538,9 @@ func (s *Service) startTeamRootRun(ctx context.Context, root session.SessionID) 
 	}
 	if err != nil {
 		return runCtx, fmt.Errorf("%w: load team root session: %v", ErrInternal, err)
+	}
+	if sess.Incarnation() != incarnation {
+		return runCtx, fmt.Errorf("%w: team root session %q", ErrNotFound, root)
 	}
 	if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
 		return runCtx, err

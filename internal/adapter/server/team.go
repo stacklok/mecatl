@@ -100,17 +100,22 @@ type teamDeclarationMessage struct {
 }
 
 type teamState struct {
-	team             *team.Team
-	sup              *agent.Supervisor
-	base             string
-	env              tool.Environment
-	name             string
-	goal             string
-	budget           int
-	specs            []agent.MemberSpec
-	messages         []teamDeclarationMessage
-	owner            *session.Principal
-	rootSessionID    session.SessionID
+	team          *team.Team
+	sup           *agent.Supervisor
+	base          string
+	env           tool.Environment
+	name          string
+	goal          string
+	budget        int
+	specs         []agent.MemberSpec
+	messages      []teamDeclarationMessage
+	owner         *session.Principal
+	rootSessionID session.SessionID
+	// rootIncarnation is the incarnation of the session the team was
+	// created from, so a run refuses a root session deleted and created
+	// again under the same ID: the new session's main agent must not stand
+	// in for the old one's API request.
+	rootIncarnation  session.IncarnationID
 	releasePlacement func()
 	phase            teamPhase
 
@@ -152,7 +157,7 @@ func (s *Service) CreateTeamOnDefaultPlacement(ctx context.Context, name, goal s
 	if binding.Close != nil {
 		release = func() { _ = binding.Close() }
 	}
-	teamID, roster, err := s.createTeamInEnvironment(ctx, binding.Environment, release, "", name, goal, maxTeamTokens, members)
+	teamID, roster, err := s.createTeamInEnvironment(ctx, binding.Environment, release, "", "", name, goal, maxTeamTokens, members)
 	if err != nil {
 		rollbackUnpublishedPlacement(s, &binding)
 	}
@@ -173,14 +178,14 @@ func (s *Service) CreateTeamForSession(ctx context.Context, source session.Sessi
 		release()
 		return "", nil, fmt.Errorf("%w: session has no filesystem placement", ErrFailedPrecondition)
 	}
-	teamID, roster, err := s.createTeamInEnvironment(ctx, env, release, loaded.ID, name, goal, maxTeamTokens, members)
+	teamID, roster, err := s.createTeamInEnvironment(ctx, env, release, loaded.ID, loaded.Incarnation(), name, goal, maxTeamTokens, members)
 	if err != nil {
 		release()
 	}
 	return teamID, roster, err
 }
 
-func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environment, releasePlacement func(), rootSessionID session.SessionID, name, goal string, maxTeamTokens int, members []agent.MemberSpec) (string, []team.Member, error) {
+func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environment, releasePlacement func(), rootSessionID session.SessionID, rootIncarnation session.IncarnationID, name, goal string, maxTeamTokens int, members []agent.MemberSpec) (string, []team.Member, error) {
 	if s.cfg.MemberEngine == nil {
 		return "", nil, ErrTeamsDisabled
 	}
@@ -220,7 +225,7 @@ func (s *Service) createTeamInEnvironment(ctx context.Context, base tool.Environ
 	state := &teamState{
 		team: t, base: workspace, env: base, name: name, goal: goal,
 		budget: maxTeamTokens, specs: append([]agent.MemberSpec(nil), members...),
-		owner: session.PrincipalFromContext(ctx).Clone(), rootSessionID: rootSessionID,
+		owner: session.PrincipalFromContext(ctx).Clone(), rootSessionID: rootSessionID, rootIncarnation: rootIncarnation,
 		releasePlacement: releasePlacement,
 	}
 	if err := s.declareInitialRoster(t, id, members); err != nil {
@@ -573,7 +578,7 @@ func (s *Service) RunTeam(ctx context.Context, teamID string, sink func(agent.Te
 	if err != nil {
 		return agent.TeamOutcome{}, err
 	}
-	if ctx, err = s.startTeamRootRun(ctx, ts.rootSessionID); err != nil {
+	if ctx, err = s.startTeamRootRun(ctx, ts.rootSessionID, ts.rootIncarnation); err != nil {
 		return agent.TeamOutcome{}, err
 	}
 	// Claim startup under the per-team lock. teamStarting keeps cancellation and
