@@ -363,19 +363,18 @@ const gatewaySettings = `mcp:
 //	                                                 runs the hosted path
 //	Alice signs in at AS-2 in process, through     none: a test seam
 //	  a sign-in client only tests register
-//	  (MCPBrokerTestSeam) and the company IdP
-//	  only, not through the gateway's login
+//	  (MCPBrokerTestSeam), not through the
+//	  gateway's login
 //	the embedded vMCP as the gateway, reached      #2812
 //	  in process
-//	no gateway stand-in: the vMCP is real, but     #2537
-//	  it finds no provider credential for the
-//	  caller, who never completed the
-//	  calendar's sign-in at AS-2, so
-//	  initialize succeeds without
-//	  the backend and a call does not reach it:
-//	  the vMCP accepts the call-bound token and
-//	  refuses the call as tool_not_found
-//	  (wantStandInRefusal)
+//	Alice signs in at AS-2 through the company     none: settings take only
+//	  IdP only, connecting no calendar               https provider endpoints,
+//	  provider, so the vMCP finds no provider        which a test cannot serve
+//	  credential for her and drops the backend       trusted; TestIdentityBroker-
+//	  from the call's session (#2973's               SessionToolCallUsesTheUsers-
+//	  shortcut): it accepts the call-bound           ProviderCredential connects
+//	  token and refuses the call as                  a loopback provider in the
+//	  tool_not_found (wantStandInRefusal)            route's place
 //	in-memory send-once record                     #2730
 //
 // It is not parallel: the protected route's client secret is read from an
@@ -665,7 +664,8 @@ func (h *bindingRefusals) reasons(op string) []string {
 // wantStandInRefusal fails t unless the gateway call op, whose diagnostic
 // is got, reached the vMCP once with a call-bound token the vMCP accepted,
 // and the vMCP refused it before running it only because it finds no
-// provider credential for the calendar backend, #2537's stand-in: the call
+// provider credential for Alice, who connected no calendar provider (the
+// stand-in on TestIdentityBrokerGatewayCallAgainstRealAS1): the call
 // binding's tool_not_found, and no other refusal. A token the vMCP did not
 // accept gets 401, and one whose call entry does not match the call another
 // reason.
@@ -865,6 +865,14 @@ func gatewayTokenClaims(t *testing.T, got identitybroker.Authorization) jwt.MapC
 // configuration after that.
 func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []string, edit func(*app.Config)) *gatewayServe {
 	t.Helper()
+	return serveGatewayIdentityBrokerWith(t, extraSettings, extraArgs, edit, nil)
+}
+
+// serveGatewayIdentityBrokerWith is serveGatewayIdentityBroker with the
+// calendar route served by calendar, when set, which Alice connects when
+// she signs in at AS-2, through the company IdP and the calendar's provider.
+func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
+	t.Helper()
 	h := identityharness.New(t, identityharness.Options{})
 	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, gatewayAS2Issuer, gatewayResource)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
@@ -900,19 +908,26 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 		edit: func(cfg *app.Config) {
 			cfg.IdentityBrokerAuditFile = gw.auditFile
 			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
+			if calendar != nil {
+				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, calendar: calendar}
+			}
 			if edit != nil {
 				edit(cfg)
 			}
 		},
 	})
-	// AS-2 resolves only users signed in at it. Alice signs in through the
-	// company IdP only, so AS-2 holds no calendar credential for her (#2537's
-	// stand-in) and the calendar's provider is never contacted.
+	// AS-2 resolves only users signed in at it. Without calendar, Alice
+	// signs in through the company IdP only, so AS-2 holds no calendar
+	// credential for her and the calendar's provider is never contacted.
 	mux := http.NewServeMux()
 	if err := built.MountMCPBrokerHandlers(mux); err != nil {
 		t.Fatalf("MountMCPBrokerHandlers: %v", err)
 	}
-	mcpbrokertest.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	if calendar != nil {
+		mcpbrokertest.SignIn(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	} else {
+		mcpbrokertest.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	}
 	gw.api, gw.built, gw.as1, gw.alice = api, built, faults, alice.Value()
 	return gw
 }

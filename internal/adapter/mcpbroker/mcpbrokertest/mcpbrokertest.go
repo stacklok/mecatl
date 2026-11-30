@@ -112,6 +112,18 @@ func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
 	return as2signin.Provider(t)
 }
 
+// TokenProvider is a fake OAuth provider like Provider's that issues each
+// sign-in its own access token, which a test reads with LastIssued, and
+// refreshes them; see as2signin.TokenProvider.
+type TokenProvider = as2signin.TokenProvider
+
+// NewTokenProvider starts a TokenProvider whose access tokens from a sign-in
+// last lifetime, a whole number of seconds.
+func NewTokenProvider(t testing.TB, lifetime time.Duration) *TokenProvider {
+	t.Helper()
+	return as2signin.NewTokenProvider(t, lifetime)
+}
+
 // Process is an MCP broker process StartAS2 started, with AS-2 set up.
 type Process struct {
 	*mcpbroker.Process

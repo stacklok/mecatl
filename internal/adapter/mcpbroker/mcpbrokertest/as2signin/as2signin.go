@@ -14,10 +14,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +87,96 @@ func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL + "/authorize", server.URL + "/token"
+}
+
+// TokenProvider is a fake OAuth provider on loopback, like Provider's, that
+// issues each sign-in an access token and a refresh token of its own, which
+// a test reads with LastIssued after the sign-in, and answers a refresh
+// token grant for a refresh token it issued with a new access token.
+type TokenProvider struct {
+	// AuthorizationEndpoint and TokenEndpoint are the provider's endpoints.
+	AuthorizationEndpoint, TokenEndpoint string
+
+	mu            sync.Mutex
+	lifetime      int
+	issued        []string
+	refreshTokens map[string]bool
+	refreshed     []string
+}
+
+// NewTokenProvider starts a TokenProvider whose access tokens from a sign-in
+// last lifetime, a whole number of seconds; refreshed ones last an hour.
+func NewTokenProvider(t testing.TB, lifetime time.Duration) *TokenProvider {
+	t.Helper()
+	p := &TokenProvider{lifetime: int(lifetime / time.Second), refreshTokens: map[string]bool{}}
+	server := httptest.NewServer(http.HandlerFunc(p.serve))
+	t.Cleanup(server.Close)
+	p.AuthorizationEndpoint, p.TokenEndpoint = server.URL+"/authorize", server.URL+"/token"
+	return p
+}
+
+func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/authorize":
+		q := r.URL.Query()
+		back := url.Values{"code": {rand.Text()}, "state": {q.Get("state")}}
+		//nolint:gosec // G710: a loopback test provider, redirecting back to the AS-2 under test as any OAuth provider does.
+		http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
+	case "/token":
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p.mu.Lock()
+		var body map[string]any
+		switch r.PostForm.Get("grant_type") {
+		case oauthproto.GrantTypeAuthorizationCode:
+			n := len(p.issued) + 1
+			access, refresh := fmt.Sprintf("provider-access-%d-%s", n, rand.Text()), fmt.Sprintf("provider-refresh-%d-%s", n, rand.Text())
+			p.issued = append(p.issued, access)
+			p.refreshTokens[refresh] = true
+			body = map[string]any{"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": p.lifetime}
+		case oauthproto.GrantTypeRefreshToken:
+			refresh := r.PostForm.Get("refresh_token")
+			if !p.refreshTokens[refresh] {
+				p.mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+				return
+			}
+			access := fmt.Sprintf("provider-refreshed-%d-%s", len(p.refreshed)+1, rand.Text())
+			p.refreshed = append(p.refreshed, access)
+			body = map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 3600}
+		}
+		p.mu.Unlock()
+		if body == nil {
+			http.Error(w, "unsupported grant", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// LastIssued is the access token the latest sign-in got, empty before any.
+func (p *TokenProvider) LastIssued() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.issued) == 0 {
+		return ""
+	}
+	return p.issued[len(p.issued)-1]
+}
+
+// Refreshed are the access tokens issued for refresh token grants, oldest
+// first.
+func (p *TokenProvider) Refreshed() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.refreshed)
 }
 
 // SignIn signs user in at AS-2, at issuer for resource, through ClientID,

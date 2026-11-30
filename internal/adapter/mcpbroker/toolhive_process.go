@@ -246,11 +246,6 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err := outgoing.RegisterStrategy(authtypes.StrategyTypeUnauthenticated, strategies.NewUnauthenticatedStrategy()); err != nil {
 		return rollback(fmt.Errorf("mcpbroker: register anonymous strategy: %w", err))
 	}
-	if len(construction.upstreams) != 0 {
-		if err := outgoing.RegisterStrategy("upstream_inject", strategies.NewUpstreamInjectStrategy()); err != nil {
-			return rollback(fmt.Errorf("mcpbroker: register protected strategy: %w", err))
-		}
-	}
 
 	var auth *runner.EmbeddedAuthServer
 	var callBinding *callbinding.Binding
@@ -328,6 +323,20 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			}
 			authOptions = append(authOptions, runner.WithAuthorizationDetailsRegistry(registry))
 		}
+		if trust != nil {
+			// With AS-2's trust in AS-1, provider credentials are kept per AS-2
+			// user, not per AS-2 login, so the gateway token an ID-JAG is
+			// redeemed for, which comes from no login, reads the credentials
+			// its user connected. AS-2's Redis prefix (toolHiveAuthStoragePrefix)
+			// separates its keys from Mecatl's session store, not from another
+			// installation's: the prefix is the same everywhere, so two
+			// installations on one Redis database would share provider rows,
+			// which are keyed by user and provider. Each installation needs its
+			// own Redis database. AS-1 keeps its state in memory.
+			// ToolHive refuses storage that is already user-keyed.
+			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
+			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
+		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
 			_ = authStore.Close()
@@ -338,6 +347,18 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		}})
 		process.auth = auth
 		reader := upstreamtoken.NewInProcessService(auth.IDPTokenStorage(), auth.UpstreamTokenRefresher())
+		// A gateway token, which carries the delegated-access marker, reads
+		// its user's credentials through reader; without the trust there is
+		// no such token, and the strategy keeps reading the login's.
+		//
+		// Shortcut: a credential refused because another user owns it is recorded only in ToolHive's log, not in the gateway's audit; removed by #2570 (the gateway audits its credential decisions).
+		var injectOptions []strategies.Option
+		if trust != nil {
+			injectOptions = append(injectOptions, strategies.WithUserCredentialReader(reader))
+		}
+		if err := outgoing.RegisterStrategy(authtypes.StrategyTypeUpstreamInject, strategies.NewUpstreamInjectStrategy(injectOptions...)); err != nil {
+			return rollback(fmt.Errorf("mcpbroker: register protected strategy: %w", err))
+		}
 		// Shortcut: ToolHive's token validator refuses only an ID-JAG's typ,
 		// so the vMCP accepts AS-2-signed tokens with typ JWT or none, not
 		// only at+jwt (RFC 9068 section 4); removed once Mecatl pins a
