@@ -25,6 +25,10 @@ const writeTimeout = 10 * time.Second
 var (
 	errQueueFull   = errors.New("the mecak8s audit queue is full")
 	errQueueClosed = errors.New("mecak8s closed before writing the record")
+	// errInFlightAtClose reports the event being written when close gave
+	// up: its write ends within its own deadline, after close returns, so it
+	// may still reach the destination.
+	errInFlightAtClose = errors.New("mecak8s closed while writing the record")
 )
 
 // queue writes events in the order they were queued, one at a time, apart
@@ -39,6 +43,8 @@ type queue struct {
 	mu     sync.Mutex
 	items  []*audit.AuditEvent
 	closed bool
+	// writing is the event the drainer is writing; nil between writes.
+	writing *audit.AuditEvent
 	// idle is closed when the running drainer exits; nil while none runs.
 	idle chan struct{}
 }
@@ -80,6 +86,7 @@ func (q *queue) push(ev *audit.AuditEvent, refusal bool) {
 func (q *queue) drain(idle chan struct{}) {
 	for {
 		q.mu.Lock()
+		q.writing = nil
 		if len(q.items) == 0 {
 			q.idle = nil
 			q.mu.Unlock()
@@ -89,6 +96,7 @@ func (q *queue) drain(idle chan struct{}) {
 		ev := q.items[0]
 		q.items[0] = nil
 		q.items = q.items[1:]
+		q.writing = ev
 		q.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		if err := q.w.AppendEvent(ctx, ev); err != nil {
@@ -98,9 +106,10 @@ func (q *queue) drain(idle chan struct{}) {
 	}
 }
 
-// close stops q accepting events and writes those queued until ctx ends;
-// each left then is reported. An event being written finishes within its
-// own deadline.
+// close stops q accepting events and writes those queued until ctx ends.
+// Each event still queued then is reported, and so is the one being
+// written, if any: it finishes within its own deadline, after close
+// returns, so it may still be written.
 func (q *queue) close(ctx context.Context) {
 	q.mu.Lock()
 	q.closed = true
@@ -115,10 +124,13 @@ func (q *queue) close(ctx context.Context) {
 	case <-ctx.Done():
 	}
 	q.mu.Lock()
-	left := q.items
+	left, writing := q.items, q.writing
 	q.items = nil
 	q.mu.Unlock()
 	for _, ev := range left {
 		q.notWritten(ev.Type, ev.Metadata.AuditID, errQueueClosed)
+	}
+	if writing != nil {
+		q.notWritten(writing.Type, writing.Metadata.AuditID, errInFlightAtClose)
 	}
 }

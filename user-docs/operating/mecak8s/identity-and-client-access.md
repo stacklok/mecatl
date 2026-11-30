@@ -578,8 +578,8 @@ collector picks up with the pod's other output. Each records who acted and for
 whom: session opens and closes, agent registrations, delegations from one
 agent to another, ID-JAG issuance, each gateway call's decision, and the
 dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
-its own records of each API request and each check that the caller owns a
-session. When protected MCP servers are served through the
+its own records of each API request, and of each check that a request's caller
+owns a session the request names. When protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by issuer and token ID, never their values. Keep registration
@@ -683,17 +683,34 @@ the request succeeded:
 - `success`: the request was admitted. Its subjects name the owner
   (`owner_iss` and `owner_id`, the company identity sessions belong to), the
   sign-in subject (`user_iss` and `user_id`), and the client the access token
-  was issued to (`user_client_id`).
-- `denied`: the bearer was refused (`data.code` `bearer_rejected`). The
-  record names no one, because `mecak8s` verified no one.
+  was issued to (`user_client_id`, with the token's issuer in
+  `user_client_iss`).
+- `denied`: the request was refused. With `data.code` `bearer_rejected` the
+  bearer was refused, and the record names no one, because `mecak8s` verified
+  no one. With `rate_limited` the bearer was verified first, so the record
+  names the caller.
 - `error`: the identity provider was unavailable, or the caller ended the
   request first.
 
+An admitted request's `data.access_token.jti` matches `data.source_jti` on the
+broker's `mecatl_session_open` that converted the same token. One token covers
+many requests, so many requests can match one session open:
+
+```sh
+jq -s '(map(select(.type == "mecatl_session_open")) | INDEX(.data.source_jti)) as $open
+       | map(select(.type == "mecatl_api_request" and .outcome == "success"))
+       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
+```
+
 A `mecatl_session_ownership_check` records whether the caller of the request
 in `data.api_request` owns the session in `target.name`: `success`, or
-`denied` when the caller does not. A run of `denied` checks from one owner
-across many sessions is worth investigating. To list which owner reached each
-session, and with which request:
+`denied` when the caller does not. Only a request that names an existing
+session directly records a check. A session ID that does not exist, session
+listings, team lookups, and scheduled tasks record none, so probing unknown
+session IDs leaves only request records. One request can record the same
+check more than once, so count requests, not checks. A run of `denied` checks
+from one owner across many sessions is worth investigating. To list which
+owner reached each session, and with which request:
 
 ```sh
 jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req

@@ -163,6 +163,15 @@ func WithRequest(ctx context.Context, auditID string) context.Context {
 	return context.WithValue(ctx, requestKey{}, auditID)
 }
 
+// WithoutRequest returns ctx serving no API request, for work the server
+// owns after accepting one: what it records references no request.
+func WithoutRequest(ctx context.Context) context.Context {
+	if RequestRecord(ctx) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, requestKey{}, "")
+}
+
 // RequestRecord returns the AuditID of the API request ctx serves; empty
 // when ctx serves none, as for the harness's own work.
 func RequestRecord(ctx context.Context) string {

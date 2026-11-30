@@ -244,14 +244,22 @@ func TestCallerChosenTargetsAreBounded(t *testing.T) {
 	}
 }
 
-// blockingWriter holds every write until release is closed.
+// blockingWriter holds every write until release is closed; entered is
+// closed when the first write starts.
 type blockingWriter struct {
 	release chan struct{}
+	entered chan struct{}
+	once    sync.Once
 	mu      sync.Mutex
 	n       int
 }
 
+func newBlockingWriter() *blockingWriter {
+	return &blockingWriter{release: make(chan struct{}), entered: make(chan struct{})}
+}
+
 func (w *blockingWriter) AppendEvent(ctx context.Context, _ *audit.AuditEvent) error {
+	w.once.Do(func() { close(w.entered) })
 	select {
 	case <-w.release:
 	case <-ctx.Done():
@@ -264,7 +272,7 @@ func (w *blockingWriter) AppendEvent(ctx context.Context, _ *audit.AuditEvent) e
 }
 
 func TestARequestNeverWaitsOnTheDestination(t *testing.T) {
-	w := &blockingWriter{release: make(chan struct{})}
+	w := newBlockingWriter()
 	diag := &diagLog{}
 	r := New(w, Origin{}, diag)
 	done := make(chan struct{})
@@ -294,11 +302,13 @@ func TestARequestNeverWaitsOnTheDestination(t *testing.T) {
 // before anyone was verified fill only part of the queue: once they reach
 // it, an admitted request and an ownership check are still queued.
 func TestRefusalsCannotCrowdOutAdmittedRequests(t *testing.T) {
-	w := &blockingWriter{release: make(chan struct{})}
+	w := newBlockingWriter()
 	diag := &diagLog{}
 	r := New(w, Origin{}, diag)
 	// One being written, then the refusal share full, then one dropped.
-	for range maxQueued - admittedReserve + 2 {
+	r.APIRequest(Request{Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
+	<-w.entered
+	for range maxQueued - admittedReserve + 1 {
 		r.APIRequest(Request{Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
 	}
 	msgs := diag.all()
@@ -317,18 +327,24 @@ func TestRefusalsCannotCrowdOutAdmittedRequests(t *testing.T) {
 	}
 }
 
+// TestCloseReportsWhatItCouldNotWrite pins that Close reports both the
+// events still queued and the one being written when it gives up.
 func TestCloseReportsWhatItCouldNotWrite(t *testing.T) {
-	w := &blockingWriter{release: make(chan struct{})}
+	w := newBlockingWriter()
 	diag := &diagLog{}
 	r := New(w, Origin{}, diag)
-	r.APIRequest(Request{Outcome: audit.OutcomeSuccess})
-	r.APIRequest(Request{Outcome: audit.OutcomeSuccess})
+	writing := r.APIRequest(Request{Outcome: audit.OutcomeSuccess})
+	<-w.entered
+	queued := r.APIRequest(Request{Outcome: audit.OutcomeSuccess})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	r.Close(ctx)
 	close(w.release)
-	if msgs := diag.all(); !strings.Contains(strings.Join(msgs, "\n"), errQueueClosed.Error()) {
-		t.Fatalf("diagnostics = %q, want the unwritten event reported", msgs)
+	msgs := diag.all()
+	if len(msgs) != 2 ||
+		!strings.Contains(msgs[0], queued) || !strings.Contains(msgs[0], errQueueClosed.Error()) ||
+		!strings.Contains(msgs[1], writing) || !strings.Contains(msgs[1], errInFlightAtClose.Error()) {
+		t.Fatalf("diagnostics = %q, want the queued event and the one being written reported", msgs)
 	}
 	r.APIRequest(Request{Outcome: audit.OutcomeSuccess})
 	if msgs := diag.all(); !strings.Contains(msgs[len(msgs)-1], errQueueClosed.Error()) {

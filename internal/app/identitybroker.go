@@ -384,20 +384,16 @@ func (p identityBrokerParts) closeAudit() {
 // shutdown releases the identity broker. AS-1 stops taking requests first,
 // so no open or call queues a record after the drain; then the core sends
 // its queued close and refusal records, and mecak8s's own queued events are
-// written, each reporting any it cannot send in time; and the audit
-// destination closes once nothing records to it.
+// written, both within one drain deadline, each reporting any it cannot
+// send in time; and the audit destination closes once nothing records to it.
 func (p identityBrokerParts) shutdown() {
 	p.release()
-	if p.core != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
-		_ = p.core.Close(drainCtx)
-		cancel()
-	}
-	// mecak8s's events get their own bound, so a slow broker drain does not
-	// leave them none.
 	drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
+	defer cancel()
+	if p.core != nil {
+		_ = p.core.Close(drainCtx)
+	}
 	p.apiAudit.Close(drainCtx)
-	cancel()
 	p.closeAudit()
 }
 
