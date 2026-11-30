@@ -32,12 +32,7 @@ var errIdentityBrokerAuditFileNotRegular = errors.New("the identity broker audit
 //
 // Shortcut: definition-load and agent-instance credential issuance events are not recorded; removed by #2848.
 func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsink.Sink, func(), error) {
-	origin := auditsink.Origin{Deployment: config.Audience, TrustDomain: config.TrustDomain}
-	// The replica is the host, which is the pod in Kubernetes; a host whose
-	// name cannot be read is recorded as unavailable.
-	if host, err := os.Hostname(); err == nil {
-		origin.Replica = host
-	}
+	origin := auditsink.Origin{Replica: auditReplica(), Deployment: config.Audience, TrustDomain: config.TrustDomain}
 	if cfg.identityBrokerAuditWriter != nil {
 		return auditsink.New(cfg.identityBrokerAuditWriter, origin), func() {}, nil
 	}
@@ -66,6 +61,14 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 	}
 	// An *os.File syncs each record before the sink accepts it.
 	return auditsink.New(file, origin), func() { _ = file.Close() }, nil
+}
+
+// auditReplica is the replica audit records are recorded at: the host,
+// which is the pod in Kubernetes. A host whose name cannot be read is
+// recorded as unavailable.
+func auditReplica() string {
+	host, _ := os.Hostname()
+	return host
 }
 
 // auditWriter is a destination of the identity broker's audit records.

@@ -140,7 +140,7 @@ func (f *harnessFixture) mustAuthorize(t *testing.T, req identitybroker.Authoriz
 func (f *harnessFixture) send(ctx context.Context, auth identitybroker.Authorization, req identitybroker.AuthorizeCallRequest, args string) mcpadapter.GatewayAttempt {
 	return mcpadapter.SendGatewayCall(ctx, mcpadapter.GatewayCallRequest{
 		Endpoint: f.as2Resource, HTTPClient: f.vmcpClient(), Token: auth.GatewayToken,
-		OperationID: req.OperationID, AttemptID: auth.AttemptID, Tool: req.Tool,
+		OperationID: req.OperationID, AttemptID: auth.AttemptID, RunID: req.RunID, Tool: req.Tool,
 		Arguments: json.RawMessage(args), ArgumentsSHA256: req.ArgumentsSHA256, SendBy: auth.ExpiresAt,
 		HashArguments: func(raw json.RawMessage) (string, error) { return callbinding.ArgumentsSHA256(raw) },
 	})
@@ -596,7 +596,7 @@ func TestSpentTokenIsNotPresentedAfterItsSendBy(t *testing.T) {
 	}}
 	a := mcpadapter.SendGatewayCall(t.Context(), mcpadapter.GatewayCallRequest{
 		Endpoint: f.as2Resource, HTTPClient: &http.Client{Transport: held}, Token: auth.GatewayToken,
-		OperationID: req.OperationID, AttemptID: auth.AttemptID, Tool: req.Tool,
+		OperationID: req.OperationID, AttemptID: auth.AttemptID, RunID: req.RunID, Tool: req.Tool,
 		Arguments: json.RawMessage(`{"a":7}`), ArgumentsSHA256: req.ArgumentsSHA256, SendBy: auth.ExpiresAt,
 		HashArguments: func(raw json.RawMessage) (string, error) { return callbinding.ArgumentsSHA256(raw) },
 	})

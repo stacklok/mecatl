@@ -391,7 +391,7 @@ func TestRequireEarlierOpen(t *testing.T) {
 	}
 	for name, ctx := range map[string]context.Context{
 		"no user request":   session.WithPrincipal(t.Context(), mcpAuthorizationOwner),
-		"server-owned work": withoutRequestAccessToken(withToken()),
+		"server-owned work": detachFromRequest(withToken()),
 	} {
 		if err := f.svc.requireEarlierOpen(ctx, sess); err != nil {
 			t.Errorf("%s: %v, want nil", name, err)

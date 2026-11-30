@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
@@ -31,32 +32,35 @@ func TestRequestAccessTokenEndsWithTheRequest(t *testing.T) {
 	}
 }
 
+// TestServerOwnedContextsHaveNoAccessToken pins that work the server owns
+// after a request neither holds the request's access token nor records its
+// ownership checks against the request's audit record.
 func TestServerOwnedContextsHaveNoAccessToken(t *testing.T) {
-	ctx, done := withRequestAccessToken(t.Context(), internalToken)
+	ctx, done := withRequestAccessToken(apiaudit.WithRequest(t.Context(), "req-1"), internalToken)
 	defer done()
 
-	if plain := t.Context(); withoutRequestAccessToken(plain) != plain {
+	if plain := t.Context(); detachFromRequest(plain) != plain {
 		t.Fatal("stripping a context with no token changed it")
 	}
-	if !accessTokenFromRequest(withoutRequestAccessToken(ctx)).IsZero() {
-		t.Fatal("withoutRequestAccessToken kept the token")
+	if d := detachFromRequest(ctx); !accessTokenFromRequest(d).IsZero() || apiaudit.RequestRecord(d) != "" {
+		t.Fatal("detachFromRequest kept the token or the request's audit record")
 	}
 
 	detached, cancel := (&Service{}).detachedControlContext(ctx)
 	defer cancel()
-	if !accessTokenFromRequest(detached).IsZero() {
-		t.Fatal("detachedControlContext kept the request's token")
+	if !accessTokenFromRequest(detached).IsZero() || apiaudit.RequestRecord(detached) != "" {
+		t.Fatal("detachedControlContext kept the request's token or audit record")
 	}
 
 	st := &runState{}
 	st.recordExactApprovalContext(ctx, "ask-1")
-	if !accessTokenFromRequest(st.exactApprovalContexts["ask-1"]).IsZero() {
-		t.Fatal("recordExactApprovalContext kept the request's token")
+	if approval := st.exactApprovalContexts["ask-1"]; !accessTokenFromRequest(approval).IsZero() || apiaudit.RequestRecord(approval) != "" {
+		t.Fatal("recordExactApprovalContext kept the request's token or audit record")
 	}
 
 	// The request itself still has its token.
-	if accessTokenFromRequest(ctx).Value() != internalBearer {
-		t.Fatal("stripping a derived context removed the request's token")
+	if accessTokenFromRequest(ctx).Value() != internalBearer || apiaudit.RequestRecord(ctx) != "req-1" {
+		t.Fatal("stripping a derived context removed the request's token or audit record")
 	}
 }
 

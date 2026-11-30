@@ -285,13 +285,13 @@ func (g *gatewayCall) releaseUnlessSent(ctx context.Context) {
 
 func (g *gatewayCall) send(ctx context.Context, auth identitybroker.Authorization) mcpadapter.GatewayAttempt {
 	gw := g.r.gateway
-	// Shortcut: the request carries no run ID in trace headers; removed by #2566 (audit records and delivery, which passes the run ID in trace headers).
 	a := g.r.sendGateway(ctx, mcpadapter.GatewayCallRequest{
 		Endpoint:        gw.Endpoint(),
 		HTTPClient:      gw.HTTPClient(),
 		Token:           auth.GatewayToken,
 		OperationID:     g.op,
 		AttemptID:       auth.AttemptID,
+		RunID:           g.agentRun.ID,
 		Tool:            g.tool,
 		Arguments:       g.args,
 		ArgumentsSHA256: g.hash,

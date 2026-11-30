@@ -758,12 +758,12 @@ Usage: mecak8s [flags]
         File holding AS-2's client secret at the identity provider. Empty makes AS-2 a
         public client there. Requires --identity-broker-as2-upstream-client-id
   --identity-broker-audit-file string
-        Absolute path of the file the identity broker's audit records and the embedded
-        MCP gateway's audit events are appended to, one toolhive-core audit event per
-        line; each broker record is synced to it before the broker acts on it, while
-        the embedded gateway's events are not. Ship the file to storage this process
-        cannot change. Empty writes them to standard output. Only allowed with --
-        enable-identity-broker
+        Absolute path of the file the identity broker's audit records, mecak8s's own
+        API request and session ownership records, and the embedded MCP gateway's audit
+        events are appended to, one toolhive-core audit event per line; each broker
+        record is synced to it before the broker acts on it, while the others are not.
+        Ship the file to storage this process cannot change. Empty writes them to
+        standard output. Only allowed with --enable-identity-broker
   --identity-broker-config string
         JSON file the identity broker reads its configuration from: the agent trust
         domain, the broker audience, and the paths of its keys (the agent issuer key,

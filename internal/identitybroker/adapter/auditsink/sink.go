@@ -23,7 +23,7 @@ const (
 	Component = "mecatl-broker"
 	// Profile names the AuditEvent profile and its version, in
 	// Metadata.Extra["mecatl.profile"].
-	Profile = "mecatl-agent-identity/1"
+	Profile = identitybroker.AuditProfile
 )
 
 // Origin says where the sink records: the recording replica, the deployment,
@@ -83,6 +83,20 @@ func (s *Sink) Record(ctx context.Context, rec identitybroker.Record) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotWritten, err)
 	}
+	return s.write(ctx, ev, true)
+}
+
+// AppendEvent writes ev, an event another Mecatl component built in the
+// profile, to the sink's destination, one record at a time with the broker's
+// own, so records sharing a destination never interleave. It does not sync
+// the destination, so it is for an event nothing waits on: the next record
+// synced makes ev durable too. It returns as Record does.
+func (s *Sink) AppendEvent(ctx context.Context, ev *audit.AuditEvent) error {
+	return s.write(ctx, ev, false)
+}
+
+// write writes ev, and syncs the destination after it when sync is set.
+func (s *Sink) write(ctx context.Context, ev *audit.AuditEvent, sync bool) error {
 	select {
 	case s.turn <- struct{}{}:
 	case <-ctx.Done():
@@ -97,7 +111,7 @@ func (s *Sink) Record(ctx context.Context, rec identitybroker.Record) error {
 	done := make(chan error, 1)
 	go func() {
 		defer func() { <-s.turn }()
-		done <- s.dest.write(func() { ev.LogTo(context.WithoutCancel(ctx), s.logger, audit.LevelAudit) })
+		done <- s.dest.write(func() { ev.LogTo(context.WithoutCancel(ctx), s.logger, audit.LevelAudit) }, sync)
 	}()
 	select {
 	case err := <-done:
@@ -131,8 +145,8 @@ type destination struct {
 var errNothingWritten = errors.New("the audit logger wrote nothing")
 
 // write runs log, which writes one record through the logger, and returns
-// the error of that record's write and sync.
-func (d *destination) write(log func()) error {
+// the error of that record's write and, when sync is set, its sync.
+func (d *destination) write(log func(), sync bool) error {
 	d.err, d.wrote = nil, false
 	log()
 	switch {
@@ -140,7 +154,7 @@ func (d *destination) write(log func()) error {
 		return d.err
 	case !d.wrote:
 		return errNothingWritten
-	case d.sync != nil:
+	case sync && d.sync != nil:
 		return d.sync.Sync()
 	}
 	return nil

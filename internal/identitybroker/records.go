@@ -26,8 +26,31 @@ const (
 	TypeToolDispatch       = "mecatl_tool_dispatch"
 	TypeToolOutcome        = "mecatl_tool_outcome"
 	TypeToolReportRejected = "mecatl_tool_report_rejected"
-	mecak8sComponent       = "mecak8s"
 )
+
+// The AuditEvent profile every Mecatl producer records in (audit.md,
+// "AuditEvent profile"): its name and version, and its Metadata.Extra keys.
+// The broker's sink and mecak8s's own recorder both write them.
+const (
+	// AuditProfile names the profile and its version, in
+	// Metadata.Extra["mecatl.profile"].
+	AuditProfile = "mecatl-agent-identity/1"
+
+	ExtraProfile     = "mecatl.profile"
+	ExtraProvenance  = "mecatl.provenance"
+	ExtraOccurredAt  = "mecatl.occurred_at"
+	ExtraClock       = "mecatl.clock"
+	ExtraOperationID = "mecatl.operation_id"
+	ExtraAttemptID   = "mecatl.attempt_id"
+	ExtraSupersedes  = "mecatl.supersedes"
+	ExtraReplica     = "mecatl.replica"
+	ExtraDeployment  = "mecatl.deployment"
+	ExtraTrustDomain = "mecatl.trust_domain"
+)
+
+// ComponentMecak8s is mecak8s as a recording component: the Component of its
+// own audit events, and the component ProvenanceReportedByMecak8s names.
+const ComponentMecak8s = "mecak8s"
 
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
@@ -97,7 +120,7 @@ const (
 	ProvenanceUnavailable SubjectProvenance = "unavailable"
 	// ProvenanceReportedByMecak8s marks a subject mecak8s reported and the
 	// broker did not verify.
-	ProvenanceReportedByMecak8s SubjectProvenance = "reported:" + mecak8sComponent
+	ProvenanceReportedByMecak8s SubjectProvenance = "reported:" + ComponentMecak8s
 )
 
 // ProvenanceFromRecord marks a subject taken from the retained record auditID.

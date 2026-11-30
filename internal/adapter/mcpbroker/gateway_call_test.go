@@ -563,9 +563,13 @@ func TestGatewayCallSendsTokenAndMeta(t *testing.T) {
 			t.Fatalf("message %+v lacks the operation _meta", c)
 		}
 	}
+	// Every request names the call's run in its trace headers.
 	for _, r := range f.wire.requests() {
 		if r.header.Get("Authorization") != "Bearer gateway-token-1" {
 			t.Fatalf("request sent with Authorization %q", r.header.Get("Authorization"))
+		}
+		if got := r.header.Get("Baggage"); got != "mecatl.run_id="+gatewayTestRun {
+			t.Fatalf("request sent with baggage %q, want the run %q", got, gatewayTestRun)
 		}
 	}
 	// The call is claimed: it is never sent again.

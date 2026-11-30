@@ -599,13 +599,14 @@ JSON audit event per line in the toolhive-core audit format, which your log
 collector picks up with the pod's other output. Each records who acted and for
 whom: session opens and closes, agent registrations, delegations from one
 agent to another, ID-JAG issuance, each gateway call's decision, and the
-dispatch and result `mecak8s` reports for each call attempt. When
-protected MCP servers are served through the
+dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
+its own records of each API request, and of each check that a request's caller
+owns a session the request names. When protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
-credentials only by issuer and token ID, never their values. Keep registration
-and delegation events at least as long as any event that refers to them:
-later events name them by their `audit_id`.
+credentials only by token ID, and issuer where recorded, never their values.
+Keep registration and delegation events at least as long as any event that
+refers to them: later events name them by their `audit_id`.
 
 The broker waits until a record is written before it opens a session, admits
 an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
@@ -623,17 +624,24 @@ from starting:
 - A new helper or team member whose first registration or delegation report
   fails does not run.
 
-Closes and refusals take effect without waiting. The broker sends their records
-in the background, and `mecak8s` logs any it could not deliver.
+Closes and refusals take effect without waiting, and so do API requests. The
+broker sends their records, and `mecak8s` its own, in the background, and
+`mecak8s` logs any it could not deliver.
 
 A log shipper reading standard output can drop records under load or when it
 restarts. To have the broker's records on disk before it acts, pass
 `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
 volume at that path. The broker syncs each of its records to the file before
-it acts, so a call's decision is on disk before the call is sent. The embedded
-MCP gateway's events go to the same file but are not synced, so a crash can
-lose its most recent ones. `mecak8s` can still change the file, so have a
-collector ship it promptly to storage that `mecak8s` cannot change.
+it acts, so a call's decision is on disk before the call is sent. `mecak8s`'s
+own records and the embedded MCP gateway's events go to the same file without
+a sync of their own, so a crash can lose the most recent ones. `mecak8s` can
+still change the file, so have a collector ship it promptly to storage that
+`mecak8s` cannot change.
+
+`mecak8s` records every request that reaches its API, refused ones included, so
+audit volume grows with unauthenticated traffic. Rate-limit that traffic in the
+service mesh or ingress in front of `mecak8s`; when its own queue of records is
+full, `mecak8s` drops refused requests first and logs each record it drops.
 
 #### Read the records
 
@@ -658,6 +666,32 @@ call and issued its gateway token. It does not mean the call ran. The MCP
 gateway's events (`component` `vmcp-server`) record whether the gateway served
 the request; a tool that failed inside a successful response is still
 `success` there.
+
+Each gateway event of a request the gateway admitted names the gateway token it
+accepted and the call that token was issued for, both taken from the token AS-2
+signed. Join a
+gateway event to its decision by these fields rather than by agent, tool, and
+time, which can match two calls an agent makes at once:
+
+|Gateway event|Broker decision|Names|
+|-|-|-|
+|`subjects.gateway_token_jti`|`data.gateway_token.jti`|One attempt of one call|
+|`subjects.operation_id`|`metadata.extra["mecatl.operation_id"]`|The call, across its attempts|
+
+A retried call keeps its operation ID and gets a new gateway token for each
+attempt. A listing event has no operation ID, so join it by token ID only. A
+decision with `data.gateway_token_unreferenced` set names no token ID, so join
+its gateway event by operation ID. To pair each gateway event with its
+decision by token ID:
+
+```sh
+jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
+                   and .data.gateway_token.jti))
+        | INDEX(.data.gateway_token.jti)) as $decision
+       | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
+       | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
+              type, outcome, operation: .subjects.operation_id})' audit.log
+```
 
 The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
 attempt the broker issued, and the broker records it as a
@@ -690,7 +724,54 @@ malformed. It describes the report, not the call.
 An outcome with `data.late_result` set adds to the `unknown` outcome whose
 `audit_id` is in `data.follows`. It does not replace that record.
 
-`metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
+Records with `component` `mecak8s` come from the API in front of the broker. A
+`mecatl_api_request` records whether `mecak8s` admitted a request, not whether
+the request succeeded:
+
+- `success`: the request was admitted. Its subjects name the owner
+  (`owner_iss` and `owner_id`, the company identity sessions belong to), the
+  sign-in subject (`user_iss` and `user_id`), and the client the access token
+  was issued to (`user_client_id`, with the token's issuer in
+  `user_client_iss`).
+- `denied`: the request was refused. With `data.code` `bearer_rejected` the
+  bearer was refused, and the record names no one, because `mecak8s` verified
+  no one. With `rate_limited` the bearer was verified first, so the record
+  names the caller.
+- `error`: the identity provider was unavailable, or the caller ended the
+  request first.
+
+An admitted request's `data.access_token.jti` matches `data.source_jti` on the
+broker's successful `mecatl_session_open` with `data.kind` `converted`, the
+open that converted the same token. Refused opens and later opens with the same
+token carry that `source_jti` too, so match only the converting open. One
+token covers many requests, so many requests can match one session open:
+
+```sh
+jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
+                   and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
+       | map(select(.type == "mecatl_api_request" and .outcome == "success"))
+       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
+```
+
+A `mecatl_session_ownership_check` records whether the caller of the request
+in `data.api_request` owns the session in `target.name`: `success`, or
+`denied` when the caller does not. Only a request that names an existing
+session directly records a check. A session ID that does not exist, session
+listings, team lookups, and scheduled tasks record none, so probing unknown
+session IDs leaves only request records. One request can record the same
+check more than once, so count requests, not checks. A run of `denied` checks
+from one owner across many sessions is worth investigating. To list which
+owner reached each session, and with which request:
+
+```sh
+jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
+       | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
+       | map({session: .target.name, owner: .subjects.owner_id,
+              request: $req[.data.api_request].target})' audit.log
+```
+
+`metadata.extra["mecatl.provenance"]` says how the recording component knows
+each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
 verified record), `reported:mecak8s`, or `unavailable`.
 

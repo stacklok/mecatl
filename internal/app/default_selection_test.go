@@ -120,8 +120,8 @@ func TestResolveDeploymentDefaultUsesProviderModelFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve fallback: %v", err)
 	}
-	if provider != providerOpenRouter || model != "openai/gpt-5" {
-		t.Fatalf("fallback = (%q, %q), want (%q, %q)", provider, model, providerOpenRouter, "openai/gpt-5")
+	if provider != providerOpenRouter || model != "openai/gpt-6.2-sol" {
+		t.Fatalf("fallback = (%q, %q), want (%q, %q)", provider, model, providerOpenRouter, "openai/gpt-6.2-sol")
 	}
 }
 

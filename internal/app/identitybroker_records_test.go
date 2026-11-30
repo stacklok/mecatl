@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
@@ -110,6 +111,33 @@ func TestShutdownSendsTheIdentityBrokersQueuedRecords(t *testing.T) {
 	closes := readAudit(t, g.auditFile, identitybroker.TypeSessionClose)
 	if len(closes) != 1 || closes[0].data()["session_id"] != s.ID {
 		t.Fatalf("close events after shutdown = %v, want the close of %s", closes, s.ID)
+	}
+}
+
+// TestShutdownWritesMecak8sQueuedEvents pins that Built.Close waits for
+// mecak8s's queued events to be written before it returns: an event still
+// being written at shutdown reaches the destination.
+func TestShutdownWritesMecak8sQueuedEvents(t *testing.T) {
+	dest := &gatedWriter{}
+	gate := make(chan struct{})
+	dest.set("", apiaudit.TypeAPIRequest, gate)
+	g := buildWithRealAS1(t, false, nil, func(cfg *Config) { cfg.identityBrokerAuditWriter = dest })
+	request := g.built.APIAudit.APIRequest(apiaudit.Request{Transport: "grpc", Method: "/m", Outcome: "success"})
+	<-dest.held
+	// The destination accepts the event only after Close has started.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		close(gate)
+	}()
+	g.built.Close()
+	var written []string
+	for _, ev := range dest.events(t) {
+		if ev.str("type") == apiaudit.TypeAPIRequest {
+			written = append(written, ev.str("audit_id"))
+		}
+	}
+	if request == "" || !slices.Equal(written, []string{request}) {
+		t.Fatalf("API request events when Close returned = %v, want %q", written, request)
 	}
 }
 
