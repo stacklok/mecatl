@@ -87,10 +87,11 @@ type sessionTable struct {
 //
 // The mark is in memory, per replica, and time-limited, so an open on a
 // replica that did not serve the close, after a restart, or more than
-// hostClosedLifetime after the close still gets a broker session, holding a
-// live refresh token nothing closes before its hard expiry. Nothing reaches
-// it, as mecak8s never opens a deleted host session; the design accepts this
-// for the first release (credentials-and-lifecycle.md, broker check 4).
+// hostClosedLifetime after the close still gets a broker session and, if it
+// converted a token, a live refresh token nothing closes before its hard
+// expiry. Nothing reaches it, as mecak8s never opens a deleted host session;
+// the design accepts this for the first release (credentials-and-lifecycle.md,
+// broker check 4).
 // Session state shared across replicas and restarts (#2805, #2563) would
 // narrow it to the time limit.
 const hostClosedLifetime = 5 * time.Minute
