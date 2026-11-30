@@ -61,7 +61,7 @@ For the **`v1-` execution-template contract**, preserve these runtime requiremen
 | Executor compatibility | Keep `/mecatl-executor` from the selected release. The provider calls the executor's private gRPC server, which has no separate version negotiation. Pair provider and executor from the same release and requalify upgrades rather than assuming cross-release helper compatibility. |
 | Identity | The Pod runs as UID **65532**, GID **65532**, with filesystem group **65532**. Added programs must be executable by that identity without privilege escalation or Linux capabilities. |
 | Startup | The provider overrides the image entrypoint and runs `/mecatl-executor serve` as the container's main process, listening on TCP port 7443, with readiness on port 7444. Kubernetes restarts the container in the same Pod if the server exits. Keep `/bin/sh`; foreground commands use it. |
-| Writable paths | `/workspace` is the retained workspace PVC; `/tmp` is a size-bounded ephemeral `emptyDir`. The image root filesystem is read-only. Put caches and generated files on those writable mounts, and install utilities into the image at build time. Image contents under the mount points are hidden by the mounts. |
+| Writable paths | `/workspace` is the persistent workspace PVC; `/tmp` is a size-bounded ephemeral `emptyDir`. The image root filesystem is read-only. Put caches and generated files on those writable mounts, and install utilities into the image at build time. Image contents under the mount points are hidden by the mounts. |
 | Foreground commands | The executor invokes `/bin/sh -c` in `/workspace` with only `HOME=/workspace`, `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, `TMPDIR=/tmp`, and `GOTMPDIR=/tmp`. Image `ENV` additions and provider credentials are not inherited by these commands. |
 
 Add utilities without replacing the executor. For example, after replacing the
@@ -119,7 +119,9 @@ uses the same generator; the two-argument form below accepts your own reviewed
 recipes without fixture-specific image substitution.
 
 Create `recipes.yaml`. Each `recipes.<ID>` entry contains execution fields plus
-`maxEnvironments` and optional `display` metadata. Replace the placeholders:
+`maxEnvironments`, optional `display` metadata, and an optional
+`workspaceRetention` of `Retain` or `Delete`, the default. Replace the
+placeholders:
 
 ```yaml
 recipes:
@@ -201,7 +203,7 @@ templates:
 
 `maxEnvironments` is a required positive integer at the template-ID level.
 Quota, display, `deprecated`, `revoked`, and
-[`workspaceRetention`](execution-provider-lifecycle.md#reclaim-unreferenced-workspaces-automatically)
+[`workspaceRetention`](execution-provider-lifecycle.md#choose-workspace-retention)
 are adjustable policy or metadata; they are outside the immutable execution
 recipe hash. Keep the emitted revision identity rather than hashing YAML
 yourself. A default must name a selectable revision. Omit `default` only when
@@ -613,8 +615,9 @@ network access.
 
 This smoke test checks file operations, the added utility, approvals, and
 same-session reattachment. It is not production qualification, a fencing proof,
-or a test of node-loss recovery. Keep the test workspace until its evidence is
-reviewed; on a `Retain` revision, session deletion keeps the PVC. Use the
+or a test of node-loss recovery. Keep the test session until its evidence is
+reviewed; deleting it deletes its workspace unless the revision sets `Retain`.
+Use the
 [lifecycle procedure](execution-provider-lifecycle.md#replace-or-retire-an-executor)
 for deliberate retirement and storage deletion.
 

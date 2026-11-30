@@ -17,7 +17,7 @@ func reconcilerOperationID(env *unstructured.Unstructured, kind string) string {
 }
 
 // reclaimRetiredWorkspace admits DeleteRetiredEnvironment for a retired,
-// unreferenced environment whose revision sets workspaceRetention: Delete.
+// unreferenced environment whose revision uses workspaceRetention: Delete.
 func (r *Reconciler) reclaimRetiredWorkspace(
 	ctx context.Context,
 	env *unstructured.Unstructured,
@@ -98,7 +98,7 @@ type unreferencedRetirement struct {
 }
 
 // reconcileUnreferenced admits RetireEnvironment for a healthy, idle,
-// unreferenced environment whose revision sets workspaceRetention: Delete, and
+// unreferenced environment whose revision uses workspaceRetention: Delete, and
 // otherwise maintains ReclaimBlocked.
 func (r *Reconciler) reconcileUnreferenced(
 	ctx context.Context,

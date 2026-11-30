@@ -15,8 +15,9 @@ import (
 
 const workspaceDeleteTemplate = "workspace-delete"
 
-// The workspace-delete recipe allows one environment, so the second round also
-// proves the first released its capacity slot.
+// The workspace-delete recipe omits workspaceRetention to exercise the default
+// and allows one environment, so the second round also proves the first
+// released its capacity slot.
 func TestKindExecutionProductionWorkspaceRetentionDelete(t *testing.T) {
 	state, kubeconfig, ctx, cancel := requireProduction(t)
 	defer cancel()

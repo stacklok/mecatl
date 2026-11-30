@@ -214,25 +214,31 @@ func (f *retireFixture) requireUntouched(t *testing.T) {
 }
 
 func TestLastReferenceRemovalRetiresAndDeletesWorkspace(t *testing.T) {
+	policies := map[string]func(*testing.T) *Profiles{
+		"declared": func(*testing.T) *Profiles { return retentionProfiles(WorkspaceDelete) },
+		"absent":   absentRetentionProfiles,
+	}
 	for name, steps := range map[string][]string{
 		"session deleted": {"commit", "prepare", "confirm"},
 		"create aborted":  {"abort"},
 		"released":        {"commit", "release"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRetireFixture(t, retentionProfiles(WorkspaceDelete), true)
-			f.do(t, steps...)
-			f.requireRetiredAndDeleted(t)
-			admissions := 0
-			for _, record := range f.diag.records {
-				if strings.HasPrefix(record, "unreferenced environment retirement admitted") {
-					admissions++
+		for policy, profiles := range policies {
+			t.Run(policy+"/"+name, func(t *testing.T) {
+				f := newRetireFixture(t, profiles(t), true)
+				f.do(t, steps...)
+				f.requireRetiredAndDeleted(t)
+				admissions := 0
+				for _, record := range f.diag.records {
+					if strings.HasPrefix(record, "unreferenced environment retirement admitted") {
+						admissions++
+					}
 				}
-			}
-			if admissions != 1 {
-				t.Fatalf("admission records=%v", f.diag.records)
-			}
-		})
+				if admissions != 1 {
+					t.Fatalf("admission records=%v", f.diag.records)
+				}
+			})
+		}
 	}
 }
 
@@ -312,7 +318,7 @@ func TestReferencedEnvironmentIsNotRetired(t *testing.T) {
 		"cancelled delete": {deleting, []string{"commit", "prepare", "cancel"}},
 		"remaining fork":   {deleting, []string{"commit", "fork", "prepare", "confirm"}},
 		"retain revision":  {retentionProfiles(WorkspaceRetain), []string{"abort"}},
-		"absent retention": {testProfiles(), []string{"abort"}},
+		"absent published": {absentRetentionProfiles(t), []string{"commit"}},
 		"retain released":  {retentionProfiles(WorkspaceRetain), []string{"commit", "release"}},
 	}
 	for name, tc := range cases {

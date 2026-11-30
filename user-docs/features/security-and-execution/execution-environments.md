@@ -200,12 +200,12 @@ to free capacity.
 ### Workspace retention and administrator recovery
 
 A template revision's `workspaceRetention` policy decides what happens to an
-environment after its last session reference is removed. `Retain`, the default,
-keeps the environment and its workspace PVC. With `Delete`, the provider retires
-the executor of a healthy environment that is ready or recovered and deletes its
-PVC and `ExecutionEnvironment`. An environment it can't reclaim gets a `ReclaimBlocked`
-condition; see
-[Reclaim unreferenced workspaces automatically](/operating/mecak8s/execution-provider-lifecycle.md#reclaim-unreferenced-workspaces-automatically).
+environment after its last session reference is removed. With `Delete`, the
+default, the provider retires the executor of a healthy environment that is
+ready or recovered and deletes its PVC and `ExecutionEnvironment`. `Retain` keeps
+the environment and its workspace PVC. An environment the provider can't reclaim
+gets a `ReclaimBlocked` condition; see
+[Choose workspace retention](/operating/mecak8s/execution-provider-lifecycle.md#choose-workspace-retention).
 Uninstalling the chart or deleting the provider doesn't delete a workspace PVC.
 
 Executor replacement and retirement are private, mutually authenticated
