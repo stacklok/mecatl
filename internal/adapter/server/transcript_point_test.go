@@ -15,8 +15,11 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
+	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -35,15 +38,29 @@ func callTurn(id session.ToolCallID, text string) []session.Message {
 }
 
 // pointFixture is Alice's session whose current transcript holds the call
-// "toolu_now", and whose event log keeps one compaction archive holding the
-// call "toolu_compacted", which compaction removed from the transcript.
+// "toolu_now", and whose event log keeps two compaction archives: the first
+// holds the call "toolu_compacted", which compaction removed from the
+// transcript, and the second, later one does not.
 type pointFixture struct {
 	svc  *server.Service
 	sess *session.Session
 	ctx  context.Context
 }
 
-func newPointFixture(t *testing.T, eventLog bool) pointFixture {
+// The event logs a pointFixture can have.
+type pointLog int
+
+const (
+	noEventLog     pointLog = iota
+	sessionLog              // the store's own log, deleted with the session
+	independentLog          // a log that outlives its sessions
+	failingLog              // the store's own log, failing to read
+)
+
+// otherIncarnation is a well-formed incarnation no fixture session has.
+var otherIncarnation = session.NewIncarnationID()
+
+func newPointFixture(t *testing.T, logKind pointLog) pointFixture {
 	t.Helper()
 	ctx := context.Background()
 	store := memstore.New()
@@ -60,19 +77,36 @@ func newPointFixture(t *testing.T, eventLog bool) pointFixture {
 		t.Fatal(err)
 	}
 	var log port.EventLog
-	if eventLog {
+	switch logKind {
+	case sessionLog, independentLog:
 		mem := memstore.NewEventLog()
-		if err := mem.Append(ctx, sess.ID, session.Event{Type: session.EvUserPrompt, Text: "look it up"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := mem.Append(ctx, sess.ID, session.Event{
-			Type: session.EvCompactionArchive, CompactionArchive: &session.CompactionArchivePayload{Replaced: archived},
-		}); err != nil {
-			t.Fatal(err)
+		later := append(append([]session.Message{}, current...), session.NewUserMessage("and again"))
+		for _, ev := range []session.Event{
+			{Type: session.EvUserPrompt, Text: "look it up"},
+			{Type: session.EvCompactionArchive, CompactionArchive: &session.CompactionArchivePayload{Replaced: archived}},
+			{Type: session.EvUserPrompt, Text: "and again"},
+			{Type: session.EvCompactionArchive, CompactionArchive: &session.CompactionArchivePayload{Replaced: later}},
+		} {
+			if err := mem.Append(ctx, sess.ID, ev); err != nil {
+				t.Fatal(err)
+			}
 		}
 		log = mem
+	case failingLog:
+		log = brokenActivityLog{reads: &atomic.Int32{}}
 	}
-	svc := newTranscriptService(t, store, log, true, &atomic.Int32{}, nil)
+	svc, err := newPlacementTestService(server.Config{
+		Engine:                     agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
+		Store:                      store,
+		EventLog:                   log,
+		EventLogDeletedWithSession: logKind == sessionLog || logKind == failingLog,
+		OwnershipEnforced:          true,
+		Diagnostics:                &recordingDiagnostics{},
+		Now:                        func() time.Time { return time.Unix(1, 0) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return pointFixture{svc: svc, sess: sess, ctx: session.WithPrincipal(ctx, pointAlice)}
 }
 
@@ -82,7 +116,7 @@ func newPointFixture(t *testing.T, eventLog bool) pointFixture {
 // keeps it; and to no conversation when the session has another incarnation.
 func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 	for name, tc := range map[string]struct {
-		eventLog      bool
+		eventLog      pointLog
 		ref           server.TranscriptReference
 		status, text  string
 		messages      int
@@ -94,21 +128,31 @@ func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 		"in the transcript, same incarnation": {
 			ref: server.TranscriptReference{Incarnation: "<current>", ToolCallID: "toolu_now"}, status: server.PointInTranscript, text: "searching again", messages: 3,
 		},
-		"compacted, in the archive": {
-			eventLog: true, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"},
+		"compacted, in the earlier of two archives": {
+			eventLog: sessionLog, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"},
 			status: server.PointInCompactionArchive, text: "searching earlier", messages: 3, archivedIndex: true,
 		},
 		"compacted, no event log": {
 			ref: server.TranscriptReference{ToolCallID: "toolu_compacted"}, status: server.PointNotKept, messages: 3,
 		},
+		// An archive in a log that outlives its sessions may be a deleted
+		// session's, saved again under the same ID, so it is not followed.
+		"compacted, event log independent of the store": {
+			eventLog: independentLog, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"}, status: server.PointNotKept, messages: 3,
+		},
+		// The event log is not authoritative: a failed read answers not
+		// kept rather than failing the transcript.
+		"compacted, event log fails to read": {
+			eventLog: failingLog, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"}, status: server.PointNotKept, messages: 3,
+		},
 		"never made": {
-			eventLog: true, ref: server.TranscriptReference{ToolCallID: "toolu_other"}, status: server.PointNotKept, messages: 3,
+			eventLog: sessionLog, ref: server.TranscriptReference{ToolCallID: "toolu_other"}, status: server.PointNotKept, messages: 3,
 		},
 		"another incarnation": {
-			eventLog: true, ref: server.TranscriptReference{Incarnation: "inc_earlier", ToolCallID: "toolu_now"}, status: server.PointOtherIncarnation,
+			eventLog: sessionLog, ref: server.TranscriptReference{Incarnation: otherIncarnation, ToolCallID: "toolu_compacted"}, status: server.PointOtherIncarnation,
 		},
 		"another incarnation, no call": {
-			ref: server.TranscriptReference{Incarnation: "inc_earlier"}, status: server.PointOtherIncarnation,
+			ref: server.TranscriptReference{Incarnation: otherIncarnation}, status: server.PointOtherIncarnation,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,12 +188,12 @@ func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 // TestATranscriptReferenceDoesNotWidenAccess pins that a reference opens
 // nothing the session's owner could not: Bob gets not found, as without one.
 func TestATranscriptReferenceDoesNotWidenAccess(t *testing.T) {
-	f := newPointFixture(t, true)
+	f := newPointFixture(t, sessionLog)
 	for _, ref := range []server.TranscriptReference{
 		{ToolCallID: "toolu_now"},
 		{ToolCallID: "toolu_compacted"},
 		{Incarnation: f.sess.Incarnation(), ToolCallID: "toolu_now"},
-		{Incarnation: "inc_earlier"},
+		{Incarnation: otherIncarnation},
 	} {
 		got, err := f.svc.GetTranscript(session.WithPrincipal(context.Background(), pointBob), f.sess.ID, ref)
 		if got != nil || !errors.Is(err, server.ErrNotFound) {
@@ -161,7 +205,7 @@ func TestATranscriptReferenceDoesNotWidenAccess(t *testing.T) {
 // TestATranscriptPointOnBothTransports pins that gRPC and HTTP take the same
 // reference, answer with the same point, and refuse a malformed one.
 func TestATranscriptPointOnBothTransports(t *testing.T) {
-	f := newPointFixture(t, true)
+	f := newPointFixture(t, sessionLog)
 	grpcResp, err := server.NewHarnessServer(f.svc).GetSessionTranscript(f.ctx, &mecatlv1.GetSessionTranscriptRequest{
 		SessionId: string(f.sess.ID), Incarnation: string(f.sess.Incarnation()), ToolCallId: "toolu_compacted",
 	})
@@ -175,6 +219,7 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 	}
 	for _, req := range []*mecatlv1.GetSessionTranscriptRequest{
 		{SessionId: string(f.sess.ID), Incarnation: string(f.sess.Incarnation()), ToolCallId: "toolu now"},
+		{SessionId: string(f.sess.ID), Incarnation: "inc_earlier", ToolCallId: "toolu_now"},
 		// A tool call ID alone could match a conversation saved later
 		// under the same session ID.
 		{SessionId: string(f.sess.ID), ToolCallId: "toolu_now"},
@@ -201,7 +246,7 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 		}
 		return resp
 	}
-	resp := get("incarnation=inc_earlier&tool_call_id=toolu_now")
+	resp := get("incarnation=" + string(otherIncarnation) + "&tool_call_id=toolu_now")
 	defer resp.Body.Close()
 	var body mecatlv1.GetSessionTranscriptResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
@@ -210,11 +255,47 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body.GetPoint().GetStatus() != server.PointOtherIncarnation || len(body.GetMessages()) != 0 {
 		t.Fatalf("HTTP point = %d %+v", resp.StatusCode, &body)
 	}
-	for _, query := range []string{"incarnation=inc_earlier&tool_call_id=toolu%01", "tool_call_id=toolu_now"} {
+	for _, query := range []string{
+		"incarnation=" + string(f.sess.Incarnation()) + "&tool_call_id=toolu%01",
+		"tool_call_id=toolu_now",
+		"incarnation=inc_earlier",
+	} {
 		bad := get(query)
 		_ = bad.Body.Close()
 		if bad.StatusCode != http.StatusBadRequest {
 			t.Fatalf("HTTP %s = %d, want 400", query, bad.StatusCode)
 		}
+	}
+}
+
+// TestAScheduledRunsTranscriptPointIsItsOwnersOnly pins that a scheduled
+// run's transcript, which an unattended call's records reference, opens at
+// its point for the schedule's owner and for no one else.
+func TestAScheduledRunsTranscriptPointIsItsOwnersOnly(t *testing.T) {
+	ctx := context.Background()
+	store := memstore.New()
+	sess, err := session.NewScheduled("sched--nightly-1", session.ModeDefault,
+		session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/workspace", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1, 0), "nightly", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.RestoreLabels(pointAlice, session.Authority{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.SeedHistory(append([]session.Message{session.NewUserMessage("review the queue")}, callTurn("toolu_sched", "checking")...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	svc := newTranscriptService(t, store, nil, true, &atomic.Int32{}, nil)
+	ref := server.TranscriptReference{Incarnation: sess.Incarnation(), ToolCallID: "toolu_sched"}
+
+	got, err := svc.GetTranscript(session.WithPrincipal(ctx, pointAlice), sess.ID, ref)
+	if err != nil || got.Point == nil || got.Point.Status != server.PointInTranscript || got.Kind != session.SessionKindScheduled {
+		t.Fatalf("Alice's read of her scheduled run's point = (%+v, %v)", got, err)
+	}
+	if got, err := svc.GetTranscript(session.WithPrincipal(ctx, pointBob), sess.ID, ref); got != nil || !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("Bob's read of Alice's scheduled run's point = (%+v, %v), want not found", got, err)
 	}
 }

@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 	"testing"
 
+	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
@@ -96,6 +99,8 @@ func TestIdentityBrokerGatewayRecordLeadsToTheTranscript(t *testing.T) {
 		t.Fatalf("the helper's registration names host session %q, incarnation %q", host, incarnation)
 	}
 
+	q := url.Values{"incarnation": {incarnation}, "tool_call_id": {"child-call"}}
+	_, helperTranscript := apiCall(t, http.MethodGet, d.api+"/v1/sessions/"+url.PathEscape(host)+"/transcript?"+q.Encode(), d.alice, "")
 	status, body := transcriptAt(t, d.api, d.alice, host, incarnation, "child-call")
 	if status != http.StatusOK || body.Point.Status != "transcript" || body.Point.ToolCallID != "child-call" ||
 		body.Point.MessageIndex >= len(body.Messages) || len(body.Messages[body.Point.MessageIndex].ToolCalls) == 0 ||
@@ -106,7 +111,7 @@ func TestIdentityBrokerGatewayRecordLeadsToTheTranscript(t *testing.T) {
 	if status, _ := transcriptAt(t, d.api, bob, host, incarnation, "child-call"); status != http.StatusNotFound {
 		t.Fatalf("Bob's read of Alice's helper's transcript point: status %d, want 404", status)
 	}
-	status, body = transcriptAt(t, d.api, d.alice, host, "inc_earlier", "child-call")
+	status, body = transcriptAt(t, d.api, d.alice, host, string(session.NewIncarnationID()), "child-call")
 	if status != http.StatusOK || body.Point.Status != "other_incarnation" || len(body.Messages) != 0 {
 		t.Fatalf("a reference to another incarnation: status %d, %+v", status, body)
 	}
@@ -132,6 +137,21 @@ func TestIdentityBrokerGatewayRecordLeadsToTheTranscript(t *testing.T) {
 		case ev.Type == apiaudit.TypeSessionDeleted:
 			deletions = append(deletions, ev)
 		}
+	}
+	// No record holds transcript content: the prompts, the tool's
+	// arguments, or its result. Positive control: Alice's transcript read
+	// returned the helper's prompt.
+	raw, err := os.ReadFile(d.auditFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"call the calendar", `"a":1`, `{"a": 1}`} {
+		if strings.Contains(string(raw), content) {
+			t.Fatalf("an audit record holds transcript content %q", content)
+		}
+	}
+	if !strings.Contains(helperTranscript, "call the calendar") {
+		t.Fatalf("the helper's transcript lacks its prompt, so the content scan proves nothing: %s", helperTranscript)
 	}
 	if !gatewayJoined {
 		t.Fatal("no gateway record of the helper's call leads to its decision by gateway token and operation ID")

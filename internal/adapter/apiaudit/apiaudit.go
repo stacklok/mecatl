@@ -1,7 +1,8 @@
 // Package apiaudit records mecak8s's own audit events in Mecatl's AuditEvent
 // profile (docs/drafts/agent-identity/audit.md, "AuditEvent profile" and
-// "Producers"): each request its API admits or refuses, and each check that
-// the caller owns a host session. It writes them through the identity
+// "Producers"): each request its API admits or refuses, each check that the
+// caller owns a host session, and each deletion of a host session with its
+// cause. It writes them through the identity
 // broker's audit destination, so one file holds both components' records.
 package apiaudit
 
@@ -66,7 +67,7 @@ const sourceInProcess = "in-process"
 
 // The fixed outcomes of each event type: a request is admitted (success),
 // refused (denied), or could not be checked (error); a session ownership
-// check passes (success) or fails (denied).
+// check passes (success) or fails (denied); a deletion took effect (success).
 var outcomes = map[string][]string{
 	TypeAPIRequest:            {audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeError},
 	TypeSessionOwnershipCheck: {audit.OutcomeSuccess, audit.OutcomeDenied},
@@ -76,7 +77,8 @@ var outcomes = map[string][]string{
 // The Subjects keys each event type records, every one with a provenance
 // mark: an API request names the owner (the company identity mecak8s keys
 // ownership on), the token's own subject, and the client it was issued to;
-// an ownership check names the owner it checked.
+// an ownership check names the owner it checked; a deletion names the deleted
+// session's owner.
 var subjectKeys = map[string][]string{
 	TypeAPIRequest: {
 		ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUserIssuer, ib.SubjectUserID,
@@ -278,14 +280,16 @@ type SessionDeletion struct {
 	// session created again under the same ID has another incarnation.
 	HostSessionID string
 	Incarnation   string
-	// Kind is the session's kind, such as main, child, or scheduled.
+	// Kind is the session's kind (session.SessionKind), such as main,
+	// scheduled, subagent, parallel_branch, or team_member.
 	Kind string
 	// Owner is the session's owner, as mecak8s stored it when the session
 	// was created; nil when the session has none. The record marks it
 	// reported:mecak8s: no token is verified for a deletion.
 	Owner *session.Principal
 	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
-	// a retention delete, the limit that selected it: "age" or "cap".
+	// a retention delete, the limit that selected it: sessionretention's
+	// ReasonAge ("age") or ReasonCap ("cap").
 	Cause           string
 	RetentionReason string
 }
@@ -339,8 +343,9 @@ func (r *Recorder) record(typ, outcome string, source audit.EventSource, subject
 }
 
 // event returns the AuditEvent of one mecak8s event, every subject key of
-// typ marked: verified when it has a value, since mecak8s verified the token
-// it came from, and unavailable otherwise.
+// typ marked: when it has a value, verified, since mecak8s verified the token
+// it came from, or reported:mecak8s for a storedSubjects type; unavailable
+// otherwise.
 func (r *Recorder) event(id, typ, outcome string, source audit.EventSource, subjects, target map[string]string, data any) (*audit.AuditEvent, error) {
 	if !slices.Contains(outcomes[typ], outcome) {
 		return nil, errOutcome{typ: typ, outcome: outcome}

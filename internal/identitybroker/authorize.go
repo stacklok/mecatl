@@ -135,7 +135,7 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 	t := b.sessions
 	key := callKey{
 		operationID: req.OperationID, agent: rec.Agent.Subject, method: req.Method,
-		server: req.Server, tool: req.Tool, argumentsSHA256: req.ArgumentsSHA256,
+		server: req.Server, tool: req.Tool, argumentsSHA256: req.ArgumentsSHA256, toolCallID: req.ToolCallID,
 	}
 	t.mu.Lock()
 	g, err := t.startAttemptLocked(s, req, key)

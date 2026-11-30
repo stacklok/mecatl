@@ -1407,7 +1407,7 @@ continuations are omitted, while a successful empty projection is complete.
 | `activity` | `ActivityReplayStatus` |  |  | activity reports the separate, optional, non-authoritative replay plane. |
 | `kind` | `string` |  |  | kind and relationship come from the same authoritative snapshot as messages. |
 | `relationship` | `SessionRelationship` |  |  |  |
-| `point` | `TranscriptPoint` |  |  | point locates the tool call or incarnation the request named; absent when it named neither. |
+| `point` | `TranscriptPoint` |  |  | point locates the tool call the request named, or reports that its incarnation is not the session&#39;s; absent when the request named neither, or named only an incarnation that matches. |
 
 
 
@@ -3802,9 +3802,9 @@ TranscriptPoint locates the tool call a GetSessionTranscriptRequest named.
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
 | `tool_call_id` | `string` |  |  | tool_call_id is the requested tool call, or empty when only an incarnation was checked. |
-| `status` | `string` |  |  | status is where the call was found, as an open string: &#34;transcript&#34;: messages[message_index] made the call; &#34;compaction_archive&#34;: compaction removed it from the transcript, and archived_messages[message_index] made the call; &#34;not_kept&#34;: neither the transcript nor a kept compaction archive holds it; &#34;other_incarnation&#34;: the session has another incarnation, so the response shows no conversation. |
+| `status` | `string` |  |  | status is where the call was found, as an open string; tolerate an unknown value rather than treating it as an error: &#34;transcript&#34;: messages[message_index] made the call; &#34;compaction_archive&#34;: compaction removed it from the transcript, and archived_messages[message_index] made the call; &#34;not_kept&#34;: neither the transcript nor a compaction archive the server can follow holds it; &#34;other_incarnation&#34;: the session has another incarnation, so the response shows no conversation. |
 | `message_index` | `int32` |  |  | message_index is the index of the message that made the call, in messages or archived_messages as status says; zero otherwise. |
-| `archived_messages` | `ConversationMessage` | repeated |  | archived_messages are the human-display projection of the compaction archive that holds the call, for status &#34;compaction_archive&#34; only. The archive comes from the optional event log, which is not authoritative. |
+| `archived_messages` | `ConversationMessage` | repeated |  | archived_messages are the human-display projection of the compaction archive that holds the call, for status &#34;compaction_archive&#34; only. The archive comes from the optional event log, which is not authoritative, and is followed only where that log is deleted with its session. |
 
 
 

@@ -746,3 +746,29 @@ func TestRealVMCPAcceptsAnOpenCallsMessagesOnlyWithinTheGrace(t *testing.T) {
 		}
 	})
 }
+
+// TestAToolCallWithoutAToolCallIDIsStillAuthorized pins that the transcript
+// point never decides a call: a tools/call naming no tool call ID, as when
+// the model gave none mecak8s could record, is authorized like any other,
+// and its decision records no tool call ID, which the audit sink marks
+// unavailable.
+func TestAToolCallWithoutAToolCallIDIsStillAuthorized(t *testing.T) {
+	f, _ := newBindingFixture(t)
+	named := f.calendarCall(t, "op-named", "echo", `{"a":1}`)
+	unnamed := f.calendarCall(t, "op-unnamed", "echo", `{"a":2}`)
+	unnamed.ToolCallID = ""
+	for _, req := range []identitybroker.AuthorizeCallRequest{named, unnamed} {
+		if got := f.mustAuthorize(t, req); got.GatewayToken.IsZero() {
+			t.Fatalf("AuthorizeCall(%s) issued no gateway token", req.OperationID)
+		}
+	}
+	byOp := map[string]string{}
+	for _, d := range f.rec.Decisions() {
+		if d.Outcome == identitybroker.OutcomeSuccess {
+			byOp[d.OperationID] = d.ToolCallID
+		}
+	}
+	if id, ok := byOp["op-unnamed"]; !ok || id != "" || byOp["op-named"] != named.ToolCallID {
+		t.Fatalf("decisions' tool call IDs by operation = %v, want op-named=%q and op-unnamed empty", byOp, named.ToolCallID)
+	}
+}

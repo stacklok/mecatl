@@ -3013,8 +3013,11 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		// the memstore path supplies an in-memory sibling; the gRPC-driver path
 		// leaves it nil unless --event-log-url is set. Diagnostics is the same sink the rest of the build
 		// uses, for the best-effort Append-failure WARN.
-		EventLog:    eventLog,
-		Diagnostics: cfg.diag(),
+		EventLog: eventLog,
+		// A store-derived event log is deleted with its session; one behind
+		// --event-log-url outlives it (buildStore).
+		EventLogDeletedWithSession: cfg.EventLogURL == "",
+		Diagnostics:                cfg.diag(),
 		// Verdict replay: repopulate the in-memory learned-rule
 		// store from the durable EventLog's allow-always verdicts when a session is
 		// loaded after a restart, so a previously allow-always'd tool is not re-asked.

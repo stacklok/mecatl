@@ -1276,11 +1276,13 @@ export type TranscriptPoint = Message<"mecatl.v1.TranscriptPoint"> & {
   toolCallId: string;
 
   /**
-   * status is where the call was found, as an open string:
+   * status is where the call was found, as an open string; tolerate an
+   * unknown value rather than treating it as an error:
    *   "transcript": messages[message_index] made the call;
    *   "compaction_archive": compaction removed it from the transcript, and
    *     archived_messages[message_index] made the call;
-   *   "not_kept": neither the transcript nor a kept compaction archive holds it;
+   *   "not_kept": neither the transcript nor a compaction archive the server
+   *     can follow holds it;
    *   "other_incarnation": the session has another incarnation, so the
    *     response shows no conversation.
    *
@@ -1299,7 +1301,8 @@ export type TranscriptPoint = Message<"mecatl.v1.TranscriptPoint"> & {
   /**
    * archived_messages are the human-display projection of the compaction
    * archive that holds the call, for status "compaction_archive" only. The
-   * archive comes from the optional event log, which is not authoritative.
+   * archive comes from the optional event log, which is not authoritative,
+   * and is followed only where that log is deleted with its session.
    *
    * @generated from field: repeated mecatl.v1.ConversationMessage archived_messages = 4;
    */
@@ -1401,8 +1404,9 @@ export type GetSessionTranscriptResponse = Message<"mecatl.v1.GetSessionTranscri
   relationship?: SessionRelationship | undefined;
 
   /**
-   * point locates the tool call or incarnation the request named; absent when
-   * it named neither.
+   * point locates the tool call the request named, or reports that its
+   * incarnation is not the session's; absent when the request named neither,
+   * or named only an incarnation that matches.
    *
    * @generated from field: mecatl.v1.TranscriptPoint point = 7;
    */

@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
@@ -11,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/internal/sessionretention"
 )
 
 // TestEveryDeletionPathRecordsItsCause pins that each path that deletes a
@@ -100,5 +102,79 @@ func TestEveryDeletionPathRecordsItsCause(t *testing.T) {
 				t.Fatal("the session has no incarnation to record")
 			}
 		})
+	}
+}
+
+// TestRetentionRecordsEachSweptKindWithItsReason pins that helper and
+// scheduled-run sessions the retention planner selects, by age or by count,
+// are recorded deleted with their kind and the planner's reason, and with no
+// API request, since the sweep serves none.
+func TestRetentionRecordsEachSweptKindWithItsReason(t *testing.T) {
+	buf := &auditBuffer{}
+	rec := apiaudit.New(auditsink.New(buf, auditsink.Origin{}), apiaudit.Origin{}, nil)
+	var store *memstore.Store
+	svc := newIdentityBrokerService(t, newRecordingBroker(), mockllm.New(), func(cfg *server.Config) {
+		store = cfg.Store.(*memstore.Store)
+		cfg.LocalStorageMaintenanceSingleWriter = true
+		cfg.Audit = rec
+	})
+	ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
+	old := time.Unix(1, 0)
+	helper, err := session.NewSubagent("child-old", session.ModeDefault, ref, session.Limits{}, old, "main-1", session.NewIncarnationID(), "toolu_delegate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched := []*session.Session{}
+	for _, id := range []session.SessionID{"sched--a", "sched--b"} {
+		s, err := session.NewScheduled(id, session.ModeDefault, ref, session.Limits{}, time.Now(), "nightly", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sched = append(sched, s)
+	}
+	for _, s := range append([]*session.Session{helper}, sched...) {
+		if err := s.RestoreLabels(brokerAlice, session.Authority{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := store.PageSessionMetadata(t.Context(), port.SessionMetadataPageRequest{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := sessionretention.Plan(page.Sessions, sessionretention.Policy{ChildMaxAge: time.Hour, ScheduledMaxCount: 1},
+		sessionretention.Scope{}, sessionretention.RuntimeProtection{}, time.Now().Add(48*time.Hour))
+	if len(plan.Eligible) != 2 {
+		t.Fatalf("the planner selected %+v (protected %+v), want the old helper and one scheduled run", plan.Eligible, plan.Protected)
+	}
+	want := map[string]string{}
+	for _, item := range plan.Eligible {
+		want[string(item.ID)] = item.Reason
+		if err := svc.DeleteSessionForRetentionCandidate(t.Context(), item.Metadata, item.Reason); err != nil {
+			t.Fatalf("delete %s: %v", item.ID, err)
+		}
+	}
+	if want["child-old"] != sessionretention.ReasonAge {
+		t.Fatalf("planner reasons %v, want the helper selected by age", want)
+	}
+	rec.Close(t.Context())
+	kinds := map[string]string{"child-old": string(session.SessionKindSubagent), "sched--a": string(session.SessionKindScheduled), "sched--b": string(session.SessionKindScheduled)}
+	got := 0
+	for _, l := range buf.lines(t) {
+		if l["type"] != apiaudit.TypeSessionDeleted {
+			continue
+		}
+		got++
+		id, _ := field(l, "target", "name").(string)
+		reason, ok := want[id]
+		if !ok || field(l, "data", "kind") != kinds[id] || field(l, "data", "cause") != apiaudit.DeletionRetention ||
+			field(l, "data", "retention_reason") != reason || field(l, "data", "api_request") != nil {
+			t.Errorf("deletion record %v, want %s deleted by retention (%s) with no API request", l, id, reason)
+		}
+	}
+	if got != len(want) {
+		t.Fatalf("%d deletion records, want %d", got, len(want))
 	}
 }

@@ -658,13 +658,14 @@ open the point an identity-broker audit record references, also send the
 record's `incarnation` and `tool_call_id`. The incarnation may be sent alone
 to check it; a `tool_call_id` without it returns `INVALID_ARGUMENT`, because
 tool-call IDs can repeat in a conversation saved later under the same session
-ID. The response's `point.status` says where the call is:
+ID. The response's `point.status` says where the call is; treat an unknown
+value as not found. A matching incarnation sent alone returns no `point`:
 
 |`status`|Meaning|
 |-|-|
 |`transcript`|`messages[point.message_index]` made the call.|
 |`compaction_archive`|Compaction removed the call, and `point.archived_messages[point.message_index]` made it. The archive comes from the durable event log, which is not authoritative.|
-|`not_kept`|Neither the transcript nor a kept compaction archive holds the call.|
+|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session, not behind a separate event-log driver.|
 |`other_incarnation`|The session was deleted and created again under the same ID. The response carries no messages.|
 
 Clients **MUST** require `transcript_point` in

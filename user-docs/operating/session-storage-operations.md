@@ -65,7 +65,9 @@ identity broker on, `mecak8s` keeps audit records of the session's tool calls
 in a separate store for longer, and each record can lead an investigator to
 the transcript. Set `child.max_age` and `scheduled.max_age`, which default to
 seven days in `mecak8s`, at least as long as your investigation window if
-investigators need those transcripts. `mecak8s` records each deletion, with
+investigators need those transcripts. The count limits delete sessions too:
+`child.max_count` (500 per family by default) and `scheduled.max_count` delete
+the oldest sessions whatever their age. `mecak8s` records each deletion, with
 its cause, as described in
 [Read the records](/operating/mecak8s/identity-and-client-access.md#read-the-records).
 

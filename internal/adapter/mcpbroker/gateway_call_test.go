@@ -1557,3 +1557,21 @@ func TestGatewayCallTokenReusedIsNotRetried(t *testing.T) {
 		})
 	}
 }
+
+// TestAnOddToolCallIDLeavesTheTranscriptPointUnavailable pins that a model's
+// tool call ID the broker cannot record is not sent, so the call goes ahead
+// with its transcript point unavailable instead of being refused.
+func TestAnOddToolCallIDLeavesTheTranscriptPointUnavailable(t *testing.T) {
+	for id, want := range map[session.ToolCallID]string{
+		"toolu_01": "toolu_01",
+		"call 1":   "",
+		"call\x01": "",
+		"":         "",
+		session.ToolCallID(strings.Repeat("a", 257)): "",
+		session.ToolCallID(strings.Repeat("a", 256)): strings.Repeat("a", 256),
+	} {
+		if got := transcriptToolCallID(id); got != want {
+			t.Errorf("transcriptToolCallID(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

@@ -2951,12 +2951,14 @@ type TranscriptPoint struct {
 	// tool_call_id is the requested tool call, or empty when only an incarnation
 	// was checked.
 	ToolCallId string `protobuf:"bytes,1,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
-	// status is where the call was found, as an open string:
+	// status is where the call was found, as an open string; tolerate an
+	// unknown value rather than treating it as an error:
 	//
 	//	"transcript": messages[message_index] made the call;
 	//	"compaction_archive": compaction removed it from the transcript, and
 	//	  archived_messages[message_index] made the call;
-	//	"not_kept": neither the transcript nor a kept compaction archive holds it;
+	//	"not_kept": neither the transcript nor a compaction archive the server
+	//	  can follow holds it;
 	//	"other_incarnation": the session has another incarnation, so the
 	//	  response shows no conversation.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
@@ -2965,7 +2967,8 @@ type TranscriptPoint struct {
 	MessageIndex int32 `protobuf:"varint,3,opt,name=message_index,json=messageIndex,proto3" json:"message_index,omitempty"`
 	// archived_messages are the human-display projection of the compaction
 	// archive that holds the call, for status "compaction_archive" only. The
-	// archive comes from the optional event log, which is not authoritative.
+	// archive comes from the optional event log, which is not authoritative,
+	// and is followed only where that log is deleted with its session.
 	ArchivedMessages []*ConversationMessage `protobuf:"bytes,4,rep,name=archived_messages,json=archivedMessages,proto3" json:"archived_messages,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -3113,8 +3116,9 @@ type GetSessionTranscriptResponse struct {
 	// kind and relationship come from the same authoritative snapshot as messages.
 	Kind         string               `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
 	Relationship *SessionRelationship `protobuf:"bytes,6,opt,name=relationship,proto3" json:"relationship,omitempty"`
-	// point locates the tool call or incarnation the request named; absent when
-	// it named neither.
+	// point locates the tool call the request named, or reports that its
+	// incarnation is not the session's; absent when the request named neither,
+	// or named only an incarnation that matches.
 	Point         *TranscriptPoint `protobuf:"bytes,7,opt,name=point,proto3" json:"point,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

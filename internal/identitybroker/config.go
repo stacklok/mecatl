@@ -180,6 +180,17 @@ func ValidateTrustDomain(td string) error {
 	return nil
 }
 
+// MaxToolCallIDBytes bounds a tool call ID the broker records and a
+// transcript read accepts, so every recorded ID can be followed.
+const MaxToolCallIDBytes = 256
+
+// ValidToolCallID reports whether id can be recorded as a transcript point:
+// printable text without spaces, at most MaxToolCallIDBytes long. mecak8s
+// sends no ID it fails, and the decision then marks the point unavailable.
+func ValidToolCallID(id string) bool {
+	return len(id) <= MaxToolCallIDBytes && isToken(id)
+}
+
 // isToken reports whether s is a non-empty, valid UTF-8 string of printable,
 // non-space characters. Revisions, the audience, profiles, and metadata keys are
 // opaque to the broker but must be unambiguous when compared or recorded, so

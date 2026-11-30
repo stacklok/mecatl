@@ -27,8 +27,9 @@ type SessionTranscript struct {
 	Activity     ActivityReplayStatus
 	Kind         session.SessionKind
 	Relationship session.SessionRelationship
-	// Point locates the tool call or incarnation the read named; nil when it
-	// named neither.
+	// Point locates the tool call the read named, or reports that its
+	// incarnation is not the session's; nil when the read named neither, or
+	// named only an incarnation that matches.
 	Point *TranscriptPoint
 }
 
@@ -46,8 +47,8 @@ const (
 	// PointInCompactionArchive: compaction removed the call from the
 	// transcript, and ArchivedMessages[MessageIndex] made it.
 	PointInCompactionArchive = "compaction_archive"
-	// PointNotKept: neither the transcript nor a kept compaction archive
-	// holds the call.
+	// PointNotKept: neither the transcript nor a compaction archive the
+	// server can follow holds the call.
 	PointNotKept = "not_kept"
 	// PointOtherIncarnation: the session has another incarnation, so the
 	// transcript shows no conversation.
@@ -120,11 +121,7 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 		t.Point.Status, t.Point.MessageIndex = PointInTranscript, i
 		return t, nil
 	}
-	archived, i, err := s.archivedCall(ctx, sess.ID, ref.ToolCallID)
-	if err != nil {
-		return nil, err
-	}
-	if i >= 0 {
+	if archived, i := s.archivedCall(ctx, sess.ID, ref.ToolCallID); i >= 0 {
 		t.Point.Status, t.Point.MessageIndex, t.Point.ArchivedMessages = PointInCompactionArchive, i, archived
 	}
 	return t, nil
@@ -132,27 +129,29 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 
 // archivedCall returns the projected messages of the first compaction archive
 // in id's event log that holds call, and the index of the message that made
-// it; -1 when none does or the deployment keeps no event log. Each archive
-// holds the whole history its compaction replaced, so any archive that holds
-// the call holds the message that made it; the first one is returned.
-func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int, error) {
-	if s.cfg.EventLog == nil {
-		return nil, -1, nil
+// it; -1 when none does. Each archive holds the whole history its compaction
+// replaced, so any archive that holds the call holds the message that made
+// it; the first one is returned. The event log is optional and not
+// authoritative, so a deployment without one, with one that outlives its
+// sessions, or a log that fails to read, answers -1: the point is not kept.
+func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int) {
+	if s.cfg.EventLog == nil || !s.cfg.EventLogDeletedWithSession {
+		return nil, -1
 	}
 	for ev, err := range s.cfg.EventLog.Read(ctx, id) {
 		if err != nil {
 			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "compaction archive read failed", "session", id, "error", err)
-			return nil, -1, fmt.Errorf("%w: compaction archive unavailable", ErrInternal)
+			return nil, -1
 		}
 		if ev.Type != session.EvCompactionArchive || ev.CompactionArchive == nil {
 			continue
 		}
 		messages := transcriptMessages(ev.CompactionArchive.Replaced)
 		if i := callIndex(messages, call); i >= 0 {
-			return messages, i, nil
+			return messages, i
 		}
 	}
-	return nil, -1, nil
+	return nil, -1
 }
 
 // callIndex returns the index of the message in messages that made call, or

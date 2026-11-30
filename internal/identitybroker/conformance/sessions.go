@@ -377,13 +377,14 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 		"a list carrying a tool call ID": func(r *identitybroker.AuthorizeCallRequest) {
 			r.Method, r.Tool, r.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
 		},
-		"a tool call ID with a space": func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "call 1" },
-		"no method":                   func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
-		"an unknown method":           func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },
-		"no run":                      func(r *identitybroker.AuthorizeCallRequest) { r.RunID = "" },
-		"no run owner":                func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner = identitybroker.Owner{} },
-		"a bad run owner":             func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner.Subject = "alice 204" },
-		"a bad delegation":            func(r *identitybroker.AuthorizeCallRequest) { r.DelegationID = "D 1" },
+		"a tool call ID over 256 bytes": func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = strings.Repeat("a", 257) },
+		"a tool call ID with a space":   func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "call 1" },
+		"no method":                     func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
+		"an unknown method":             func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },
+		"no run":                        func(r *identitybroker.AuthorizeCallRequest) { r.RunID = "" },
+		"no run owner":                  func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner = identitybroker.Owner{} },
+		"a bad run owner":               func(r *identitybroker.AuthorizeCallRequest) { r.RunOwner.Subject = "alice 204" },
+		"a bad delegation":              func(r *identitybroker.AuthorizeCallRequest) { r.DelegationID = "D 1" },
 		"a bad rejected attempt": func(r *identitybroker.AuthorizeCallRequest) {
 			r.RejectedAttemptID = "att\x00"
 		},
