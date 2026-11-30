@@ -466680,6 +466680,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796050605480,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5a7e4036e1df3864cd4f0e7ace99102e5e49e627",
+          "message": "feat(identitybroker): mark API-created team members' stand-in parent (#3032)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T17:36:23+02:00",
+          "tree_id": "f341c9306a37352a2c153ce2383d754218cf4581",
+          "url": "https://github.com/stacklok/mecatl/commit/5a7e4036e1df3864cd4f0e7ace99102e5e49e627"
+        },
+        "date": 1796053738283,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -607280,6 +607319,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796053734781,
+  "lastUpdate": 1796053738923,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
