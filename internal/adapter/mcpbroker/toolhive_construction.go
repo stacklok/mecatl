@@ -561,6 +561,9 @@ func compileToolHiveConstruction(profiles []ToolHiveProfile, issuer string) (too
 			out.protectedBackends = append(out.protectedBackends, profile.Name)
 			out.providerByBackend[profile.Name] = provider
 			out.staticByBackend[profile.Name] = cloneStaticTools(profile.Static)
+			// Shortcut: ToolHive's session-start connection ignores
+			// CABundlePath; only tool calls use it
+			// (stacklok/toolhive#7421).
 			backend.CABundlePath = profile.OAuth.CAFile
 			backend.AuthConfig = &authtypes.BackendAuthStrategy{Type: "upstream_inject", UpstreamInject: &authtypes.UpstreamInjectConfig{ProviderName: provider}}
 		default:

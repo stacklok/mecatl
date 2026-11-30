@@ -1054,7 +1054,7 @@ Set either value without the other:
 
 |Value|Description|
 |-|-|
-|`mcp.servers[].auth.oauth.trust.caSecret`|_Optional._ Secret key holding a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider and its MCP backend URL. It does not admit a private provider address.|
+|`mcp.servers[].auth.oauth.trust.caSecret`|_Optional._ Secret key holding a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider and its MCP backend URL. It does not admit a private provider address. Tool calls use it, but the gateway's connection when a session starts does not yet (stacklok/toolhive#7421): against a backend behind a private CA it fails with a certificate warning, so declare that server's `tools` rather than relying on discovery.|
 |`mcp.servers[].auth.oauth.trust.allowPrivateAddresses`|_Optional._ Lets the embedded MCP gateway reach this server's OAuth provider, including its dynamic client registration endpoints, at a private (RFC 1918 or IPv6 unique local), loopback, or link-local address, such as an in-cluster Service. Link-local includes cloud metadata addresses such as `169.254.169.254`. The provider still requires HTTPS. The MCP backend URL may be a private address without it.|
 
 The chart mounts the CA read-only and names it in the server's
