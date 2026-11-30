@@ -134,6 +134,9 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 // it; the first one is returned. The event log is optional and not
 // authoritative, so a deployment without one, with one that outlives its
 // sessions, or a log that fails to read, answers -1: the point is not kept.
+//
+// Shortcut: a helper's compaction archive is not kept in its event log, so a
+// helper's call that compaction removed answers not kept; removed by #3075.
 func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int) {
 	if s.cfg.EventLog == nil || !s.cfg.EventLogDeletedWithSession {
 		return nil, -1

@@ -809,7 +809,9 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 The response's `point` names the message that made the call, in the transcript
-or in the compaction archive that removed it, or says it is no longer kept.
+or in the compaction archive that removed it, or says it is no longer kept. A
+helper's compaction archive is not kept, so a helper's call that compaction
+removed answers `not_kept`.
 Only the owner can read it; anyone else gets `404`. The transcript is context,
 not evidence: it lives in the session store, which `mecak8s` can change. If
 the host session was deleted, a `mecatl_session_deleted` record with

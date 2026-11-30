@@ -665,7 +665,7 @@ value as not found. A matching incarnation sent alone returns no `point`:
 |-|-|
 |`transcript`|`messages[point.message_index]` made the call.|
 |`compaction_archive`|Compaction removed the call, and `point.archived_messages[point.message_index]` made it. The archive comes from the durable event log, which is not authoritative.|
-|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session, not behind a separate event-log driver.|
+|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session, not behind a separate event-log driver. A helper session keeps no archive.|
 |`other_incarnation`|The session was deleted and created again under the same ID. The response carries no messages.|
 
 Clients **MUST** require `transcript_point` in
