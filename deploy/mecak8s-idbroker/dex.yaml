@@ -4,9 +4,15 @@
 # browser (on the host, through the hosts-add alias) use the same issuer URL.
 #
 # The static user is dev-only: its password is the literal "password"
-# (the bcrypt hash below). AS-1's client secret is not here: kind-setup
-# generates the dex-as1-client Secret, which Dex reads through secretEnv and
-# mecak8s mounts as identityBroker.as1.upstream.clientSecret.
+# (the bcrypt hash below). The client secrets are not here: kind-setup
+# generates the dex-as1-client and dex-as2-client Secrets, which Dex reads
+# through secretEnv and mecak8s mounts as identityBroker.as1.upstream.clientSecret
+# and identityBroker.as2.upstream.clientSecret.
+#
+# Sessions let a user who signed in through AS-1 sign in through the embedded
+# gateway's AS-2 (through the connect link) without the password form again: Dex
+# shares a session only from the client the user signed in through first, so
+# AS-1's client shares it with AS-2's.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -24,12 +30,22 @@ data:
       tlsKey: /etc/dex/tls/tls.key
     oauth2:
       skipApprovalScreen: true
+    sessions:
+      absoluteLifetime: 24h
+      validIfNotUsedFor: 1h
+      rememberMeCheckedByDefault: true
     staticClients:
       - id: mecak8s-as1
         name: mecak8s AS-1
         secretEnv: DEX_AS1_CLIENT_SECRET
         redirectURIs:
           - https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/as1/oauth/callback
+        ssoSharedWith: [mecak8s-as2]
+      - id: mecak8s-as2
+        name: mecak8s AS-2
+        secretEnv: DEX_AS2_CLIENT_SECRET
+        redirectURIs:
+          - https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback
     enablePasswordDB: true
     staticPasswords:
       - email: dev@example.com
@@ -63,14 +79,22 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dex
-          image: ghcr.io/dexidp/dex:v2.44.0
+          image: ghcr.io/dexidp/dex:v2.46.1
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/dex", "serve", "/etc/dex/cfg/config.yaml"]
           env:
+            # Turns sessions on; the config's sessions block requires it.
+            - name: DEX_SESSIONS_ENABLED
+              value: "true"
             - name: DEX_AS1_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: dex-as1-client
+                  key: client-secret
+            - name: DEX_AS2_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: dex-as2-client
                   key: client-secret
           ports:
             - name: https
