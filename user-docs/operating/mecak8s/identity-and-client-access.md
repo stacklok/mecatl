@@ -523,12 +523,10 @@ Ask the IdP administrator to register a second web application, for AS-2, at
 the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
 `<AS2_ISSUER>/oauth/callback`, where `<AS2_ISSUER>` is the entry's
 `as2Issuer`. AS-2 reaches the IdP with AS-1's `upstream.caSecret` and
-`upstream.allowPrivateAddresses` settings. AS-2 requests the `openid`,
-`offline_access`, `profile` and `email` scopes and forces no prompt. The IdP
-client must allow all four scopes; otherwise every gateway sign-in fails. The
-IdP must also issue a refresh token without showing a consent screen.
-Otherwise, a user's gateway sign-in stops working when the IdP's access token
-expires.
+`upstream.allowPrivateAddresses` settings. AS-2 requests the `openid` and
+`offline_access` scopes and forces no prompt, so the IdP must issue it a
+refresh token without showing a consent screen. Otherwise, a user's gateway
+sign-in stops working when the IdP's access token expires.
 
 With AS-2's client set, every sign-in at the gateway starts at the company IdP,
 including [enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
@@ -560,31 +558,20 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
 without the user. A user who has never signed in at the gateway gets a connect
-link in the agent's tool error: `<AS2_ISSUER>/connect?for=<MARKER>`, where the
-opaque marker binds the link to that user. Opening it signs the user in at the
-company IdP, asks them to approve each provider, and ends on a page that names
-the account that connected; the user then asks the agent to retry. The gateway
-checks who signed in by `subjectClaim`, so the check holds in Microsoft Entra
-ID, which gives AS-1 and AS-2 different `sub` values for each user. When the
-browser is signed in to the company IdP as someone else, the sign-in ends on a
-page saying the link is for a different account, and the user who asked stays
-unconnected: they sign out of the IdP in that browser and open the link again.
-The person who signed in instead still gets their own providers connected.
-Users can also connect by signing in at the gateway another way, for
-example by enrolling a protected server. Calls to servers whose provider a user
-hasn't connected fail without reaching them, and canceling any provider fails
-the whole sign-in. The gateway skips its own consent page only for sign-ins
-started from the connect link; enrollment still shows it. The company IdP and
-each provider still show theirs.
+link in the agent's tool error: `<AS2_ISSUER>/connect`, the same link for every
+user. Opening it first shows the gateway's own consent page, then signs the
+user in at the company IdP and asks them to approve each provider; canceling
+any provider fails the whole sign-in. The last page tells the user to go back
+and ask the agent to retry. Users can also connect by signing in at the gateway
+another way, for example by enrolling a protected server. Calls to servers
+whose provider a user hasn't connected fail without reaching them.
 
-A connect link works for 24 hours and until the pod restarts; after that, its
-page asks the user to retry the call for a new link. Connect links share one
-rate limit across all users; past it, the page returns HTTP 429 and asks the
-user to wait and open the link again. A sign-in from the link must finish in
-the browser that opened the link, within 10 minutes. If it expires or the user
-finishes it in another browser, the user opens the link again. Provider
-accounts connected before an upgrade that enables this are not read, so users
-connect them once more.
+The connect link connects whoever signs in through it, under their own company
+account. When the browser is signed in to the company IdP with another account
+than the one the user signs in to Mecatl with, the retry asks them to connect
+again. They sign out of that account in the browser and open the new link.
+Provider accounts connected before an upgrade that enables this are not read,
+so users connect them once more.
 
 Give each installation its own Redis database. The gateway stores provider
 tokens by user and provider under a fixed key prefix, so two installations

@@ -126,15 +126,7 @@ func (g *gatewayCall) run(ctx context.Context) (session.ToolResult, string, erro
 		if !errors.As(err, &g.authErr) {
 			g.cause = failureCause(err)
 		}
-		link := ""
-		if g.authErr != nil && g.authErr.Reason == identitybroker.ReasonSubjectUnknown {
-			// The link is for the user AS-2 does not know, as the ID-JAG it
-			// refused named them: the run owner's company identity under the
-			// gateway's identifying claim, which the run owner's sub_id is not
-			// where the company IdP gives each application its own sub.
-			link = g.r.gateway.ConnectLink(g.authErr.UpstreamSubject)
-		}
-		return outcomeForAuthorization(err, link)
+		return outcomeForAuthorization(err, g.r.connectLink())
 	}
 	if !g.scope.ok {
 		return fail(outcomeIdentityUnavailable)

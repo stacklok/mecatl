@@ -61,6 +61,7 @@ const (
 	diagnosticRouteSurfaceQuery                = "query"
 	diagnosticEventConnect                     = "connect"
 	diagnosticReasonConnectRefused             = "refused"
+	diagnosticReasonCallbackReturned           = "callback_returned"
 	diagnosticEventWorkspaceEnrollment         = "workspace_enrollment"
 	diagnosticEventSessionAttach               = "session_attach"
 	diagnosticReasonSessionCreated             = "created"

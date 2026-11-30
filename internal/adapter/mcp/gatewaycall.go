@@ -786,8 +786,12 @@ func connectLink(data json.RawMessage, origin string) string {
 		return ""
 	}
 	u, err := url.Parse(link)
-	if err != nil || u.Scheme != httpsScheme || u.Host == "" || u.Opaque != "" || u.User != nil || u.String() != link ||
-		origin == "" || !strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
+	if err != nil || u.Scheme != httpsScheme || u.Host == "" || u.Opaque != "" || u.User != nil || u.String() != link || origin == "" {
+		return ""
+	}
+	// Compared as origins: scheme and host case-insensitively, and a default
+	// port equal to none.
+	if want, err := url.Parse(origin); err != nil || urlOrigin(u) != urlOrigin(want) {
 		return ""
 	}
 	return link

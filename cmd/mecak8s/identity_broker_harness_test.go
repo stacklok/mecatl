@@ -880,7 +880,7 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 
 // gatewayHost is the gateway's host when a test serves it itself, on
 // loopback TLS: origin is its https origin. The MCP broker never reaches it:
-// the connect link's callback exchanges its codes with AS-2 in process.
+// the connect link's callback redeems nothing.
 type gatewayHost struct {
 	origin string
 }

@@ -185,16 +185,15 @@ func checkGatewayResource(gateway mcpbroker.Gateway, as2 *mcpbroker.AS2) error {
 	return nil
 }
 
-// as2InProcessClient reaches AS-2's token endpoint at tokenEndpoint straight
-// from handler, AS-2's token endpoint handler (mcpbroker.AS2.Handler),
-// without a network listener, and refuses every other URL, each call bounded
-// by timeout.
-func as2InProcessClient(handler http.Handler, tokenEndpoint string, timeout time.Duration) (*http.Client, error) {
-	token, err := url.Parse(tokenEndpoint)
+// as2InProcessClient reaches AS-2's token endpoint straight from the embedded
+// authorization server, without a network listener, and refuses every other
+// URL, each call bounded by timeout.
+func as2InProcessClient(as2 *mcpbroker.AS2, timeout time.Duration) (*http.Client, error) {
+	token, err := url.Parse(as2.TokenEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("AS-2 token endpoint: %w", err)
 	}
-	client := inprocesshttp.NewClient(handler, func(u *url.URL) error {
+	client := inprocesshttp.NewClient(as2.Handler(), func(u *url.URL) error {
 		if u.Scheme != token.Scheme || u.Host != token.Host || u.User != nil || u.Path != token.Path {
 			return fmt.Errorf("AS-2 in-process client refuses %s://%s%s: not the token endpoint", u.Scheme, u.Host, u.Path)
 		}
@@ -236,11 +235,6 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 		config.Audit = &mcpbroker.ToolHiveAudit{LogFile: cfg.IdentityBrokerAuditFile}
 	}
 	config.AS1Trust = identity.as1Trust
-	// The connect link's callback exchanges its codes with AS-2 in process,
-	// as the identity broker redeems ID-JAGs there.
-	config.ConnectTokenClient = func(as2 http.Handler, tokenEndpoint string) (*http.Client, error) {
-		return as2InProcessClient(as2, tokenEndpoint, identity.as2RequestTimeout)
-	}
 	config.TestSeam = cfg.MCPBrokerTestSeam
 	if calls := identity.gatewayCalls; calls != nil && config.BrokerClient != nil {
 		// Only servers the identity broker's gateway entry routes use the
@@ -279,7 +273,7 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 	}
 	var as2 *identityBrokerAS2
 	if process.AS2 != nil {
-		httpClient, err := as2InProcessClient(process.AS2.Handler(), process.AS2.TokenEndpoint, identity.as2RequestTimeout)
+		httpClient, err := as2InProcessClient(process.AS2, identity.as2RequestTimeout)
 		if err != nil {
 			_ = process.Close()
 			authStorageClose()

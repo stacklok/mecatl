@@ -31,11 +31,6 @@ type Gateway interface {
 	// authorization server, the only one a connect link the gateway sends
 	// with a URL elicitation is shown on.
 	ConnectOrigin() string
-	// ConnectLink is the link user, who has never signed in at the gateway,
-	// opens to sign in there and connect their accounts; it is bound to user,
-	// their company identity under the gateway's identifying claim, and empty
-	// when the gateway offers none.
-	ConnectLink(user identitybroker.UpstreamSubject) string
 	// Route returns the gateway server and the tool name the gateway routes
 	// for the model-visible tool name on backend. The server must be backend,
 	// the name operators and agent definitions use, and the tool must be
@@ -73,24 +68,14 @@ type embeddedGateway struct {
 	resource   string
 	client     *http.Client
 	listLimits mcpadapter.GatewayListLimits
-	// connectOrigin is AS-2's issuer's origin; connectLink is the MCP
-	// broker's connect link on it, empty without AS-2's trust in AS-1, which
-	// connects, the runtime serving it, binds to a user.
-	connectOrigin, connectLink string
-	connects                   *Runtime
+	// connectOrigin is AS-2's issuer's origin.
+	connectOrigin string
 }
 
 func (g embeddedGateway) Endpoint() string         { return g.endpoint }
 func (g embeddedGateway) Resource() string         { return g.resource }
 func (g embeddedGateway) HTTPClient() *http.Client { return g.client }
 func (g embeddedGateway) ConnectOrigin() string    { return g.connectOrigin }
-
-func (g embeddedGateway) ConnectLink(user identitybroker.UpstreamSubject) string {
-	if g.connectLink == "" || g.connects == nil {
-		return ""
-	}
-	return g.connects.connectLink(g.connectLink, user)
-}
 
 // Route returns backend and the name the vMCP advertises the tool under.
 func (embeddedGateway) Route(backend, modelVisibleName string) (string, string, error) {

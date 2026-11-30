@@ -57,11 +57,11 @@ func outcomeConnectionRequired(server, link string) gatewayOutcome {
 
 // outcomeNeverSignedIn is a call refused because the gateway's
 // authorization server does not know the user, who has never signed in at
-// the gateway; link is the gateway's connect link (Gateway.ConnectLink), or
-// empty.
+// the gateway; link is the connect link, or empty. The link is unbound, so
+// the text tells the user what being asked again means.
 // Shortcut: a user who has never signed in at the gateway ends the call with this tool error carrying the connect link, not the mcp_authorization_pending outcome; removed by #2592.
 func outcomeNeverSignedIn(link string) gatewayOutcome {
-	return connectionRequired("sign in at the gateway to connect your accounts", link)
+	return connectionRequired("sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link", link)
 }
 
 func connectionRequired(action, link string) gatewayOutcome {

@@ -197,7 +197,7 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 		redeemedAt := t.now()
 		v, err := as2.AuthServer.Redeem(ctx, Redemption{Assertion: res.IDJAG, Resource: as2.Resource})
 		if err != nil {
-			rule, retry, final := t.redeemFailure(ctx, s, err, res.IDJAG)
+			rule, retry, final := t.redeemFailure(ctx, s, err)
 			if final != nil {
 				return Authorization{}, final
 			}
@@ -240,16 +240,15 @@ func (t *sessionTable) exchangeFailure(ctx context.Context, s *brokerSession, g 
 	return 0, nil, idjagError(err)
 }
 
-// redeemFailure classifies a failed redemption of idjag in s as
-// exchangeFailure does an exchange: a session closed during the redemption
-// ends the call with its closing reason, whatever AS-2 said. Otherwise a lost
-// response is retried, as is an invalid_grant without a reason code;
-// consent_required is the user's to give; access_denied with subject_unknown
-// is a user who has never signed in at the gateway, which they must do before
-// the call is made again, named by idjag's upstream_subject; access_denied
-// with actor_denied denies the call, as AS-1's denied does; anything else,
-// including a 502 or 504, is mapped by redeemError.
-func (t *sessionTable) redeemFailure(ctx context.Context, s *brokerSession, err error, idjag Token) (rule retryRule, retry, final error) {
+// redeemFailure classifies a failed redemption in s as exchangeFailure does
+// an exchange: a session closed during the redemption ends the call with its
+// closing reason, whatever AS-2 said. Otherwise a lost response is retried, as
+// is an invalid_grant without a reason code; consent_required is the user's to
+// give; access_denied with subject_unknown is a user who has never signed in
+// at the gateway, which they must do before the call is made again;
+// access_denied with actor_denied denies the call, as AS-1's denied does;
+// anything else, including a 502 or 504, is mapped by redeemError.
+func (t *sessionTable) redeemFailure(ctx context.Context, s *brokerSession, err error) (rule retryRule, retry, final error) {
 	if closed := t.stillOpen(s); closed != nil {
 		return 0, nil, closed
 	}
@@ -262,9 +261,7 @@ func (t *sessionTable) redeemFailure(ctx context.Context, s *brokerSession, err 
 	case isRefusal && !r.transient() && r.Reason == string(ReasonConsentRequired):
 		return 0, nil, ReasonError(ReasonConsentRequired, "the gateway's authorization server requires the user's consent")
 	case isRefusal && !r.transient() && r.Code == "access_denied" && r.Reason == string(ReasonSubjectUnknown):
-		unknown := ReasonError(ReasonSubjectUnknown, "the gateway's authorization server does not know the user, who has never signed in at the gateway")
-		unknown.UpstreamSubject = readUpstreamSubject(idjag)
-		return 0, nil, unknown
+		return 0, nil, ReasonError(ReasonSubjectUnknown, "the gateway's authorization server does not know the user, who has never signed in at the gateway")
 	case isRefusal && !r.transient() && r.Code == "access_denied" && r.Reason == "actor_denied":
 		return 0, nil, ReasonError(ReasonDenied, "the gateway's authorization server refused the acting agent")
 	case isRefusal && !r.transient() && r.Code == "invalid_grant" && (r.Reason == "" || r.Reason == unknownCode):
@@ -535,29 +532,6 @@ func readIDJAG(token Token) (jwtRef, bool) {
 		return jwtRef{}, false
 	}
 	return ref, true
-}
-
-// upstreamSubjectClaim is the claim an ID-JAG names its user's
-// UpstreamSubject in: ToolHive's upstream_subject.
-const upstreamSubjectClaim = "https://toolhive.dev/upstream_subject"
-
-// readUpstreamSubject reads the user an ID-JAG names in upstream_subject
-// without verifying it: AS-1 issued it to the broker, and AS-2 verified it
-// before refusing that user. It is zero unless the claim is an object whose
-// iss, claim, and value are non-empty strings.
-func readUpstreamSubject(idjag Token) UpstreamSubject {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(idjag.Value(), claims); err != nil {
-		return UpstreamSubject{}
-	}
-	m, _ := claims[upstreamSubjectClaim].(map[string]any)
-	iss, _ := m["iss"].(string)
-	claim, _ := m["claim"].(string)
-	value, _ := m["value"].(string)
-	if s := (UpstreamSubject{Issuer: iss, Claim: claim, Value: value}); s.Complete() {
-		return s
-	}
-	return UpstreamSubject{}
 }
 
 // grantForCallLocked returns the grant a call in s uses: the refresh token s

@@ -5,11 +5,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -28,6 +26,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
 )
 
 // connectCallScript is a mock model that calls the gateway route's echo
@@ -41,11 +40,9 @@ const connectCallScript = `{"turns":[
 
 // connectGateway is mecak8s with the real AS-1 and the real embedded AS-2,
 // its gateway's host a loopback TLS server the test serves the MCP broker's
-// handlers on for the browser. The MCP broker's hardened OAuth client would
-// refuse that host's address and certificate, so a connect sign-in completes
-// only because the callback exchanges its code with AS-2 in process. The
-// company IdP gives AS-2's registration subs of its own, as Entra ID does
-// (serveGatewayIdentityBrokerAt). Its calendar route points at a loopback
+// handlers on for the browser. The company IdP gives AS-2's registration
+// subs of its own, as Entra ID does (serveGatewayIdentityBrokerAt), so only
+// the identifying claim names a user the same at AS-1 and AS-2. Its calendar route points at a loopback
 // provider and backend (calendarAuthorityLoader); its other stand-ins are
 // listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
 type connectGateway struct {
@@ -56,6 +53,9 @@ type connectGateway struct {
 	// IdP.
 	host         *httptest.Server
 	browserRoots *x509.CertPool
+	// tokenRequests counts the requests to AS-2's token endpoint the
+	// gateway's host served.
+	tokenRequests atomic.Int32
 
 	mu      sync.Mutex
 	bearers []string
@@ -80,6 +80,9 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	// built.
 	var handlers atomic.Pointer[http.ServeMux]
 	g.host = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/mcp/broker/oauth/token" {
+			g.tokenRequests.Add(1)
+		}
 		if mux := handlers.Load(); mux != nil {
 			mux.ServeHTTP(w, r)
 			return
@@ -123,43 +126,51 @@ func (g *connectGateway) createSession(t *testing.T, token string) string {
 }
 
 // wantConnectLink fails unless call callID in user's session id ended with
-// connection_required, worded for signing in at the gateway and carrying a
-// connect link on the gateway's host with an opaque marker, which it
-// returns.
+// connection_required, worded for signing in at the gateway and for being
+// asked again, and carrying the connect link on the gateway's host, the same
+// for every user, which it returns.
 func (g *connectGateway) wantConnectLink(t *testing.T, user, id string, callID session.ToolCallID) string {
 	t.Helper()
 	got := connectToolResult(t, g.gatewayServe, user, id, callID)
-	const head, suffix = "MCP gateway call not run: sign in at the gateway to connect your accounts, then retry: ", " (code connection_required)."
-	base := g.host.URL + "/v1/mcp/broker/connect?for="
-	if got == nil || !got.IsError || !strings.HasPrefix(got.Content, head+base) || !strings.HasSuffix(got.Content, suffix) {
+	link := g.host.URL + "/v1/mcp/broker/connect"
+	want := "MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: " +
+		link + " (code connection_required)."
+	if got == nil || !got.IsError || got.Content != want {
 		t.Fatalf("the call's result = %+v, want connection_required with the connect link", got)
-	}
-	link := strings.TrimSuffix(strings.TrimPrefix(got.Content, head), suffix)
-	marker := strings.TrimPrefix(link, base)
-	if _, err := base64.RawURLEncoding.DecodeString(marker); err != nil || marker == "" || strings.Contains(marker, user) {
-		t.Fatalf("connect link marker %q, want opaque base64url (%v)", marker, err)
 	}
 	return link
 }
 
 // open opens link in a new browser where user signs in at the company IdP,
-// and returns the final status and page.
+// approving ToolHive's consent page, and returns the final status and page,
+// and the consent pages the browser was shown.
 func (g *connectGateway) open(t *testing.T, link, user string) (int, string, *consentPageWatch) {
 	t.Helper()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	consent := &consentPageWatch{base: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: g.browserRoots, MinVersion: tls.VersionTLS12}}}
-	browser := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: consent}
+	browser := &http.Client{Timeout: 30 * time.Second, Transport: consent}
 	g.h.IdP.SignInNextAs(user)
+	// The link redirects to AS-2's authorization endpoint, next to which
+	// Approve posts the consent.
+	start := *browser
+	start.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := browser.Do(request)
+	redirect, err := start.Do(request)
 	if err != nil {
 		t.Fatalf("open the connect link: %v", err)
+	}
+	_ = redirect.Body.Close()
+	if redirect.StatusCode != http.StatusFound {
+		t.Fatalf("the connect link answered %d, want a redirect to AS-2", redirect.StatusCode)
+	}
+	if request, err = http.NewRequestWithContext(t.Context(), http.MethodGet, redirect.Header.Get("Location"), nil); err != nil {
+		t.Fatal(err)
+	}
+	response, err := oauthbrowser.Approve(browser, request)
+	if err != nil {
+		t.Fatalf("sign in through the connect link: %v", err)
 	}
 	page, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()
@@ -180,12 +191,12 @@ func (g *connectGateway) calls() []string {
 // connect link end to end through mecak8s's startup, with the real AS-1 and
 // the real embedded AS-2: Alice has never signed in at the gateway, so her
 // session's gateway call ends with connection_required, worded for signing
-// in and carrying a connect link for her. She opens the link in a browser,
-// signs in through the company IdP and the calendar's provider, and the
-// landing page names her account: AS-2's token names her under oid as the
-// refused ID-JAG did, though the company IdP gave AS-2 a sub for her that is
-// not her session owner's. Her next call runs with the provider token she
-// connected.
+// in and carrying the connect link. She opens the link in a browser,
+// approves ToolHive's consent page, signs in through the company IdP and the
+// calendar's provider, and the callback's page asks her to retry; nothing
+// redeems the sign-in's code. Her retry runs with the provider token she
+// connected: AS-2 finds her under oid, though the company IdP gave AS-2 a sub
+// for her that is not her session owner's.
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -207,14 +218,16 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 		t.Fatalf("gateway call %s diagnostics %v; want connection_required for subject_unknown with no attempt", ops[0], got)
 	}
 
-	// Alice opens the link: the company IdP and the calendar's provider sign
-	// her in, with no ToolHive consent page, and the landing page names her.
+	// Alice opens the link: ToolHive's consent page, then the company IdP
+	// and the calendar's provider sign her in, and the page asks her to
+	// retry.
 	status, page, consent := g.open(t, link, identityharness.Alice)
-	if status != http.StatusOK || !strings.Contains(page, "Connected as "+identityharness.Alice+"@example.com.") {
-		t.Fatalf("landing page: status %d, body %s; want one naming Alice's account", status, page)
+	wantRetryPage(t, status, page)
+	if n := consent.pages.Load(); n != 1 {
+		t.Fatalf("AS-2 showed ToolHive's consent page %d times during the connect sign-in, want once", n)
 	}
-	if n := consent.pages.Load(); n != 0 {
-		t.Fatalf("AS-2 showed ToolHive's consent page %d times during the connect sign-in, want none", n)
+	if n := g.tokenRequests.Load(); n != 0 {
+		t.Fatalf("AS-2's token endpoint got %d requests during the connect sign-in, want none", n)
 	}
 	connected := g.provider.LastIssued()
 	if connected == "" {
@@ -244,14 +257,13 @@ const connectOtherUserScript = `{"turns":[
   {"text":"done"}
 ]}`
 
-// TestIdentityBrokerConnectLinkOpenedByAnotherUser: Alice's connect link,
-// opened in a browser where Bob signs in at the company IdP, ends on a page
-// saying the link is for a different account, which names Bob and not
-// Alice. Alice is still unknown at the gateway, so her retry gets
-// connection_required again. Bob is now known there, with the provider he
-// connected, so his own session's call runs with it: the check detects the
-// wrong account but does not stop AS-2's sign-in, the shortcut
-// stacklok/toolhive#7189 removes.
+// TestIdentityBrokerConnectLinkOpenedByAnotherUser: the connect link from
+// Alice's call, opened in a browser where Bob signs in at the company IdP,
+// connects only Bob's providers, under his own user, and ends on the same
+// retry page: the link is unbound (the shortcut stacklok/toolhive#7411
+// removes). Alice is still unknown at the gateway, so her retry gets
+// connection_required with the link again and never runs with Bob's token.
+// Bob's own session's call runs with the provider he connected.
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -264,11 +276,7 @@ func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 	link := g.wantConnectLink(t, identityharness.Alice, alices, "call-alice")
 
 	status, page, _ := g.open(t, link, identityharness.Bob)
-	if status != http.StatusForbidden || !strings.Contains(page, "This link is for a different account") ||
-		!strings.Contains(page, "You signed in as "+identityharness.Bob+"@example.com,") ||
-		strings.Contains(page, "Connected") || strings.Contains(page, identityharness.Alice) {
-		t.Fatalf("Alice's link signed in as Bob: status %d, body %s; want the different-account page naming only Bob", status, page)
-	}
+	wantRetryPage(t, status, page)
 	bobs := g.provider.LastIssued()
 	if bobs == "" {
 		t.Fatal("Bob's sign-in did not reach the calendar's provider")
@@ -288,10 +296,20 @@ func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 		t.Fatalf("Bob's run asked %d times, want none", asks)
 	}
 	if got := connectToolResult(t, g.gatewayServe, identityharness.Bob, bobsSession, "call-bob"); got == nil || got.IsError || got.Content != "echoed" {
-		t.Fatalf("Bob's call = %+v, want the backend's: Bob is known at the gateway from opening Alice's link", got)
+		t.Fatalf("Bob's call = %+v, want the backend's: Bob is known at the gateway from opening the link", got)
 	}
 	if ran := g.calls(); !slices.Equal(ran, []string{"Bearer " + bobs}) {
 		t.Fatalf("the calendar backend ran %d calls; want one, with the provider token Bob connected", len(ran))
+	}
+}
+
+// wantRetryPage fails unless the connect callback answered with the page
+// asking the user to retry, and telling them what being asked again means.
+func wantRetryPage(t *testing.T, status int, page string) {
+	t.Helper()
+	if status != http.StatusOK || !strings.Contains(page, "If you finished signing in, go back and retry the call.") ||
+		!strings.Contains(page, "If you're asked to connect again, you signed in with a different company account: sign out of it in this browser and open the new link.") {
+		t.Fatalf("the connect callback: status %d, page %s; want the retry page", status, page)
 	}
 }
 

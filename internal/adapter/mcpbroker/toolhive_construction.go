@@ -83,11 +83,6 @@ type ToolHiveConfig struct {
 	// trusts no ID-JAG issuer, so AS-2 redeems none, and leaves AS-2's
 	// sign-in as it is.
 	AS1Trust *AS1Trust
-	// ConnectTokenClient, with AS1Trust, serves the connect link, whose
-	// callback exchanges its codes through the client it builds: one that
-	// reaches as2, AS-2's token endpoint handler (AS2.Handler), in process at
-	// tokenEndpoint, and refuses every other URL. Nil serves no connect link.
-	ConnectTokenClient func(as2 http.Handler, tokenEndpoint string) (*http.Client, error)
 	// TestSeam holds what only tests may set; its zero value is production's.
 	TestSeam TestSeam
 	// GatewayCalls, with AS-2 set up, sends tools/call on GatewayCalls.Servers'
@@ -355,12 +350,6 @@ func (t *AS1Trust) check() error {
 // upstream whose provider key is the same is refused.
 const as2CompanyIdPUpstream = "mecatl-company-idp"
 
-// as2CompanyIdPScopes are the scopes AS-2 asks the company IdP for:
-// offline_access, so ToolHive can refresh the stored tokens interactive
-// requests need, and profile and email, so the connect link's landing page
-// can name the account.
-var as2CompanyIdPScopes = []string{scopeOpenID, "offline_access", "profile", "email"}
-
 // as2CompanyIdPRunConfig is ToolHive's configuration of the company IdP as
 // AS-2's first upstream, at AS-2's issuer. It forces no prompt, so the step
 // is silent while the user's session at the IdP is live.
@@ -371,7 +360,6 @@ func as2CompanyIdPRunConfig(idp AS2CompanyIdP, issuer string) authserver.Upstrea
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,
 		RedirectURI: issuer + "/oauth/callback", SubjectClaim: idp.SubjectClaim,
 		CAFilePath: idp.CAFile, AllowPrivateIPs: idp.AllowPrivateAddresses,
-		Scopes: append([]string(nil), as2CompanyIdPScopes...),
 	}}
 }
 
