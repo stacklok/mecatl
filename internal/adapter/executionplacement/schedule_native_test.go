@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -22,6 +22,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
@@ -31,9 +33,9 @@ func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	controller := executioncontroller.NewStore(dyn, "ns", profiles)
-	fixture := startFixture(t, controller, nil)
-	defer fixture.stop()
-	client, err := New(fixture.endpoint, fixture.clientTLS)
+	fixture := executionclienttest.StartFixture(t, controller, nil)
+	defer fixture.Stop()
+	client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,9 @@ func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 		defer cancel()
 		const fireID = "sched--lost-reservation"
 		var reservation *executionv1.ReserveSuccessorRequest
-		rpc := &droppedReservationRPC{ExecutionProviderServiceClient: client.rpc}
+		rpc := &droppedReservationRPC{
+			ExecutionProviderServiceClient: executionv1.NewExecutionProviderServiceClient(client),
+		}
 		rpc.afterReserve = func(req *executionv1.ReserveSuccessorRequest) {
 			reservation = req
 			intent, err := client.FindReferenceIntent(ctx, executionenv.Owner{Issuer: owner.Issuer, Subject: owner.Subject}, executionenv.EnvironmentRef{ID: origin.EnvironmentRef.ID, Revision: origin.EnvironmentRef.Revision}, fireID)
@@ -104,8 +108,8 @@ func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 			}
 			cancel()
 		}
-		client.rpc = rpc
-		defer func() { client.rpc = rpc.ExecutionProviderServiceClient }()
+		provider.client = executionclient.NewWithRPC(rpc)
+		defer func() { provider.client = client }()
 		binding, err := svc.ScheduleFirePlacement(fireCtx, created.Spec, fireID)
 		if !errors.Is(err, server.ErrPlacementUnavailable) || !reflect.DeepEqual(binding, server.PlacementBinding{}) {
 			t.Fatalf("ambiguous reservation returned a binding or hid the error: %v", err)

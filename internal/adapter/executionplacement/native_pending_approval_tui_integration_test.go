@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -35,6 +35,8 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
@@ -243,9 +245,17 @@ func TestNativePendingApprovalStartupRecovery(t *testing.T) {
 			if _, err := dyn.Resource(executioncontroller.ExecutionEnvironmentGVR).Namespace("ns").Create(ctx, envObj, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			executionFixture := startFixture(t, controllerStore, nil, executor.conn(t))
-			defer executionFixture.stop()
-			executionClient, err := New(executionFixture.endpoint, executionFixture.clientTLS)
+			executionFixture := executionclienttest.StartFixture(
+				t,
+				controllerStore,
+				nil,
+				executor.conn(t),
+			)
+			defer executionFixture.Stop()
+			executionClient, err := executionclient.New(
+				executionFixture.Endpoint,
+				executionFixture.ClientTLS,
+			)
 			if err != nil {
 				t.Fatal(err)
 			}

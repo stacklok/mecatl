@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
 )
@@ -87,7 +88,7 @@ func (*attachFailedRPC) AttachEnvironment(context.Context, *executionv1.AttachEn
 
 func TestExclusiveSuccessorAbortsWhenAttachFailsAfterReservation(t *testing.T) {
 	rpc := &attachFailedRPC{}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	_, err := provider.ReserveSuccessor(t.Context(), server.PlacementSuccessorRequest{
 		Ref:             session.EnvironmentRef{Kind: session.EnvironmentKind("kubernetes"), ID: "env", Revision: "rev"},
 		Principal:       &session.Principal{Issuer: "issuer", Subject: "alice"},
@@ -100,7 +101,7 @@ func TestExclusiveSuccessorAbortsWhenAttachFailsAfterReservation(t *testing.T) {
 
 func TestExclusiveSuccessorReservationAbortsOnPrepublicationFailure(t *testing.T) {
 	rpc := &droppedCommitRPC{}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	ref := session.EnvironmentRef{Kind: session.EnvironmentKind("kubernetes"), ID: "env", Revision: "rev"}
 	binding, err := provider.ReserveSuccessor(t.Context(), server.PlacementSuccessorRequest{
 		Ref: ref, Principal: &session.Principal{Issuer: "issuer", Subject: "alice"},
@@ -128,7 +129,7 @@ func TestExclusiveSuccessorReservationAbortsOnPrepublicationFailure(t *testing.T
 
 func TestSharedInitialReservationIsRetainedOnPrepublicationFailure(t *testing.T) {
 	rpc := &droppedCommitRPC{}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	ref := session.EnvironmentRef{Kind: session.EnvironmentKind("kubernetes"), ID: "env", Revision: "rev"}
 	binding := provider.withSharedInitialReferenceTransaction(server.PlacementBinding{Ref: ref}, executionenv.Owner{Issuer: "issuer", Subject: "alice"}, "session", "operation")
 	if err := binding.Close(); err != nil {
@@ -141,7 +142,7 @@ func TestSharedInitialReservationIsRetainedOnPrepublicationFailure(t *testing.T)
 
 func TestAmbiguousSuccessorCommitIsNeverAbortedByCleanup(t *testing.T) {
 	rpc := &droppedCommitRPC{}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	binding, err := provider.ReserveSuccessor(t.Context(), server.PlacementSuccessorRequest{
 		Ref:             session.EnvironmentRef{Kind: "kubernetes", ID: "env", Revision: "rev"},
 		Principal:       &session.Principal{Issuer: "issuer", Subject: "alice"},
@@ -165,7 +166,7 @@ func TestAmbiguousSuccessorCommitIsNeverAbortedByCleanup(t *testing.T) {
 
 func TestAmbiguousCommitIsRetainedAndNeverAbortedByCleanup(t *testing.T) {
 	rpc := &droppedCommitRPC{}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	ref := session.EnvironmentRef{Kind: session.EnvironmentKind("kubernetes"), ID: "env", Revision: "rev"}
 	binding := provider.withSharedInitialReferenceTransaction(server.PlacementBinding{Ref: ref}, executionenv.Owner{Issuer: "issuer", Subject: "alice"}, "session", "operation")
 	if err := binding.Commit(t.Context()); err == nil {

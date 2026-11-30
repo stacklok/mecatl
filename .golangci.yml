@@ -1136,6 +1136,39 @@ linters:
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
             - pkg: syscall
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
+        # The execution-provider client stays reusable by any host (#3045);
+        # mecak8s placement lives in internal/adapter/executionplacement.
+        internal-adapter-executionclient:
+          list-mode: strict
+          files:
+            - '**/internal/adapter/executionclient/**.go'
+            - '!**/internal/adapter/executionclient/executionclienttest/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1$
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1$
+            - github.com/stacklok/mecatl/internal/executionenv$
+            - github.com/stacklok/mecatl/internal/executorrpc/executorclient$
+            - google.golang.org/grpc
+            - google.golang.org/protobuf
+          deny:
+            - pkg: github.com/stacklok/mecatl/internal/adapter/server
+              desc: 'the execution client is host-neutral; placement goes in executionplacement'
+            - pkg: github.com/stacklok/mecatl/internal/creatediag
+              desc: 'the execution client is host-neutral; diagnostics go in executionplacement'
+        # executionclienttest serves an in-process provider; production code
+        # never imports it.
+        internal-adapter-executionclienttest-importers:
+          list-mode: lax
+          files:
+            - $all
+            - '!$test'
+            - '!**/internal/adapter/executionclient/executionclienttest/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest
+              desc: 'execution client test support; production code never imports it'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
         internal-identitybroker-adapter-importers:

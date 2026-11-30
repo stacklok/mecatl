@@ -12,13 +12,15 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionplacement"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func qualifyRemoteFileTools(t *testing.T, ctx context.Context, client *executionclient.Client, owner executionenv.Owner, binding string, ref executionenv.EnvironmentRef) {
 	t.Helper()
-	provider, err := executionclient.NewTemplateProvider(client, "go", kindTemplateRevision(t, ctx, client, "go"))
+	revision := kindTemplateRevision(t, ctx, client, "go")
+	provider, err := executionplacement.NewTemplateProvider(client, "go", revision)
 	if err != nil {
 		t.Fatal(err)
 	}

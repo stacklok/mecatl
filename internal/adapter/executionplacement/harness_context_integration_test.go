@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
@@ -63,9 +65,9 @@ func TestNativeBuildPreservesIndependentContext(t *testing.T) {
 				t.Setenv(key, t.TempDir())
 			}
 			backend := &contextPublicationBackend{failCommit: tc.failCommit}
-			fx := startFixture(t, backend, nil)
-			defer fx.stop()
-			client, err := New(fx.endpoint, fx.clientTLS)
+			fx := executionclienttest.StartFixture(t, backend, nil)
+			defer fx.Stop()
+			client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 			if err != nil {
 				t.Fatal(err)
 			}

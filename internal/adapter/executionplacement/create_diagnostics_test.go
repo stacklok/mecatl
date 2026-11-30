@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"bytes"
@@ -18,6 +18,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
@@ -54,9 +56,9 @@ func TestRemoteCreateAttachPollingDiagnosticsAndCancellation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &pendingCreateBackend{waiting: make(chan struct{}), release: make(chan struct{}), retryable: tc.retryable}
-			fx := startFixture(t, backend, nil)
-			defer fx.stop()
-			client, err := New(fx.endpoint, fx.clientTLS)
+			fx := executionclienttest.StartFixture(t, backend, nil)
+			defer fx.Stop()
+			client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 			if err != nil {
 				t.Fatal(err)
 			}

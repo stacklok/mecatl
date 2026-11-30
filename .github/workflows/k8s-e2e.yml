@@ -62,6 +62,7 @@ on:
       - cmd/mecatl-executor/**
       - internal/adapter/executioncontroller/**
       - internal/adapter/executionclient/**
+      - internal/adapter/executionplacement/**
       - internal/executionenv/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
@@ -99,6 +100,7 @@ on:
       - cmd/mecatl-executor/**
       - internal/adapter/executioncontroller/**
       - internal/adapter/executionclient/**
+      - internal/adapter/executionplacement/**
       - internal/executionenv/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**

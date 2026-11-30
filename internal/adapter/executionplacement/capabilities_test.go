@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
 )
@@ -73,7 +74,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rpc := &admittedRPC{reserved: tc.reserved, attached: bothAdmitted}
-			provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+			provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 			_, err := provider.ReserveSuccessor(t.Context(), successorReq)
 			changed := errors.Is(err, server.ErrPlacementChanged)
 			if err == nil || rpc.aborts != 1 || tc.changed != changed {
@@ -83,7 +84,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 	}
 	inherited := []string{"foreground-command", "filesystem"}
 	rpc := &admittedRPC{reserved: inherited, attached: bothAdmitted}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	binding, err := provider.ReserveSuccessor(t.Context(), successorReq)
 	if err != nil || binding.Environment.CommandRunner() == nil {
 		t.Fatalf("inherited set refused: %v", err)
@@ -93,7 +94,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 func TestAttachEnforcesAdmittedSet(t *testing.T) {
 	reattach := func(admitted []string) (server.PlacementBinding, error) {
 		rpc := &admittedRPC{attached: admitted}
-		provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+		provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 		return provider.Reattach(t.Context(), server.PlacementReattachRequest{
 			Ref:       capabilityRef,
 			Principal: capabilityOwner,
@@ -115,22 +116,6 @@ func TestAttachEnforcesAdmittedSet(t *testing.T) {
 	full, err := reattach(bothAdmitted)
 	if err != nil || full.Environment.CommandRunner() == nil {
 		t.Fatalf("full binding: %v", err)
-	}
-}
-
-func TestEnsureRefusesMissingAdmittedSet(t *testing.T) {
-	missing := &executionv1.EnsureEnvironmentResponse{
-		Environment: &executionv1.EnvironmentRef{Id: "env", Revision: "rev"},
-		Ready:       true,
-	}
-	if _, err := ensureFromProto(missing); err == nil {
-		t.Fatal("ensure without an admitted set was accepted")
-	}
-	got, err := ensureFromProto(&executionv1.EnsureEnvironmentResponse{
-		AdmittedCapabilities: executionenv.TemplateCapabilities(),
-	})
-	if err != nil || len(got.AdmittedCapabilities) != 2 {
-		t.Fatalf("ensure = %+v, %v", got, err)
 	}
 }
 
@@ -188,12 +173,20 @@ func TestBindForwardsCapabilitiesAndKeepsAdmissionRefusals(t *testing.T) {
 		{name: "admitted"},
 		{name: "refusal", err: denied(reason), want: refused, message: reason},
 		{name: "file-only", err: invalid, want: refused, message: "file-only"},
-		{name: "generic denial", err: denied(genericProviderMessage), want: notFound},
+		{
+			name: "generic denial",
+			err:  denied(executionclient.GenericProviderMessage),
+			want: notFound,
+		},
 		{name: "unsafe text", err: denied("bad\x00text"), want: notFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rpc := &ensuringRPC{admittedRPC: admittedRPC{attached: bothAdmitted}, err: tc.err}
-			provider := &Provider{client: &Client{rpc: rpc}, profile: "coding", revision: "rev"}
+			provider := &Provider{
+				client:   executionclient.NewWithRPC(rpc),
+				profile:  "coding",
+				revision: "rev",
+			}
 			binding, err := provider.Bind(t.Context(), server.PlacementBindRequest{
 				Selector:     server.DefaultPlacement(),
 				Principal:    capabilityOwner,
@@ -218,7 +211,7 @@ func TestBindForwardsCapabilitiesAndKeepsAdmissionRefusals(t *testing.T) {
 
 func TestSuccessorRefusesUnadmittedSourceCapabilities(t *testing.T) {
 	rpc := &admittedRPC{reserved: []string{"filesystem"}, attached: bothAdmitted}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := &Provider{client: executionclient.NewWithRPC(rpc), profile: "coding"}
 	req := successorReq
 	req.Capabilities = bothAdmitted
 	_, err := provider.ReserveSuccessor(t.Context(), req)

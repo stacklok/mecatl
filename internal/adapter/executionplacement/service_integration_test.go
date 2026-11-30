@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"crypto/sha256"
@@ -25,6 +25,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executionenv"
@@ -96,9 +98,9 @@ func TestServiceUsesRealMTLSProviderStoreAndReleasesOnlyAfterDrain(t *testing.T)
 	if _, err := dyn.Resource(executioncontroller.ExecutionEnvironmentGVR).Namespace("ns").Create(t.Context(), envObj, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	fx := startFixture(t, controllerStore, nil, executor.conn(t))
-	defer fx.stop()
-	client, err := New(fx.endpoint, fx.clientTLS)
+	fx := executionclienttest.StartFixture(t, controllerStore, nil, executor.conn(t))
+	defer fx.Stop()
+	client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}

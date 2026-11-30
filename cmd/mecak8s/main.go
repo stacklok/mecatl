@@ -12,6 +12,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/executionplacement"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 	"github.com/stacklok/mecatl/internal/app"
@@ -98,7 +99,11 @@ func run() error {
 		}
 		defer client.Close()
 		go client.RunTLSReload(ctx, 2*time.Second)
-		placement, placementErr := executionclient.NewTemplateProvider(client, cfg.executionTemplateID, cfg.executionTemplateRevision)
+		placement, placementErr := executionplacement.NewTemplateProvider(
+			client,
+			cfg.executionTemplateID,
+			cfg.executionTemplateRevision,
+		)
 		if placementErr != nil {
 			flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 			return placementErr

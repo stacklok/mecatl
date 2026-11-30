@@ -1,4 +1,4 @@
-package executionclient
+package executionplacement
 
 import (
 	"context"
@@ -18,6 +18,7 @@ const (
 	opFileRead               = "file.read"
 	opFileResolveAuthority   = "file.resolve_authority"
 	opCommandStart           = "command.start"
+	remoteRoot               = "/workspace"
 	executorRemoteRootTarget = remoteRoot + "/main.go"
 )
 
