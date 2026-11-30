@@ -468268,6 +468268,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796064677512,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6159b64e250cfe61113dca9f9bc09e47fd744887",
+          "message": "feat(mcpbroker): connect link for users who never signed in at the gateway (#3036)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T20:42:54Z",
+          "tree_id": "2f26febbafa1aea0ed9fa7e20a3e5d4fee8e7961",
+          "url": "https://github.com/stacklok/mecatl/commit/6159b64e250cfe61113dca9f9bc09e47fd744887"
+        },
+        "date": 1796072090021,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13418.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12914,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -609324,6 +609363,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796072086587,
+  "lastUpdate": 1796072090885,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
