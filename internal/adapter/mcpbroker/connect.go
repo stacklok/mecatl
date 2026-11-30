@@ -22,7 +22,7 @@ import (
 // ID-JAG, so a sign-in by another account leaves the user who asked unknown,
 // and the retry gets the link again.
 //
-// Shortcut: the link is unbound: whoever signs in through it is signed in and connected under their own user, and the user who asked is told only on the retry; removed by stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user; Mecatl then passes the expected identity, sealed, and the consent exemption comes back with it).
+// Shortcut: the link is unbound: whoever signs in through it is signed in and connected under their own user, and the user who asked is told only on the retry; removed by #3049 (Mecatl passes the expected identity, sealed, and the consent exemption comes back), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
 // Shortcut: AS-2's authorization routes, and the connect link and its callback, are not rate limited; removed by #2772 (rate limits on the embedded gateway's authorization server routes).
 const (
 	// connectPath is the connect link's path, under AS-2's issuer.
