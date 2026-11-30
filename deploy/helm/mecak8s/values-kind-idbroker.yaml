@@ -2,7 +2,8 @@
 # profile. Layer it after values-kind.yaml only through
 # deploy/mecak8s-idbroker/Taskfile.yml, which creates every Secret named here
 # (mecak8s-tls, fixture-ca, identity-broker-agent-issuer, identity-broker-client,
-# as1-signing-key, dex-as1-client) and Dex.
+# as1-signing-key, dex-as1-client, dex-as2-client, gateway-signing-key,
+# calendar-oauth-client), Dex, and the gateway fixture.
 #
 # The Service ports equal the Kind host ports, so the in-cluster names and the
 # host aliases from `task mecak8s-idbroker:hosts-add` are the same URLs.
@@ -71,3 +72,67 @@ identityBroker:
         secretName: fixture-ca
         key: tls.crt
       allowPrivateAddresses: true
+  # The embedded gateway's AS-2 signs users in at the same Dex and fetches
+  # AS-1's keys from its in-cluster issuer.
+  as2:
+    upstream:
+      clientID: mecak8s-as2
+      clientSecret:
+        secretName: dex-as2-client
+        key: client-secret
+    as1:
+      caSecret:
+        secretName: fixture-ca
+        key: tls.crt
+      allowPrivateAddresses: true
+  # The values the embedded gateway derives from mcp.broker.callbackURL.
+  gateways:
+    - kind: embedded
+      as2Issuer: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker
+      tokenEndpoint: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/token
+      resource: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/mcp
+      servers: [calendar]
+
+# calendar is deploy/mecak8s-idbroker/gateway-fixture.yaml: its OAuth provider
+# at the host-reachable gateway-provider alias (the browser opens /authorize)
+# and its MCP backend, both behind the fixture CA at private addresses.
+mcp:
+  broker:
+    callbackURL: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/authorization/callback
+    signingKey:
+      secretName: gateway-signing-key
+      key: key.pem
+  servers:
+    - name: calendar
+      url: https://gateway-backend.mecatl-idbroker.svc.cluster.local:8443/mcp
+      auth:
+        mode: oauth
+        oauth:
+          upstream:
+            mode: oauth2
+            oauth2:
+              authorizationEndpoint: https://gateway-provider.mecatl-idbroker.svc.cluster.local:18443/authorize
+              tokenEndpoint: https://gateway-provider.mecatl-idbroker.svc.cluster.local:18443/token
+          client:
+            mode: preregistered
+            preregistered:
+              id: calendar-client
+              secretKeyRef:
+                name: calendar-oauth-client
+                key: client-secret
+          scopes: [openid]
+          requestRefreshToken: true
+          network:
+            additionalOrigins: []
+            privateOrigins: []
+            maxRedirects: 0
+          tools:
+            - name: echo
+              description: Echoes its input.
+              inputSchema: {type: object}
+              readOnly: true
+          trust:
+            caSecret:
+              secretName: fixture-ca
+              key: tls.crt
+            allowPrivateAddresses: true

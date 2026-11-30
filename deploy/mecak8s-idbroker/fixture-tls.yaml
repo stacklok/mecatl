@@ -1,7 +1,8 @@
-# Fixture-local CA and leaf certificates for mecak8s (gRPC, HTTPS, AS-1) and
-# Dex. cert-manager generates every Secret at runtime; no key or certificate
+# Fixture-local CA and leaf certificates for mecak8s (gRPC, HTTPS, AS-1), Dex,
+# and the gateway fixture's provider and backend. cert-manager generates every Secret at runtime; no key or certificate
 # value belongs in Git. Each leaf name is the in-cluster Service name, which
-# the hosts-add task also aliases to 127.0.0.1 on the host.
+# the hosts-add task also aliases to 127.0.0.1 on the host (except the backend,
+# which only mecak8s reaches).
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -54,6 +55,38 @@ spec:
   commonName: dex.mecatl-idbroker.svc.cluster.local
   dnsNames:
     - dex.mecatl-idbroker.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    name: fixture-ca
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gateway-provider-tls
+spec:
+  secretName: gateway-provider-tls
+  commonName: gateway-provider.mecatl-idbroker.svc.cluster.local
+  dnsNames:
+    - gateway-provider.mecatl-idbroker.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    name: fixture-ca
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gateway-backend-tls
+spec:
+  secretName: gateway-backend-tls
+  commonName: gateway-backend.mecatl-idbroker.svc.cluster.local
+  dnsNames:
+    - gateway-backend.mecatl-idbroker.svc.cluster.local
     - localhost
   ipAddresses:
     - 127.0.0.1

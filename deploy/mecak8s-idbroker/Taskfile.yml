@@ -1,9 +1,10 @@
 version: '3'
 
-# Disposable Kind profile: mecak8s with the identity broker and hosted AS-1,
-# Dex as AS-1's upstream IdP, ready for `mecatui login`. It owns only the
-# mecatl-idbroker cluster and its state, so it runs beside the other Kind
-# fixtures.
+# Disposable Kind profile: mecak8s with the identity broker, hosted AS-1, and
+# the embedded MCP gateway (AS-2) in front of the gateway fixture's calendar
+# server, Dex as AS-1's and AS-2's upstream IdP, ready for `mecatui login`. It
+# owns only the mecatl-idbroker cluster and its state, so it runs beside the
+# other Kind fixtures.
 vars:
   CLUSTER: mecatl-idbroker
   CONTEXT: kind-mecatl-idbroker
@@ -14,11 +15,13 @@ vars:
   SETUP_LOCK: .scratch/kind/mecatl-idbroker.setup-lock
   IMAGE_TAG: idbroker
   IMAGE: ko.local/mecak8s:idbroker
+  FIXTURE_IMAGE: ko.local/mecatl-gateway-fixture:idbroker
   PROVIDER_SECRET: mecak8s-openrouter
   # Host names are the in-cluster Service names; hosts-add aliases them to
   # 127.0.0.1 so issuer URLs are identical inside and outside the cluster.
   MECAK8S_HOST: mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local
   DEX_HOST: dex.mecatl-idbroker.svc.cluster.local
+  GATEWAY_PROVIDER_HOST: gateway-provider.mecatl-idbroker.svc.cluster.local
   AS1_ISSUER: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/as1
   AS1_AUDIENCE: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/api
   TUI_CLIENT: mecatui
@@ -27,8 +30,9 @@ vars:
 tasks:
   kind-setup:
     desc: >-
-      Recreate the mecatl-idbroker Kind cluster with mecak8s (identity broker +
-      hosted AS-1), Dex, and local Redis. Export OPENROUTER_API_KEY first for a
+      Recreate the mecatl-idbroker Kind cluster with mecak8s (identity broker,
+      hosted AS-1, embedded MCP gateway), Dex, the gateway fixture's calendar
+      provider and backend, and local Redis. Export OPENROUTER_API_KEY first for a
       real provider instead of the mock.
     cmds:
       - task: reset-state
@@ -40,12 +44,13 @@ tasks:
         vars: {CLEANUP: 'true'}
       - task: secrets-apply
       - task: dex-apply
+      - task: gateway-fixture-apply
       - task: chart-apply
       - task: ca-refresh
       - silent: true
         cmd: |
           printf '\nmecatl-idbroker is ready. Next steps:\n\n'
-          printf '  task mecak8s-idbroker:hosts-add   # once; sudo; aliases %s and %s to 127.0.0.1\n' '{{.MECAK8S_HOST}}' '{{.DEX_HOST}}'
+          printf '  task mecak8s-idbroker:hosts-add   # once; sudo; aliases %s, %s, and %s to 127.0.0.1\n' '{{.MECAK8S_HOST}}' '{{.DEX_HOST}}' '{{.GATEWAY_PROVIDER_HOST}}'
           printf '  task build                        # builds ./bin/mecatui\n'
           printf '  task mecak8s-idbroker:login       # browser: approve AS-1 consent, then sign in to Dex as dev@example.com / password\n'
           printf '  task mecak8s-idbroker:connect\n\n'
@@ -54,10 +59,13 @@ tasks:
   image-refresh:
     desc: >-
       Rebuild the mecak8s image from the current tree, load it into
-      mecatl-idbroker, and restart mecak8s (no cluster reset). The restart
-      signs everyone out of AS-1; access tokens keep verifying until they expire.
+      mecatl-idbroker, and restart mecak8s (no cluster reset). The gateway
+      fixture's image is not rebuilt. The restart signs everyone out of AS-1
+      and invalidates outstanding connect links; access tokens keep verifying
+      until they expire.
     cmds:
       - task: image-load
+        vars: {MECAK8S_ONLY: 'true'}
       - kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout restart deployment/{{.RELEASE}}-mecak8s
       - kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout status deployment/{{.RELEASE}}-mecak8s --timeout=240s
 
@@ -98,7 +106,7 @@ tasks:
     desc: Show whether this profile's loopback aliases are in /etc/hosts
     cmds:
       - cmd: |
-          for host in {{.MECAK8S_HOST}} {{.DEX_HOST}}; do
+          for host in {{.MECAK8S_HOST}} {{.DEX_HOST}} {{.GATEWAY_PROVIDER_HOST}}; do
             entry="127.0.0.1 $host {{.HOSTS_MARK}}"
             if grep -Fqx "$entry" /etc/hosts; then echo "present: $entry"; else echo "missing: $entry"; fi
           done
@@ -110,8 +118,9 @@ tasks:
           set -eu
           # mecatui treats a localhost target as co-located and sends its own
           # cwd as the workspace, which this deployment refuses; the mecak8s
-          # alias avoids that, and both aliases keep the issuers' host names.
-          for host in {{.MECAK8S_HOST}} {{.DEX_HOST}}; do
+          # alias avoids that, and the aliases keep the issuers' and the
+          # gateway fixture provider's host names.
+          for host in {{.MECAK8S_HOST}} {{.DEX_HOST}} {{.GATEWAY_PROVIDER_HOST}}; do
             entry="127.0.0.1 $host {{.HOSTS_MARK}}"
             grep -Fqx "$entry" /etc/hosts || sudo sh -c 'grep -Fqx "$1" /etc/hosts || printf "%s\\n" "$1" >> /etc/hosts' sh "$entry"
           done
@@ -127,6 +136,7 @@ tasks:
           sudo sed -i.mecatl-idbroker.bak \
             -e '\|^127\.0\.0\.1 mecak8s-mecak8s\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$|d' \
             -e '\|^127\.0\.0\.1 dex\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$|d' \
+            -e '\|^127\.0\.0\.1 gateway-provider\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$|d' \
             /etc/hosts
           echo 'Removed the marked mecatl-idbroker entries (backup: /etc/hosts.mecatl-idbroker.bak).'
 
@@ -137,7 +147,7 @@ tasks:
       - rm -rf {{.STATE}}
       - rm -f {{.SETUP_LOCK}}
 
-  # ca-refresh waits for the three loopback mappings and (re)writes
+  # ca-refresh waits for the four loopback mappings and (re)writes
   # fixture-ca.crt from the cluster's CURRENT fixture-ca Secret: every
   # kind-setup mints a new CA, and a stale file fails TLS verification.
   ca-refresh:
@@ -177,6 +187,7 @@ tasks:
           wait_port mecak8s-gRPC 18090
           wait_port mecak8s-HTTPS 18091
           wait_port Dex 5557
+          wait_port gateway-provider 18443
           kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} get secret fixture-ca -o jsonpath='{.data.tls\.crt}' >"$encoded"
           # BSD/macOS base64 rejects a positional file; stdin works for both.
           if base64 -d <"$encoded" >"$decoded" 2>/dev/null; then
@@ -263,12 +274,13 @@ tasks:
           trap 'status=$?; deploy/mecak8s-idbroker/cleanup-on-failure.sh "$status"' EXIT
           k='kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}}'
           $k apply -f deploy/mecak8s-idbroker/fixture-tls.yaml
-          for cert in fixture-ca mecak8s-tls dex-tls; do
+          for cert in fixture-ca mecak8s-tls dex-tls gateway-provider-tls gateway-backend-tls; do
             $k wait --for=condition=Ready "certificate/$cert" --timeout=120s
           done
 
-  # image-load builds the image with ko and loads it into the node. With
-  # CLEANUP set (kind-setup), a failure deletes the half-built cluster.
+  # image-load builds the mecak8s and gateway fixture images with ko and loads
+  # them into the node; MECAK8S_ONLY skips the fixture. With CLEANUP set
+  # (kind-setup), a failure deletes the half-built cluster.
   image-load:
     internal: true
     preconditions:
@@ -287,6 +299,13 @@ tasks:
           "$runtime" save {{.IMAGE}} -o "$archive"
           kind load image-archive "$archive" --name={{.CLUSTER}}
           rm -f "$archive"
+          {{if not .MECAK8S_ONLY}}
+          KO_DOCKER_REPO=ko.local/mecatl-gateway-fixture ko build --local --bare --tags={{.IMAGE_TAG}} ./e2e/k8s/fixture/gatewayfixture >/dev/null
+          archive={{.STATE}}/gateway-fixture.tar
+          "$runtime" save {{.FIXTURE_IMAGE}} -o "$archive"
+          kind load image-archive "$archive" --name={{.CLUSTER}}
+          rm -f "$archive"
+          {{end}}
 
   # secrets-apply creates the profile's generated Secrets without putting a
   # secret value on a command line, and keeps existing ones so re-running does
@@ -322,6 +341,11 @@ tasks:
             key=$(new_key)
             printf '%s\n' "$key" | $k create secret generic identity-broker-agent-issuer --from-file=key.pem=/dev/stdin >/dev/null
           fi
+          # The embedded gateway's AS-2 signing key (mcp.broker.signingKey).
+          if ! $k get secret gateway-signing-key >/dev/null 2>&1; then
+            key=$(new_key)
+            printf '%s\n' "$key" | $k create secret generic gateway-signing-key --from-file=key.pem=/dev/stdin >/dev/null
+          fi
           # client_secret_complete reports whether identity-broker-client exists
           # with data under both key.pem and jwks.json. It exits setup when the
           # Secret cannot be read, so a transient API error never replaces a
@@ -347,13 +371,18 @@ tasks:
             $k delete secret identity-broker-client --ignore-not-found >/dev/null
             printf '%s\n' "$key" | $k create secret generic identity-broker-client --from-file=key.pem=/dev/stdin --from-file=jwks.json="$keyset_file" >/dev/null
           fi
-          $k get secret dex-as1-client >/dev/null 2>&1 || openssl rand -hex 32 | tr -d '\n' | $k create secret generic dex-as1-client --from-file=client-secret=/dev/stdin >/dev/null
+          for name in dex-as1-client dex-as2-client calendar-oauth-client; do
+            $k get secret "$name" >/dev/null 2>&1 && continue
+            value=$(openssl rand -hex 32)
+            [ -n "$value" ] || { echo 'openssl generated no client secret' >&2; exit 1; }
+            printf '%s' "$value" | $k create secret generic "$name" --from-file=client-secret=/dev/stdin >/dev/null
+          done
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then
             printf '%s' "$OPENROUTER_API_KEY" | $k create secret generic {{.PROVIDER_SECRET}} --from-file=OPENROUTER_API_KEY=/dev/stdin --dry-run=client -o yaml | $k apply -f - >/dev/null
           else
             $k delete secret {{.PROVIDER_SECRET}} --ignore-not-found
           fi
-          echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client dex-as1-client (values not printed)'
+          echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client gateway-signing-key dex-as1-client dex-as2-client calendar-oauth-client (values not printed)'
 
   dex-apply:
     internal: true
@@ -365,6 +394,18 @@ tasks:
           k='kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}}'
           $k apply -f deploy/mecak8s-idbroker/dex.yaml
           $k rollout status deployment/dex --timeout=240s
+
+  gateway-fixture-apply:
+    internal: true
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          set -eu
+          trap 'status=$?; deploy/mecak8s-idbroker/cleanup-on-failure.sh "$status"' EXIT
+          k='kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}}'
+          $k apply -f deploy/mecak8s-idbroker/gateway-fixture.yaml
+          $k rollout status deployment/gateway-provider --timeout=240s
+          $k rollout status deployment/gateway-backend --timeout=240s
 
   chart-apply:
     internal: true
