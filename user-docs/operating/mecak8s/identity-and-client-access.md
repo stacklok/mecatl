@@ -791,14 +791,81 @@ record links it to the request that ran the team. A delegation reported
 again after a broker session reopens gets a new record, so first follow
 `data.lineage.previous_record` back to the delegation's first record. Then
 find the request among the `mecatl_api_request` records above by its owner
-(`owner_id` matches `run_owner_id`), its endpoint, and a time just before that
-first record. Every other registration and delegation record sets its mark to
-`false`.
+(`owner_id` matches `run_owner_id`), its target, and a time just before that
+first record. A team run over gRPC has `target.method`
+`/mecatl.v1.HarnessService/RunTeam`, and one over HTTP has `target.endpoint`
+`/v1/teams/<TEAM_ID>/run`. Every other registration and delegation record
+sets its mark to `false`.
 
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
 verified record), `reported:mecak8s`, or `unavailable`.
+
+#### Trace a call to the agents and user behind it
+
+A gateway event names only the acting agent's SPIFFE ID, which is opaque.
+`mecak8s lineage` follows the lineage records from that event to the agent,
+each agent above it up to the session's main agent, the run each one
+delegated from, and the session and its owner. It only reads records: give it
+the audit files, in any order, or pipe them to it.
+
+```sh
+mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit.log
+```
+
+The `mecak8s` image runs the command too, so you can use it wherever you can
+read the records:
+
+```sh
+docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
+  lineage --record <GATEWAY_EVENT_AUDIT_ID> < audit.log
+```
+
+From a gateway event, the walk joins the decision that issued the event's
+gateway token, and only an event that names no token by its operation ID. An
+event whose token no decision names stays unjoined, even when a decision of
+the same operation exists: that decision belongs to another attempt, so
+investigate the token. The decision must name the event's acting agent.
+
+`--record` also starts from a broker decision, dispatch, outcome, ID-JAG,
+registration, or delegation record. `--gateway-token-jti` and
+`--operation-id` start from those values instead of an event. `--agent` takes
+a SPIFFE ID, such as the gateway event's `act.sub`, and finds only the agent's
+creation ancestry: one agent has many registrations, so its SPIFFE ID names no
+single session or run, and the trail reports both as unresolved.
+
+The command writes the trail as JSON:
+
+|Field|Holds|
+|-|-|
+|`start`|The `audit_id` the walk started from|
+|`rolled_back_by`|The record that cancelled the start record, when one did|
+|`decision`|The `audit_id` of the broker decision the walk joined|
+|`complete`|`true` when the walk reached the session and its owner, and every chain ended at its root or at a stand-in mark with its run owner|
+|`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
+|`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
+|`session`|The session's open record, its owner, and its user when the open names one, with the provenance of each|
+|`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
+
+Each link merges the records written again for the same registration or
+delegation, after a reopen, a move, or a credential renewal, and lists the
+earlier ones in `previous_records`. Records that `mecatl.supersedes` cancels
+are skipped. A chain or session the walk could not finish has a `stop` naming
+the `record` it could not follow and the `reason`:
+
+- `unresolved`: no record has that `audit_id`, only a cancelled one has, or a
+  record names a parent, delegation, or session without its `audit_id`.
+  Records can be missing when standard output dropped them; see
+  [Collect the broker's audit records](#collect-the-brokers-audit-records).
+- `malformed`: the record does not parse, is of another type or component,
+  was refused, or disagrees with the record that refers to it, such as a
+  parent registration of another agent than the child names.
+- `truncated`: the references form a cycle, or the chain goes past eight
+  levels below the main agent.
+
+A broker restart gives every agent a new SPIFFE ID, and no record links the
+identities from before and after it, so a trail never crosses a restart.
 
 ### Rotate keys with the chart
 

@@ -52,6 +52,10 @@ const (
 // own audit events, and the component ProvenanceReportedByMecak8s names.
 const ComponentMecak8s = "mecak8s"
 
+// ComponentBroker is the Component of every record the broker's audit sink
+// writes.
+const ComponentBroker = "mecatl-broker"
+
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
 // *DecisionRecord, *DispatchRecord, *OutcomeRecord, or *ReportRejectedRecord.

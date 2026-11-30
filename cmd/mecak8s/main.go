@@ -33,6 +33,9 @@ func boundedClose(closeFn func(), timeout time.Duration) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == lineageCommand {
+		os.Exit(runLineage(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if buildinfo.IsVersion(os.Args) {
 		buildinfo.PrintVersion(os.Stdout, "mecak8s")
 		return
