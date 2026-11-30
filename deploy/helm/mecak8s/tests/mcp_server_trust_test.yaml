@@ -1,0 +1,171 @@
+suite: OAuth MCP server trust
+templates:
+  - templates/deployment.yaml
+  - templates/mcp-configmap.yaml
+values:
+  - fixtures/oauth-broker-values.yaml
+release:
+  name: unit
+  namespace: test
+tests:
+  - it: projects each server's CA read-only under its lowercased name
+    template: templates/deployment.yaml
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  caSecret: {secretName: calendar-ca, key: ca.crt}
+                  allowPrivateAddresses: true
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "mcp-server-ca")]
+          value:
+            name: mcp-server-ca
+            projected:
+              defaultMode: 288 # 0440
+              sources:
+                - secret:
+                    name: calendar-ca
+                    items:
+                      - {key: ca.crt, path: calendar/ca.crt}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "mcp-server-ca")]
+          value: {name: mcp-server-ca, mountPath: /var/run/secrets/mcp-server-ca, readOnly: true}
+
+  - it: renders no CA and no trust without one
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "mcp-server-ca")]
+        template: templates/deployment.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "mcp-server-ca")]
+        template: templates/deployment.yaml
+      - notMatchRegex:
+          path: data["settings.yaml"]
+          pattern: "trust:"
+        template: templates/mcp-configmap.yaml
+
+  # A provider at a private address may have a publicly trusted certificate.
+  - it: renders private addresses without a CA and mounts none
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  allowPrivateAddresses: true
+    asserts:
+      - matchRegex:
+          path: data["settings.yaml"]
+          pattern: "trust:\\n +allow_private_addresses: true$"
+        template: templates/mcp-configmap.yaml
+      - notMatchRegex:
+          path: data["settings.yaml"]
+          pattern: ca_file
+        template: templates/mcp-configmap.yaml
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "mcp-server-ca")]
+        template: templates/deployment.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "mcp-server-ca")]
+        template: templates/deployment.yaml
+
+  - it: renders nothing for a trust with neither a CA nor private addresses
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  allowPrivateAddresses: false
+    asserts:
+      - notMatchRegex:
+          path: data["settings.yaml"]
+          pattern: "trust:"
+        template: templates/mcp-configmap.yaml
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "mcp-server-ca")]
+        template: templates/deployment.yaml
+
+  - it: rejects a CA Secret without a key
+    template: templates/deployment.yaml
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  caSecret: {secretName: calendar-ca, key: ""}
+    asserts:
+      - failedTemplate:
+          errorPattern: mcp.servers\[Calendar\].auth.oauth.trust.caSecret.key is required
+
+  - it: rejects a CA key without a Secret
+    template: templates/deployment.yaml
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  caSecret: {secretName: "", key: ca.crt}
+    asserts:
+      - failedTemplate:
+          errorPattern: mcp.servers\[Calendar\].auth.oauth.trust.caSecret.secretName is required
+
+  - it: rejects an unknown trust key
+    template: templates/deployment.yaml
+    set:
+      mcp:
+        servers:
+          - name: Calendar
+            url: https://calendar.internal/mcp
+            auth:
+              mode: oauth
+              oauth:
+                issuer: https://auth.internal
+                client: {mode: preregistered, preregistered: {id: mecak8s, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+                scopes: [mcp.read]
+                network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+                trust:
+                  caFile: /etc/ca.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "/trust': additional properties 'caFile' not allowed"
