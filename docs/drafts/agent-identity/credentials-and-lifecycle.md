@@ -136,7 +136,7 @@ sequenceDiagram
 
 The diagram follows the successful path. Other outcomes:
 
-- **No provider credential.** vMCP finds no stored GitHub credential for Alice and answers with an MCP URL-mode elicitation carrying its connect link. mecak8s's MCP client returns it as the existing `mcp_authorization_pending` outcome; the TUI or Studio opens the link and rechecks, and the parked run resumes.
+- **No provider credential.** vMCP finds no stored GitHub credential for Alice and answers with an MCP URL-mode elicitation carrying its connect link. mecak8s's MCP client returns it as the existing `mcp_authorization_pending` outcome; the TUI or Studio opens the link and rechecks, and the parked run resumes. The MCP client accepts that link only from AS-2's origin, so a backend cannot plant a connect link through its own elicitation response. A link from another origin is dropped, and the call ends as pending without the link. A listing for an unconnected server returns the sign-in tool instead, as the tool discovery paragraph in [MCP authorization](mcp-authorization.md) describes.
 - **No consent link (external mode).** AS-2 refuses to redeem the ID-JAG. The broker refuses the authorization with the same pending outcome, and the URL first leads through AS-2's "Allow Mecatl" step.
 - **Denial or failure.** Any denial before dispatch prevents the provider call. Retrying requires authorization again.
 - **Unknown outcome.** If dispatch may have happened but no completion was observed, the outcome is unknown and is not replayed automatically.
