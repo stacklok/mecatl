@@ -345,6 +345,8 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		// A gateway token, which carries the delegated-access marker, reads
 		// its user's credentials through reader; without the trust there is
 		// no such token, and the strategy keeps reading the login's.
+		//
+		// Shortcut: a credential refused because another user owns it is recorded only in ToolHive's log, not in the gateway's audit; removed by #2570 (the gateway audits its credential decisions).
 		var injectOptions []strategies.Option
 		if trust != nil {
 			injectOptions = append(injectOptions, strategies.WithUserCredentialReader(reader))
