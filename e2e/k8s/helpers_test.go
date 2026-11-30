@@ -156,6 +156,22 @@ func koBuildLearningDriverImage() {
 		"ko build learning driver failed\n--- output ---\n%s", out)
 }
 
+// gatewayFixtureImage is e2e/k8s/fixture/gatewayfixture's image: the
+// embedded MCP gateway's protected upstream, run as --role provider or
+// --role backend.
+const gatewayFixtureImage = "ko.local/mecatl-gateway-fixture:e2e"
+
+func koBuildGatewayFixtureImage() {
+	ginkgo.GinkgoHelper()
+	ctx := ginkgoSuiteCtx()
+	build := exec.CommandContext(ctx, "ko", "build", "--local", "--bare", "--tags=e2e", "./e2e/k8s/fixture/gatewayfixture")
+	build.Dir = repoRoot()
+	build.Env = append(build.Environ(), "KO_DOCKER_REPO=ko.local/mecatl-gateway-fixture")
+	out, err := build.CombinedOutput()
+	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
+		"ko build gateway fixture failed\n--- output ---\n%s", out)
+}
+
 // containerRuntime is the local daemon ko loaded the image into: podman when
 // KIND_EXPERIMENTAL_PROVIDER=podman is set (ko routes there in that case),
 // otherwise docker (ko's default). It is the runtime whose store holds the
