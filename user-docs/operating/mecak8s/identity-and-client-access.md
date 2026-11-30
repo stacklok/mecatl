@@ -523,9 +523,9 @@ Ask the IdP administrator to register a second web application, for AS-2, at
 the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
 `<AS2_ISSUER>/oauth/callback`, where `<AS2_ISSUER>` is the entry's
 `as2Issuer`. AS-2 reaches the IdP with AS-1's `upstream.caSecret` and
-`upstream.allowPrivateAddresses` settings. AS-2 requests the `openid` and
-`offline_access` scopes and forces no prompt, so the IdP must issue it a
-refresh token without showing a consent screen. Otherwise, a user's gateway
+`upstream.allowPrivateAddresses` settings. AS-2 requests the `openid`,
+`offline_access`, `profile` and `email` scopes and forces no prompt, so the IdP
+must issue it a refresh token without showing a consent screen. Otherwise, a user's gateway
 sign-in stops working when the IdP's access token expires.
 
 With AS-2's client set, every sign-in at the gateway starts at the company IdP,
@@ -557,13 +557,22 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
-without the user. A user connects their accounts by signing in at the gateway,
-for example by enrolling a protected server. Until they do, calls to servers
-whose provider they haven't connected fail without reaching them. During a
-user's first gateway sign-in, AS-2 asks them to approve each provider after the
-company IdP; canceling any provider fails the whole sign-in. Provider accounts
-connected before an upgrade that enables this are not read, so users connect
-them once more.
+without the user. A user who has never signed in at the gateway gets a connect
+link in the agent's tool error: `<AS2_ISSUER>/connect`, the same for every
+user. Opening it signs the user in at the company IdP, asks them to approve each
+provider, and ends on a page that names the account that connected; the user
+then asks the agent to retry. Whoever opens the link is the user who gets
+connected. Users can also connect by signing in at the gateway another way, for
+example by enrolling a protected server. Calls to servers whose provider a user
+hasn't connected fail without reaching them, and canceling any provider fails
+the whole sign-in. The gateway skips its own consent page for these sign-ins;
+the company IdP and each provider still show theirs.
+
+The pod starts at most two sign-ins per second from the link, with bursts of
+20, and holds at most 256 unfinished sign-ins for 10 minutes each, in memory.
+Past those limits, or after a restart during a sign-in, the user opens the
+link again. Provider accounts connected before an upgrade that enables this
+are not read, so users connect them once more.
 
 ### Keep the broker's keys out of sessions
 

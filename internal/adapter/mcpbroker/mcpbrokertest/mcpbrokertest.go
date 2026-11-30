@@ -6,6 +6,7 @@
 package mcpbrokertest
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -73,6 +74,16 @@ func RegisterAtIdP(t testing.TB, h *identityharness.Harness, as2Issuer string) (
 // composition builds (app.Config.MCPBrokerTestSeam).
 func SignInSeam() mcpbroker.TestSeam {
 	return mcpbroker.NewTestSeam(signInSeam(0))
+}
+
+// ConnectSeam is SignInSeam for a test that serves the gateway's host
+// itself, on loopback TLS that roots verify, so the MCP broker can finish
+// sign-ins there, such as the connect link's.
+func ConnectSeam(t testing.TB, roots *x509.CertPool) mcpbroker.TestSeam {
+	t.Helper()
+	s := signInSeam(0)
+	s.LoopbackTokenEndpoint = &testseam.Loopback{T: t, Roots: roots}
+	return mcpbroker.NewTestSeam(s)
 }
 
 func signInSeam(maxCallDuration time.Duration) testseam.Seam {

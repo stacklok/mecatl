@@ -65,6 +65,11 @@ const (
 	// ReasonConsentRequired: the gateway's authorization server needs the
 	// user's consent before it issues a token for the call.
 	ReasonConsentRequired Reason = "consent_required"
+	// ReasonSubjectUnknown: the gateway's authorization server does not know
+	// the user, who has never signed in at the gateway; they sign in there,
+	// connecting their accounts, and the call is made again with a new
+	// authorization. It is not retried with a new ID-JAG.
+	ReasonSubjectUnknown Reason = "subject_unknown"
 	// ReasonCallEntryMissing: AS-2's token response carries no call entry
 	// (step (8a), check 1). The gateway token is discarded; the call fails
 	// with CodeInternal and is not retried.
@@ -97,7 +102,7 @@ const (
 // Code returns the code the design assigns to r.
 func (r Reason) Code() Code {
 	switch r {
-	case ReasonSessionClosed, ReasonSignedOut, ReasonOwnerActionRequired, ReasonNoGrant, ReasonConsentRequired:
+	case ReasonSessionClosed, ReasonSignedOut, ReasonOwnerActionRequired, ReasonNoGrant, ReasonConsentRequired, ReasonSubjectUnknown:
 		return CodeFailedPrecondition
 	case ReasonSessionOwned, ReasonDenied, ReasonOwnerMismatch, ReasonUpstreamRevoked:
 		return CodePermissionDenied

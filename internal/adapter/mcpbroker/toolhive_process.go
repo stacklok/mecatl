@@ -203,6 +203,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	catalogue := &Catalogue{routes: routes}
 	caller := anonymousCaller(construction.anonymous)
 	runtimeOptions := append([]Option(nil), options.runtimeOptions...)
+	runtimeOptions = append(runtimeOptions, config.TestSeam.runtimeOptions()...)
 	runtimeOptions = append(runtimeOptions,
 		withDiagnostics(diag),
 		WithAuthorizedCaller(toolHiveProtectedCaller(issuer+"/mcp", options.brokerHTTPClient, diag)),
@@ -331,6 +332,11 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
+			// ToolHive's own consent page is skipped for the MCP broker's
+			// protected client, which the user reaches only through Mecatl (the
+			// connect link and workspace enrollment). The company IdP and each
+			// provider still show theirs.
+			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{protectedTarget.clientID}))
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
@@ -423,7 +429,11 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		if err != nil {
 			return rollback(fmt.Errorf("mcpbroker: create gateway client: %w", err))
 		}
-		gateway := embeddedGateway{endpoint: endpoint, resource: resource, client: client, listLimits: config.GatewayCalls.ListLimits}
+		gateway := embeddedGateway{endpoint: endpoint, resource: resource, client: client, listLimits: config.GatewayCalls.ListLimits,
+			connectOrigin: issuerOrigin(issuer)}
+		if trust != nil {
+			gateway.connectLink = gateway.connectOrigin + connectPath
+		}
 		runtime.setGateway(gateway, *config.GatewayCalls)
 		if err := runtime.checkGateway(); err != nil {
 			return rollback(err)
@@ -464,8 +474,22 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		}
 		process.Handlers.Callback = callbackHandlers.Callback
 		process.CallbackPath = callbackPath
+		if trust != nil {
+			// The connect link's sign-ins return to the callback above.
+			runtime.enableConnect(protectedTarget)
+			process.Handlers.Connect = runtime.connectHandler()
+		}
 	}
 	return process, nil
+}
+
+// issuerOrigin is the scheme and host of issuer, a URL toolHiveIssuer built.
+func issuerOrigin(issuer string) string {
+	u, err := url.Parse(issuer)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func discoverAnonymous(ctx context.Context, profiles []ToolHiveProfile, occupied []string) ([]route, error) {

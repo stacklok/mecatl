@@ -59,6 +59,8 @@ const (
 	diagnosticAuthorizationSurfaceCancel       = "cancel"
 	diagnosticRouteSurfaceNative               = "native"
 	diagnosticRouteSurfaceQuery                = "query"
+	diagnosticEventConnect                     = "connect"
+	diagnosticReasonConnectRefused             = "refused"
 	diagnosticEventWorkspaceEnrollment         = "workspace_enrollment"
 	diagnosticEventSessionAttach               = "session_attach"
 	diagnosticReasonSessionCreated             = "created"
@@ -269,6 +271,8 @@ type Runtime struct {
 	gatewayCalls   GatewayCalls
 	gatewayServers map[string]bool
 	sendGateway    func(context.Context, mcpadapter.GatewayCallRequest) mcpadapter.GatewayAttempt
+	// connect serves the connect link; nil without AS-2's trust in AS-1.
+	connect *connectFlow
 }
 
 var _ contract.Service = (*Runtime)(nil)

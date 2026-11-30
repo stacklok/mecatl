@@ -153,6 +153,15 @@ func (t TestSeam) signInClient() *testseam.Client {
 	return t.s.SignInClient
 }
 
+// runtimeOptions are the runtime options the test asks for; none in
+// production.
+func (t TestSeam) runtimeOptions() []Option {
+	if t.s == nil || t.s.LoopbackTokenEndpoint == nil {
+		return nil
+	}
+	return []Option{WithOAuthLoopbackForTest(t.s.LoopbackTokenEndpoint.T, t.s.LoopbackTokenEndpoint.Roots)}
+}
+
 // callEntryRegistry is AS-2's authorization_details registry: ToolHive's
 // MCP call type alone, which AS-2 processes in the ID-JAG's signed claim and
 // copies into the gateway token (credentials-and-lifecycle.md, step (8)).
@@ -350,6 +359,12 @@ func (t *AS1Trust) check() error {
 // upstream whose provider key is the same is refused.
 const as2CompanyIdPUpstream = "mecatl-company-idp"
 
+// as2CompanyIdPScopes are the scopes AS-2 asks the company IdP for:
+// offline_access, so ToolHive can refresh the stored tokens interactive
+// requests need, and profile and email, so the connect link's landing page
+// can name the account.
+var as2CompanyIdPScopes = []string{"openid", "offline_access", "profile", "email"}
+
 // as2CompanyIdPRunConfig is ToolHive's configuration of the company IdP as
 // AS-2's first upstream, at AS-2's issuer. It forces no prompt, so the step
 // is silent while the user's session at the IdP is live.
@@ -360,6 +375,7 @@ func as2CompanyIdPRunConfig(idp AS2CompanyIdP, issuer string) authserver.Upstrea
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,
 		RedirectURI: issuer + "/oauth/callback", SubjectClaim: idp.SubjectClaim,
 		CAFilePath: idp.CAFile, AllowPrivateIPs: idp.AllowPrivateAddresses,
+		Scopes: append([]string(nil), as2CompanyIdPScopes...),
 	}}
 }
 

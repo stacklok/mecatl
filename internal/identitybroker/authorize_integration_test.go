@@ -855,11 +855,11 @@ func TestAuthorizeCallMapsRealAS2Refusals(t *testing.T) {
 	t.Run("a user not signed in at AS-2", func(t *testing.T) {
 		f := newHarnessFixtureWith(t, harnessOptions{aliceNotAtAS2: true})
 		_, err := f.authorize(ownerCall(f.s, f.cred))
-		wantError(t, err, identitybroker.CodeInternal, "", f.cred)
+		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSubjectUnknown, f.cred)
 		// AS-2 refuses an unknown user with access_denied and subject_unknown,
-		// which is not retried with a new ID-JAG. The design's
-		// FAILED_PRECONDITION with a gateway sign-in link is not mapped yet, so
-		// the call fails as INTERNAL.
+		// which the broker reports as a failed precondition, the user's to
+		// fix by signing in at the gateway, and does not retry with a new
+		// ID-JAG.
 		f.wantCounts(t, 1, 1)
 		r := requests(f.as2, identityharness.KindRedemption)[0]
 		reason := identitybroker.NewServerRefusal(r.Status, r.Code, r.Reason).Reason

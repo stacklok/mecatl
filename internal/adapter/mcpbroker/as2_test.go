@@ -1717,13 +1717,13 @@ func TestAS2AsksTheCompanyIdPForASilentSignIn(t *testing.T) {
 	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
 		t.Errorf("code_challenge %q, method %q; want an S256 PKCE challenge", q.Get("code_challenge"), q.Get("code_challenge_method"))
 	}
-	// ToolHive's default scopes for an OIDC upstream. Whether AS-2 should ask
-	// for openid alone is under discussion with ToolHive: AS-2 never uses the
-	// company IdP's tokens, but ToolHive's token validator refuses an
+	// AS-2 keeps offline_access: ToolHive's token validator refuses an
 	// interactive request when any stored upstream token is expired and
-	// cannot be refreshed. Pinned so a change shows up here.
-	if got := q.Get("scope"); got != "openid offline_access" {
-		t.Errorf("scope = %q, want %q", got, "openid offline_access")
+	// cannot be refreshed, and a later on-behalf-of exchange with the company
+	// IdP would need the stored tokens. profile and email give the connect
+	// link's landing page the account's name and email.
+	if got, want := q.Get("scope"), "openid offline_access profile email"; got != want {
+		t.Errorf("scope = %q, want %q", got, want)
 	}
 }
 
@@ -1747,6 +1747,7 @@ func TestAS2PassesTheCompanyIdPConfigurationToToolHive(t *testing.T) {
 	want := &authserver.OIDCUpstreamRunConfig{
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,
 		RedirectURI: as2TestIssuer + "/oauth/callback", SubjectClaim: "oid", CAFilePath: idp.CAFile, AllowPrivateIPs: true,
+		Scopes: []string{"openid", "offline_access", "profile", "email"},
 	}
 	if upstream.Name != as2CompanyIdPUpstream || upstream.Type != authserver.UpstreamProviderTypeOIDC || !reflect.DeepEqual(upstream.OIDCConfig, want) {
 		t.Fatalf("company IdP upstream %q, type %q, OIDC %+v; want %q, OIDC, %+v", upstream.Name, upstream.Type, upstream.OIDCConfig, as2CompanyIdPUpstream, want)

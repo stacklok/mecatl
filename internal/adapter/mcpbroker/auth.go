@@ -260,6 +260,10 @@ type authorizationTransaction struct {
 	// non-nil value marks the aggregate pre-prompt ToolHive enrollment. Its
 	// resulting credential is broker-scoped and never copied into backend grants.
 	bundleBackends []string
+	// connect marks a sign-in started at the connect link (connect.go). It
+	// belongs to no session, so its callback state has no logical session;
+	// the callback keeps no token from it.
+	connect bool
 }
 
 type oauthGrant struct {
@@ -286,10 +290,12 @@ func (r *Runtime) claimCallbackState(state string) (callbackState, bool) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
 	indexed, ok := r.states[state]
-	if ok {
-		delete(r.states, state)
+	if !ok || indexed.transaction.connect {
+		// A connect transaction is claimed only by claimConnectState.
+		return callbackState{}, false
 	}
-	return indexed, ok
+	delete(r.states, state)
+	return indexed, true
 }
 
 func (r *Runtime) removeCallbackState(state string, transaction *authorizationTransaction) {
@@ -616,6 +622,10 @@ func (r *Runtime) CallbackHandler() http.Handler {
 		values, err := url.ParseQuery(request.URL.RawQuery)
 		if err != nil || !exactCallbackValues(values) {
 			http.Error(w, "invalid OAuth callback", http.StatusBadRequest)
+			return
+		}
+		if transaction, ok := r.claimConnectState(values.Get("state")); ok {
+			r.finishConnect(w, request, transaction, values)
 			return
 		}
 		if callbackErr := values.Get("error"); callbackErr != "" {
