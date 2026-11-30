@@ -463901,6 +463901,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1795985384287,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "141645996+mtmcp@users.noreply.github.com",
+            "name": "mtmcp",
+            "username": "mtmcp"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "341b025e86f8120eccb9019bdf2882f8eaf935f5",
+          "message": "fix(openaichat): send audio input as input_audio parts (#2951)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T06:23:21-05:00",
+          "tree_id": "8e892286646ba4512ce6dd7f4f4987148241b1f9",
+          "url": "https://github.com/stacklok/mecatl/commit/341b025e86f8120eccb9019bdf2882f8eaf935f5"
+        },
+        "date": 1796038616158,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13408,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12902,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -603703,6 +603742,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796038612707,
+  "lastUpdate": 1796038616752,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
