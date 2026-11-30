@@ -818,12 +818,14 @@ const (
 // the operation ID in the ID-JAG), never from the request or by parsing the
 // bearer, and a jti is a reference, not a credential. No other claim and
 // never Identity.Token reaches the event. A missing or malformed value is
-// left out: a listing token has no operation ID, a token the call binding
-// refuses has none either, and an unauthenticated request has no identity.
+// left out: a listing token has no operation ID, a token whose call entry
+// the call binding cannot read has none either, and an unauthenticated
+// request has no identity. A call the binding refuses at run time (a reused
+// token, mismatched arguments) still names its operation.
 // It only reads the claims, so it is safe for concurrent use
 // (audit.SubjectEnricher).
 //
-// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (the vMCP records them itself).
+// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (switch to the fields the vMCP records itself, stacklok/toolhive#6979).
 func gatewayTokenSubjects(ctx context.Context) map[string]string {
 	identity, ok := toolhiveauth.IdentityFromContext(ctx)
 	if !ok || identity == nil {
@@ -833,9 +835,9 @@ func gatewayTokenSubjects(ctx context.Context) map[string]string {
 	if jti, _ := identity.Claims["jti"].(string); jti != "" {
 		subjects[subjectGatewayTokenJTI] = jti
 	}
-	// The operation ID is read the way the vMCP's call binding reads it
-	// before serving a call, so it is named only for an entry the vMCP
-	// enforces.
+	// The operation ID is read the way the vMCP's call binding reads the
+	// token's claims, so it is named only for a call entry the binding can
+	// read.
 	if token, _ := callbinding.FromClaims(identity.Claims, nil); token != nil && token.Entry.OperationID != "" {
 		subjects[subjectOperationID] = token.Entry.OperationID
 	}
