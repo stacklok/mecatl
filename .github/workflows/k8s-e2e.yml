@@ -8,7 +8,8 @@
 # by default, while `task e2e:k8s:pinned` selects declared dependencies. Slow
 # (~5-8 min) and needs Docker, so it is NOT part of `task test` and runs only on
 # changes (the mecak8s binary, the Redis store, the server surface it composes, the
-# deploy manifests, the suite itself, and the build config).
+# identity and MCP broker with its embedded gateway, the deploy manifests, the suite
+# itself, and the build config).
 #
 # Trigger model:
 #   - push to main, pull_request — both gated by a `paths:` filter so an unrelated
@@ -51,6 +52,13 @@ on:
       - internal/identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
+      - internal/app/identitybroker_audit.go
+      - internal/app/mcp_broker_construction.go
+      - internal/adapter/mcpbroker/**
+      - internal/mcpbroker/**
+      - internal/agentcredential/**
+      - internal/adapter/mcpauthority/**
+      - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
       - internal/adapter/server/**
       - agentdef/**
@@ -88,6 +96,13 @@ on:
       - internal/identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
+      - internal/app/identitybroker_audit.go
+      - internal/app/mcp_broker_construction.go
+      - internal/adapter/mcpbroker/**
+      - internal/mcpbroker/**
+      - internal/agentcredential/**
+      - internal/adapter/mcpauthority/**
+      - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
       - internal/adapter/server/**
       - agentdef/**
