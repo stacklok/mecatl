@@ -825,7 +825,7 @@ const (
 // It only reads the claims, so it is safe for concurrent use
 // (audit.SubjectEnricher).
 //
-// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (the vMCP records them itself).
+// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (switch to the fields the vMCP records itself, stacklok/toolhive#6979).
 func gatewayTokenSubjects(ctx context.Context) map[string]string {
 	identity, ok := toolhiveauth.IdentityFromContext(ctx)
 	if !ok || identity == nil {
