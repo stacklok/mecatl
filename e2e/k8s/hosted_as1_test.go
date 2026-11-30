@@ -104,11 +104,14 @@ const (
 	as1MockScriptDir = "/var/run/mecatl-e2e"
 	// as1MockScript is that script: alice's agent calls the calendar's echo
 	// tool through the embedded gateway on each of two prompts, the first
-	// before she connected her account and the second after.
+	// before she connected her account and the second after; then bob's agent
+	// calls it once. The process serves the turns in order, whoever prompts.
 	as1MockScript = `{"turns":[
   {"tool_calls":[{"id":"call-before","name":"mcp__calendar__echo","args":{"a":1}}]},
   {"text":"done"},
   {"tool_calls":[{"id":"call-after","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"},
+  {"tool_calls":[{"id":"call-bob","name":"mcp__calendar__echo","args":{"a":1}}]},
   {"text":"done"}
 ]}`
 )
@@ -506,6 +509,42 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
 
+	ginkgo.It("gateway: refuses MCP requests at the gateway's vMCP endpoint without a gateway token, with an AS-1 token, or with a wrongly signed one", func() {
+		ctx, cancel := shortCtx(60 * time.Second)
+		defer cancel()
+		before := gatewayBackendCalls(ctx, client)
+		gomega.Expect(before).To(gomega.HaveLen(1), "the backend's calls before the refusals")
+
+		// A token shaped like AS-2's for the vMCP, signed with a key AS-2
+		// never published.
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(gwToken, claims)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		claims["iss"], claims["aud"] = as2Issuer, as2Issuer+"/mcp"
+		claims["iat"], claims["exp"] = time.Now().Unix(), time.Now().Add(5*time.Minute).Unix()
+		forgeKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		forged := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+		forged.Header["typ"] = "at+jwt"
+		forged.Header["kid"] = jwksKeyID(as1JWKS(ctx, client, as2Issuer+"/.well-known/jwks.json"), &as2SigningKey.PublicKey, "AS-2")
+		forgedToken, err := forged.SignedString(forgeKey)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		const (
+			initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mecatl-e2e","version":"1.0"}}}`
+			call       = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"calendar_echo","arguments":{"a":1}}}`
+		)
+		for name, bearer := range map[string]string{"no token": "", "alice's AS-1 token": gwToken, "a wrongly signed token": forgedToken} {
+			for _, body := range []string{initialize, call} {
+				status, challenge, raw := gatewayVMCPPost(ctx, client, bearer, body)
+				ginkgo.GinkgoWriter.Printf("vMCP with %s: status %d, WWW-Authenticate %q\n", name, status, challenge)
+				gomega.Expect(status).To(gomega.Equal(http.StatusUnauthorized), "vMCP %s with %s: %s", body, name, formatBody(raw))
+				gomega.Expect(challenge).To(gomega.HavePrefix("Bearer"), "vMCP with %s", name)
+			}
+		}
+		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before), "the backend ran a call for a refused request")
+	})
+
 	ginkgo.It("gateway: shows bob, opening alice's link, the different-account page, and runs no call with alice's provider token for him", func() {
 		ctx, cancel := shortCtx(90 * time.Second)
 		defer cancel()
@@ -521,6 +560,31 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		// Bob makes no call, so the backend runs none, and none with
 		// alice's provider token on his behalf.
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before))
+	})
+
+	ginkgo.It("gateway: runs bob's own call with a provider token issued to bob, not alice", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		before := gatewayBackendCalls(ctx, client)
+		browser := newAS1Browser(client, bobEmail, dexPass)
+		browser.providerUser = "bob"
+		tok, err := clientauth.Login(ctx, clientauth.LoginConfig{Identity: identity, Presenter: browser.presenter(), HTTPClient: client, IdentityBrokerSignIn: true})
+		ginkgo.GinkgoWriter.Printf("bob's browser steps: %s\n", strings.Join(browser.steps, " -> "))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "clientauth.Login as bob through hosted AS-1")
+		status, bobSession := as1CreateSession(ctx, client, tok.AccessToken)
+		gomega.Expect(status).To(gomega.Equal(http.StatusCreated), "session create as bob")
+
+		results := as1Prompt(ctx, client, tok.AccessToken, bobSession, "call the calendar")
+		got, ok := results["call-bob"]
+		gomega.Expect(ok).To(gomega.BeTrue(), "the run has no result for call-bob: %v", results)
+		gomega.Expect(got.IsError).To(gomega.BeFalse(), "call-bob = %+v", got)
+		gomega.Expect(got.Content).To(gomega.Equal("echoed"))
+		calls := gatewayBackendCalls(ctx, client)
+		gomega.Expect(calls).To(gomega.HaveLen(len(before)+1), "the backend's calls")
+		bearer, ok := strings.CutPrefix(calls[len(before)].Authorization, "Bearer ")
+		gomega.Expect(ok).To(gomega.BeTrue(), "the backend's call carried no bearer token")
+		gomega.Expect(gatewayProviderIssued(ctx, client, "bob")).To(gomega.ContainElement(bearer), "bob's call carried a token the provider did not issue to bob")
+		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.ContainElement(bearer), "bob's call carried alice's provider token")
 	})
 
 	ginkgo.It("gateway: closes alice's broker session when she deletes her session, with no further backend call", func() {
@@ -1244,6 +1308,25 @@ func gatewayBackendCalls(ctx context.Context, client *http.Client) []gatewayBack
 	var calls []gatewayBackendCall
 	gomega.Expect(json.Unmarshal(raw, &calls)).To(gomega.Succeed(), "decode /test/calls")
 	return calls
+}
+
+// gatewayVMCPPost posts an MCP JSON-RPC body to the embedded gateway's vMCP
+// endpoint, with bearer when set, as the broker's MCP client does, and
+// returns the status, the WWW-Authenticate challenge, and the body.
+func gatewayVMCPPost(ctx context.Context, client *http.Client, bearer, body string) (int, string, []byte) {
+	ginkgo.GinkgoHelper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, as2Issuer+"/mcp", strings.NewReader(body))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := client.Do(req)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "POST the vMCP")
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, resp.Header.Get("WWW-Authenticate"), raw
 }
 
 // gatewayProviderIssued are the access tokens the gateway fixture's
