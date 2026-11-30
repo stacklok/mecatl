@@ -422834,6 +422834,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796072085693,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8e19cecdc295e90d9b4f9510d1be51038d738d31",
+          "message": "chore(deps): bump ToolHive to v0.71.0 (#3062)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T21:47:45Z",
+          "tree_id": "239229fb5433ef199db970f64ff8010dda156a5c",
+          "url": "https://github.com/stacklok/mecatl/commit/8e19cecdc295e90d9b4f9510d1be51038d738d31"
+        },
+        "date": 1796076024715,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -609801,6 +609835,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796076021436,
+  "lastUpdate": 1796076025647,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
