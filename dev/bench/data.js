@@ -420328,6 +420328,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796049134059,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe8101cd5defc28fc6fdf0cc0392b01cb3f10069",
+          "message": "fix(identitybroker): run session-open checks in design order and close only the deleted incarnation (#3033)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:31:34-05:00",
+          "tree_id": "9b84c060addffbf53b8796411cf0601ceb13d26d",
+          "url": "https://github.com/stacklok/mecatl/commit/fe8101cd5defc28fc6fdf0cc0392b01cb3f10069"
+        },
+        "date": 1796049862215,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -606224,6 +606258,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796049857963,
+  "lastUpdate": 1796049863016,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
