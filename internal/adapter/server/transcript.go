@@ -67,6 +67,9 @@ type TranscriptPoint struct {
 // environment resolution, engine rehydration, lease, or persistence occurs.
 // A non-empty ref also locates the point an audit record references (audit.md,
 // "Following a call in an investigation"); the ownership check is the same.
+//
+// Shortcut: only the session's owner opens a transcript from an audit
+// reference; investigators cannot open other users' transcripts; removed by #3071.
 func (s *Service) GetTranscript(ctx context.Context, id session.SessionID, ref TranscriptReference) (*SessionTranscript, error) {
 	if s.cfg.OwnershipEnforced {
 		// Option 2: a transcript-load failure is absence-shaped for every caller.
