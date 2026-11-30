@@ -60,6 +60,15 @@ equivalent flag. Review the effective retention summary before enabling it.
 Retention protects unknown, corrupt, active, awaiting, live, and leased
 sessions.
 
+Retention deletes a session's transcript and event log with it. With the
+identity broker on, `mecak8s` keeps audit records of the session's tool calls
+in a separate store for longer, and each record can lead an investigator to
+the transcript. Set `child.max_age` and `scheduled.max_age`, which default to
+seven days in `mecak8s`, at least as long as your investigation window if
+investigators need those transcripts. `mecak8s` records each deletion, with
+its cause, as described in
+[Read the records](/operating/mecak8s/identity-and-client-access.md#read-the-records).
+
 ## Linux: systemd user service
 
 Install `mecated`, then confirm its absolute path. The example uses
