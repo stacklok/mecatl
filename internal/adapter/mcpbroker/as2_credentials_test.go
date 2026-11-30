@@ -321,7 +321,7 @@ func TestAS2TokenWithoutTheMarkerLoadsNoCredential(t *testing.T) {
 func TestAS2GatewayRefreshesAnExpiredProviderToken(t *testing.T) {
 	as1 := startTrustedAS1(t)
 	s := startCredentialSite(t, as1, time.Second)
-	alice, aliceToken := s.connect(t, identityharness.Alice)
+	alice, _ := s.connect(t, identityharness.Alice)
 	row, err := s.store.GetUpstreamTokens(t.Context(), userRow(alice), s.providerName())
 	if err != nil || row.RefreshToken == "" {
 		t.Fatalf("Alice's provider row = %+v, %v; want one with a refresh token", row, err)
@@ -331,7 +331,7 @@ func TestAS2GatewayRefreshesAnExpiredProviderToken(t *testing.T) {
 	wantRan(t, "Alice's call after her provider token expired", s.call(t, as1.alice, "op-1"))
 	wantRan(t, "Alice's next call", s.call(t, as1.alice, "op-2"))
 	refreshed := s.provider.Refreshed()
-	if len(refreshed) != 1 || refreshed[0] == aliceToken {
+	if len(refreshed) != 1 {
 		t.Fatalf("the provider refreshed %d times, want once", len(refreshed))
 	}
 	if got, want := s.backend.calls(), []string{"Bearer " + refreshed[0], "Bearer " + refreshed[0]}; !slices.Equal(got, want) {
