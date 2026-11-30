@@ -173,10 +173,15 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 		p.GetArchivedMessages()[p.GetMessageIndex()].GetToolCalls()[0].GetId() != "toolu_compacted" {
 		t.Fatalf("gRPC point = %+v", p)
 	}
-	if _, err := server.NewHarnessServer(f.svc).GetSessionTranscript(f.ctx, &mecatlv1.GetSessionTranscriptRequest{
-		SessionId: string(f.sess.ID), ToolCallId: "toolu now",
-	}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("gRPC malformed tool_call_id = %v, want InvalidArgument", err)
+	for _, req := range []*mecatlv1.GetSessionTranscriptRequest{
+		{SessionId: string(f.sess.ID), Incarnation: string(f.sess.Incarnation()), ToolCallId: "toolu now"},
+		// A tool call ID alone could match a conversation saved later
+		// under the same session ID.
+		{SessionId: string(f.sess.ID), ToolCallId: "toolu_now"},
+	} {
+		if _, err := server.NewHarnessServer(f.svc).GetSessionTranscript(f.ctx, req); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("gRPC %+v = %v, want InvalidArgument", req, err)
+		}
 	}
 
 	handler := server.NewHTTPHandler(f.svc)
@@ -205,9 +210,11 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body.GetPoint().GetStatus() != server.PointOtherIncarnation || len(body.GetMessages()) != 0 {
 		t.Fatalf("HTTP point = %d %+v", resp.StatusCode, &body)
 	}
-	bad := get("tool_call_id=toolu%01")
-	defer bad.Body.Close()
-	if bad.StatusCode != http.StatusBadRequest {
-		t.Fatalf("HTTP malformed tool_call_id = %d, want 400", bad.StatusCode)
+	for _, query := range []string{"incarnation=inc_earlier&tool_call_id=toolu%01", "tool_call_id=toolu_now"} {
+		bad := get(query)
+		_ = bad.Body.Close()
+		if bad.StatusCode != http.StatusBadRequest {
+			t.Fatalf("HTTP %s = %d, want 400", query, bad.StatusCode)
+		}
 	}
 }

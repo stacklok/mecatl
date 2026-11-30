@@ -1245,7 +1245,9 @@ export type GetSessionTranscriptRequest = Message<"mecatl.v1.GetSessionTranscrip
   /**
    * tool_call_id, when set, asks for the point in the transcript where the
    * session's agent made this tool call, as an audit record's
-   * transcript_point names it. Advertised by the transcript_point feature.
+   * transcript_point names it. It requires incarnation, since tool call IDs
+   * can repeat in a conversation saved later under the same session ID.
+   * Advertised by the transcript_point feature.
    *
    * @generated from field: string tool_call_id = 3;
    */

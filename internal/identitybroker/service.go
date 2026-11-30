@@ -512,7 +512,9 @@ type AuthorizeCallRequest struct {
 	// the acting agent's host session records it. With the host session and
 	// incarnation in the acting agent's registration, it names the point in
 	// the transcript where the call was made (audit.md, "Transcript point").
-	// Required for tools/call; a tools/list carries none.
+	// A tools/call names it when the model gave one; the decision then marks
+	// the point unavailable rather than refusing the call. A tools/list
+	// carries none.
 	ToolCallID string
 	// RunID is the run the call belongs to.
 	RunID string
@@ -570,8 +572,8 @@ func (r AuthorizeCallRequest) Validate() error {
 		if !isSHA256Hex(r.ArgumentsSHA256) {
 			return invalid("a tools/call must carry its arguments' SHA-256 as 64 lowercase hex characters")
 		}
-		if !isToken(r.ToolCallID) {
-			return invalid("a tools/call must name its tool call ID in printable text without spaces")
+		if r.ToolCallID != "" && !isToken(r.ToolCallID) {
+			return invalid("a tools/call's tool call ID must be printable text without spaces")
 		}
 	case MethodToolsList:
 		if r.Tool != "" || r.ArgumentsSHA256 != "" || r.ToolCallID != "" {

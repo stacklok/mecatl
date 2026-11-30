@@ -895,6 +895,20 @@ func TestADecisionNamesItsTranscriptPoint(t *testing.T) {
 		t.Fatalf("transcript_point %v, want %v", data.TranscriptPoint, want)
 	}
 
+	unnamed := decision()
+	unnamed.ToolCallID = ""
+	ev, err = auditsink.Event(unnamed, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.TranscriptPoint = nil
+	if err := json.Unmarshal(*ev.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"provenance": string(ib.ProvenanceUnavailable)}; !maps.Equal(data.TranscriptPoint, want) {
+		t.Fatalf("a tools/call naming no tool call has transcript_point %v, want %v", data.TranscriptPoint, want)
+	}
+
 	list := decision()
 	list.Method, list.Tool, list.ToolCallID = ib.MethodToolsList, "", ""
 	ev, err = auditsink.Event(list, origin)

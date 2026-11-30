@@ -86,6 +86,11 @@ var subjectKeys = map[string][]string{
 	TypeSessionDeleted:        {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
 }
 
+// storedSubjects are the types whose subjects come from mecak8s's own stored
+// record, not a token verified for the event, so a present subject is marked
+// reported:mecak8s rather than verified.
+var storedSubjects = map[string]bool{TypeSessionDeleted: true}
+
 // TokenIdentity is the verified access token's own identity, as the
 // validator that verified it read it: its issuer and subject, the client it
 // was issued to, and its token ID, which joins the request to the broker's
@@ -275,8 +280,9 @@ type SessionDeletion struct {
 	Incarnation   string
 	// Kind is the session's kind, such as main, child, or scheduled.
 	Kind string
-	// Owner is the session's owner, as mecak8s verified it when the session
-	// was created; nil when the session has none.
+	// Owner is the session's owner, as mecak8s stored it when the session
+	// was created; nil when the session has none. The record marks it
+	// reported:mecak8s: no token is verified for a deletion.
 	Owner *session.Principal
 	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
 	// a retention delete, the limit that selected it: "age" or "cap".
@@ -346,6 +352,9 @@ func (r *Recorder) event(id, typ, outcome string, source audit.EventSource, subj
 		if v := subjects[k]; v != "" {
 			present[k] = v
 			provenance[k] = string(ib.ProvenanceVerified)
+			if storedSubjects[typ] {
+				provenance[k] = string(ib.ProvenanceReportedByMecak8s)
+			}
 		}
 	}
 	raw, err := json.Marshal(data)

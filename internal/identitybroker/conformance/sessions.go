@@ -377,7 +377,6 @@ func runInvalidRequests(t *testing.T, factory serviceFactory) {
 		"a list carrying a tool call ID": func(r *identitybroker.AuthorizeCallRequest) {
 			r.Method, r.Tool, r.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
 		},
-		"no tool call ID":             func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "" },
 		"a tool call ID with a space": func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "call 1" },
 		"no method":                   func(r *identitybroker.AuthorizeCallRequest) { r.Method = "" },
 		"an unknown method":           func(r *identitybroker.AuthorizeCallRequest) { r.Method = "resources/read" },

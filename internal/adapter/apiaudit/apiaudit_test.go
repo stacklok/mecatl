@@ -251,6 +251,11 @@ func TestADeletionNamesItsSessionAndCause(t *testing.T) {
 		data, _ := l["data"].(map[string]any)
 		subjects, _ := l["subjects"].(map[string]any)
 		name := []string{"sess-1", "sched--1"}[i]
+		// The owner comes from the stored session, not a token verified for
+		// the deletion.
+		if mark := extra(t, l)[auditsink.ExtraProvenance].(map[string]any)["owner_id"]; mark != string(ib.ProvenanceReportedByMecak8s) {
+			t.Errorf("deletion %d owner provenance %v, want reported:mecak8s", i, mark)
+		}
 		if l["type"] != TypeSessionDeleted || l["outcome"] != audit.OutcomeSuccess || target["type"] != "session" || target["name"] != name ||
 			subjects["owner_id"] != owner.Subject || len(data) != len(want) {
 			t.Errorf("deletion %d = %v", i, l)
@@ -461,7 +466,11 @@ func TestEventsUseOnlyTheProfilesSubjectKeys(t *testing.T) {
 		for _, k := range keys {
 			mark := provenance[k]
 			_, present := subjects[k]
-			if (present && mark != string(ib.ProvenanceVerified)) || (!present && mark != string(ib.ProvenanceUnavailable)) {
+			wantPresent := string(ib.ProvenanceVerified)
+			if storedSubjects[typ] {
+				wantPresent = string(ib.ProvenanceReportedByMecak8s)
+			}
+			if (present && mark != wantPresent) || (!present && mark != string(ib.ProvenanceUnavailable)) {
 				t.Errorf("%s subject %q present=%v marked %v", typ, k, present, mark)
 			}
 		}

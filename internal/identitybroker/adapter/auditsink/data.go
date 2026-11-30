@@ -175,17 +175,22 @@ type decisionData struct {
 // transcript where the call was made; it is a reference, never transcript
 // content (audit.md, "Transcript point").
 type transcriptRef struct {
-	ToolCallID string `json:"tool_call_id"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
 	Provenance string `json:"provenance"`
 }
 
-// transcriptPoint returns the transcript point of a decision on toolCallID,
-// or nil when the decision names no tool call, as for a tools/list.
-func transcriptPoint(toolCallID string) *transcriptRef {
-	if toolCallID == "" {
+// transcriptPoint returns the transcript point of a decision on a call of
+// method with toolCallID: unavailable for a tools/call that names no tool
+// call, never left out silently, and nil for a tools/list, which has none.
+func transcriptPoint(method, toolCallID string) *transcriptRef {
+	switch {
+	case method != string(ib.MethodToolsCall):
 		return nil
+	case toolCallID == "":
+		return &transcriptRef{Provenance: string(ib.ProvenanceUnavailable)}
+	default:
+		return &transcriptRef{ToolCallID: toolCallID, Provenance: string(ib.ProvenanceReportedByMecak8s)}
 	}
-	return &transcriptRef{ToolCallID: toolCallID, Provenance: string(ib.ProvenanceReportedByMecak8s)}
 }
 
 // callReportData is the Data of a reported dispatch, observed outcome, or
@@ -295,7 +300,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			CeilingEvaluated: r.Ceiling != "", Ceiling: r.Ceiling, IDJAG: credRef(r.IDJAG), GatewayToken: credRef(r.GatewayToken),
 			GatewayTokenUnreferenced: r.GatewayTokenUnreferenced, CallEntryCheck: string(r.CallEntryCheck),
 			Lineage:         callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
-			TranscriptPoint: transcriptPoint(r.ToolCallID),
+			TranscriptPoint: transcriptPoint(r.Method, r.ToolCallID),
 		}
 		d.target = toolTarget(r.Method, r.Server, r.Tool)
 	case *ib.DispatchRecord:

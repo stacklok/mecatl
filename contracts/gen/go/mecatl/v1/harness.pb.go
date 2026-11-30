@@ -2886,7 +2886,9 @@ type GetSessionTranscriptRequest struct {
 	Incarnation string `protobuf:"bytes,2,opt,name=incarnation,proto3" json:"incarnation,omitempty"`
 	// tool_call_id, when set, asks for the point in the transcript where the
 	// session's agent made this tool call, as an audit record's
-	// transcript_point names it. Advertised by the transcript_point feature.
+	// transcript_point names it. It requires incarnation, since tool call IDs
+	// can repeat in a conversation saved later under the same session ID.
+	// Advertised by the transcript_point feature.
 	ToolCallId    string `protobuf:"bytes,3,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

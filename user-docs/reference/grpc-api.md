@@ -655,8 +655,10 @@ discover support through these results.
 
 `GetSessionTranscript` returns the owned session's current conversation. To
 open the point an identity-broker audit record references, also send the
-record's `incarnation` and `tool_call_id`; either may be sent alone. The
-response's `point.status` says where the call is:
+record's `incarnation` and `tool_call_id`. The incarnation may be sent alone
+to check it; a `tool_call_id` without it returns `INVALID_ARGUMENT`, because
+tool-call IDs can repeat in a conversation saved later under the same session
+ID. The response's `point.status` says where the call is:
 
 |`status`|Meaning|
 |-|-|

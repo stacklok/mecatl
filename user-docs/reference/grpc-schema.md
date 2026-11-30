@@ -1388,7 +1388,7 @@ conversation is requested.
 |---|---|---|---|---|
 | `session_id` | `string` |  |  |  |
 | `incarnation` | `string` |  |  | incarnation, when set, is the session incarnation an audit record names. When the session now has another incarnation, as when it was deleted and created again under its ID, the response carries no messages and point.status is &#34;other_incarnation&#34;. Advertised by the transcript_point feature; an older server ignores it. |
-| `tool_call_id` | `string` |  |  | tool_call_id, when set, asks for the point in the transcript where the session&#39;s agent made this tool call, as an audit record&#39;s transcript_point names it. Advertised by the transcript_point feature. |
+| `tool_call_id` | `string` |  |  | tool_call_id, when set, asks for the point in the transcript where the session&#39;s agent made this tool call, as an audit record&#39;s transcript_point names it. It requires incarnation, since tool call IDs can repeat in a conversation saved later under the same session ID. Advertised by the transcript_point feature. |
 
 
 

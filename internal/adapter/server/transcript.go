@@ -130,8 +130,8 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 // archivedCall returns the projected messages of the first compaction archive
 // in id's event log that holds call, and the index of the message that made
 // it; -1 when none does or the deployment keeps no event log. Each archive
-// holds the history its compaction replaced, so the first one that holds the
-// call is the one that removed it.
+// holds the whole history its compaction replaced, so any archive that holds
+// the call holds the message that made it; the first one is returned.
 func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int, error) {
 	if s.cfg.EventLog == nil {
 		return nil, -1, nil

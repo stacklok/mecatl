@@ -140,7 +140,8 @@ whose `status` is `transcript`, `compaction_archive`, `not_kept`, or
 [gRPC contract](grpc-api.md#transcript-at-an-audit-reference) defines. Clients
 **MUST** require `transcript_point` in `GET /v1/compatibility` `features`
 before relying on it: an older server ignores the parameters. A malformed
-value returns `400`; another caller gets `404`, as without a reference.
+value, or `tool_call_id` without `incarnation`, returns `400`; another caller
+gets `404`, as without a reference.
 
 ### Durable event replay
 

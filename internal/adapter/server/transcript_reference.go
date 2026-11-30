@@ -13,9 +13,14 @@ import (
 const maxReferenceBytes = 256
 
 // transcriptReference returns the reference a transcript read names, from its
-// incarnation and tool call ID; both may be empty. Each must be printable
-// UTF-8 without spaces, at most maxReferenceBytes long.
+// incarnation and tool call ID; both may be empty, but a tool call ID needs
+// its incarnation, since tool call IDs repeat across conversations saved
+// under one session ID. Each must be printable UTF-8 without spaces, at most
+// maxReferenceBytes long.
 func transcriptReference(incarnation, toolCallID string) (TranscriptReference, error) {
+	if toolCallID != "" && incarnation == "" {
+		return TranscriptReference{}, errors.New("tool_call_id needs the incarnation the audit record names")
+	}
 	for _, f := range []struct{ name, value string }{{"incarnation", incarnation}, {"tool_call_id", toolCallID}} {
 		if f.value == "" {
 			continue
