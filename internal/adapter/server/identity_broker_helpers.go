@@ -27,9 +27,11 @@ import (
 // The root is the run context's root session. A helper whose root holds no
 // registered main agent (no identity broker, a root without an owner, or a
 // team with no source session) is not registered: it runs, and its gateway
-// calls fail closed. The parent is the agent of sess's parent session, or the
-// root's main agent when sess records none (a member of a team created over
-// the API, which the team's source session roots).
+// calls fail closed. The parent is the agent of sess's parent session, or,
+// when sess records none (a member of a team created over the API, which the
+// team's source session roots), the root's main agent, marked as standing in
+// for the API request: it did not create the member, and its run did not
+// delegate to it.
 func (s *Service) RegisterHelper(ctx context.Context, sess *session.Session, child port.ChildSessionInfo) error {
 	if s.cfg.IdentityBroker == nil || s.cfg.IdentityAgents == nil {
 		return nil
@@ -43,11 +45,7 @@ func (s *Service) RegisterHelper(ctx context.Context, sess *session.Session, chi
 		return nil
 	}
 	host := string(sess.ID)
-	parentHost := string(sess.Relationship.ParentSessionID)
-	if parentHost == "" {
-		// Shortcut: a team member created over the API registers with the root's main agent as its parent, and its delegation from the team run, with no mark that the main agent only stands in for the API request; removed by #2986 (stand-in marks).
-		parentHost = root
-	}
+	parentHost, standIn := helperParentHost(sess, root)
 	// The lookup moves the parent into the root's current broker session first,
 	// if the root moved since the parent registered.
 	parent, err := s.cfg.IdentityAgents.Credential(ctx, agentcredential.Key{RootSessionID: root, AgentSessionID: parentHost}, false)
@@ -75,13 +73,14 @@ func (s *Service) RegisterHelper(ctx context.Context, sess *session.Session, chi
 		Definition:          definition,
 		Parent:              parent.Agent,
 		ParentHostSessionID: parentHost,
+		StandInParent:       standIn,
 	}, admit)
 	switch {
 	case err == nil:
 		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelInfo, "registered helper agent",
 			"session", host, "parent_session", parentHost, "broker_session", parent.BrokerSessionID,
 			"definition", definition.Source+"/"+definition.Name)
-		return s.reportHelperDelegation(ctx, root, host, parentHost, parent)
+		return s.reportHelperDelegation(ctx, root, host, parentHost, standIn, parent)
 	case admitErr != nil:
 		return admitErr
 	case errors.Is(err, agentcredential.ErrDropped),
@@ -134,27 +133,37 @@ func (s *Service) RegisterResumedHelper(ctx context.Context, sess *session.Sessi
 	}
 	// A resumed helper runs again in a new run, delegated from the run that
 	// resumed it.
-	parentHost := string(sess.Relationship.ParentSessionID)
-	if parentHost == "" {
-		parentHost = root
-	}
+	parentHost, standIn := helperParentHost(sess, root)
 	parent, err := s.cfg.IdentityAgents.Credential(ctx, agentcredential.Key{RootSessionID: root, AgentSessionID: parentHost}, false)
 	if err != nil {
 		return s.helperParentFailure(ctx, string(sess.ID), parentHost, err)
 	}
-	return s.reportHelperDelegation(ctx, root, string(sess.ID), parentHost, parent)
+	return s.reportHelperDelegation(ctx, root, string(sess.ID), parentHost, standIn, parent)
+}
+
+// helperParentHost returns the host session of the agent sess's helper is
+// registered under, in root's tree: its parent session's, or, for a session
+// that records none (a member of a team created over the API), root's, with
+// standIn set, since the root's main agent and the run it delegates from then
+// stand in for the API request that created the team.
+func helperParentHost(sess *session.Session, root string) (parentHost string, standIn bool) {
+	if p := string(sess.Relationship.ParentSessionID); p != "" {
+		return p, false
+	}
+	return root, true
 }
 
 // reportHelperDelegation reports the delegation that starts the run of host's
 // helper, registered in root's tree, and records it as the helper's current
 // delegation: from the current run of its parent agent, parent, which is the
 // main agent's run on ctx or the parent helper's own delegated run, to a new
-// run of the helper with the same owner. Each call is a new delegation and a
-// new run. A parent with no run (a run entry that carries none, or a parent
+// run of the helper with the same owner. standIn marks the main agent's run as
+// standing in for the API request that started the helper's team. Each call
+// is a new delegation and a new run. A parent with no run (a run entry that carries none, or a parent
 // helper whose delegation failed) is logged and the helper starts with none,
 // so its gateway calls fail closed. A failed report stops the helper as a
 // failed registration does.
-func (s *Service) reportHelperDelegation(ctx context.Context, root, host, parentHost string, parent agentcredential.Credential) error {
+func (s *Service) reportHelperDelegation(ctx context.Context, root, host, parentHost string, standIn bool, parent agentcredential.Credential) error {
 	var delegating agentcredential.Run
 	if parentHost == root {
 		delegating, _ = agentcredential.RunFromContext(ctx)
@@ -180,11 +189,13 @@ func (s *Service) reportHelperDelegation(ctx context.Context, root, host, parent
 		Run:                    agentcredential.Run{ID: newRunID(), Owner: delegating.Owner},
 		DelegatingRun:          delegating.ID,
 		DelegatingAgentSession: parentHost,
+		StandIn:                standIn,
 	}
 	err := s.cfg.IdentityBroker.ReportDelegation(ctx, identitybroker.ReportDelegationRequest{
 		SessionID:    helper.BrokerSessionID,
 		DelegationID: d.ID, DelegatingRun: d.DelegatingRun, DelegatingAgent: parent.Agent,
 		ReceivingRun: d.Run.ID, ReceivingAgent: helper.Agent, Owner: d.Run.Owner,
+		StandInDelegatingRun: d.StandIn,
 	})
 	switch {
 	case err == nil:

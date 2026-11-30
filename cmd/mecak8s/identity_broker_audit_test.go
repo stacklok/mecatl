@@ -31,6 +31,9 @@ type auditLine struct {
 			Run                string `json:"run"`
 			RegistrationRecord string `json:"registration_record"`
 			DelegationRecord   string `json:"delegation_record"`
+			// The stand-in marks; nil when the record leaves them out.
+			StandInParent        *bool `json:"stand_in_parent"`
+			StandInDelegatingRun *bool `json:"stand_in_delegating_run"`
 		} `json:"lineage"`
 		GatewayToken struct {
 			ID string `json:"jti"`

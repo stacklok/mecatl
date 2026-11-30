@@ -668,6 +668,17 @@ malformed. It describes the report, not the call.
 An outcome with `data.late_result` set adds to the `unknown` outcome whose
 `audit_id` is in `data.follows`. It does not replace that record.
 
+A `mecatl_instance_registered` record names the agent's creating parent, and
+a `mecatl_delegation` record names the run that handed work to an agent.
+Members of a team created through the API from a session have neither, so
+the broker records the session's main agent as their parent and a run of it
+as the delegating run. Those records set `data.lineage.stand_in_parent` or
+`data.lineage.stand_in_delegating_run` to `true`: the main agent stands in
+for the API request and did not create the members or delegate to them.
+When you trace an agent back to its origin, stop at a record with either mark
+set. The delegation's `run_owner_id` subject is the user who ran the team.
+Every other registration and delegation record sets its mark to `false`.
+
 `metadata.extra["mecatl.provenance"]` says how the broker knows each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
 verified record), `reported:mecak8s`, or `unavailable`.

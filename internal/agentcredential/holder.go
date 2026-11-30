@@ -402,6 +402,7 @@ func (h *Holder) reportCurrent(ctx context.Context, key Key, r *root, agent iden
 			SessionID:    target,
 			DelegationID: l.d.ID, DelegatingRun: l.d.DelegatingRun, DelegatingAgent: l.delegating,
 			ReceivingRun: l.d.Run.ID, ReceivingAgent: l.receiving, Owner: l.d.Run.Owner,
+			StandInDelegatingRun: l.d.StandIn,
 		})
 		if err != nil {
 			return d, fmt.Errorf("report delegation %s again: %w", l.d.ID, err)

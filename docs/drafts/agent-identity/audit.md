@@ -94,6 +94,8 @@ Two event types record how instances relate. Both are marked as reported by meca
 - **Registration** (`mecatl_instance_registered`) records the instance with its `ag_` identifier and SPIFFE ID, its definition, its session tree, and the `AuditID` of its creation parent's registration.
 - **Delegation** (`mecatl_delegation`) records the delegation, such as `D42`; the delegating run and instance; the receiving run, its owner, and its instance; and, when the delegating run was itself delegated, the `AuditID` of that parent delegation.
 
+A member of a team created over the API has no creating agent and no delegating run of its own. mecak8s registers it under the root's main instance and delegates its run from a run of that instance it starts for the `RunTeam` call. Both events then carry a stand-in mark: the parent, or the delegating run, stands in for the API request that created the team, and is not a creation or delegation the main agent made. A lineage walk that reaches a stand-in mark ends at that API request; mecak8s's record of the request names who made it.
+
 Lineage events are audit records. They are kept for the audit retention period, and session cleanup does not delete them. References between them are `AuditID`s in the append-only audit store, not live session state.
 
 From any tool call, an investigator follows the delegation reference up to the root to reconstruct execution delegation, and registration references to reconstruct creation ancestry. If a reference does not resolve, the reconstruction reports the chain as incomplete, names where it stopped, and gives the reason: unresolved, truncated, or malformed. It stops on a cycle. It never presents a partial chain as complete.

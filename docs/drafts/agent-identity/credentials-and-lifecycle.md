@@ -345,17 +345,17 @@ Broker checks 1 and 2 exist because only mecak8s checks that Alice owns `hostS42
 
 ### (4) Agent-instance JWT-SVID
 
-**Input.** For the diagram's main registration, mecak8s supplies session `A42`, the persisted main agent-instance incarnation, and the selected definition reference, with no parent. For the reviewer, it supplies `A42`, the child's persisted incarnation, the definition reference `global/code-reviewer`, the registered main-instance reference, not the main's token, and the main's host session, `hostS42`, as the parent host session. Both calls also report the instance's host session and owner, and carry the workload credential.
+**Input.** For the diagram's main registration, mecak8s supplies session `A42`, the persisted main agent-instance incarnation, and the selected definition reference, with no parent. For the reviewer, it supplies `A42`, the child's persisted incarnation, the definition reference `global/code-reviewer`, the registered main-instance reference, not the main's token, and the main's host session, `hostS42`, as the parent host session. Both calls also report the instance's host session and owner, and carry the workload credential. A member of a team created over the API has no creating agent: mecak8s registers it with the root's main instance as parent and marks that parent as standing in for the API request.
 
 **Registration checks, at the agent-instance issuer:**
 
 1. The workload is authenticated ([step (2)](#2-workload-credential)).
 2. Session `A42` is open, bound to that workload, and owned by the reported owner: one session tree has one owner.
 3. The definition reference names a definition the loader recorded, or, for a definition the broker did not load, is accepted as a mecak8s report and marked as such; see [definition provenance](agent-definitions.md#definition-provenance). For an incarnation registered before, check 7 applies instead: the instance keeps the definition revision it registered with, whatever the loader records now.
-4. With no parent, including after a fork or clear, the definition is root-eligible, the host session is `A42`'s root host session, and the incarnation is the one `A42` was opened with. With a parent, the parent is registered to `A42`, and the reported parent host session is the parent's recorded host session.
+4. With no parent, including after a fork or clear, the definition is root-eligible, the host session is `A42`'s root host session, and the incarnation is the one `A42` was opened with. With a parent, the parent is registered to `A42`, and the reported parent host session is the parent's recorded host session. A parent marked as a stand-in is `A42`'s root instance.
 5. The definition category and name match `[A-Za-z0-9._-]+` and are neither `.` nor `..`; another name is rejected, not rewritten. The incarnation is exactly `inc_` and 26 lowercase base32 characters, or `legacy_` and 64 hex characters.
 6. The name and the nesting depth stay within the caps. Proposed: the definition category and name each up to 63 bytes, and up to 8 child levels below the root.
-7. If the incarnation was registered before, in any session, that registration had the same host session, owner, definition reference and revision, and parent; only the broker session may differ.
+7. If the incarnation was registered before, in any session, that registration had the same host session, owner, definition reference and revision, parent, and stand-in mark; only the broker session may differ.
 
 Registration records identity, not permission to spawn, run, or call tools. The agent-instance issuer keys each instance by its incarnation; see the [registration checks](agent-definitions.md#registering-instances). In the same transaction it gives the instance its **`ag_` identifier**: a random, opaque value such as `ag_7hq2x9`, created only if the instance has none yet and reused otherwise. One instance has one `ag_` identifier, and an identifier is never reassigned. The instance's SPIFFE ID is `spiffe://<trust domain>/agent/<ag_ identifier>`. It carries no definition name and no creation ancestry; the registry keeps both. Registering the same instance into a new session therefore keeps its `ag_` identifier and SPIFFE ID. AS-1 later writes that SPIFFE ID into `act`.
 
@@ -407,7 +407,7 @@ JWT-SVID requires `sub`, `aud`, and `exp`, but not `iss` or `jti`. The agent-ins
 
 **Does not prove.** This is an assertion, not attestation: the agent-instance issuer signs on mecak8s's workload-authenticated registration, and no evidence about the agent itself is produced or appraised. While the broker runs inside mecak8s, the agent-instance issuer shares a process, and therefore its security controls, with AS-1 and the broker. AS-1's owner comparison catches a broker-core bug that pairs one user's grant with another user's agent. It does not catch a compromised broker or mecak8s, which write the registry, or a pairing between two sessions of the same user, which carries no more authority than either session and which the [ID-JAG evidence](#7-id-jag-from-as-1) shows afterwards. Two strengthenings and per-agent attestation are [later work](#later-work).
 
-**Evidence.** The agent-instance issuer records each registration as a [lineage event](audit.md#lineage), marked as reported by mecak8s, with the instance's `ag_` identifier, and each SVID issuance with the instance and expiry.
+**Evidence.** The agent-instance issuer records each registration as a [lineage event](audit.md#lineage), marked as reported by mecak8s, with the instance's `ag_` identifier and whether its parent stands in for the API request, and each SVID issuance with the instance and expiry.
 
 See [lifetimes and renewal](#lifetimes-and-renewal) for renewal across runs.
 
@@ -453,16 +453,16 @@ This makes `RT-A42`, the schedule grant, and the ID-JAG usable only with the bro
 
 ### Delegation report
 
-**Input.** When main delegates the review, mecak8s calls `ReportDelegation` with the workload credential, session `A42`, delegation `D42`, the delegating run `R41` and instance `mainRef`, the receiving run `R42` and instance `reviewerRef`, and the receiving run's owner.
+**Input.** When main delegates the review, mecak8s calls `ReportDelegation` with the workload credential, session `A42`, delegation `D42`, the delegating run `R41` and instance `mainRef`, the receiving run `R42` and instance `reviewerRef`, and the receiving run's owner. A member of a team created over the API is delegated from the run of the root's main instance that mecak8s starts for each `RunTeam` call; that report marks the delegating run as standing in for the API request, since the main agent did not delegate.
 
 **Checks, at the broker:**
 
 1. The workload is authenticated ([step (2)](#2-workload-credential)).
 2. `A42` is open and bound to that workload.
-3. `R41` belongs to `A42` and is bound to `mainRef`. If `R41` has no run record yet, the broker records it as a root run of `mainRef` with the reported owner, which needs `mainRef` to be a root instance, as [step (6)](#6-per-operation-authorization) check 4 would, and the reported owner to be `A42`'s owner, as check 5 would. If `R41` was itself delegated, its delegation was reported in `A42` with `R41` as the receiving run.
+3. `R41` belongs to `A42` and is bound to `mainRef`. If `R41` has no run record yet, the broker records it as a root run of `mainRef` with the reported owner, which needs `mainRef` to be a root instance, as [step (6)](#6-per-operation-authorization) check 4 would, and the reported owner to be `A42`'s owner, as check 5 would. If `R41` was itself delegated, its delegation was reported in `A42` with `R41` as the receiving run. A delegating run marked as a stand-in is a root run of `A42`'s root instance, not a delegated one.
 4. `reviewerRef` is registered to `A42`.
 5. The reported owner of `R42` equals the owner of `R41`.
-6. `D42` has not been reported in `A42`, or was reported in it with exactly the same content. Delegation records are kept per session. A new delegation needs `R42` to have no run record yet, so one run is never bound to two delegations.
+6. `D42` has not been reported in `A42`, or was reported in it with exactly the same content, the stand-in mark included. Delegation records are kept per session. A new delegation needs `R42` to have no run record yet, so one run is never bound to two delegations.
 
 **Output.** A recorded delegation and a run record for `R42`, bound to `reviewerRef` and its owner, which lets `R42` pass [check 4](#6-per-operation-authorization) of every later call.
 
@@ -482,7 +482,7 @@ This makes `RT-A42`, the schedule grant, and the ID-JAG usable only with the bro
 
 **Does not prove.** That main actually delegated to the reviewer: it is a mecak8s report, checked for consistency.
 
-**Evidence.** The broker records each accepted or refused report as a [delegation lineage event](audit.md#lineage), marked as reported by mecak8s.
+**Evidence.** The broker records each accepted or refused report as a [delegation lineage event](audit.md#lineage), marked as reported by mecak8s, with the stand-in mark the report carried.
 
 ### (6) Per-operation authorization
 

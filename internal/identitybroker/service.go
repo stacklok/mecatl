@@ -376,6 +376,12 @@ type RegisterAgentRequest struct {
 	// is not its parent's recorded host session, so each child is tied to its
 	// parent and, through it, to the session's tree.
 	ParentHostSessionID string
+	// StandInParent marks Parent as standing in for the API request that
+	// created the instance, as for a member of a team created over the API:
+	// the root's main agent is its parent in the tree, but did not create
+	// it. It requires Parent, which must be the session's root instance. An
+	// instance registered again must report the same mark (check 7).
+	StandInParent bool
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
@@ -396,6 +402,9 @@ func (r RegisterAgentRequest) Validate() error {
 	if r.Parent.IsZero() {
 		if r.ParentHostSessionID != "" {
 			return invalid("parent host session must be empty without a parent")
+		}
+		if r.StandInParent {
+			return invalid("a stand-in parent mark needs a parent")
 		}
 		return nil
 	}
@@ -571,6 +580,13 @@ type ReportDelegationRequest struct {
 	ReceivingAgent AgentRef
 	// Owner is the receiving run's owner. It must equal the delegating run's.
 	Owner Owner
+	// StandInDelegatingRun marks DelegatingRun as standing in for the API
+	// request that started the work, as for the run of the root's main agent
+	// mecak8s starts for each RunTeam call: the main agent did not delegate.
+	// DelegatingAgent must then be the session's root instance and
+	// DelegatingRun one of its root runs. The mark is part of the
+	// delegation's content, so a repeat must report the same mark.
+	StandInDelegatingRun bool
 }
 
 // Validate reports whether r is well formed. The error is an *Error with

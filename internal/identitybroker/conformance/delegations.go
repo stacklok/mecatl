@@ -77,6 +77,7 @@ func runDelegations(t *testing.T, factory serviceFactory) {
 		for name, mutate := range map[string]func(*identitybroker.ReportDelegationRequest){
 			"another receiving run":   func(r *identitybroker.ReportDelegationRequest) { r.ReceivingRun = otherRun },
 			"another receiving agent": func(r *identitybroker.ReportDelegationRequest) { r.ReceivingAgent = r.DelegatingAgent },
+			"a stand-in mark":         func(r *identitybroker.ReportDelegationRequest) { r.StandInDelegatingRun = true },
 		} {
 			t.Run(name, func(t *testing.T) {
 				f := newDelegationFixture(t, factory)
@@ -146,6 +147,48 @@ func runDelegations(t *testing.T, factory serviceFactory) {
 		req := f.report()
 		req.DelegatingAgent = otherMain
 		f.wantRefused(t, "ReportDelegation from another session's main agent", req)
+	})
+
+	t.Run("a root run of the root instance stands in for the API request", func(t *testing.T) {
+		f := newDelegationFixture(t, factory)
+		req := f.report()
+		req.StandInDelegatingRun = true
+		f.mustReport(t, req)
+		f.mustReport(t, req)
+		// Check 6: the mark is content, so dropping it is a different report.
+		req.StandInDelegatingRun = false
+		err := f.svc.ReportDelegation(ctx, req)
+		wantError(t, "ReportDelegation dropping the stand-in mark", err, identitybroker.CodeAlreadyExists, "")
+	})
+
+	t.Run("check 3: a stand-in delegating run must be a root run of the root instance", func(t *testing.T) {
+		f := newDelegationFixture(t, factory)
+		f.mustReport(t, f.report())
+		// The reviewer's delegated run cannot stand in for the API request.
+		req := identitybroker.ReportDelegationRequest{
+			SessionID: f.s.ID, DelegationID: otherDelegation,
+			DelegatingRun: receivingRun, DelegatingAgent: f.reviewer,
+			ReceivingRun: otherRun, ReceivingAgent: f.checker, Owner: alice,
+			StandInDelegatingRun: true,
+		}
+		f.wantRefused(t, "ReportDelegation with a delegated run standing in", req)
+		// Nor can a run delegated to the root instance itself.
+		toMain := identitybroker.ReportDelegationRequest{
+			SessionID: f.s.ID, DelegationID: "D44",
+			DelegatingRun: receivingRun, DelegatingAgent: f.reviewer,
+			ReceivingRun: "R44", ReceivingAgent: f.main, Owner: alice,
+		}
+		f.mustReport(t, toMain)
+		req = identitybroker.ReportDelegationRequest{
+			SessionID: f.s.ID, DelegationID: "D45",
+			DelegatingRun: "R44", DelegatingAgent: f.main,
+			ReceivingRun: "R45", ReceivingAgent: f.checker, Owner: alice,
+			StandInDelegatingRun: true,
+		}
+		f.wantRefused(t, "ReportDelegation with the root's delegated run standing in", req)
+		// Without the mark, the same delegated runs delegate.
+		req.StandInDelegatingRun = false
+		f.mustReport(t, req)
 	})
 
 	t.Run("check 4: an unregistered receiving agent is refused", func(t *testing.T) {

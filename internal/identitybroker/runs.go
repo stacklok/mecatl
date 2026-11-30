@@ -30,6 +30,9 @@ type delegationRecord struct {
 	delegatingRun, delegatingAgent string
 	receivingRun, receivingAgent   string
 	owner                          Owner
+	// standIn marks the delegating run as standing in for the API request
+	// (ReportDelegationRequest.StandInDelegatingRun).
+	standIn bool
 	// record is the AuditID of the report's record; not part of the
 	// delegation's content.
 	record string
@@ -190,7 +193,7 @@ func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req Re
 		Workload:     workload, SessionID: req.SessionID, DelegationID: req.DelegationID,
 		DelegatingRun: req.DelegatingRun, DelegatingAgent: req.DelegatingAgent,
 		ReceivingRun: req.ReceivingRun, ReceivingAgent: req.ReceivingAgent, RunOwner: req.Owner,
-		LineageProvenance: ProvenanceReportedByMecak8s,
+		StandInDelegatingRun: req.StandInDelegatingRun, LineageProvenance: ProvenanceReportedByMecak8s,
 	}
 	unlock, err := t.reporting.lock(ctx, req.SessionID, "the delegation report was cancelled")
 	if err != nil {
@@ -284,6 +287,13 @@ func (t *sessionTable) checkDelegationLocked(workload Workload, req ReportDelega
 	if err != nil {
 		return delegationPlan{}, err
 	}
+	// A stand-in delegating run belongs to the root instance: a root run,
+	// not one delegated to it.
+	if req.StandInDelegatingRun {
+		if agent := t.agents[req.DelegatingAgent.Subject]; agent == nil || !agent.parent.IsZero() || delegating.delegationID != "" {
+			return delegationPlan{}, deniedError("a stand-in delegating run must be a root run of the broker session's root agent")
+		}
+	}
 	if rec != nil {
 		rec.DelegatingRunRecorded = !known && delegating.delegationID == ""
 		if delegating.delegationID != "" {
@@ -302,6 +312,7 @@ func (t *sessionTable) checkDelegationLocked(workload Workload, req ReportDelega
 	d := delegationRecord{
 		delegatingRun: req.DelegatingRun, delegatingAgent: req.DelegatingAgent.Subject,
 		receivingRun: req.ReceivingRun, receivingAgent: req.ReceivingAgent.Subject, owner: req.Owner,
+		standIn: req.StandInDelegatingRun,
 	}
 	if prev, ok := runs.delegations[req.DelegationID]; ok {
 		if !prev.sameContent(d) {

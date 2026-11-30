@@ -100,7 +100,11 @@ type registrationLineage struct {
 	Parent              string      `json:"parent_spiffe_id,omitempty"`
 	ParentHostSessionID string      `json:"parent_host_session_id,omitempty"`
 	ParentRecord        string      `json:"parent_record,omitempty"`
-	PreviousRecord      string      `json:"previous_record,omitempty"`
+	// StandInParent reports that Parent stands in for the API request that
+	// created the instance; always written, so a reader never mistakes its
+	// absence for a creation the parent made.
+	StandInParent  bool   `json:"stand_in_parent"`
+	PreviousRecord string `json:"previous_record,omitempty"`
 }
 
 type registrationData struct {
@@ -122,10 +126,13 @@ type delegationParty struct {
 }
 
 type delegationLineage struct {
-	Provenance             string          `json:"provenance"`
-	Delegation             string          `json:"delegation,omitempty"`
-	Delegating             delegationParty `json:"delegating"`
-	DelegatingRunRecorded  bool            `json:"delegating_run_recorded"`
+	Provenance            string          `json:"provenance"`
+	Delegation            string          `json:"delegation,omitempty"`
+	Delegating            delegationParty `json:"delegating"`
+	DelegatingRunRecorded bool            `json:"delegating_run_recorded"`
+	// StandInDelegatingRun reports that the delegating run stands in for the
+	// API request that started the work; always written, as StandInParent.
+	StandInDelegatingRun   bool            `json:"stand_in_delegating_run"`
 	Receiving              delegationParty `json:"receiving"`
 	ParentDelegationRecord string          `json:"parent_delegation_record,omitempty"`
 	PreviousRecord         string          `json:"previous_record,omitempty"`
@@ -237,7 +244,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			Lineage: registrationLineage{
 				Provenance: string(r.LineageProvenance), Definition: definitionRef(r.Definition), SessionRecord: r.SessionRecord, HostSessionID: r.HostSessionID,
 				Parent: r.Parent.Subject, ParentHostSessionID: r.ParentHostSessionID, ParentRecord: r.ParentRecord,
-				PreviousRecord: r.PreviousRecord,
+				StandInParent: r.StandInParent, PreviousRecord: r.PreviousRecord,
 			},
 		}
 	case *ib.DelegationRecord:
@@ -248,6 +255,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 				Instance: r.DelegatingInstance, Registration: r.DelegatingRecord,
 			},
 			DelegatingRunRecorded: r.DelegatingRunRecorded,
+			StandInDelegatingRun:  r.StandInDelegatingRun,
 			Receiving: delegationParty{
 				Run: r.ReceivingRun, SPIFFEID: r.ReceivingAgent.Subject, ActorID: r.ReceivingAgentID,
 				Registration: r.ReceivingRecord,

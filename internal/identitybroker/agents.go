@@ -14,7 +14,8 @@ import (
 // registers and never reassigned, and its SPIFFE ID is
 // spiffe://<trust domain>/agent/<ag_ identifier>: it carries no definition
 // name, incarnation, or ancestry, which the record keeps. Registering an
-// instance again must keep its owner, host session, definition, and parent.
+// instance again must keep its owner, host session, definition, parent, and
+// stand-in parent mark.
 type agentRecord struct {
 	agentID       string
 	sessionID     string
@@ -23,6 +24,9 @@ type agentRecord struct {
 	incarnation   string
 	definition    DefinitionRef
 	parent        AgentRef
+	// standInParent marks parent as standing in for the API request that
+	// created the instance (RegisterAgentRequest.StandInParent).
+	standInParent bool
 	// ceiling is the instance's effective ceiling: its definition's, narrowed
 	// by its parent's effective ceiling, computed when the instance first
 	// registers and never recomputed or widened.
@@ -105,7 +109,8 @@ func (b *Broker) RegisterAgent(ctx context.Context, workload Workload, req Regis
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeInstanceRegistered, At: t.now()},
 		Workload:     workload, SessionID: req.SessionID, HostSessionID: req.HostSessionID, Owner: req.Owner,
 		Incarnation: req.Incarnation, Definition: req.Definition, Parent: req.Parent,
-		ParentHostSessionID: req.ParentHostSessionID, LineageProvenance: ProvenanceReportedByMecak8s,
+		ParentHostSessionID: req.ParentHostSessionID, StandInParent: req.StandInParent,
+		LineageProvenance: ProvenanceReportedByMecak8s,
 	}
 	for range registerAttempts {
 		identity, err := b.registrationIdentity(workload, req, &rec)
@@ -287,6 +292,7 @@ func (t *sessionTable) recordLocked(identity agentIdentity, sessionID string, re
 			incarnation:   req.Incarnation,
 			definition:    req.Definition,
 			parent:        req.Parent,
+			standInParent: req.StandInParent,
 			ceiling:       ceiling,
 		}
 		t.agents[identity.subject] = rec
@@ -323,10 +329,11 @@ func (r *agentRecord) pruneCredentials(now time.Time, skew time.Duration) {
 // checkRegistrationLocked returns the usable session for req after the
 // owner, root host session or parent and its host session, and definition
 // or re-registration checks, and the identity of the instance if its incarnation registered
-// before. An instance registered before, in any session, must keep its owner,
-// host session, definition, and parent, and is not checked against the
-// definitions loaded now (design check 7 replaces check 3); only its broker
-// session may change. A new instance's definition must be one the broker
+// before. A stand-in parent must be the session's root instance. An instance
+// registered before, in any session, must keep its owner, host session,
+// definition, parent, and stand-in parent mark, and is not checked against
+// the definitions loaded now (design check 7 replaces check 3); only its
+// broker session may change. A new instance's definition must be one the broker
 // loaded (check 3). The caller holds t.mu.
 func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentRequest) (Session, agentIdentity, error) {
 	t := b.sessions
@@ -353,11 +360,16 @@ func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentReq
 		// Each child is tied to its parent's host session, and the parent to
 		// its own, so the chain ends at the root host session checked above.
 		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the reported parent host session is not the parent agent's host session")
+	} else if req.StandInParent && !parent.parent.IsZero() {
+		// Only the root instance stands in for the API request; the chain
+		// above already tied it to the root host session.
+		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "a stand-in parent must be the broker session's root agent")
 	}
 	if subject, ok := t.incarnations[req.Incarnation]; ok {
 		rec := t.agents[subject]
-		if rec.owner != req.Owner || rec.hostSessionID != req.HostSessionID || rec.definition != req.Definition || rec.parent != req.Parent {
-			return Session{}, agentIdentity{}, NewError(CodeAlreadyExists, "", "the agent is registered with a different owner, host session, definition, or parent")
+		if rec.owner != req.Owner || rec.hostSessionID != req.HostSessionID || rec.definition != req.Definition ||
+			rec.parent != req.Parent || rec.standInParent != req.StandInParent {
+			return Session{}, agentIdentity{}, NewError(CodeAlreadyExists, "", "the agent is registered with a different owner, host session, definition, parent, or stand-in parent mark")
 		}
 		return s, agentIdentity{id: rec.agentID, subject: subject}, nil
 	}

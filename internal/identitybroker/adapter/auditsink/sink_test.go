@@ -460,8 +460,8 @@ var (
 		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
 	}
 	lineageKeys = map[string][]string{
-		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "previous_record"},
-		ib.TypeDelegation:         {"provenance", "delegation", "delegating", "delegating_run_recorded", "receiving", "parent_delegation_record", "previous_record"},
+		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "stand_in_parent", "previous_record"},
+		ib.TypeDelegation:         {"provenance", "delegation", "delegating", "delegating_run_recorded", "stand_in_delegating_run", "receiving", "parent_delegation_record", "previous_record"},
 		ib.TypeIDJAG:              callLineageKeys,
 		ib.TypeToolDecision:       callLineageKeys,
 		ib.TypeToolDispatch:       callLineageKeys,
@@ -672,6 +672,48 @@ func TestRegistrationRecordsItsLineage(t *testing.T) {
 	// provenance.
 	if def, _ := data.Lineage["definition"].(map[string]any); def["name"] != "reviewer" {
 		t.Errorf("lineage definition %v, want the reported reviewer definition", data.Lineage["definition"])
+	}
+}
+
+// TestLineageRecordsCarryTheStandInMark pins that the stand-in marks reach
+// the lineage events, under the lineage's mecak8s provenance, and that an
+// unmarked record says false rather than leaving the mark out, so a reader
+// never mistakes a missing key for a parent that created the instance or a
+// run that delegated.
+func TestLineageRecordsCarryTheStandInMark(t *testing.T) {
+	lineageOf := func(rec ib.Record) map[string]any {
+		t.Helper()
+		ev, err := auditsink.Event(rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Lineage map[string]any `json:"lineage"`
+		}
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		return data.Lineage
+	}
+	reg, del := samples()[2].(*ib.RegistrationRecord), samples()[3].(*ib.DelegationRecord)
+	for _, c := range []struct {
+		rec  ib.Record
+		key  string
+		mark func(bool)
+	}{
+		{reg, "stand_in_parent", func(v bool) { reg.StandInParent = v }},
+		{del, "stand_in_delegating_run", func(v bool) { del.StandInDelegatingRun = v }},
+	} {
+		for _, v := range []bool{false, true} {
+			c.mark(v)
+			lineage := lineageOf(c.rec)
+			if got, ok := lineage[c.key]; !ok || got != v {
+				t.Errorf("%s lineage %s = %v (present %t), want %t", c.rec.Header().Type, c.key, got, ok, v)
+			}
+			if lineage["provenance"] != "reported:mecak8s" {
+				t.Errorf("%s lineage provenance %v, want reported:mecak8s", c.rec.Header().Type, lineage["provenance"])
+			}
+		}
 	}
 }
 

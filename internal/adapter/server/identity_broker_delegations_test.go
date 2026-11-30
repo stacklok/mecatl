@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -129,6 +130,84 @@ func TestRegisterHelperReportsItsDelegation(t *testing.T) {
 			t.Fatal("a helper whose parent had no run holds a delegation")
 		}
 	})
+}
+
+// newAPITeamMember is a member of a team created over the API: its session
+// records no parent.
+func newAPITeamMember(t *testing.T, id session.SessionID) *session.Session {
+	t.Helper()
+	sess, err := session.NewTeamMember(id, session.ModeDefault, helperRef(), session.Limits{}, time.Unix(1, 0), "team-1", "lead", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelAlice(t, sess)
+	return sess
+}
+
+// TestAnAPITeamMemberIsMarkedAsHavingAStandInParent pins that a member of a
+// team created over the API registers with the root's main agent as a
+// stand-in parent and has its run delegated from the team run marked as a
+// stand-in, the broker accepting both, while a helper the main agent created
+// in the same run is not marked; and that the marks are reported again into
+// a reopened broker session.
+func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
+	f := newHelperFixture(t)
+	ctx := f.runContext(t, "run_team")
+	if err := f.svc.RegisterHelper(ctx, newAPITeamMember(t, "member-1"), port.ChildSessionInfo{}); err != nil {
+		t.Fatalf("RegisterHelper(member): %v", err)
+	}
+	if reg := lastRegistration(t, f.broker); !reg.StandInParent || reg.Parent != f.mainAgent || reg.ParentHostSessionID != string(f.root.ID) {
+		t.Fatalf("member registration = %+v, want the root's main agent as a stand-in parent", reg)
+	}
+	member := lastDelegation(t, f.broker)
+	f.wantDelegation(t, member, "run_team", f.mainAgent, "member-1")
+	if !member.StandInDelegatingRun {
+		t.Fatalf("member delegation = %+v, want the team run marked as a stand-in", member)
+	}
+	if held, _ := f.svc.IdentityDelegationForTest(f.root.ID, "member-1"); !held.StandIn {
+		t.Fatalf("held member delegation = %+v, want it marked as a stand-in", held)
+	}
+	if err := f.svc.RegisterHelper(ctx, newSubagentSession(t, "child-1", f.root.ID), port.ChildSessionInfo{}); err != nil {
+		t.Fatalf("RegisterHelper(child): %v", err)
+	}
+	if reg, d := lastRegistration(t, f.broker), lastDelegation(t, f.broker); reg.StandInParent || d.StandInDelegatingRun {
+		t.Fatalf("subagent registration %+v delegation %+v, want neither marked", reg, d)
+	}
+
+	// After a reopen, the member registers again and its delegation is
+	// reported again, both with their marks, which the broker's check 7 and
+	// check 6 would refuse to change.
+	registered := len(f.broker.registerRequests())
+	reported := len(f.broker.delegationRequests())
+	if err := f.broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: f.main.SessionID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runToEnd(aliceContext(t), t, f.svc, f.root.ID); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	reopened := wantBrokerSession(t, f.broker, f.root)
+	var sawReg, sawReport bool
+	for _, r := range f.broker.registerRequests()[registered:] {
+		if r.SessionID == reopened.ID && r.HostSessionID == "member-1" {
+			sawReg = true
+			if !r.StandInParent {
+				t.Fatalf("member re-registration = %+v, want the stand-in parent mark kept", r)
+			}
+		}
+	}
+	for _, r := range f.broker.delegationRequests()[reported:] {
+		if r.SessionID == reopened.ID && r.DelegationID == member.DelegationID {
+			sawReport = true
+			want := member
+			want.SessionID = reopened.ID
+			if r != want {
+				t.Fatalf("member delegation reported again = %+v, want %+v", r, want)
+			}
+		}
+	}
+	if !sawReg || !sawReport {
+		t.Fatalf("into the reopened session: member registered %t, delegation reported %t; want both", sawReg, sawReport)
+	}
 }
 
 // TestRegisterHelperDelegationRefusals pins that a failed delegation report
