@@ -211,11 +211,17 @@ func (s trustedAS1) upstreamSubject(user string) map[string]any {
 // claims removes that claim.
 func (s trustedAS1) jwt(t *testing.T, as2 *AS2, audience, typ string, claims map[string]any) string {
 	t.Helper()
+	return s.jwtOf(t, s.alice, as2, audience, typ, claims)
+}
+
+// jwtOf is jwt from user's access token, Alice's or Bob's.
+func (s trustedAS1) jwtOf(t *testing.T, user identitybroker.Token, as2 *AS2, audience, typ string, claims map[string]any) string {
+	t.Helper()
 	if claims == nil {
 		claims = map[string]any{"resource": as2.Resource, "act": s.act(), "authorization_details": testCallDetails()}
 	}
 	now := time.Now()
-	return s.a.Forge(t, s.alice, as1servertest.Forgery{
+	return s.a.Forge(t, user, as1servertest.Forgery{
 		Claims: func(c jwt.MapClaims) {
 			c["aud"], c["client_id"], c["jti"] = audience, identitybroker.BrokerClientID, rand.Text()
 			c["iat"], c["exp"] = now.Unix(), now.Add(5*time.Minute).Unix()
