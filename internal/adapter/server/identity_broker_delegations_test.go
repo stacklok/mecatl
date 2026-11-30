@@ -170,8 +170,9 @@ func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
 	if err := f.svc.RegisterHelper(ctx, newSubagentSession(t, "child-1", f.root.ID), port.ChildSessionInfo{}); err != nil {
 		t.Fatalf("RegisterHelper(child): %v", err)
 	}
-	if reg, d := lastRegistration(t, f.broker), lastDelegation(t, f.broker); reg.StandInParent || d.StandInDelegatingRun {
-		t.Fatalf("subagent registration %+v delegation %+v, want neither marked", reg, d)
+	child := lastDelegation(t, f.broker)
+	if reg := lastRegistration(t, f.broker); reg.StandInParent || child.StandInDelegatingRun {
+		t.Fatalf("subagent registration %+v delegation %+v, want neither marked", reg, child)
 	}
 
 	// A resumed member gets a new delegation from the resuming team run,
@@ -185,10 +186,23 @@ func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
 		t.Fatalf("resumed member delegation = %+v, want a new delegation marked as a stand-in", resumed)
 	}
 	member = resumed
+	// A subagent the member creates is delegated from the member's run, which
+	// is real: its chain is a stand-in link, then an unmarked one.
+	if err := f.svc.RegisterHelper(ctx, newSubagentSession(t, "member-sub", "member-1"), port.ChildSessionInfo{}); err != nil {
+		t.Fatalf("RegisterHelper(member's subagent): %v", err)
+	}
+	memberSub := lastDelegation(t, f.broker)
+	if reg := lastRegistration(t, f.broker); reg.StandInParent || memberSub.StandInDelegatingRun || memberSub.DelegatingRun != member.ReceivingRun {
+		t.Fatalf("member's subagent registration %+v delegation %+v, want neither marked, from the member's run", reg, memberSub)
+	}
+	reportedFirst := map[string]identitybroker.ReportDelegationRequest{}
+	for _, r := range f.broker.delegationRequests() {
+		reportedFirst[r.DelegationID] = r
+	}
 
-	// After a reopen, the member registers again and its delegation is
-	// reported again, both with their marks, which the broker's check 7 and
-	// check 6 would refuse to change.
+	// After a reopen, the member registers again and every delegation is
+	// reported again, each link of a chain with its own mark, which the
+	// broker's check 7 and check 6 would refuse to change.
 	registered := len(f.broker.registerRequests())
 	reported := len(f.broker.delegationRequests())
 	if err := f.broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: f.main.SessionID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
@@ -207,18 +221,25 @@ func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
 			}
 		}
 	}
+	again := map[string]bool{}
 	for _, r := range f.broker.delegationRequests()[reported:] {
-		if r.SessionID == reopened.ID && r.DelegationID == member.DelegationID {
-			sawReport = true
-			want := member
-			want.SessionID = reopened.ID
-			if r != want {
-				t.Fatalf("member delegation reported again = %+v, want %+v", r, want)
-			}
+		if r.SessionID != reopened.ID {
+			continue
 		}
+		want, ok := reportedFirst[r.DelegationID]
+		if !ok {
+			t.Fatalf("delegation reported again = %+v, which was never reported", r)
+		}
+		want.SessionID = reopened.ID
+		if r != want {
+			t.Fatalf("delegation reported again = %+v, want %+v", r, want)
+		}
+		again[r.DelegationID] = true
 	}
-	if !sawReg || !sawReport {
-		t.Fatalf("into the reopened session: member registered %t, delegation reported %t; want both", sawReg, sawReport)
+	sawReport = again[member.DelegationID]
+	if !sawReg || !sawReport || !again[child.DelegationID] || !again[memberSub.DelegationID] {
+		t.Fatalf("into the reopened session: member registered %t; reported again %v, want the member's %s (marked), the subagent's %s and the member's subagent's %s (unmarked)",
+			sawReg, again, member.DelegationID, child.DelegationID, memberSub.DelegationID)
 	}
 }
 

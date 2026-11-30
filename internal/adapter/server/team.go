@@ -112,9 +112,10 @@ type teamState struct {
 	owner         *session.Principal
 	rootSessionID session.SessionID
 	// rootIncarnation is the incarnation of the session the team was
-	// created from, so a run refuses a root session deleted and created
-	// again under the same ID: the new session's main agent must not stand
-	// in for the old one's API request.
+	// created from. With the identity broker on, a run, and each member it
+	// registers, refuses a root session deleted and created again under the
+	// same ID: the new session's main agent must not stand in for the old
+	// one's API request. With the broker off the team still runs there.
 	rootIncarnation  session.IncarnationID
 	releasePlacement func()
 	phase            teamPhase
@@ -461,7 +462,7 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 	}
 	// Generic members of a team rooted in a session get the root's gateway
 	// tools, as the root's own def-less helpers do.
-	helperTools, helperToolNames, err := s.teamHelperTools(ctx, ts.rootSessionID)
+	helperTools, helperToolNames, err := s.teamHelperTools(ctx, ts.rootSessionID, ts.rootIncarnation)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -517,7 +518,7 @@ func (s *Service) buildTeamForOperation(ctx context.Context, teamID string, ts *
 	sup := agent.NewSupervisor(t, ts.env, factory, opts...)
 	// Members are published, and registered as helpers, under the team's root
 	// session, as RunTeam later runs them; a default-placement team has none.
-	memberCtx := port.WithRootSessionID(ctx, ts.rootSessionID)
+	memberCtx := withTeamRoot(ctx, ts.rootSessionID, ts.rootIncarnation)
 	for _, spec := range ts.specs {
 		if err := sup.AddMember(memberCtx, spec); err != nil {
 			sup.Close()
@@ -644,7 +645,7 @@ func (s *Service) RunTeam(ctx context.Context, teamID string, sink func(agent.Te
 	// A team created from a source session roots every member in that session. A
 	// default-placement team has no source conversation, so the empty value masks
 	// any root on the caller's ctx and prepareRun roots each member in itself.
-	ctx = port.WithRootSessionID(ctx, ts.rootSessionID)
+	ctx = withTeamRoot(ctx, ts.rootSessionID, ts.rootIncarnation)
 	return sup.Run(ctx, sink), nil
 }
 

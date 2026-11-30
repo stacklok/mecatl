@@ -832,6 +832,17 @@ func TestLineageRecordsCarryTheStandInMarks(t *testing.T) {
 	if refused := regs[len(regs)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInParent {
 		t.Fatalf("refused registration record = %+v, want denied with the reported mark", refused)
 	}
+	// An invalid request, a mark with no parent, is refused before any check,
+	// and its record still carries the mark it reported.
+	noParent := helperRequest(f.s, identitybroker.AgentRef{}, incNested)
+	noParent.ParentHostSessionID = ""
+	noParent.StandInParent = true
+	_, err = f.b.RegisterAgent(ctx, testWorkload, noParent)
+	wantError(t, err, identitybroker.CodeInvalidArgument, "")
+	regs = f.sink.Registrations()
+	if refused := regs[len(regs)-1]; refused.Code != identitybroker.CodeInvalidArgument || !refused.StandInParent {
+		t.Fatalf("invalid registration record = %+v, want INVALID_ARGUMENT with the reported mark", refused)
+	}
 
 	report := func(id, from string, delegating identitybroker.AgentRef, to string, receiving identitybroker.AgentRef, standIn bool) error {
 		return f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
@@ -856,6 +867,16 @@ func TestLineageRecordsCarryTheStandInMarks(t *testing.T) {
 	if refused := d[len(d)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInDelegatingRun ||
 		refused.ParentDelegationRecord != d[0].AuditID {
 		t.Fatalf("refused delegation record = %+v, want denied with the reported mark, naming the delegation %s its run acts under", refused, d[0].AuditID)
+	}
+	// An invalid report, here one with no delegation ID, records the mark too.
+	err = f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+		SessionID: f.s.ID, DelegatingRun: "R41", DelegatingAgent: f.main.Agent,
+		ReceivingRun: "R46", ReceivingAgent: member.Agent, Owner: testOwner, StandInDelegatingRun: true,
+	})
+	wantError(t, err, identitybroker.CodeInvalidArgument, "")
+	d = f.sink.Delegations()
+	if refused := d[len(d)-1]; refused.Code != identitybroker.CodeInvalidArgument || !refused.StandInDelegatingRun {
+		t.Fatalf("invalid delegation record = %+v, want INVALID_ARGUMENT with the reported mark", refused)
 	}
 }
 

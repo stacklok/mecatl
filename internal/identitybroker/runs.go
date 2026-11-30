@@ -185,7 +185,9 @@ func (s *sessionRuns) delegationTo(run, agent string) (string, delegationRecord,
 // refused, superseding that record.
 func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req ReportDelegationRequest) error {
 	if err := checkCall(workload, req); err != nil {
-		return b.refuseInvalid(&DelegationRecord{RecordHeader: b.newHeader(TypeDelegation), Workload: workload}, err)
+		// As for a registration, the refusal records the stand-in mark the
+		// request carried.
+		return b.refuseInvalid(&DelegationRecord{RecordHeader: b.newHeader(TypeDelegation), Workload: workload, StandInDelegatingRun: req.StandInDelegatingRun}, err)
 	}
 	t := b.sessions
 	rec := DelegationRecord{

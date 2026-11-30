@@ -731,10 +731,13 @@ as the delegating run. Those records set `data.lineage.stand_in_parent` or
 for the API request and did not create the members or delegate to them.
 When you trace an agent back to its origin, stop at a record with either mark
 set. The delegation's `run_owner_id` subject is the user who ran the team. No
-record links it to the request that ran the team: find that request among
-the `mecatl_api_request` records above by its owner (`owner_id` matches
-`run_owner_id`), its endpoint, and its time. Every other registration and
-delegation record sets its mark to `false`.
+record links it to the request that ran the team. A delegation reported
+again after a broker session reopens gets a new record, so first follow
+`data.lineage.previous_record` back to the delegation's first record. Then
+find the request among the `mecatl_api_request` records above by its owner
+(`owner_id` matches `run_owner_id`), its endpoint, and a time just before that
+first record. Every other registration and delegation record sets its mark to
+`false`.
 
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:

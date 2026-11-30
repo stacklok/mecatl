@@ -102,7 +102,9 @@ const registerAttempts = 2
 // Shortcut: a definition the broker did not load is refused, not accepted as reported by mecak8s, and there is no root eligibility or nesting check; removed by #2551.
 func (b *Broker) RegisterAgent(ctx context.Context, workload Workload, req RegisterAgentRequest) (Registration, error) {
 	if err := checkCall(workload, req); err != nil {
-		return Registration{}, b.refuseInvalid(&RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload}, err)
+		// The stand-in mark is a boolean, safe to record from any request,
+		// so the refusal records the mark the request carried.
+		return Registration{}, b.refuseInvalid(&RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent}, err)
 	}
 	t := b.sessions
 	rec := RegistrationRecord{
