@@ -467474,6 +467474,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796055608812,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "068bea90f5aea40cec29481c1f358fca644a0a6f",
+          "message": "test(as1server): wait for the storage cleanup goroutine to exit (#3035)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T18:13:26+01:00",
+          "tree_id": "eafe9a42987c04f61b134f10154d6f109109dcb6",
+          "url": "https://github.com/stacklok/mecatl/commit/068bea90f5aea40cec29481c1f358fca644a0a6f"
+        },
+        "date": 1796059596702,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13418,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -608302,6 +608341,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796059590540,
+  "lastUpdate": 1796059597540,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
