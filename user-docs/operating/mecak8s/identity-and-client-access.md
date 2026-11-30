@@ -548,12 +548,13 @@ AS-2 takes the company IdP and identifying claim from AS-1's
 `identityBroker.as1.upstream.issuer` and `identityBroker.subjectClaim`, and
 records both with each user's company identity. Changing either one gives every
 user a new gateway user, so users enroll and connect their providers again.
-AS-2 records the IdP and claim on an identity it stored before it began
-recording them the next time that user signs in at the gateway. Until then,
-AS-2 accepts that identity under any IdP or claim, so a user at a new IdP
-whose value matches it is treated as its old user. Roll out the upgrade that
-starts the recording and a later IdP or claim change separately, and wait for
-users to sign in at the gateway in between.
+An identity AS-2 stored before it began recording them gets the IdP and claim
+the next time its user signs in at the gateway. Until then, AS-2 accepts that
+identity under any IdP or claim, so a user at a new IdP whose value matches it
+is treated as its old user. Roll out this upgrade and a later IdP or claim
+change separately, and make the change after most users have signed in at the
+gateway once. Any user who has not signed in by then can still be matched to a
+user at the new IdP.
 
 AS-2 verifies AS-1's grants with the keys AS-1 publishes at
 `<ISSUER>/.well-known/jwks.json`, where `<ISSUER>` is
