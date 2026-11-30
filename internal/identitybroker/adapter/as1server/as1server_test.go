@@ -470,6 +470,23 @@ func runningStorages() int {
 	}
 }
 
+// waitForStorages polls because the cleanup goroutine leaves the stack just
+// after the storage's Close returns.
+func waitForStorages(t *testing.T, want int, when string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := runningStorages()
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("running storages %s = %d, want %d", when, got, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestStorageIsReleased: ToolHive borrows AS-1's storage, so AS-1 closes it
 // when ToolHive's constructor fails and, once, when AS-1 closes.
 func TestStorageIsReleased(t *testing.T) {
@@ -481,25 +498,19 @@ func TestStorageIsReleased(t *testing.T) {
 		_ = server.Close()
 		t.Fatal("New trusted the harness IdP without its CA file")
 	}
-	if got := runningStorages(); got != before {
-		t.Fatalf("running storages after a failed New = %d, want %d", got, before)
-	}
+	waitForStorages(t, before, "after a failed New")
 	cfg.Upstream.CAFile = h.WriteCACert(t, t.TempDir())
 	server, err := New(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if got := runningStorages(); got != before+1 {
-		t.Fatalf("running storages with AS-1 up = %d, want %d", got, before+1)
-	}
+	waitForStorages(t, before+1, "with AS-1 up")
 	for range 2 {
 		if err := server.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
 	}
-	if got := runningStorages(); got != before {
-		t.Fatalf("running storages after Close = %d, want %d", got, before)
-	}
+	waitForStorages(t, before, "after Close")
 }
 
 func TestTokenForAnotherAudienceCarriesNoSubjectIdentifier(t *testing.T) {

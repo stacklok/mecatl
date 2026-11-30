@@ -27,12 +27,11 @@ or useful on its own, though, so the work runs across five themes:
   terminal to team chat.
 - **An open foundation:** make Mecatl easy to build on and integrate with.
 
-The roadmap is grouped as Done (shipped), Now (in progress), Soon (next) and
-Later (further out). These describe direction, not delivery dates or
-commitments, and current focus changes as we learn. For
-what Mecatl supports today, see
-[What is a cloud-native harness?](./cloud-native-harness.md) and the
-[Mecatl documentation](./intro.md).
+The roadmap is grouped as Now (in progress), Soon (next), Later (further out)
+and Done (shipped, kept as a record). These describe direction, not delivery
+dates or commitments, and current focus changes as we learn. For what Mecatl
+supports today, see [What is a cloud-native harness?](./cloud-native-harness.md)
+and the [Mecatl documentation](./intro.md).
 
 A few terms used below:
 
@@ -46,72 +45,6 @@ A few terms used below:
 - **Identity broker:** a separate component from the gateway. It issues and
   checks agent identities, and decides what each agent may call before the
   gateway receives the call.
-
-## Done
-
-A multi-user Kubernetes deployment where each user's work stays theirs, agents
-act within limits the operator sets, tools use each user's own accounts, and
-developers can build on Mecatl.
-
-### Identity and accountability: each user's work stays theirs
-
-- **Signed-in users whose work stays theirs.** When the operator connects an
-  OIDC identity provider, users sign in through it and the server validates
-  their token on every request. Each session, schedule and memory store then
-  belongs to the user who created it, and another user's session or schedule
-  reads as if it doesn't exist.
-
-### Bounded autonomy: agents can't widen their own access
-
-- **Delegating work never widens access.** A subagent's tools and permissions
-  are the intersection of what the agent that started it has, what its own
-  definition allows, and what the call asks for. Resuming or restarting a
-  subagent can't widen them either.
-- **Agents stay in their workspace.** Each session runs in a workspace the
-  server assigns; clients can't pick another root. Operators choose how
-  strictly paths outside it are gated, from asking for approval to allowing
-  reads.
-- **Untrusted text is labeled as data.** Web pages, search results and output
-  from other agents reach the model wrapped in markers that identify them as
-  untrusted data, not instructions.
-- **Isolation to match the task.** Sessions can run with no file access or
-  shell at all, and locally they can run in an opt-in microVM.
-
-### Dependable, long-running work: runs like any production service
-
-- **Run it like any other service.** `mecak8s` ships as a Helm chart, and each
-  release's image and chart are signed. It runs across several replicas, and
-  operators can turn on metrics and traces for runs, tool calls and token use.
-- **Sessions survive restarts and crashes.** With the Redis store, sessions
-  live outside the pod, so a restart or pod move keeps their history and
-  pending approvals.
-- **Agents work on a schedule.** Users schedule a prompt to run on a cron
-  schedule or once, from chat, the terminal or the API. Schedules survive
-  restarts, and each scheduled run fires at most once, however many replicas
-  are running.
-
-### Where you work: memory and tools tied to each user
-
-- **Agents remember, and learn only with approval.** Each user has a personal
-  memory that agents read and add to, and each project workspace has one too.
-  Where the store keeps history, facts can be inspected, forgotten or
-  restored, and facts that look like credentials are refused. Operators can
-  also let agents propose new skills and facts from finished work.
-- **Tools connect with each user's own accounts.** Operators list MCP servers
-  once for the deployment. A user connects their accounts for a session in one
-  browser trip, and the gateway keeps the tokens away from the agent and the
-  model.
-
-### An open foundation: build with the SDK or embed the engine
-
-- **Build apps on Mecatl.** A TypeScript SDK on npm lets apps start sessions,
-  stream runs and answer approvals. Clients check what a server supports before
-  they use a feature, and errors carry stable codes. See the
-  [TypeScript SDK guides](/building/typescript-sdk/index.md).
-- **Embed the engine in Go.** The engine, each model provider, and the session
-  storage adapters are separate Go modules, so a Go application can use the
-  same parts Mecatl does. See the
-  [embedding guide](/building/go/embed-engine.md).
 
 ## Now
 
@@ -261,6 +194,72 @@ Not scheduled, and may not happen in this form.
   definitions, prompts and skills; extending authorization and audit beyond
   MCP tool calls to file tools, shell and agent spawning.
 - **Where you work:** web, desktop and mobile clients.
+
+## Done
+
+A multi-user Kubernetes deployment where each user's work stays theirs, agents
+act within limits the operator sets, tools use each user's own accounts, and
+developers can build on Mecatl.
+
+### Identity and accountability: each user's work stays theirs
+
+- **Signed-in users whose work stays theirs.** When the operator connects an
+  OIDC identity provider, users sign in through it and the server validates
+  their token on every request. Each session, schedule and memory store then
+  belongs to the user who created it, and another user's session or schedule
+  reads as if it doesn't exist.
+
+### Bounded autonomy: agents can't widen their own access
+
+- **Delegating work never widens access.** A subagent's tools and permissions
+  are the intersection of what the agent that started it has, what its own
+  definition allows, and what the call asks for. Resuming or restarting a
+  subagent can't widen them either.
+- **Agents stay in their workspace.** Each session runs in a workspace the
+  server assigns; clients can't pick another root. Operators choose how
+  strictly paths outside it are gated, from asking for approval to allowing
+  reads.
+- **Untrusted text is labeled as data.** Web pages, search results and output
+  from other agents reach the model wrapped in markers that identify them as
+  untrusted data, not instructions.
+- **Isolation to match the task.** Sessions can run with no file access or
+  shell at all, and locally they can run in an opt-in microVM.
+
+### Dependable, long-running work: runs like any production service
+
+- **Run it like any other service.** `mecak8s` ships as a Helm chart, and each
+  release's image and chart are signed. It runs across several replicas, and
+  operators can turn on metrics and traces for runs, tool calls and token use.
+- **Sessions survive restarts and crashes.** With the Redis store, sessions
+  live outside the pod, so a restart or pod move keeps their history and
+  pending approvals.
+- **Agents work on a schedule.** Users schedule a prompt to run on a cron
+  schedule or once, from chat, the terminal or the API. Schedules survive
+  restarts, and each scheduled run fires at most once, however many replicas
+  are running.
+
+### Where you work: memory and tools tied to each user
+
+- **Agents remember, and learn only with approval.** Each user has a personal
+  memory that agents read and add to, and each project workspace has one too.
+  Where the store keeps history, facts can be inspected, forgotten or
+  restored, and facts that look like credentials are refused. Operators can
+  also let agents propose new skills and facts from finished work.
+- **Tools connect with each user's own accounts.** Operators list MCP servers
+  once for the deployment. A user connects their accounts for a session in one
+  browser trip, and the gateway keeps the tokens away from the agent and the
+  model.
+
+### An open foundation: build with the SDK or embed the engine
+
+- **Build apps on Mecatl.** A TypeScript SDK on npm lets apps start sessions,
+  stream runs and answer approvals. Clients check what a server supports before
+  they use a feature, and errors carry stable codes. See the
+  [TypeScript SDK guides](/building/typescript-sdk/index.md).
+- **Embed the engine in Go.** The engine, each model provider, and the session
+  storage adapters are separate Go modules, so a Go application can use the
+  same parts Mecatl does. See the
+  [embedding guide](/building/go/embed-engine.md).
 
 ## Get involved
 
