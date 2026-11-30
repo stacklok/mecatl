@@ -32,9 +32,11 @@ func openInc(f *recordFixture, inc string, owner identitybroker.Owner, token ide
 // TestSessionOpenChecksAClosedHostSessionFourth pins the order of the
 // broker's checks at session open (credentials-and-lifecycle.md step (3)):
 // an open of a closed host session's incarnation that also fails the
-// pairing checks, check 1, or check 2 gets that check's refusal, not
-// session_closed; one that passes them gets session_closed. None calls AS-1
-// or pairs a session, and each is recorded with its reason.
+// pairing checks or check 1 gets that check's refusal, not session_closed;
+// one that passes them gets session_closed. None calls AS-1 or pairs a
+// session, and each is recorded with its reason. Check 2 cannot fail with the
+// mark set: the close that set it closed the incarnation's broker session, and
+// another incarnation's fails the pairing checks first.
 func TestSessionOpenChecksAClosedHostSessionFourth(t *testing.T) {
 	bob := identitybroker.Owner{Issuer: testOwner.Issuer, Subject: "bob-117"}
 	tests := []struct {
@@ -63,6 +65,15 @@ func TestSessionOpenChecksAClosedHostSessionFourth(t *testing.T) {
 			}
 			return f.open(openHost, testOwner, identitybroker.Token{})
 		}, code: identitybroker.CodeAlreadyExists},
+		{name: "pairing, another workload's broker session", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
+			other := identitybroker.Workload{Name: "system:serviceaccount:other:other"}
+			if _, err := f.b.OpenSession(context.Background(), other, identitybroker.OpenSessionRequest{
+				HostSessionID: openHost, Incarnation: openIncarnation, Owner: testOwner,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return f.open(openHost, testOwner, userToken(t, testOwner))
+		}, code: identitybroker.CodePermissionDenied},
 		{name: "check 4 alone, with a token", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
 			return f.open(openHost, testOwner, userToken(t, testOwner))
 		}, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSessionClosed},
@@ -97,8 +108,9 @@ func TestSessionOpenChecksAClosedHostSessionFourth(t *testing.T) {
 
 // TestAHostSessionCloseClosesOnlyItsIncarnation pins that a close by host
 // session closes only the incarnation it names: a broker session of the host
-// session created again under its ID stays open, keeps its delegation
-// history, and gets no close record, whether it is open or still opening.
+// session created again under its ID stays open and gets no close record,
+// whether it is open or still opening, and that incarnation keeps its
+// delegation history, whether its broker session is open or closed.
 func TestAHostSessionCloseClosesOnlyItsIncarnation(t *testing.T) {
 	ctx := context.Background()
 
@@ -145,6 +157,43 @@ func TestAHostSessionCloseClosesOnlyItsIncarnation(t *testing.T) {
 		}
 		if n := identitybroker.PreviousReports(f.b, openHost); n != 0 {
 			t.Fatalf("%d reports kept for the deleted host session, want none", n)
+		}
+	})
+
+	t.Run("another incarnation's history while its broker session is closed", func(t *testing.T) {
+		f := newRecordFixture(t)
+		report := func(s identitybroker.Session) {
+			t.Helper()
+			main := f.registerMain(t, s)
+			helper, err := f.b.RegisterAgent(ctx, testWorkload, helperRequest(s, main.Agent, incHelper))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+				SessionID: s.ID, DelegationID: "D41", DelegatingRun: "R41", DelegatingAgent: main.Agent,
+				ReceivingRun: "R42", ReceivingAgent: helper.Agent, Owner: testOwner,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, err := openInc(f, incRecreated, testOwner, userToken(t, testOwner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		report(first)
+		// The recreated incarnation's broker session closes on its own, as
+		// when its grant is lost, keeping its history; then a late close of
+		// the deleted incarnation lands.
+		identitybroker.CloseSessionWithReason(f.b, first.ID, identitybroker.ReasonSessionClosed)
+		closeHost(t, f, openIncarnation)
+		reopened, err := openInc(f, incRecreated, testOwner, userToken(t, testOwner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		report(reopened)
+		d := f.sink.Delegations()
+		if len(d) != 2 || d[1].SessionID != reopened.ID || d[1].PreviousRecord != d[0].AuditID {
+			t.Fatalf("delegation records = %+v, want the report again to refer to %s", d, d[0].AuditID)
 		}
 	})
 

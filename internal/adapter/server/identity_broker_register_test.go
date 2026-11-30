@@ -220,72 +220,62 @@ func TestIdentityBrokerRefusesAnotherAgentOnRenewal(t *testing.T) {
 	}
 }
 
-func TestIdentityBrokerSessionClosedTwiceDuringRegistrationIsRetryable(t *testing.T) {
-	broker := newRecordingBroker()
-	llm := mockllm.New(mockllm.TextTurn("must not run"))
-	svc := newIdentityBrokerService(t, broker, llm)
-	ctx := aliceContext(t)
-	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := wantBrokerSession(t, broker, sess)
-	if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
-		t.Fatal(err)
-	}
-	// Every registration finds its broker session closed.
-	broker.set(func(b *recordingBroker) {
-		b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
-			_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
-		}
-	})
-	if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, server.ErrIdentityBrokerUnavailable) {
-		t.Fatalf("run when the broker session keeps closing: %v, want ErrIdentityBrokerUnavailable", err)
-	}
-	if n := llm.Calls(); n != 0 {
-		t.Fatalf("the agent ran unregistered: %d model requests", n)
-	}
-}
-
-// TestIdentityBrokerSessionDeletedDuringRegistrationIsNotFound proves a run
-// whose reopened broker session is closed again because its session was
-// deleted meanwhile is answered 404, as an open the broker refused with
-// session_closed for a session that is gone.
-func TestIdentityBrokerSessionDeletedDuringRegistrationIsNotFound(t *testing.T) {
-	broker := newRecordingBroker()
-	llm := mockllm.New(mockllm.TextTurn("must not run"))
-	var store port.PrunableStore
-	svc := newIdentityBrokerService(t, broker, llm, func(cfg *server.Config) { store = cfg.Store.(port.PrunableStore) })
-	ctx := aliceContext(t)
-	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := wantBrokerSession(t, broker, sess)
-	if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
-		t.Fatal(err)
-	}
-	// The first registration finds its broker session closed; the second,
-	// after the reopen, finds it closed by the session's delete.
-	var registrations int
-	broker.set(func(b *recordingBroker) {
-		b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
-			if registrations++; registrations == 2 {
-				if err := store.Delete(context.Background(), sess.ID); err != nil {
-					t.Error(err)
-				}
+// TestIdentityBrokerSessionClosedTwiceDuringRegistration proves a run whose
+// reopened broker session is closed again is answered as an open the broker
+// refused with session_closed: 503 while the session remains, so the client
+// retries, and 404 once it was deleted meanwhile, which closes its host
+// session's incarnation. It opens no third time.
+func TestIdentityBrokerSessionClosedTwiceDuringRegistration(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// deleted deletes the session before the second registration.
+		deleted bool
+		want    error
+	}{
+		{name: "the session remains", want: server.ErrIdentityBrokerUnavailable},
+		{name: "the session was deleted", deleted: true, want: server.ErrNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			broker := newRecordingBroker()
+			llm := mockllm.New(mockllm.TextTurn("must not run"))
+			var store port.PrunableStore
+			svc := newIdentityBrokerService(t, broker, llm, func(cfg *server.Config) { store = cfg.Store.(port.PrunableStore) })
+			ctx := aliceContext(t)
+			sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
+			if err != nil {
+				t.Fatal(err)
 			}
-			_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
-		}
-	})
-	if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, server.ErrNotFound) {
-		t.Fatalf("run whose session was deleted while it registered: %v, want ErrNotFound", err)
-	}
-	if registrations != 2 {
-		t.Fatalf("registrations = %d, want 2: one reopen", registrations)
-	}
-	if n := llm.Calls(); n != 0 {
-		t.Fatalf("the agent ran unregistered: %d model requests", n)
+			first := wantBrokerSession(t, broker, sess)
+			if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+				t.Fatal(err)
+			}
+			// Every registration finds its broker session closed.
+			var registrations int
+			broker.set(func(b *recordingBroker) {
+				b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
+					if registrations++; registrations == 2 && tt.deleted {
+						if err := store.Delete(context.Background(), sess.ID); err != nil {
+							t.Error(err)
+						}
+						_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{
+							RootHostSessionID: string(sess.ID), RootHostIncarnation: string(sess.Incarnation()), Reason: identitybroker.ReasonSessionClosed,
+						})
+						return
+					}
+					_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
+				}
+			})
+			opens := broker.openCount()
+			if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, tt.want) {
+				t.Fatalf("run when the broker session keeps closing: %v, want %v", err, tt.want)
+			}
+			if registrations != 2 || broker.openCount()-opens != 2 {
+				t.Fatalf("registrations = %d, opens = %d; want 2 of each: one reopen", registrations, broker.openCount()-opens)
+			}
+			if n := llm.Calls(); n != 0 {
+				t.Fatalf("the agent ran unregistered: %d model requests", n)
+			}
+		})
 	}
 }
 

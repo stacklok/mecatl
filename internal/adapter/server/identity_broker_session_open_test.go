@@ -1016,17 +1016,20 @@ func TestIdentityBrokerCloseDuringConversionIsRetryable(t *testing.T) {
 // and the agent's registration, the request opens no new broker session with
 // the spent token and is answered as an open refused with session_closed
 // (credentials-and-lifecycle.md step (3)): 503 while the session remains, so
-// the client refreshes its token before retrying, and 404 once it is gone.
-// Neither is the bearer_rejected 401.
+// the client refreshes its token before retrying, and 404 once it is gone,
+// including when it was created again under its ID. Neither is the
+// bearer_rejected 401.
 func TestIdentityBrokerReopenNeverRepresentsAConvertedToken(t *testing.T) {
 	for _, tt := range []struct {
 		name string
-		// deleted deletes the session as its broker session closes.
-		deleted bool
-		want    error
+		// deleted deletes the session as its broker session closes, as a
+		// delete does; recreated then saves a new session under its ID.
+		deleted, recreated bool
+		want               error
 	}{
 		{name: "the session remains", want: server.ErrIdentityBrokerUnavailable},
 		{name: "the session was deleted", deleted: true, want: server.ErrNotFound},
+		{name: "the session was created again under its ID", deleted: true, recreated: true, want: server.ErrNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			llm := mockllm.New(mockllm.TextTurn("must not run"))
@@ -1053,6 +1056,13 @@ func TestIdentityBrokerReopenNeverRepresentsAConvertedToken(t *testing.T) {
 						_ = b.inner.CloseSession(context.Background(), identitybroker.CloseSessionRequest{
 							RootHostSessionID: string(sess.ID), RootHostIncarnation: string(sess.Incarnation()), Reason: identitybroker.ReasonSessionClosed,
 						})
+						if tt.recreated {
+							again := session.New(sess.ID, session.ModeDefault, sess.EnvironmentRef, session.Limits{}, time.Now())
+							if again.Incarnation() == sess.Incarnation() {
+								t.Error("the session created again kept the deleted incarnation")
+							}
+							f.save(t, again)
+						}
 					})
 				}
 			})

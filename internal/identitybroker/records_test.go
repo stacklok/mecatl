@@ -379,11 +379,7 @@ func TestSessionOpenRecordsEveryRefusal(t *testing.T) {
 			return f.open(openHost, testOwner, userToken(t, bob))
 		}, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch, unpaired: true},
 		{name: "session_closed for a closed host session", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
-			if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{
-				RootHostSessionID: openHost, RootHostIncarnation: openIncarnation, Reason: identitybroker.ReasonSessionClosed,
-			}); err != nil {
-				t.Fatal(err)
-			}
+			closeHost(t, f, openIncarnation)
 			return f.open(openHost, testOwner, userToken(t, testOwner))
 		}, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSessionClosed, unpaired: true},
 		{name: "session_owned by the reported owner", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
@@ -960,6 +956,24 @@ func TestARefusedRecordIsHandledPerEvent(t *testing.T) {
 		closes := f.sink.Closes()
 		if len(closes) != 1 || closes[0].Cause != identitybroker.CloseOpenRefused || closes[0].SessionRecord != failures[0].AuditID {
 			t.Fatalf("close records = %+v, want one naming the refusal %s", closes, failures[0].AuditID)
+		}
+	})
+
+	t.Run("a refusal by a broker check is returned when its record is refused", func(t *testing.T) {
+		f := newRecordFixture(t)
+		f.sink.refusing(identitybroker.TypeSessionOpen)
+		_, err := f.open(openHost, testOwner, userToken(t, identitybroker.Owner{Issuer: testOwner.Issuer, Subject: "bob-117"}))
+		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonOwnerMismatch)
+		if _, found := findSession(t, f.b, openHost); found {
+			t.Fatal("a refused open left a session open")
+		}
+		failures := f.sink.reported()
+		if len(failures) != 1 || failures[0].Type != identitybroker.TypeSessionOpen {
+			t.Fatalf("delivery failures = %+v, want the refused open's", failures)
+		}
+		// Check 1 refused it before pairing, so there is nothing to close.
+		if closes := f.sink.Closes(); len(closes) != 0 {
+			t.Fatalf("close records = %+v, want none", closes)
 		}
 	})
 

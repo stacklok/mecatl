@@ -233,7 +233,7 @@ func (t *sessionTable) pruneConvertedLocked() {
 // token it held, so a retry with a fresh access token finds it; only an
 // answer that does not match the request or cannot be decoded closes it. A
 // session the open created is closed by the caller (refuseOpen). s is open and, if it holds a refresh token, not past
-// its hard expiry (openSessionLocked closes such a session first).
+// its hard expiry (currentSessionLocked closes such a session first).
 //
 // It fills rec with what it learns and returns the refresh token to store
 // once rec is accepted, or nil, with s as it is, for a token AS-1 may already
@@ -255,7 +255,7 @@ func (b *Broker) convert(ctx context.Context, s *brokerSession, claims accessTok
 		return nil, ReasonError(ReasonTokenUsed, "the access token was already converted; refresh it and open again")
 	}
 	// A new refresh token never extends the session: once it has a hard
-	// expiry, ask for no more. openSessionLocked already closed s if that expiry had
+	// expiry, ask for no more. currentSessionLocked already closed s if that expiry had
 	// passed, so a held grant here is live.
 	var requested time.Time
 	if s.grant != nil {

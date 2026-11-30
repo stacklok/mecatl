@@ -47,22 +47,21 @@ func (d delegationRecord) sameContent(o delegationRecord) bool {
 // Shortcut: runs and delegations are held in memory, have no end, and are per replica; removed by #2563 (durable state) and #2805 (runs across replicas).
 type runLedger struct {
 	bySession map[string]*sessionRuns
-	// previous holds, by root host session, each delegation's latest
-	// accepted report. It outlives the broker session, so a delegation
-	// reported again into a reopened broker session refers to the record of
-	// its earlier report. It is forgotten when mecak8s closes the host
-	// session, as when it is deleted, or closes its current broker session
-	// itself, after which nothing reports the delegations again.
-	previous map[string]*delegationRecords
+	// previous holds, by incarnation of a root host session, each
+	// delegation's latest accepted report. It outlives the broker session, so
+	// a delegation reported again into a reopened broker session refers to
+	// the record of its earlier report. It is forgotten when mecak8s closes
+	// that incarnation of the host session, as when it is deleted, or closes
+	// its current broker session itself, after which nothing reports the
+	// delegations again.
+	previous map[hostIncarnation]*delegationRecords
 }
 
-// delegationRecords is a root host session's latest accepted report per
-// delegation ID, keeping at most maxRunsPerSession, all from broker sessions
-// of one workload.
+// delegationRecords is a root host session incarnation's latest accepted
+// report per delegation ID, keeping at most maxRunsPerSession.
 type delegationRecords struct {
-	workload Workload
-	byID     map[string]acceptedReport
-	order    []string
+	byID  map[string]acceptedReport
+	order []string
 }
 
 // acceptedReport is an accepted report's broker session and record.
@@ -78,14 +77,14 @@ type sessionRuns struct {
 }
 
 func newRunLedger() *runLedger {
-	return &runLedger{bySession: map[string]*sessionRuns{}, previous: map[string]*delegationRecords{}}
+	return &runLedger{bySession: map[string]*sessionRuns{}, previous: map[hostIncarnation]*delegationRecords{}}
 }
 
 // previousLocked returns the AuditID of delegation id's latest accepted
-// report in an earlier broker session of host than sessionID; empty when
+// report in an earlier broker session of key than sessionID; empty when
 // there is none.
-func (m *runLedger) previousLocked(host, sessionID, id string) string {
-	if p, ok := m.previous[host]; ok {
+func (m *runLedger) previousLocked(key hostIncarnation, sessionID, id string) string {
+	if p, ok := m.previous[key]; ok {
 		if r := p.byID[id]; r.sessionID != sessionID {
 			return r.auditID
 		}
@@ -93,23 +92,18 @@ func (m *runLedger) previousLocked(host, sessionID, id string) string {
 	return ""
 }
 
-// forgetPreviousLocked forgets host's accepted reports in workload's broker
-// sessions.
-func (m *runLedger) forgetPreviousLocked(workload Workload, host string) {
-	if p, ok := m.previous[host]; ok && p.workload == workload {
-		delete(m.previous, host)
-	}
+// forgetPreviousLocked forgets key's accepted reports.
+func (m *runLedger) forgetPreviousLocked(key hostIncarnation) {
+	delete(m.previous, key)
 }
 
-// notePreviousLocked keeps auditID, in workload's broker session sessionID,
-// as delegation id's latest accepted report in host's broker sessions. The
-// reports of another workload's earlier broker sessions of host are
-// forgotten.
-func (m *runLedger) notePreviousLocked(workload Workload, host, sessionID, id, auditID string) {
-	p, ok := m.previous[host]
-	if !ok || p.workload != workload {
-		p = &delegationRecords{workload: workload, byID: map[string]acceptedReport{}}
-		m.previous[host] = p
+// notePreviousLocked keeps auditID, in broker session sessionID, as
+// delegation id's latest accepted report in key's broker sessions.
+func (m *runLedger) notePreviousLocked(key hostIncarnation, sessionID, id, auditID string) {
+	p, ok := m.previous[key]
+	if !ok {
+		p = &delegationRecords{byID: map[string]acceptedReport{}}
+		m.previous[key] = p
 	}
 	if _, ok := p.byID[id]; !ok {
 		if len(p.order) == maxRunsPerSession {
@@ -234,8 +228,7 @@ var errRepeatedDelegation = errors.New("delegation already reported with the sam
 // delegationPlan is what an accepted report stores.
 type delegationPlan struct {
 	ledger     *runLedger
-	workload   Workload
-	host       string
+	key        hostIncarnation
 	sessionID  string
 	runs       *sessionRuns
 	delegating runRecord
@@ -252,7 +245,7 @@ func (p delegationPlan) storeLocked(req ReportDelegationRequest, auditID string)
 	}
 	p.d.record = auditID
 	p.runs.addDelegation(req.DelegationID, p.d)
-	p.ledger.notePreviousLocked(p.workload, p.host, p.sessionID, req.DelegationID, auditID)
+	p.ledger.notePreviousLocked(p.key, p.sessionID, req.DelegationID, auditID)
 	p.runs.addRun(req.ReceivingRun, runRecord{agent: req.ReceivingAgent.Subject, owner: req.Owner, delegationID: req.DelegationID})
 }
 
@@ -312,7 +305,7 @@ func (t *sessionTable) checkDelegationLocked(workload Workload, req ReportDelega
 	if _, ok := runs.runs[req.ReceivingRun]; ok {
 		return delegationPlan{}, deniedError("the receiving run is already recorded")
 	}
-	return delegationPlan{ledger: t.runs, workload: workload, host: s.HostSessionID, sessionID: s.ID, runs: runs, delegating: delegating, known: known, d: d}, nil
+	return delegationPlan{ledger: t.runs, key: hostIncarnation{workload: workload, host: s.HostSessionID, incarnation: s.Incarnation}, sessionID: s.ID, runs: runs, delegating: delegating, known: known, d: d}, nil
 }
 
 // describeDelegationLocked fills rec with what the broker knows of req's
@@ -325,7 +318,7 @@ func (t *sessionTable) describeDelegationLocked(workload Workload, req ReportDel
 	}
 	rec.Owner = s.Owner
 	rec.UserRecord, rec.User = sessionUser(s)
-	rec.PreviousRecord = t.runs.previousLocked(s.HostSessionID, s.ID, req.DelegationID)
+	rec.PreviousRecord = t.runs.previousLocked(hostIncarnation{workload: workload, host: s.HostSessionID, incarnation: s.Incarnation}, s.ID, req.DelegationID)
 	if a, ok := t.agents[req.DelegatingAgent.Subject]; ok && a.sessionID == s.ID {
 		rec.DelegatingAgentID, rec.DelegatingInstance, rec.DelegatingRecord = a.agentID, a.incarnation, a.registrationRecord
 	}

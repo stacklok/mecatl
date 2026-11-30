@@ -248,9 +248,10 @@ func (s *Service) preOpenIdentityBrokerSession(ctx context.Context, sess *sessio
 	if err != nil {
 		var refusal *identitybroker.Error
 		if !found && errors.As(err, &refusal) {
-			// The broker pairs a new broker session before it converts, and
-			// keeps it paired when the conversion is refused. This request
-			// created it, and the session it belongs to will not be saved.
+			// The broker closes a new broker session whose open it refused,
+			// and pairs none when its checks refuse it; this closes one left
+			// paired for this request's incarnation and owner anyway, as the
+			// session it belongs to will not be saved.
 			s.closeUnsavedPairing(ctx, host, incarnation, owner)
 		}
 		return "", s.openFailure(ctx, host, owner, err)
@@ -604,9 +605,9 @@ func (s *Service) closeIdentityBrokerSession(ctx context.Context, sess *session.
 //     subject_invalid) or a converted one whose open the broker could not
 //     record (record_not_accepted with CodeUnauthenticated), so the client
 //     refreshes it and retries once;
-//   - ErrBearerRejected for session_closed, a broker session closed while
-//     the open converted the token; an open of a saved session answers it by
-//     what the store holds instead (closedOpenFailure);
+//   - ErrBearerRejected for session_closed on the open of a create, fork, or
+//     clear whose session is not saved yet; an open of a saved session
+//     answers it by what the store holds instead (closedOpenFailure);
 //   - ErrSignInRequired when the user's authority was revoked (signed_out,
 //     upstream_revoked, owner_action_required), so the client signs in again;
 //   - ErrIdentityBrokerSessionRefused for a pairing refusal (owner_mismatch,

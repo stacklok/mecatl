@@ -215,14 +215,20 @@ func runClosedSessions(t *testing.T, factory serviceFactory) {
 		// incarnation, which opens.
 		recreated := openRequest(host, alice)
 		recreated.Incarnation = incarnation(host + " created again")
-		if again := mustOpen(t, svc, recreated); again.ID == s.ID {
+		again := mustOpen(t, svc, recreated)
+		if again.ID == s.ID {
 			t.Fatalf("the recreated host session reuses closed broker session %q", s.ID)
 		}
-		// Closing it again, or a host session with none, succeeds.
+		// Closing the closed incarnation again, or a host session with none,
+		// succeeds, and leaves the recreated incarnation's broker session
+		// open.
 		for _, other := range []string{host, host, "hostS99"} {
 			if err := svc.CloseSession(ctx, closeHostRequest(other)); err != nil {
 				t.Fatalf("CloseSession(%s): %v", other, err)
 			}
+		}
+		if found, ok, err := svc.FindSession(ctx, findRequest(host)); err != nil || !ok || found.ID != again.ID {
+			t.Fatalf("FindSession after a late close of the closed incarnation = %+v, %v, %v; want %s open", found, ok, err, again.ID)
 		}
 	})
 
