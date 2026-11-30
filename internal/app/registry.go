@@ -78,14 +78,14 @@ const (
 
 // builtinDefaultModel is the per-provider default model used when the operator did
 // NOT pass an explicit --model (cfg.Model == ""). The default must be a VALID id for
-// that provider's endpoint: OpenAI's Responses API takes the bare "gpt-5", but
-// OpenRouter namespaces every model, so the same model is "openai/gpt-5" there
+// that provider's endpoint: OpenAI's Responses API takes the bare "gpt-6.2-sol", but
+// OpenRouter namespaces every model, so the same model is "openai/gpt-6.2-sol" there
 // (catalogued in providercatalog, so it resolves cleanly through modelCapability). A
 // provider absent from this table resolves to "" — the adapter/endpoint default —
 // which is the safe, non-presumptuous fallback for a future provider.
 var builtinDefaultModel = map[string]string{
-	providerOpenAI:     "gpt-5",
-	providerOpenRouter: "openai/gpt-5",
+	providerOpenAI:     "gpt-6.2-sol",
+	providerOpenRouter: "openai/gpt-6.2-sol",
 	// openrouter-anthropic serves ONLY Anthropic-family ids, so its default must
 	// be one; the OpenRouter-namespaced form of the anthropic entry's default.
 	providerOpenRouterAnthropic: "anthropic/claude-sonnet-4-6",
@@ -1267,7 +1267,7 @@ func anthropicOutputLimit(model string) int {
 //  3. client last-used state — S4 (client-side), not the server.
 //  4. per-provider default model — when neither (1) nor (2) is set, the
 //     builtinDefaultModel table entry for the default provider (e.g. openai =>
-//     "gpt-5", openrouter => "openai/gpt-5"). A provider absent from the table
+//     "gpt-6.2-sol", openrouter => "openai/gpt-6.2-sol"). A provider absent from the table
 //     yields "" — the adapter/endpoint default — the safe fallback for a future
 //     provider.
 //

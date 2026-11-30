@@ -2122,7 +2122,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	// Resolved default model (multi-provider): when the operator passed no
 	// explicit --model (cfg.Model == ""), adopt the registry's resolved default —
 	// the server-configured --default-model when set, else the per-provider
-	// builtin (e.g. openai => "gpt-5", openrouter => "openai/gpt-5") — so EVERY
+	// builtin (e.g. openai => "gpt-6.2-sol", openrouter => "openai/gpt-6.2-sol") — so EVERY
 	// downstream consumer below — buildEngine, buildCompactor, buildTokenCounter,
 	// providerDiscovery projection, and DefaultCapabilities — uses the provider-appropriate model
 	// rather than one valid only for OpenAI. cfg is a local value here, so this single
