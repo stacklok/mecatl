@@ -68,7 +68,7 @@ func TestOwnerIdentityMisconfigurationRefusesStartup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseFlags(%v): %v", args, err)
 			}
-			if auth, err := newAuthenticator(t.Context(), cfg, nil); auth != nil || !errors.Is(err, cliconfig.ErrOIDCMisconfigured) {
+			if auth, err := newAuthenticator(t.Context(), cfg, nil, nil); auth != nil || !errors.Is(err, cliconfig.ErrOIDCMisconfigured) {
 				t.Fatalf("newAuthenticator(%v) = (%v, %v), want ErrOIDCMisconfigured", args, auth, err)
 			}
 		})
@@ -272,11 +272,11 @@ func TestNewAuthenticatorFetchesThroughTheHostedAS1(t *testing.T) {
 		return nil, errStop
 	}
 	hosted := &app.IdentityBrokerAS1Server{Issuer: cfg.oidc.Issuer, HTTPClient: &http.Client{}}
-	if _, err := newAuthenticator(t.Context(), cfg, hosted); !errors.Is(err, errStop) || got != hosted.HTTPClient {
+	if _, err := newAuthenticator(t.Context(), cfg, hosted, nil); !errors.Is(err, errStop) || got != hosted.HTTPClient {
 		t.Fatalf("newAuthenticator with the hosted AS-1: err %v, client %p; want the AS-1's client %p", err, got, hosted.HTTPClient)
 	}
 	got = &http.Client{}
-	if _, err := newAuthenticator(t.Context(), cfg, nil); !errors.Is(err, errStop) || got != nil {
+	if _, err := newAuthenticator(t.Context(), cfg, nil, nil); !errors.Is(err, errStop) || got != nil {
 		t.Fatalf("newAuthenticator without a hosted AS-1: err %v, client %p; want none", err, got)
 	}
 }

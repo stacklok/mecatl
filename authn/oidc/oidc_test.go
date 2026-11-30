@@ -1067,3 +1067,25 @@ func TestKubernetesValidatorDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("NewKubernetesValidator = %v, want ErrInvalidConfig because the redirect is not followed", err)
 	}
 }
+
+// TestValidateTokenReturnsTheTokensOwnIdentity pins that ValidateToken
+// returns the verified token's own issuer, subject, client, and token ID
+// beside the principal, which under OwnerIdentitySubID is the sub_id
+// identity, and returns none for a token it refuses.
+func TestValidateTokenReturnsTheTokensOwnIdentity(t *testing.T) {
+	fixture := newJWKSFixture(t)
+	validator := fixture.ownerValidator(t, true)
+	claims := fixture.subIDClaims()
+	claims["jti"] = "at-1"
+	principal, token, err := validator.ValidateToken(t.Context(), fixture.signedToken(t, accessTokenHeader(), claims))
+	if err != nil || principal == nil || principal.Subject != "alice-204" {
+		t.Fatalf("ValidateToken = (%#v, %v), want the sub_id principal", principal, err)
+	}
+	if want := (TokenIdentity{Issuer: fixture.srv.URL, Subject: "u-alice-91", ClientID: "mecatui", ID: "at-1"}); token != want {
+		t.Fatalf("token identity = %+v, want %+v", token, want)
+	}
+	claims["client_id"] = "unknown"
+	if principal, token, err := validator.ValidateToken(t.Context(), fixture.signedToken(t, accessTokenHeader(), claims)); principal != nil || token != (TokenIdentity{}) || !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("refused token: ValidateToken = (%#v, %+v, %v), want nothing", principal, token, err)
+	}
+}

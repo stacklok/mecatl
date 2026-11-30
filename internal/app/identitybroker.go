@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
@@ -345,6 +346,9 @@ type identityBrokerParts struct {
 	definitions []identitybroker.DefinitionRecord
 	// audit closes the core's audit destination; nil for an injected core.
 	audit func()
+	// apiAudit records mecak8s's own audit events, to the core's audit
+	// destination; nil for an injected core.
+	apiAudit *apiaudit.Recorder
 	// gatewayEntry is the configuration file's embedded gateway entry, which
 	// startup checked against the embedded gateway; nil without one, and then
 	// the MCP broker sets up no AS-2.
@@ -379,15 +383,17 @@ func (p identityBrokerParts) closeAudit() {
 
 // shutdown releases the identity broker. AS-1 stops taking requests first,
 // so no open or call queues a record after the drain; then the core sends
-// its queued close and refusal records, reporting any it cannot send in
-// time; and the audit destination closes once nothing records to it.
+// its queued close and refusal records, and mecak8s's own queued events are
+// written, both within one drain deadline, each reporting any it cannot
+// send in time; and the audit destination closes once nothing records to it.
 func (p identityBrokerParts) shutdown() {
 	p.release()
+	drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
+	defer cancel()
 	if p.core != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), identityBrokerDrainTimeout)
 		_ = p.core.Close(drainCtx)
-		cancel()
 	}
+	p.apiAudit.Close(drainCtx)
 	p.closeAudit()
 }
 
@@ -656,6 +662,8 @@ type identityBroker struct {
 	clientKeySetFile string
 	// closeAudit closes the core's audit destination.
 	closeAudit func()
+	// apiAudit records mecak8s's own events to the same destination.
+	apiAudit *apiaudit.Recorder
 	// gatewayEntry is the configuration file's checked embedded gateway
 	// entry; nil without one.
 	gatewayEntry *identitybroker.GatewayEntry
@@ -674,7 +682,7 @@ type identityBroker struct {
 func (b identityBroker) parts() identityBrokerParts {
 	return identityBrokerParts{
 		client: b.client, clientKeySetFile: b.clientKeySetFile, core: b.core, definitions: b.definitions,
-		audit: b.closeAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
+		audit: b.closeAudit, apiAudit: b.apiAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
 		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust,
 	}
 }
@@ -767,6 +775,8 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		}
 	}()
 	diag := cfg.diag()
+	// Shortcut: mecak8s's own audit events share the broker's destination, flag, and lifecycle, so they are recorded only with the broker on; removed by #2807 (the broker runs as its own service).
+	apiAudit := apiaudit.New(sink, apiaudit.Origin{Replica: auditReplica(), Deployment: config.Audience}, diag)
 	opts := []identitybroker.Option{
 		identitybroker.WithRecorder(sink),
 		identitybroker.WithDeliveryFailures(func(f identitybroker.DeliveryFailure) {
@@ -805,7 +815,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 	built = true
 	return identityBroker{
 		core: core, definitions: definitions, client: client, clientKeySetFile: file.BrokerClientKeySetFile,
-		closeAudit: closeAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
+		closeAudit: closeAudit, apiAudit: apiAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
 		as2RequestTimeout: file.Limits.AS2RequestTimeout, as1Trust: trust,
 	}, nil
 }
