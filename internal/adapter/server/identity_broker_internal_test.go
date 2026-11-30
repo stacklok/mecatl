@@ -256,7 +256,7 @@ func TestTeamRootRegistrationWaitsForRunEntry(t *testing.T) {
 	}
 	unlock := svc.runEntryMu.lock(sess.ID)
 	done := make(chan error, 1)
-	go func() { _, err := svc.startTeamRootRun(t.Context(), sess.ID); done <- err }()
+	go func() { _, err := svc.startTeamRootRun(t.Context(), sess.ID, sess.Incarnation()); done <- err }()
 	select {
 	case err := <-done:
 		unlock()
@@ -279,7 +279,11 @@ func TestATeamRunWithNoCallerClearsTheContextRun(t *testing.T) {
 	}
 	stale := agentcredential.WithRun(t.Context(), agentcredential.Run{ID: "run_stale", Owner: identitybroker.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}})
 	for name, root := range map[string]session.SessionID{"a root session": sess.ID, "no root session": ""} {
-		ctx, err := svc.startTeamRootRun(stale, root)
+		inc := sess.Incarnation()
+		if root == "" {
+			inc = ""
+		}
+		ctx, err := svc.startTeamRootRun(stale, root, inc)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -293,7 +297,7 @@ func TestTeamRootRegistrationForADeletedRootIsNotFound(t *testing.T) {
 	svc, sess := newRegisteringService(t)
 	// The root is gone from the store, as a delete that won run entry's lock
 	// leaves it: the team run is refused as not found, not as a server fault.
-	_, err := svc.startTeamRootRun(t.Context(), sess.ID)
+	_, err := svc.startTeamRootRun(t.Context(), sess.ID, sess.Incarnation())
 	if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrInternal) {
 		t.Fatalf("team root registration for a deleted root = %v, want ErrNotFound", err)
 	}
@@ -303,7 +307,7 @@ func TestTeamRootRegistrationReportsAStoreFailureAsInternal(t *testing.T) {
 	store := &oneSessionFailsStore{Store: memstore.New()}
 	svc, sess := newRegisteringService(t, func(cfg *Config) { cfg.Store = store })
 	store.failID = sess.ID
-	_, err := svc.startTeamRootRun(t.Context(), sess.ID)
+	_, err := svc.startTeamRootRun(t.Context(), sess.ID, sess.Incarnation())
 	if !errors.Is(err, ErrInternal) || errors.Is(err, ErrNotFound) {
 		t.Fatalf("team root registration with a failing store = %v, want ErrInternal", err)
 	}
@@ -469,7 +473,7 @@ func TestTeamRootRegistrationIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { _, err := svc.startTeamRootRun(t.Context(), sess.ID); done <- err }()
+	go func() { _, err := svc.startTeamRootRun(t.Context(), sess.ID, sess.Incarnation()); done <- err }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrIdentityBrokerUnavailable) {

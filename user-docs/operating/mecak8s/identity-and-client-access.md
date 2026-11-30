@@ -779,6 +779,23 @@ jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
               request: $req[.data.api_request].target})' audit.log
 ```
 
+A `mecatl_instance_registered` record names the agent's creating parent, and
+a `mecatl_delegation` record names the run that handed work to an agent.
+Members of a team created through the API from a session have neither, so
+`mecak8s` reports the session's main agent as their parent and a run of it
+as the delegating run. Those records set `data.lineage.stand_in_parent` or
+`data.lineage.stand_in_delegating_run` to `true`: the main agent stands in
+for the API request and did not create the members or delegate to them.
+When you trace an agent back to its origin, stop at a record with either mark
+set. The delegation's `run_owner_id` subject is the user who ran the team. No
+record links it to the request that ran the team. A delegation reported
+again after a broker session reopens gets a new record, so first follow
+`data.lineage.previous_record` back to the delegation's first record. Then
+find the request among the `mecatl_api_request` records above by its owner
+(`owner_id` matches `run_owner_id`), its endpoint, and a time just before that
+first record. Every other registration and delegation record sets its mark to
+`false`.
+
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier

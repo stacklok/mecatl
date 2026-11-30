@@ -387,6 +387,10 @@ type RegistrationRecord struct {
 	// ParentRecord is the AuditID of the parent's latest accepted
 	// registration.
 	ParentRecord string
+	// StandInParent reports that Parent stands in for the API request that
+	// created the instance, as for a member of a team created over the API:
+	// Parent is the root's main agent, which did not create the instance.
+	StandInParent bool
 	// CredentialExpiresAt is when the issued credential expires.
 	CredentialExpiresAt time.Time
 	// UserRecord is the AuditID of the open that verified the session's
@@ -395,8 +399,8 @@ type RegistrationRecord struct {
 	User       User
 	// LineageProvenance marks the instance's place in the tree, which only
 	// mecak8s observes: HostSessionID, Incarnation, Definition, Parent,
-	// ParentHostSessionID, and the records they lead to. It is always
-	// reported by mecak8s (audit.md, "Lineage").
+	// ParentHostSessionID, StandInParent, and the records they lead to. It
+	// is always reported by mecak8s (audit.md, "Lineage").
 	LineageProvenance SubjectProvenance
 }
 
@@ -444,6 +448,10 @@ type DelegationRecord struct {
 	// root run of DelegatingAgent. A call of that run racing the report may
 	// record the same run first; the run is the same either way.
 	DelegatingRunRecorded bool
+	// StandInDelegatingRun reports that DelegatingRun stands in for the API
+	// request that started the work, as for the run of the root's main agent
+	// mecak8s starts for each RunTeam call: the main agent did not delegate.
+	StandInDelegatingRun bool
 	// ParentDelegationRecord is the AuditID of the delegation the delegating
 	// run itself acts under; empty for a root run.
 	ParentDelegationRecord string
@@ -466,8 +474,8 @@ type DelegationRecord struct {
 	// Owner is the broker session's owner, as mecak8s reported it, as in
 	// the other records.
 	Owner Owner
-	// LineageProvenance marks the delegation's facts, its runs, agents, and
-	// run owner, which only mecak8s observes. It is always reported by
+	// LineageProvenance marks the delegation's facts, its runs, agents, run
+	// owner, and stand-in mark, which only mecak8s observes. It is always reported by
 	// mecak8s (audit.md, "Lineage").
 	LineageProvenance SubjectProvenance
 }

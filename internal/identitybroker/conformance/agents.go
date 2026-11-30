@@ -268,6 +268,65 @@ func runAgents(t *testing.T, factory serviceFactory) {
 		wantError(t, "RegisterAgent of an existing agent by another owner", err, identitybroker.CodeAlreadyExists, "")
 	})
 
+	t.Run("a stand-in parent must be the root instance", func(t *testing.T) {
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest("hostS42", alice))
+		main := mustRegister(t, svc, registerRequest(s)).Agent
+		member := childRequest(s, main, "member")
+		member.StandInParent = true
+		mustRegister(t, svc, member)
+		// A child of a child cannot have a stand-in parent: only the root
+		// instance stands in for the API request.
+		nested := childRequest(s, mustRegister(t, svc, childRequest(s, main, "reviewer")).Agent, "nested")
+		nested.ParentHostSessionID = s.HostSessionID + "-reviewer"
+		nested.StandInParent = true
+		_, err := svc.RegisterAgent(ctx, nested)
+		wantError(t, "RegisterAgent with a stand-in parent that is not the root", err, identitybroker.CodePermissionDenied, "")
+		// Only the mark was refused: without it, the same child registers.
+		nested.StandInParent = false
+		mustRegister(t, svc, nested)
+	})
+
+	t.Run("check 7: a registered child cannot change its stand-in parent mark", func(t *testing.T) {
+		for _, first := range []bool{false, true} {
+			svc := factory(t)
+			s := mustOpen(t, svc, openRequest("hostS42", alice))
+			main := mustRegister(t, svc, registerRequest(s)).Agent
+			req := childRequest(s, main, "member")
+			req.StandInParent = first
+			mustRegister(t, svc, req)
+			mustRegister(t, svc, req)
+			req.StandInParent = !first
+			_, err := svc.RegisterAgent(ctx, req)
+			wantError(t, "RegisterAgent changing the stand-in parent mark", err, identitybroker.CodeAlreadyExists, "")
+		}
+	})
+
+	t.Run("check 7: a reopened session keeps the stand-in parent mark", func(t *testing.T) {
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest("hostS42", alice))
+		req := childRequest(s, mustRegister(t, svc, registerRequest(s)).Agent, "member")
+		req.StandInParent = true
+		mustRegister(t, svc, req)
+		mustClose(t, svc, s.ID)
+		reopened := mustOpen(t, svc, openRequest("hostS42", alice))
+		again := childRequest(reopened, mustRegister(t, svc, registerRequest(reopened)).Agent, "member")
+		again.StandInParent = false
+		_, err := svc.RegisterAgent(ctx, again)
+		wantError(t, "RegisterAgent dropping the stand-in parent mark in a reopened session", err, identitybroker.CodeAlreadyExists, "")
+		again.StandInParent = true
+		mustRegister(t, svc, again)
+	})
+
+	t.Run("a stand-in parent mark needs a parent", func(t *testing.T) {
+		svc := factory(t)
+		s := mustOpen(t, svc, openRequest("hostS42", alice))
+		req := registerRequest(s)
+		req.StandInParent = true
+		_, err := svc.RegisterAgent(ctx, req)
+		wantError(t, "RegisterAgent of a main agent with a stand-in parent mark", err, identitybroker.CodeInvalidArgument, "")
+	})
+
 	t.Run("a registered child cannot change its parent", func(t *testing.T) {
 		svc := factory(t)
 		s := mustOpen(t, svc, openRequest("hostS42", alice))
