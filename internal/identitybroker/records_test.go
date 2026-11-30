@@ -606,6 +606,7 @@ func helperRequest(s identitybroker.Session, parent identitybroker.AgentRef, inc
 const (
 	incHelper = "inc_bbcdefghijklmnopqrstuvwxya"
 	incMember = "inc_ccddefghijklmnopqrstuvwxya"
+	incNested = "inc_ddeefghijklmnopqrstuvwxyza"
 )
 
 func TestRegistrationRecordsAreLineageEvents(t *testing.T) {
@@ -800,6 +801,92 @@ func TestDelegationReportsAreLineageEvents(t *testing.T) {
 		if got.Outcome != identitybroker.OutcomeDenied || got.Code != r.code || got.Reason != r.reason || got.DelegatingRunRecorded {
 			t.Errorf("%s: record = %+v", r.name, got)
 		}
+	}
+}
+
+// TestLineageRecordsCarryTheStandInMarks pins that a team member created
+// over the API, registered with the root's main agent as a stand-in parent
+// and delegated from a stand-in run, says so in its registration and
+// delegation records, accepted or refused, and that a helper the main agent
+// created and delegated to does not.
+func TestLineageRecordsCarryTheStandInMarks(t *testing.T) {
+	ctx := context.Background()
+	f := newDelegationFixture(t)
+	memberReq := helperRequest(f.s, f.main.Agent, incMember)
+	memberReq.StandInParent = true
+	member, err := f.b.RegisterAgent(ctx, testWorkload, memberReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regs := f.sink.Registrations()
+	if helper, m := regs[1], regs[2]; helper.StandInParent || !m.StandInParent || m.Parent != f.main.Agent {
+		t.Fatalf("registration records helper %+v member %+v, want only the member's parent marked as a stand-in", helper, m)
+	}
+	// Check 7: the mark cannot change, and the refusal records the mark the
+	// report carried.
+	memberReq.StandInParent = false
+	_, err = f.b.RegisterAgent(ctx, testWorkload, memberReq)
+	wantError(t, err, identitybroker.CodeAlreadyExists, "")
+	regs = f.sink.Registrations()
+	if refused := regs[len(regs)-1]; refused.Outcome != identitybroker.OutcomeDenied || refused.StandInParent {
+		t.Fatalf("refused registration record = %+v, want denied without the mark", refused)
+	}
+	// A stand-in parent that is not the root instance is refused, and the
+	// refusal records the mark the report carried.
+	nested := helperRequest(f.s, f.helper.Agent, incNested)
+	nested.ParentHostSessionID = helperRequest(f.s, f.main.Agent, incHelper).HostSessionID
+	nested.StandInParent = true
+	_, err = f.b.RegisterAgent(ctx, testWorkload, nested)
+	wantError(t, err, identitybroker.CodePermissionDenied, "")
+	regs = f.sink.Registrations()
+	if refused := regs[len(regs)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInParent {
+		t.Fatalf("refused registration record = %+v, want denied with the reported mark", refused)
+	}
+	// An invalid request, a mark with no parent, is refused before any check,
+	// and its record still carries the mark it reported.
+	noParent := helperRequest(f.s, identitybroker.AgentRef{}, incNested)
+	noParent.ParentHostSessionID = ""
+	noParent.StandInParent = true
+	_, err = f.b.RegisterAgent(ctx, testWorkload, noParent)
+	wantError(t, err, identitybroker.CodeInvalidArgument, "")
+	regs = f.sink.Registrations()
+	if refused := regs[len(regs)-1]; refused.Code != identitybroker.CodeInvalidArgument || !refused.StandInParent {
+		t.Fatalf("invalid registration record = %+v, want INVALID_ARGUMENT with the reported mark", refused)
+	}
+
+	report := func(id, from string, delegating identitybroker.AgentRef, to string, receiving identitybroker.AgentRef, standIn bool) error {
+		return f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+			SessionID: f.s.ID, DelegationID: id, DelegatingRun: from, DelegatingAgent: delegating,
+			ReceivingRun: to, ReceivingAgent: receiving, Owner: testOwner, StandInDelegatingRun: standIn,
+		})
+	}
+	if err := report("D41", "R41", f.main.Agent, "R42", f.helper.Agent, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := report("D44", "RT1", f.main.Agent, "R44", member.Agent, true); err != nil {
+		t.Fatal(err)
+	}
+	d := f.sink.Delegations()
+	if d[0].StandInDelegatingRun || !d[1].StandInDelegatingRun || !d[1].DelegatingRunRecorded {
+		t.Fatalf("delegation records %+v, want only the team run's marked as a stand-in", d)
+	}
+	// The helper's delegated run cannot stand in: refused and recorded with
+	// the mark it reported.
+	wantError(t, report("D45", "R42", f.helper.Agent, "R45", member.Agent, true), identitybroker.CodePermissionDenied, identitybroker.ReasonDenied)
+	d = f.sink.Delegations()
+	if refused := d[len(d)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInDelegatingRun ||
+		refused.ParentDelegationRecord != d[0].AuditID {
+		t.Fatalf("refused delegation record = %+v, want denied with the reported mark, naming the delegation %s its run acts under", refused, d[0].AuditID)
+	}
+	// An invalid report, here one with no delegation ID, records the mark too.
+	err = f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+		SessionID: f.s.ID, DelegatingRun: "R41", DelegatingAgent: f.main.Agent,
+		ReceivingRun: "R46", ReceivingAgent: member.Agent, Owner: testOwner, StandInDelegatingRun: true,
+	})
+	wantError(t, err, identitybroker.CodeInvalidArgument, "")
+	d = f.sink.Delegations()
+	if refused := d[len(d)-1]; refused.Code != identitybroker.CodeInvalidArgument || !refused.StandInDelegatingRun {
+		t.Fatalf("invalid delegation record = %+v, want INVALID_ARGUMENT with the reported mark", refused)
 	}
 }
 

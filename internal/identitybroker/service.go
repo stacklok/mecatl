@@ -32,14 +32,17 @@ import (
 //     parent whose host session or incarnation is not the broker session's
 //     root host session or incarnation, an agent whose parent is not
 //     registered to the session or whose reported parent host session is not
-//     the parent's recorded host session, and a new agent whose definition
-//     reference is not exactly one the broker loaded.
+//     the parent's recorded host session, an agent whose stand-in parent
+//     (StandInParent) is not the session's root agent, and a new agent whose
+//     definition reference is not exactly one the broker loaded. A stand-in
+//     parent mark with no parent is CodeInvalidArgument.
 //   - Registering the same incarnation again returns the same agent with a
 //     fresh credential, so a lost response or an expiring credential is
 //     handled by registering again. Registering it into a new broker session
 //     moves it there, keeping its identity. A registration of the same
 //     incarnation with a different owner, host session, definition
-//     reference, or parent fails with CodeAlreadyExists and changes nothing.
+//     reference, parent, or stand-in parent mark fails with
+//     CodeAlreadyExists and changes nothing.
 //     An agent registering again is not checked against the definitions
 //     loaded now: it keeps the definition it registered with.
 //   - A failed registration leaves any earlier registration as it was. A
@@ -181,12 +184,15 @@ type Service interface {
 	//     delegation not reported for it; or, unseen, from an agent that is
 	//     not a root instance registered to the session:
 	//     CodePermissionDenied, ReasonDenied;
+	//   - a stand-in delegating run (StandInDelegatingRun) that is not a root
+	//     run of the session's root agent: CodePermissionDenied, ReasonDenied;
 	//   - a receiving agent not registered to the session:
 	//     CodePermissionDenied, ReasonDenied;
 	//   - an owner that is not the delegating run's owner:
 	//     CodePermissionDenied, ReasonDenied;
-	//   - a delegation already reported with different content:
-	//     CodeAlreadyExists; with the same content the report succeeds;
+	//   - a delegation already reported with different content, the
+	//     stand-in mark included: CodeAlreadyExists; with the same content
+	//     the report succeeds;
 	//   - a receiving run already recorded: CodePermissionDenied,
 	//     ReasonDenied.
 	ReportDelegation(ctx context.Context, req ReportDelegationRequest) error
@@ -378,6 +384,12 @@ type RegisterAgentRequest struct {
 	// is not its parent's recorded host session, so each child is tied to its
 	// parent and, through it, to the session's tree.
 	ParentHostSessionID string
+	// StandInParent marks Parent as standing in for the API request that
+	// created the instance, as for a member of a team created over the API:
+	// the root's main agent is its parent in the tree, but did not create
+	// it. It requires Parent, which must be the session's root instance. An
+	// instance registered again must report the same mark (check 7).
+	StandInParent bool
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
@@ -398,6 +410,9 @@ func (r RegisterAgentRequest) Validate() error {
 	if r.Parent.IsZero() {
 		if r.ParentHostSessionID != "" {
 			return invalid("parent host session must be empty without a parent")
+		}
+		if r.StandInParent {
+			return invalid("a stand-in parent mark needs a parent")
 		}
 		return nil
 	}
@@ -573,6 +588,13 @@ type ReportDelegationRequest struct {
 	ReceivingAgent AgentRef
 	// Owner is the receiving run's owner. It must equal the delegating run's.
 	Owner Owner
+	// StandInDelegatingRun marks DelegatingRun as standing in for the API
+	// request that started the work, as for the run of the root's main agent
+	// mecak8s starts for each RunTeam call: the main agent did not delegate.
+	// DelegatingAgent must then be the session's root instance and
+	// DelegatingRun one of its root runs. The mark is part of the
+	// delegation's content, so a repeat must report the same mark.
+	StandInDelegatingRun bool
 }
 
 // Validate reports whether r is well formed. The error is an *Error with

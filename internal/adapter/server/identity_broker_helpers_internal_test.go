@@ -15,6 +15,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -77,7 +78,7 @@ func TestTeamHelperToolsAreTheRootsAllowedGatewayTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if tools, names, err := svc.teamHelperTools(t.Context(), root.ID); err != nil || tools != nil || names != nil {
+	if tools, names, err := svc.teamHelperTools(t.Context(), root.ID, root.Incarnation()); err != nil || tools != nil || names != nil {
 		t.Fatalf("with no resident attachment, teamHelperTools = %v, %v; want none", tools, names)
 	}
 	svc.mu.Lock()
@@ -87,14 +88,14 @@ func TestTeamHelperToolsAreTheRootsAllowedGatewayTools(t *testing.T) {
 		helperTestTool{name: "mcp__notes__ping"},                    // not a gateway route
 	}}
 	svc.mu.Unlock()
-	_, names, err := svc.teamHelperTools(t.Context(), root.ID)
+	_, names, err := svc.teamHelperTools(t.Context(), root.ID, root.Incarnation())
 	if err != nil {
 		t.Fatalf("teamHelperTools: %v", err)
 	}
 	if !slices.Equal(names, []string{"mcp__calendar__echo"}) {
 		t.Fatalf("teamHelperTools names = %v, want the root's allowed gateway tool", names)
 	}
-	if tools, names, err := svc.teamHelperTools(t.Context(), ""); err != nil || tools != nil || names != nil {
+	if tools, names, err := svc.teamHelperTools(t.Context(), "", ""); err != nil || tools != nil || names != nil {
 		t.Fatalf("a team with no root got %v, %v; want none", tools, names)
 	}
 	// A root with no bound authority gives members nothing: fail closed.
@@ -105,7 +106,7 @@ func TestTeamHelperToolsAreTheRootsAllowedGatewayTools(t *testing.T) {
 	svc.mu.Lock()
 	svc.brokerAttachments[unbound.ID] = svc.brokerAttachments[root.ID]
 	svc.mu.Unlock()
-	if tools, names, err := svc.teamHelperTools(t.Context(), unbound.ID); err != nil || tools != nil || names != nil {
+	if tools, names, err := svc.teamHelperTools(t.Context(), unbound.ID, unbound.Incarnation()); err != nil || tools != nil || names != nil {
 		t.Fatalf("a root with no bound authority gave %v, %v; want none", tools, names)
 	}
 	// A root bound to a named definition gives members nothing, even with a
@@ -122,7 +123,7 @@ func TestTeamHelperToolsAreTheRootsAllowedGatewayTools(t *testing.T) {
 	svc.mu.Lock()
 	svc.brokerAttachments[named.ID] = svc.brokerAttachments[root.ID]
 	svc.mu.Unlock()
-	if tools, names, err := svc.teamHelperTools(t.Context(), named.ID); err != nil || tools != nil || names != nil {
+	if tools, names, err := svc.teamHelperTools(t.Context(), named.ID, named.Incarnation()); err != nil || tools != nil || names != nil {
 		t.Fatalf("a root bound to a named definition gave %v, %v; want none", tools, names)
 	}
 
@@ -171,7 +172,7 @@ func TestAPITeamMembersGetTheRootsGatewayTools(t *testing.T) {
 
 	ts := &teamState{
 		env:  tool.MustEnvironment(ref, memfs.NewWorkspace("/ws"), memledger.New(), nil),
-		name: "reviewers", goal: "goal", rootSessionID: root.ID,
+		name: "reviewers", goal: "goal", rootSessionID: root.ID, rootIncarnation: root.Incarnation(),
 		specs: []agent.MemberSpec{{Name: "lead", Lead: true}},
 	}
 	_, sup, err := svc.buildTeamForOperation(t.Context(), "team-1", ts)
@@ -221,12 +222,12 @@ func TestTeamHelperToolsRootLoadFailureFailsTheStart(t *testing.T) {
 	svc.mu.Unlock()
 
 	// The root is not in the store.
-	if _, _, err := svc.teamHelperTools(t.Context(), "root"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := svc.teamHelperTools(t.Context(), "root", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("teamHelperTools for a missing root = %v, want ErrNotFound", err)
 	}
 	// The store fails.
 	svc.cfg.Store = failingLoadStore{SessionStore: svc.cfg.Store, err: errors.New("store unavailable")}
-	if _, _, err := svc.teamHelperTools(t.Context(), "root"); !errors.Is(err, ErrInternal) {
+	if _, _, err := svc.teamHelperTools(t.Context(), "root", ""); !errors.Is(err, ErrInternal) {
 		t.Fatalf("teamHelperTools with a failing store = %v, want ErrInternal", err)
 	}
 	ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
@@ -240,5 +241,75 @@ func TestTeamHelperToolsRootLoadFailureFailsTheStart(t *testing.T) {
 	}
 	if built != 0 {
 		t.Fatalf("a team whose root could not be loaded built %d members", built)
+	}
+}
+
+// TestAStandInMemberOfARecreatedRootIsRefused pins the check that covers a
+// root session deleted and created again under the same ID after a team run
+// started: a member of a team created over the API, registering under the
+// root's main agent as its stand-in parent, is refused as not found when that
+// agent is of another incarnation than the team's, and registers nothing; the
+// same member registers under the team's own incarnation. A helper whose
+// creating agent is real is not checked.
+func TestAStandInMemberOfARecreatedRootIsRefused(t *testing.T) {
+	svc, root := newRegisteringService(t)
+	if err := svc.openIdentityBrokerSession(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	member := func(id session.SessionID) *session.Session {
+		t.Helper()
+		ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
+		sess, err := session.NewTeamMember(id, session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0), "team-1", "lead", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sess.RestoreLabels(root.Owner, session.Authority{}); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	held := func(id session.SessionID) bool {
+		_, ok := svc.cfg.IdentityAgents.Held(agentcredential.Key{RootSessionID: string(root.ID), AgentSessionID: string(id)})
+		return ok
+	}
+	recreated := withTeamRoot(t.Context(), root.ID, session.NewIncarnationID())
+	if err := svc.RegisterHelper(recreated, member("member-old"), port.ChildSessionInfo{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RegisterHelper for a team of an earlier root incarnation = %v, want ErrNotFound", err)
+	}
+	if held("member-old") {
+		t.Fatal("a member of an earlier root incarnation was registered")
+	}
+	if err := svc.RegisterResumedHelper(recreated, member("member-old"), port.ChildSessionInfo{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RegisterResumedHelper for a team of an earlier root incarnation = %v, want ErrNotFound", err)
+	}
+	// Positive control: the team's own incarnation registers the member.
+	if err := svc.RegisterHelper(withTeamRoot(t.Context(), root.ID, root.Incarnation()), member("member-1"), port.ChildSessionInfo{}); err != nil {
+		t.Fatalf("RegisterHelper for the team's own root incarnation: %v", err)
+	}
+	if !held("member-1") {
+		t.Fatal("the member of the team's own root incarnation was not registered")
+	}
+}
+
+// TestTeamHelperToolsRefuseARecreatedRoot pins that a team's generic members
+// get no gateway tools from a root session created again under the team's
+// root ID: it is not found.
+func TestTeamHelperToolsRefuseARecreatedRoot(t *testing.T) {
+	memberFactory := func(*team.Team, agent.MemberSpec, string) agent.MemberBuild { return agent.MemberBuild{} }
+	svc, root := newRegisteringService(t, func(cfg *Config) {
+		cfg.MemberEngine = memberFactory
+		cfg.MemberEngineWithHelperTools = func(context.Context, []tool.Tool) MemberEngineFactory { return memberFactory }
+	})
+	if err := svc.cfg.Store.Save(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	svc.brokerAttachments[root.ID] = helperTestAttachment{tools: []tool.Tool{helperTestTool{name: "mcp__calendar__echo", gateway: true}}}
+	svc.mu.Unlock()
+	if _, _, err := svc.teamHelperTools(t.Context(), root.ID, session.NewIncarnationID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("teamHelperTools for an earlier root incarnation = %v, want ErrNotFound", err)
+	}
+	if _, _, err := svc.teamHelperTools(t.Context(), root.ID, root.Incarnation()); err != nil {
+		t.Fatalf("teamHelperTools for the team's own root incarnation: %v", err)
 	}
 }

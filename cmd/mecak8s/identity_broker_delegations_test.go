@@ -248,6 +248,21 @@ func TestIdentityBrokerRecordsWhoActed(t *testing.T) {
 		t.Fatalf("subagent registration names parent %q (%s), want the main agent's %q (%s)",
 			child.Data.Lineage.ParentRecord, child.Data.Lineage.Parent, root.AuditID, root.Subjects[identitybroker.SubjectAgentSPIFFEID])
 	}
+	// The main agent created the subagent and its run delegated to it, so
+	// neither record marks a stand-in, and each says so rather than leaving
+	// the mark out. A member of a team created over the API, which this
+	// suite cannot start without Kubernetes execution, is marked; see
+	// internal/app's TestAnAPITeamMemberRecordsAStandInParent.
+	if m := child.Data.Lineage.StandInParent; m == nil || *m {
+		t.Fatalf("subagent registration stand_in_parent = %v, want false", m)
+	}
+	for _, ev := range events {
+		if ev.Component == "mecatl-broker" && ev.Type == identitybroker.TypeDelegation && ev.Outcome == "success" {
+			if m := ev.Data.Lineage.StandInDelegatingRun; m == nil || *m {
+				t.Fatalf("subagent delegation %s stand_in_delegating_run = %v, want false", ev.AuditID, m)
+			}
+		}
+	}
 
 	// The gateway's events of the calls name the acting agent as
 	// toolhive-core's delegation chain of the token's act.

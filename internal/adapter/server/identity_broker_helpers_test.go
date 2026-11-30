@@ -132,6 +132,9 @@ func TestRegisterHelperRegistersEachKindUnderItsParent(t *testing.T) {
 				Definition:          tc.want,
 				Parent:              f.mainAgent,
 				ParentHostSessionID: string(f.root.ID),
+				// Only the API-created member's parent stands in for the
+				// API request; every other helper's creator is real.
+				StandInParent: !tc.parent,
 			}
 			if got != want {
 				t.Fatalf("registration = %+v, want %+v", got, want)

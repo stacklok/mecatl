@@ -46,6 +46,10 @@ type Delegation struct {
 	// main agent, or a helper's own session.
 	DelegatingRun          string
 	DelegatingAgentSession string
+	// StandInDelegatingRun marks DelegatingRun as standing in for the API
+	// request that started the work: the run of the root's main agent mecak8s
+	// starts for a RunTeam call, which did not itself delegate to the helper.
+	StandInDelegatingRun bool
 }
 
 // HelperDelegation is a delegation and the helper session it delegates to.

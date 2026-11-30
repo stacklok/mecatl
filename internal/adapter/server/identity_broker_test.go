@@ -819,3 +819,74 @@ func TestIdentityBrokerTeamRunOpensTheRootSession(t *testing.T) {
 		})
 	}
 }
+
+// TestRunTeamRefusesARecreatedRootIncarnation pins that a team created over
+// the API from a session cannot run once that session was deleted and
+// created again under the same ID: the new session's main agent would
+// otherwise register the team's members as their stand-in parent, though it
+// never stood in for the request that created the team. A team created from
+// the new session runs, with its member's parent marked as a stand-in.
+func TestRunTeamRefusesARecreatedRootIncarnation(t *testing.T) {
+	ctx := session.WithPrincipal(context.Background(), brokerAlice)
+	store := memstore.New()
+	ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
+	env := tool.MustEnvironment(ref, memfs.NewWorkspace("/ws"), memledger.New(), nil)
+	provider := &teamRootCaptureProvider{}
+	memberEngine := func(*team.Team, agent.MemberSpec, string) agent.MemberBuild {
+		return agent.MemberBuild{Engine: agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Model: "test"})}
+	}
+	broker := newRecordingBroker()
+	svc, err := server.NewService(server.Config{
+		Engine: agent.NewEngine(agent.Deps{Catalog: tool.NewCatalog()}), Store: store,
+		PlacementProvider: delegationPlacementProvider{binding: server.PlacementBinding{Environment: env, Ref: ref}},
+		PlacementScope:    "test-scope", MemberEngine: memberEngine, IdentityBroker: broker, IdentityDefinitions: conformance.DefinitionRefs(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	newRoot := func() *session.Session {
+		t.Helper()
+		root := session.New("team-root", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
+		if err := root.RestoreLabels(brokerAlice, session.Authority{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Create(ctx, root); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	first := newRoot()
+	members := []agent.MemberSpec{{Name: "lead", Lead: true}}
+	oldTeam, _, err := svc.CreateTeamForSession(ctx, first.ID, "reviewers", "goal", 0, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := newRoot()
+	if second.Incarnation() == first.Incarnation() {
+		t.Fatal("the recreated root kept its incarnation")
+	}
+
+	if _, err := svc.RunTeam(ctx, oldTeam, nil); !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("RunTeam of a team whose root was recreated = %v, want ErrNotFound", err)
+	}
+	if regs := broker.registerRequests(); len(regs) != 0 {
+		t.Fatalf("registrations = %+v, want none for the recreated root", regs)
+	}
+
+	// Positive control: a team created from the new root runs.
+	newTeam, _, err := svc.CreateTeamForSession(ctx, second.ID, "reviewers-2", "goal", 0, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTeam(ctx, newTeam, nil); err != nil {
+		t.Fatalf("RunTeam of a team created from the new root: %v", err)
+	}
+	regs := broker.registerRequests()
+	if len(regs) != 2 || regs[0].Incarnation != string(second.Incarnation()) || !regs[1].StandInParent {
+		t.Fatalf("registrations = %+v, want the new root's main agent and its member as a stand-in child", regs)
+	}
+}
