@@ -488,6 +488,13 @@ type ToolHiveOAuth struct {
 	RequestRefreshToken bool
 	// DCRDiscoveryURL enables RFC 7591 registration through RFC 8414 metadata.
 	DCRDiscoveryURL string
+	// CAFile is a PEM bundle trusted beside the system roots for the
+	// provider's endpoints and the protected backend; empty trusts the system
+	// roots only.
+	CAFile string
+	// AllowPrivateAddresses lets the authorization server reach the provider
+	// at a private address. The backend needs no such permission.
+	AllowPrivateAddresses bool
 }
 
 // StaticTool is one trusted protected tool declaration. Its schema is copied
@@ -554,6 +561,7 @@ func compileToolHiveConstruction(profiles []ToolHiveProfile, issuer string) (too
 			out.protectedBackends = append(out.protectedBackends, profile.Name)
 			out.providerByBackend[profile.Name] = provider
 			out.staticByBackend[profile.Name] = cloneStaticTools(profile.Static)
+			backend.CABundlePath = profile.OAuth.CAFile
 			backend.AuthConfig = &authtypes.BackendAuthStrategy{Type: "upstream_inject", UpstreamInject: &authtypes.UpstreamInjectConfig{ProviderName: provider}}
 		default:
 			return toolHiveConstruction{}, fmt.Errorf("%w: unsupported auth mode %q for upstream %q", ErrInvalidCatalogue, profile.Auth, profile.Name)
@@ -615,6 +623,7 @@ func toolHiveUpstream(profile ToolHiveProfile, provider, issuer string) (authser
 		IssuerURL: oauth.Issuer, ClientID: oauth.ClientID, ClientSecretFile: oauth.ClientSecretFile, ClientSecretEnvVar: oauth.ClientSecretEnv,
 		RedirectURI: redirect, Scopes: append([]string(nil), oauth.Scopes...),
 		AdditionalAuthorizationParams: toolHiveAdditionalAuthorizationParams(oauth),
+		CAFilePath:                    oauth.CAFile, AllowPrivateIPs: oauth.AllowPrivateAddresses,
 	}}, nil
 }
 
@@ -627,6 +636,7 @@ func toolHiveOAuth2Upstream(profile ToolHiveProfile, provider, issuer string, dc
 		AuthorizationEndpoint: oauth.AuthorizationEndpoint, TokenEndpoint: oauth.TokenEndpoint, ClientID: oauth.ClientID,
 		ClientSecretFile: oauth.ClientSecretFile, ClientSecretEnvVar: oauth.ClientSecretEnv, RedirectURI: issuer + "/oauth/callback", Scopes: append([]string(nil), oauth.Scopes...),
 		AdditionalAuthorizationParams: toolHiveAdditionalAuthorizationParams(oauth), DCRConfig: dcr,
+		CAFilePath: oauth.CAFile, AllowPrivateIPs: oauth.AllowPrivateAddresses,
 	}}, nil
 }
 

@@ -43,6 +43,7 @@ func TestStrictFieldsMatchYAMLTags(t *testing.T) {
 		{"MCPLocalCredentialProfile", (&MCPLocalCredentialProfile{}).strictFields(), MCPLocalCredentialProfile{}},
 		{"MCPEnvironmentCredentialProfile", (&MCPEnvironmentCredentialProfile{}).strictFields(), MCPEnvironmentCredentialProfile{}},
 		{"MCPOAuthNetworkProfile", (&MCPOAuthNetworkProfile{}).strictFields(), MCPOAuthNetworkProfile{}},
+		{"MCPOAuthTrustProfile", (&MCPOAuthTrustProfile{}).strictFields(), MCPOAuthTrustProfile{}},
 	}
 	for _, tc := range cases {
 		strictKeys := mapKeys(tc.strict)

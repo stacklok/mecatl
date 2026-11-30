@@ -1048,6 +1048,19 @@ Set `client.mode: cimd` with `cimd.documentURL` for client ID metadata, or
 registration. A plain OAuth2 upstream uses explicit `authorizationEndpoint` and
 `tokenEndpoint` values instead of `issuer`.
 
+For an OAuth provider or MCP backend behind a private CA or at a private
+address, such as one in the cluster, add `trust` to the server's `oauth` block.
+Set either value without the other:
+
+|Value|Description|
+|-|-|
+|`mcp.servers[].auth.oauth.trust.caSecret`|_Optional._ Secret key holding a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider and its MCP backend URL. It does not admit a private provider address.|
+|`mcp.servers[].auth.oauth.trust.allowPrivateAddresses`|_Optional._ Lets the embedded MCP gateway reach this server's OAuth provider, including its dynamic client registration endpoints, at a private (RFC 1918 or IPv6 unique local), loopback, or link-local address, such as an in-cluster Service. Link-local includes cloud metadata addresses such as `169.254.169.254`. The provider still requires HTTPS. The MCP backend URL may be a private address without it.|
+
+The chart mounts the CA read-only and names it in the server's
+`trust.ca_file` setting. `mecak8s` reads the CA for the provider at startup, so
+roll the Deployment after changing the Secret.
+
 ## Maintain MCP network access and credentials
 
 Keep MCP and OAuth endpoints on HTTPS and permit their egress through your

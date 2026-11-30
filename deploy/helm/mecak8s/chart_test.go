@@ -3116,6 +3116,131 @@ mcp:
 	_ = runtimeMCPAuthorityFromConfigMap(t, profile)
 }
 
+const mcpOAuthTrustValues = `
+mcp:
+  broker:
+    callbackURL: https://agent.example/mcp/authorization/callback
+  servers:
+    - name: Calendar
+      url: https://calendar.internal/mcp
+      auth:
+        mode: oauth
+        oauth:
+          issuer: https://auth.internal
+          client:
+            mode: preregistered
+            preregistered:
+              id: mecak8s
+              secretKeyRef: {name: calendar-oauth, key: client-secret}
+          scopes: [mcp.read]
+          network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+          trust:
+            caSecret: {secretName: calendar-ca, key: ca.crt}
+            allowPrivateAddresses: true
+    - name: public_oauth
+      url: https://mcp.example/mcp
+      auth:
+        mode: oauth
+        oauth:
+          issuer: https://issuer.example
+          client:
+            mode: cimd
+            cimd: {documentURL: https://issuer.example/client.json}
+          scopes: [mcp.read]
+          network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+`
+
+// TestMecak8sHelmChart_MCPOAuthTrustMountsCAAndRendersSettings renders a
+// server's trust.caSecret as a read-only projected file at the ca_file path
+// settings.yaml names, and leaves a server without trust untouched.
+func TestMecak8sHelmChart_MCPOAuthTrustMountsCAAndRendersSettings(t *testing.T) {
+	rendered, err := renderOAuthMCPValues(t, mcpOAuthTrustValues)
+	if err != nil {
+		t.Fatalf("render MCP trust values: %v\n%s", err, rendered)
+	}
+	const caDir = "/var/run/secrets/mcp-server-ca"
+	profile := configMapFromRender(t, rendered, "production-mecak8s-mcp").Data["settings.yaml"]
+	broker, ok := runtimeMCPAuthorityFromConfigMap(t, profile).Broker()
+	if !ok || len(broker.Routes) != 2 {
+		t.Fatalf("runtime broker routes = %#v\n%s", broker.Routes, profile)
+	}
+	if got := broker.Routes[0].Auth.OAuth.Trust; got == nil || got.CAFile != caDir+"/calendar/ca.crt" || !got.AllowPrivateAddresses {
+		t.Fatalf("Calendar trust = %#v\n%s", got, profile)
+	}
+	if got := broker.Routes[1].Auth.OAuth.Trust; got != nil {
+		t.Fatalf("server without trust rendered %#v\n%s", got, profile)
+	}
+	spec := deploymentFromRender(t, rendered).Spec.Template.Spec
+	m := slices.IndexFunc(spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "mcp-server-ca" })
+	if m < 0 || !spec.Containers[0].VolumeMounts[m].ReadOnly || spec.Containers[0].VolumeMounts[m].MountPath != caDir {
+		t.Fatalf("the MCP server CA is not mounted read-only at %s: %+v", caDir, spec.Containers[0].VolumeMounts)
+	}
+	i := slices.IndexFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "mcp-server-ca" })
+	if i < 0 || spec.Volumes[i].Projected == nil || spec.Volumes[i].Projected.DefaultMode == nil || *spec.Volumes[i].Projected.DefaultMode != 0o440 {
+		t.Fatalf("mcp-server-ca is not a 0440 projected volume: %+v", spec.Volumes)
+	}
+	projected := map[string]string{}
+	for _, source := range spec.Volumes[i].Projected.Sources {
+		for _, item := range source.Secret.Items {
+			projected[item.Path] = source.Secret.Name + "/" + item.Key
+		}
+	}
+	if want := map[string]string{"calendar/ca.crt": "calendar-ca/ca.crt"}; !reflect.DeepEqual(projected, want) {
+		t.Fatalf("projected MCP server CAs = %v, want %v", projected, want)
+	}
+
+	withoutTrust, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, "          trust:\n            caSecret: {secretName: calendar-ca, key: ca.crt}\n            allowPrivateAddresses: true\n", "", 1))
+	if err != nil {
+		t.Fatalf("render MCP values without trust: %v\n%s", err, withoutTrust)
+	}
+	if strings.Contains(withoutTrust, "mcp-server-ca") || strings.Contains(withoutTrust, "trust:") {
+		t.Fatalf("render without trust mounts or names a CA:\n%s", withoutTrust)
+	}
+
+	// A provider at a private address may have a publicly trusted certificate,
+	// so allowPrivateAddresses renders without a CA, and mounts none.
+	privateOnly, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, "            caSecret: {secretName: calendar-ca, key: ca.crt}\n", "", 1))
+	if err != nil {
+		t.Fatalf("render MCP values with private addresses and no CA: %v\n%s", err, privateOnly)
+	}
+	profile = configMapFromRender(t, privateOnly, "production-mecak8s-mcp").Data["settings.yaml"]
+	broker, ok = runtimeMCPAuthorityFromConfigMap(t, profile).Broker()
+	if !ok || len(broker.Routes) != 2 {
+		t.Fatalf("runtime broker routes = %#v\n%s", broker.Routes, profile)
+	}
+	if got := broker.Routes[0].Auth.OAuth.Trust; got == nil || got.CAFile != "" || !got.AllowPrivateAddresses {
+		t.Fatalf("Calendar trust without a CA = %#v\n%s", got, profile)
+	}
+	if strings.Contains(privateOnly, "mcp-server-ca") {
+		t.Fatalf("render without a CA mounts one:\n%s", privateOnly)
+	}
+
+	// A trust with neither a CA nor private addresses renders nothing.
+	neither, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, "            caSecret: {secretName: calendar-ca, key: ca.crt}\n            allowPrivateAddresses: true\n", "            allowPrivateAddresses: false\n", 1))
+	if err != nil {
+		t.Fatalf("render MCP values with an empty trust: %v\n%s", err, neither)
+	}
+	if strings.Contains(neither, "mcp-server-ca") || strings.Contains(neither, "trust:") {
+		t.Fatalf("render with an empty trust mounts or names a CA:\n%s", neither)
+	}
+}
+
+func TestMecak8sHelmChart_MCPOAuthTrustRejectsInvalidValues(t *testing.T) {
+	const trust = "          trust:\n            caSecret: {secretName: calendar-ca, key: ca.crt}\n            allowPrivateAddresses: true\n"
+	for name, tc := range map[string]struct{ trust, want string }{
+		"CA Secret without key": {"          trust:\n            caSecret: {secretName: calendar-ca, key: \"\"}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.key is required"},
+		"CA key without Secret": {"          trust:\n            caSecret: {secretName: \"\", key: ca.crt}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.secretName is required"},
+		"unknown trust key":     {"          trust:\n            caFile: /etc/ca.crt\n", "caFile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, trust, tc.trust, 1))
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("render = %v, want failure %q:\n%s", err, tc.want, output)
+			}
+		})
+	}
+}
+
 func TestMecak8sHelmChart_MCPOAuthUpstreamModeIsSchemaValidated(t *testing.T) {
 	base := `
 mcp:

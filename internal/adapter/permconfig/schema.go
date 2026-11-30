@@ -729,6 +729,16 @@ type MCPOAuthProfile struct {
 	// The granted bundle unlocks the declared surface only. Omitted, the backend
 	// remains discoverable only through pre-prompt workspace enrollment.
 	Tools []MCPStaticToolProfile `yaml:"tools"`
+	// Trust is broker-only and optional: the CA the embedded MCP gateway trusts for this server's OAuth provider and MCP backend, and whether it may reach the provider at a private address. Global mode refuses it.
+	Trust *MCPOAuthTrustProfile `yaml:"trust"`
+}
+
+// MCPOAuthTrustProfile is the broker-only TLS and address trust for one protected server.
+type MCPOAuthTrustProfile struct {
+	// CAFile is the optional absolute path of a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider (discovery, token, and dynamic client registration requests) and for its MCP backend URL. The gateway reads it at startup for the provider and on each connection to the backend.
+	CAFile string `yaml:"ca_file"`
+	// AllowPrivateAddresses lets the embedded MCP gateway's authorization server reach this server's OAuth provider, including its dynamic client registration endpoints, at a private, loopback, or link-local address, such as an in-cluster provider. Link-local includes cloud metadata addresses such as 169.254.169.254. HTTPS is still required. The MCP backend URL may be a private address without it.
+	AllowPrivateAddresses bool `yaml:"allow_private_addresses"`
 }
 
 // MCPStaticToolProfile is one trusted protected-backend tool declaration.
@@ -1047,7 +1057,7 @@ func (s *MCPStaticBearerProfile) UnmarshalYAML(node ast.Node) error {
 }
 
 func (o *MCPOAuthProfile) strictFields() map[string]any {
-	return map[string]any{"profile": &o.Profile, "principal": &o.Principal, "issuer": &o.Issuer, "upstream": newPermconfigNodePointer(&o.Upstream), "client": &o.Client, "scopes": &o.Scopes, "request_refresh_token": &o.RequestRefreshToken, "credentials": &o.Credentials, "network": newPermconfigNodePointer(&o.Network), "tools": &o.Tools}
+	return map[string]any{"profile": &o.Profile, "principal": &o.Principal, "issuer": &o.Issuer, "upstream": newPermconfigNodePointer(&o.Upstream), "client": &o.Client, "scopes": &o.Scopes, "request_refresh_token": &o.RequestRefreshToken, "credentials": &o.Credentials, "network": newPermconfigNodePointer(&o.Network), "tools": &o.Tools, "trust": newPermconfigNodePointer(&o.Trust)}
 }
 
 // UnmarshalYAML strictly decodes lossless OAuth metadata. Authority-specific
@@ -1098,6 +1108,22 @@ func (o *MCPOAuthProfile) upstreamOrigins() []string {
 		return []string{mcpURLOrigin(authorize), mcpURLOrigin(token)}
 	}
 	return []string{o.Issuer}
+}
+
+func (t *MCPOAuthTrustProfile) strictFields() map[string]any {
+	return map[string]any{"ca_file": &t.CAFile, "allow_private_addresses": &t.AllowPrivateAddresses}
+}
+
+// UnmarshalYAML strictly decodes broker-only provider and backend trust.
+// Authority-specific refusal in global mode happens after the root default is resolved.
+func (t *MCPOAuthTrustProfile) UnmarshalYAML(node ast.Node) error {
+	if err := decodeStrictMapping(node, "mcp.servers[].auth.oauth.trust", t.strictFields()); err != nil {
+		return err
+	}
+	if t.CAFile == "" {
+		return nil
+	}
+	return validateMCPAbsolutePath("mcp.servers[].auth.oauth.trust.ca_file", t.CAFile)
 }
 
 func (u *MCPOAuthUpstreamProfile) strictFields() map[string]any {

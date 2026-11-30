@@ -519,6 +519,24 @@ func TestToolHiveConversionCarriesDCRConfig(t *testing.T) {
 	}
 }
 
+func TestToolHiveConversionCarriesTrust(t *testing.T) {
+	route := permconfig.MCPServerProfile{Name: "protected", URL: "https://mcp.example/mcp", Auth: permconfig.MCPAuthProfile{Mode: "oauth", OAuth: &permconfig.MCPOAuthProfile{
+		Issuer: "https://issuer.example", Scopes: []string{"read"},
+		Client: permconfig.MCPOAuthClientProfile{Preregistered: &permconfig.MCPPreregisteredClientProfile{ID: "client"}},
+	}}}
+	if oauth := toolHiveBrokerConfig([]permconfig.MCPServerProfile{route}, "https://broker.example", nil, nil, nil).Profiles[0].OAuth; oauth.CAFile != "" || oauth.AllowPrivateAddresses {
+		t.Fatalf("untrusted adapter OAuth = %#v", oauth)
+	}
+	route.Auth.OAuth.Trust = &permconfig.MCPOAuthTrustProfile{CAFile: "/etc/mecatl/ca.crt", AllowPrivateAddresses: true}
+	if oauth := toolHiveBrokerConfig([]permconfig.MCPServerProfile{route}, "https://broker.example", nil, nil, nil).Profiles[0].OAuth; oauth.CAFile != "/etc/mecatl/ca.crt" || !oauth.AllowPrivateAddresses {
+		t.Fatalf("trusted adapter OAuth = %#v", oauth)
+	}
+	route.Auth.OAuth.Trust = &permconfig.MCPOAuthTrustProfile{AllowPrivateAddresses: true}
+	if oauth := toolHiveBrokerConfig([]permconfig.MCPServerProfile{route}, "https://broker.example", nil, nil, nil).Profiles[0].OAuth; oauth.CAFile != "" || !oauth.AllowPrivateAddresses {
+		t.Fatalf("private-address adapter OAuth = %#v", oauth)
+	}
+}
+
 func TestDCRRequiresExplicitOAuth2Upstream(t *testing.T) {
 	_, err := mcpbroker.NewToolHiveProcess(t.Context(), mcpbroker.ToolHiveConfig{CallbackURL: "https://broker.example", Profiles: []mcpbroker.ToolHiveProfile{{Name: "protected", URL: "https://mcp.example/mcp", Auth: "oauth", OAuth: &mcpbroker.ToolHiveOAuth{DCRDiscoveryURL: "https://auth.example/discovery"}}}})
 	if err == nil {

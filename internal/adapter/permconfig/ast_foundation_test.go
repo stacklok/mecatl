@@ -207,6 +207,7 @@ func TestPermconfigNodeDecoderShapeInventory(t *testing.T) {
 		{"MCPLocalCredentialProfile", func() yaml.NodeUnmarshaler { return &MCPLocalCredentialProfile{} }},
 		{"MCPEnvironmentCredentialProfile", func() yaml.NodeUnmarshaler { return &MCPEnvironmentCredentialProfile{} }},
 		{"MCPOAuthNetworkProfile", func() yaml.NodeUnmarshaler { return &MCPOAuthNetworkProfile{} }},
+		{"MCPOAuthTrustProfile", func() yaml.NodeUnmarshaler { return &MCPOAuthTrustProfile{} }},
 		{"LearningSkillsSection", func() yaml.NodeUnmarshaler { return &LearningSkillsSection{} }},
 		{"LearningAutomaticSection", func() yaml.NodeUnmarshaler { return &LearningAutomaticSection{} }},
 		{"LearningSection", func() yaml.NodeUnmarshaler { return &LearningSection{} }},

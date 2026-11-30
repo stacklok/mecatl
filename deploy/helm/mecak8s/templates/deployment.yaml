@@ -15,6 +15,7 @@
 {{- range .Values.mcp.servers -}}{{- if eq .auth.mode "oauth" -}}{{- $mcpOAuth = true -}}{{- end -}}{{- end -}}
 {{- $mcpSettings := or $mcpOAuth (not .Values.mcp.servers) -}}
 {{- $as2 := include "mecak8s.identityBrokerAS2" . | fromJson -}}
+{{- $mcpServerCAs := (include "mecak8s.mcpServerCAs" . | fromJson).cas -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -397,6 +398,9 @@ spec:
             {{- if (.Values.mcp.broker.signingKey | default dict).secretName }}
             - {name: mcp-broker-signing-key, mountPath: {{ include "mecak8s.mcpSigningKeyDir" . }}, readOnly: true}
             {{- end }}
+            {{- if $mcpServerCAs }}
+            - {name: mcp-server-ca, mountPath: {{ include "mecak8s.mcpServerCADir" . }}, readOnly: true}
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -549,6 +553,20 @@ spec:
                     - {key: {{ $ref.key | quote }}, path: {{ printf "fallback-%d/%s" $i $ref.key | quote }}}
               {{- end }}
         {{- end }}
+        {{- end }}
+        {{- if $mcpServerCAs }}
+        # Each OAuth MCP server's trust.caSecret, one directory per lowercased
+        # server name, at the paths settings.yaml names.
+        - name: mcp-server-ca
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- range $mcpServerCAs }}
+              - secret:
+                  name: {{ .secretName }}
+                  items:
+                    - {key: {{ .key | quote }}, path: {{ printf "%s/%s" .dir .key | quote }}}
+              {{- end }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

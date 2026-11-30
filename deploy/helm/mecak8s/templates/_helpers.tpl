@@ -123,6 +123,19 @@ client IDs from it; the chart renders the same derived values.
 {{- end -}}
 {{- /* mcpSigningKeyDir is where the embedded MCP gateway's signing key and its fallbacks are projected. */ -}}
 {{- define "mecak8s.mcpSigningKeyDir" -}}/var/run/secrets/mcp-broker-signing-key{{- end -}}
+{{- /* mcpServerCADir is where each OAuth MCP server's trust.caSecret is projected, one directory per lowercased server name. */ -}}
+{{- define "mecak8s.mcpServerCADir" -}}/var/run/secrets/mcp-server-ca{{- end -}}
+{{- /* mcpServerCAs is the OAuth MCP servers with a trust.caSecret, as {dir, secretName, key} entries in a JSON list under "cas". */ -}}
+{{- define "mecak8s.mcpServerCAs" -}}
+{{- $cas := list -}}
+{{- range $server := .Values.mcp.servers -}}
+{{- if eq $server.auth.mode "oauth" -}}
+{{- $ref := (($server.auth.oauth.trust | default dict).caSecret | default dict) -}}
+{{- if $ref.secretName -}}{{- $cas = append $cas (dict "dir" (lower $server.name) "secretName" $ref.secretName "key" $ref.key) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- dict "cas" $cas | toJson -}}
+{{- end -}}
 {{- /* issuerKey normalizes an issuer URL as mecak8s compares issuers: scheme and host lowercased, a default port dropped, the path compared as written without a trailing slash. mecak8s's startup check is authoritative; this only avoids rendering a release that crash-loops. */ -}}
 {{- define "mecak8s.issuerKey" -}}
 {{- $u := urlParse . -}}
@@ -481,6 +494,12 @@ client IDs from it; the chart renders the same derived values.
 {{- if or (eq (trim $clientID) "") (regexMatch "[\x00-\x1f\x7f]" $clientID) -}}{{ fail (printf "mcp.servers[%s].auth.oauth.client.preregistered.id must be non-blank and contain no control characters" $server.name) }}{{- end -}}
 {{- $_ := set $ownedEnv (printf "MECATL_MCP_%s_CLIENT_SECRET" $envBase) true -}}
 {{- end -}}
+{{- $trust := $server.auth.oauth.trust | default dict -}}
+{{- $caSecret := $trust.caSecret | default dict -}}
+{{- if or $caSecret.secretName $caSecret.key -}}
+{{- $_ := required (printf "mcp.servers[%s].auth.oauth.trust.caSecret.secretName is required when mcp.servers[%s].auth.oauth.trust.caSecret.key is set" $server.name $server.name) $caSecret.secretName -}}
+{{- $_ := required (printf "mcp.servers[%s].auth.oauth.trust.caSecret.key is required when mcp.servers[%s].auth.oauth.trust.caSecret.secretName is set" $server.name $server.name) $caSecret.key -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if and (gt $oauthCount 0) (gt $staticCount 0) -}}{{ fail "mcp.servers staticBearer is unsupported with broker OAuth" }}{{- end -}}
@@ -565,6 +584,13 @@ mcp:
               read_only: {{ default false .readOnly }}
 {{- end }}
 {{- end }}
+{{- with ($server.auth.oauth.trust | default dict) }}{{- if or (.caSecret | default dict).secretName .allowPrivateAddresses }}
+          trust:
+{{- if (.caSecret | default dict).secretName }}
+            ca_file: {{ printf "%s/%s/%s" (include "mecak8s.mcpServerCADir" $) (lower $server.name) .caSecret.key | quote }}
+{{- end }}
+            allow_private_addresses: {{ default false .allowPrivateAddresses }}
+{{- end }}{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

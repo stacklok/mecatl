@@ -320,6 +320,49 @@ func TestToolHiveConstructionMapsRefreshTokenRequest(t *testing.T) {
 	}
 }
 
+func TestToolHiveConstructionMapsProviderAndBackendTrust(t *testing.T) {
+	for _, upstreamType := range []string{"oidc", "oauth2", "dcr"} {
+		// The CA and the private-address permission are independent: either may
+		// be set without the other.
+		for _, trust := range []struct{ ca, private bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+			t.Run(upstreamType+"/ca="+strconv.FormatBool(trust.ca)+"/private="+strconv.FormatBool(trust.private), func(t *testing.T) {
+				profile := protectedToolHiveProfile("private")
+				switch upstreamType {
+				case "oidc":
+					profile.OAuth.Issuer = "https://issuer.example"
+					profile.OAuth.AuthorizationEndpoint, profile.OAuth.TokenEndpoint = "", ""
+				case "dcr":
+					profile.OAuth.ClientID, profile.OAuth.ClientSecretFile, profile.OAuth.ClientSecretEnv = "", "", ""
+					profile.OAuth.DCRDiscoveryURL = "https://issuer.example/.well-known/oauth-authorization-server"
+				}
+				var wantCA string
+				if trust.ca {
+					wantCA = "/etc/mecatl/private-ca.crt"
+				}
+				profile.OAuth.CAFile, profile.OAuth.AllowPrivateAddresses = wantCA, trust.private
+
+				construction, err := compileToolHiveConstruction([]ToolHiveProfile{profile}, "https://broker.example")
+				if err != nil {
+					t.Fatalf("compileToolHiveConstruction: %v", err)
+				}
+				var gotCA string
+				var gotPrivate bool
+				if upstreamType == "oidc" {
+					gotCA, gotPrivate = construction.upstreams[0].OIDCConfig.CAFilePath, construction.upstreams[0].OIDCConfig.AllowPrivateIPs
+				} else {
+					gotCA, gotPrivate = construction.upstreams[0].OAuth2Config.CAFilePath, construction.upstreams[0].OAuth2Config.AllowPrivateIPs
+				}
+				if gotCA != wantCA || gotPrivate != trust.private {
+					t.Fatalf("upstream CA/private = %q/%t, want %q/%t", gotCA, gotPrivate, wantCA, trust.private)
+				}
+				if got := construction.backends[0].CABundlePath; got != wantCA {
+					t.Fatalf("backend CABundlePath = %q, want %q", got, wantCA)
+				}
+			})
+		}
+	}
+}
+
 func TestToolHiveConstructionRejectsInvalidProfiles(t *testing.T) {
 	tests := []struct {
 		name     string

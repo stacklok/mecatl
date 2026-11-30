@@ -290,6 +290,72 @@ func TestTokenEndpointRejectsQueryString(t *testing.T) {
 	}
 }
 
+func TestMCPOAuthTrust(t *testing.T) {
+	base := `mcp:
+  mode: broker
+  broker:
+    callback_url: https://agent.example/callback
+  servers:
+    - name: protected
+      url: https://backend.internal/mcp
+      auth:
+        mode: oauth
+        oauth:
+          issuer: https://auth.internal
+          client:
+            mode: preregistered
+            preregistered: {id: client, secret_file: /run/secrets/mcp-client}
+          scopes: [read]
+          network: {}
+          trust:
+%s
+`
+	cfg, err := parseYAML([]byte(fmt.Sprintf(base, "            ca_file: /etc/mecatl/ca.crt\n            allow_private_addresses: true")))
+	if err != nil {
+		t.Fatalf("parse trust: %v", err)
+	}
+	if got := cfg.MCP.Servers[0].Auth.OAuth.Trust; got == nil || got.CAFile != "/etc/mecatl/ca.crt" || !got.AllowPrivateAddresses {
+		t.Fatalf("trust = %#v", got)
+	}
+	// The CA and the private-address permission are independent; either may be
+	// omitted, and an empty trust is a no-op.
+	for body, want := range map[string]MCPOAuthTrustProfile{
+		"            allow_private_addresses: true": {AllowPrivateAddresses: true},
+		"            ca_file: /etc/mecatl/ca.crt":   {CAFile: "/etc/mecatl/ca.crt"},
+		"            {}": {},
+	} {
+		cfg, err := parseYAML([]byte(fmt.Sprintf(base, body)))
+		if err != nil {
+			t.Fatalf("parse trust %q: %v", body, err)
+		}
+		if got := cfg.MCP.Servers[0].Auth.OAuth.Trust; got == nil || *got != want {
+			t.Fatalf("trust %q = %#v, want %#v", body, got, want)
+		}
+	}
+	for name, tc := range map[string]struct{ body, want string }{
+		"relative ca_file":        {"ca_file: etc/ca.crt", "mcp.servers[].auth.oauth.trust.ca_file must be absolute"},
+		"blank ca_file":           {`ca_file: " "`, "mcp.servers[].auth.oauth.trust.ca_file is required"},
+		"unknown trust key":       {"ca_file: /etc/mecatl/ca.crt\nca_bundle: /etc/ca.crt", "ca_bundle"},
+		"control char in ca_file": {`ca_file: "/etc/ca\tb.crt"`, "control characters"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The settings parser reports a value-free schema error, so decode the
+			// section itself to see which rule refused it.
+			if _, err := parseYAML([]byte(fmt.Sprintf(base, "            "+strings.ReplaceAll(tc.body, "\n", "\n            ")))); err == nil {
+				t.Fatal("the settings parsed")
+			}
+			file, err := parser.ParseBytes([]byte(tc.body+"\n"), 0)
+			if err != nil {
+				t.Fatalf("parse YAML: %v", err)
+			}
+			var trust MCPOAuthTrustProfile
+			if err := trust.UnmarshalYAML(file.Docs[0].Body); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("decode = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestMCPStrictValidation(t *testing.T) {
 	minimalOAuth := `
 mcp:

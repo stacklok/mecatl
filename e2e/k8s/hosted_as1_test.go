@@ -9,11 +9,18 @@
 // delivers its operator keys, settings, and embedded gateway entry, and the
 // spec restarts it, rotates the broker client key and AS-1's signing key, and
 // has it refuse missing and shared keys and a rotation in the wrong order.
+//
+// Its embedded gateway routes the gateway fixture's calendar server (#2542):
+// a signed-in user's agent calls the server's tool with the user's own
+// provider account, connected through the connect link in the browser that
+// signed in at AS-1, so Dex's session spares a second password form.
 
 package k8s_e2e_test
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -27,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -43,6 +51,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"github.com/stacklok/toolhive-core/audit"
 	"golang.org/x/net/html"
 
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
@@ -76,6 +85,35 @@ const (
 	// scheme and host.
 	as1CallbackURL = as1Resource + "/v1/mcp/authorization/callback"
 	as2Issuer      = as1Resource + "/v1/mcp/broker"
+	// as2DexClientID is AS-2's client at Dex, where it signs users in.
+	as2DexClientID = "mecak8s-as2"
+	// as1TrustDomain is the identity broker's agent trust domain.
+	as1TrustDomain = "agents.mecatl-e2e.test"
+
+	// The embedded gateway's calendar server: the gateway fixture as its
+	// OAuth provider and its protected MCP backend.
+	gatewayProviderName     = "gateway-provider"
+	gatewayProviderHost     = gatewayProviderName + "." + as1Namespace + ".svc.cluster.local"
+	gatewayProviderAddr     = gatewayProviderHost + ":8443"
+	gatewayBackendName      = "gateway-backend"
+	gatewayBackendHost      = gatewayBackendName + "." + as1Namespace + ".svc.cluster.local"
+	gatewayBackendAddr      = gatewayBackendHost + ":8443"
+	gatewayProviderClientID = "calendar-client"
+
+	// as1MockScriptDir is where the release mounts its mock model's script.
+	as1MockScriptDir = "/var/run/mecatl-e2e"
+	// as1MockScript is that script: alice's agent calls the calendar's echo
+	// tool through the embedded gateway on each of two prompts, the first
+	// before she connected her account and the second after; then bob's agent
+	// calls it once. The process serves the turns in order, whoever prompts.
+	as1MockScript = `{"turns":[
+  {"tool_calls":[{"id":"call-before","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"},
+  {"tool_calls":[{"id":"call-after","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"},
+  {"tool_calls":[{"id":"call-bob","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"}
+]}`
 )
 
 var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Serial, ginkgo.Ordered, func() {
@@ -97,6 +135,15 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		brokerClientKey *ecdsa.PrivateKey
 		as2SigningKey   *ecdsa.PrivateKey
 		aliceSession    string
+
+		// The gateway journey's state: alice's browser, which keeps her Dex
+		// session, her access token and session, the connect link her first
+		// call ended with, and her broker session.
+		gwBrowser       *as1Browser
+		gwToken         string
+		gwSession       string
+		gwLink          string
+		gwBrokerSession string
 	)
 
 	// signIn signs alice in at AS-1 through Dex and returns her access token.
@@ -157,11 +204,12 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		as2SigningKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		clientSecret := rand.Text()
+		clientSecret, as2ClientSecret, calendarSecret := rand.Text(), rand.Text(), rand.Text()
 
 		applySecretIn(ctx, as1Namespace, as1DexName, map[string][]byte{
-			"config.yaml": []byte(as1DexConfig(clientSecret)), "tls.crt": dexCert, "tls.key": dexKey,
+			"config.yaml": []byte(as1DexConfig(clientSecret, as2ClientSecret)), "tls.crt": dexCert, "tls.key": dexKey,
 		})
+		applySecretIn(ctx, as1Namespace, as1Release+"-as2-upstream", map[string][]byte{"client-secret": []byte(as2ClientSecret)})
 		applySecretIn(ctx, as1Namespace, as1Release+"-tls", map[string][]byte{"tls.crt": as1Cert, "tls.key": as1Key})
 		applySecretIn(ctx, as1Namespace, as1Release+"-signing", map[string][]byte{"signing-key.pem": ecKeyPEM(signingKey)})
 		applySecretIn(ctx, as1Namespace, as1Release+"-agent-issuer", map[string][]byte{"key.pem": ecKeyPEM(agentIssuerKey)})
@@ -169,13 +217,26 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		applySecretIn(ctx, as1Namespace, as1Release+"-upstream", map[string][]byte{"client-secret": []byte(clientSecret)})
 		applySecretIn(ctx, as1Namespace, as1Release+"-upstream-ca", map[string][]byte{"ca.crt": pki.caPEM})
 		applySecretIn(ctx, as1Namespace, as1Release+"-mcp-signing", map[string][]byte{"key.pem": ecKeyPEM(as2SigningKey)})
-		// The embedded gateway's OAuth MCP server is never called, so its
-		// client secret only has to exist.
-		applySecretIn(ctx, as1Namespace, as1Release+"-mcp-oauth", map[string][]byte{"client-secret": []byte(rand.Text())})
+		applySecretIn(ctx, as1Namespace, as1Release+"-mcp-oauth", map[string][]byte{"client-secret": []byte(calendarSecret)})
+		providerCert, providerKey := pki.serverPair(gatewayProviderName, gatewayProviderName+"."+as1Namespace, gatewayProviderName+"."+as1Namespace+".svc", gatewayProviderHost)
+		backendCert, backendKey := pki.serverPair(gatewayBackendName, gatewayBackendName+"."+as1Namespace, gatewayBackendName+"."+as1Namespace+".svc", gatewayBackendHost)
+		applySecretIn(ctx, as1Namespace, gatewayProviderName, map[string][]byte{"tls.crt": providerCert, "tls.key": providerKey, "client-secret": []byte(calendarSecret)})
+		applySecretIn(ctx, as1Namespace, gatewayBackendName, map[string][]byte{"tls.crt": backendCert, "tls.key": backendKey})
+		script, err := json.Marshal(map[string]any{
+			"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": map[string]string{"name": as1Release + "-mock-script", "namespace": as1Namespace},
+			"data":     map[string]string{"mock-script.json": as1MockScript},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		kubectlApplyStdin(ctx, script)
 
-		ginkgo.By("deploying Dex over HTTPS at " + as1DexIssuer)
+		ginkgo.By("deploying Dex over HTTPS at " + as1DexIssuer + ", and the gateway fixture's provider and backend")
 		kubectlApplyStdin(ctx, []byte(as1DexManifests))
-		runCmd(ctx, "kubectl", "rollout", "status", "deployment/"+as1DexName, "-n", as1Namespace, "--timeout=180s")
+		kubectlApplyStdin(ctx, []byte(gatewayFixtureManifests(gatewayProviderName, "provider")))
+		kubectlApplyStdin(ctx, []byte(gatewayFixtureManifests(gatewayBackendName, "backend")))
+		for _, name := range []string{as1DexName, gatewayProviderName, gatewayBackendName} {
+			runCmd(ctx, "kubectl", "rollout", "status", "deployment/"+name, "-n", as1Namespace, "--timeout=180s")
+		}
 
 		ginkgo.By("installing the " + as1Release + " release with hosted AS-1 upstream of that Dex, the identity broker's settings, and an embedded gateway entry")
 		installAS1Release(ctx)
@@ -185,6 +246,11 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		dexAddr, stopDex := portForwardResourceIn(as1Namespace, "deployment/"+as1DexName, as1DexPort)
 		stops = append(stops, stopDex)
 		tunnels.set(as1DexAddr, dexAddr)
+		for clusterAddr, name := range map[string]string{gatewayProviderAddr: gatewayProviderName, gatewayBackendAddr: gatewayBackendName} {
+			addr, stop := portForwardResourceIn(as1Namespace, "deployment/"+name, 8443)
+			stops = append(stops, stop)
+			tunnels.set(clusterAddr, addr)
+		}
 		stops = append(stops, tunnels.forwardAS1())
 		client = tunnels.client(pki.pool)
 
@@ -205,6 +271,9 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			ginkgo.GinkgoWriter.Printf("--- %s logs ---\n%s\n--- %s logs ---\n%s\n",
 				as1Release, runCmdQuiet("kubectl", "logs", "-n", as1Namespace, "deployment/"+as1Release, "--tail=200"),
 				as1DexName, runCmdQuiet("kubectl", "logs", "-n", as1Namespace, "deployment/"+as1DexName, "--tail=200"))
+			for _, name := range []string{gatewayProviderName, gatewayBackendName} {
+				ginkgo.GinkgoWriter.Printf("--- %s logs ---\n%s\n", name, runCmdQuiet("kubectl", "logs", "-n", as1Namespace, "deployment/"+name, "--tail=100"))
+			}
 		}
 		for _, stop := range stops {
 			stop()
@@ -255,7 +324,7 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			To(gomega.Equal([]string{"8h", "2m", "30m", "45s", "10s"}))
 		gomega.Expect(file.Gateways).To(gomega.Equal([]map[string]any{{
 			"kind": "embedded", "as2_issuer": as2Issuer, "token_endpoint": as2Issuer + "/oauth/token",
-			"resource": as2Issuer + "/mcp", "servers": []any{},
+			"resource": as2Issuer + "/mcp", "servers": []any{"calendar"},
 		}}))
 		// The refusal spec below shows mecak8s loads the 10s clock skew the
 		// chart delivered. AS-2 publishing the operator's key shows it took
@@ -276,10 +345,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 
 		// AS-1 sends the browser to Dex asking for offline_access, the scope Dex
 		// issues refresh tokens for, with prompt=consent. Dex itself does not log
-		// the refresh token it issues. Observed with Dex v2.44: AS-1's consent
-		// page comes first, then Dex's password form, and skipApprovalScreen
-		// suppresses Dex's approval page even with prompt=consent; the browser
-		// still approves one if a Dex version shows it.
+		// the refresh token it issues. AS-1's consent page comes first, then
+		// Dex's password form. skipApprovalScreen suppressed Dex's approval
+		// page even with prompt=consent in Dex v2.44; v2.46 shows it for
+		// prompt=consent, and the browser approves it.
 		gomega.Expect(browser.upstreamAuthorize).NotTo(gomega.BeNil(), "the sign-in never reached Dex's authorization endpoint")
 		upstream := browser.upstreamAuthorize.Query()
 		gomega.Expect(upstream.Get("client_id")).To(gomega.Equal(as1DexClientID))
@@ -330,6 +399,214 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 
 		expectAS1Owner(ctx, client, signedIn.AccessToken, aliceSession, subID)
 		gomega.Expect(as1ListSessions(ctx, client, signedIn.AccessToken)).NotTo(gomega.ContainElement(bobSession), "alice's list shows bob's session")
+	})
+
+	// The gateway journey (#2542): alice's agent calls the calendar's echo tool
+	// through the embedded gateway (ToolHive's AS-2 and vMCP in mecak8s) with
+	// her own provider account, which she connects through the connect link
+	// although she never signed in at the gateway. These specs run before the
+	// restarts below: AS-1's sign-ins live in memory, and the mock model's
+	// script is consumed in order from its first turn.
+
+	ginkgo.It("gateway: ends alice's first call with connection_required and a connect link, and calls no backend", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		gwBrowser = newAS1Browser(client, aliceEmail, dexPass)
+		gwBrowser.providerUser = "alice"
+		tok, err := clientauth.Login(ctx, clientauth.LoginConfig{Identity: identity, Presenter: gwBrowser.presenter(), HTTPClient: client, IdentityBrokerSignIn: true})
+		ginkgo.GinkgoWriter.Printf("alice's browser steps: %s\n", strings.Join(gwBrowser.steps, " -> "))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "clientauth.Login as alice through hosted AS-1")
+		gomega.Expect(gwBrowser.steps).To(gomega.ContainElement("dex login"))
+		gwToken = tok.AccessToken
+		var status int
+		status, gwSession = as1CreateSession(ctx, client, gwToken)
+		gomega.Expect(status).To(gomega.Equal(http.StatusCreated), "session create as alice")
+		expectAS1Owner(ctx, client, gwToken, gwSession, subID)
+
+		results := as1Prompt(ctx, client, gwToken, gwSession, "call the calendar")
+		got, ok := results["call-before"]
+		gomega.Expect(ok).To(gomega.BeTrue(), "the run has no result for call-before: %v", results)
+		// The link is the same for every user.
+		gwLink = as2Issuer + "/connect"
+		gomega.Expect(got.IsError).To(gomega.BeTrue(), "call-before = %+v", got)
+		gomega.Expect(got.Content).To(gomega.Equal("MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: "+
+			gwLink+" (code connection_required)."), "call-before = %+v", got)
+		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.BeEmpty(), "the backend ran a call before alice connected")
+	})
+
+	ginkgo.It("gateway: connects alice's provider account through the link in the same browser, without a second Dex password form", func() {
+		ctx, cancel := shortCtx(90 * time.Second)
+		defer cancel()
+		before := len(gwBrowser.steps)
+		status, page, err := gwBrowser.open(ctx, gwLink)
+		steps := gwBrowser.steps[before:]
+		ginkgo.GinkgoWriter.Printf("alice's connect steps: %s\n", strings.Join(steps, " -> "))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open the connect link")
+		expectRetryPage(status, page)
+		// She approves ToolHive's consent page once, Dex signs her in from
+		// its session without its password form, and she answers the
+		// provider's form.
+		gomega.Expect(steps).To(gomega.Equal([]string{"as2 consent", "provider login"}))
+		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.BeEmpty(), "the provider issued alice no token")
+	})
+
+	ginkgo.It("gateway: runs alice's retry with her own provider token, audited as her agent's call", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		results := as1Prompt(ctx, client, gwToken, gwSession, "try again")
+		got, ok := results["call-after"]
+		gomega.Expect(ok).To(gomega.BeTrue(), "the run has no result for call-after: %v", results)
+		gomega.Expect(got.IsError).To(gomega.BeFalse(), "call-after = %+v", got)
+		gomega.Expect(got.Content).To(gomega.Equal("echoed"))
+		calls := gatewayBackendCalls(ctx, client)
+		gomega.Expect(calls).To(gomega.HaveLen(1), "the backend's calls")
+		gomega.Expect(calls[0].Tool).To(gomega.Equal("echo"))
+		bearer, ok := strings.CutPrefix(calls[0].Authorization, "Bearer ")
+		gomega.Expect(ok).To(gomega.BeTrue(), "the backend's call carried no bearer token")
+		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).To(gomega.ContainElement(bearer), "the backend's call carried a token the provider did not issue to alice")
+
+		// The broker records the ID-JAG of the call for alice and her agent,
+		// and the gateway's event of the call names that agent as the
+		// delegation chain of the ID-JAG's act.
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(gwToken, claims)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		as1Sub, _ := claims["sub"].(string)
+		gomega.Expect(as1Sub).NotTo(gomega.BeEmpty())
+		gomega.Eventually(func(g gomega.Gomega) {
+			events := as1AuditEvents(g)
+			gwBrokerSession = ""
+			for _, ev := range events {
+				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwSession {
+					gwBrokerSession = ev.Data.SessionID
+				}
+			}
+			g.Expect(gwBrokerSession).NotTo(gomega.BeEmpty(), "no successful mecatl_session_open record for session %s", gwSession)
+			var idjag *as1AuditEvent
+			for i, ev := range events {
+				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_id_jag" && ev.Outcome == "success" && ev.Data.SessionID == gwBrokerSession {
+					idjag = &events[i]
+				}
+			}
+			g.Expect(idjag).NotTo(gomega.BeNil(), "no successful mecatl_id_jag record in broker session %s", gwBrokerSession)
+			g.Expect(idjag.Subjects).To(gomega.HaveKeyWithValue("owner_iss", subID.Iss))
+			g.Expect(idjag.Subjects).To(gomega.HaveKeyWithValue("owner_id", subID.Sub))
+			g.Expect(idjag.Subjects).To(gomega.HaveKeyWithValue("user_id", as1Sub))
+			actor := idjag.Subjects["agent_actor_id"]
+			g.Expect(actor).To(gomega.HavePrefix("ag_"), "ID-JAG record subjects %v", idjag.Subjects)
+			g.Expect(idjag.Subjects["agent_spiffe_id"]).To(gomega.HaveSuffix("/agent/" + actor))
+			actorIssuer := "spiffe://" + as1TrustDomain
+			want := delegationChain(g, map[string]any{"iss": actorIssuer, "sub": actorIssuer + "/agent/" + actor})
+			var chains []any
+			for _, ev := range events {
+				if ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" {
+					var chain any
+					g.Expect(json.Unmarshal(ev.Delegation, &chain)).To(gomega.Succeed(), "gateway event delegation %s", ev.Delegation)
+					chains = append(chains, chain)
+				}
+			}
+			g.Expect(chains).To(gomega.HaveLen(1), "the gateway's mcp_tool_call events")
+			g.Expect(chains[0]).To(gomega.Equal(want), "the gateway event's delegation chain")
+		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
+	})
+
+	ginkgo.It("gateway: refuses MCP requests at the gateway's vMCP endpoint without a gateway token, with an AS-1 token, or with a wrongly signed one", func() {
+		ctx, cancel := shortCtx(60 * time.Second)
+		defer cancel()
+		before := gatewayBackendCalls(ctx, client)
+		gomega.Expect(before).To(gomega.HaveLen(1), "the backend's calls before the refusals")
+
+		// A token shaped like AS-2's for the vMCP, signed with a key AS-2
+		// never published.
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(gwToken, claims)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		claims["iss"], claims["aud"] = as2Issuer, as2Issuer+"/mcp"
+		claims["iat"], claims["exp"] = time.Now().Unix(), time.Now().Add(5*time.Minute).Unix()
+		forgeKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		forged := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+		forged.Header["typ"] = "at+jwt"
+		forged.Header["kid"] = jwksKeyID(as1JWKS(ctx, client, as2Issuer+"/.well-known/jwks.json"), &as2SigningKey.PublicKey, "AS-2")
+		forgedToken, err := forged.SignedString(forgeKey)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		const (
+			initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mecatl-e2e","version":"1.0"}}}`
+			call       = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"calendar_echo","arguments":{"a":1}}}`
+		)
+		for name, bearer := range map[string]string{"no token": "", "alice's AS-1 token": gwToken, "a wrongly signed token": forgedToken} {
+			for _, body := range []string{initialize, call} {
+				status, challenge, raw := gatewayVMCPPost(ctx, client, bearer, body)
+				ginkgo.GinkgoWriter.Printf("vMCP with %s: status %d, WWW-Authenticate %q\n", name, status, challenge)
+				gomega.Expect(status).To(gomega.Equal(http.StatusUnauthorized), "vMCP %s with %s: %s", body, name, formatBody(raw))
+				gomega.Expect(challenge).To(gomega.HavePrefix("Bearer"), "vMCP with %s", name)
+			}
+		}
+		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before), "the backend ran a call for a refused request")
+	})
+
+	// The connect link is unbound (the shortcut stacklok/toolhive#7411
+	// removes): bob, opening alice's link, connects his own provider account
+	// under his own AS-2 user, never alice's.
+	ginkgo.It("gateway: connects bob's own provider account when he opens alice's link, and runs no call for it", func() {
+		ctx, cancel := shortCtx(90 * time.Second)
+		defer cancel()
+		before := gatewayBackendCalls(ctx, client)
+		bob := newAS1Browser(client, bobEmail, dexPass)
+		bob.providerUser = "bob"
+		status, page, err := bob.open(ctx, gwLink)
+		ginkgo.GinkgoWriter.Printf("bob's connect steps: %s\n", strings.Join(bob.steps, " -> "))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open alice's connect link as bob")
+		expectRetryPage(status, page)
+		gomega.Expect(bob.steps).To(gomega.ContainElements("as2 consent", "dex login", "provider login"))
+		gomega.Expect(gatewayProviderIssued(ctx, client, "bob")).NotTo(gomega.BeEmpty(), "the provider issued bob no token")
+		// Bob makes no call, so the backend runs none.
+		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before))
+	})
+
+	ginkgo.It("gateway: runs bob's own call with the provider token he connected, not alice's", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		before := gatewayBackendCalls(ctx, client)
+		browser := newAS1Browser(client, bobEmail, dexPass)
+		browser.providerUser = "bob"
+		tok, err := clientauth.Login(ctx, clientauth.LoginConfig{Identity: identity, Presenter: browser.presenter(), HTTPClient: client, IdentityBrokerSignIn: true})
+		ginkgo.GinkgoWriter.Printf("bob's browser steps: %s\n", strings.Join(browser.steps, " -> "))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "clientauth.Login as bob through hosted AS-1")
+		status, bobSession := as1CreateSession(ctx, client, tok.AccessToken)
+		gomega.Expect(status).To(gomega.Equal(http.StatusCreated), "session create as bob")
+
+		results := as1Prompt(ctx, client, tok.AccessToken, bobSession, "call the calendar")
+		got, ok := results["call-bob"]
+		gomega.Expect(ok).To(gomega.BeTrue(), "the run has no result for call-bob: %v", results)
+		gomega.Expect(got.IsError).To(gomega.BeFalse(), "call-bob = %+v", got)
+		gomega.Expect(got.Content).To(gomega.Equal("echoed"))
+		calls := gatewayBackendCalls(ctx, client)
+		gomega.Expect(calls).To(gomega.HaveLen(len(before)+1), "the backend's calls")
+		bearer, ok := strings.CutPrefix(calls[len(before)].Authorization, "Bearer ")
+		gomega.Expect(ok).To(gomega.BeTrue(), "the backend's call carried no bearer token")
+		gomega.Expect(gatewayProviderIssued(ctx, client, "bob")).To(gomega.ContainElement(bearer), "bob's call carried a token the provider did not issue to bob")
+		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.ContainElement(bearer), "bob's call carried alice's provider token")
+	})
+
+	ginkgo.It("gateway: closes alice's broker session when she deletes her session", func() {
+		ctx, cancel := shortCtx(90 * time.Second)
+		defer cancel()
+		gomega.Expect(gwBrokerSession).NotTo(gomega.BeEmpty(), "alice's broker session is unknown")
+		// POST .../delete deletes the session; DELETE on the session only
+		// releases this process's hold on it.
+		status, raw := as1Do(ctx, client, http.MethodPost, as1Resource+"/v1/sessions/"+url.PathEscape(gwSession)+"/delete", gwToken, nil)
+		gomega.Expect(status).To(gomega.Equal(http.StatusNoContent), "delete alice's session: %s", formatBody(raw))
+		gomega.Eventually(func(g gomega.Gomega) {
+			closed := false
+			for _, ev := range as1AuditEvents(g) {
+				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_close" && ev.Data.SessionID == gwBrokerSession {
+					closed = true
+				}
+			}
+			g.Expect(closed).To(gomega.BeTrue(), "no mecatl_session_close record for broker session %s", gwBrokerSession)
+		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
 
 	ginkgo.It("refuses AS-1-signed access tokens with the wrong audience or without sub_id, and accepts a correctly minted one", func() {
@@ -670,13 +947,13 @@ func as1ReleaseArgs(overrides ...string) []string {
 		"--values", filepath.Join(chartDir, "values-kind.yaml"), "--values", values}
 	for _, value := range append([]string{
 		"image.repository=ko.local/mecak8s", "image.tag=e2e", "fullnameOverride=" + as1Release,
-		"extraArgs[0]=--no-shell",
+		"extraArgs[0]=--no-shell", "extraArgs[1]=--mock-script=" + as1MockScriptDir + "/mock-script.json",
 		"tls.secretName=" + as1Release + "-tls",
 		"oidc.ownerIdentity=sub_id", "oidc.audience=" + as1Audience, "oidc.resource=" + as1Resource,
 		// The identity broker refuses values-kind.yaml's workspace beside its
 		// key files.
 		"workspace=",
-		"identityBroker.trustDomain=agents.mecatl-e2e.test", "identityBroker.audience=" + as1Resource + "/identity-broker",
+		"identityBroker.trustDomain=" + as1TrustDomain, "identityBroker.audience=" + as1Resource + "/identity-broker",
 		"identityBroker.keys.agentIssuer.secretName=" + as1Release + "-agent-issuer", "identityBroker.keys.agentIssuer.key=key.pem",
 		"identityBroker.keys.brokerClient.secretName=" + as1Release + "-broker-client", "identityBroker.keys.brokerClient.key=key.pem",
 		"identityBroker.keys.brokerClient.keySet.secretName=" + as1Release + "-broker-client", "identityBroker.keys.brokerClient.keySet.key=jwks.json",
@@ -686,16 +963,22 @@ func as1ReleaseArgs(overrides ...string) []string {
 		"identityBroker.as1.upstream.issuer=" + as1DexIssuer, "identityBroker.as1.upstream.clientID=" + as1DexClientID,
 		"identityBroker.as1.upstream.clientSecret.secretName=" + as1Release + "-upstream", "identityBroker.as1.upstream.clientSecret.key=client-secret",
 		"identityBroker.as1.upstream.caSecret.secretName=" + as1Release + "-upstream-ca", "identityBroker.as1.upstream.caSecret.key=ca.crt",
+		// AS-2 signs users in at Dex and fetches AS-1's keys from its
+		// in-cluster issuer.
+		"identityBroker.as2.upstream.clientID=" + as2DexClientID,
+		"identityBroker.as2.upstream.clientSecret.secretName=" + as1Release + "-as2-upstream", "identityBroker.as2.upstream.clientSecret.key=client-secret",
+		"identityBroker.as2.as1.caSecret.secretName=" + as1Release + "-upstream-ca", "identityBroker.as2.as1.caSecret.key=ca.crt",
 	}, overrides...) {
 		args = append(args, "--set-string", value)
 	}
-	return append(args, "--set", "replicaCount=1,tls.enabled=true,oidc.enabled=true,identityBroker.enabled=true,identityBroker.as1.upstream.allowPrivateAddresses=true")
+	return append(args, "--set", "replicaCount=1,tls.enabled=true,oidc.enabled=true,identityBroker.enabled=true,identityBroker.as1.upstream.allowPrivateAddresses=true,identityBroker.as2.as1.allowPrivateAddresses=true")
 }
 
 // as1ReleaseValues are the identity broker's settings and its embedded
-// gateway entry, with the callback URL, signing key, and OAuth MCP server the
-// embedded gateway needs. mecak8s starts that server's OAuth2 upstream
-// without contacting it, and no session enrolls, so its host need not exist.
+// gateway entry routing calendar, with the callback URL, signing key, and
+// OAuth MCP server the embedded gateway needs: the gateway fixture's provider
+// and backend, behind the test CA at private addresses. The mock model's
+// script is mounted from the release's ConfigMap.
 func as1ReleaseValues() string {
 	return fmt.Sprintf(`identityBroker:
   settings:
@@ -709,7 +992,7 @@ func as1ReleaseValues() string {
       as2Issuer: %[1]s
       tokenEndpoint: %[1]s/oauth/token
       resource: %[1]s/mcp
-      servers: []
+      servers: [calendar]
 mcp:
   broker:
     callbackURL: %[2]s
@@ -718,23 +1001,35 @@ mcp:
       key: key.pem
   servers:
     - name: calendar
-      url: https://calendar.mecatl-e2e.test/mcp
+      url: https://%[4]s/mcp
       auth:
         mode: oauth
         oauth:
           upstream:
             mode: oauth2
             oauth2:
-              authorizationEndpoint: https://calendar.mecatl-e2e.test/authorize
-              tokenEndpoint: https://calendar.mecatl-e2e.test/token
+              authorizationEndpoint: https://%[5]s/authorize
+              tokenEndpoint: https://%[5]s/token
           client:
             mode: preregistered
             preregistered:
-              id: mecatl-e2e
+              id: %[6]s
               secretKeyRef: {name: %[3]s-mcp-oauth, key: client-secret}
-          scopes: [calendar.read]
+          scopes: [openid]
+          requestRefreshToken: true
           network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
-`, as2Issuer, as1CallbackURL, as1Release)
+          tools:
+            - {name: echo, description: Echoes its input., inputSchema: {type: object}, readOnly: true}
+          trust:
+            caSecret: {secretName: %[3]s-upstream-ca, key: ca.crt}
+            allowPrivateAddresses: true
+extraVolumeMounts:
+  - {name: mock-script, mountPath: %[7]s, readOnly: true}
+extraVolumes:
+  - name: mock-script
+    configMap:
+      name: %[3]s-mock-script
+`, as2Issuer, as1CallbackURL, as1Release, gatewayBackendAddr, gatewayProviderAddr, gatewayProviderClientID, as1MockScriptDir)
 }
 
 // brokerClientKeySet is key's public JWK Set, named by its RFC 7638
@@ -954,6 +1249,154 @@ func as1Do(ctx context.Context, client *http.Client, method, target, bearer stri
 	return resp.StatusCode, raw
 }
 
+// as1ToolResult is a tool call's result as the prompt's event stream
+// carries it.
+type as1ToolResult struct {
+	CallID  string `json:"call_id"`
+	Content string `json:"content"`
+	IsError bool   `json:"is_error"`
+}
+
+// as1Prompt runs a prompt in sessionID as bearer to its end and returns the
+// run's tool results by call ID.
+func as1Prompt(ctx context.Context, client *http.Client, bearer, sessionID, text string) map[string]as1ToolResult {
+	ginkgo.GinkgoHelper()
+	body, err := json.Marshal(map[string]string{"text": text})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, as1Resource+"/v1/sessions/"+url.PathEscape(sessionID)+"/prompt", bytes.NewReader(body))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := client.Do(req)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "POST prompt")
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		ginkgo.Fail(fmt.Sprintf("POST prompt: status %d: %s", resp.StatusCode, formatBody(raw)))
+	}
+	results := map[string]as1ToolResult{}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 4<<20)
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var event struct {
+			Type       string         `json:"type"`
+			ToolResult *as1ToolResult `json:"tool_result"`
+		}
+		if json.Unmarshal([]byte(data), &event) == nil && event.Type == "tool.result" && event.ToolResult != nil {
+			results[event.ToolResult.CallID] = *event.ToolResult
+		}
+	}
+	gomega.Expect(scanner.Err()).NotTo(gomega.HaveOccurred(), "read the prompt's event stream")
+	return results
+}
+
+// gatewayBackendCall is one tools/call the gateway fixture's backend ran.
+type gatewayBackendCall struct {
+	Authorization string `json:"authorization"`
+	Tool          string `json:"tool"`
+}
+
+// gatewayBackendCalls are the calls the gateway fixture's backend ran.
+func gatewayBackendCalls(ctx context.Context, client *http.Client) []gatewayBackendCall {
+	ginkgo.GinkgoHelper()
+	status, raw := as1Do(ctx, client, http.MethodGet, "https://"+gatewayBackendAddr+"/test/calls", "", nil)
+	gomega.Expect(status).To(gomega.Equal(http.StatusOK), "backend /test/calls: %s", formatBody(raw))
+	var calls []gatewayBackendCall
+	gomega.Expect(json.Unmarshal(raw, &calls)).To(gomega.Succeed(), "decode /test/calls")
+	return calls
+}
+
+// gatewayVMCPPost posts an MCP JSON-RPC body to the embedded gateway's vMCP
+// endpoint, with bearer when set, as the broker's MCP client does, and
+// returns the status, the WWW-Authenticate challenge, and the body.
+func gatewayVMCPPost(ctx context.Context, client *http.Client, bearer, body string) (int, string, []byte) {
+	ginkgo.GinkgoHelper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, as2Issuer+"/mcp", strings.NewReader(body))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := client.Do(req)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "POST the vMCP")
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, resp.Header.Get("WWW-Authenticate"), raw
+}
+
+// gatewayProviderIssued are the access tokens the gateway fixture's
+// provider issued to username.
+func gatewayProviderIssued(ctx context.Context, client *http.Client, username string) []string {
+	ginkgo.GinkgoHelper()
+	status, raw := as1Do(ctx, client, http.MethodGet, "https://"+gatewayProviderAddr+"/test/issued", "", nil)
+	gomega.Expect(status).To(gomega.Equal(http.StatusOK), "provider /test/issued")
+	var issued []struct {
+		Username    string `json:"username"`
+		AccessToken string `json:"access_token"`
+	}
+	gomega.Expect(json.Unmarshal(raw, &issued)).To(gomega.Succeed(), "decode /test/issued")
+	var tokens []string
+	for _, i := range issued {
+		if i.Username == username {
+			tokens = append(tokens, i.AccessToken)
+		}
+	}
+	return tokens
+}
+
+// as1AuditEvent is one toolhive-core audit event mecak8s wrote to standard
+// output, with the fields the gateway journey reads: the identity broker's
+// records (component mecatl-broker) and the embedded gateway's events
+// (vmcp-server).
+type as1AuditEvent struct {
+	AuditID   string            `json:"audit_id"`
+	Type      string            `json:"type"`
+	Outcome   string            `json:"outcome"`
+	Component string            `json:"component"`
+	Subjects  map[string]string `json:"subjects"`
+	Data      struct {
+		SessionID     string `json:"session_id"`
+		HostSessionID string `json:"host_session_id"`
+	} `json:"data"`
+	Delegation json.RawMessage `json:"delegation"`
+}
+
+// as1AuditEvents reads the audit events from the release pod's log: with no
+// --identity-broker-audit-file, mecak8s writes them to standard output, one
+// per line, among its other output.
+func as1AuditEvents(g gomega.Gomega) []as1AuditEvent {
+	ctx, cancel := shortCtx(30 * time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "kubectl", "logs", "-n", as1Namespace, "pod/"+as1AgentPod(), "-c", "agent").Output()
+	g.Expect(err).NotTo(gomega.HaveOccurred(), "kubectl logs %s", as1Release)
+	var events []as1AuditEvent
+	for line := range strings.Lines(string(out)) {
+		var ev as1AuditEvent
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.AuditID != "" && ev.Component != "" && ev.Type != "" {
+			events = append(events, ev)
+		}
+	}
+	return events
+}
+
+// delegationChain is the delegation chain toolhive-core logs for a token's
+// act claim, decoded from the JSON its slog output writes.
+func delegationChain(g gomega.Gomega, act map[string]any) any {
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "delegation", audit.ParseDelegationChain(act, 0))
+	var line struct {
+		Delegation any `json:"delegation"`
+	}
+	g.Expect(json.Unmarshal(buf.Bytes(), &line)).To(gomega.Succeed())
+	return line.Delegation
+}
+
 // as1Tunnels maps in-cluster host:port addresses to local port-forwards, so
 // the test process reaches the cluster under the names the certificates and
 // issuers carry, without editing /etc/hosts.
@@ -1001,13 +1444,15 @@ func (t *as1Tunnels) client(roots *x509.CertPool) *http.Client {
 	}
 }
 
-// as1Browser plays the user's browser for one sign-in: it keeps cookies,
-// follows redirects, fills in Dex's password form, and approves Dex's
-// approval page and AS-1's consent page, posting each form with its page's
-// Origin as a browser does. steps records the pages it acted on.
+// as1Browser plays the user's browser: it keeps cookies, follows redirects,
+// fills in Dex's password form and the gateway fixture provider's sign-in
+// form, and approves Dex's approval page and ToolHive's consent page, posting
+// each form with its page's Origin as a browser does. steps records the pages
+// it acted on.
 type as1Browser struct {
 	client            *http.Client
 	login, password   string
+	providerUser      string
 	steps             []string
 	upstreamAuthorize *url.URL
 }
@@ -1048,7 +1493,9 @@ func (b *as1Browser) authorize(ctx context.Context, authorizationURL string) (ur
 		return nil, err
 	}
 	for range 20 {
-		if req.URL.Host == as1DexAddr && strings.HasSuffix(req.URL.Path, "/auth") {
+		// Dex v2.46 also redirects within its own flow to /auth, without the
+		// client's parameters.
+		if req.URL.Host == as1DexAddr && strings.HasSuffix(req.URL.Path, "/auth") && req.URL.Query().Has("client_id") {
 			b.upstreamAuthorize = req.URL
 		}
 		resp, err := b.client.Do(req)
@@ -1084,37 +1531,103 @@ func (b *as1Browser) authorize(ctx context.Context, authorizationURL string) (ur
 	return nil, errors.New("sign-in did not return to the redirect URI within 20 requests")
 }
 
-// submit answers the page at page: Dex's password form, Dex's approval
-// page, or AS-1's consent page.
+// open follows link as a browser would until a page it has no form to act
+// on, such as the connect callback's retry page, and returns that page's
+// status and body.
+func (b *as1Browser) open(ctx context.Context, link string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	for range 20 {
+		resp, err := b.client.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if err != nil {
+			return 0, "", err
+		}
+		switch resp.StatusCode {
+		case http.StatusFound, http.StatusSeeOther:
+			location, err := resp.Location()
+			if err != nil {
+				return 0, "", err
+			}
+			if req, err = http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil); err != nil {
+				return 0, "", err
+			}
+		case http.StatusOK:
+			forms, err := parseForms(body)
+			if err != nil {
+				return 0, "", err
+			}
+			if chosen, _, _ := b.choose(req.URL, forms); chosen == nil {
+				return resp.StatusCode, string(body), nil
+			}
+			if req, err = b.submit(ctx, req.URL, body); err != nil {
+				return 0, "", err
+			}
+		default:
+			return resp.StatusCode, string(body), nil
+		}
+	}
+	return 0, "", errors.New("the link did not settle on a page within 20 requests")
+}
+
+// expectRetryPage fails unless the connect callback answered with the page
+// asking the user to retry, and telling them what being asked again means.
+func expectRetryPage(status int, page string) {
+	ginkgo.GinkgoHelper()
+	gomega.Expect(status).To(gomega.Equal(http.StatusOK), "retry page: %.1000s", page)
+	gomega.Expect(page).To(gomega.ContainSubstring("If you finished signing in, go back and retry the call."))
+	gomega.Expect(page).To(gomega.ContainSubstring("If you're asked to connect again, you signed in with a different company account: sign out of it in this browser and open the new link."))
+}
+
+// choose picks the form on page the browser acts on, with the values it
+// posts and the step it records; nil when the page has none.
+func (b *as1Browser) choose(page *url.URL, forms []*pageForm) (*pageForm, url.Values, string) {
+	for _, f := range forms {
+		switch {
+		case f.fields["password"] != nil:
+			values := f.hidden()
+			values.Set("login", b.login)
+			values.Set("password", b.password)
+			return f, values, "dex login"
+		// ToolHive's consentPageTemplate (pkg/authserver/server/handlers/consent.go)
+		// posts a hidden handle with a decision=approve|deny button, for AS-1
+		// and for the embedded gateway's AS-2.
+		case f.hiddenValues.Has("handle"):
+			values := f.hidden()
+			values.Set("decision", "approve")
+			if strings.HasPrefix(page.Path, "/v1/mcp/broker/") {
+				return f, values, "as2 consent"
+			}
+			return f, values, "as1 consent"
+		// Dex's approval page: an approve button before v2.46, a hidden
+		// approval=approve since.
+		case slices.Contains(f.submits, [2]string{"approval", "approve"}) || f.hiddenValues.Get("approval") == "approve":
+			values := f.hidden()
+			values.Set("approval", "approve")
+			return f, values, "dex approval"
+		// The gateway fixture provider's sign-in form (e2e/k8s/fixture/gatewayfixture).
+		case f.fields["username"] != nil && b.providerUser != "":
+			values := f.hidden()
+			values.Set("username", b.providerUser)
+			return f, values, "provider login"
+		}
+	}
+	return nil, nil, ""
+}
+
+// submit answers the page at page with the form choose picks.
 func (b *as1Browser) submit(ctx context.Context, page *url.URL, body []byte) (*http.Request, error) {
 	forms, err := parseForms(body)
 	if err != nil {
 		return nil, err
 	}
-	var (
-		chosen *pageForm
-		values url.Values
-		step   string
-	)
-	for _, f := range forms {
-		switch {
-		case f.fields["password"] != nil:
-			chosen, step, values = f, "dex login", f.hidden()
-			values.Set("login", b.login)
-			values.Set("password", b.password)
-		// ToolHive's consentPageTemplate (pkg/authserver/server/handlers/consent.go)
-		// posts a hidden handle with a decision=approve|deny button.
-		case f.hiddenValues.Has("handle"):
-			chosen, step, values = f, "as1 consent", f.hidden()
-			values.Set("decision", "approve")
-		case slices.Contains(f.submits, [2]string{"approval", "approve"}):
-			chosen, step, values = f, "dex approval", f.hidden()
-			values.Set("approval", "approve")
-		default:
-			continue
-		}
-		break
-	}
+	chosen, values, step := b.choose(page, forms)
 	if chosen == nil {
 		return nil, fmt.Errorf("GET %s%s: status 200 without a login, approval, or consent form: %.300s", page.Host, page.Path, body)
 	}
@@ -1133,7 +1646,8 @@ func (b *as1Browser) submit(ctx context.Context, page *url.URL, body []byte) (*h
 }
 
 // pageForm is one HTML form: its action (empty posts to the page), its
-// hidden inputs, the names of its other inputs, and its submit name/values.
+// hidden inputs and checked boxes, which a browser posts as they are (Dex's
+// remember_me), the names of its other inputs, and its submit name/values.
 type pageForm struct {
 	action       string
 	hiddenValues url.Values
@@ -1187,6 +1701,10 @@ func parseForms(body []byte) ([]*pageForm, error) {
 			switch {
 			case typ == "hidden":
 				current.hiddenValues.Add(attrs["name"], attrs["value"])
+			case typ == "checkbox":
+				if _, checked := attrs["checked"]; checked {
+					current.hiddenValues.Add(attrs["name"], cmp.Or(attrs["value"], "on"))
+				}
 			case typ == "submit" || (tok.Data == "button" && typ == ""):
 				current.submits = append(current.submits, [2]string{attrs["name"], attrs["value"]})
 			default:
@@ -1265,9 +1783,13 @@ func applySecretIn(ctx context.Context, namespace, name string, data map[string]
 }
 
 // as1DexConfig is Dex's configuration: HTTPS, the static alice/bob password
-// users of the suite's other Dex, and AS-1's confidential client. The
-// bcrypt hash is of the literal "password".
-func as1DexConfig(clientSecret string) string {
+// users of the suite's other Dex, and the confidential clients of AS-1 and
+// of the embedded gateway's AS-2. Sessions let a user who signed in through
+// AS-1 sign in through AS-2 without the password form again: Dex shares a
+// session only from the client the user signed in through first, so AS-1's
+// client shares it with AS-2's. The bcrypt hash is of the literal
+// "password".
+func as1DexConfig(clientSecret, as2ClientSecret string) string {
 	return fmt.Sprintf(`issuer: %s
 storage:
   type: memory
@@ -1279,11 +1801,20 @@ logger:
   level: debug
 oauth2:
   skipApprovalScreen: true
+sessions:
+  absoluteLifetime: 24h
+  validIfNotUsedFor: 1h
+  rememberMeCheckedByDefault: true
 staticClients:
   - id: %s
     name: mecak8s AS-1
     secret: %q
     redirectURIs: [%q]
+    ssoSharedWith: [%[6]s]
+  - id: %[6]s
+    name: mecak8s AS-2
+    secret: %[7]q
+    redirectURIs: [%[8]q]
 enablePasswordDB: true
 staticPasswords:
   - email: alice@example.com
@@ -1294,7 +1825,8 @@ staticPasswords:
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: bob
     userID: bob-uid
-`, as1DexIssuer, as1DexPort, as1DexClientID, clientSecret, as1Issuer+"/oauth/callback")
+`, as1DexIssuer, as1DexPort, as1DexClientID, clientSecret, as1Issuer+"/oauth/callback",
+		as2DexClientID, as2ClientSecret, as2Issuer+"/oauth/callback")
 }
 
 // as1DexManifests run Dex from the dex-as1 Secret, which holds its config and
@@ -1327,9 +1859,13 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dex
-          image: ghcr.io/dexidp/dex:v2.44.0
+          image: ghcr.io/dexidp/dex:v2.46.1
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/dex", "serve", "/etc/dex/config.yaml"]
+          env:
+            # Turns sessions on; the config's sessions block requires it.
+            - name: DEX_SESSIONS_ENABLED
+              value: "true"
           ports:
             - containerPort: 5554
           volumeMounts:
@@ -1367,6 +1903,83 @@ spec:
       port: 5554
       targetPort: 5554
 `
+
+// gatewayFixtureManifests run the gateway fixture as name in role, from the
+// Secret name, which holds its TLS pair and, for the provider, its client's
+// secret, and expose it on 8443.
+func gatewayFixtureManifests(name, role string) string {
+	args := []string{"--role", role, "--listen", ":8443", "--tls-cert", "/etc/fixture/tls.crt", "--tls-key", "/etc/fixture/tls.key"}
+	if role == "provider" {
+		args = append(args, "--client-id", gatewayProviderClientID, "--client-secret-file", "/etc/fixture/client-secret")
+	}
+	encoded, err := json.Marshal(args)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return fmt.Sprintf(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  labels:
+    app.kubernetes.io/name: %[1]s
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: %[1]s
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: %[1]s
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fixture
+          image: %[3]s
+          imagePullPolicy: IfNotPresent
+          args: %[4]s
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: cfg
+              mountPath: /etc/fixture
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            periodSeconds: 2
+      volumes:
+        - name: cfg
+          secret:
+            secretName: %[1]s
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+spec:
+  selector:
+    app.kubernetes.io/name: %[1]s
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+`, name, as1Namespace, gatewayFixtureImage, encoded)
+}
 
 func pemBlock(typ string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
