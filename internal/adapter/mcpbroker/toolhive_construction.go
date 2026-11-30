@@ -388,7 +388,7 @@ func as2DelegateClient(client ToolHiveBrokerClient, resource string) authserver.
 		TokenEndpointAuthMethod: oauthproto.TokenEndpointAuthMethodPrivateKeyJWT,
 		JWKSFile:                client.KeySetFile,
 		GrantTypes:              []string{oauthproto.GrantTypeTokenExchange, oauthproto.GrantTypeJWTBearer},
-		Scopes:                  []string{"openid"},
+		Scopes:                  []string{scopeOpenID},
 		Audiences:               []string{resource},
 		TokenExchange:           &authserver.DelegateClientTokenExchange{SelfIssuedSubjectTokens: authserver.SelfIssuedSubjectTokensRestricted},
 	}

@@ -126,7 +126,7 @@ func (g *gatewayCall) run(ctx context.Context) (session.ToolResult, string, erro
 		if !errors.As(err, &g.authErr) {
 			g.cause = failureCause(err)
 		}
-		return outcomeForAuthorization(err)
+		return outcomeForAuthorization(err, g.r.connectLink())
 	}
 	if !g.scope.ok {
 		return fail(outcomeIdentityUnavailable)
@@ -291,6 +291,7 @@ func (g *gatewayCall) send(ctx context.Context, auth identitybroker.Authorizatio
 		ArgumentsSHA256: g.hash,
 		SendBy:          auth.ExpiresAt,
 		HashArguments:   hashArguments,
+		ConnectOrigin:   gw.ConnectOrigin(),
 	})
 	g.attempts = append(g.attempts, a)
 	g.report(ctx, a)

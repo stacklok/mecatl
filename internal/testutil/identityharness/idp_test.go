@@ -127,6 +127,29 @@ func TestSignInNextAsSelectsTheNextSignInOnly(t *testing.T) {
 	}
 }
 
+// TestIdPGivesPairwiseSubjectsPerClient: once a client gets pairwise
+// subjects, its ID tokens name each user by a sub of that client's own, as
+// Entra ID does, while oid stays the user's.
+func TestIdPGivesPairwiseSubjectsPerClient(t *testing.T) {
+	h := newIdPHarness(t)
+	h.IdP.GivePairwiseSubjects(t, idpClientID)
+	body := idpSignIn(t, h, nil)
+	claims := jwt.MapClaims{}
+	idToken, _ := body["id_token"].(string)
+	if _, _, err := jwt.NewParser().ParseUnverified(idToken, claims); err != nil {
+		t.Fatal(err)
+	}
+	if want := identityharness.PairwiseSubject(identityharness.Alice, idpClientID); claims["sub"] != want || want == identityharness.Alice {
+		t.Fatalf("pairwise client's sub = %v, want %q", claims["sub"], want)
+	}
+	if claims["oid"] != identityharness.OID(identityharness.Alice) {
+		t.Fatalf("pairwise client's oid = %v, want Alice's", claims["oid"])
+	}
+	if identityharness.PairwiseSubject(identityharness.Alice, "other") == identityharness.PairwiseSubject(identityharness.Alice, idpClientID) {
+		t.Fatal("two clients share a pairwise subject")
+	}
+}
+
 // TestIdPIssuesARefreshTokenForOfflineConsentOnly: OIDC Core §11 offline
 // access needs the offline_access scope and prompt=consent together.
 func TestIdPIssuesARefreshTokenForOfflineConsentOnly(t *testing.T) {

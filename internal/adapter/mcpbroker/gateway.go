@@ -27,6 +27,10 @@ type Gateway interface {
 	Resource() string
 	// HTTPClient carries every request of a call.
 	HTTPClient() *http.Client
+	// ConnectOrigin is the origin, scheme://host[:port], of the gateway's
+	// authorization server, the only one a connect link the gateway sends
+	// with a URL elicitation is shown on.
+	ConnectOrigin() string
 	// Route returns the gateway server and the tool name the gateway routes
 	// for the model-visible tool name on backend. The server must be backend,
 	// the name operators and agent definitions use, and the tool must be
@@ -64,11 +68,14 @@ type embeddedGateway struct {
 	resource   string
 	client     *http.Client
 	listLimits mcpadapter.GatewayListLimits
+	// connectOrigin is AS-2's issuer's origin.
+	connectOrigin string
 }
 
 func (g embeddedGateway) Endpoint() string         { return g.endpoint }
 func (g embeddedGateway) Resource() string         { return g.resource }
 func (g embeddedGateway) HTTPClient() *http.Client { return g.client }
+func (g embeddedGateway) ConnectOrigin() string    { return g.connectOrigin }
 
 // Route returns backend and the name the vMCP advertises the tool under.
 func (embeddedGateway) Route(backend, modelVisibleName string) (string, string, error) {

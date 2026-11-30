@@ -557,13 +557,21 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
-without the user. A user connects their accounts by signing in at the gateway,
-for example by enrolling a protected server. Until they do, calls to servers
-whose provider they haven't connected fail without reaching them. During a
-user's first gateway sign-in, AS-2 asks them to approve each provider after the
-company IdP; canceling any provider fails the whole sign-in. Provider accounts
-connected before an upgrade that enables this are not read, so users connect
-them once more.
+without the user. A user who has never signed in at the gateway gets a connect
+link in the agent's tool error: `<AS2_ISSUER>/connect`, the same link for every
+user. Opening it first shows the gateway's own consent page, then signs the
+user in at the company IdP and asks them to approve each provider; canceling
+any provider fails the whole sign-in. The last page tells the user to go back
+and ask the agent to retry. Users can also connect by signing in at the gateway
+another way, for example by enrolling a protected server. Calls to servers
+whose provider a user hasn't connected fail without reaching them.
+
+The connect link connects whoever signs in through it, under their own company
+account. When the browser is signed in to the company IdP with another account
+than the one the user signs in to Mecatl with, the retry asks them to connect
+again. They sign out of that account in the browser and open the new link.
+Provider accounts connected before an upgrade that enables this are not read,
+so users connect them once more.
 
 Give each installation its own Redis database. The gateway stores provider
 tokens by user and provider under a fixed key prefix, so two installations

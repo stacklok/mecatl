@@ -165,6 +165,9 @@ type Service interface {
 	//     ReasonSessionClosed, closing the session;
 	//   - consent the gateway requires: CodeFailedPrecondition,
 	//     ReasonConsentRequired;
+	//   - a user the gateway's authorization server does not know, who has
+	//     never signed in at the gateway: CodeFailedPrecondition,
+	//     ReasonSubjectUnknown; the call is not retried with a new ID-JAG;
 	//   - a gateway token whose response does not carry the call entry the
 	//     broker sent (step (8a)): CodeInternal, ReasonCallEntryMissing when
 	//     the response has none, ReasonCallEntryMismatch when it has another;

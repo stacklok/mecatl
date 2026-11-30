@@ -49,10 +49,23 @@ var (
 
 // outcomeConnectionRequired is the tools/call answered with a URL
 // elicitation; link is the validated connect link, or empty.
-// Shortcut: a missing provider connection (URL elicitation) fails the call closed with its link; removed by #2537 (fail with a connect link) and #2592 (mcp_authorization_pending).
+// Shortcut: a missing provider connection (URL elicitation) fails the call closed with its link; removed by #2973 (connecting a provider on demand through the gateway's URL elicitation) and #2592 (mcp_authorization_pending).
 // Shortcut: requests the gateway sends during a call are declined; removed by #2821 (asking the user through multi round-trip requests).
 func outcomeConnectionRequired(server, link string) gatewayOutcome {
-	text := "MCP gateway call not run: connect your " + server + " account at the gateway, then retry"
+	return connectionRequired("connect your "+server+" account at the gateway", link)
+}
+
+// outcomeNeverSignedIn is a call refused because the gateway's
+// authorization server does not know the user, who has never signed in at
+// the gateway; link is the connect link, or empty. The link is unbound, so
+// the text tells the user what being asked again means.
+// Shortcut: a user who has never signed in at the gateway ends the call with this tool error carrying the connect link, not the mcp_authorization_pending outcome; removed by #2592.
+func outcomeNeverSignedIn(link string) gatewayOutcome {
+	return connectionRequired("sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link", link)
+}
+
+func connectionRequired(action, link string) gatewayOutcome {
+	text := "MCP gateway call not run: " + action + ", then retry"
 	if link != "" {
 		text += ": " + link
 	}
@@ -61,8 +74,8 @@ func outcomeConnectionRequired(server, link string) gatewayOutcome {
 
 // outcomeForAuthorization maps an error before any attempt was sent: from
 // the argument hash, the credential lookup, AuthorizeCall, or the send-once
-// claim.
-func outcomeForAuthorization(err error) gatewayOutcome {
+// claim. connectLink is the gateway's connect link, or empty.
+func outcomeForAuthorization(err error, connectLink string) gatewayOutcome {
 	var brokerErr *identitybroker.Error
 	switch {
 	case errors.Is(err, errNotIJSON), errors.Is(err, errCaseFoldedMembers), errors.Is(err, errArgumentsTooLarge):
@@ -93,9 +106,13 @@ func outcomeForAuthorization(err error) gatewayOutcome {
 		return outcomeUpstreamRevoked
 	case identitybroker.ReasonOwnerActionRequired:
 		return outcomeOwnerAction
-	// Shortcut: consent_required carries no approval link; removed by #2735 (the approval link).
+	// Shortcut: consent_required carries no approval link; removed by #2539 (the approval link).
 	case identitybroker.ReasonConsentRequired:
 		return outcomeConsentRequired
+	case identitybroker.ReasonSubjectUnknown:
+		// Same code as a missing provider connection; the log's broker_reason
+		// tells the two apart.
+		return outcomeNeverSignedIn(connectLink)
 	case identitybroker.ReasonSVIDExpired:
 		return outcomeSVIDExpired
 	}

@@ -361,10 +361,12 @@ const gatewaySettings = `mcp:
 //	  in it (IdentityBrokerAS1.AS2Trust), where      clock;
 //	  production trusts the AS-1 mecak8s hosts       TestHostedAS1GatewayCallFromFlags
 //	                                                 runs the hosted path
-//	Alice signs in at AS-2 in process, through     none: a test seam
-//	  a sign-in client only tests register
-//	  (MCPBrokerTestSeam), not through the
-//	  gateway's login
+//	Alice signs in at AS-2 in process, through     none: a test seam;
+//	  a sign-in client only tests register           TestIdentityBroker-
+//	  (MCPBrokerTestSeam), not through the           GatewayCallConnects-
+//	  gateway's connect link                         AUserWhoNeverSignedIn
+//	                                                 signs in through the
+//	                                                 connect link
 //	the embedded vMCP as the gateway, reached      #2812
 //	  in process
 //	Alice signs in at AS-2 through the company     none: settings take only
@@ -873,12 +875,44 @@ func serveGatewayIdentityBroker(t *testing.T, extraSettings string, extraArgs []
 // she signs in at AS-2, through the company IdP and the calendar's provider.
 func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
 	t.Helper()
+	return serveGatewayIdentityBrokerAt(t, nil, extraSettings, extraArgs, edit, calendar)
+}
+
+// gatewayHost is the gateway's host when a test serves it itself, on
+// loopback TLS: origin is its https origin. The MCP broker never reaches it:
+// the connect link's callback redeems nothing.
+type gatewayHost struct {
+	origin string
+}
+
+// serveGatewayIdentityBrokerAt is serveGatewayIdentityBrokerWith with the
+// gateway on host, when set, in place of broker.example: AS-2's issuer and
+// the MCP broker's callback are on host, Alice has never signed in at AS-2,
+// and the company IdP is as Entra ID is: it gives AS-2's registration a sub
+// of its own for each user (identityharness.PairwiseSubject), so AS-1 and
+// AS-2 both key users on oid, the identifying claim.
+func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
+	t.Helper()
+	as2Issuer, resource, callbackURL, subjectClaim := gatewayAS2Issuer, gatewayResource, gatewayCallbackURL, ""
+	if host != nil {
+		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
+		resource, subjectClaim = as2Issuer+"/mcp", "oid"
+	}
 	h := identityharness.New(t, identityharness.Options{})
-	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, gatewayAS2Issuer, gatewayResource)
+	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, as2Issuer, resource)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
 		d.IDJAGMaxLifetime = gatewayGrantLifetime
+		if subjectClaim != "" {
+			c.Upstream.SubjectClaim = subjectClaim
+		}
 	})
+	as2Trust := mcpbrokertest.Trust(t, mcpbrokertest.AS1{
+		Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h, SubjectClaim: subjectClaim,
+	}, as2Issuer)
+	if host != nil {
+		h.IdP.GivePairwiseSubjects(t, as2Trust.CompanyIdP.ClientID)
+	}
 	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl")}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
 	as1HTTP := a.HTTPClient()
@@ -887,7 +921,8 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 	t.Setenv(gatewayClientSecretEnv, "construction-only-secret")
 	settings := filepath.Join(t.TempDir(), "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(t.TempDir(), "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
-	if err := os.WriteFile(settings, []byte(strings.Replace(gatewaySettings, gatewaySigningKeyPlaceholder, signingKey, 1)+extraSettings), 0o600); err != nil {
+	gatewayed := strings.Replace(strings.Replace(gatewaySettings, gatewaySigningKeyPlaceholder, signingKey, 1), gatewayCallbackURL, callbackURL, 1)
+	if err := os.WriteFile(settings, []byte(gatewayed+extraSettings), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	caFile := h.WriteCACert(t, t.TempDir())
@@ -897,13 +932,11 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 		Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), HTTPClient: as1HTTP, ActorTokens: a.Server,
 		// The broker's client assertions stay on wall time, which AS-1 checks
 		// them against.
-		Now: func() time.Time { return time.Now().Add(time.Duration(gw.clockOffset.Load())) },
-		AS2Trust: mcpbrokertest.Trust(t, mcpbrokertest.AS1{
-			Issuer: a.Issuer(), JWKSURL: a.JWKSURL(), ActorIssuer: identitybroker.ActorIssuer(brokerTrustDomain), Harness: h,
-		}, gatewayAS2Issuer),
+		Now:      func() time.Time { return time.Now().Add(time.Duration(gw.clockOffset.Load())) },
+		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
-		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(gatewayAS2Issuer, "calendar")},
+		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, "calendar")},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
 			cfg.IdentityBrokerAuditFile = gw.auditFile
@@ -923,10 +956,13 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 	if err := built.MountMCPBrokerHandlers(mux); err != nil {
 		t.Fatalf("MountMCPBrokerHandlers: %v", err)
 	}
-	if calendar != nil {
-		mcpbrokertest.SignIn(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
-	} else {
-		mcpbrokertest.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	switch {
+	case host != nil:
+		// Alice has never signed in at AS-2.
+	case calendar != nil:
+		mcpbrokertest.SignIn(t, h, mux, as2Issuer, resource, identityharness.Alice)
+	default:
+		mcpbrokertest.SignInAtCompanyIdP(t, h, mux, as2Issuer, resource, identityharness.Alice)
 	}
 	gw.api, gw.built, gw.as1, gw.alice = api, built, faults, alice.Value()
 	return gw
@@ -1050,11 +1086,10 @@ func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
 	// AS-2 resolves only users signed in at it, so it refuses the ID-JAG
 	// (subject_unknown) until Alice signs in there: AS-2 trusted the hosted
 	// AS-1's ID-JAG, and only the user is unknown. The broker reports the
-	// refusal as INTERNAL, naming it in the detail.
-	var refused *identitybroker.Error
-	if _, err := call("op-1"); !errors.As(err, &refused) || refused.Code != identitybroker.CodeInternal ||
-		refused.Detail != identitybroker.NewServerRefusal(http.StatusBadRequest, "access_denied", "subject_unknown").Error() {
-		t.Fatalf("AuthorizeCall before Alice signed in at AS-2 = %v, want AS-2's 400 access_denied (subject_unknown)", err)
+	// refusal as a failed precondition, subject_unknown.
+	if _, err := call("op-1"); !errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "")) ||
+		!errors.Is(err, &identitybroker.Error{Code: identitybroker.CodeFailedPrecondition}) {
+		t.Fatalf("AuthorizeCall before Alice signed in at AS-2 = %v, want FAILED_PRECONDITION subject_unknown", err)
 	}
 	// Through the company IdP only, so AS-2 holds no calendar credential for
 	// her and the calendar's provider is never contacted.

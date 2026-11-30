@@ -632,8 +632,9 @@ func TestHostedAS1IssuesTheGatewaysIDJAGs(t *testing.T) {
 	s, cred, _ := g.open(t)
 	_, err := g.built.IdentityBroker.AuthorizeCall(t.Context(), g.call(s, cred))
 	// AS-2 cannot resolve a user not signed in at it: access_denied with
-	// subject_unknown, which the broker does not retry with a new ID-JAG.
-	wantBrokerError(t, err, identitybroker.CodeInternal, "")
+	// subject_unknown, which the broker reports as a failed precondition and
+	// does not retry with a new ID-JAG.
+	wantBrokerError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSubjectUnknown)
 	if redeemed := hb.as2.Requests(); len(redeemed) != 1 {
 		t.Fatalf("%d redemptions before Alice signs in at AS-2, want 1", len(redeemed))
 	} else if r := redeemed[0]; r.Status != http.StatusBadRequest || r.Code != "access_denied" ||
@@ -1195,6 +1196,7 @@ type resourceGateway struct{ endpoint, resource string }
 func (g resourceGateway) Endpoint() string                        { return g.endpoint }
 func (g resourceGateway) Resource() string                        { return g.resource }
 func (resourceGateway) HTTPClient() *http.Client                  { return http.DefaultClient }
+func (resourceGateway) ConnectOrigin() string                     { return "" }
 func (resourceGateway) Route(b, n string) (string, string, error) { return b, n, nil }
 func (resourceGateway) ListTools(context.Context, string, identitybroker.Token) ([]mcpbroker.GatewayTool, error) {
 	return nil, nil

@@ -153,9 +153,15 @@ type testGateway struct {
 	server string
 }
 
+// testGatewayConnectOrigin is the origin the test gateway keeps connect
+// links on.
+const testGatewayConnectOrigin = "https://gateway.example"
+
 func (g testGateway) Endpoint() string         { return g.endpoint }
 func (g testGateway) Resource() string         { return g.resource }
 func (g testGateway) HTTPClient() *http.Client { return g.client }
+func (testGateway) ConnectOrigin() string      { return testGatewayConnectOrigin }
+
 func (g testGateway) Route(backend, name string) (string, string, error) {
 	server, routed, err := embeddedGateway{}.Route(backend, name)
 	if g.server != "" {
@@ -287,6 +293,8 @@ type gatewayFixtureOptions struct {
 	agentToken  string
 	// routeServer, when set, is the server the gateway's Route names.
 	routeServer string
+	// connectLink is the runtime's connect link.
+	connectLink string
 }
 
 func newGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixture {
@@ -326,6 +334,9 @@ func newGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixture
 	}
 	f.wire = &gatewayTestTransport{base: h.HTTPClient().Transport}
 	harness.runtime.diag = f.diag
+	if opts.connectLink != "" {
+		harness.runtime.enableConnect(opts.connectLink, &oauthRoute{})
+	}
 	if !opts.noGateway {
 		WithGatewayCalls(
 			testGateway{endpoint: f.g.URL(), resource: f.g.URL(), client: &http.Client{Transport: f.wire, Timeout: 10 * time.Second}, server: opts.routeServer},
@@ -683,6 +694,8 @@ func TestGatewayCallURLElicitationFailsClosedWithLink(t *testing.T) {
 	for link, want := range map[string]string{
 		"https://gateway.example/connect/github": "MCP gateway call not run: connect your github account at the gateway, then retry: https://gateway.example/connect/github (code connection_required).",
 		"http://gateway.example/connect/github":  "MCP gateway call not run: connect your github account at the gateway, then retry (code connection_required).",
+		// A backend's link off the gateway's connect origin is dropped.
+		"https://evil.example/connect/github": "MCP gateway call not run: connect your github account at the gateway, then retry (code connection_required).",
 	} {
 		f := newGatewayFixture(t, gatewayFixtureOptions{})
 		f.g.MissingConnection("github", link)
@@ -692,6 +705,34 @@ func TestGatewayCallURLElicitationFailsClosedWithLink(t *testing.T) {
 		if err := f.claim(t, op); err != nil {
 			t.Fatalf("Claim after a refused call = %v, want released", err)
 		}
+	}
+}
+
+// TestGatewayCallForAUserWhoNeverSignedInAtTheGateway: the identity
+// broker's subject_unknown ends the call, unsent, with connection_required
+// carrying the runtime's connect link, the same for every user, and telling
+// the user what being asked again means; the log names the broker's reason.
+func TestGatewayCallForAUserWhoNeverSignedInAtTheGateway(t *testing.T) {
+	const link = "https://gateway.example/v1/mcp/broker/connect"
+	f := newGatewayFixture(t, gatewayFixtureOptions{connectLink: link})
+	f.auth.script = []error{identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "unknown")}
+	res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+	wantRow(t, res, err, outcomeNeverSignedIn(link))
+	if !strings.Contains(res.Content, link) {
+		t.Fatalf("result %q, want the connect link", res.Content)
+	}
+	if calls := f.g.Calls(); len(calls) != 0 {
+		t.Fatalf("gateway received %d requests", len(calls))
+	}
+	if n := len(f.auth.calls()); n != 1 {
+		t.Fatalf("AuthorizeCall called %d times, want 1", n)
+	}
+	if logs := f.diag.String(); !strings.Contains(logs, "codeconnection_required") || !strings.Contains(logs, "broker_reasonsubject_unknown") {
+		t.Fatalf("diagnostics %s, want connection_required with broker_reason subject_unknown", logs)
+	}
+	// Not sent, so the call goes through when the user retries.
+	if err := f.claim(t, operationID(gatewayTestSession, gatewayTestSession, "call-1")); err != nil {
+		t.Fatalf("Claim after a refused call = %v, want released", err)
 	}
 }
 
@@ -888,12 +929,26 @@ func TestGatewayOutcomeRows(t *testing.T) {
 		{agentcredential.ErrNoCredential, "identity_unavailable"},
 		{agentcredential.ErrDropped, "identity_unavailable"},
 	} {
-		if got := outcomeForAuthorization(c.err); got.code != c.want || !strings.HasSuffix(got.text, "(code "+c.want+").") {
+		if got := outcomeForAuthorization(c.err, ""); got.code != c.want || !strings.HasSuffix(got.text, "(code "+c.want+").") {
 			t.Errorf("outcomeForAuthorization(%v) = %+v, want %s", c.err, got, c.want)
 		}
 	}
 
 	const link = "https://gateway.example/connect"
+	// A user who has never signed in at the gateway gets connection_required
+	// with the connect link, worded for signing in and for being asked again;
+	// only that reason carries the link.
+	if got, want := outcomeForAuthorization(reason(identitybroker.ReasonSubjectUnknown), link), (gatewayOutcome{code: "connection_required",
+		text: "MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: " + link + " (code connection_required)."}); got != want {
+		t.Errorf("subject_unknown with a link = %+v, want %+v", got, want)
+	}
+	if got, want := outcomeForAuthorization(reason(identitybroker.ReasonSubjectUnknown), "").text,
+		"MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry (code connection_required)."; got != want {
+		t.Errorf("subject_unknown without a link = %q, want %q", got, want)
+	}
+	if got := outcomeForAuthorization(reason(identitybroker.ReasonConsentRequired), link); strings.Contains(got.text, link) {
+		t.Errorf("consent_required = %+v, want no connect link", got)
+	}
 	for _, c := range []struct {
 		name    string
 		last    mcpadapter.GatewayAttempt
@@ -1291,6 +1346,11 @@ func TestToolHiveProcessInstallsTheEmbeddedGateway(t *testing.T) {
 	if !ok || gw.Endpoint() != as2Resource(as2TestIssuer) || gotEndpoint != gw.Endpoint() || process.Gateway != gw ||
 		gw.Resource() != as2Resource(as2TestIssuer) || gw.Resource() != process.AS2.Resource || gw.HTTPClient() != client {
 		t.Fatalf("gateway = %+v (endpoint passed %q, process gateway %+v), AS-2 resource %q", process.Runtime.gateway, gotEndpoint, process.Gateway, process.AS2.Resource)
+	}
+	// Without AS-2's trust in AS-1 there is no connect link, but a backend's
+	// connect links are still shown only on AS-2's issuer's origin.
+	if gw.ConnectOrigin() != strings.TrimSuffix(as2TestIssuer, toolHiveBasePath) || process.Runtime.connectLink() != "" {
+		t.Fatalf("gateway connect origin %q, link %q; want AS-2's issuer's origin and no link", gw.ConnectOrigin(), process.Runtime.connectLink())
 	}
 	if server, routed, err := gw.Route("private", "mcp__private__echo"); server != "private" || routed != "private.echo" || err != nil {
 		t.Fatalf("Route = %q, %q, %v", server, routed, err)

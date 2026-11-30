@@ -97,6 +97,11 @@ type GatewayCallRequest struct {
 	// HashArguments computes the argument hash the authorization was issued
 	// for.
 	HashArguments func(json.RawMessage) (string, error)
+	// ConnectOrigin is the only origin, scheme://host[:port], a URL
+	// elicitation's connect link is kept on: the gateway's authorization
+	// server's, so a backend cannot plant a link of its own. A link on another
+	// origin, or any link when ConnectOrigin is empty, is dropped.
+	ConnectOrigin string
 
 	// hooks lets in-package tests change what is sent and received.
 	hooks gatewayHooks
@@ -174,7 +179,8 @@ type GatewayAttempt struct {
 	// reason is known.
 	Rejection GatewayRejection
 	// ConnectURL is the validated link of a URL elicitation, empty when the
-	// gateway sent none or an invalid one.
+	// gateway sent none, an invalid one, or one off the request's
+	// ConnectOrigin.
 	ConnectURL string
 	// DeclinedRequests counts the requests other than ping the gateway sent
 	// during the attempt, all declined.
@@ -344,6 +350,7 @@ type gatewayWire struct {
 	tool            string
 	argumentsSHA256 string
 	hash            func(json.RawMessage) (string, error)
+	connectOrigin   string
 	// sendBy is SendBy less gatewaySendMargin: no request is written after it
 	// until the tools/call has started.
 	sendBy time.Time
@@ -395,6 +402,7 @@ func newGatewayWire(req GatewayCallRequest, sendBy time.Time) *gatewayWire {
 		tool:            req.Tool,
 		argumentsSHA256: req.ArgumentsSHA256,
 		hash:            req.HashArguments,
+		connectOrigin:   req.ConnectOrigin,
 		sendBy:          sendBy,
 		cancelled:       make(chan struct{}),
 	}
@@ -613,7 +621,7 @@ func (w *gatewayWire) classify(a GatewayAttempt, res *mcpsdk.CallToolResult, cal
 		a.Outcome, a.Rejection = GatewayAttemptRefused, w.call.rejection
 	case w.reply != nil && w.reply.err != nil && w.reply.err.Code == mcpsdk.CodeURLElicitationRequired:
 		a.Outcome, a.Rejection = GatewayAttemptRefused, GatewayRejectionURLElicitation
-		a.ConnectURL = connectLink(w.reply.err.Data)
+		a.ConnectURL = connectLink(w.reply.err.Data, w.connectOrigin)
 	case w.reply != nil && w.reply.err != nil && notProcessed(w.reply.err.Code):
 		a.Outcome, a.rpcErr = GatewayAttemptCompleted, w.reply.err
 	case w.reply != nil && w.reply.err != nil: // such as -32603: the tool may have run
@@ -754,10 +762,11 @@ func hasBearerError(header, code string) bool {
 // connectLink returns the link of the first URL-mode elicitation in a
 // -32042 error's data, or "" when it is not an absolute https URL without
 // user information, at most 2048 bytes, made only of the characters RFC 3986
-// allows in a URI, and unchanged when parsed again. The link reaches the
-// model, so a backend must not be able to add words to it.
-// TODO(#2537): decide which origin the link must also be on (the vMCP's or AS-2's issuer's).
-func connectLink(data json.RawMessage) string {
+// allows in a URI, unchanged when parsed again, and on origin, the gateway's
+// authorization server's, which an empty origin never matches. The link
+// reaches the model and the user, so a backend must not be able to add words
+// to it or send the user elsewhere.
+func connectLink(data json.RawMessage, origin string) string {
 	type elicitation struct {
 		Mode string `json:"mode"`
 		URL  string `json:"url"`
@@ -777,7 +786,12 @@ func connectLink(data json.RawMessage) string {
 		return ""
 	}
 	u, err := url.Parse(link)
-	if err != nil || u.Scheme != httpsScheme || u.Host == "" || u.Opaque != "" || u.User != nil || u.String() != link {
+	if err != nil || u.Scheme != httpsScheme || u.Host == "" || u.Opaque != "" || u.User != nil || u.String() != link || origin == "" {
+		return ""
+	}
+	// Compared as origins: scheme and host case-insensitively, and a default
+	// port equal to none.
+	if want, err := url.Parse(origin); err != nil || urlOrigin(u) != urlOrigin(want) {
 		return ""
 	}
 	return link

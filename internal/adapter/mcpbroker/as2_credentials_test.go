@@ -2,8 +2,6 @@ package mcpbroker
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -402,46 +400,15 @@ func TestAS2KeysCredentialsByUserOnlyWithTheTrust(t *testing.T) {
 
 // TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential: with
 // AS-2's trust in AS-1, a user's login at the gateway, which signs them in
-// through the company IdP and the provider, still runs the MCP broker's
-// protected calls with the provider token it connected, and that is the
-// credential the user's gateway calls then read, as ID-JAGs naming the user
-// resolve to the user the login signed in.
+// through ToolHive's consent page, the company IdP and the provider, still
+// runs the MCP broker's protected calls with the provider token it
+// connected, and that is the credential the user's gateway calls then read,
+// as ID-JAGs naming the user resolve to the user the login signed in.
 func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing.T) {
 	as1 := startTrustedAS1(t)
-	h := as1.a.Harness
-	provider, backend := as2signin.NewTokenProvider(t, time.Hour), startBearerBackend(t)
-	mux := http.NewServeMux()
-	gateway := httptest.NewUnstartedServer(mux)
-	gateway.StartTLS()
-	t.Cleanup(gateway.Close)
-	roots := x509.NewCertPool()
-	roots.AddCert(gateway.Certificate())
-
-	callback := gateway.URL + "/callback"
-	issuer, _, _, err := AS2Endpoints(callback)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientID, secretFile, caFile := as2signin.RegisterAtIdP(t, h, issuer)
-	broker := newAS2BrokerClient(t)
-	profile := staticProtectedProfile("private")
-	profile.URL = backend.url
-	profile.OAuth.AuthorizationEndpoint, profile.OAuth.TokenEndpoint = provider.AuthorizationEndpoint, provider.TokenEndpoint
-	process, err := newToolHiveProcess(t.Context(), ToolHiveConfig{
-		CallbackURL: callback, Profiles: []ToolHiveProfile{profile}, BrokerClient: broker.config,
-		AS1Trust: &AS1Trust{
-			Issuer: as1.a.Issuer(), JWKSURL: as1.a.JWKSURL(), CAFile: caFile, AllowPrivateAddresses: true, ActorIssuer: as2TestActorIssuer,
-			CompanyIdP: AS2CompanyIdP{Issuer: h.IdP.Issuer(), ClientID: clientID, ClientSecretFile: secretFile, CAFile: caFile, AllowPrivateAddresses: true},
-		},
-	}, toolHiveProcessOptions{runtimeOptions: []Option{WithOAuthLoopbackForTest(t, roots)}, brokerHTTPClient: gateway.Client()})
-	if err != nil {
-		t.Fatalf("NewToolHiveProcess: %v", err)
-	}
-	t.Cleanup(func() { _ = process.Close() })
+	g := serveGateway(t, as1, true)
+	process := g.process
 	admitStaticForGenericAuthorizationTest(t, process)
-	if err := process.Handlers.Mount(mux, "/callback"); err != nil {
-		t.Fatalf("mount handlers: %v", err)
-	}
 
 	attached, _, err := process.Runtime.AttachSession(t.Context(), "as2-login")
 	if err != nil {
@@ -458,18 +425,12 @@ func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing
 	if err != nil {
 		t.Fatalf("PresentAuthorization: %v", err)
 	}
-	// The browser trusts the gateway and the company IdP.
-	browserRoots := roots.Clone()
-	if !browserRoots.AppendCertsFromPEM(readFile(t, caFile)) {
-		t.Fatal("the company IdP's CA certificate does not parse")
-	}
-	browser := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: browserRoots, MinVersion: tls.VersionTLS12}}}
+	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, presentation, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.IdP.SignInNextAs(identityharness.Alice)
-	response, err := oauthbrowser.Approve(browser, request)
+	response, err := oauthbrowser.Approve(g.browser(t, true), request)
 	if err != nil {
 		t.Fatalf("complete the login: %v", err)
 	}
@@ -477,16 +438,20 @@ func TestAS2GatewayLoginWithTheTrustConnectsTheGatewayCallsCredential(t *testing
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("callback status = %d", response.StatusCode)
 	}
-	connected := provider.LastIssued()
+	// The protected client is not exempt from ToolHive's consent page.
+	if n := g.consentPages.Load(); n != 1 {
+		t.Fatalf("AS-2 served %d consent pages during the login, want 1", n)
+	}
+	connected := g.provider.LastIssued()
 	if connected == "" {
 		t.Fatal("the login did not connect the provider")
 	}
 	if result, err := wrapped.Execute(t.Context(), call, tool.Environment{}); err != nil || result.IsError {
 		t.Fatalf("protected call through the vMCP after the login = (%+v, %v)", result, err)
 	}
-	token := echoGatewayToken(t, as1, broker, process.AS2, as1.alice, "op-after-login")
-	wantRan(t, "Alice's gateway call after her login", sendEcho(t, process.AS2.Resource, gateway.Client(), token, "op-after-login"))
-	if got, want := backend.calls(), []string{"Bearer " + connected, "Bearer " + connected}; !slices.Equal(got, want) {
+	token := echoGatewayToken(t, as1, g.broker, process.AS2, as1.alice, "op-after-login")
+	wantRan(t, "Alice's gateway call after her login", sendEcho(t, process.AS2.Resource, g.server.Client(), token, "op-after-login"))
+	if got, want := g.backend.calls(), []string{"Bearer " + connected, "Bearer " + connected}; !slices.Equal(got, want) {
 		t.Fatalf("the backend ran calls with %v, want the login's provider token on both paths", got)
 	}
 }

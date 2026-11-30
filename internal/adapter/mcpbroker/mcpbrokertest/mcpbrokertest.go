@@ -39,6 +39,9 @@ type AS1 struct {
 	ActorIssuer string
 	// Harness runs the company IdP AS-1 signs users in at.
 	Harness *identityharness.Harness
+	// SubjectClaim is the identifying claim AS-1 keys users on, which AS-2
+	// keys them on too; empty for sub.
+	SubjectClaim string
 }
 
 // Trust registers AS-2 at as2Issuer at the company IdP and returns AS-2's
@@ -54,7 +57,7 @@ func Trust(t testing.TB, as1 AS1, as2Issuer string) *mcpbroker.AS1Trust {
 		ActorIssuer: as1.ActorIssuer,
 		CompanyIdP: mcpbroker.AS2CompanyIdP{
 			Issuer: as1.Harness.IdP.Issuer(), ClientID: clientID, ClientSecretFile: secretFile,
-			CAFile: caFile, AllowPrivateAddresses: true,
+			SubjectClaim: as1.SubjectClaim, CAFile: caFile, AllowPrivateAddresses: true,
 		},
 	}
 }
