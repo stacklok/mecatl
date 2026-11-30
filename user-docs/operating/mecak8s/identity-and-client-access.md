@@ -544,6 +544,18 @@ again. Expect these effects of IdP policy at the gateway sign-in:
 - A conditional access or MFA policy that targets AS-2's application can
   prompt users during the gateway sign-in.
 
+AS-2 takes the company IdP and identifying claim from AS-1's
+`identityBroker.as1.upstream.issuer` and `identityBroker.subjectClaim`, and
+records both with each user's company identity. Changing either one gives every
+user a new gateway user, so users enroll and connect their providers again.
+An identity AS-2 stored before it began recording them gets the IdP and claim
+the next time its user signs in at the gateway. Until then, AS-2 accepts that
+identity under any IdP or claim, so a user at a new IdP whose value matches it
+is treated as its old user. Roll out this upgrade and a later IdP or claim
+change separately, and make the change after most users have signed in at the
+gateway once. Any user who has not signed in by then can still be matched to a
+user at the new IdP.
+
 AS-2 verifies AS-1's grants with the keys AS-1 publishes at
 `<ISSUER>/.well-known/jwks.json`, where `<ISSUER>` is
 `identityBroker.as1.issuer`. AS-2 fetches them over HTTPS from the `mecak8s`
