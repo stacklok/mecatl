@@ -581,9 +581,9 @@ dispatch and result `mecak8s` reports for each call attempt. When
 protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
-credentials only by issuer and token ID, never their values. Keep registration
-and delegation events at least as long as any event that refers to them:
-later events name them by their `audit_id`.
+credentials only by token ID, and issuer where recorded, never their values.
+Keep registration and delegation events at least as long as any event that
+refers to them: later events name them by their `audit_id`.
 
 The broker waits until a record is written before it opens a session, admits
 an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
