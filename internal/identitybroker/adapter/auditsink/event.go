@@ -16,18 +16,19 @@ import (
 	ib "github.com/stacklok/mecatl/internal/identitybroker"
 )
 
-// The Metadata.Extra keys of the profile.
+// The Metadata.Extra keys of the profile, which the broker core defines for
+// every producer.
 const (
-	ExtraProfile     = "mecatl.profile"
-	ExtraProvenance  = "mecatl.provenance"
-	ExtraOccurredAt  = "mecatl.occurred_at"
-	ExtraClock       = "mecatl.clock"
-	ExtraOperationID = "mecatl.operation_id"
-	ExtraAttemptID   = "mecatl.attempt_id"
-	ExtraSupersedes  = "mecatl.supersedes"
-	ExtraReplica     = "mecatl.replica"
-	ExtraDeployment  = "mecatl.deployment"
-	ExtraTrustDomain = "mecatl.trust_domain"
+	ExtraProfile     = ib.ExtraProfile
+	ExtraProvenance  = ib.ExtraProvenance
+	ExtraOccurredAt  = ib.ExtraOccurredAt
+	ExtraClock       = ib.ExtraClock
+	ExtraOperationID = ib.ExtraOperationID
+	ExtraAttemptID   = ib.ExtraAttemptID
+	ExtraSupersedes  = ib.ExtraSupersedes
+	ExtraReplica     = ib.ExtraReplica
+	ExtraDeployment  = ib.ExtraDeployment
+	ExtraTrustDomain = ib.ExtraTrustDomain
 )
 
 // unavailable is the value of an origin fact the sink was not given.

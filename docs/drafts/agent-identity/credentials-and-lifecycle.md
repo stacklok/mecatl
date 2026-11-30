@@ -136,7 +136,8 @@ sequenceDiagram
 
 The diagram follows the successful path. Other outcomes:
 
-- **No provider credential.** vMCP finds no stored GitHub credential for Alice and answers with an MCP URL-mode elicitation carrying its connect link. mecak8s's MCP client returns it as the existing `mcp_authorization_pending` outcome; the TUI or Studio opens the link and rechecks, and the parked run resumes.
+- **No provider credential.** vMCP finds no stored GitHub credential for Alice and answers with an MCP URL-mode elicitation carrying its connect link. mecak8s's MCP client returns it as the existing `mcp_authorization_pending` outcome; the TUI or Studio opens the link and rechecks, and the parked run resumes. The MCP client accepts that link only from AS-2's origin, so a backend cannot plant a connect link through its own elicitation response. A link from another origin is dropped, and the call ends as pending without the link. A listing for an unconnected server returns the sign-in tool instead, as the tool discovery paragraph in [MCP authorization](mcp-authorization.md) describes.
+- **Provider lapses after the list froze.** A call to a real tool whose provider connection has lapsed gets the same connect prompt on that call, not a refusal, when the server is pending and the caller may use it. The prompt uses up the call's token, so the retry needs a new token. The check that decides this is the same in the middleware and in the core, and the new path never reaches a backend.
 - **No consent link (external mode).** AS-2 refuses to redeem the ID-JAG. The broker refuses the authorization with the same pending outcome, and the URL first leads through AS-2's "Allow Mecatl" step.
 - **Denial or failure.** Any denial before dispatch prevents the provider call. Retrying requires authorization again.
 - **Unknown outcome.** If dispatch may have happened but no completion was observed, the outcome is unknown and is not replayed automatically.
@@ -869,6 +870,8 @@ client_assertion=<private_key_jwt for mecatl>
 4. Alice's upstream refresh token passes the [upstream re-check](#upstream-re-check), as in step (7) check 5.
 
 **Output.** A broker refresh token for `A57`, with the same response shape as session open. It expires no later than the schedule grant, and it names the schedule grant as its parent. AS-1 checks the parent on every use, so revoking the schedule grant stops the run's refresh token too. The broker stores it under `A57`. From here the run is an ordinary session: instances register to `A57`, and steps (6) to (9) apply unchanged. When the run ends, mecak8s closes `A57`, which revokes its refresh token.
+
+**Evidence.** The broker records the consent facts the run relies on: the schedule ID, the owner, the definition reference (source, name, and revision), the grant's horizon, and the `AuditID` of the schedule's current grant record. An investigator can read who authorized the run and until when from that one record, even after the grant record expires.
 
 **Failures.**
 

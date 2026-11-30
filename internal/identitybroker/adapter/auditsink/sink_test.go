@@ -892,3 +892,20 @@ func TestAnEndedContextWritesNothing(t *testing.T) {
 		t.Fatalf("wrote %d bytes for records whose context had ended", buf.Len())
 	}
 }
+
+// TestAnAppendedEventIsNotSynced pins that an event nothing waits on is
+// written without a sync of its own, while a broker record is synced.
+func TestAnAppendedEventIsNotSynced(t *testing.T) {
+	w := &syncingWriter{}
+	s := auditsink.New(w, auditsink.Origin{})
+	ev := audit.NewAuditEventWithID("rec_appended", "mecatl_api_request", audit.EventSource{Type: audit.SourceTypeNetwork}, audit.OutcomeSuccess, nil, "mecak8s")
+	if err := s.AppendEvent(t.Context(), ev); err != nil || w.syncs != 0 {
+		t.Fatalf("AppendEvent = %v with %d syncs, want written unsynced", err, w.syncs)
+	}
+	if err := s.Record(t.Context(), decision()); err != nil || w.syncs != 1 {
+		t.Fatalf("Record = %v with %d syncs, want one sync", err, w.syncs)
+	}
+	if n := strings.Count(w.String(), "\n"); n != 2 || !strings.Contains(w.String(), "rec_appended") {
+		t.Fatalf("output %q, want the appended event and the record", w.String())
+	}
+}
