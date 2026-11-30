@@ -586,6 +586,11 @@ finishes it in another browser, the user opens the link again. Provider
 accounts connected before an upgrade that enables this are not read, so users
 connect them once more.
 
+Give each installation its own Redis database. The gateway stores provider
+tokens by user and provider under a fixed key prefix, so two installations
+sharing one database, with the same company IdP and a server of the same name,
+would read and refresh each other's users' provider tokens.
+
 ### Keep the broker's keys out of sessions
 
 The broker reads its keys from files in the `mecak8s` pod, so it runs only
