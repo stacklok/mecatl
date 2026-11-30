@@ -52,6 +52,9 @@ on the Go toolchain version that `go.work` declares.
   fetches only the providers it uses.
 - **`adapters`** publishes the `jsonlstore` and `redisstore` stores and the
   `grpcdriver` remote store client.
+- **`environment/executionclient`** publishes the execution-provider client with its
+  generated `execution/v1` and `executor/v1` contracts, so hosts other than mecak8s
+  can run tools in provider-managed environments.
 - **Smaller modules** isolate narrow dependencies: `authn/oidc`,
   `environment/microvm`, `internal/adaptersupport`, the driver contracts, and the
   `integration/microvm` test harness. `agentdef` holds the agent definition format

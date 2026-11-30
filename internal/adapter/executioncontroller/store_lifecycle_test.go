@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 )
 
 func lifecycleEnvironment(now time.Time) *unstructured.Unstructured {

@@ -21,8 +21,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 )
 
 func requireProduction(t *testing.T) (string, string, context.Context, context.CancelFunc) {

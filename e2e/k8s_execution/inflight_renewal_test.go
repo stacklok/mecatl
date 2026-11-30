@@ -25,10 +25,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 )
 
 // The authorized catalog is read-only and independent of the active run lease.

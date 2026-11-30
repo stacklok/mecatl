@@ -29,9 +29,9 @@ import (
 	tuiClient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executorclient"
 )
 
 const namespace = "execution-qualification"

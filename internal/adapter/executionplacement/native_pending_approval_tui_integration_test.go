@@ -35,9 +35,9 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
 )
@@ -245,7 +245,7 @@ func TestNativePendingApprovalStartupRecovery(t *testing.T) {
 			if _, err := dyn.Resource(executioncontroller.ExecutionEnvironmentGVR).Namespace("ns").Create(ctx, envObj, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			executionFixture := executionclienttest.StartFixture(
+			executionFixture := executionprovidertest.StartFixture(
 				t,
 				controllerStore,
 				nil,

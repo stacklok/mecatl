@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
 )
 

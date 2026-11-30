@@ -15,25 +15,25 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	controller := executioncontroller.NewStore(dyn, "ns", profiles)
-	fixture := executionclienttest.StartFixture(t, controller, nil)
+	fixture := executionprovidertest.StartFixture(t, controller, nil)
 	defer fixture.Stop()
 	client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {

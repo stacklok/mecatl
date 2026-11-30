@@ -31,8 +31,8 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 )
 
 const (

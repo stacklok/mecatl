@@ -12,8 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/tool"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 )
 
 // Workspace is the file system the service serves.

@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/port"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 )
 
 // DefaultPolicyRecheckInterval bounds how long a forwarded call outlives a

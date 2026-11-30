@@ -1,7 +1,7 @@
-// Package executionenv defines the private, versioned host-side execution-provider protocol.
-// It is intentionally not part of the public Harness API.
+// Package executionenv defines the versioned host-side execution-provider protocol.
+// It is not part of the public Harness API.
 //
-//nolint:revive // Private protocol types are exported only across internal adapter packages.
+//nolint:revive // Protocol types are shared by the client and the provider.
 package executionenv
 
 import "time"

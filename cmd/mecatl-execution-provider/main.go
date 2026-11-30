@@ -22,11 +22,11 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func main() {

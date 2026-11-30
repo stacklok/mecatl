@@ -22,9 +22,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 )
 
 // ClientPolicy defines capabilities assigned to an authenticated provider client.

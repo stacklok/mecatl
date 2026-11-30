@@ -1127,7 +1127,8 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine
-            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1$
+            - github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1$
+            - github.com/stacklok/mecatl/environment/executionclient/executorclient$
             - github.com/stacklok/mecatl/internal/executorrpc
             - google.golang.org/grpc
             - google.golang.org/protobuf
@@ -1136,39 +1137,35 @@ linters:
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
             - pkg: syscall
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
-        # The execution-provider client stays reusable by any host (#3045);
-        # mecak8s placement lives in internal/adapter/executionplacement.
-        internal-adapter-executionclient:
+        # The published execution-provider client module (#3046) imports only
+        # engine, its own packages and gRPC; mecak8s placement lives in
+        # internal/adapter/executionplacement.
+        environment-executionclient:
           list-mode: strict
           files:
-            - '**/internal/adapter/executionclient/**.go'
-            - '!**/internal/adapter/executionclient/executionclienttest/**.go'
+            - '**/environment/executionclient/**.go'
+            - '!**/environment/executionclient/executionclienttest/**.go'
             - '!$test'
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine
-            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1$
-            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1$
-            - github.com/stacklok/mecatl/internal/executionenv$
-            - github.com/stacklok/mecatl/internal/executorrpc/executorclient$
+            - github.com/stacklok/mecatl/environment/executionclient
             - google.golang.org/grpc
             - google.golang.org/protobuf
-          deny:
-            - pkg: github.com/stacklok/mecatl/internal/adapter/server
-              desc: 'the execution client is host-neutral; placement goes in executionplacement'
-            - pkg: github.com/stacklok/mecatl/internal/creatediag
-              desc: 'the execution client is host-neutral; diagnostics go in executionplacement'
-        # executionclienttest serves an in-process provider; production code
-        # never imports it.
-        internal-adapter-executionclienttest-importers:
+        # The test fixtures serve certificates and an in-process provider;
+        # production code never imports them.
+        execution-client-test-fixture-importers:
           list-mode: lax
           files:
             - $all
             - '!$test'
-            - '!**/internal/adapter/executionclient/executionclienttest/**.go'
+            - '!**/environment/executionclient/executionclienttest/**.go'
+            - '!**/internal/adapter/executionprovidertest/**.go'
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest
+            - pkg: github.com/stacklok/mecatl/environment/executionclient/executionclienttest
               desc: 'execution client test support; production code never imports it'
+            - pkg: github.com/stacklok/mecatl/internal/adapter/executionprovidertest
+              desc: 'execution provider test support; production code never imports it'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
         internal-identitybroker-adapter-importers:
@@ -1586,6 +1583,7 @@ linters:
         path: contracts/gen/
     paths:
       - contracts/gen
+      - environment/executionclient/gen
       - third_party$
       - builtin$
       - examples$
@@ -1607,6 +1605,7 @@ formatters:
     generated: lax
     paths:
       - contracts/gen
+      - environment/executionclient/gen
       - third_party$
       - builtin$
       - examples$

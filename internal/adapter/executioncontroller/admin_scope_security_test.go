@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 )
 
 func scopedManifestClient(t *testing.T, uri string, admin bool, scope []string) securityClientManifest {

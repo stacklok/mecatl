@@ -8,9 +8,9 @@ import (
 	"slices"
 	"sort"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 )
 
 // templateBackend is opt-in. Without a versioned registry the private catalog

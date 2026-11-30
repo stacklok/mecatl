@@ -11,17 +11,17 @@ import (
 
 	"google.golang.org/grpc"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/fsconformance"
 	"github.com/stacklok/mecatl/engine/adapter/fstools"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
 	"github.com/stacklok/mecatl/internal/executorrpc/fileserver"
 	"github.com/stacklok/mecatl/internal/executorrpc/memexecutor"
@@ -50,7 +50,7 @@ func osfsExecutor(t *testing.T, root string) grpc.ClientConnInterface {
 func remoteExecutorEnvironment(t *testing.T) tool.Environment {
 	t.Helper()
 	executor := osfsExecutor(t, t.TempDir())
-	fx := executionclienttest.StartFixture(t, &integrationBackend{}, nil, executor)
+	fx := executionprovidertest.StartFixture(t, &integrationBackend{}, nil, executor)
 	t.Cleanup(fx.Stop)
 	return acquireRemoteRun(t, fx)
 }
@@ -92,12 +92,12 @@ func executorServicesEnvironment(
 		executorv1.RegisterFileServiceServer(s, files)
 		executorv1.RegisterCommandServiceServer(s, commands)
 	})
-	fx := executionclienttest.StartFixture(t, &integrationBackend{}, nil, executor)
+	fx := executionprovidertest.StartFixture(t, &integrationBackend{}, nil, executor)
 	t.Cleanup(fx.Stop)
 	return acquireRemoteRun(t, fx), files
 }
 
-func acquireRemoteRun(t *testing.T, fx executionclienttest.Fixture) tool.Environment {
+func acquireRemoteRun(t *testing.T, fx executionprovidertest.Fixture) tool.Environment {
 	t.Helper()
 	client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {

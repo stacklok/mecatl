@@ -7,8 +7,8 @@ import (
 
 	"google.golang.org/grpc"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 )
 
 // FileProxy is the provider's authorizing FileService: it checks each call and

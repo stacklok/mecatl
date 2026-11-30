@@ -29,10 +29,10 @@ import (
 	"google.golang.org/grpc/peer"
 	corev1 "k8s.io/api/core/v1"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 )
 
 type renewalTestIdentity struct {

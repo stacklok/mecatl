@@ -20,9 +20,8 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/environment/executionclient/executionclienttest"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 )
 
 type renewalServer struct {
@@ -65,6 +64,15 @@ func (s *renewalServer) ReleaseReference(
 	}
 	return &emptypb.Empty{}, nil
 }
+func serverTLS(cert tls.Certificate, clientCAs *x509.CertPool) *tls.Config {
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    clientCAs,
+	}
+}
+
 func writeRenewalPair(t *testing.T, f TLSFiles, leaf tls.Certificate, key *ecdsa.PrivateKey) {
 	t.Helper()
 	der, err := x509.MarshalECPrivateKey(key)
@@ -114,7 +122,7 @@ func TestReloadTLSDrainsVerifiedSameIdentityRPCs(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &renewalServer{started: make(chan string, 2), release: make(chan struct{}), serials: make(chan string, 4)}
-	grpcServer := grpc.NewServer(grpc.Creds(credentials.NewTLS(executioncontroller.TLSConfig(serverCert, roots))))
+	grpcServer := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS(serverCert, roots))))
 	executionv1.RegisterExecutionProviderServiceServer(grpcServer, svc)
 	go func() { _ = grpcServer.Serve(listener) }()
 	defer grpcServer.Stop()
@@ -263,7 +271,7 @@ func TestReloadTLSWithdrawsTrustDuringActiveRPC(t *testing.T) {
 	defer listener.Close()
 	svc := &renewalServer{started: make(chan string, 2), release: make(chan struct{}), serials: make(chan string, 4)}
 	defer close(svc.release)
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(executioncontroller.TLSConfig(serverCert, roots))))
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS(serverCert, roots))))
 	executionv1.RegisterExecutionProviderServiceServer(server, svc)
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()

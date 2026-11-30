@@ -45,8 +45,10 @@ clients: `driver/v1` is the protocol remote stores implement, `execution/v1` is 
 execution-provider protocol, and `executor/v1` is the file and command protocol that the
 execution provider and executors both implement.
 
-`task generate` runs `buf generate` twice: once into `contracts/gen/go` for the server
-and drivers, once into `sdk/typescript/src/gen` for the TypeScript SDK. CI regenerates
+`task generate` runs `buf generate` twice: once for Go, once into
+`sdk/typescript/src/gen` for the TypeScript SDK. Go output lands in `contracts/gen/go`,
+except `execution/v1` and `executor/v1`, which ship with their client in the standalone
+`environment/executionclient` module. CI regenerates
 and fails on any diff, so a proto change and its generated code always land together.
 Required-field annotations (`buf.validate`) document intent; the Go server enforces them.
 
@@ -92,6 +94,19 @@ and gRPC/HTTP endpoint changes. Specify how compatibility discovery stays
 reachable across the transition so old clients receive an actionable refusal.
 Add mismatch and transport-parity tests, and describe the upgrade in release notes.
 Changing only the version constant is insufficient.
+
+The execution-provider (`mecatl.execution.v1`) and executor (`mecatl.executor.v1`)
+protocols sit outside the Harness API and have no compatibility RPC: the protobuf package
+version is their major. Their published client module makes them consumed outside this
+repository, so the policy above applies to them too. Within `v1`, only additions are
+allowed, and `task lint:proto` runs `buf breaking` on both trees. A client that needs a
+newer operation detects it and refuses with an actionable error, as
+`CheckExecutorServices` does. Upgrade the provider first: a provider serves every older
+`v1` client, and a client release supports providers from the first Mecatl release
+containing its source revision onwards. A break needs a new package, such as
+`mecatl.execution.v2`, served alongside `v1` during the transition, and a new client
+module major. [Module compatibility](../../environment/executionclient/COMPATIBILITY.md)
+records each client release's minimum provider.
 
 Every PR affecting the wire contract must include an **API compatibility** statement:
 the assessment and rationale, major or feature changes, operator approval for any

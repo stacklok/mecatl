@@ -170,6 +170,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             agentdef/go.sum
             authn/oidc/go.sum
@@ -347,6 +348,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             environment/microvm/go.sum
 
@@ -624,6 +626,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             environment/microvm/go.sum
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -753,6 +756,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             agentdef/go.sum
             authn/oidc/go.sum
@@ -922,6 +926,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             agentdef/go.sum
             authn/oidc/go.sum
@@ -1817,6 +1822,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             agentdef/go.sum
             authn/oidc/go.sum

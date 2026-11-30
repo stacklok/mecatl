@@ -354,3 +354,5 @@ replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ../../contr
 replace github.com/stacklok/mecatl/internal/adaptersupport => ../../internal/adaptersupport
 
 replace github.com/stacklok/mecatl/agentdef => ../../agentdef
+
+replace github.com/stacklok/mecatl/environment/executionclient => ../../environment/executionclient

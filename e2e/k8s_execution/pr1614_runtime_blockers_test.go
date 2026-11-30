@@ -16,10 +16,10 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 	"github.com/stacklok/mecatl/internal/adapter/executionplacement"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T) {

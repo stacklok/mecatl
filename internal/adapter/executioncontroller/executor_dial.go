@@ -18,8 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executorclient"
 )
 
 var (

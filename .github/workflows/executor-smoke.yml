@@ -9,7 +9,7 @@ on:
       - build/execution-workload/**
       - cmd/mecatl-executor/**
       - internal/executionexecutor/**
-      - internal/executionenv/**
+      - environment/executionclient/executionenv/**
       - scripts/executor-smoke.sh
       - .github/workflows/executor-smoke.yml
   workflow_dispatch:

@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executorclient"
 )
 
 const authorityResolveRequestTimeout = 10 * time.Second

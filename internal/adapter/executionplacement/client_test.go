@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 type integrationBackend struct {
@@ -186,7 +186,7 @@ func TestProviderThroughRealGRPCSignedHandlerRefreshesAndReattachesExactly(t *te
 		stdout:  "ok\n\xff",
 		stderr:  "err\xe2",
 	}
-	fx := executionclienttest.StartFixture(t, backend, nil, executor.conn(t))
+	fx := executionprovidertest.StartFixture(t, backend, nil, executor.conn(t))
 	defer fx.Stop()
 	client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestProviderThroughRealGRPCSignedHandlerRefreshesAndReattachesExactly(t *te
 
 func TestReadOnlyFileCallsRenewAStaleClaimOnce(t *testing.T) {
 	backend := &integrationBackend{}
-	fx := executionclienttest.StartFixture(t, backend, nil, (&recordingExecutor{}).conn(t))
+	fx := executionprovidertest.StartFixture(t, backend, nil, (&recordingExecutor{}).conn(t))
 	t.Cleanup(fx.Stop)
 	ws := acquireRemoteRun(t, fx).Workspace()
 	backend.mu.Lock()
@@ -287,7 +287,7 @@ func TestConcurrentFileCallsReachTheExecutorTogether(t *testing.T) {
 	const calls = 4
 	release := make(chan struct{})
 	executor := &recordingExecutor{executed: make(chan executorCall, calls), release: release}
-	fx := executionclienttest.StartFixture(t, &integrationBackend{}, nil, executor.conn(t))
+	fx := executionprovidertest.StartFixture(t, &integrationBackend{}, nil, executor.conn(t))
 	t.Cleanup(fx.Stop)
 	ws := acquireRemoteRun(t, fx).Workspace()
 	done := make(chan error, calls)
@@ -314,7 +314,7 @@ func TestConcurrentFileCallsReachTheExecutorTogether(t *testing.T) {
 
 func TestConcurrentCreatesAndReplacesThroughTheProvider(t *testing.T) {
 	executor := osfsExecutor(t, t.TempDir())
-	fx := executionclienttest.StartFixture(t, &integrationBackend{}, nil, executor)
+	fx := executionprovidertest.StartFixture(t, &integrationBackend{}, nil, executor)
 	t.Cleanup(fx.Stop)
 	ws := acquireRemoteRun(t, fx).Workspace()
 	if _, err := ws.CreateFile(t.Context(), "shared.txt", []byte("base")); err != nil {
@@ -368,7 +368,7 @@ func TestConcurrentCreatesAndReplacesThroughTheProvider(t *testing.T) {
 func TestValidatePlacementRequiresExecutorServices(t *testing.T) {
 	for name, services := range map[string]bool{"current": true, "older provider": false} {
 		t.Run(name, func(t *testing.T) {
-			fx := executionclienttest.StartProvider(t, &integrationBackend{}, nil, services, nil)
+			fx := executionprovidertest.StartProvider(t, &integrationBackend{}, nil, services, nil)
 			t.Cleanup(fx.Stop)
 			client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 			if err != nil {

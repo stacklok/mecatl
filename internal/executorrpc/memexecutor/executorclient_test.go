@@ -1,7 +1,9 @@
-package executorclient_test
+package memexecutor_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -11,17 +13,15 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/fsconformance"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/environment/executionclient/executorclient"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
 	"github.com/stacklok/mecatl/internal/executorrpc/fileserver"
 	"github.com/stacklok/mecatl/internal/executorrpc/memexecutor"
 )
-
-const root = "/workspace"
 
 type fixture struct {
 	conn     *grpc.ClientConn
@@ -220,5 +220,22 @@ func TestEveryCallCarriesItsOwnRequestContext(t *testing.T) {
 		if !proto.Equal(got[i], sent[i]) {
 			t.Fatalf("call %d context = %v, want %v", i, got[i], sent[i])
 		}
+	}
+}
+
+func TestReadOverClientLimitFails(t *testing.T) {
+	files := memfs.NewWorkspace(root)
+	f := serve(t, files, nil)
+	ws := executorclient.NewWorkspace(f.conn, root, nil, executorclient.WithMaxFileBytes(8))
+	for name, size := range map[string]int{"fits": 8, "over": 9} {
+		if _, err := ws.CreateFile(t.Context(), name, bytes.Repeat([]byte("x"), size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := ws.Read(t.Context(), "fits"); err != nil || len(data) != 8 {
+		t.Fatalf("Read(fits) = %d bytes, %v", len(data), err)
+	}
+	if _, err := ws.Read(t.Context(), "over"); !errors.Is(err, executorclient.ErrLimitExceeded) {
+		t.Fatalf("Read(over) = %v, want ErrLimitExceeded", err)
 	}
 }

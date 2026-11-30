@@ -16,12 +16,12 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 type nativeContextInstructions string
@@ -65,7 +65,7 @@ func TestNativeBuildPreservesIndependentContext(t *testing.T) {
 				t.Setenv(key, t.TempDir())
 			}
 			backend := &contextPublicationBackend{failCommit: tc.failCommit}
-			fx := executionclienttest.StartFixture(t, backend, nil)
+			fx := executionprovidertest.StartFixture(t, backend, nil)
 			defer fx.Stop()
 			client, err := executionclient.New(fx.Endpoint, fx.ClientTLS)
 			if err != nil {

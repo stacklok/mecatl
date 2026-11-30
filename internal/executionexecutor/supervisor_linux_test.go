@@ -22,7 +22,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/internal/executorrpc/commandconformance"
 	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
 )

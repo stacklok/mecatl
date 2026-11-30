@@ -23,12 +23,12 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 // Keep admission and reference mutations real; control only readiness and lost
@@ -142,7 +142,7 @@ func TestSelectedTemplateListThenDeprecationRejectsAtAllocationSeam(t *testing.T
 		dyn:   dyn,
 	}
 	backend.admission.Store(backend.Store)
-	fixture := executionclienttest.StartFixture(t, backend, nil)
+	fixture := executionprovidertest.StartFixture(t, backend, nil)
 	defer fixture.Stop()
 	client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {
@@ -206,7 +206,7 @@ func TestSelectedTemplateAmbiguousPublicationRetainsReferenceAndRecovers(t *test
 				}
 				backend.admission.Store(backend.Store)
 				backend.loseCommit.Store(failure != "session_published")
-				fixture := executionclienttest.StartFixture(t, backend, nil, executor)
+				fixture := executionprovidertest.StartFixture(t, backend, nil, executor)
 				defer fixture.Stop()
 				client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 				if err != nil {

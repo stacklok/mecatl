@@ -43,6 +43,7 @@ require (
 	github.com/stacklok/mecatl/authn/oidc v0.4.0
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
 	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/environment/executionclient v0.0.0-00010101000000-000000000000
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0
 	github.com/stacklok/mecatl/provider/openai v0.3.1
@@ -364,3 +365,5 @@ replace github.com/stacklok/mecatl/provider/openaichat => ./provider/openaichat
 replace github.com/stacklok/mecatl/provider/ssefilter => ./provider/ssefilter
 
 replace github.com/stacklok/mecatl/agentdef => ./agentdef
+
+replace github.com/stacklok/mecatl/environment/executionclient => ./environment/executionclient

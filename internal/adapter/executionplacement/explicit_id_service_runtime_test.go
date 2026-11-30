@@ -26,12 +26,12 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient/executionclienttest"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/executionprovidertest"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 type initialCreateBarrierStore struct {
@@ -97,7 +97,7 @@ func TestServiceExplicitIDConcurrentMismatchCannotAbortPersistedWinner(t *testin
 			dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 			profiles := explicitIDProfiles(t)
 			controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
-			fixture := executionclienttest.StartFixture(t, controllerStore, nil)
+			fixture := executionprovidertest.StartFixture(t, controllerStore, nil)
 			defer fixture.Stop()
 			client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 			if err != nil {
@@ -190,7 +190,7 @@ func TestServiceExplicitIDPrepublicationFailureCannotAbortPersistedWinner(t *tes
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	profiles := explicitIDProfiles(t)
 	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
-	fixture := executionclienttest.StartFixture(t, controllerStore, nil)
+	fixture := executionprovidertest.StartFixture(t, controllerStore, nil)
 	defer fixture.Stop()
 	client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {
@@ -277,7 +277,7 @@ func TestServiceExplicitIDRetryReusesRemoteAllocationAcrossRestartAndConcurrency
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{executioncontroller.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	controllerStore := executioncontroller.NewStore(dyn, "ns", profiles)
-	fixture := executionclienttest.StartFixture(t, controllerStore, nil)
+	fixture := executionprovidertest.StartFixture(t, controllerStore, nil)
 	defer fixture.Stop()
 	client, err := executionclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {

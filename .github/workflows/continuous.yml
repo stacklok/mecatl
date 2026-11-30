@@ -163,6 +163,7 @@ jobs:
             engine/go.sum
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
+            environment/executionclient/go.sum
             adapters/go.mod
             agentdef/go.sum
             authn/oidc/go.sum

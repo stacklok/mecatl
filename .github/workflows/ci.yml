@@ -1027,6 +1027,9 @@ jobs:
       - name: go build (OIDC authn module)
         run: cd authn/oidc && go build ./...
 
+      - name: go build (execution client module)
+        run: cd environment/executionclient && go build ./...
+
       - name: go build (microVM module)
         if: needs.changes.outputs.microvm_relevant == 'true'
         run: cd environment/microvm && go build ./...
@@ -1416,6 +1419,12 @@ jobs:
       - name: golangci-lint (OIDC authn module)
         run: cd authn/oidc && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
+      - name: golangci-lint (execution client module)
+        run: >-
+          cd environment/executionclient &&
+          golangci-lint run --config ../../.golangci.yml --allow-parallel-runners
+          --timeout=10m ./...
+
       - name: golangci-lint (microVM module)
         if: needs.changes.outputs.microvm_relevant == 'true'
         run: cd environment/microvm && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...
@@ -1718,6 +1727,13 @@ jobs:
         run: |
           set -o pipefail
           cd authn/oidc && govulncheck -format json ./... \
+            | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
+
+      - name: govulncheck (execution client module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd environment/executionclient && govulncheck -format json ./... \
             | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
 
       # provider/ submodules — each its own module; scan against its

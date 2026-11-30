@@ -1,7 +1,8 @@
-// Package executionclient implements the private mTLS client of the independently
-// deployed Kubernetes execution provider.
+// Package executionclient implements the mTLS client of an independently deployed
+// execution provider, such as mecatl-execution-provider on Kubernetes. Provider
+// and client pairing: COMPATIBILITY.md.
 //
-//nolint:revive // Private protocol methods are intentionally explicit across adapter boundaries.
+//nolint:revive // Protocol methods are intentionally explicit across host boundaries.
 package executionclient
 
 import (
@@ -27,14 +28,13 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
-	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
+	executionv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/execution/v1"
+	executorv1 "github.com/stacklok/mecatl/environment/executionclient/gen/mecatl/executor/v1"
 )
 
 const remoteRoot = "/workspace"
 
-// TLSFiles names the runtime-only mTLS material mounted into mecak8s.
 // TLSFiles names a complete mTLS projection. ServerName explicitly pins the
 // verified DNS identity when the dial address is a local port-forward; empty
 // uses the endpoint hostname for TLS verification.

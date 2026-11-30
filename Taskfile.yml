@@ -53,6 +53,7 @@ vars:
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
+    - environment/executionclient
     - environment/microvm
     - integration/microvm
     - provider/ssefilter
@@ -121,6 +122,8 @@ tasks:
       # authn/oidc is the opt-in caller-identity adapter module,
       # separate from both the dependency-free engine and provider modules.
       - cd authn/oidc && go build ./...
+      # environment/executionclient is the published execution-provider client.
+      - cd environment/executionclient && go build ./...
       # environment/microvm is the opt-in local microVM runtime module.
       # It remains isolated from the root and engine dependency graphs.
       - cd environment/microvm && go build ./...
@@ -655,6 +658,12 @@ tasks:
     cmds:
       - '{{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}{{if .RACE}}{{.RACE_CGO}} {{end}}go test -mod=readonly {{if .TEST_GOWORK}}-timeout=20m {{end}}{{.RACE}} -tags=microvm_dev ./internal/adapter/microvmmanager ./cmd/mecated ./cmd/mecatui'
 
+  test:executionclient-standalone:
+    desc: Prove the execution-provider client module builds and tests with GOWORK=off.
+    cmds:
+      - cd environment/executionclient && GOWORK=off go build ./...
+      - cd environment/executionclient && GOWORK=off go test ./...
+
   test:microvm-standalone:
     desc: Prove the opt-in microVM module builds and tests with GOWORK=off.
     cmds:
@@ -1126,6 +1135,9 @@ tasks:
       - cd authn/oidc && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/authn-oidc.out -covermode=atomic ./...
       - go tool cover -func=coverage/authn-oidc.out
       - go tool cover -html=coverage/authn-oidc.out -o coverage/authn-oidc.html
+      - >-
+        cd environment/executionclient && {{.RACE_CGO}} go test -race
+        -coverprofile=../../coverage/environment-executionclient.out -covermode=atomic ./...
       - cd environment/microvm && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/environment-microvm.out -covermode=atomic ./...
       - go tool cover -func=coverage/environment-microvm.out
       - go tool cover -html=coverage/environment-microvm.out -o coverage/environment-microvm.html
@@ -1182,6 +1194,9 @@ tasks:
       # authn/oidc and environment/microvm are separate opt-in adapter modules,
       # sharing the root config.
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - >-
+        cd environment/executionclient &&
+        "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd integration/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       # provider/ submodules — each its own module; sharing the ROOT
@@ -1221,6 +1236,10 @@ tasks:
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
+      - cmd: >-
+          set -o pipefail; cd environment/executionclient &&
+          go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... |
+          go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       # provider/ submodules — each its own module; scan against its
       # own go.mod so the provider library's closure is checked independently.
@@ -1242,6 +1261,9 @@ tasks:
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
+      - >-
+        cd environment/executionclient &&
+        "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/ssefilter && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/anthropic && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
@@ -1363,7 +1385,8 @@ tasks:
       - task: generate:data
       # Regenerates the gRPC contracts — the harness API (contracts/proto/
       # mecatl/v1) AND the store-driver protocol (contracts/proto/mecatl/
-      # driver/v1) — into contracts/gen (never hand-edit the output). The buf
+      # driver/v1) — into contracts/gen, and the execution protocols into
+      # environment/executionclient/gen (never hand-edit the output). The buf
       # invocation mirrors the downstream consumer's house setup (buf generate against the
       # repo-root buf.gen.yaml writing into contracts/gen); the existence
       # guard keeps `task ci` working on a partial checkout.
@@ -1381,18 +1404,20 @@ tasks:
       - task: docs:configref
 
   lint:proto:
-    desc: Run buf lint and, once the base ref has it, buf breaking on the executor protocol (BUF_AGAINST_REF, default main)
+    desc: Lint the executor protocol; check both execution protocols for breaks (BUF_AGAINST_REF)
     vars:
       PROTO_PATH: contracts/proto/mecatl/executor
       AGAINST_REF: '{{.BUF_AGAINST_REF | default "main"}}'
     cmds:
       - buf lint --path {{.PROTO_PATH}}
-      - cmd: |
-          if ! git cat-file -e "{{.AGAINST_REF}}:{{.PROTO_PATH}}" 2>/dev/null; then
-            echo "skip buf breaking: {{.PROTO_PATH}} is absent at {{.AGAINST_REF}}"
+      # environment/executionclient publishes clients of both trees.
+      - for: [contracts/proto/mecatl/executor, contracts/proto/mecatl/execution]
+        cmd: |
+          if ! git cat-file -e "{{.AGAINST_REF}}:{{.ITEM}}" 2>/dev/null; then
+            echo "skip buf breaking: {{.ITEM}} is absent at {{.AGAINST_REF}}"
             exit 0
           fi
-          buf breaking --against ".git#ref={{.AGAINST_REF}}" --path {{.PROTO_PATH}}
+          buf breaking --against ".git#ref={{.AGAINST_REF}}" --path {{.ITEM}}
 
   docs:configref:
     desc: Regenerate the committed config-init skeleton + rendered configuration reference from the permconfig schema

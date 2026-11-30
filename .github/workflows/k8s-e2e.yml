@@ -61,9 +61,8 @@ on:
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
       - internal/adapter/executioncontroller/**
-      - internal/adapter/executionclient/**
+      - environment/executionclient/**
       - internal/adapter/executionplacement/**
-      - internal/executionenv/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
       - deploy/mecatl-execution-kind/**
@@ -99,9 +98,8 @@ on:
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
       - internal/adapter/executioncontroller/**
-      - internal/adapter/executionclient/**
+      - environment/executionclient/**
       - internal/adapter/executionplacement/**
-      - internal/executionenv/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
       - deploy/mecatl-execution-kind/**
@@ -261,7 +259,11 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum', 'adapters/go.sum', 'internal/adaptersupport/go.sum', 'contracts/gen/go/mecatl/driver/go.sum') }}
+          key: >-
+            k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{
+            steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum',
+            'adapters/go.sum', 'internal/adaptersupport/go.sum',
+            'contracts/gen/go/mecatl/driver/go.sum', 'environment/executionclient/go.sum') }}
           restore-keys: |
             k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0

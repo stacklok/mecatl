@@ -121,6 +121,8 @@ irrelevant() {
           return 1 ;;
         README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|authn/*|provider/*|contracts/*|deploy/*|examples/*|perf/*|cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|internal/adapter/*|internal/apicheck/*|internal/buildinfo/*|internal/codex/*|internal/fixture/*|internal/test/*)
           return 0 ;;
+        environment/executionclient/*)
+          return 0 ;;
       esac
       return 1
       ;;

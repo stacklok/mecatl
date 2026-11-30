@@ -4,6 +4,15 @@ managed:
   override:
     - file_option: go_package_prefix
       value: github.com/stacklok/mecatl/contracts/gen/go
+    # The execution-provider and executor contracts ship in the standalone
+    # environment/executionclient module with their client. This supersedes
+    # their source go_package, which buf breaking keeps unchanged.
+    - file_option: go_package_prefix
+      path: mecatl/execution
+      value: github.com/stacklok/mecatl/environment/executionclient/gen
+    - file_option: go_package_prefix
+      path: mecatl/executor
+      value: github.com/stacklok/mecatl/environment/executionclient/gen
   # protovalidate publishes its own canonical Go module path; managed-mode
   # go_package rewriting would clobber it. Keep managed mode on for our protos
   # and off for the protovalidate module.
@@ -14,12 +23,13 @@ plugins:
   # Standard protocolbuffers/go output is enough: protovalidate annotations
   # are read from message descriptors at runtime, so no validate-go codegen
   # plugin is required. Versions mirror the downstream consumer's house setup.
+  # module= places each file at its go_package path below the repository root.
   - remote: buf.build/protocolbuffers/go:v1.36.4
-    out: contracts/gen/go
+    out: .
     opt:
-      - paths=source_relative
+      - module=github.com/stacklok/mecatl
   - remote: buf.build/grpc/go:v1.5.1
-    out: contracts/gen/go
+    out: .
     opt:
-      - paths=source_relative
+      - module=github.com/stacklok/mecatl
       - require_unimplemented_servers=true

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/environment/executionclient"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 )
 
 func TestKindExecutionProductionScopedAdministrator(t *testing.T) {

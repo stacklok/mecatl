@@ -24,8 +24,8 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/environment/executionclient/executionenv"
 	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 // Last in the serial production suite: security rotation shares this
