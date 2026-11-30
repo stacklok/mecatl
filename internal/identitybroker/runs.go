@@ -53,7 +53,8 @@ type runLedger struct {
 	// the record of its earlier report. It is forgotten when mecak8s closes
 	// that incarnation of the host session, as when it is deleted, or closes
 	// its current broker session itself, after which nothing reports the
-	// delegations again.
+	// delegations again; an incarnation whose close never reaches the broker
+	// keeps its entry, as the ledger's other records are kept.
 	previous map[hostIncarnation]*delegationRecords
 }
 
