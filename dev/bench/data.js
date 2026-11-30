@@ -418896,6 +418896,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796038611900,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "676805dc10168b0767288f98b2d1a2c1a06d81ae",
+          "message": "feat(mecak8s): record API requests and session ownership checks, and name the run in gateway trace headers (#3026)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T08:25:35-05:00",
+          "tree_id": "562d6780c405c0ca712221925f84668a8cff6238",
+          "url": "https://github.com/stacklok/mecatl/commit/676805dc10168b0767288f98b2d1a2c1a06d81ae"
+        },
+        "date": 1796045957805,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -604180,6 +604214,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796045953740,
+  "lastUpdate": 1796045958897,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
