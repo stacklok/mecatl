@@ -218,8 +218,8 @@ type apiRequestData struct {
 	Code      string `json:"code,omitempty"`
 	Transport string `json:"transport"`
 	// AccessToken is the verified access token's (iss, jti), never its
-	// value; the broker's session open names the token it converted the
-	// same way.
+	// value. Its jti matches data.source_jti on the broker's successful
+	// session open of kind "converted" for the same token.
 	AccessToken *tokenRef `json:"access_token,omitempty"`
 }
 

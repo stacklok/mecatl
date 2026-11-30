@@ -689,9 +689,14 @@ func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		requests := map[string]auditLine{}
+		converted := map[string]bool{}
 		var created, refused, owned bool
+		var createToken string
 		var checks []auditLine
 		for _, ev := range readAuditFile(t, path) {
+			if ev.Type == identitybroker.TypeSessionOpen && ev.Outcome == "success" && ev.Data.Kind == string(identitybroker.OpenConverted) {
+				converted[ev.Data.SourceJTI] = true
+			}
 			if ev.Component != apiaudit.Component {
 				continue
 			}
@@ -707,7 +712,7 @@ func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
 						provenance[identitybroker.SubjectUserID] != "verified" {
 						t.Fatalf("Alice's create request %+v, want her owner identity and AS-1's subject and client, verified", ev)
 					}
-					created = true
+					created, createToken = true, ev.Data.AccessToken.ID
 				case ev.Outcome == "denied":
 					if len(ev.Subjects) != 0 || ev.Data.Code != "bearer_rejected" {
 						t.Fatalf("refused request %+v, want no subjects and bearer_rejected", ev)
@@ -726,11 +731,13 @@ func wantMecak8sRecords(t *testing.T, path, issuer, id string) {
 			}
 			owned = true
 		}
-		if created && refused && owned {
+		// The request joins the broker's open that converted its token.
+		joined := createToken != "" && converted[createToken]
+		if created && refused && owned && joined {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("mecak8s's records: create %v, refused %v, ownership %v; want all", created, refused, owned)
+			t.Fatalf("mecak8s's records: create %v, refused %v, ownership %v, joined to its converting open %v; want all", created, refused, owned, joined)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

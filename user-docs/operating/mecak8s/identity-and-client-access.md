@@ -693,11 +693,14 @@ the request succeeded:
   request first.
 
 An admitted request's `data.access_token.jti` matches `data.source_jti` on the
-broker's `mecatl_session_open` that converted the same token. One token covers
-many requests, so many requests can match one session open:
+broker's successful `mecatl_session_open` with `data.kind` `converted`, the
+open that converted the same token. Refused opens and later opens with the same
+token carry that `source_jti` too, so match only the converting open. One
+token covers many requests, so many requests can match one session open:
 
 ```sh
-jq -s '(map(select(.type == "mecatl_session_open")) | INDEX(.data.source_jti)) as $open
+jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
+                   and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
        | map(select(.type == "mecatl_api_request" and .outcome == "success"))
        | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
 ```

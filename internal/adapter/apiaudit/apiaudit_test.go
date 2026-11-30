@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	ib "github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
 
@@ -370,5 +372,59 @@ func TestAFailedWriteIsReportedWithoutItsContent(t *testing.T) {
 	}
 	if strings.Contains(msgs, "private-title") || strings.Contains(msgs, owner.Subject) {
 		t.Fatalf("diagnostics = %q hold the event's content", msgs)
+	}
+}
+
+// profileSubjects is every Subjects key the audit profile defines.
+var profileSubjects = []string{
+	ib.SubjectUserIssuer, ib.SubjectUserID, ib.SubjectOwnerIssuer, ib.SubjectOwnerID,
+	ib.SubjectUserClientID, ib.SubjectUserClientIssuer, ib.SubjectWorkloadIssuer, ib.SubjectWorkloadSubject,
+	ib.SubjectAgentSPIFFEID, ib.SubjectAgentActorID, ib.SubjectAgentInstanceRef,
+	ib.SubjectRunOwnerIssuer, ib.SubjectRunOwnerID,
+}
+
+// TestEventsUseOnlyTheProfilesSubjectKeys stands in for the sink's profile
+// checks, which AppendEvent does not run: each event's Subjects and
+// provenance use only keys of its type that the profile defines, every key
+// of the type carries a mark, and a mark is verified or unavailable.
+func TestEventsUseOnlyTheProfilesSubjectKeys(t *testing.T) {
+	for typ, keys := range subjectKeys {
+		for _, k := range keys {
+			if !slices.Contains(profileSubjects, k) {
+				t.Errorf("%s records subject %q, which the profile does not define", typ, k)
+			}
+		}
+	}
+	r, buf, _ := newRecorder(t)
+	admitted := r.APIRequest(Request{
+		Transport: "grpc", Method: "/m", Outcome: audit.OutcomeSuccess, Owner: owner,
+		Token: TokenIdentity{Issuer: "https://as1.example.com", Subject: "u-1", ClientID: "mecatui", ID: "at-1"},
+	})
+	r.APIRequest(Request{Transport: "http", Method: "GET", Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
+	r.SessionOwnership(session.WithPrincipal(WithRequest(t.Context(), admitted), owner), "sess-1", false)
+	lines := written(t, r, buf)
+	if len(lines) != 3 {
+		t.Fatalf("%d lines, want 3", len(lines))
+	}
+	for _, l := range lines {
+		typ, _ := l["type"].(string)
+		keys := subjectKeys[typ]
+		subjects, _ := l["subjects"].(map[string]any)
+		for k := range subjects {
+			if !slices.Contains(keys, k) {
+				t.Errorf("%s carries subject %q outside its keys %v", typ, k, keys)
+			}
+		}
+		provenance, _ := extra(t, l)[auditsink.ExtraProvenance].(map[string]any)
+		if len(provenance) != len(keys) {
+			t.Errorf("%s provenance %v, want a mark for each of %v", typ, provenance, keys)
+		}
+		for _, k := range keys {
+			mark := provenance[k]
+			_, present := subjects[k]
+			if (present && mark != string(ib.ProvenanceVerified)) || (!present && mark != string(ib.ProvenanceUnavailable)) {
+				t.Errorf("%s subject %q present=%v marked %v", typ, k, present, mark)
+			}
+		}
 	}
 }
