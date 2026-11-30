@@ -29,10 +29,38 @@ type TemplateDefinition struct {
 
 // TemplateRevision is one immutable execution definition and its lifecycle policy.
 type TemplateRevision struct {
-	Execution  ProfileSpec     `yaml:"execution"`
-	Deprecated bool            `yaml:"deprecated,omitempty"`
-	Revoked    bool            `yaml:"revoked,omitempty"`
-	Display    TemplateDisplay `yaml:"display,omitempty"`
+	Execution          ProfileSpec        `yaml:"execution"`
+	Deprecated         bool               `yaml:"deprecated,omitempty"`
+	Revoked            bool               `yaml:"revoked,omitempty"`
+	WorkspaceRetention WorkspaceRetention `yaml:"workspaceRetention,omitempty"`
+	Display            TemplateDisplay    `yaml:"display,omitempty"`
+}
+
+// WorkspaceRetention decides whether a retired, unreferenced workspace survives.
+type WorkspaceRetention string
+
+// Workspace retention policies accepted by LoadTemplates.
+const (
+	WorkspaceRetain WorkspaceRetention = "Retain"
+	WorkspaceDelete WorkspaceRetention = "Delete"
+)
+
+// defaultWorkspaceRetention applies when a revision omits workspaceRetention.
+const defaultWorkspaceRetention = WorkspaceRetain
+
+func resolveWorkspaceRetention(r WorkspaceRetention) (WorkspaceRetention, error) {
+	switch r {
+	case "":
+		return defaultWorkspaceRetention, nil
+	case WorkspaceRetain, WorkspaceDelete:
+		return r, nil
+	}
+	return "", fmt.Errorf(
+		"workspaceRetention %q must be %s or %s",
+		string(r),
+		WorkspaceRetain,
+		WorkspaceDelete,
+	)
 }
 
 // TemplateDisplay is inert operator-authored data, never injected into prompts.
@@ -68,7 +96,15 @@ func LoadTemplates(path string) (*Profiles, error) {
 	if len(f.Templates) == 0 || len(f.Templates) > 64 {
 		return nil, errors.New("execution templates require 1..64 IDs")
 	}
-	p := &Profiles{byName: make(map[string]resolvedProfile), defaultRevision: make(map[string]string), revisions: make(map[string]map[string]resolvedProfile), eligibility: make(map[string]map[string]TemplatePolicy), capacityLimit: make(map[string]int), catalog: make(map[string]map[string]TemplateDisplay)}
+	p := &Profiles{
+		byName:          make(map[string]resolvedProfile),
+		defaultRevision: make(map[string]string),
+		revisions:       make(map[string]map[string]resolvedProfile),
+		eligibility:     make(map[string]map[string]TemplatePolicy),
+		retention:       make(map[string]map[string]WorkspaceRetention),
+		capacityLimit:   make(map[string]int),
+		catalog:         make(map[string]map[string]TemplateDisplay),
+	}
 	total := 0
 	for id, t := range f.Templates {
 		if len(validation.IsDNS1123Label(id)) != 0 || len(t.Revisions) == 0 || t.MaxEnvironments <= 0 {
@@ -77,6 +113,7 @@ func LoadTemplates(path string) (*Profiles, error) {
 		p.capacityLimit[id] = t.MaxEnvironments
 		p.revisions[id] = make(map[string]resolvedProfile)
 		p.eligibility[id] = make(map[string]TemplatePolicy)
+		p.retention[id] = make(map[string]WorkspaceRetention)
 		p.catalog[id] = make(map[string]TemplateDisplay)
 		for revision, definition := range t.Revisions {
 			resolved, err := validateProfile(id, definition.Execution)
@@ -93,6 +130,11 @@ func LoadTemplates(path string) (*Profiles, error) {
 			if err := validateTemplateDisplay(definition.Display); err != nil {
 				return nil, fmt.Errorf("execution template %q display: %w", id, err)
 			}
+			retention, err := resolveWorkspaceRetention(definition.WorkspaceRetention)
+			if err != nil {
+				return nil, fmt.Errorf("execution template %q: %w", id, err)
+			}
+			p.retention[id][revision] = retention
 			resolved.Spec, resolved.Digest = definition.Execution, "sha256:"+strings.TrimPrefix(want, "v1-")
 			resolved.Spec.Capabilities = canonicalCapabilities(definition.Execution.Capabilities)
 			p.revisions[id][revision] = resolved
@@ -192,6 +234,16 @@ func (p *Profiles) forEnvironment(env *unstructured.Unstructured) (resolvedProfi
 func (p *Profiles) isRevoked(env *unstructured.Unstructured) bool {
 	_, ok := p.forEnvironment(env)
 	return !ok
+}
+
+// retainsWorkspace fails safe: a missing, revoked, or digest-mismatched
+// revision retains the workspace for administrator handling.
+func (p *Profiles) retainsWorkspace(env *unstructured.Unstructured) bool {
+	if _, ok := p.forEnvironment(env); !ok {
+		return true
+	}
+	id := textNested(env.Object, "spec", "templateID")
+	return p.retention[id][textNested(env.Object, "spec", "templateRevision")] != WorkspaceDelete
 }
 
 func (p *Profiles) capacity(id string) int {
