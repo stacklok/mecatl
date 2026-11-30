@@ -466283,6 +466283,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796049867377,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e8963041f81e46e5f78b0c4210cf60c561b978cb",
+          "message": "test(k8s): allow the API server's endpoint port in the agent baseline egress policy (#3042)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T09:40:06-05:00",
+          "tree_id": "7e683e28bd81ad491ef0c1ee2639af0f7a5cae89",
+          "url": "https://github.com/stacklok/mecatl/commit/e8963041f81e46e5f78b0c4210cf60c561b978cb"
+        },
+        "date": 1796050605480,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13420,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12913,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -606769,6 +606808,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796050601928,
+  "lastUpdate": 1796050606221,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
