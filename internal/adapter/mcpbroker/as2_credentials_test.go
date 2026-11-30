@@ -186,6 +186,8 @@ func wantRan(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
 // so the handshake gets 404, which the MCP broker reports as
 // gateway_session_not_found. Beside a backend that answers, the call would
 // instead be refused as an unknown tool (tool_not_found).
+//
+// Shortcut: the vMCP drops a backend whose provider the user hasn't connected; removed by stacklok/toolhive#7189 (the vMCP keeps the session and lists the server's sign-in tool), when this and TestAS2GatewayCallWithoutAProviderConnection change to expect it.
 func wantNoCredential(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
 	t.Helper()
 	if attempt.Outcome != mcpadapter.GatewayAttemptNotSent || attempt.Rejection != mcpadapter.GatewayRejectionSessionNotFound || attempt.HTTPStatus != http.StatusNotFound {
@@ -264,7 +266,8 @@ func TestAS2GatewayCallUsesItsUsersProviderCredential(t *testing.T) {
 // TestAS2GatewayCallWithoutAProviderConnection: a user signed in at AS-2
 // through the company IdP only, who never connected the provider, gets no
 // credential: the vMCP drops the backend from the call's session and
-// refuses the call before it reaches the backend (#2973's shortcut).
+// refuses the call before it reaches the backend. See the shortcut on
+// wantNoCredential (stacklok/toolhive#7189).
 func TestAS2GatewayCallWithoutAProviderConnection(t *testing.T) {
 	as1 := startTrustedAS1(t)
 	s := startCredentialSite(t, as1, time.Hour)
