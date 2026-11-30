@@ -98,7 +98,7 @@ endpoints and filenames with values for your environment.
      audience: mecatl
 
    defaultProvider: openai
-   model: gpt-5
+   model: gpt-6.2-sol
    guardrails:
      model: gpt-5-mini
    extraEnv:

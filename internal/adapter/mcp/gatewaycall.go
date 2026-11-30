@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel/baggage"
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -36,9 +37,13 @@ const (
 	gatewayProtocolVersion = "2025-11-25"
 	gatewayMetaOperation   = "dev.mecatl/operation"
 	gatewayMetaAttempt     = "dev.mecatl/attempt"
-	gatewayToolsCall       = "tools/call"
-	httpsScheme            = "https"
-	maxConnectURLBytes     = 2048
+	// gatewayBaggageRun is the W3C baggage key of the call's run ID. A
+	// baggage key is an HTTP token, which cannot hold the "/" of the _meta
+	// keys, so it follows the audit profile's mecatl. keys instead.
+	gatewayBaggageRun  = "mecatl.run_id"
+	gatewayToolsCall   = "tools/call"
+	httpsScheme        = "https"
+	maxConnectURLBytes = 2048
 	// maxObservedReplyBytes bounds what is kept of the tools/call response
 	// while looking for its JSON-RPC reply; past it the reply is not seen,
 	// and only a result the SDK returns shows the call completed.
@@ -74,6 +79,9 @@ type GatewayCallRequest struct {
 	Token identitybroker.Token
 	// OperationID and AttemptID go into _meta of every JSON-RPC message.
 	OperationID, AttemptID string
+	// RunID is the run the call is made for. It goes into the W3C baggage
+	// header of every HTTP request of the call, as gatewayBaggageRun.
+	RunID string
 	// Tool is params.name as the gateway routes it.
 	Tool string
 	// Arguments is exactly the params.arguments value; empty sends {}.
@@ -213,7 +221,11 @@ func (a GatewayAttempt) Report() (dispatch identitybroker.DispatchOutcome, outco
 func SendGatewayCall(ctx context.Context, req GatewayCallRequest) GatewayAttempt {
 	attempt := GatewayAttempt{AttemptID: req.AttemptID, Outcome: GatewayAttemptNotSent}
 	if req.Endpoint == "" || req.HTTPClient == nil || req.Token.IsZero() || req.OperationID == "" ||
-		req.AttemptID == "" || req.Tool == "" || req.ArgumentsSHA256 == "" || req.HashArguments == nil {
+		req.AttemptID == "" || req.RunID == "" || req.Tool == "" || req.ArgumentsSHA256 == "" || req.HashArguments == nil {
+		return attempt
+	}
+	runBaggage, err := gatewayRunBaggage(req.RunID)
+	if err != nil {
 		return attempt
 	}
 	sendBy := req.SendBy.Add(-gatewaySendMargin)
@@ -222,6 +234,7 @@ func SendGatewayCall(ctx context.Context, req GatewayCallRequest) GatewayAttempt
 		return attempt
 	}
 	wire := newGatewayWire(req, sendBy)
+	wire.baggage = runBaggage
 	var declined atomic.Int64
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: clientName, Version: clientVersion}, &mcpsdk.ClientOptions{
 		// URL elicitation only: no roots, no sampling, no form elicitation.
@@ -323,8 +336,10 @@ func GatewayQueryResult(ctx context.Context, callID session.ToolCallID, server, 
 // other than the authorized one or a second one, and records what the
 // gateway answered the tools/call.
 type gatewayWire struct {
-	base            http.RoundTripper
-	authorization   string
+	base          http.RoundTripper
+	authorization string
+	// baggage is the W3C baggage header naming the call's run.
+	baggage         string
 	meta            map[string]json.RawMessage
 	tool            string
 	argumentsSHA256 string
@@ -352,6 +367,20 @@ type gatewayAnswer struct {
 }
 
 type gatewayReply struct{ err *jsonrpc.Error }
+
+// gatewayRunBaggage returns the W3C baggage header that names run, its value
+// percent-encoded.
+func gatewayRunBaggage(run string) (string, error) {
+	m, err := baggage.NewMemberRaw(gatewayBaggageRun, run)
+	if err != nil {
+		return "", err
+	}
+	b, err := baggage.New(m)
+	if err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
 
 func newGatewayWire(req GatewayCallRequest, sendBy time.Time) *gatewayWire {
 	base := req.HTTPClient.Transport
@@ -381,6 +410,7 @@ func (w *gatewayWire) RoundTrip(req *http.Request) (*http.Response, error) {
 	// written before those checks.
 	out := req.Clone(req.Context())
 	out.Header.Set("Authorization", w.authorization)
+	out.Header.Set("Baggage", w.baggage)
 	var msg gatewayMessage
 	if req.Method == http.MethodPost && req.Body != nil {
 		body, err := io.ReadAll(req.Body)

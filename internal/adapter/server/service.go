@@ -29,6 +29,7 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
@@ -535,6 +536,10 @@ type Config struct {
 	// existing caller-selected ID, and the store must implement port.SessionCreator
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
+	// Audit, when non-nil and OwnershipEnforced is on, records each check
+	// that an API request's caller owns a host session as a mecak8s audit
+	// event. Checks made for the harness's own work are not recorded.
+	Audit *apiaudit.Recorder
 	// ClientMCPOnCreate permits CLIENT-PROVIDED MCP servers on a session-creating
 	// API request (CreateSessionRequest.mcp_servers and its HTTP peer). It is a
 	// deployment/composition policy (listener-scoped authority), NOT an
@@ -1699,7 +1704,7 @@ func (st *runState) recordExactApprovalContext(ctx context.Context, askID string
 	if st.exactApprovalContexts == nil {
 		st.exactApprovalContexts = make(map[string]context.Context)
 	}
-	st.exactApprovalContexts[askID] = withoutRequestAccessToken(context.WithoutCancel(ctx))
+	st.exactApprovalContexts[askID] = detachFromRequest(context.WithoutCancel(ctx))
 }
 
 // keyedMutex is a map of per-key mutexes with reference counting, so a caller can
@@ -6551,7 +6556,7 @@ func (s *Service) waitBounded(wait func(), timeoutWarning string) {
 func (s *Service) detachedControlContext(request context.Context) (context.Context, context.CancelFunc) {
 	// Detached work is server-owned, not the user's request, so it has no
 	// access token to open a broker session with.
-	ctx, cancel := context.WithCancel(withoutRequestAccessToken(context.WithoutCancel(request)))
+	ctx, cancel := context.WithCancel(detachFromRequest(context.WithoutCancel(request)))
 	shutdown := s.shutdownCtx
 	if shutdown == nil {
 		shutdown = context.Background()
@@ -8905,7 +8910,7 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 // ApprovePlan's `resumedStop == StopPlanApproved` gate.
 func (s *Service) autoApproveContinuation(ctx context.Context, id session.SessionID, generation runEntryGeneration) {
 	// The continuation acts without a user request, so it has no access token.
-	logCtx := withoutRequestAccessToken(context.WithoutCancel(ctx))
+	logCtx := detachFromRequest(context.WithoutCancel(ctx))
 	deadline := time.Now().Add(autoApproveWaitTimeout)
 	for {
 		sess, err := s.GetSession(logCtx, id)

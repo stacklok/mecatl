@@ -368,13 +368,20 @@ func TestSessionOpenRecordsEveryRefusal(t *testing.T) {
 		// closeCause is why a session the open created closes; it defaults
 		// to CloseOpenRefused.
 		closeCause identitybroker.CloseCause
+		// unpaired is a refusal by a broker check on a host session with no
+		// broker session, which pairs none, so the record names none.
+		unpaired bool
 	}{
 		{name: "subject_invalid from the broker", open: func(_ *testing.T, f *recordFixture) (identitybroker.Session, error) {
 			return f.open(openHost, testOwner, identitybroker.NewToken("not-a-jwt"))
-		}, code: identitybroker.CodeUnauthenticated, reason: identitybroker.ReasonSubjectInvalid},
+		}, code: identitybroker.CodeUnauthenticated, reason: identitybroker.ReasonSubjectInvalid, unpaired: true},
 		{name: "owner_mismatch", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
 			return f.open(openHost, testOwner, userToken(t, bob))
-		}, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
+		}, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch, unpaired: true},
+		{name: "session_closed for a closed host session", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
+			closeHost(t, f, openIncarnation)
+			return f.open(openHost, testOwner, userToken(t, testOwner))
+		}, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSessionClosed, unpaired: true},
 		{name: "session_owned by the reported owner", open: func(t *testing.T, f *recordFixture) (identitybroker.Session, error) {
 			if _, err := f.open(openHost, testOwner, identitybroker.Token{}); err != nil {
 				t.Fatal(err)
@@ -459,7 +466,10 @@ func TestSessionOpenRecordsEveryRefusal(t *testing.T) {
 			if rec.Code != tt.code || rec.Reason != tt.reason || rec.Outcome != wantOutcome || rec.Kind != "" || rec.User != nil {
 				t.Fatalf("refused open record = %+v, want %s %s %s", rec, wantOutcome, tt.code, tt.reason)
 			}
-			if rec.SessionID == "" {
+			switch {
+			case tt.unpaired && (rec.SessionID != "" || rec.NewSession):
+				t.Errorf("an open refused before pairing names a broker session: %+v", rec)
+			case !tt.unpaired && rec.SessionID == "":
 				t.Errorf("refused open record names no broker session: %+v", rec)
 			}
 			wantUnavailable(t, &rec, identitybroker.SubjectUserID)
@@ -927,8 +937,13 @@ func TestARefusedRecordIsHandledPerEvent(t *testing.T) {
 	t.Run("a refused open is returned when its record is refused", func(t *testing.T) {
 		f := newRecordFixture(t)
 		f.sink.refusing(identitybroker.TypeSessionOpen)
-		_, err := f.open(openHost, testOwner, userToken(t, identitybroker.Owner{Issuer: testOwner.Issuer, Subject: "bob-117"}))
-		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonOwnerMismatch)
+		// AS-1 refuses the token after the broker's checks paired a new
+		// session.
+		f.as1.answer = func(context.Context, int) (identitybroker.TokenExchangeResult, error) {
+			return identitybroker.TokenExchangeResult{}, refusal(400, "invalid_request", "subject_token_invalid")
+		}
+		_, err := f.open(openHost, testOwner, userToken(t, testOwner))
+		wantError(t, err, identitybroker.CodeUnauthenticated, identitybroker.ReasonSubjectInvalid)
 		// The refused open created the session; without its record, the
 		// session does not stay open.
 		if _, found := findSession(t, f.b, openHost); found {
@@ -941,6 +956,24 @@ func TestARefusedRecordIsHandledPerEvent(t *testing.T) {
 		closes := f.sink.Closes()
 		if len(closes) != 1 || closes[0].Cause != identitybroker.CloseOpenRefused || closes[0].SessionRecord != failures[0].AuditID {
 			t.Fatalf("close records = %+v, want one naming the refusal %s", closes, failures[0].AuditID)
+		}
+	})
+
+	t.Run("a refusal by a broker check is returned when its record is refused", func(t *testing.T) {
+		f := newRecordFixture(t)
+		f.sink.refusing(identitybroker.TypeSessionOpen)
+		_, err := f.open(openHost, testOwner, userToken(t, identitybroker.Owner{Issuer: testOwner.Issuer, Subject: "bob-117"}))
+		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonOwnerMismatch)
+		if _, found := findSession(t, f.b, openHost); found {
+			t.Fatal("a refused open left a session open")
+		}
+		failures := f.sink.reported()
+		if len(failures) != 1 || failures[0].Type != identitybroker.TypeSessionOpen {
+			t.Fatalf("delivery failures = %+v, want the refused open's", failures)
+		}
+		// Check 1 refused it before pairing, so there is nothing to close.
+		if closes := f.sink.Closes(); len(closes) != 0 {
+			t.Fatalf("close records = %+v, want none", closes)
 		}
 	})
 

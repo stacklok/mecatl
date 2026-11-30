@@ -22,6 +22,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 	"github.com/stacklok/mecatl/internal/adapter/tlsreload"
@@ -273,6 +274,8 @@ type builtServing struct {
 	brokerHandlers     brokercontract.HTTPHandlers
 	brokerCallbackPath string
 	as1                *app.IdentityBrokerAS1Server
+	// audit records each API request; nil records none.
+	audit *apiaudit.Recorder
 }
 
 func serve(ctx context.Context, cfg config, svc *server.Service, obs observability, built builtServing) error {
@@ -296,7 +299,7 @@ func serveWithHooks(ctx context.Context, cfg config, svc *server.Service, obs ob
 		}
 	}
 
-	auth, err := newAuthenticator(ctx, cfg, built.as1)
+	auth, err := newAuthenticator(ctx, cfg, built.as1, built.audit)
 	if err != nil {
 		return err
 	}
@@ -419,7 +422,7 @@ func protectedResourceProfile(c cliconfig.OIDCConfig) server.ProtectedResourcePr
 // A non-nil as1 is the hosted AS-1, whose discovery document and keys the
 // validator fetches in process: listeners are not serving yet. Without it a
 // hosted issuer is fetched over the network, which fails startup closed.
-func newAuthenticator(ctx context.Context, cfg config, as1 *app.IdentityBrokerAS1Server) (*server.Authenticator, error) {
+func newAuthenticator(ctx context.Context, cfg config, as1 *app.IdentityBrokerAS1Server, audit *apiaudit.Recorder) (*server.Authenticator, error) {
 	// Log before construction so an insecure test-only relaxation is visible even
 	// when validator construction then fails.
 	warnInsecureIssuer(cfg.oidc)
@@ -438,6 +441,7 @@ func newAuthenticator(ctx context.Context, cfg config, as1 *app.IdentityBrokerAS
 		AuthToken:   cfg.authToken,
 		Validator:   validator,
 		Diagnostics: cfg.diagnostics,
+		Audit:       audit,
 		// No rate limiting on a pod: it is fronted by the Service/mesh, not a
 		// raw public port. RateBurst 0 leaves the authenticator's rate limiter
 		// disabled.

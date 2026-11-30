@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stacklok/toolhive/pkg/audit"
+	toolhiveauth "github.com/stacklok/toolhive/pkg/auth"
 	"github.com/stacklok/toolhive/pkg/auth/upstreamtoken"
 	"github.com/stacklok/toolhive/pkg/authserver"
 	"github.com/stacklok/toolhive/pkg/authserver/runner"
@@ -399,6 +400,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	}
 	if as2 && config.Audit != nil {
 		serverConfig.AuditConfig = vmcpAuditConfig(*config.Audit)
+		serverConfig.AuditSubjectEnricher = gatewayTokenSubjects
 	}
 	backendRegistry := vmcp.NewImmutableRegistry(construction.backends)
 	server, err := vmcpserver.New(processCtx, serverConfig, router.NewSessionRouter(&vmcp.RoutingTable{}), backendClient, backendRegistry, nil)
@@ -817,4 +819,51 @@ func vmcpAuditConfig(a ToolHiveAudit) *audit.Config {
 		Enabled: true, Component: toolHiveAuditComponent, LogFile: a.LogFile,
 		DetectApplicationErrors: &detectErrors,
 	}
+}
+
+// Audit subjects gatewayTokenSubjects adds to the vMCP's events.
+const (
+	// subjectGatewayTokenJTI is the accepted gateway token's jti, the
+	// broker decision's data.gateway_token.jti: one attempt of one call.
+	subjectGatewayTokenJTI = "gateway_token_jti"
+	// subjectOperationID is the operation_id of the accepted token's
+	// mcp_tool_call entry, the decision's metadata.extra
+	// "mecatl.operation_id": the call, across its attempts.
+	subjectOperationID = "operation_id"
+)
+
+// gatewayTokenSubjects is the vMCP's audit subject enricher: it names the
+// gateway token the vMCP accepted and the operation the token is bound to,
+// so each gateway event joins exactly one broker decision. Both values come
+// from the claims of the verified identity (AS-2 signed them; AS-1 signed
+// the operation ID in the ID-JAG), never from the request or by parsing the
+// bearer, and a jti is a reference, not a credential. No other claim and
+// never Identity.Token reaches the event. A missing or malformed value is
+// left out: a listing token has no operation ID, a token whose call entry
+// the call binding cannot read has none either, and an unauthenticated
+// request has no identity. A call the binding refuses at run time (a reused
+// token, mismatched arguments) still names its operation.
+// It only reads the claims, so it is safe for concurrent use
+// (audit.SubjectEnricher).
+//
+// Shortcut: the vMCP records the gateway token's jti and operation ID only through this subject enricher; removed by #2848 (switch to the fields the vMCP records itself, stacklok/toolhive#6979).
+func gatewayTokenSubjects(ctx context.Context) map[string]string {
+	identity, ok := toolhiveauth.IdentityFromContext(ctx)
+	if !ok || identity == nil {
+		return nil
+	}
+	subjects := map[string]string{}
+	if jti, _ := identity.Claims["jti"].(string); jti != "" {
+		subjects[subjectGatewayTokenJTI] = jti
+	}
+	// The operation ID is read the way the vMCP's call binding reads the
+	// token's claims, so it is named only for a call entry the binding can
+	// read.
+	if token, _ := callbinding.FromClaims(identity.Claims, nil); token != nil && token.Entry.OperationID != "" {
+		subjects[subjectOperationID] = token.Entry.OperationID
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	return subjects
 }

@@ -223,37 +223,23 @@ func (t *sessionTable) pruneConvertedLocked() {
 	})
 }
 
-// convert runs design step (3) for an open of s with an access token: the
-// broker's checks, the exchange at AS-1 outside t.mu, the echo check, and
-// storing the refresh token. The caller holds the host session's open lock
-// and t.mu, which convert releases while AS-1 is called and holds again on
-// return.
+// convert runs design step (3) for an open of s with an access token whose
+// claims passed the broker's checks (checkOpenLocked): the converted-token
+// check, the exchange at AS-1 outside t.mu, the echo check, and storing the
+// refresh token. The caller holds the host session's open lock and t.mu,
+// which convert releases while AS-1 is called and holds again on return.
 //
 // A refused or failed conversion leaves s as it was, with whatever refresh
 // token it held, so a retry with a fresh access token finds it; only an
 // answer that does not match the request or cannot be decoded closes it. A
 // session the open created is closed by the caller (refuseOpen). s is open and, if it holds a refresh token, not past
-// its hard expiry (pairLocked closes such a session first).
+// its hard expiry (currentSessionLocked closes such a session first).
 //
 // It fills rec with what it learns and returns the refresh token to store
 // once rec is accepted, or nil, with s as it is, for a token AS-1 may already
 // have converted. It never stores a refresh token itself.
-func (b *Broker) convert(ctx context.Context, s *brokerSession, req OpenSessionRequest, rec *SessionOpenRecord) (*heldGrant, error) {
+func (b *Broker) convert(ctx context.Context, s *brokerSession, claims accessTokenClaims, req OpenSessionRequest, rec *SessionOpenRecord) (*heldGrant, error) {
 	t := b.sessions
-	// Check 1: the token's company identity is the owner mecak8s reports.
-	claims, ok := readAccessToken(req.AccessToken)
-	if !ok {
-		return nil, ReasonError(ReasonSubjectInvalid, "the access token has no iss_sub sub_id")
-	}
-	rec.SourceJTI = claims.jti
-	if claims.owner != req.Owner {
-		return nil, ReasonError(ReasonOwnerMismatch, "the access token's sub_id is not the reported owner")
-	}
-	// Check 2: s is open (it came from t.open), and has no verified owner or
-	// this one.
-	if s.verifiedOwner != nil && *s.verifiedOwner != claims.owner {
-		return nil, ReasonError(ReasonSessionOwned, "the broker session's verified owner is another user")
-	}
 	// A token AS-1 may already have converted, for any session, is never
 	// presented to AS-1 again: AS-1 would refuse it with token_used and, once
 	// replay-revoke lands, revoke the grant the first conversion created. A
@@ -269,7 +255,7 @@ func (b *Broker) convert(ctx context.Context, s *brokerSession, req OpenSessionR
 		return nil, ReasonError(ReasonTokenUsed, "the access token was already converted; refresh it and open again")
 	}
 	// A new refresh token never extends the session: once it has a hard
-	// expiry, ask for no more. pairLocked already closed s if that expiry had
+	// expiry, ask for no more. currentSessionLocked already closed s if that expiry had
 	// passed, so a held grant here is live.
 	var requested time.Time
 	if s.grant != nil {

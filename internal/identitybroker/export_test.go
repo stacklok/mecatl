@@ -116,15 +116,18 @@ func ConvertedTokens(b *Broker) int {
 }
 
 // PreviousReports returns how many delegations' accepted reports b keeps
-// for root host session host.
+// for root host session host, across its incarnations.
 func PreviousReports(b *Broker, host string) int {
 	t := b.sessions
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p, ok := t.runs.previous[host]; ok {
-		return len(p.byID)
+	n := 0
+	for key, p := range t.runs.previous {
+		if key.host == host {
+			n += len(p.byID)
+		}
 	}
-	return 0
+	return n
 }
 
 // WaitRecords returns once b has sent every queued close and refusal record.

@@ -129,7 +129,7 @@ the OpenAI Responses API:
 
 ```sh
 export OPENAI_API_KEY='<OPENAI_API_KEY>'
-go run ./cmd/mecademo --openai --model gpt-5
+go run ./cmd/mecademo --openai --model gpt-6.2-sol
 ```
 
 |Flag|Default|Description|
