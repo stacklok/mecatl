@@ -676,20 +676,6 @@ malformed. It describes the report, not the call.
 An outcome with `data.late_result` set adds to the `unknown` outcome whose
 `audit_id` is in `data.follows`. It does not replace that record.
 
-A `mecatl_instance_registered` record names the agent's creating parent, and
-a `mecatl_delegation` record names the run that handed work to an agent.
-Members of a team created through the API from a session have neither, so
-`mecak8s` reports the session's main agent as their parent and a run of it
-as the delegating run. Those records set `data.lineage.stand_in_parent` or
-`data.lineage.stand_in_delegating_run` to `true`: the main agent stands in
-for the API request and did not create the members or delegate to them.
-When you trace an agent back to its origin, stop at a record with either mark
-set. The delegation's `run_owner_id` subject is the user who ran the team. No
-record links it to the request that ran the team: look for
-`mecatl_api_request` records, described below, whose `owner_id` matches it,
-from around the delegation's time. Every other registration and delegation record sets its mark to
-`false`.
-
 Records with `component` `mecak8s` come from the API in front of the broker. A
 `mecatl_api_request` records whether `mecak8s` admitted a request, not whether
 the request succeeded:
@@ -735,6 +721,20 @@ jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map({session: .target.name, owner: .subjects.owner_id,
               request: $req[.data.api_request].target})' audit.log
 ```
+
+A `mecatl_instance_registered` record names the agent's creating parent, and
+a `mecatl_delegation` record names the run that handed work to an agent.
+Members of a team created through the API from a session have neither, so
+`mecak8s` reports the session's main agent as their parent and a run of it
+as the delegating run. Those records set `data.lineage.stand_in_parent` or
+`data.lineage.stand_in_delegating_run` to `true`: the main agent stands in
+for the API request and did not create the members or delegate to them.
+When you trace an agent back to its origin, stop at a record with either mark
+set. The delegation's `run_owner_id` subject is the user who ran the team. No
+record links it to the request that ran the team: find that request among
+the `mecatl_api_request` records above by its owner (`owner_id` matches
+`run_owner_id`), its endpoint, and its time. Every other registration and
+delegation record sets its mark to `false`.
 
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:
