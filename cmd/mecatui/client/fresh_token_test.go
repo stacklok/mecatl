@@ -81,8 +81,14 @@ type bearerServer struct {
 	// failAfterEvent makes Converse send one event and then fail
 	// Unauthenticated, as a rejection after the run has started would.
 	failAfterEvent bool
+	// afterEvent, when set, is the error Converse fails with after its one
+	// event, instead of failAfterEvent's.
+	afterEvent error
 	// noBrokerSignIn dials without DialConfig.IdentityBrokerSignIn.
 	noBrokerSignIn bool
+	// fail holds errors the next requests fail with, after their bearer is
+	// recorded and before any handler, one each.
+	fail []error
 }
 
 func (s *bearerServer) authenticate(ctx context.Context, method string) error {
@@ -98,7 +104,19 @@ func (s *bearerServer) authenticate(ctx context.Context, method string) error {
 		}
 		return bearerRejectedStatus()
 	}
+	if len(s.fail) > 0 {
+		err := s.fail[0]
+		s.fail = s.fail[1:]
+		return err
+	}
 	return nil
+}
+
+// failNext makes the next requests fail with errs, one each.
+func (s *bearerServer) failNext(errs ...error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fail = append(s.fail, errs...)
 }
 
 func (s *bearerServer) rejectNext(n int) {
@@ -155,10 +173,13 @@ func (s *bearerServer) Converse(stream grpc.BidiStreamingServer[mecatlv1.Convers
 	}
 	s.mu.Lock()
 	s.prompts = append(s.prompts, req.GetPrompt().GetText())
-	failAfterEvent := s.failAfterEvent
+	failAfterEvent, afterEvent := s.failAfterEvent, s.afterEvent
 	s.mu.Unlock()
 	if err := stream.Send(&mecatlv1.ConverseResponse{Event: &mecatlv1.Event{Type: "message.delta", Text: "hello"}}); err != nil {
 		return err
+	}
+	if afterEvent != nil {
+		return afterEvent
 	}
 	if failAfterEvent {
 		return bearerRejectedStatus()
@@ -772,5 +793,127 @@ func TestMCPAuthorizationStreamsReopenOnceBeforeAnyEvent(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestBrokerUnavailableRunEntryAsksForAFreshTokenNext: a run entry refused
+// with identity_broker_unavailable, as when the broker session closed after
+// the request's open spent its token, makes the next run entry on that
+// session ask for a fresh token, once, instead of presenting the spent one.
+// The refused request itself is neither refreshed nor replayed, another
+// Unavailable reason keeps the cached token, and another session is not
+// affected.
+func TestBrokerUnavailableRunEntryAsksForAFreshTokenNext(t *testing.T) {
+	ctx := t.Context()
+	approval := PendingApproval{SessionID: "s", RunID: "run", AskID: "ask"}
+	entries := []struct {
+		name, method string
+		enter        func(t *testing.T, c *Client) error
+	}{
+		{"CompactSession", "CompactSession", func(_ *testing.T, c *Client) error {
+			_, err := c.CompactSession(ctx, "s")
+			return err
+		}},
+		{"ResolvePendingApproval", "ResolveRunAsk", func(_ *testing.T, c *Client) error {
+			return c.ResolvePendingApproval(ctx, approval, VerdictAllowOnce)
+		}},
+		{"Converse", "Converse", func(t *testing.T, c *Client) error {
+			for _, m := range runConverse(t, c, "s") {
+				if e, ok := m.(StreamErrMsg); ok {
+					return e.Err
+				}
+			}
+			return nil
+		}},
+		{"RecheckMCPAuthorization", "RecheckMcpAuthorization", func(_ *testing.T, c *Client) error {
+			stream, err := c.RecheckMCPAuthorization(ctx, "s", "auth-1")
+			if err != nil {
+				return err
+			}
+			out := make(chan tea.Msg, 16)
+			go stream.ReadLoop(ctx, out)
+			for m := range out {
+				if e, ok := m.(StreamErrMsg); ok {
+					return e.Err
+				}
+			}
+			return nil
+		}},
+	}
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			fake := &bearerServer{}
+			source := &refreshingSource{}
+			c := dialBearerServer(t, fake, source)
+			c.noteOpened("s")
+			c.noteOpened("other")
+
+			// Another Unavailable reason, such as a draining server, keeps the
+			// cached token.
+			fake.failNext(serverStatus(t, codes.Unavailable, "draining"))
+			if err := entry.enter(t, c); err == nil {
+				t.Fatal("draining run entry succeeded")
+			}
+			if err := entry.enter(t, c); err != nil {
+				t.Fatal(err)
+			}
+			if got := source.count(); got != 0 {
+				t.Fatalf("run entries after a draining refusal refreshed %d times, want 0", got)
+			}
+
+			fake.failNext(serverStatus(t, codes.Unavailable, "identity_broker_unavailable"))
+			before := len(fake.tokensFor(entry.method))
+			if err := entry.enter(t, c); err == nil {
+				t.Fatal("refused run entry succeeded")
+			}
+			if got, calls := source.count(), len(fake.tokensFor(entry.method))-before; got != 0 || calls != 1 {
+				t.Fatalf("refused run entry: %d refreshes, %d calls; want 0, 1 (no retry)", got, calls)
+			}
+			if err := entry.enter(t, c); err != nil {
+				t.Fatal(err)
+			}
+			if got := source.count(); got != 1 {
+				t.Fatalf("run entry after identity_broker_unavailable refreshed %d times, want 1", got)
+			}
+			if err := entry.enter(t, c); err != nil {
+				t.Fatal(err)
+			}
+			if got := source.count(); got != 1 {
+				t.Fatalf("run entry after a successful one refreshed again: %d refreshes, want 1", got)
+			}
+			if _, err := c.CompactSession(ctx, "other"); err != nil {
+				t.Fatal(err)
+			}
+			if got := source.count(); got != 1 {
+				t.Fatalf("another session's run entry refreshed: %d refreshes, want 1", got)
+			}
+		})
+	}
+}
+
+// TestBrokerUnavailableAfterAResponseKeepsTheCachedToken: a stream that
+// fails with identity_broker_unavailable after its first response entered
+// its session, and an open after a response presents no token, so the next
+// run entry keeps the cached token.
+func TestBrokerUnavailableAfterAResponseKeepsTheCachedToken(t *testing.T) {
+	fake := &bearerServer{}
+	source := &refreshingSource{}
+	c := dialBearerServer(t, fake, source)
+	c.noteOpened("s")
+	fake.mu.Lock()
+	fake.afterEvent = serverStatus(t, codes.Unavailable, "identity_broker_unavailable")
+	fake.mu.Unlock()
+	msgs := runConverse(t, c, "s")
+	if last, ok := msgs[len(msgs)-1].(StreamErrMsg); !ok || !isIdentityBrokerUnavailable(last.Err) {
+		t.Fatalf("messages = %#v, want an event, then identity_broker_unavailable", msgs)
+	}
+	fake.mu.Lock()
+	fake.afterEvent = nil
+	fake.mu.Unlock()
+	if _, err := c.CompactSession(t.Context(), "s"); err != nil {
+		t.Fatal(err)
+	}
+	if got := source.count(); got != 0 {
+		t.Fatalf("run entry after a failure that followed a response refreshed %d times, want 0", got)
 	}
 }

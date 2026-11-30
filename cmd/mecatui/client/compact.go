@@ -26,6 +26,7 @@ type SessionCompactedMsg struct {
 func (c *Client) CompactSession(ctx context.Context, sessionID string) (bool, error) {
 	resp, err := c.svc.CompactSession(c.runEntryContext(withSessionAffinity(ctx, sessionID), sessionID), &mecatlv1.CompactSessionRequest{SessionId: sessionID})
 	if err != nil {
+		c.noteRunEntryFailure(sessionID, err)
 		return false, fmt.Errorf("compact session: %w", err)
 	}
 	c.noteOpened(sessionID)

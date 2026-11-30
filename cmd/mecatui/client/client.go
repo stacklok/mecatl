@@ -79,7 +79,8 @@ type Client struct {
 	// opened holds the sessions this client created, forked, or cleared with a
 	// fresh token, or already entered successfully. Any other session was bound without
 	// this client opening it (resumed), so its first run-entry request uses a
-	// fresh token; see runEntryContext.
+	// fresh token; so does the next one after a run entry the server answered
+	// identity_broker_unavailable. See runEntryContext.
 	openedMu sync.Mutex
 	opened   map[string]struct{}
 	// displayServerEndpoint is a sanitized diagnostic projection of the configured
@@ -208,10 +209,28 @@ func (c *Client) noteOpened(id string) {
 	c.opened[id] = struct{}{}
 }
 
+// noteRunEntryFailure records a run-entry request on id that failed before the
+// server answered it. identity_broker_unavailable can mean the broker session
+// closed after the request's open spent its token, and the server asks for a
+// refreshed token before a retry (user-docs caller-identity.md), so the next
+// run entry on id asks for a fresh token instead of presenting the spent one,
+// which the broker would refuse as token_used.
+// The request is not replayed: the client replays only a request the server
+// tagged bearer_rejected, its promise that the request changed nothing.
+func (c *Client) noteRunEntryFailure(id string, err error) {
+	if !c.freshOpens || id == "" || !isIdentityBrokerUnavailable(err) {
+		return
+	}
+	c.openedMu.Lock()
+	defer c.openedMu.Unlock()
+	delete(c.opened, id)
+}
+
 // runEntryContext returns ctx for a run-entry request on id. Run entry reopens
 // a lost broker session, so until one succeeds for a session this client did
-// not open itself (a resumed session), each asks for a fresh token. The caller
-// records the success with noteOpened.
+// not open itself (a resumed session), or after one fails with
+// identity_broker_unavailable, each asks for a fresh token. The caller records
+// the success with noteOpened and the failure with noteRunEntryFailure.
 func (c *Client) runEntryContext(ctx context.Context, id string) context.Context {
 	if !c.freshOpens || id == "" {
 		return ctx
@@ -808,6 +827,7 @@ func (c *Client) OpenConverseForSession(ctx context.Context, sessionID string) (
 	// The server answers only a stream it accepted, so the first response
 	// marks the run entry as succeeded.
 	stream.onAnswered = func() { c.noteOpened(sessionID) }
+	stream.onUnanswered = func(err error) { c.noteRunEntryFailure(sessionID, err) }
 	return stream, nil
 }
 
