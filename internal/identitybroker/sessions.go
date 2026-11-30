@@ -70,7 +70,7 @@ type sessionTable struct {
 	newOpens map[string]*brokerSession
 	// hostClosed holds when each host session incarnation was closed by
 	// host session, per workload, for hostClosedLifetime, oldest first;
-	// pairLocked gives a marked incarnation no new broker session.
+	// checkOpenLocked gives a marked incarnation no new broker session.
 	hostClosed hostClosedMarks
 }
 
@@ -85,7 +85,12 @@ type sessionTable struct {
 // refuses opens of a host session that no longer exists, and costs one entry
 // per close.
 //
-// Shortcut: the mark is in memory, per replica, and time-limited, so an open on a replica that did not serve the close, after a restart, or more than hostClosedLifetime after the close still gets a broker session nothing closes before its hard expiry; removed by #2805 (more than one replica) and #2563 (durable state).
+// The mark is in memory, per replica, and time-limited, so an open on a
+// replica that did not serve the close, after a restart, or more than
+// hostClosedLifetime after the close still gets a broker session, holding a
+// live refresh token nothing closes before its hard expiry. Nothing reaches
+// it, as mecak8s never opens a deleted host session; the design accepts this
+// for the first release (credentials-and-lifecycle.md, broker check 4).
 const hostClosedLifetime = 5 * time.Minute
 
 // hostClosedKey is an incarnation of a workload's root host session. The
@@ -310,19 +315,67 @@ func (b *Broker) open(ctx context.Context, workload Workload, req OpenSessionReq
 	// defer, so a panic there still unwinds through this Unlock with t.mu
 	// held.
 	defer t.mu.Unlock()
-	s, err := t.pairLocked(workload, req, rec)
+	converting := b.as1 != nil && !req.AccessToken.IsZero()
+	s, claims, err := t.checkOpenLocked(workload, req, rec, converting)
 	if err != nil {
-		return nil, nil, err
+		return s, nil, err
 	}
-	if b.as1 == nil || req.AccessToken.IsZero() {
+	if s == nil {
+		s = t.pairNewLocked(workload, req, rec)
+	}
+	if !converting {
 		rec.Kind = OpenTokenless
 		rec.setSessionUser(s)
 		return s, nil, nil
 	}
 	// A refused conversion returns the session, so that refuseOpen closes it
 	// if this open created it.
-	pending, err := b.convert(ctx, s, req, rec)
+	pending, err := b.convert(ctx, s, claims, req, rec)
 	return s, pending, err
+}
+
+// checkOpenLocked runs the broker's checks on an open before anything is
+// paired or AS-1 is called, in the design's order
+// (credentials-and-lifecycle.md step (3)): the workload, owner, and
+// incarnation of the host session's open broker session, if any; for an open
+// converting a token, check 1, the token's company identity is the reported
+// owner, and check 2, the open session has no other verified owner; and
+// check 4, this incarnation of the host session was not closed by host
+// session lately. It returns the open session, nil when the host session has
+// none, and the claims of a token to convert. A refusal pairs no new session,
+// so it leaves none to close. The caller holds t.mu.
+//
+// Shortcut: check 3, refusing an open after a sign-out or revocation closed the host session's latest broker session, is not run; removed by #2568 (sign out everywhere), which runs it between checks 2 and 4.
+func (t *sessionTable) checkOpenLocked(workload Workload, req OpenSessionRequest, rec *SessionOpenRecord, converting bool) (*brokerSession, accessTokenClaims, error) {
+	s, err := t.openSessionLocked(workload, req, rec)
+	if err != nil {
+		return nil, accessTokenClaims{}, err
+	}
+	var claims accessTokenClaims
+	if converting {
+		// Check 1: the token's company identity is the owner mecak8s
+		// reports.
+		var ok bool
+		if claims, ok = readAccessToken(req.AccessToken); !ok {
+			return s, claims, ReasonError(ReasonSubjectInvalid, "the access token has no iss_sub sub_id")
+		}
+		rec.SourceJTI = claims.jti
+		if claims.owner != req.Owner {
+			return s, claims, ReasonError(ReasonOwnerMismatch, "the access token's sub_id is not the reported owner")
+		}
+		// Check 2: s is open (openSessionLocked returns no other), and has
+		// no verified owner or this one.
+		if s != nil && s.verifiedOwner != nil && *s.verifiedOwner != claims.owner {
+			return s, claims, ReasonError(ReasonSessionOwned, "the broker session's verified owner is another user")
+		}
+	}
+	// Check 4: this incarnation of the host session was not closed by host
+	// session, as when it is deleted: an open that started before then gets
+	// no new session, so converts nothing and stores nothing.
+	if t.hostClosed.marked(hostClosedKey{workload: workload, host: req.HostSessionID, incarnation: req.Incarnation}, t.now()) {
+		return s, claims, ReasonError(ReasonSessionClosed, "the host session was closed")
+	}
+	return s, claims, nil
 }
 
 // setSessionUser records s's verified user, from the open that verified it,
@@ -390,35 +443,37 @@ func (t *sessionTable) closeRefusedLocked(rec *SessionOpenRecord, s *brokerSessi
 	return recs
 }
 
-// pairLocked returns the open broker session of req's host session after
-// the workload, owner, and incarnation checks, or a new one paired with the
-// reported owner, not yet in the table, and notes which in rec. The caller
-// holds t.mu.
+// openSessionLocked returns the open broker session of req's host session
+// after the workload, owner, and incarnation checks, or nil when it has
+// none, and notes it in rec. The caller holds t.mu.
 //
 // An open session past its hard expiry is closed first, so the host session
 // gets a new broker session as after any close.
-func (t *sessionTable) pairLocked(workload Workload, req OpenSessionRequest, rec *SessionOpenRecord) (*brokerSession, error) {
-	if t.hostClosed.marked(hostClosedKey{workload: workload, host: req.HostSessionID, incarnation: req.Incarnation}, t.now()) {
-		// This incarnation of the host session was closed by host session,
-		// as when it is deleted: an open that started before then gets no
-		// new session, so converts nothing and stores nothing.
-		return nil, ReasonError(ReasonSessionClosed, "the host session was closed")
+func (t *sessionTable) openSessionLocked(workload Workload, req OpenSessionRequest, rec *SessionOpenRecord) (*brokerSession, error) {
+	id, ok := t.open[req.HostSessionID]
+	if !ok || t.expireLocked(t.byID[id]) {
+		return nil, nil
 	}
-	if id, ok := t.open[req.HostSessionID]; ok && !t.expireLocked(t.byID[id]) {
-		s := t.byID[id]
-		rec.SessionID, rec.SessionRecord = s.ID, s.openRecord
-		switch {
-		case s.workload != workload:
-			// Refusing necessarily reveals that the host session has a broker
-			// session.
-			return nil, NewError(CodePermissionDenied, "", "the host session cannot be opened by this workload")
-		case s.Owner != req.Owner:
-			return nil, ReasonError(ReasonSessionOwned, "the host session's broker session belongs to another owner")
-		case s.Incarnation != req.Incarnation:
-			return nil, NewError(CodeAlreadyExists, "", "the host session has an open broker session for another incarnation")
-		}
-		return s, nil
+	s := t.byID[id]
+	rec.SessionID, rec.SessionRecord = s.ID, s.openRecord
+	switch {
+	case s.workload != workload:
+		// Refusing necessarily reveals that the host session has a broker
+		// session.
+		return nil, NewError(CodePermissionDenied, "", "the host session cannot be opened by this workload")
+	case s.Owner != req.Owner:
+		return nil, ReasonError(ReasonSessionOwned, "the host session's broker session belongs to another owner")
+	case s.Incarnation != req.Incarnation:
+		return nil, NewError(CodeAlreadyExists, "", "the host session has an open broker session for another incarnation")
 	}
+	return s, nil
+}
+
+// pairNewLocked returns a new broker session for req's host session, paired
+// with the reported owner and not yet in the table, and notes it in rec.
+// The caller holds t.mu, and checkOpenLocked found the host session has no
+// open session.
+func (t *sessionTable) pairNewLocked(workload Workload, req OpenSessionRequest, rec *SessionOpenRecord) *brokerSession {
 	s := &brokerSession{
 		Session: Session{
 			ID:            newSessionID(),
@@ -432,7 +487,7 @@ func (t *sessionTable) pairLocked(workload Workload, req OpenSessionRequest, rec
 	// OpenSession adds s to the table once its open record is accepted.
 	t.newOpens[req.HostSessionID] = s
 	rec.SessionID, rec.NewSession = s.ID, true
-	return s, nil
+	return s
 }
 
 // viewLocked returns s as callers see it. The caller holds t.mu.
@@ -569,10 +624,10 @@ func (b *Broker) FindSession(ctx context.Context, workload Workload, req FindSes
 // refresh token; an open converting a token for an existing session
 // meanwhile discards the new one. A new session is not in the table until
 // its open is recorded, so a close by session ID cannot reach it; a close of
-// its host session closes it, and the open then fails and stores nothing.
-// Neither waits for an open in progress. A close of a host session also
-// refuses opens of its closed incarnation for hostClosedLifetime
-// (closeHostLocked).
+// its host session's incarnation closes it, and the open then fails and
+// stores nothing. Neither waits for an open in progress. A close of a host
+// session closes only the incarnation it names, and refuses opens of that
+// incarnation for hostClosedLifetime (closeHostLocked).
 //
 // Shortcut: a discarded refresh token is not revoked; removed by #2568 (refresh-token revocation).
 func (b *Broker) CloseSession(_ context.Context, workload Workload, req CloseSessionRequest) error {
@@ -603,25 +658,40 @@ func (b *Broker) CloseSession(_ context.Context, workload Workload, req CloseSes
 	return nil
 }
 
-// closeHostLocked closes host's open broker session and the new one an
-// open of host is creating, when workload's, forgets host's delegation
-// history, and marks host's incarnation closed for hostClosedLifetime so
-// that no open of that incarnation gives it a new broker session meanwhile: mecak8s closes a host session
-// this way when it is deleted or its scheduled run ends, after which nothing
-// opens it or reports its delegations again. It does not wait for an open in
-// progress, which fails once it ends; the close of the new session it is
-// creating is held until that open's refusal is queued. The caller holds
-// t.mu.
+// closeHostLocked closes key's incarnation of host: host's open broker
+// session and the new one an open of host is creating, when they are
+// workload's and of that incarnation. It marks the incarnation closed for
+// hostClosedLifetime so that no open of it gives it a new broker session
+// meanwhile, and forgets host's delegation history unless a broker session of
+// another incarnation, whose history it is, is open or opening. mecak8s
+// closes a host session this way when it is deleted or its scheduled run
+// ends, after which nothing opens that incarnation or reports its delegations
+// again; a host session created again under the same ID has a new
+// incarnation, which a late close of the old one leaves alone. It does not
+// wait for an open in progress, which fails once it ends; the close of the
+// new session it is creating is held until that open's refusal is queued.
+// The caller holds t.mu.
 func (t *sessionTable) closeHostLocked(key hostClosedKey, reason Reason) {
 	workload, host := key.workload, key.host
 	t.hostClosed.mark(key, t.now())
+	other := false
 	if s := t.newOpens[host]; s != nil && s.workload == workload {
-		t.holdCloseLocked(s, reason, CloseRequested)
+		if s.Incarnation == key.incarnation {
+			t.holdCloseLocked(s, reason, CloseRequested)
+		} else {
+			other = true
+		}
 	}
 	if id, ok := t.open[host]; ok && t.byID[id].workload == workload {
-		t.closeLocked(t.byID[id], reason, CloseRequested)
+		if s := t.byID[id]; s.Incarnation == key.incarnation {
+			t.closeLocked(s, reason, CloseRequested)
+		} else {
+			other = true
+		}
 	}
-	t.runs.forgetPreviousLocked(workload, host)
+	if !other {
+		t.runs.forgetPreviousLocked(workload, host)
+	}
 }
 
 // usableLocked returns the open session for id, or the error for a session

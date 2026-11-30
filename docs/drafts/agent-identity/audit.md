@@ -55,7 +55,7 @@ Each event type uses a fixed set of outcomes:
 | Dispatch | `success` when the request was, or may have been, sent; `failure` when mecak8s reports it was not sent. Only the gateway's record of the call confirms it did not run. An attempt whose own request was not sent, but whose token the gateway reports already used, may have run, so it is `success`. |
 | Observed outcome | `success`, `failure`, `error`, or `unknown` when dispatch may have happened but no completion was observed. |
 | Refused dispatch or outcome report | `denied`. |
-| ID-JAG issuance | `success` when AS-1 issued it; `denied` when AS-1 refused it (a broker check that refuses a call is recorded as a denied decision, and no ID-JAG is requested); `error` when it could not be completed, such as `record_not_accepted`. |
+| ID-JAG issuance | `success` when AS-1 issued it; `denied` when AS-1 refused it, in AS-1's own record: the broker records that refusal only in the call's decision, not as an ID-JAG event (a broker check that refuses a call is recorded as a denied decision, and no ID-JAG is requested); `error` when it could not be completed, such as `record_not_accepted`. |
 | Session open, registration, delegation report, schedule setup or renewal | `success`; `denied` when a check refused it; `error` when it could not be completed, such as `record_not_accepted`. |
 | Session close | `success`. |
 

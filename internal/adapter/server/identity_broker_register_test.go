@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -240,6 +241,48 @@ func TestIdentityBrokerSessionClosedTwiceDuringRegistrationIsRetryable(t *testin
 	})
 	if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, server.ErrIdentityBrokerUnavailable) {
 		t.Fatalf("run when the broker session keeps closing: %v, want ErrIdentityBrokerUnavailable", err)
+	}
+	if n := llm.Calls(); n != 0 {
+		t.Fatalf("the agent ran unregistered: %d model requests", n)
+	}
+}
+
+// TestIdentityBrokerSessionDeletedDuringRegistrationIsNotFound proves a run
+// whose reopened broker session is closed again because its session was
+// deleted meanwhile is answered 404, as an open the broker refused with
+// session_closed for a session that is gone.
+func TestIdentityBrokerSessionDeletedDuringRegistrationIsNotFound(t *testing.T) {
+	broker := newRecordingBroker()
+	llm := mockllm.New(mockllm.TextTurn("must not run"))
+	var store port.PrunableStore
+	svc := newIdentityBrokerService(t, broker, llm, func(cfg *server.Config) { store = cfg.Store.(port.PrunableStore) })
+	ctx := aliceContext(t)
+	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := wantBrokerSession(t, broker, sess)
+	if err := broker.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: first.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+		t.Fatal(err)
+	}
+	// The first registration finds its broker session closed; the second,
+	// after the reopen, finds it closed by the session's delete.
+	var registrations int
+	broker.set(func(b *recordingBroker) {
+		b.beforeRegister = func(req identitybroker.RegisterAgentRequest) {
+			if registrations++; registrations == 2 {
+				if err := store.Delete(context.Background(), sess.ID); err != nil {
+					t.Error(err)
+				}
+			}
+			_ = b.inner.CloseSession(t.Context(), identitybroker.CloseSessionRequest{SessionID: req.SessionID, Reason: identitybroker.ReasonSessionClosed})
+		}
+	})
+	if err := runToEnd(ctx, t, svc, sess.ID); !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("run whose session was deleted while it registered: %v, want ErrNotFound", err)
+	}
+	if registrations != 2 {
+		t.Fatalf("registrations = %d, want 2: one reopen", registrations)
 	}
 	if n := llm.Calls(); n != 0 {
 		t.Fatalf("the agent ran unregistered: %d model requests", n)
