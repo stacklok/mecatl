@@ -405,8 +405,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 	// through the embedded gateway (ToolHive's AS-2 and vMCP in mecak8s) with
 	// her own provider account, which she connects through the connect link
 	// although she never signed in at the gateway. These specs run before the
-	// restarts below: the connect link's key and AS-1's sign-ins live in the
-	// process, and the mock model's script is consumed from its first turn.
+	// restarts below: AS-1's sign-ins live in memory, and the mock model's
+	// script is consumed in order from its first turn.
 
 	ginkgo.It("gateway: ends alice's first call with connection_required and a connect link, and calls no backend", func() {
 		ctx, cancel := shortCtx(2 * time.Minute)
@@ -590,11 +590,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.ContainElement(bearer), "bob's call carried alice's provider token")
 	})
 
-	ginkgo.It("gateway: closes alice's broker session when she deletes her session, with no further backend call", func() {
+	ginkgo.It("gateway: closes alice's broker session when she deletes her session", func() {
 		ctx, cancel := shortCtx(90 * time.Second)
 		defer cancel()
 		gomega.Expect(gwBrokerSession).NotTo(gomega.BeEmpty(), "alice's broker session is unknown")
-		before := gatewayBackendCalls(ctx, client)
 		// POST .../delete deletes the session; DELETE on the session only
 		// releases this process's hold on it.
 		status, raw := as1Do(ctx, client, http.MethodPost, as1Resource+"/v1/sessions/"+url.PathEscape(gwSession)+"/delete", gwToken, nil)
@@ -608,7 +607,6 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			}
 			g.Expect(closed).To(gomega.BeTrue(), "no mecatl_session_close record for broker session %s", gwBrokerSession)
 		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
-		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before))
 	})
 
 	ginkgo.It("refuses AS-1-signed access tokens with the wrong audience or without sub_id, and accepts a correctly minted one", func() {

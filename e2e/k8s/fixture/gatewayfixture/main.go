@@ -176,8 +176,8 @@ func (p *provider) validateAuthorization(params url.Values) error {
 	if err != nil || !redirect.IsAbs() || redirect.Fragment != "" {
 		return errors.New("redirect_uri must be an absolute URL")
 	}
-	if params.Get("code_challenge") != "" && params.Get("code_challenge_method") != "S256" {
-		return errors.New("code_challenge_method must be S256")
+	if params.Get("code_challenge") == "" || params.Get("code_challenge_method") != "S256" {
+		return errors.New("PKCE is required: code_challenge with code_challenge_method S256")
 	}
 	return nil
 }
@@ -308,12 +308,9 @@ func (p *provider) token(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// pkceMatches reports whether verifier answers an S256 challenge; with no
-// challenge there is nothing to verify.
+// pkceMatches reports whether verifier answers the code's S256 challenge,
+// which /authorize requires.
 func pkceMatches(challenge, verifier string) bool {
-	if challenge == "" {
-		return true
-	}
 	sum := sha256.Sum256([]byte(verifier))
 	return verifier != "" && subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
 }

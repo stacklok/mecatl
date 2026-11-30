@@ -75,6 +75,14 @@ func parseLoginForm(t *testing.T, body []byte) loginForm {
 	}
 }
 
+func cloneValues(v url.Values) url.Values {
+	out := make(url.Values, len(v))
+	for k, vs := range v {
+		out[k] = slices.Clone(vs)
+	}
+	return out
+}
+
 func getJSON(t *testing.T, client *http.Client, u string, into any) {
 	t.Helper()
 	resp, err := client.Get(u)
@@ -132,12 +140,30 @@ func TestProviderSignInTokenAndBackendCall(t *testing.T) {
 
 	verifier := "a-pkce-verifier-that-is-long-enough-for-the-fixture-test"
 	sum := sha256.Sum256([]byte(verifier))
-	authorize := provider.URL + "/authorize?" + url.Values{
+	request := url.Values{
 		"response_type": {"code"}, "client_id": {testClientID}, "redirect_uri": {testRedirectURI},
 		"state": {"st"}, "scope": {"openid"}, "access_type": {"offline"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
-	}.Encode()
-	resp, err := client.Get(authorize)
+	}
+	// withoutPKCE is the request with an absent or non-S256 PKCE challenge.
+	withoutPKCE := map[string]func(url.Values){
+		"no challenge":    func(v url.Values) { v.Del("code_challenge") },
+		"no method":       func(v url.Values) { v.Del("code_challenge_method") },
+		"plain challenge": func(v url.Values) { v.Set("code_challenge_method", "plain") },
+	}
+	for name, edit := range withoutPKCE {
+		refused := cloneValues(request)
+		edit(refused)
+		resp, err := client.Get(provider.URL + "/authorize?" + refused.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("GET /authorize with %s: status %d, want 400", name, resp.StatusCode)
+		}
+	}
+	resp, err := client.Get(provider.URL + "/authorize?" + request.Encode())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +179,18 @@ func TestProviderSignInTokenAndBackendCall(t *testing.T) {
 
 	values := form.hidden
 	values.Set("username", "alice")
+	for name, edit := range withoutPKCE {
+		refused := cloneValues(values)
+		edit(refused)
+		resp, err := client.PostForm(provider.URL+form.action, refused)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /authorize with %s: status %d, want 400", name, resp.StatusCode)
+		}
+	}
 	resp, err = client.PostForm(provider.URL+form.action, values)
 	if err != nil {
 		t.Fatal(err)
@@ -171,14 +209,23 @@ func TestProviderSignInTokenAndBackendCall(t *testing.T) {
 	if status, body := postToken(t, client, provider.URL+"/token", exchange, true); status != http.StatusBadRequest || body.Error != "invalid_grant" {
 		t.Fatalf("exchange with a wrong verifier = %d %+v, want invalid_grant", status, body)
 	}
-	// The failed exchange spent the code; sign in again.
-	resp, err = client.PostForm(provider.URL+form.action, values)
-	if err != nil {
-		t.Fatal(err)
+	// Each failed exchange spends its code; sign in again for the next.
+	signIn := func() string {
+		t.Helper()
+		resp, err := client.PostForm(provider.URL+form.action, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		location, _ := resp.Location()
+		return location.Query().Get("code")
 	}
-	_ = resp.Body.Close()
-	location, _ = resp.Location()
-	exchange.Set("code", location.Query().Get("code"))
+	exchange.Set("code", signIn())
+	exchange.Del("code_verifier")
+	if status, body := postToken(t, client, provider.URL+"/token", exchange, true); status != http.StatusBadRequest || body.Error != "invalid_grant" {
+		t.Fatalf("exchange without a verifier = %d %+v, want invalid_grant", status, body)
+	}
+	exchange.Set("code", signIn())
 	exchange.Set("code_verifier", verifier)
 	wrongSecret := url.Values{"client_id": {testClientID}, "client_secret": {"nope"}}
 	for k, v := range exchange {
