@@ -467077,6 +467077,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796053738283,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "76e20537b900e1c43e8c32a364d2c6d0c6de9712",
+          "message": "feat(mcpbroker): gateway calls use the user's own provider credential (#3031)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T16:08:01Z",
+          "tree_id": "64aa65dcb8eb68b8dce367ae5ffce282769e0c4e",
+          "url": "https://github.com/stacklok/mecatl/commit/76e20537b900e1c43e8c32a364d2c6d0c6de9712"
+        },
+        "date": 1796055608812,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13419,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12913,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -607791,6 +607830,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796055604909,
+  "lastUpdate": 1796055609677,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
