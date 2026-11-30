@@ -221,3 +221,69 @@ func TestAHostSessionCloseClosesOnlyItsIncarnation(t *testing.T) {
 		}
 	})
 }
+
+// TestAStandInDelegationKeepsItsHistoryAcrossAReopen pins how a stand-in
+// delegation's history follows a host session incarnation. A member of a
+// team created over the API, registered with a stand-in parent and delegated
+// from a stand-in run, has its delegation reported again after the same
+// incarnation's broker session closes and reopens: the report again refers to
+// the first report and keeps the mark, and a late close of the host session's
+// earlier, deleted incarnation leaves that history in place. Closing the
+// incarnation itself forgets it.
+func TestAStandInDelegationKeepsItsHistoryAcrossAReopen(t *testing.T) {
+	ctx := context.Background()
+	f := newRecordFixture(t)
+	report := func(s identitybroker.Session) {
+		t.Helper()
+		main := f.registerMain(t, s)
+		req := helperRequest(s, main.Agent, incMember)
+		req.StandInParent = true
+		member, err := f.b.RegisterAgent(ctx, testWorkload, req)
+		if err != nil {
+			t.Fatalf("RegisterAgent member: %v", err)
+		}
+		if err := f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+			SessionID: s.ID, DelegationID: "D41", DelegatingRun: "RT1", DelegatingAgent: main.Agent,
+			ReceivingRun: "R42", ReceivingAgent: member.Agent, Owner: testOwner, StandInDelegatingRun: true,
+		}); err != nil {
+			t.Fatalf("ReportDelegation: %v", err)
+		}
+	}
+	first, err := openInc(f, incRecreated, testOwner, userToken(t, testOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report(first)
+	// The broker session closes on its own, as when its grant is lost,
+	// keeping the incarnation's history; then a late close of the host
+	// session's earlier incarnation lands, which must not forget it.
+	identitybroker.CloseSessionWithReason(f.b, first.ID, identitybroker.ReasonSessionClosed)
+	closeHost(t, f, openIncarnation)
+	if n := identitybroker.PreviousReports(f.b, openHost); n != 1 {
+		t.Fatalf("%d reports kept after the earlier incarnation's close, want the stand-in delegation's", n)
+	}
+	reopened, err := openInc(f, incRecreated, testOwner, userToken(t, testOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report(reopened)
+
+	d := f.sink.Delegations()
+	if len(d) != 2 {
+		t.Fatalf("delegation records = %+v, want the first report and the report again", d)
+	}
+	again := d[1]
+	if again.SessionID != reopened.ID || again.PreviousRecord != d[0].AuditID ||
+		!again.StandInDelegatingRun || !d[0].StandInDelegatingRun {
+		t.Fatalf("delegation reported again = %+v, want it marked as a stand-in and referring to %s", again, d[0].AuditID)
+	}
+	regs := f.sink.Registrations()
+	if member := regs[len(regs)-1]; !member.StandInParent || member.PreviousRecord == "" {
+		t.Fatalf("member registered again = %+v, want its stand-in parent mark and its earlier registration", member)
+	}
+	// Closing the incarnation itself, as its delete does, forgets the history.
+	closeHost(t, f, incRecreated)
+	if n := identitybroker.PreviousReports(f.b, openHost); n != 0 {
+		t.Fatalf("%d reports kept after the incarnation's own close, want none", n)
+	}
+}
