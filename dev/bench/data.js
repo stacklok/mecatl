@@ -422476,6 +422476,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796064671277,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6159b64e250cfe61113dca9f9bc09e47fd744887",
+          "message": "feat(mcpbroker): connect link for users who never signed in at the gateway (#3036)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T20:42:54Z",
+          "tree_id": "2f26febbafa1aea0ed9fa7e20a3e5d4fee8e7961",
+          "url": "https://github.com/stacklok/mecatl/commit/6159b64e250cfe61113dca9f9bc09e47fd744887"
+        },
+        "date": 1796072085693,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -609290,6 +609324,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796072082097,
+  "lastUpdate": 1796072086587,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
