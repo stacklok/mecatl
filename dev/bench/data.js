@@ -467871,6 +467871,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796059596702,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "459576bbd5ab10e83d7394559d433d10c1c36f8e",
+          "message": "docs(agent-identity): record what #2533 settled (#3020)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-11-30T18:38:52Z",
+          "tree_id": "0467016a901344b2ec2383c35384d76a4c0431ff",
+          "url": "https://github.com/stacklok/mecatl/commit/459576bbd5ab10e83d7394559d433d10c1c36f8e"
+        },
+        "date": 1796064677512,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13417,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -608813,6 +608852,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796064672291,
+  "lastUpdate": 1796064678586,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
