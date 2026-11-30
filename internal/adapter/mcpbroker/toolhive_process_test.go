@@ -322,8 +322,10 @@ func TestToolHiveConstructionMapsRefreshTokenRequest(t *testing.T) {
 
 func TestToolHiveConstructionMapsProviderAndBackendTrust(t *testing.T) {
 	for _, upstreamType := range []string{"oidc", "oauth2", "dcr"} {
-		for _, trusted := range []bool{true, false} {
-			t.Run(upstreamType+"/trusted="+strconv.FormatBool(trusted), func(t *testing.T) {
+		// The CA and the private-address permission are independent: either may
+		// be set without the other.
+		for _, trust := range []struct{ ca, private bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+			t.Run(upstreamType+"/ca="+strconv.FormatBool(trust.ca)+"/private="+strconv.FormatBool(trust.private), func(t *testing.T) {
 				profile := protectedToolHiveProfile("private")
 				switch upstreamType {
 				case "oidc":
@@ -334,10 +336,10 @@ func TestToolHiveConstructionMapsProviderAndBackendTrust(t *testing.T) {
 					profile.OAuth.DCRDiscoveryURL = "https://issuer.example/.well-known/oauth-authorization-server"
 				}
 				var wantCA string
-				if trusted {
+				if trust.ca {
 					wantCA = "/etc/mecatl/private-ca.crt"
-					profile.OAuth.CAFile, profile.OAuth.AllowPrivateAddresses = wantCA, true
 				}
+				profile.OAuth.CAFile, profile.OAuth.AllowPrivateAddresses = wantCA, trust.private
 
 				construction, err := compileToolHiveConstruction([]ToolHiveProfile{profile}, "https://broker.example")
 				if err != nil {
@@ -350,8 +352,8 @@ func TestToolHiveConstructionMapsProviderAndBackendTrust(t *testing.T) {
 				} else {
 					gotCA, gotPrivate = construction.upstreams[0].OAuth2Config.CAFilePath, construction.upstreams[0].OAuth2Config.AllowPrivateIPs
 				}
-				if gotCA != wantCA || gotPrivate != trusted {
-					t.Fatalf("upstream CA/private = %q/%t, want %q/%t", gotCA, gotPrivate, wantCA, trusted)
+				if gotCA != wantCA || gotPrivate != trust.private {
+					t.Fatalf("upstream CA/private = %q/%t, want %q/%t", gotCA, gotPrivate, wantCA, trust.private)
 				}
 				if got := construction.backends[0].CABundlePath; got != wantCA {
 					t.Fatalf("backend CABundlePath = %q, want %q", got, wantCA)

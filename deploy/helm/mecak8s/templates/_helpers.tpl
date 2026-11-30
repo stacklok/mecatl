@@ -500,7 +500,6 @@ client IDs from it; the chart renders the same derived values.
 {{- $_ := required (printf "mcp.servers[%s].auth.oauth.trust.caSecret.secretName is required when mcp.servers[%s].auth.oauth.trust.caSecret.key is set" $server.name $server.name) $caSecret.secretName -}}
 {{- $_ := required (printf "mcp.servers[%s].auth.oauth.trust.caSecret.key is required when mcp.servers[%s].auth.oauth.trust.caSecret.secretName is set" $server.name $server.name) $caSecret.key -}}
 {{- end -}}
-{{- if and $trust.allowPrivateAddresses (not $caSecret.secretName) -}}{{ fail (printf "mcp.servers[%s].auth.oauth.trust.allowPrivateAddresses requires mcp.servers[%s].auth.oauth.trust.caSecret" $server.name $server.name) }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if and (gt $oauthCount 0) (gt $staticCount 0) -}}{{ fail "mcp.servers staticBearer is unsupported with broker OAuth" }}{{- end -}}
@@ -585,9 +584,11 @@ mcp:
               read_only: {{ default false .readOnly }}
 {{- end }}
 {{- end }}
-{{- with ($server.auth.oauth.trust | default dict) }}{{- if (.caSecret | default dict).secretName }}
+{{- with ($server.auth.oauth.trust | default dict) }}{{- if or (.caSecret | default dict).secretName .allowPrivateAddresses }}
           trust:
+{{- if (.caSecret | default dict).secretName }}
             ca_file: {{ printf "%s/%s/%s" (include "mecak8s.mcpServerCADir" $) (lower $server.name) .caSecret.key | quote }}
+{{- end }}
             allow_private_addresses: {{ default false .allowPrivateAddresses }}
 {{- end }}{{- end }}
 {{- end }}

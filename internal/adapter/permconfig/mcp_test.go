@@ -317,10 +317,24 @@ func TestMCPOAuthTrust(t *testing.T) {
 	if got := cfg.MCP.Servers[0].Auth.OAuth.Trust; got == nil || got.CAFile != "/etc/mecatl/ca.crt" || !got.AllowPrivateAddresses {
 		t.Fatalf("trust = %#v", got)
 	}
+	// The CA and the private-address permission are independent; either may be
+	// omitted, and an empty trust is a no-op.
+	for body, want := range map[string]MCPOAuthTrustProfile{
+		"            allow_private_addresses: true": {AllowPrivateAddresses: true},
+		"            ca_file: /etc/mecatl/ca.crt":   {CAFile: "/etc/mecatl/ca.crt"},
+		"            {}": {},
+	} {
+		cfg, err := parseYAML([]byte(fmt.Sprintf(base, body)))
+		if err != nil {
+			t.Fatalf("parse trust %q: %v", body, err)
+		}
+		if got := cfg.MCP.Servers[0].Auth.OAuth.Trust; got == nil || *got != want {
+			t.Fatalf("trust %q = %#v, want %#v", body, got, want)
+		}
+	}
 	for name, tc := range map[string]struct{ body, want string }{
 		"relative ca_file":        {"ca_file: etc/ca.crt", "mcp.servers[].auth.oauth.trust.ca_file must be absolute"},
-		"missing ca_file":         {"allow_private_addresses: false", "mcp.servers[].auth.oauth.trust.ca_file is required"},
-		"allow without ca_file":   {"allow_private_addresses: true", "mcp.servers[].auth.oauth.trust.allow_private_addresses requires mcp.servers[].auth.oauth.trust.ca_file"},
+		"blank ca_file":           {`ca_file: " "`, "mcp.servers[].auth.oauth.trust.ca_file is required"},
 		"unknown trust key":       {"ca_file: /etc/mecatl/ca.crt\nca_bundle: /etc/ca.crt", "ca_bundle"},
 		"control char in ca_file": {`ca_file: "/etc/ca\tb.crt"`, "control characters"},
 	} {

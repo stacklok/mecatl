@@ -735,9 +735,9 @@ type MCPOAuthProfile struct {
 
 // MCPOAuthTrustProfile is the broker-only TLS and address trust for one protected server.
 type MCPOAuthTrustProfile struct {
-	// CAFile is the required absolute path of a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider (discovery, token, and dynamic client registration requests) and for its MCP backend URL. The gateway reads it at startup for the provider and on each connection to the backend.
+	// CAFile is the optional absolute path of a PEM CA bundle the embedded MCP gateway trusts, beside the system roots, for this server's OAuth provider (discovery, token, and dynamic client registration requests) and for its MCP backend URL. The gateway reads it at startup for the provider and on each connection to the backend.
 	CAFile string `yaml:"ca_file"`
-	// AllowPrivateAddresses lets the embedded MCP gateway's authorization server reach this server's OAuth provider at a private address, such as an in-cluster provider. It requires CAFile. The MCP backend URL may be a private address without it.
+	// AllowPrivateAddresses lets the embedded MCP gateway's authorization server reach this server's OAuth provider, including its dynamic client registration endpoints, at a private, loopback, or link-local address, such as an in-cluster provider. Link-local includes cloud metadata addresses such as 169.254.169.254. HTTPS is still required. The MCP backend URL may be a private address without it.
 	AllowPrivateAddresses bool `yaml:"allow_private_addresses"`
 }
 
@@ -1120,8 +1120,8 @@ func (t *MCPOAuthTrustProfile) UnmarshalYAML(node ast.Node) error {
 	if err := decodeStrictMapping(node, "mcp.servers[].auth.oauth.trust", t.strictFields()); err != nil {
 		return err
 	}
-	if t.CAFile == "" && t.AllowPrivateAddresses {
-		return errors.New("mcp.servers[].auth.oauth.trust.allow_private_addresses requires mcp.servers[].auth.oauth.trust.ca_file")
+	if t.CAFile == "" {
+		return nil
 	}
 	return validateMCPAbsolutePath("mcp.servers[].auth.oauth.trust.ca_file", t.CAFile)
 }

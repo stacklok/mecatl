@@ -62,8 +62,9 @@ extraArgs: []
 # roots, for the server's OAuth provider and its MCP backend URL; mounted
 # read-only. It does not admit a private provider address: set
 # `trust.allowPrivateAddresses: true` to let the gateway reach the provider at
-# a private address, such as an in-cluster Service. allowPrivateAddresses
-# requires caSecret. The backend URL may be private without it.
+# a private address, such as an in-cluster Service; HTTPS is still required.
+# Either may be set without the other. The backend URL may be private without
+# allowPrivateAddresses.
 mcp:
   broker:
     # Public HTTPS URL where the browser returns after OAuth. This exact URL

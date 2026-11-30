@@ -3196,15 +3196,41 @@ func TestMecak8sHelmChart_MCPOAuthTrustMountsCAAndRendersSettings(t *testing.T) 
 	if strings.Contains(withoutTrust, "mcp-server-ca") || strings.Contains(withoutTrust, "trust:") {
 		t.Fatalf("render without trust mounts or names a CA:\n%s", withoutTrust)
 	}
+
+	// A provider at a private address may have a publicly trusted certificate,
+	// so allowPrivateAddresses renders without a CA, and mounts none.
+	privateOnly, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, "            caSecret: {secretName: calendar-ca, key: ca.crt}\n", "", 1))
+	if err != nil {
+		t.Fatalf("render MCP values with private addresses and no CA: %v\n%s", err, privateOnly)
+	}
+	profile = configMapFromRender(t, privateOnly, "production-mecak8s-mcp").Data["settings.yaml"]
+	broker, ok = runtimeMCPAuthorityFromConfigMap(t, profile).Broker()
+	if !ok || len(broker.Routes) != 2 {
+		t.Fatalf("runtime broker routes = %#v\n%s", broker.Routes, profile)
+	}
+	if got := broker.Routes[0].Auth.OAuth.Trust; got == nil || got.CAFile != "" || !got.AllowPrivateAddresses {
+		t.Fatalf("Calendar trust without a CA = %#v\n%s", got, profile)
+	}
+	if strings.Contains(privateOnly, "mcp-server-ca") {
+		t.Fatalf("render without a CA mounts one:\n%s", privateOnly)
+	}
+
+	// A trust with neither a CA nor private addresses renders nothing.
+	neither, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, "            caSecret: {secretName: calendar-ca, key: ca.crt}\n            allowPrivateAddresses: true\n", "            allowPrivateAddresses: false\n", 1))
+	if err != nil {
+		t.Fatalf("render MCP values with an empty trust: %v\n%s", err, neither)
+	}
+	if strings.Contains(neither, "mcp-server-ca") || strings.Contains(neither, "trust:") {
+		t.Fatalf("render with an empty trust mounts or names a CA:\n%s", neither)
+	}
 }
 
 func TestMecak8sHelmChart_MCPOAuthTrustRejectsInvalidValues(t *testing.T) {
 	const trust = "          trust:\n            caSecret: {secretName: calendar-ca, key: ca.crt}\n            allowPrivateAddresses: true\n"
 	for name, tc := range map[string]struct{ trust, want string }{
-		"private addresses without CA": {"          trust:\n            allowPrivateAddresses: true\n", "mcp.servers[Calendar].auth.oauth.trust.allowPrivateAddresses requires mcp.servers[Calendar].auth.oauth.trust.caSecret"},
-		"CA Secret without key":        {"          trust:\n            caSecret: {secretName: calendar-ca, key: \"\"}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.key is required"},
-		"CA key without Secret":        {"          trust:\n            caSecret: {secretName: \"\", key: ca.crt}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.secretName is required"},
-		"unknown trust key":            {"          trust:\n            caFile: /etc/ca.crt\n", "caFile"},
+		"CA Secret without key": {"          trust:\n            caSecret: {secretName: calendar-ca, key: \"\"}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.key is required"},
+		"CA key without Secret": {"          trust:\n            caSecret: {secretName: \"\", key: ca.crt}\n", "mcp.servers[Calendar].auth.oauth.trust.caSecret.secretName is required"},
+		"unknown trust key":     {"          trust:\n            caFile: /etc/ca.crt\n", "caFile"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			output, err := renderOAuthMCPValues(t, strings.Replace(mcpOAuthTrustValues, trust, tc.trust, 1))
