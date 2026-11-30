@@ -418538,6 +418538,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1795985380180,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "141645996+mtmcp@users.noreply.github.com",
+            "name": "mtmcp",
+            "username": "mtmcp"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "341b025e86f8120eccb9019bdf2882f8eaf935f5",
+          "message": "fix(openaichat): send audio input as input_audio parts (#2951)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T06:23:21-05:00",
+          "tree_id": "8e892286646ba4512ce6dd7f4f4987148241b1f9",
+          "url": "https://github.com/stacklok/mecatl/commit/341b025e86f8120eccb9019bdf2882f8eaf935f5"
+        },
+        "date": 1796038611900,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -603669,6 +603703,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796038608210,
+  "lastUpdate": 1796038612707,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
