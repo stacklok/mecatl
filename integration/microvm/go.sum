@@ -645,7 +645,7 @@ github.com/spf13/viper v1.21.0/go.mod h1:P0lhsswPGWD/1lZJ9ny3fYnVqxiegrlNrEmgLjb
 github.com/spiffe/go-spiffe/v2 v2.10.0 h1:NtsyMvT62Gfw4ROT4hGQU8fnH4H7m8DA4MKzu6TsiA0=
 github.com/stacklok/go-microvm v0.0.41 h1:dWFQYb4hK0Lrm6LMrmbxvkQ9NGJWQ/FRHskcgK0p88U=
 github.com/stacklok/go-microvm v0.0.41/go.mod h1:MSeQCQZE65BY0LzaxQszGPqz9TIy8EyV8fnzZm+C+Vk=
-github.com/stacklok/toolhive v0.70.1 h1:6VDjIHLkqCXZxBQUHN1iXiHzUZY6VSzyYneFPDEhP8A=
+github.com/stacklok/toolhive v0.71.0 h1:8q54evFLqZlaNIAf9E8C7iqK5CK06xgVfgzUMymyGPM=
 github.com/stacklok/toolhive-core v0.0.62 h1:gUELtmhhQHLJ1aTZ4XcHs8K1nLXStmdv7A9N/94wqtM=
 github.com/stacklok/toolhive-core v0.0.62/go.mod h1:rePqivg0a5u83YEWQwK8+DYxmDwb+8UCakHEVplHjKk=
 github.com/stacklok/toolhive-core/redisconn v0.0.62 h1:iJ2nRJPp3l3LAtTno/gAtf8+v6f/dMU9hZSAjfyv2EQ=
@@ -666,8 +666,7 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/subosito/gotenv v1.6.0 h1:9NlTDc1FTs4qu0DDq7AEtTPNw6SVm7uBMsUCUjABIf8=
 github.com/subosito/gotenv v1.6.0/go.mod h1:Dk4QP5c2W3ibzajGcXpNraDfq2IrhjMIvMSWPKKo0FU=
-github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f h1:9hiVElpCmKzsBKQHkBqZ8LGzt82iLfM8egxr4sew+Ys=
-github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
+github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833 h1:m7a30wJ45djC/ls5amVj1TymLhb/pO+n3fG+Cjm05nY=
 github.com/testcontainers/testcontainers-go v0.45.0 h1:ss9Stm9KDX6JLgGL4jr2fC5dwpabTbCBsRcGadBPR9k=
 github.com/testcontainers/testcontainers-go v0.45.0/go.mod h1:VMJZ7M+qhgfEHWNbtjm596OyEOraULSTDaus/h0hmJI=
 github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834 h1:ZF+QBjOI+tILZjBaFj3HgFonKXUcwgJ4djLb6i42S3Q=
