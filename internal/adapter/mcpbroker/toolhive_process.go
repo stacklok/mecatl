@@ -347,11 +347,13 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
 			// ToolHive's own consent page is skipped only for the connect
-			// client, whose callback accepts only the browser that opened the
-			// connect link, so a sign-in cannot land anywhere but there. The
-			// protected client keeps the page: its callback is not bound to the
-			// browser that started its authorization. The company IdP and each
-			// provider still show theirs.
+			// client, whose tokens Mecatl discards: its callback delivers a code
+			// only to the browser that opened the connect link. A crafted
+			// authorize URL for this client still connects the providers of
+			// whoever signs in, under their own user, before any callback (see
+			// the shortcut in connect.go). The protected client keeps the
+			// page: its callback is not bound to the browser that started its
+			// authorization. The company IdP and each provider still show theirs.
 			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{connectClient.clientID}))
 			// Sign-ins for the vMCP, the connect link's among them, get tokens
 			// naming the user's company identity in sub_id: the company IdP's
