@@ -203,7 +203,9 @@ jobs:
   macos-compile-static:
     name: macOS 15 arm64 compile/static coverage
     runs-on: macos-15
-    timeout-minutes: 15
+    # Sized for a cold Go cache, the usual case: this family is evicted under
+    # the repository's cache quota between main pushes.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

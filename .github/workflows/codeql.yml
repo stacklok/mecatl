@@ -68,10 +68,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # No Go cache: analysis time dominates, so a warm cache does not shorten
+      # this job, and setup-go's built-in cache saves a ~1 GB entry from every
+      # pull request that misses, evicting the shared main caches.
       - if: matrix.language == 'go'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 'stable'
+          cache: false
 
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
