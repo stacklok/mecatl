@@ -596,6 +596,7 @@ func helperRequest(s identitybroker.Session, parent identitybroker.AgentRef, inc
 const (
 	incHelper = "inc_bbcdefghijklmnopqrstuvwxya"
 	incMember = "inc_ccddefghijklmnopqrstuvwxya"
+	incNested = "inc_ddeefghijklmnopqrstuvwxyza"
 )
 
 func TestRegistrationRecordsAreLineageEvents(t *testing.T) {
@@ -819,6 +820,17 @@ func TestLineageRecordsCarryTheStandInMarks(t *testing.T) {
 	regs = f.sink.Registrations()
 	if refused := regs[len(regs)-1]; refused.Outcome != identitybroker.OutcomeDenied || refused.StandInParent {
 		t.Fatalf("refused registration record = %+v, want denied without the mark", refused)
+	}
+	// A stand-in parent that is not the root instance is refused, and the
+	// refusal records the mark the report carried.
+	nested := helperRequest(f.s, f.helper.Agent, incNested)
+	nested.ParentHostSessionID = helperRequest(f.s, f.main.Agent, incHelper).HostSessionID
+	nested.StandInParent = true
+	_, err = f.b.RegisterAgent(ctx, testWorkload, nested)
+	wantError(t, err, identitybroker.CodePermissionDenied, "")
+	regs = f.sink.Registrations()
+	if refused := regs[len(regs)-1]; refused.Outcome != identitybroker.OutcomeDenied || !refused.StandInParent {
+		t.Fatalf("refused registration record = %+v, want denied with the reported mark", refused)
 	}
 
 	report := func(id, from string, delegating identitybroker.AgentRef, to string, receiving identitybroker.AgentRef, standIn bool) error {

@@ -164,7 +164,7 @@ func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
 	if !member.StandInDelegatingRun {
 		t.Fatalf("member delegation = %+v, want the team run marked as a stand-in", member)
 	}
-	if held, _ := f.svc.IdentityDelegationForTest(f.root.ID, "member-1"); !held.StandIn {
+	if held, _ := f.svc.IdentityDelegationForTest(f.root.ID, "member-1"); !held.StandInDelegatingRun {
 		t.Fatalf("held member delegation = %+v, want it marked as a stand-in", held)
 	}
 	if err := f.svc.RegisterHelper(ctx, newSubagentSession(t, "child-1", f.root.ID), port.ChildSessionInfo{}); err != nil {
@@ -173,6 +173,18 @@ func TestAnAPITeamMemberIsMarkedAsHavingAStandInParent(t *testing.T) {
 	if reg, d := lastRegistration(t, f.broker), lastDelegation(t, f.broker); reg.StandInParent || d.StandInDelegatingRun {
 		t.Fatalf("subagent registration %+v delegation %+v, want neither marked", reg, d)
 	}
+
+	// A resumed member gets a new delegation from the resuming team run,
+	// marked as a stand-in too.
+	if err := f.svc.RegisterResumedHelper(f.runContext(t, "run_team_2"), newAPITeamMember(t, "member-1"), port.ChildSessionInfo{}); err != nil {
+		t.Fatalf("RegisterResumedHelper(member): %v", err)
+	}
+	resumed := lastDelegation(t, f.broker)
+	f.wantDelegation(t, resumed, "run_team_2", f.mainAgent, "member-1")
+	if !resumed.StandInDelegatingRun || resumed.DelegationID == member.DelegationID {
+		t.Fatalf("resumed member delegation = %+v, want a new delegation marked as a stand-in", resumed)
+	}
+	member = resumed
 
 	// After a reopen, the member registers again and its delegation is
 	// reported again, both with their marks, which the broker's check 7 and

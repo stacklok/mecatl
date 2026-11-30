@@ -143,14 +143,17 @@ func (s *Service) RegisterResumedHelper(ctx context.Context, sess *session.Sessi
 
 // helperParentHost returns the host session of the agent sess's helper is
 // registered under, in root's tree: its parent session's, or, for a session
-// that records none (a member of a team created over the API), root's, with
-// standIn set, since the root's main agent and the run it delegates from then
-// stand in for the API request that created the team.
+// that records none, root's. standIn is set only for a team member with no
+// parent session, a member of a team created over the API: the root's main
+// agent and the run it delegates from then stand in for the API request that
+// created the team. Session validation gives every other child kind a parent
+// session; one without would register under root unmarked, never with a mark
+// that claims an API request made it.
 func helperParentHost(sess *session.Session, root string) (parentHost string, standIn bool) {
 	if p := string(sess.Relationship.ParentSessionID); p != "" {
 		return p, false
 	}
-	return root, true
+	return root, sess.Kind == session.SessionKindTeamMember
 }
 
 // reportHelperDelegation reports the delegation that starts the run of host's
@@ -189,13 +192,13 @@ func (s *Service) reportHelperDelegation(ctx context.Context, root, host, parent
 		Run:                    agentcredential.Run{ID: newRunID(), Owner: delegating.Owner},
 		DelegatingRun:          delegating.ID,
 		DelegatingAgentSession: parentHost,
-		StandIn:                standIn,
+		StandInDelegatingRun:   standIn,
 	}
 	err := s.cfg.IdentityBroker.ReportDelegation(ctx, identitybroker.ReportDelegationRequest{
 		SessionID:    helper.BrokerSessionID,
 		DelegationID: d.ID, DelegatingRun: d.DelegatingRun, DelegatingAgent: parent.Agent,
 		ReceivingRun: d.Run.ID, ReceivingAgent: helper.Agent, Owner: d.Run.Owner,
-		StandInDelegatingRun: d.StandIn,
+		StandInDelegatingRun: d.StandInDelegatingRun,
 	})
 	switch {
 	case err == nil:
