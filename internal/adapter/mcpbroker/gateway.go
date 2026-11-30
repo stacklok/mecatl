@@ -31,10 +31,10 @@ type Gateway interface {
 	// authorization server, the only one a connect link the gateway sends
 	// with a URL elicitation is shown on.
 	ConnectOrigin() string
-	// ConnectLink is the link a user who has never signed in at the gateway
-	// opens to sign in there and connect their accounts, empty when the
-	// gateway offers none.
-	ConnectLink() string
+	// ConnectLink is the link owner, a user who has never signed in at the
+	// gateway, opens to sign in there and connect their accounts; it is
+	// bound to owner, and empty when the gateway offers none.
+	ConnectLink(owner identitybroker.Owner) string
 	// Route returns the gateway server and the tool name the gateway routes
 	// for the model-visible tool name on backend. The server must be backend,
 	// the name operators and agent definitions use, and the tool must be
@@ -73,15 +73,23 @@ type embeddedGateway struct {
 	client     *http.Client
 	listLimits mcpadapter.GatewayListLimits
 	// connectOrigin is AS-2's issuer's origin; connectLink is the MCP
-	// broker's connect link on it, empty without AS-2's trust in AS-1.
+	// broker's connect link on it, empty without AS-2's trust in AS-1, which
+	// connects, the runtime serving it, binds to a user.
 	connectOrigin, connectLink string
+	connects                   *Runtime
 }
 
 func (g embeddedGateway) Endpoint() string         { return g.endpoint }
 func (g embeddedGateway) Resource() string         { return g.resource }
 func (g embeddedGateway) HTTPClient() *http.Client { return g.client }
 func (g embeddedGateway) ConnectOrigin() string    { return g.connectOrigin }
-func (g embeddedGateway) ConnectLink() string      { return g.connectLink }
+
+func (g embeddedGateway) ConnectLink(owner identitybroker.Owner) string {
+	if g.connectLink == "" || g.connects == nil {
+		return ""
+	}
+	return g.connects.connectLink(g.connectLink, owner)
+}
 
 // Route returns backend and the name the vMCP advertises the tool under.
 func (embeddedGateway) Route(backend, modelVisibleName string) (string, string, error) {

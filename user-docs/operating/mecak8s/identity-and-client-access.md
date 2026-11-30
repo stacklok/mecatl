@@ -560,20 +560,26 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
 without the user. A user who has never signed in at the gateway gets a connect
-link in the agent's tool error: `<AS2_ISSUER>/connect`, the same for every
-user. Opening it signs the user in at the company IdP, asks them to approve each
-provider, and ends on a page that names the account that connected; the user
-then asks the agent to retry. Whoever opens the link is the user who gets
-connected. Users can also connect by signing in at the gateway another way, for
+link in the agent's tool error: `<AS2_ISSUER>/connect?for=<MARKER>`, where the
+opaque marker binds the link to that user. Opening it signs the user in at the
+company IdP, asks them to approve each provider, and ends on a page that names
+the account that connected; the user then asks the agent to retry. When the
+browser is signed in to the company IdP as someone else, the sign-in ends on a
+page saying the link is for a different account, and the user who asked stays
+unconnected: they sign out of the IdP in that browser and open the link again.
+The person who signed in instead still gets their own providers connected.
+Users can also connect by signing in at the gateway another way, for
 example by enrolling a protected server. Calls to servers whose provider a user
 hasn't connected fail without reaching them, and canceling any provider fails
 the whole sign-in. The gateway skips its own consent page only for sign-ins
 started from the connect link; enrollment still shows it. The company IdP and
 each provider still show theirs.
 
-A sign-in from the link must finish in the browser that opened the link,
-within 10 minutes. If it expires, the pod restarts during it, or the user
-finishes it in another browser, the user opens the link again. Provider accounts connected before an upgrade that enables this
+A connect link works for 24 hours and until the pod restarts; after that, its
+page asks the user to retry the call for a new link. A sign-in from the link
+must finish in the browser that opened the link, within 10 minutes. If it
+expires or the user finishes it in another browser, the user opens the link
+again. Provider accounts connected before an upgrade that enables this
 are not read, so users connect them once more.
 
 ### Keep the broker's keys out of sessions

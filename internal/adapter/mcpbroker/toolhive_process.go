@@ -353,6 +353,13 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// browser that started its authorization. The company IdP and each
 			// provider still show theirs.
 			authOptions = append(authOptions, runner.WithConsentExemptClientIDs([]string{connectClient.clientID}))
+			// Sign-ins for the vMCP, the connect link's among them, get tokens
+			// naming the user's company identity in sub_id: the company IdP's
+			// issuer and subject, as AS-1's tokens, and so session owners,
+			// name them. The connect callback checks the user the link is for
+			// against it. Only Mecatl's own clients sign in for the vMCP, which
+			// is first-party; AS-2 has no dynamic client registration.
+			authOptions = append(authOptions, runner.WithSubjectIdentifierAudiences([]string{resource}))
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
@@ -433,6 +440,11 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return rollback(fmt.Errorf("mcpbroker: create vMCP handler: %w", err))
 	}
+	if connectClient != nil {
+		if err := runtime.enableConnect(connectClient); err != nil {
+			return rollback(fmt.Errorf("mcpbroker: create the connect link's key: %w", err))
+		}
+	}
 	if as2 && config.GatewayCalls != nil {
 		if config.EmbeddedGatewayClient == nil {
 			return rollback(fmt.Errorf("%w: gateway calls need an HTTP client for the vMCP", ErrInvalidCatalogue))
@@ -447,8 +459,8 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		}
 		gateway := embeddedGateway{endpoint: endpoint, resource: resource, client: client, listLimits: config.GatewayCalls.ListLimits,
 			connectOrigin: issuerOrigin(issuer)}
-		if trust != nil {
-			gateway.connectLink = gateway.connectOrigin + connectPath
+		if connectClient != nil {
+			gateway.connectLink, gateway.connects = gateway.connectOrigin+connectPath, runtime
 		}
 		runtime.setGateway(gateway, *config.GatewayCalls)
 		if err := runtime.checkGateway(); err != nil {
@@ -492,9 +504,6 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		process.CallbackPath = callbackPath
 	}
 	if connectClient != nil {
-		if err := runtime.enableConnect(connectClient); err != nil {
-			return rollback(fmt.Errorf("mcpbroker: create the connect link's cookie key: %w", err))
-		}
 		process.Handlers.Connect = runtime.connectHandler()
 		process.Handlers.ConnectCallback = runtime.connectCallbackHandler()
 	}

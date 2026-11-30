@@ -1197,7 +1197,7 @@ func (g resourceGateway) Endpoint() string                        { return g.end
 func (g resourceGateway) Resource() string                        { return g.resource }
 func (resourceGateway) HTTPClient() *http.Client                  { return http.DefaultClient }
 func (resourceGateway) ConnectOrigin() string                     { return "" }
-func (resourceGateway) ConnectLink() string                       { return "" }
+func (resourceGateway) ConnectLink(identitybroker.Owner) string   { return "" }
 func (resourceGateway) Route(b, n string) (string, string, error) { return b, n, nil }
 func (resourceGateway) ListTools(context.Context, string, identitybroker.Token) ([]mcpbroker.GatewayTool, error) {
 	return nil, nil

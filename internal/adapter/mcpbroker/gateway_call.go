@@ -126,7 +126,13 @@ func (g *gatewayCall) run(ctx context.Context) (session.ToolResult, string, erro
 		if !errors.As(err, &g.authErr) {
 			g.cause = failureCause(err)
 		}
-		return outcomeForAuthorization(err, g.r.gateway.ConnectLink())
+		link := ""
+		if errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "")) {
+			// The link is for the run's owner: the broker checked that it is
+			// the owner of the grant whose user AS-2 does not know.
+			link = g.r.gateway.ConnectLink(g.agentRun.Owner)
+		}
+		return outcomeForAuthorization(err, link)
 	}
 	if !g.scope.ok {
 		return fail(outcomeIdentityUnavailable)

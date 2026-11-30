@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -146,8 +147,61 @@ func isConsentPage(status int, body string) bool {
 		strings.Contains(body, `name="decision" value="approve"`) && strings.Contains(body, "/oauth/consent")
 }
 
-// connectLink is the connect link on the gateway's host.
-func (g *servedGateway) connectLink() string { return g.server.URL + connectPath }
+// connectLinkFor is the connect link on the gateway's host for owner.
+func (g *servedGateway) connectLinkFor(t *testing.T, owner identitybroker.Owner) string {
+	t.Helper()
+	link := g.process.Runtime.connectLink(g.server.URL+connectPath, owner)
+	if link == "" {
+		t.Fatal("no connect link")
+	}
+	return link
+}
+
+// connectAlice and connectBob are users connect links are made for in the
+// tests on a stand-in AS-2.
+var (
+	connectAlice = identitybroker.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}
+	connectBob   = identitybroker.Owner{Issuer: "https://login.example.com", Subject: "bob-117"}
+)
+
+// subIDClaim is the sub_id claim naming owner, as AS-1 and AS-2 set it.
+func subIDClaim(owner identitybroker.Owner) map[string]any {
+	return map[string]any{"format": "iss_sub", "iss": owner.Issuer, "sub": owner.Subject}
+}
+
+// subIDOf is the sub_id claim of a JWT, read without the code under test;
+// nil when it has none.
+func subIDOf(t *testing.T, token string) map[string]any {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %d parts", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims struct {
+		SubID map[string]any `json:"sub_id"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatal(err)
+	}
+	return claims.SubID
+}
+
+// ownerOf is the session owner an AS-1 access token names: its sub_id's
+// issuer and subject.
+func ownerOf(t *testing.T, token identitybroker.Token) identitybroker.Owner {
+	t.Helper()
+	sub := subIDOf(t, token.Value())
+	issuer, _ := sub["iss"].(string)
+	subject, _ := sub["sub"].(string)
+	if sub["format"] != "iss_sub" || issuer == "" || subject == "" {
+		t.Fatalf("AS-1's token carries sub_id %v, want iss_sub", sub)
+	}
+	return identitybroker.Owner{Issuer: issuer, Subject: subject}
+}
 
 // browser is a browser with its own cookies, trusting the gateway and the
 // company IdP; with follow false it does not follow redirects.
@@ -201,11 +255,12 @@ func wantSignInCookie(t *testing.T, header http.Header) {
 	}
 }
 
-// TestConnectLinkStartsAFreshSignInAtAS2: each GET of the connect link,
-// unauthenticated, sets a sign-in cookie on the browser and redirects to
-// AS-2's authorization endpoint with the connect client, not the protected
-// client, its callback on AS-2's origin, scope openid only, the vMCP
-// resource, and a state and S256 PKCE challenge of its own.
+// TestConnectLinkStartsAFreshSignInAtAS2: each GET of a connect link for a
+// user, unauthenticated, sets a sign-in cookie on the browser and redirects
+// to AS-2's authorization endpoint with the connect client, not the
+// protected client, its callback on AS-2's origin, scope openid only, the
+// vMCP resource, and a state and S256 PKCE challenge of its own. The link
+// without its marker starts no sign-in.
 func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 	g := serveGateway(t, startTrustedAS1(t), true)
 	connectClient := g.process.Runtime.connect.route.clientID
@@ -213,9 +268,10 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 		t.Fatalf("connect client %q, want a client of its own, not the protected client", connectClient)
 	}
 	browser := g.browser(t, false)
+	link := g.connectLinkFor(t, connectAlice)
 	seen := map[string]bool{}
 	for range 2 {
-		status, _, header := get(t, browser, g.connectLink())
+		status, _, header := get(t, browser, link)
 		location, err := url.Parse(header.Get("Location"))
 		if status != http.StatusFound || err != nil {
 			t.Fatalf("connect link: status %d, Location %q", status, header.Get("Location"))
@@ -237,7 +293,7 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 		}
 		wantSignInCookie(t, header)
 	}
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, g.connectLink(), nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, link, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,12 +305,20 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 	if response.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST to the connect link: status %d, want 405", response.StatusCode)
 	}
+	status, page, header := get(t, browser, g.server.URL+connectPath)
+	if status != http.StatusBadRequest || !strings.Contains(page, "This link has expired or is not valid.") ||
+		header.Get("Location") != "" || len(header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("the connect link without a marker: status %d, Location %q, Set-Cookie %q; want the expired-link page and no sign-in",
+			status, header.Get("Location"), header.Values("Set-Cookie"))
+	}
 }
 
 // TestEmbeddedGatewayKeepsConnectLinksOnAS2sOrigin: with gateway calls on,
 // the embedded gateway's connect origin, the only origin a backend's connect
-// link is shown on, is AS-2's issuer's origin, and its connect link is the
-// MCP broker's on it.
+// link is shown on, is AS-2's issuer's origin, and its connect link for a
+// user is the MCP broker's on it, with a marker that opens to that user's
+// identity and shows nothing of it. Another user gets another marker; a
+// user with no identity gets no link.
 func TestEmbeddedGatewayKeepsConnectLinksOnAS2sOrigin(t *testing.T) {
 	g := serveGatewayWith(t, startTrustedAS1(t), true, func(c *ToolHiveConfig) {
 		auth := &fakeAuthorizer{}
@@ -272,8 +336,41 @@ func TestEmbeddedGatewayKeepsConnectLinksOnAS2sOrigin(t *testing.T) {
 	if want := issuer.Scheme + "://" + issuer.Host; gw.ConnectOrigin() != want || want != g.server.URL {
 		t.Fatalf("gateway connect origin = %q, want AS-2's issuer's origin %q", gw.ConnectOrigin(), want)
 	}
-	if gw.ConnectLink() != g.connectLink() {
-		t.Fatalf("gateway connect link = %q, want %q", gw.ConnectLink(), g.connectLink())
+	link := gw.ConnectLink(connectAlice)
+	marker, ok := strings.CutPrefix(link, g.server.URL+connectPath+"?for=")
+	if !ok {
+		t.Fatalf("gateway connect link = %q, want the connect link with a marker", link)
+	}
+	wantOpaqueMarker(t, marker, connectAlice)
+	if identity, cause := g.process.Runtime.openConnectMarker(marker); cause != "" || !bytes.Equal(identity, connectIdentity(connectAlice)) {
+		t.Fatalf("the marker opens to %x (%s), want Alice's identity", identity, cause)
+	}
+	bobs, _ := strings.CutPrefix(gw.ConnectLink(connectBob), g.server.URL+connectPath+"?for=")
+	if identity, cause := g.process.Runtime.openConnectMarker(bobs); cause != "" || bytes.Equal(identity, connectIdentity(connectAlice)) {
+		t.Fatalf("Bob's marker opens to Alice's identity (%s)", cause)
+	}
+	for _, owner := range []identitybroker.Owner{{}, {Issuer: connectAlice.Issuer}, {Subject: connectAlice.Subject}} {
+		if got := gw.ConnectLink(owner); got != "" {
+			t.Fatalf("connect link for %+v = %q, want none", owner, got)
+		}
+	}
+}
+
+// wantOpaqueMarker fails unless marker, base64url, shows nothing of owner.
+func wantOpaqueMarker(t *testing.T, marker string, owner identitybroker.Owner) {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(marker)
+	if err != nil {
+		t.Fatalf("marker %q is not base64url: %v", marker, err)
+	}
+	for _, s := range []string{owner.Issuer, owner.Subject, "login.example", "alice"} {
+		if strings.Contains(marker, s) || bytes.Contains(raw, []byte(s)) {
+			t.Fatalf("marker %q shows %q", marker, s)
+		}
+	}
+	sum := connectIdentity(owner)
+	if bytes.Contains(raw, sum) {
+		t.Fatal("the marker shows the identity's digest")
 	}
 }
 
@@ -291,18 +388,62 @@ func signInWith(t *testing.T, browser *http.Client, link string) (int, string, [
 	return status, body, redirects
 }
 
-// TestConnectLinkConnectsTheUserWhoSignsIn is the connect link end to end
+// connectTokens records the access tokens the connect client gets from
+// AS-2's token endpoint, which the MCP broker discards.
+func connectTokens(t *testing.T, r *Runtime) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var tokens []string
+	base := r.oauth.httpClient
+	client := *base
+	transport := base.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if err != nil || request.URL.Path != toolHiveBasePath+"/oauth/token" {
+			return response, err
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		var token struct {
+			AccessToken string `json:"access_token"`
+		}
+		if json.Unmarshal(body, &token) == nil && token.AccessToken != "" {
+			mu.Lock()
+			tokens = append(tokens, token.AccessToken)
+			mu.Unlock()
+		}
+		response.Body = io.NopCloser(bytes.NewReader(body))
+		return response, nil
+	})
+	r.oauth.httpClient = &client
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(tokens)
+	}
+}
+
+// TestConnectLinkConnectsTheUserItIsFor is the connect link end to end
 // with the real AS-1 and the real embedded AS-2: Alice has never signed in at
 // the gateway, so AS-2 refuses her ID-JAG as subject_unknown; she opens the
-// connect link, signs in through the company IdP and the provider without
-// ToolHive's consent page, and the landing page names her account; the MCP
-// broker keeps no token from the sign-in, and AS-2 issued it no refresh
-// token. Her next gateway call runs with the provider token she connected,
-// and the sign-in's callback cannot be replayed.
-func TestConnectLinkConnectsTheUserWhoSignsIn(t *testing.T) {
+// connect link made for her session owner, AS-1's sub_id, signs in through
+// the company IdP and the provider without ToolHive's consent page, and the
+// landing page names her account. AS-2's token for the connect client names
+// her in a sub_id equal to AS-1's. The MCP broker keeps no token from the
+// sign-in, and AS-2 issued it no refresh token. Her next gateway call runs
+// with the provider token she connected, and the sign-in's callback cannot
+// be replayed.
+func TestConnectLinkConnectsTheUserItIsFor(t *testing.T) {
 	as1 := startTrustedAS1(t)
 	g := serveGateway(t, as1, true)
 	as2 := g.process.AS2
+	issued := connectTokens(t, g.process.Runtime)
 
 	status, body := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-before")
 	if status != http.StatusBadRequest || body["error"] != "access_denied" || refusalReason(body) != "subject_unknown" {
@@ -311,10 +452,18 @@ func TestConnectLinkConnectsTheUserWhoSignsIn(t *testing.T) {
 
 	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
 	browser := g.browser(t, true)
-	status, page, redirects := signInWith(t, browser, g.connectLink())
+	status, page, redirects := signInWith(t, browser, g.connectLinkFor(t, ownerOf(t, as1.alice)))
 	if status != http.StatusOK || !strings.Contains(page, "Connected as "+identityharness.Alice+"@example.com.") ||
 		!strings.Contains(page, "Go back to your session and retry.") {
 		t.Fatalf("landing page: status %d, body %s; want one naming Alice's account", status, page)
+	}
+	tokens := issued()
+	if len(tokens) != 1 {
+		t.Fatalf("the connect client got %d tokens, want 1", len(tokens))
+	}
+	as1SubID := subIDOf(t, as1.alice.Value())
+	if got := subIDOf(t, tokens[0]); got == nil || !maps.Equal(got, as1SubID) || got["sub"] != identityharness.Alice {
+		t.Fatalf("AS-2's connect token sub_id %v, want AS-1's %v naming Alice", got, as1SubID)
 	}
 	if n := g.consentPages.Load(); n != 0 {
 		t.Fatalf("AS-2 served %d consent pages during the connect sign-in, want none", n)
@@ -369,6 +518,59 @@ func TestConnectLinkConnectsTheUserWhoSignsIn(t *testing.T) {
 	if status, page, _ := get(t, browser, callback); status != http.StatusBadRequest || !strings.Contains(page, "Sign-in not completed") {
 		t.Fatalf("replayed callback: status %d, body %s; want refused", status, page)
 	}
+}
+
+// TestConnectLinkOpenedByAnotherUser: Alice's connect link opened in a
+// browser where Bob signs in gets the different-account page, which names
+// Bob, not Alice, and the MCP broker keeps nothing. Alice is still unknown
+// to AS-2. Bob is now known, with the provider he connected: the check
+// detects the wrong account but cannot stop AS-2's sign-in (the shortcut
+// stacklok/toolhive#7189 removes). Alice's link still works for Alice.
+func TestConnectLinkOpenedByAnotherUser(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	g := serveGateway(t, as1, true)
+	as2 := g.process.AS2
+	alice := ownerOf(t, as1.alice)
+	link := g.connectLinkFor(t, alice)
+
+	as1.a.Harness.IdP.SignInNextAs(identityharness.Bob)
+	status, page, _ := signInWith(t, g.browser(t, true), link)
+	if status != http.StatusForbidden || !strings.Contains(page, "This link is for a different account") ||
+		!strings.Contains(page, "You signed in as "+identityharness.Bob+"@example.com,") || !strings.Contains(page, "Sign out of your company account") ||
+		strings.Contains(page, "Connected") || strings.Contains(page, alice.Subject) || strings.Contains(page, identityharness.Alice) {
+		t.Fatalf("Alice's link signed in as Bob: status %d, body %s; want the different-account page naming only Bob", status, page)
+	}
+	r := g.process.Runtime
+	r.mu.RLock()
+	sessions := len(r.sessions)
+	r.mu.RUnlock()
+	r.stateMu.Lock()
+	states := len(r.states)
+	r.stateMu.Unlock()
+	if sessions != 0 || states != 0 || g.store.Stats().RefreshTokens != 0 {
+		t.Fatalf("after the mismatch: %d broker sessions, %d callback states, %d refresh tokens; want none", sessions, states, g.store.Stats().RefreshTokens)
+	}
+
+	status, body := redeemEcho(t, as1, g.broker, as2, as1.alice, "op-alice")
+	if status != http.StatusBadRequest || refusalReason(body) != "subject_unknown" {
+		t.Fatalf("Alice's redemption after Bob opened her link: status %d, body %v; want subject_unknown", status, body)
+	}
+	bobs := g.provider.LastIssued()
+	if bobs == "" {
+		t.Fatal("Bob's sign-in did not reach the provider")
+	}
+	token := echoGatewayToken(t, as1, g.broker, as2, as1.bob, "op-bob")
+	wantRan(t, "Bob's gateway call after he opened Alice's link", sendEcho(t, as2.Resource, g.server.Client(), token, "op-bob"))
+	if got := g.backend.calls(); !slices.Equal(got, []string{"Bearer " + bobs}) {
+		t.Fatalf("the backend ran calls with %v, want the provider token Bob connected", got)
+	}
+
+	as1.a.Harness.IdP.SignInNextAs(identityharness.Alice)
+	if status, page, _ := signInWith(t, g.browser(t, true), link); status != http.StatusOK || !strings.Contains(page, "Connected as "+identityharness.Alice+"@example.com.") {
+		t.Fatalf("Alice opening her link: status %d, body %s; want connected", status, page)
+	}
+	token = echoGatewayToken(t, as1, g.broker, as2, as1.alice, "op-alice-after")
+	wantRan(t, "Alice's gateway call after she connected", sendEcho(t, as2.Resource, g.server.Client(), token, "op-alice-after"))
 }
 
 // TestWorkspaceEnrollmentKeepsToolHivesConsentPage is the regression for a
@@ -483,7 +685,7 @@ func TestConsentPageSkippedOnlyForTheConnectClient(t *testing.T) {
 			if g.process.Runtime.connect != nil || g.process.Handlers.Connect != nil || g.process.Handlers.ConnectCallback != nil {
 				t.Fatal("without the trust: a connect client or handler is present")
 			}
-			if status, _, _ := get(t, g.browser(t, false), g.connectLink()); status != http.StatusNotFound {
+			if status, _, _ := get(t, g.browser(t, false), g.server.URL+connectPath); status != http.StatusNotFound {
 				t.Fatalf("without the trust the connect link answered %d, want it not served", status)
 			}
 			continue
@@ -525,11 +727,28 @@ type started struct {
 	header           http.Header
 }
 
-// startConnect opens r's connect link.
-func startConnect(t *testing.T, r *Runtime) started {
+// openLink answers a GET of link on r's connect link.
+func openLink(t *testing.T, r *Runtime, link string) *httptest.ResponseRecorder {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	r.connectHandler().ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://as2.example"+connectPath, nil))
+	r.connectHandler().ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, link, nil))
+	return recorder
+}
+
+// standInLink is r's connect link for owner on the stand-in AS-2.
+func standInLink(t *testing.T, r *Runtime, owner identitybroker.Owner) string {
+	t.Helper()
+	link := r.connectLink("https://as2.example"+connectPath, owner)
+	if link == "" {
+		t.Fatal("no connect link")
+	}
+	return link
+}
+
+// startConnect opens r's connect link for connectAlice.
+func startConnect(t *testing.T, r *Runtime) started {
+	t.Helper()
+	recorder := openLink(t, r, standInLink(t, r, connectAlice))
 	if recorder.Code != http.StatusFound {
 		t.Fatalf("connect link: status %d", recorder.Code)
 	}
@@ -586,7 +805,7 @@ func TestConnectCallbackNamesTheAccountAndKeepsNoToken(t *testing.T) {
 	var exchanged url.Values
 	var basic bool
 	var exchanges atomic.Int32
-	accessToken := unsignedJWT(t, map[string]any{"sub": "u1", "name": `<script>alert("x")</script>`, "email": "alice@example.com"})
+	accessToken := unsignedJWT(t, map[string]any{"sub": "u1", "name": `<script>alert("x")</script>`, "email": "alice@example.com", "sub_id": subIDClaim(connectAlice)})
 	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		exchanges.Add(1)
 		_ = r.ParseForm()
@@ -642,6 +861,7 @@ func TestConnectCallbackRefusesCallbacksNotBoundToTheBrowser(t *testing.T) {
 	var exchanges atomic.Int32
 	var tokenStatus atomic.Int32
 	tokenStatus.Store(http.StatusOK)
+	accessToken := unsignedJWT(t, map[string]any{"sub_id": subIDClaim(connectAlice)})
 	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		exchanges.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -650,7 +870,7 @@ func TestConnectCallbackRefusesCallbacksNotBoundToTheBrowser(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"access_token":"a.e30.c","token_type":"Bearer","expires_in":300}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 300})
 	}))
 	t.Cleanup(token.Close)
 	var mu sync.Mutex
@@ -706,6 +926,149 @@ func TestConnectCallbackRefusesCallbacksNotBoundToTheBrowser(t *testing.T) {
 	ok := startConnect(t, r)
 	if got := connectCallback(t, r, code(ok.state), ok.cookie); got.Code != http.StatusOK {
 		t.Fatalf("bound callback: status %d, body %s", got.Code, got.Body.String())
+	}
+}
+
+// TestConnectLinkRefusesLinksWithoutAValidMarker: a connect link with no
+// marker, an empty, garbled, tampered, or expired one, one another process
+// sealed, a sign-in cookie in its place, or other query parameters gets the
+// expired-link page, sets no cookie, and redirects nowhere. A marker is good
+// until connectLinkLifetime has passed.
+func TestConnectLinkRefusesLinksWithoutAValidMarker(t *testing.T) {
+	token := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(token.Close)
+	var mu sync.Mutex
+	clock := time.Now()
+	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	r := connectRuntime(t, token, now)
+	other := connectRuntime(t, token, now)
+	base := "https://as2.example" + connectPath
+
+	link := standInLink(t, r, connectAlice)
+	marker := mustQuery(t, link).Get(connectForParameter)
+	wantOpaqueMarker(t, marker, connectAlice)
+	raw, err := base64.RawURLEncoding.DecodeString(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := slices.Clone(raw)
+	tampered[len(tampered)-1] ^= 1
+	tamperedExpiry := slices.Clone(raw)
+	tamperedExpiry[r.connect.seals.NonceSize()] ^= 1
+	cookie := startConnect(t, r).cookie.Value
+	with := func(values url.Values) string { return base + "?" + values.Encode() }
+	refused := func(name, link string) {
+		t.Helper()
+		got := openLink(t, r, link)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "This link has expired or is not valid. Go back to your session and retry the call to get a new link.") ||
+			got.Header().Get("Location") != "" || len(got.Header().Values("Set-Cookie")) != 0 || got.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: status %d, Location %q, Set-Cookie %q, body %s; want the expired-link page and no sign-in",
+				name, got.Code, got.Header().Get("Location"), got.Header().Values("Set-Cookie"), got.Body.String())
+		}
+	}
+	refused("no marker", base)
+	refused("empty marker", with(url.Values{connectForParameter: {""}}))
+	refused("garbled marker", with(url.Values{connectForParameter: {"not-base64!"}}))
+	refused("short marker", with(url.Values{connectForParameter: {"AAAA"}}))
+	refused("tampered marker", with(url.Values{connectForParameter: {base64.RawURLEncoding.EncodeToString(tampered)}}))
+	refused("tampered expiry", with(url.Values{connectForParameter: {base64.RawURLEncoding.EncodeToString(tamperedExpiry)}}))
+	refused("another process's marker", with(url.Values{connectForParameter: {mustQuery(t, standInLink(t, other, connectAlice)).Get(connectForParameter)}}))
+	refused("a sign-in cookie as the marker", with(url.Values{connectForParameter: {cookie}}))
+	refused("two markers", with(url.Values{connectForParameter: {marker, marker}}))
+	refused("another parameter", with(url.Values{connectForParameter: {marker}, "next": {"https://evil.example"}}))
+	refused("an oversized query", with(url.Values{connectForParameter: {marker}})+"&"+strings.Repeat("x", maxCallbackQueryBytes))
+
+	// The control: the link itself starts a sign-in until it expires.
+	advance(connectLinkLifetime - time.Second)
+	if got := openLink(t, r, link); got.Code != http.StatusFound {
+		t.Fatalf("the link a second before it expires: status %d, want a sign-in", got.Code)
+	}
+	advance(time.Second)
+	refused("expired marker", link)
+}
+
+// TestConnectLinkSealsItsUserInTheSignInCookie: the sign-in a link starts
+// carries the identity of the user the link is for in its cookie, sealed.
+func TestConnectLinkSealsItsUserInTheSignInCookie(t *testing.T) {
+	token := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(token.Close)
+	r := connectRuntime(t, token, time.Now)
+	for _, owner := range []identitybroker.Owner{connectAlice, connectBob} {
+		got := openLink(t, r, standInLink(t, r, owner))
+		cookies := got.Result().Cookies()
+		if got.Code != http.StatusFound || len(cookies) != 1 {
+			t.Fatalf("%s's link: status %d, %d cookies", owner.Subject, got.Code, len(cookies))
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(cookies[0].Value)
+		if err != nil || bytes.Contains(raw, []byte(owner.Subject)) || bytes.Contains(raw, connectIdentity(owner)) {
+			t.Fatalf("%s's sign-in cookie shows the user (%v)", owner.Subject, err)
+		}
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://as2.example"+connectCallbackPath, nil)
+		request.AddCookie(&http.Cookie{Name: cookies[0].Name, Value: cookies[0].Value})
+		signIn, cause := r.openConnectCookie(request)
+		if cause != "" || !bytes.Equal(signIn.For, connectIdentity(owner)) {
+			t.Fatalf("%s's sign-in cookie carries %x (%s), want the link's user", owner.Subject, signIn.For, cause)
+		}
+	}
+}
+
+// TestConnectCallbackChecksTheLinksUser: after the code exchange, the
+// callback shows the landing page only when the sub_id of AS-2's token is
+// the user the link is for. Another user, at the same IdP or another, gets
+// the different-account page, naming who signed in but not whom the link
+// is for; a token with no valid sub_id gets the failure page. The MCP
+// broker keeps nothing either way.
+func TestConnectCallbackChecksTheLinksUser(t *testing.T) {
+	var accessToken atomic.Value
+	token := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": accessToken.Load(), "token_type": "Bearer", "expires_in": 300})
+	}))
+	t.Cleanup(token.Close)
+	r := connectRuntime(t, token, time.Now)
+	bob := map[string]any{"name": "Bob", "email": "bob@example.com"}
+	claims := func(subID any) map[string]any {
+		c := maps.Clone(bob)
+		if subID != nil {
+			c["sub_id"] = subID
+		}
+		return c
+	}
+	for _, c := range []struct {
+		name   string
+		claims map[string]any
+		status int
+		want   string
+	}{
+		{"the link's user", map[string]any{"name": "Alice", "sub_id": subIDClaim(connectAlice)}, http.StatusOK, "Connected as Alice."},
+		{"another user", claims(subIDClaim(connectBob)), http.StatusForbidden, "You signed in as Bob (bob@example.com), which is not the account this link is for."},
+		{"the same subject at another IdP", claims(subIDClaim(identitybroker.Owner{Issuer: "https://other.example", Subject: connectAlice.Subject})), http.StatusForbidden, "This link is for a different account"},
+		{"no sub_id", claims(nil), http.StatusBadGateway, "Sign-in not completed"},
+		{"a sub_id of another format", claims(map[string]any{"format": "email", "email": "alice@example.com"}), http.StatusBadGateway, "Sign-in not completed"},
+		{"a sub_id without a subject", claims(map[string]any{"format": "iss_sub", "iss": connectAlice.Issuer}), http.StatusBadGateway, "Sign-in not completed"},
+		{"a sub_id that is not an object", claims(connectAlice.Subject), http.StatusBadGateway, "Sign-in not completed"},
+	} {
+		accessToken.Store(unsignedJWT(t, c.claims))
+		s := startConnect(t, r)
+		got := connectCallback(t, r, url.Values{"code": {"c"}, "state": {s.state}}, s.cookie)
+		page := got.Body.String()
+		if got.Code != c.status || !strings.Contains(page, c.want) {
+			t.Fatalf("%s: status %d, body %s; want %d and %q", c.name, got.Code, page, c.status, c.want)
+		}
+		if c.status != http.StatusOK && (strings.Contains(page, "Connected") || strings.Contains(page, connectAlice.Subject)) {
+			t.Fatalf("%s: page %s connects or names the link's user", c.name, page)
+		}
+		if c.status == http.StatusForbidden && !strings.Contains(page, "Sign out of your company account in this browser, then open the link again.") {
+			t.Fatalf("%s: page %s, want it to say to sign out", c.name, page)
+		}
+		wantCookieCleared(t, got)
+		r.mu.RLock()
+		sessions := len(r.sessions)
+		r.mu.RUnlock()
+		if sessions != 0 || len(r.states) != 0 {
+			t.Fatalf("%s: %d sessions, %d states; want nothing kept", c.name, sessions, len(r.states))
+		}
 	}
 }
 
