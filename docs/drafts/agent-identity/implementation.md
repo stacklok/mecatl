@@ -125,7 +125,7 @@ Test the binding at the vMCP. The vMCP enforces that a `V` serves only the call 
 - A vMCP session created with one `V` continues with the next `V` for the same user and instance, and refuses a `V` naming another instance.
 - A cancellation or an elicitation reply for an open call is accepted after its `V` has expired, for the configured grace, and refused once the call has ended, the grace has passed, or the call has passed the maximum call duration.
 - A `V` issued for a list call cannot start a `tools/call`, and the vMCP answers it with only that server's tools.
-- The MCP client does not freeze a session's tool catalogue when any configured gateway server's listing fails or returns no tools.
+- The MCP client does not freeze a session's tool catalogue when any configured gateway server's listing fails, returns no tools, or returns only its sign-in tool. A test lists a server that returns only its sign-in tool, connects its provider, lists again, and checks that the catalogue freezes with the real tools only after the second listing.
 - The MCP client and the vMCP produce the same argument hash for every case in one shared set of test vectors: number formatting, large and negative numbers, Unicode escapes, key order, nesting, and absent `arguments`. The MCP client refuses arguments outside I-JSON, and arguments with member names that differ only by case, which the vMCP refuses, before asking for authorization.
 
 Test schedule grants:
@@ -142,7 +142,7 @@ Test schedule grants:
 Test vMCP and the provider credential:
 
 - vMCP rejects a `V` with the wrong issuer, audience, `typ`, or expiry.
-- vMCP loads the credential for (gateway, native user, routed provider) only for a `V` that carries the delegated-access marker, and answers with an MCP URL-mode elicitation carrying the connect link when none exists; the MCP client passes it through as `mcp_authorization_pending`, and a call the vMCP refused before running is not counted as sent. A `V` without the marker gets no delegated lookup. A row whose owner differs from `V`'s user is refused. One user's `V` never loads another user's credential.
+- vMCP loads the credential for (gateway, native user, routed provider) only for a `V` that carries the delegated-access marker, and answers with an MCP URL-mode elicitation carrying the connect link when none exists; the MCP client passes it through as `mcp_authorization_pending`, and a call the vMCP refused before running is not counted as sent. For a server with no provider connection, the listing carries the sign-in tool with the `com.stacklok.toolhive/sign_in` key on its list item, and a call to that tool returns the connect link, or, once the provider is connected, a plain answer telling the client to list tools again. The embedder supplies the link text. A `V` without the marker gets no delegated lookup. A row whose owner differs from `V`'s user is refused. One user's `V` never loads another user's credential.
 - Two agent instances acting for the same user get separate vMCP sessions.
 - vMCP records the operation ID from `V`'s call entry as verified, with `V`'s `jti`, and the operation ID mecak8s propagated in each request's `_meta` as reported; the reported value must match the verified one.
 - mecak8s's MCP client records each operation ID and argument hash before the first dispatch attempt, keeps the record across a restart, and never sends a recorded operation again automatically.
@@ -203,6 +203,7 @@ This table is the ledger of ToolHive changes the design needs. Rows link existin
 | Request a refresh token from the upstream IdP at sign-in (`offline_access`, or the IdP's equivalent) | Unknown; verify per IdP | Configuration | Identity work |
 | Reject a token whose upstream session records were deleted | Yes from v0.56.0 ([#6846](https://github.com/stacklok/toolhive/pull/6846)) | None | Identity work |
 | vMCP asks the user to connect a provider through URL elicitation before the call, instead of failing it | No ([#6970](https://github.com/stacklok/toolhive/issues/6970)) | Medium | Identity work |
+| vMCP lists a sign-in tool for a server whose provider is not connected, marks it with a vMCP-owned field, answers a call to it with the connect link, takes the link text from the embedder, prompts on a lapsed real-tool call, and binds the connect to the user whose token asked | No ([#7189](https://github.com/stacklok/toolhive/issues/7189)); the link-text builder is in scope of [#7188](https://github.com/stacklok/toolhive/issues/7188) | Medium | Identity work |
 | Refresh token bound to the AS-1 login session (`sid`), so that signing out at AS-1 revokes it | No; `tsid` is per authorization request, not per login | Large | Later |
 | Receive logout and account events from the company IdP (OIDC Back-Channel Logout, Okta event hooks, Shared Signals) | No | Large | Later |
 | RFC 9396 `authorization_details` on the refresh grant, embedded in the access token, and a session-bound check at conversion | Unknown | Not sized | Later |
