@@ -131,8 +131,18 @@ run "microvm: unrelated components skip" microvm false docs/intro.md user-docs/i
 run "microvm: mixed change runs" microvm true docs/intro.md internal/adapter/microvm/production_e2e_test.go
 run "microvm: unknown path fails closed to run" microvm true new-component/entry.go
 
+# --- execution_shim category: host build against the published engine -------
+run "execution shim: closure runs" execution_shim true execution/execution.go \
+  internal/adapter/kubernetes/client/client.go internal/executor/client/runner.go \
+  contracts/gen/go/mecatl/executor/v1/executor.pb.go
+run "execution shim: root metadata and check wiring run" execution_shim true go.mod go.sum \
+  Taskfile.yml .github/workflows/ci.yml .github/scripts/execution-consumer.sh
+run "execution shim: engine source alone skips" execution_shim false engine/tool/tool.go
+run "execution shim: unrelated code and docs skip" execution_shim false \
+  internal/app/build.go cmd/mecated/main.go docs/intro.md
+
 # --- fail-closed / safety across categories ------------------------------------
-for cat in go sdk site studio module_publication microvm; do
+for cat in go sdk site studio module_publication microvm execution_shim; do
   run_raw "$cat: empty input fails closed to RUN" "$cat" true ''
   run_raw "$cat: unterminated input fails closed to RUN" "$cat" true 'docs/x.md'
   run "$cat: empty NUL record fails closed to RUN" "$cat" true ''
