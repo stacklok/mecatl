@@ -1,13 +1,17 @@
 # The reference audit collector for mecak8s (README.md): a Fluent Bit
 # DaemonSet, in a namespace of its own, that reads the standard output of the
 # mecak8s release's agent containers on each node and delivers each audit
-# record, byte for byte, to object storage with retention locks, routed by
-# component and type into the bucket of its retention class. It holds the store's only write
-# credential; mecak8s holds none.
+# record, byte for byte, to object storage with retention locks, in the
+# bucket of its retention class. It holds the store's only write credential;
+# mecak8s holds none.
 #
-# Apply this file first, since it creates the namespace, then your copy of
-# settings.example.yaml: the DaemonSet starts once its settings and the store
-# credential exist.
+# The identity broker's routing lives in broker-routing.yaml, pulled in by
+# the @INCLUDE line below. Without it, every record goes to the standard
+# bucket: to remove it, delete that file and the @INCLUDE line.
+#
+# Apply this file first, since it creates the namespace, then
+# broker-routing.yaml and your copy of settings.example.yaml: the DaemonSet
+# starts once its settings and the store credential exist.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -63,10 +67,11 @@ metadata:
 data:
   # Pipeline: tail the release's agent container logs (CRI format, partial
   # lines rejoined) -> keep standard output -> parse each line as JSON,
-  # keeping the original line in `log` -> route by `component` and `type` to
-  # a retention class -> write `log`, unchanged, to that class's bucket. A standard-output
-  # line that is not an audit event goes to `unparsed/` in the standard
-  # bucket rather than being dropped.
+  # keeping the original line in `log` -> let included routes set records
+  # apart for a longer retention class -> send every other audit event to the
+  # standard class -> write `log`, unchanged, to that class's bucket. A
+  # standard-output line that is not an audit event goes to `unparsed/` in
+  # the standard bucket rather than being dropped.
   fluent-bit.conf: |
     [SERVICE]
         Flush            1
@@ -102,69 +107,42 @@ data:
         Buffer_Max_Size  1M
         storage.type     filesystem
 
+    # The tail's records only: a record a route re-tags passes through the
+    # filters again, already parsed.
     [FILTER]
         Name    grep
-        Match   kube.*
+        Match   kube.mecak8s
         Regex   stream ^stdout$
 
     [FILTER]
         Name         parser
-        Match        kube.*
+        Match        kube.mecak8s
         Key_Name     log
         Parser       mecatl_audit_event
         Reserve_Data On
         Preserve_Key On
 
-    # Records route by component, then type (audit.md, "Retention"). The
-    # broker's records are set apart first.
+    # Routes that set records apart for a longer retention class
+    # (audit.md, "Retention") re-tag them kube.<name> or audit.<class>; what
+    # they leave under kube.* goes to the standard class below.
+    @INCLUDE /fluent-bit/etc/broker-routing.conf
+
     [FILTER]
         Name                 rewrite_tag
         Match                kube.*
-        Rule                 $component ^mecatl-broker$ broker.mecak8s false
-        Emitter_Name         audit_broker
-        Emitter_Storage.type filesystem
-
-    # The longer class: the broker's records that every per-call record of
-    # a session references for the session's life.
-    [FILTER]
-        Name                 rewrite_tag
-        Match                broker.*
-        Rule                 $type ^(mecatl_session_open|mecatl_instance_registered|mecatl_delegation)$ audit.session false
-        Emitter_Name         audit_session
-        Emitter_Storage.type filesystem
-
-    [FILTER]
-        Name                 rewrite_tag
-        Match_Regex          ^(kube|broker)\.
         Rule                 $audit_id .+ audit.standard false
         Emitter_Name         audit_standard
         Emitter_Storage.type filesystem
 
     [FILTER]
         Name                 rewrite_tag
-        Match_Regex          ^(kube|broker)\.
+        Match                kube.*
         Rule                 $log .* audit.unparsed false
         Emitter_Name         audit_unparsed
         Emitter_Storage.type filesystem
 
     # Retry_Limit is a number, not no_limits: the S3 output turns no_limits
     # into 5 retries and then quarantines the records, which it never sends.
-    [OUTPUT]
-        Name             s3
-        Match            audit.session
-        bucket           ${AUDIT_SESSION_BUCKET}
-        region           ${AUDIT_STORE_REGION}
-        endpoint         ${AUDIT_STORE_ENDPOINT}
-        tls              ${AUDIT_STORE_TLS}
-        use_put_object   On
-        send_content_md5 On
-        log_key          log
-        total_file_size  1M
-        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
-        s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
-        store_dir        /var/lib/mecatl-audit-collector/s3-session
-        Retry_Limit      1000000
-
     [OUTPUT]
         Name             s3
         Match            audit.standard
@@ -288,9 +266,18 @@ spec:
             - name: state
               mountPath: /var/lib/mecatl-audit-collector
       volumes:
+        # The pipeline, and the routes its @INCLUDE lines pull in. A route's
+        # ConfigMap is optional, so removing a route takes only its file and
+        # its @INCLUDE line; while the line is there, the collector refuses to
+        # start without the file.
         - name: config
-          configMap:
-            name: mecatl-audit-collector
+          projected:
+            sources:
+              - configMap:
+                  name: mecatl-audit-collector
+              - configMap:
+                  name: mecatl-audit-collector-broker
+                  optional: true
         # /var/log/containers links into /var/log/pods, so both are mounted,
         # and nothing else of the node's /var/log.
         - name: pod-logs

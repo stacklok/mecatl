@@ -600,12 +600,12 @@ then file-less. To give them files, use the
 (`redis.filesystem.enabled`) or [Kubernetes execution](native-execution.md)
 (`execution.enabled`); both keep session files outside the pod's filesystem.
 
-### Collect the broker's audit records
+### Collect `mecak8s` audit records
 
-`mecak8s` writes the identity broker's audit records to standard output, one
-JSON audit event per line in the toolhive-core audit format, which your log
-collector picks up with the pod's other output. Each records who acted and for
-whom: session opens and closes, agent registrations, delegations from one
+`mecak8s` writes its audit records to standard output, one JSON audit event
+per line in the toolhive-core audit format, which your log collector picks up
+with the pod's other output. The identity broker's records say who acted and
+for whom: session opens and closes, agent registrations, delegations from one
 agent to another, ID-JAG issuance, each gateway call's decision, and the
 dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
 its own records of each API request, and of each check that a request's caller
@@ -674,10 +674,13 @@ Give the collector a credential that can only put objects into both buckets,
 and give investigators one that can only list and read them. Copy
 `settings.example.yaml`, fill in the buckets, the store's endpoint, the
 credential, and `MECAK8S_FULLNAME`, the chart's fullname
-(`<RELEASE>-mecak8s` unless you set `fullnameOverride`). Then apply:
+(`<RELEASE>-mecak8s` unless you set `fullnameOverride`). Then apply the
+collector, its routing of the broker's records to the session bucket
+(`broker-routing.yaml`), and your settings:
 
 ```sh
 kubectl apply -f deploy/mecak8s-audit-collector/collector.yaml
+kubectl apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
 kubectl apply -f <SETTINGS_FILE>
 kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 ```

@@ -110,9 +110,11 @@ func deployAuditStore(ctx context.Context) (*auditStoreFixture, func()) {
 	}
 
 	ginkgo.By("applying the reference audit collector (deploy/mecak8s-audit-collector) pointed at the store")
-	manifest, err := os.ReadFile(filepath.Join(repoRoot(), "deploy", "mecak8s-audit-collector", "collector.yaml"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	kubectlApplyStdin(ctx, manifest)
+	for _, file := range []string{"collector.yaml", "broker-routing.yaml"} {
+		manifest, err := os.ReadFile(filepath.Join(repoRoot(), "deploy", "mecak8s-audit-collector", file))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		kubectlApplyStdin(ctx, manifest)
+	}
 	settings, err := json.Marshal(map[string]any{
 		"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]string{"name": "mecatl-audit-collector-settings", "namespace": auditCollectorNamespace},

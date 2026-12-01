@@ -22,6 +22,7 @@ data:
   MECAK8S_NAMESPACE: mecatl
   # One bucket per retention class, each created with object lock and a
   # default retention in compliance mode (README.md, "Create the store").
+  # broker-routing.yaml alone writes to the session bucket.
   AUDIT_SESSION_BUCKET: mecatl-audit-session
   AUDIT_STANDARD_BUCKET: mecatl-audit-standard
   AUDIT_STORE_REGION: us-east-1

@@ -1,0 +1,50 @@
+# The identity broker's routing for the reference audit collector
+# (collector.yaml, which pulls it in with @INCLUDE). It sets the broker's
+# session-lived records apart into the longer retention class and its session
+# bucket. Without this file and its @INCLUDE line, the collector sends every
+# record, the broker's included, to the standard bucket.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mecatl-audit-collector-broker
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/name: mecatl-audit-collector
+    app.kubernetes.io/part-of: mecatl-audit
+data:
+  # Records route by component, then type (audit.md, "Retention"). The
+  # broker's records are re-tagged kube.broker; those this route does not
+  # claim go on to the standard class in collector.yaml.
+  broker-routing.conf: |
+    [FILTER]
+        Name                 rewrite_tag
+        Match                kube.mecak8s
+        Rule                 $component ^mecatl-broker$ kube.broker false
+        Emitter_Name         audit_broker
+        Emitter_Storage.type filesystem
+
+    # The longer class: the broker's records that every per-call record of
+    # a session references for the session's life.
+    [FILTER]
+        Name                 rewrite_tag
+        Match                kube.broker
+        Rule                 $type ^(mecatl_session_open|mecatl_instance_registered|mecatl_delegation)$ audit.session false
+        Emitter_Name         audit_session
+        Emitter_Storage.type filesystem
+
+    # Retry_Limit is a number, not no_limits, as in collector.yaml.
+    [OUTPUT]
+        Name             s3
+        Match            audit.session
+        bucket           ${AUDIT_SESSION_BUCKET}
+        region           ${AUDIT_STORE_REGION}
+        endpoint         ${AUDIT_STORE_ENDPOINT}
+        tls              ${AUDIT_STORE_TLS}
+        use_put_object   On
+        send_content_md5 On
+        log_key          log
+        total_file_size  1M
+        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
+        s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
+        store_dir        /var/lib/mecatl-audit-collector/s3-session
+        Retry_Limit      1000000
