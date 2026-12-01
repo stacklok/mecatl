@@ -966,7 +966,7 @@ the `record` it could not follow and the `reason`:
 - `unresolved`: no record has that `audit_id`, only a cancelled one has, or a
   record names a parent, delegation, or session without its `audit_id`.
   Records can be missing when standard output dropped them; see
-  [Collect the broker's audit records](#collect-the-brokers-audit-records).
+  [Collect `mecak8s` audit records](#collect-mecak8s-audit-records).
 - `malformed`: the record is not valid JSON or not an audit event, is of
   another type or component, was refused, or disagrees with the record that
   refers to it. For example, a registration is of another agent than the call
