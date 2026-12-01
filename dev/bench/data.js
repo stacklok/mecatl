@@ -424266,6 +424266,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796082568004,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfc676f4316991e57ed80bd42f9e6d2d527f9de1",
+          "message": "fix(mecatui): ask for a fresh token after a run entry the broker answered unavailable (#3043)",
+          "timestamp": "2026-12-01T01:47:57+02:00",
+          "tree_id": "8d82b0fdd05c3024b4a23381feca7b2742d659d9",
+          "url": "https://github.com/stacklok/mecatl/commit/bfc676f4316991e57ed80bd42f9e6d2d527f9de1"
+        },
+        "date": 1796083309299,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -611845,6 +611879,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796083305020,
+  "lastUpdate": 1796083310075,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
