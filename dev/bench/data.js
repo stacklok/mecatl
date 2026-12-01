@@ -474223,6 +474223,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796129560839,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4efb6c9dea684bc48e719f943bb62a144403f4fc",
+          "message": "test(app): wait for the hosted AS-1's storage to stop after Close (#3087)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T12:51:35Z",
+          "tree_id": "df91bb90330e7ba2d70d0cd9151464e01b0d6952",
+          "url": "https://github.com/stacklok/mecatl/commit/4efb6c9dea684bc48e719f943bb62a144403f4fc"
+        },
+        "date": 1796130372919,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13418,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12913.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -616989,6 +617028,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796130367725,
+  "lastUpdate": 1796130374194,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
