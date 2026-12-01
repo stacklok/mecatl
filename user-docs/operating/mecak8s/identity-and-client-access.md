@@ -662,13 +662,14 @@ the store's only write credential; nothing in the `mecak8s` namespace holds
 one.
 
 Create one bucket per retention class with object lock turned on, and give each
-a default retention in compliance mode. No credential can shorten or remove a
+a default retention in compliance mode. Turn object lock on when you create the
+bucket: not every store can turn it on for an existing one. No credential can shorten or remove a
 delivered record's retention, but the bucket's default applies only to records
 delivered later, so restrict who can change a bucket's lock configuration:
 
 |Setting|Records|Default retention|Why|
 |-|-|-|-|
-|`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime`|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
+|`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime` (`mecak8s` applies 12 hours when it is empty)|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
 
 You choose the retention period and the store enforces it; these are the
@@ -677,10 +678,15 @@ minimums. Object lock counts from the upload, which follows the record's
 standard bucket under `unparsed/` rather than being dropped.
 
 Give the collector a credential that can only put objects into both buckets,
-and give investigators one that can only list and read them. Copy
+and give investigators one that can only list and read their versions and locks
+(`s3:ListBucketVersions`, `s3:GetObjectVersion`, and `s3:GetObjectRetention` on
+AWS S3, or your store's equivalents). Copy
 `settings.example.yaml`, fill in the buckets, the store's endpoint, the
-credential, and `MECAK8S_FULLNAME`, the chart's fullname
-(`<RELEASE>-mecak8s` unless you set `fullnameOverride`). Then apply the
+credential, `MECAK8S_FULLNAME`, the chart's fullname
+(`<RELEASE>-mecak8s` unless you set `fullnameOverride`), and
+`MECAK8S_NAMESPACE`, the namespace the release runs in. Take both from the
+running Deployment: with a wrong value the rollout succeeds and the collector
+reads no logs. Then apply the
 collector, its routing of the broker's records to the session bucket
 (`broker-routing.yaml`), and your settings:
 
@@ -690,6 +696,11 @@ kubectl apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
 kubectl apply -f <SETTINGS_FILE>
 kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 ```
+
+A ready DaemonSet does not show that records arrive. Send one call through
+`mecak8s`, then list the object versions in each bucket the record should reach
+and read one version's lock, as shown below. The version's mode is `COMPLIANCE`
+and its retain-until date matches the bucket's default retention.
 
 The collector reads its settings when it starts, so restart the DaemonSet after
 changing them. Add the node selector and tolerations your `mecak8s` pods use.
@@ -707,11 +718,37 @@ and nothing detects that loss yet. Size the kubelet's container log rotation
 Alert when a node runs no ready collector pod and on the collector's retries
 and output errors, since records stay unread while the collector is missing or
 stalled. A record the collector has read waits on the
-node until it is uploaded, out of `mecak8s`'s reach.
+node until it is uploaded, out of `mecak8s`'s reach. If the node is deleted
+instead of restarted (autoscaler scale-down, a reclaimed spot node, a replaced
+node), those records are lost. Keep `AUDIT_UPLOAD_TIMEOUT` short, and wait that
+long after a node's last record before you delete it.
+
+A compromised `mecak8s` can also add records. Any line it writes to standard
+output that parses as an event is stored as a delivered record, including one
+whose `mecatl.supersedes` names a genuine record. The stored bytes never change,
+but a reader can be misled. Trust the upload time of an object version, which
+the store sets, and not `logged_at` or a `mecatl.supersedes` link, and treat a
+record that cancels or repeats the `audit_id` of one uploaded much earlier as
+suspect. The collector also reads every pod in the release's namespace whose
+name starts with the fullname and a dash and that has a container named
+`agent`, and stores its records as the release's, so keep who can create pods
+there as narrow as who can change the release.
+
+Everything delivered is locked for the full retention period. A flood of output
+from a compromised `mecak8s` is stored for that long, and it fills the
+collector's state directory on the node while the store is slow or down. The
+records carry owner and user identifiers, so an erasure request cannot be met
+until the period ends. Choose the period with that in mind.
 
 Object lock keeps every version of an object. A write to an existing key adds
 a version and leaves the delivered one as it was, so investigators list and
-read object versions, not only the latest object under each key.
+read object versions, not only the latest object under each key. With the AWS
+CLI (add `--endpoint-url <STORE_ENDPOINT>` for another S3-compatible store):
+
+```sh
+aws s3api list-object-versions --bucket <BUCKET> --prefix records/
+aws s3api get-object-retention --bucket <BUCKET> --key <KEY> --version-id <VERSION_ID>
+```
 
 To have the broker's records on disk before it acts, write them to a file
 instead: pass `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs`

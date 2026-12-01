@@ -22,17 +22,17 @@ records.
 
 ## Create the store
 
-Create two buckets with object lock enabled, each with a default retention in
-compliance mode:
+Create two buckets with object lock enabled when you create them (not every
+store can turn it on later), each with a default retention in compliance mode:
 
 - the session bucket (`AUDIT_SESSION_BUCKET`, used by `broker-routing.yaml`),
   for the broker's session-open, instance registration, and delegation
   records: your retention period plus the session hard expiry,
-  `identityBroker.settings.idJAGMaxLifetime`;
+  `identityBroker.settings.idJAGMaxLifetime` (12 hours when it is empty);
 - the standard bucket (`AUDIT_STANDARD_BUCKET`): your retention period.
 
 Give the collector a credential that may only put objects into both buckets,
-and investigators one that may only read and list them. Nothing in the
+and investigators one that may only read and list their versions and locks. Nothing in the
 `mecak8s` namespace gets either.
 
 ## Apply

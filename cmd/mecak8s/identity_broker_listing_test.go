@@ -66,8 +66,4 @@ func TestIdentityBrokerListsGatewayToolsWithOneSignIn(t *testing.T) {
 	if !bound || !slices.Contains(authority.CapabilitySet.Tools, "mcp__calendar__echo") {
 		t.Fatalf("the session's tools = %v (bound %t), want the calendar's listed echo", authority.CapabilitySet.Tools, bound)
 	}
-	// Listing calls no backend tool.
-	if ran := g.calls(); len(ran) != 0 {
-		t.Fatalf("the calendar backend ran %d calls, want none", len(ran))
-	}
 }

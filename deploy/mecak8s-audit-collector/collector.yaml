@@ -210,8 +210,13 @@ spec:
           type: RuntimeDefault
       # Graceful node shutdown and scale-down stop DaemonSet pods too: be
       # among the last to stop, and leave time to deliver what was read. On
-      # node shutdown the kubelet's shutdownGracePeriodCriticalPods caps this;
-      # records not yet uploaded stay on the node and go out when it returns.
+      # node shutdown the kubelet's shutdownGracePeriodCriticalPods caps this.
+      # Records read but not yet uploaded wait in the state directory on the
+      # node. They go out when the node restarts, and are lost if the node is
+      # deleted instead (autoscaler scale-down, a reclaimed spot node, a
+      # replaced node): kubectl drain leaves DaemonSet pods running, so a
+      # drain alone gives them no time. Keep AUDIT_UPLOAD_TIMEOUT short, and
+      # wait that long after the node's last record before deleting it.
       priorityClassName: system-node-critical
       terminationGracePeriodSeconds: 150
       # Add the nodeSelector and tolerations your mecak8s pods use, so the

@@ -35,7 +35,7 @@ func TestIdentityBrokerHelperGatewayCallCarriesItsOwnIdentity(t *testing.T) {
 	if err := os.WriteFile(script, []byte(helperGatewayScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gw := serveGatewayIdentityBroker(t, notesRoute(t), []string{"--mock-script", script}, nil)
+	gw := serveConnectedGatewayIdentityBroker(t, notesRoute(t), []string{"--mock-script", script}, nil)
 	api, alice := gw.api, gw.alice
 
 	created := createSession(t, api, alice)
@@ -52,15 +52,12 @@ func TestIdentityBrokerHelperGatewayCallCarriesItsOwnIdentity(t *testing.T) {
 	if res := toolResult(child, "child-notes"); !res.IsError || !strings.Contains(res.Content, "currently unavailable") {
 		t.Fatalf("the helper's non-gateway broker call = %+v, want a tool missing from its catalog", res)
 	}
-	// Each gateway call reaches the vMCP, which accepts its call-bound token
-	// and refuses it only for the stand-in's missing provider credential.
-	if res := toolResult(child, "child-call"); res.Content != standInResult {
-		t.Fatalf("the helper's gateway call = %q, want the stand-in's refusal", res.Content)
-	}
+	// Each gateway call reaches the vMCP, which accepts its call-bound token,
+	// and the calendar backend runs it with Alice's provider token.
+	gw.wantCalendarResult(t, child, "child-call")
 	promptApprovingAsks(t, api, alice, created, "call it yourself", nil)
-	if res := toolResult(session.SessionID(created), "main-call"); res.Content != standInResult {
-		t.Fatalf("the main agent's gateway call = %q, want the stand-in's refusal", res.Content)
-	}
+	gw.wantCalendarResult(t, session.SessionID(created), "main-call")
+	gw.wantCalendarRan(t, 2)
 
 	// Two ID-JAGs: the helper's, then the main agent's, each naming its own
 	// agent as the actor.
