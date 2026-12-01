@@ -393,3 +393,45 @@ func TestAuditWalkFindsTheUserOfALaterSignIn(t *testing.T) {
 		t.Fatalf("session of the registration before the sign-in = %+v (owner %+v), want the reported owner and no user", got, got.Owner)
 	}
 }
+
+// TestAuditWalkFromACallReport: the dispatch and observed outcome mecak8s
+// reports for an attempt are joined to its decision and name its subjects
+// by it; a walk from either reaches the decision's lineage and user, and a
+// failed outcome is not a refusal.
+func TestAuditWalkFromACallReport(t *testing.T) {
+	f := newLineage(t, &auditLines{})
+	req := callRequest(f.s.ID, f.main.Credential)
+	req.OperationID = "op-report"
+	auth, err := f.authorize(req)
+	if err != nil {
+		t.Fatalf("AuthorizeCall: %v", err)
+	}
+	if err := f.b.ReportCall(context.Background(), testWorkload, callReport(f.s.ID, "op-report", auth.AttemptID, success, failure)); err != nil {
+		t.Fatalf("ReportCall: %v", err)
+	}
+	identitybroker.WaitRecords(f.b)
+	lines := f.audit.bytes()
+	decision := walk(t, lines, lineage.Start{OperationID: "op-report"})
+	var reports []string
+	for line := range bytes.Lines(lines) {
+		var ev struct {
+			AuditID string `json:"audit_id"`
+			Type    string `json:"type"`
+		}
+		if json.Unmarshal(line, &ev) == nil && (ev.Type == identitybroker.TypeToolDispatch || ev.Type == identitybroker.TypeToolOutcome) {
+			reports = append(reports, ev.AuditID)
+		}
+	}
+	if len(reports) != 2 {
+		t.Fatalf("call reports = %v, want a dispatch and an outcome", reports)
+	}
+	for _, id := range reports {
+		trail := walk(t, lines, lineage.Start{Record: id})
+		s := trail.Session
+		if !trail.Complete || trail.StartOutcome != "" || s.UserRecord != decision.Session.UserRecord || s.UserRecord == "" ||
+			s.Owner == nil || s.Owner.ID != testOwner.Subject || s.Owner.Issuer != testOwner.Issuer || s.Owner.Provenance != identitybroker.ProvenanceVerified ||
+			strings.Join(agents(trail.Creation), ",") != f.main.Agent.Subject || trail.Delegation.RootRun != "R42" {
+			t.Fatalf("trail from report %s = %+v, session %+v (owner %+v); want the decision's complete trail", id, trail, s, s.Owner)
+		}
+	}
+}

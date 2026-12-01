@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -126,15 +127,32 @@ type call struct {
 	agent, op, jti, run, delegation, delegationRecord, registration string
 }
 
-func (l *trailLog) call(c call) string {
+func (l *trailLog) call(c call) string { return l.write(l.decision(c)) }
+
+// decision returns the decision call writes.
+func (l *trailLog) decision(c call) *ib.DecisionRecord {
 	userRecord, user := l.user()
-	return l.write(&ib.DecisionRecord{
+	return &ib.DecisionRecord{
 		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
 		Agent: ib.AgentRef{Subject: spiffe(c.agent)}, AgentID: c.agent,
 		RunID: c.run, DelegationID: c.delegation, DelegationRecord: c.delegationRecord, RegistrationRecord: c.registration,
 		Method: string(ib.MethodToolsCall), Server: "github", Tool: "github.issue_read",
 		GatewayToken: ib.CredentialRef{Issuer: "https://as2.example.com", ID: c.jti},
-	})
+	}
+}
+
+// joinedReport returns the call report of dec's attempt joined to dec, as the
+// broker makes it: with dec's subjects and target.
+func joinedReport(dec *ib.DecisionRecord) ib.CallReport {
+	return ib.CallReport{
+		SessionID: "bs_1", OperationID: dec.OperationID, AttemptID: dec.AttemptID,
+		DecisionRecord: dec.AuditID, DecisionSubjects: dec.Subjects(),
+		CallTarget: ib.CallTarget{
+			Method: dec.Method, Server: dec.Server, Tool: dec.Tool, RunID: dec.RunID,
+			RegistrationRecord: dec.RegistrationRecord, DelegationRecord: dec.DelegationRecord,
+		},
+		ReportProvenance: ib.ProvenanceReportedByMecak8s,
+	}
 }
 
 // rollBack writes a refusal superseding id.
@@ -405,13 +423,39 @@ func TestARecordThatDisagreesWithItsReferenceIsMalformed(t *testing.T) {
 	}
 }
 
+// TestAnOperationWhoseDecisionsDisagreeIsMalformed: each decision of one
+// operation must name the same run, delegation, and delegation record, and
+// the same registration or one that a later registration of the agent in
+// the same session, under the same parent, links to; one that differs in
+// any of these makes the join malformed.
 func TestAnOperationWhoseDecisionsDisagreeIsMalformed(t *testing.T) {
-	l := newLog(t)
-	tr := writeTree(l)
-	l.call(call{agent: "ag_main", op: "op-1", jti: "gw-2", run: "R1", registration: tr.main})
-	trail := l.walk(lineage.Start{OperationID: "op-1"})
-	if trail.Complete || trail.Delegation.Stop == nil || trail.Delegation.Stop.Reason != lineage.ReasonMalformed {
-		t.Fatalf("trail = %+v, want a malformed join", trail)
+	for name, change := range map[string]func(l *trailLog, tr tree, c *call){
+		"run":               func(_ *trailLog, _ tree, c *call) { c.run = "R9" },
+		"delegation":        func(_ *trailLog, _ tree, c *call) { c.delegation = "D9" },
+		"delegation record": func(_ *trailLog, tr tree, c *call) { c.delegationRecord = tr.d1 },
+		"another agent":     func(_ *trailLog, tr tree, c *call) { c.registration = tr.reviewer },
+		"an unlinked registration": func(l *trailLog, tr tree, c *call) {
+			c.registration = l.reg(reg{agent: "ag_spec", parent: "ag_rev", parentRecord: tr.reviewer, session: tr.open})
+		},
+		"a linked registration in another session": func(l *trailLog, tr tree, c *call) {
+			c.registration = l.reg(reg{agent: "ag_spec", parent: "ag_rev", parentRecord: tr.reviewer, session: "rec_other", previous: tr.specialist})
+		},
+		"a linked registration under another parent": func(l *trailLog, tr tree, c *call) {
+			c.registration = l.reg(reg{agent: "ag_spec", parent: "ag_main", parentRecord: tr.main, session: tr.open, previous: tr.specialist})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t)
+			tr := writeTree(l)
+			c := call{agent: "ag_spec", op: "op-1", jti: "gw-2", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.specialist}
+			change(l, tr, &c)
+			newer := l.call(c)
+			// The join stops at the newer decision, before its own chains.
+			trail := l.walk(lineage.Start{OperationID: "op-1"})
+			if s := trail.Delegation.Stop; trail.Complete || trail.Decision != "" || s == nil || s.Record != newer || s.Reason != lineage.ReasonMalformed {
+				t.Fatalf("trail = %+v, stop %+v; want a malformed join at %s", trail, s, newer)
+			}
+		})
 	}
 }
 
@@ -1053,29 +1097,49 @@ func TestTheUserIsTheOneTheStartRecordNames(t *testing.T) {
 // and have verified them.
 func TestAUserOpenThatDisagreesIsMalformed(t *testing.T) {
 	first := aliceUser
+	bob := ib.Owner{Issuer: alice.Issuer, Subject: "bob-17"}
+	otherIdP := ib.Owner{Issuer: "https://login.example.net", Subject: alice.Subject}
+	// signIn writes a sign-in of the session verifying u.
+	signIn := func(u ib.User) func(l *trailLog, creating string) string {
+		return func(l *trailLog, creating string) string {
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenConverted, User: &u})
+		}
+	}
 	for name, tc := range map[string]struct {
 		userOpen func(l *trailLog, creating string) string
-		reason   lineage.Reason
+		// named is the user the decision names; first when zero.
+		named  ib.User
+		reason lineage.Reason
 	}{
-		"missing": {func(*trailLog, string) string { return "rec_missing" }, lineage.ReasonUnresolved},
-		"another session": {func(l *trailLog, _ string) string {
+		"missing": {userOpen: func(*trailLog, string) string { return "rec_missing" }, reason: lineage.ReasonUnresolved},
+		"another session": {userOpen: func(l *trailLog, _ string) string {
 			u := first
 			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-other", SessionID: "bs_9", NewSession: true, Kind: ib.OpenConverted, User: &u})
-		}, lineage.ReasonMalformed},
-		"another user": {func(l *trailLog, creating string) string {
-			u := ib.User{Owner: alice, Issuer: first.Issuer, Subject: "u-mallory"}
-			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenConverted, User: &u})
-		}, lineage.ReasonMalformed},
-		"not verifying": {func(l *trailLog, creating string) string {
+		}, reason: lineage.ReasonMalformed},
+		"another user":        {userOpen: signIn(ib.User{Owner: alice, Issuer: first.Issuer, Subject: "u-mallory"}), reason: lineage.ReasonMalformed},
+		"another user issuer": {userOpen: signIn(ib.User{Owner: alice, Issuer: "https://as1.example.net", Subject: first.Subject}), reason: lineage.ReasonMalformed},
+		"the record's other owner": {userOpen: signIn(first), named: ib.User{Owner: bob, Issuer: first.Issuer, Subject: first.Subject},
+			reason: lineage.ReasonMalformed},
+		"the record's other owner issuer": {userOpen: signIn(first), named: ib.User{Owner: otherIdP, Issuer: first.Issuer, Subject: first.Subject},
+			reason: lineage.ReasonMalformed},
+		"another owner": {userOpen: signIn(ib.User{Owner: bob, Issuer: first.Issuer, Subject: "u-bob"}),
+			named: ib.User{Owner: bob, Issuer: first.Issuer, Subject: "u-bob"}, reason: lineage.ReasonMalformed},
+		"another owner issuer": {userOpen: signIn(ib.User{Owner: otherIdP, Issuer: first.Issuer, Subject: first.Subject}),
+			named: ib.User{Owner: otherIdP, Issuer: first.Issuer, Subject: first.Subject}, reason: lineage.ReasonMalformed},
+		"not verifying": {userOpen: func(l *trailLog, creating string) string {
 			u := first
 			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenTokenless, User: &u, UserRecord: creating})
-		}, lineage.ReasonMalformed},
+		}, reason: lineage.ReasonMalformed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLog(t)
 			creating := l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenTokenless, ReportedOwner: alice})
 			main := l.reg(reg{agent: "ag_main", session: creating})
-			l.userOpen, l.verified = tc.userOpen(l, creating), first
+			named := first
+			if tc.named != (ib.User{}) {
+				named = tc.named
+			}
+			l.userOpen, l.verified = tc.userOpen(l, creating), named
 			dec := l.call(call{agent: "ag_main", op: "op-1", jti: "gw-1", run: "R1", registration: main})
 			trail := l.walk(lineage.Start{Record: dec})
 			if s := trail.Session; trail.Complete || s.Stop == nil || s.Stop.Record != l.userOpen || s.Stop.Reason != tc.reason || s.User != nil {
@@ -1180,5 +1244,56 @@ func TestARecordAppendedToATornFragmentIsRead(t *testing.T) {
 	}
 	if _, err := x.Trace(lineage.Start{Record: "rec_lost"}); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("Trace from the fragment = %v, want it torn", err)
+	}
+}
+
+// TestACallReportWalksThroughItsDecision: a dispatch or observed outcome
+// joined to its decision names the decision for its subjects; the walk
+// follows it to the user, and a failed dispatch or outcome is not a
+// refusal. A report whose subjects disagree with its decision's is
+// malformed.
+func TestACallReportWalksThroughItsDecision(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	dec := l.decision(call{agent: "ag_spec", op: "op-r", jti: "gw-r", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.specialist})
+	l.write(dec)
+	h := l.header()
+	h.Outcome = ib.OutcomeFailure
+	dispatch := l.write(&ib.DispatchRecord{RecordHeader: h, CallReport: joinedReport(dec)})
+	h = l.header()
+	h.Outcome = ib.OutcomeError
+	outcome := l.write(&ib.OutcomeRecord{RecordHeader: h, CallReport: joinedReport(dec)})
+	for _, start := range []string{dispatch, outcome} {
+		trail := l.walk(lineage.Start{Record: start})
+		if s := trail.Session; !trail.Complete || trail.StartOutcome != "" || s.UserRecord != tr.open || s.User == nil || s.User.ID != "u-alice" ||
+			!slices.Equal(records(trail.Creation), []string{tr.specialist, tr.reviewer, tr.main}) {
+			t.Fatalf("trail from %s = %+v, session %+v; want complete, with the user of %s", start, trail, s, tr.open)
+		}
+	}
+
+	forged := joinedReport(dec)
+	forged.DecisionSubjects = maps.Clone(forged.DecisionSubjects)
+	forged.DecisionSubjects[ib.SubjectUserID] = ib.Subject{Value: "u-mallory", Provenance: ib.ProvenanceVerified}
+	bad := l.write(&ib.DispatchRecord{RecordHeader: l.header(), CallReport: forged})
+	if s := l.walk(lineage.Start{Record: bad}).Session; s.Stop == nil || s.Stop.Record != dec.AuditID || s.Stop.Reason != lineage.ReasonMalformed || s.User != nil {
+		t.Fatalf("session from a report naming another user = %+v, want malformed at %s", s, dec.AuditID)
+	}
+}
+
+// TestRecoveringAnAppendedRecordIsBounded: a long line of record starts
+// that is not valid JSON is read quickly and kept as torn, not searched
+// from every start.
+func TestRecoveringAnAppendedRecordIsBounded(t *testing.T) {
+	line := []byte(`{"time":"t","audit_id":"rec_x",` + strings.Repeat(`{"time":`, 1<<20) + "\n")
+	x := lineage.NewIndex()
+	start := time.Now()
+	if err := x.Read(bytes.NewReader(line)); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("reading one torn line of a million record starts took %v", took)
+	}
+	if _, err := x.Trace(lineage.Start{Record: "rec_x"}); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("Trace = %v, want the line kept as torn", err)
 	}
 }

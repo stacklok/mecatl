@@ -853,12 +853,12 @@ The command writes the trail as JSON:
 |-|-|
 |`start`|The `audit_id` given to `--record`; empty for the other starts|
 |`rolled_back_by`|The record that cancelled the start record, when one did; the trail is then never complete|
-|`start_outcome`|The outcome of a start record the broker refused, such as `denied`; its lineage was never accepted, so the trail is never complete|
+|`start_outcome`|The outcome of a decision, ID-JAG, registration, or delegation start record the broker refused, such as `denied`; its lineage was never accepted, so the trail is never complete. A failed dispatch or outcome is not a refusal|
 |`decision`|The `audit_id` of the broker decision the walk joined|
 |`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and the start record was neither cancelled nor refused|
 |`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
 |`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
-|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
+|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
 |`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
 
 Each link merges the records written again for the same registration or

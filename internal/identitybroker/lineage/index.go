@@ -174,19 +174,19 @@ func (x *Index) addTorn(line []byte) {
 var recordStarts = [][]byte{[]byte(`{"time":`), []byte(`{"audit_id":`)}
 
 // appendedRecord returns where in line, which is not valid JSON, a whole
-// record with an AuditID starts after a torn fragment, or 0.
+// record with an AuditID starts after a torn fragment, or 0. A writer
+// appends at most one record to a fragment, and a record holds no start
+// of another outside its strings, where quotes are escaped, so only the
+// last start of each form is tried: at most two checks per line.
 func appendedRecord(line []byte) int {
-	for i := 1; i < len(line); i++ {
-		next := -1
-		for _, start := range recordStarts {
-			if j := bytes.Index(line[i:], start); j >= 0 && (next < 0 || j < next) {
-				next = j
-			}
+	var starts []int
+	for _, start := range recordStarts {
+		if i := bytes.LastIndex(line, start); i > 0 {
+			starts = append(starts, i)
 		}
-		if next < 0 {
-			return 0
-		}
-		i += next
+	}
+	slices.Sort(starts)
+	for _, i := range slices.Backward(starts) {
 		var head struct {
 			AuditID string `json:"audit_id"`
 		}

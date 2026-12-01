@@ -86,6 +86,11 @@ func (x *Index) Trace(s Start) (Trail, error) {
 
 func complete(c *Chain) bool { return c != nil && c.End != EndIncomplete }
 
+// refusable are the record types whose outcome is the broker's own: any
+// outcome but success is a refusal. A dispatch or observed outcome reports
+// what happened to an accepted call, so its failure is not one.
+var refusable = []string{ib.TypeIDJAG, ib.TypeToolDecision, ib.TypeInstanceRegistered, ib.TypeDelegation}
+
 // agentOnly is why a walk from an agent alone reaches no session or run.
 const agentOnly = "an agent's SPIFFE ID matches every registration of the instance, not one session or run"
 
@@ -117,7 +122,7 @@ func (x *Index) fromRecord(t *Trail, id string) (*event, error) {
 		}
 		return x.fromGateway(t, jti, op, act), nil
 	}
-	if ev.Outcome != string(ib.OutcomeSuccess) {
+	if ev.Outcome != string(ib.OutcomeSuccess) && slices.Contains(refusable, ev.Type) {
 		t.StartOutcome = ev.Outcome
 	}
 	switch {
@@ -240,18 +245,26 @@ func (x *Index) sameRegistration(a, b string) bool {
 }
 
 // precedes reports whether registration record earlier is one of the
-// earlier records of registration record later.
+// earlier records of registration record later. Only the later record
+// asserts the link, so each record on the way must also register the same
+// agent, in the same session, under the same parent.
 func (x *Index) precedes(earlier, later string) bool {
-	seen := map[string]bool{}
-	for id := later; id != "" && !seen[id]; {
+	lev, ld, stop := x.registration(later)
+	if stop != nil {
+		return false
+	}
+	seen := map[string]bool{later: true}
+	for id := ld.Lineage.PreviousRecord; id != "" && !seen[id]; {
 		seen[id] = true
-		_, d, stop := x.registration(id)
-		if stop != nil {
+		ev, d, stop := x.registration(id)
+		if stop != nil || ev.Subjects[ib.SubjectAgentSPIFFEID] != lev.Subjects[ib.SubjectAgentSPIFFEID] || d.SessionID != ld.SessionID ||
+			d.Lineage.SessionRecord != ld.Lineage.SessionRecord || d.Lineage.Parent != ld.Lineage.Parent {
 			return false
 		}
-		if id = d.Lineage.PreviousRecord; id == earlier {
+		if id == earlier {
 			return true
 		}
+		id = d.Lineage.PreviousRecord
 	}
 	return false
 }
@@ -594,17 +607,37 @@ var userKeys = []string{ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUser
 // may have verified no user when rec was made, or another one since, as
 // after a sign-in that follows a tokenless open or a new grant. That open
 // must be a successful open of s's session that verified the owner and
-// user rec names. Without such a reference s keeps the owner of the open
-// that created it, and no user.
+// user rec names, and the owner must be the one the session was opened
+// for. Without such a reference s keeps the owner of the open that created
+// it, and no user. A dispatch or observed outcome joined to its decision
+// takes its subjects from the decision, which it names instead; the walk
+// follows it to the decision first.
 func (x *Index) sessionUser(s *Session, rec *event) {
 	id, ok := strings.CutPrefix(string(provenanceOf(rec, ib.SubjectOwnerID)), "record:")
 	if !ok {
 		return
 	}
-	s.UserRecord = id
 	malformed := func(format string, args ...any) {
 		s.Stop = &Stop{Record: id, Reason: ReasonMalformed, Detail: fmt.Sprintf(format, args...)}
 	}
+	if rec.Type == ib.TypeToolDispatch || rec.Type == ib.TypeToolOutcome {
+		dec, stop := x.lookup(id, ib.TypeToolDecision)
+		if stop != nil {
+			s.Stop = stop
+			return
+		}
+		for _, key := range userKeys {
+			if got, want := dec.Subjects[key], rec.Subjects[key]; got != want {
+				malformed("record %s names %s %q, but the decision it takes it from names %q", rec.AuditID, key, want, got)
+				return
+			}
+		}
+		rec = dec
+		if id, ok = strings.CutPrefix(string(provenanceOf(rec, ib.SubjectOwnerID)), "record:"); !ok {
+			return
+		}
+	}
+	s.UserRecord = id
 	ev, stop := x.lookup(id, ib.TypeSessionOpen)
 	if stop != nil {
 		s.Stop = stop
@@ -627,6 +660,10 @@ func (x *Index) sessionUser(s *Session, rec *event) {
 	}
 	if p := provenanceOf(ev, ib.SubjectOwnerID); p != ib.ProvenanceVerified {
 		malformed("the open did not verify the owner: its provenance is %q", p)
+		return
+	}
+	if iss, sub := ev.Subjects[ib.SubjectOwnerIssuer], ev.Subjects[ib.SubjectOwnerID]; s.Owner == nil || iss != s.Owner.Issuer || sub != s.Owner.ID {
+		malformed("the open verified owner %q of %q, but session record %s was opened for another owner", sub, iss, s.Record)
 		return
 	}
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: ev.Subjects[ib.SubjectOwnerID], Provenance: ib.ProvenanceVerified}
