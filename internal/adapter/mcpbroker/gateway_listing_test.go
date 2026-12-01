@@ -354,3 +354,59 @@ func TestGatewayListingNeverLeaksTheBearer(t *testing.T) {
 		})
 	}
 }
+
+// TestGatewayListingRetriesARejectedTokenOnce: a listing token the gateway
+// rejects as invalid is reported to the identity broker in the same
+// operation, and the listing runs once more with the fresh token; a second
+// rejection, or a refusal that is not a rejected token, fails it.
+func TestGatewayListingRetriesARejectedTokenOnce(t *testing.T) {
+	two := []GatewayTool{{Name: "two", InputSchema: objectSchema()}}
+	for name, tc := range map[string]struct {
+		answers []error
+		want    error
+		// bearers are the tokens the gateway was sent, in order.
+		bearers []string
+	}{
+		"rejected, then listed": {
+			answers: []error{mcpadapter.ErrGatewayListTokenRejected, nil},
+			bearers: []string{"listing-token-1", "listing-token-2"},
+		},
+		"rejected twice": {
+			answers: []error{mcpadapter.ErrGatewayListTokenRejected, mcpadapter.ErrGatewayListTokenRejected},
+			want:    errGatewayListingFailed, bearers: []string{"listing-token-1", "listing-token-2"},
+		},
+		"failed otherwise": {
+			answers: []error{mcpadapter.ErrGatewayList},
+			want:    errGatewayListingFailed, bearers: []string{"listing-token-1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var bearers []string
+			auth := &fakeAuthorizer{tokenPrefix: "listing-token-"}
+			attachment, _, _ := gatewayCatalogue(t, auth, func(_ string, token identitybroker.Token) ([]GatewayTool, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				bearers = append(bearers, token.Value())
+				if err := tc.answers[len(bearers)-1]; err != nil {
+					return nil, err
+				}
+				return two, nil
+			})
+			err := freezeListing(t, attachment, "enrollment-token")
+			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("freeze = %v, want %v", err, tc.want)
+			}
+			if !reflect.DeepEqual(bearers, tc.bearers) {
+				t.Fatalf("the gateway was sent %v, want %v", bearers, tc.bearers)
+			}
+			requests := auth.calls()
+			if len(requests) != len(tc.bearers) || requests[0].RejectedAttemptID != "" {
+				t.Fatalf("AuthorizeCall requests = %+v, want %d, the first reporting nothing", requests, len(tc.bearers))
+			}
+			if len(requests) == 2 && (requests[1].RejectedAttemptID != "att_1" || requests[1].OperationID != requests[0].OperationID) {
+				t.Fatalf("the retry's request = %+v, want the first attempt reported in the same operation", requests[1])
+			}
+		})
+	}
+}

@@ -13,9 +13,6 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp"
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
 	"golang.org/x/oauth2"
-
-	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // ErrAuthenticatedDiscovery reports a provider-scoped capability discovery
@@ -125,29 +122,14 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 	if credential.listing == nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
 	}
-	auth, err := credential.listing.authorize(ctx, backend)
+	// The tools listed were sent with this one token, so it is the one
+	// scrubbed for.
+	listed, token, err := credential.listing.list(ctx, backend)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return AuthenticatedCapabilities{}, ctxErr
 		}
-		args := []any{diagnosticKeyEvent, diagnosticEventGatewayListing}
-		var brokerErr *identitybroker.Error
-		if errors.As(err, &brokerErr) {
-			args = append(args, "broker_code", string(brokerErr.Code), "broker_reason", string(brokerErr.Reason), "broker_detail", brokerErr.Detail)
-		} else {
-			args = append(args, "cause", failureCause(err))
-		}
-		r.diag.Log(ctx, port.LevelWarn, "mcp broker gateway listing not authorized", args...)
-		return AuthenticatedCapabilities{}, fmt.Errorf("%w: %w", errGatewayListingNotAuthorized, err)
-	}
-	// The listing is sent with this one token, so it is the one scrubbed for.
-	token := auth.GatewayToken
-	listed, err := r.gateway.ListTools(ctx, backend, token)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return AuthenticatedCapabilities{}, ctxErr
-		}
-		return AuthenticatedCapabilities{}, errGatewayListingFailed
+		return AuthenticatedCapabilities{}, err
 	}
 	if len(listed) == 0 {
 		return AuthenticatedCapabilities{}, errGatewayListedNoTools

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
@@ -85,18 +86,63 @@ func (a *Attachment) observeGatewayEnrollment(ctx, opCtx context.Context, ref co
 	return a.publishWorkspaceEnrollment(ctx, ref, logical, transaction, session.AuthorizationPending, nil, catalogue, candidate)
 }
 
-// authorize returns a gateway token for one listing of server's tools. On
-// svid_expired it renews the main agent's credential and asks once more.
-func (l *gatewayListing) authorize(ctx context.Context, server string) (identitybroker.Authorization, error) {
+// list lists server's tools through the gateway with a token the identity
+// broker issues for this listing, and returns them with that token. A token
+// the gateway rejects as invalid, not as already used, is reported to the
+// broker, which issues a fresh one for a single retry. The error is
+// errGatewayListingNotAuthorized, wrapping the broker's refusal, or
+// errGatewayListingFailed.
+func (l *gatewayListing) list(ctx context.Context, server string) ([]GatewayTool, identitybroker.Token, error) {
 	op, err := opaque(l.r.oauth.random)
 	if err != nil {
-		return identitybroker.Authorization{}, err
+		return nil, identitybroker.Token{}, errGatewayListingFailed
 	}
+	op = "op_" + op
+	auth, err := l.authorize(ctx, server, op, "")
+	if err != nil {
+		return nil, identitybroker.Token{}, l.notAuthorized(ctx, err)
+	}
+	listed, err := l.r.gateway.ListTools(ctx, server, auth.GatewayToken)
+	if errors.Is(err, mcpadapter.ErrGatewayListTokenRejected) && ctx.Err() == nil {
+		if auth, err = l.authorize(ctx, server, op, auth.AttemptID); err != nil {
+			return nil, identitybroker.Token{}, l.notAuthorized(ctx, err)
+		}
+		listed, err = l.r.gateway.ListTools(ctx, server, auth.GatewayToken)
+	}
+	if err != nil {
+		return nil, identitybroker.Token{}, errGatewayListingFailed
+	}
+	return listed, auth.GatewayToken, nil
+}
+
+// notAuthorized logs the identity broker's refusal of a listing, its code
+// and reason or, for another failure, its cause, and returns the listing's
+// error.
+func (l *gatewayListing) notAuthorized(ctx context.Context, err error) error {
+	if ctx.Err() == nil {
+		args := []any{diagnosticKeyEvent, diagnosticEventGatewayListing}
+		var brokerErr *identitybroker.Error
+		if errors.As(err, &brokerErr) {
+			args = append(args, "broker_code", string(brokerErr.Code), "broker_reason", string(brokerErr.Reason), "broker_detail", brokerErr.Detail)
+		} else {
+			args = append(args, "cause", failureCause(err))
+		}
+		l.r.diag.Log(ctx, port.LevelWarn, "mcp broker gateway listing not authorized", args...)
+	}
+	return fmt.Errorf("%w: %w", errGatewayListingNotAuthorized, err)
+}
+
+// authorize returns a gateway token for listing server's tools in operation
+// op; rejectedAttemptID, when set, reports the attempt whose token the
+// gateway rejected. On svid_expired it renews the main agent's credential
+// and asks once more.
+func (l *gatewayListing) authorize(ctx context.Context, server, op, rejectedAttemptID string) (identitybroker.Authorization, error) {
 	key := agentcredential.Key{RootSessionID: l.root, AgentSessionID: l.root}
 	request := func(cred agentcredential.Credential) identitybroker.AuthorizeCallRequest {
 		return identitybroker.AuthorizeCallRequest{
-			SessionID: cred.BrokerSessionID, Credential: cred.Token, OperationID: "op_" + op,
+			SessionID: cred.BrokerSessionID, Credential: cred.Token, OperationID: op,
 			RunID: l.run.ID, RunOwner: l.run.Owner, Method: identitybroker.MethodToolsList, Server: server,
+			RejectedAttemptID: rejectedAttemptID,
 		}
 	}
 	cred, err := l.r.gatewayCalls.Credentials.Credential(ctx, key, false)
@@ -113,8 +159,8 @@ func (l *gatewayListing) authorize(ctx context.Context, server string) (identity
 	if err != nil {
 		return identitybroker.Authorization{}, err
 	}
-	if auth.GatewayToken.IsZero() {
-		return identitybroker.Authorization{}, errors.New("mcpbroker: authorization carries no gateway token")
+	if auth.GatewayToken.IsZero() || auth.AttemptID == "" {
+		return identitybroker.Authorization{}, errors.New("mcpbroker: authorization carries no gateway token or attempt")
 	}
 	return auth, nil
 }
