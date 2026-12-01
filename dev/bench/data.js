@@ -425698,6 +425698,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796122116313,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e4b9b17b1de6b875f71398ea13bcc940cff2e994",
+          "message": "feat(deploy): one command to try and check the phase 1 gateway flow (#3081)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T10:35:58Z",
+          "tree_id": "125e62310bd43a9dc9fd51a089b41284f5e1adf9",
+          "url": "https://github.com/stacklok/mecatl/commit/e4b9b17b1de6b875f71398ea13bcc940cff2e994"
+        },
+        "date": 1796122860825,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -613889,6 +613923,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796122857164,
+  "lastUpdate": 1796122861971,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
