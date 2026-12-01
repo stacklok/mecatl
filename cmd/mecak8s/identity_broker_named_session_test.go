@@ -85,7 +85,7 @@ func TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools(t *testing.T) 
 	// allows one only through a placement provider, so sessions use the Redis
 	// filesystem.
 	mr := miniredis.RunT(t)
-	gw := serveGatewayIdentityBroker(t, notesRoute(t),
+	gw := serveConnectedGatewayIdentityBroker(t, notesRoute(t),
 		[]string{"--agents-dir", agents, "--redis-url", mr.Addr(), "--redis-allow-plaintext", "--redis-filesystem"},
 		func(cfg *app.Config) {
 			cfg.MockProvider = model
@@ -140,7 +140,7 @@ func TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools(t *testing.T) 
 	if len(ops) != 1 {
 		t.Fatalf("calendar-reader made %d gateway calls, want 1", len(ops))
 	}
-	gw.wantStandInRefusal(t, ops[0], diag.call(ops[0]))
+	gw.wantCompletedCall(t, ops[0], diag.call(ops[0]))
 	// The one ID-JAG names as its actor the agent registered as the
 	// session's main agent, running calendar-reader: registering that
 	// instance again under its definition returns the same agent. The
@@ -179,11 +179,7 @@ func TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools(t *testing.T) 
 	if actor := issued[0]["act"].(map[string]any)["sub"]; actor != registered.Agent.Subject {
 		t.Fatalf("the ID-JAG's actor is %v, want calendar-reader's main agent %s", actor, registered.Agent.Subject)
 	}
-	// The vMCP holds no calendar credential offline, so the backend's own
-	// answer is an error; the call reaching it is what counts.
-	if res := gw.toolResult(t, session.SessionID(reader), "reader-call"); strings.Contains(res.Content, "unknown tool") {
-		t.Fatalf("calendar-reader's gateway call result = %+v, want the tool in its catalog", res)
-	}
+	gw.wantCalendarResult(t, session.SessionID(reader), "reader-call")
 	if res := gw.toolResult(t, session.SessionID(reader), "reader-notes"); !res.IsError {
 		t.Fatalf("calendar-reader's notes call = %+v, want an error for a tool missing from its catalog", res)
 	}
@@ -206,4 +202,5 @@ func TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools(t *testing.T) 
 	if issued := gw.idjags(t); len(issued) != 1 {
 		t.Fatalf("AS-1 issued %d ID-JAGs, want only calendar-reader's", len(issued))
 	}
+	gw.wantCalendarRan(t, 1)
 }

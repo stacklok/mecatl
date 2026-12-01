@@ -13,9 +13,8 @@ import (
 // mecak8s's real startup and served vMCP endpoint, offline: every gateway
 // token the identity broker obtains carries the call entry it sent AS-1,
 // copied by the real AS-2, and expires no later than its ID-JAG; and a
-// listing token cannot start a tools/call at the served vMCP. The calls
-// themselves are refused by the stand-in (TestIdentityBrokerGatewayCallAgainstRealAS1),
-// so a call outliving its token is covered against the real AS-2 and vMCP
+// listing token cannot start a tools/call at the served vMCP. Alice connects
+// no calendar provider here, so no call runs, and a call outliving its token is covered against the real AS-2 and vMCP
 // by the identity broker's TestRealVMCPCancelsACallThatOutlivesItsToken. It
 // is not parallel: the protected route's client secret is read from an
 // environment variable.
