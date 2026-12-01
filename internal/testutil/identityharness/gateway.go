@@ -40,13 +40,6 @@ const (
 	elicitReplyWait        = 5 * time.Second
 )
 
-// GatewayOptions configures a gateway stand-in.
-type GatewayOptions struct {
-	// Verify checks a bearer token; an error answers 401 invalid_token. Nil
-	// accepts any bearer token.
-	Verify func(token string) error
-}
-
 // Gateway stands in for the MCP gateway (the vMCP) for the broker's callers:
 // a minimal streamable-HTTP JSON-RPC server for initialize, tools/list, and
 // tools/call that needs a bearer token on every request. initialize opens a
@@ -57,7 +50,6 @@ type GatewayOptions struct {
 // It is safe for concurrent use.
 type Gateway struct {
 	server *httptest.Server
-	verify func(string) error
 
 	mu          sync.Mutex
 	rejectNext  bool
@@ -99,10 +91,9 @@ type GatewayCall struct {
 
 // StartGateway starts a gateway stand-in on a loopback TLS server that
 // HTTPClient trusts, and stops it when t ends.
-func (*Harness) StartGateway(t testing.TB, opts GatewayOptions) *Gateway {
+func (*Harness) StartGateway(t testing.TB) *Gateway {
 	t.Helper()
 	g := &Gateway{
-		verify:   opts.Verify,
 		missing:  make(map[string]string),
 		elicit:   make(map[string]bool),
 		drop:     make(map[string]bool),
@@ -320,7 +311,7 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, call *Gatewa
 	reject := g.rejectAll || g.rejectNext
 	g.rejectNext = false
 	g.mu.Unlock()
-	if reject || (g.verify != nil && g.verify(token) != nil) {
+	if reject {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		g.answer(w, *call, http.StatusUnauthorized, nil)
 		return false

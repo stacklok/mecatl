@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -64,8 +63,8 @@ const (
 )
 
 func TestGatewayServesWithABearerToken(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	if !strings.HasPrefix(g.URL(), "https://") || !strings.HasSuffix(g.URL(), "/mcp") {
 		t.Fatalf("URL = %q", g.URL())
 	}
@@ -98,13 +97,8 @@ func TestGatewayServesWithABearerToken(t *testing.T) {
 }
 
 func TestGatewayRejectsTokens(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{Verify: func(token string) error {
-		if token == "bad" {
-			return errors.New("bad token")
-		}
-		return nil
-	}})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	invalid := func(name, token string, want int) {
 		t.Helper()
 		status, challenge, _ := rpc(t, h, g, token, callBody)
@@ -115,7 +109,6 @@ func TestGatewayRejectsTokens(t *testing.T) {
 			t.Fatalf("%s = %d, want %d", name, status, want)
 		}
 	}
-	invalid("a token Verify refuses", "bad", http.StatusUnauthorized)
 	g.RejectNextToken()
 	invalid("the next token", "good", http.StatusUnauthorized)
 	invalid("the one after", "good", http.StatusOK)
@@ -127,8 +120,8 @@ func TestGatewayRejectsTokens(t *testing.T) {
 }
 
 func TestGatewayMissingConnectionElicitsAURL(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	g.MissingConnection("github", "https://gateway.example/connect/github")
 	status, _, body := rpc(t, h, g, "token", callBody)
 	rpcErr, _ := body["error"].(map[string]any)
@@ -199,8 +192,8 @@ func openSession(t *testing.T, h *identityharness.Harness, g *identityharness.Ga
 }
 
 func TestGatewaySessionNotFound(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	first := openSession(t, h, g)
 	if got := status(t, h, g, http.MethodPost, first, callBody); got != http.StatusOK {
 		t.Fatalf("tools/call in the session = %d, want 200", got)
@@ -245,8 +238,8 @@ func TestGatewaySessionNotFound(t *testing.T) {
 }
 
 func TestGatewayElicitsDuringCall(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	g.ElicitDuringCall("github")
 	session := openSession(t, h, g)
 	resp := send(t, h, g, http.MethodPost, "token", session, callBody)
@@ -290,8 +283,8 @@ func TestGatewayElicitsDuringCall(t *testing.T) {
 }
 
 func TestGatewayDropsAfterRequest(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	g.DropAfterRequest("github")
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, g.URL(), strings.NewReader(callBody))
 	if err != nil {
@@ -313,8 +306,8 @@ func TestGatewayDropsAfterRequest(t *testing.T) {
 }
 
 func TestGatewayRecordsMetaAndReplies(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
-	g := h.StartGateway(t, identityharness.GatewayOptions{})
+	h := identityharness.New(t)
+	g := h.StartGateway(t)
 	const meta = `"_meta":{"dev.mecatl/operation":"op_1","dev.mecatl/attempt":"att_1","other":"x"}`
 	want := map[string]string{identityharness.MetaOperation: "op_1", identityharness.MetaAttempt: "att_1"}
 	for _, tc := range []struct {

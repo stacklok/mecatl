@@ -53,6 +53,9 @@ type fakeAuthorizer struct {
 	// AuthorizeCall; reports are every try.
 	reportScript []error
 	reports      []identitybroker.ReportCallRequest
+	// edit, when set, changes each allowed authorization before it is
+	// returned.
+	edit func(*identitybroker.Authorization)
 }
 
 // ReportCall records req unless ctx is done, as a remote broker would not
@@ -84,11 +87,15 @@ func (f *fakeAuthorizer) AuthorizeCall(_ context.Context, req identitybroker.Aut
 	if n <= len(f.script) && f.script[n-1] != nil {
 		return identitybroker.Authorization{}, f.script[n-1]
 	}
-	return identitybroker.Authorization{
+	auth := identitybroker.Authorization{
 		GatewayToken: identitybroker.NewToken(f.tokenPrefix + strconv.Itoa(n)),
 		ExpiresAt:    time.Now().Add(cmp.Or(f.lifetime, time.Minute)),
 		AttemptID:    "att_" + strconv.Itoa(n),
-	}, nil
+	}
+	if f.edit != nil {
+		f.edit(&auth)
+	}
+	return auth, nil
 }
 
 func (f *fakeAuthorizer) calls() []identitybroker.AuthorizeCallRequest {
@@ -315,9 +322,9 @@ func newGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixture
 	harness := newProtectedHarness(t, tokenServer)
 	harness.runtime.catalogue.routes[0].broker = true
 
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := &gatewayFixture{
-		g:    h.StartGateway(t, identityharness.GatewayOptions{}),
+		g:    h.StartGateway(t),
 		auth: &fakeAuthorizer{tokenPrefix: opts.tokenPrefix},
 		creds: &fakeCredentials{held: map[agentcredential.Key]agentcredential.Credential{
 			{RootSessionID: gatewayTestSession, AgentSessionID: gatewayTestSession}: {
@@ -511,6 +518,33 @@ func TestGatewayCallWithoutAgentCredentialIsRefused(t *testing.T) {
 	if calls := f.g.Calls(); len(calls) != 0 {
 		t.Fatalf("gateway received %d requests", len(calls))
 	}
+}
+
+// TestGatewayCallWithoutAGatewayTokenIsNotSent: an authorization that
+// carries no gateway token or no attempt fails the call before it reaches
+// the gateway, and the call can be tried again.
+func TestGatewayCallWithoutAGatewayTokenIsNotSent(t *testing.T) {
+	for name, edit := range map[string]func(*identitybroker.Authorization){
+		"no gateway token": func(a *identitybroker.Authorization) { a.GatewayToken = identitybroker.Token{} },
+		"no attempt":       func(a *identitybroker.Authorization) { a.AttemptID = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGatewayFixture(t, gatewayFixtureOptions{})
+			f.auth.edit = edit
+			res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+			wantRow(t, res, err, outcomeInternal)
+			if calls := f.g.Calls(); len(calls) != 0 {
+				t.Fatalf("gateway received %d requests", len(calls))
+			}
+			if err := f.claim(t, operationID(gatewayTestSession, gatewayTestSession, "call-1")); err != nil {
+				t.Fatalf("Claim after a refused call = %v, want released", err)
+			}
+		})
+	}
+	// Positive control: the same fixture's unedited authorization is sent.
+	f := newGatewayFixture(t, gatewayFixtureOptions{})
+	res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+	wantResult(t, res, err, gatewayTestResult)
 }
 
 func TestGatewayCallUnownedBrokerSessionRefused(t *testing.T) {

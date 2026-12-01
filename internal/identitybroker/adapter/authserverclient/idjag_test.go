@@ -52,7 +52,7 @@ type idjagAS1 struct {
 // for Alice there.
 func startIDJAGAS1(t *testing.T, as2Issuer, as2Resource string) *idjagAS1 {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, as1servertest.IssueIDJAGs(testActTrustDomain, as2Issuer, as2Resource))
 	x := &idjagAS1{a: a, actor: actorJWT(t, identitybroker.ActorIssuer(testActTrustDomain)+"/session/s1/agent/main")}
 	alice := h.Owner(identityharness.Alice)

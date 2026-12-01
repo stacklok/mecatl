@@ -485,17 +485,17 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		as1Sub, _ := claims["sub"].(string)
 		gomega.Expect(as1Sub).NotTo(gomega.BeEmpty())
 		gomega.Eventually(func(g gomega.Gomega) {
-			events := as1AuditEvents(g)
+			events := brokerAuditEvents(g)
 			gwBrokerSession = ""
 			for _, ev := range events {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwSession {
+				if ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwSession {
 					gwBrokerSession = ev.Data.SessionID
 				}
 			}
 			g.Expect(gwBrokerSession).NotTo(gomega.BeEmpty(), "no successful mecatl_session_open record for session %s", gwSession)
 			var idjag *as1AuditEvent
 			for i, ev := range events {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_id_jag" && ev.Outcome == "success" && ev.Data.SessionID == gwBrokerSession {
+				if ev.Type == "mecatl_id_jag" && ev.Outcome == "success" && ev.Data.SessionID == gwBrokerSession {
 					idjag = &events[i]
 				}
 			}
@@ -509,8 +509,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			actorIssuer := "spiffe://" + as1TrustDomain
 			want := delegationChain(g, map[string]any{"iss": actorIssuer, "sub": actorIssuer + "/agent/" + actor})
 			var chains []any
-			for _, ev := range events {
-				if ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" {
+			for _, ev := range gatewayAuditEvents(g) {
+				if ev.Type == "mcp_tool_call" {
 					var chain any
 					g.Expect(json.Unmarshal(ev.Delegation, &chain)).To(gomega.Succeed(), "gateway event delegation %s", ev.Delegation)
 					chains = append(chains, chain)
@@ -615,8 +615,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(status).To(gomega.Equal(http.StatusNoContent), "delete alice's session: %s", formatBody(raw))
 		gomega.Eventually(func(g gomega.Gomega) {
 			closed := false
-			for _, ev := range as1AuditEvents(g) {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_close" && ev.Data.SessionID == gwBrokerSession {
+			for _, ev := range brokerAuditEvents(g) {
+				if ev.Type == "mecatl_session_close" && ev.Data.SessionID == gwBrokerSession {
 					closed = true
 				}
 			}
@@ -1382,10 +1382,22 @@ type as1AuditEvent struct {
 	Delegation json.RawMessage `json:"delegation"`
 }
 
-// as1AuditEvents reads the audit events from the release pod's log: with no
-// --identity-broker-audit-file, mecak8s writes them to standard output, one
-// per line, among its other output.
-func as1AuditEvents(g gomega.Gomega) []as1AuditEvent {
+// brokerAuditEvents reads the identity broker's audit records.
+func brokerAuditEvents(g gomega.Gomega) []as1AuditEvent {
+	return as1AuditEvents(g, "mecatl-broker")
+}
+
+// gatewayAuditEvents reads the embedded gateway's audit events.
+func gatewayAuditEvents(g gomega.Gomega) []as1AuditEvent {
+	return as1AuditEvents(g, "vmcp-server")
+}
+
+// as1AuditEvents reads one component's audit events from the release pod's
+// log: with no --identity-broker-audit-file, mecak8s writes them to standard
+// output, one per line, among its other output. The broker and the gateway
+// both run in mecak8s; were either to run separately, its reader would read
+// that pod.
+func as1AuditEvents(g gomega.Gomega, component string) []as1AuditEvent {
 	ctx, cancel := shortCtx(30 * time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "kubectl", "logs", "-n", as1Namespace, "pod/"+as1AgentPod(), "-c", "agent").Output()
@@ -1393,7 +1405,7 @@ func as1AuditEvents(g gomega.Gomega) []as1AuditEvent {
 	var events []as1AuditEvent
 	for line := range strings.Lines(string(out)) {
 		var ev as1AuditEvent
-		if json.Unmarshal([]byte(line), &ev) == nil && ev.AuditID != "" && ev.Component != "" && ev.Type != "" {
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.AuditID != "" && ev.Component == component && ev.Type != "" {
 			events = append(events, ev)
 		}
 	}

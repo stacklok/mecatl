@@ -54,7 +54,7 @@ import (
 // TestIdentityBrokerAgainstRealAS1 proves the hard-expiry close and reopen,
 // and TestIdentityBrokerGatewayCallAgainstRealAS1 the gateway calls.
 func TestIdentityBrokerOwnsSessionsAgainstRealAS1(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	studio := as1server.PublicClient{ID: "studio", RedirectURIs: []string{"http://127.0.0.1:18474/oauth/callback"}}
 	a := as1servertest.Start(t, h, func(c *as1server.Config, _ *as1server.DelegateClient) {
 		c.PublicClients = append(c.PublicClients, studio)
@@ -377,7 +377,7 @@ const gatewaySettings = `mcp:
 //	  shortcut): it accepts the call-bound           ProviderCredential connects
 //	  token and refuses the call as                  a loopback provider in the
 //	  tool_not_found (wantStandInRefusal)            route's place
-//	in-memory send-once record                     #2730
+//	in-memory send-once record                     #2564
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -898,7 +898,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
 		resource, subjectClaim = as2Issuer+"/mcp", "oid"
 	}
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, as2Issuer, resource)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
@@ -982,7 +982,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
 func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	dir := t.TempDir()
 	certFile, keyFile := h.WriteServerKeyPair(t, dir)
 	caFile := h.WriteCACert(t, dir)

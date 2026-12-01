@@ -21,7 +21,7 @@ import (
 
 func start(t *testing.T) *as1servertest.AS1 {
 	t.Helper()
-	return as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), nil)
+	return as1servertest.Start(t, identityharness.New(t), nil)
 }
 
 // open is the broker's session-open exchange of subject.
@@ -68,7 +68,7 @@ func TestStartConvertsASignInThroughTheBrokerClient(t *testing.T) {
 
 func TestSignInSelectsUserScopeAndClient(t *testing.T) {
 	studio := as1server.PublicClient{ID: "studio", RedirectURIs: []string{"http://127.0.0.1:18474/callback"}}
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, _ *as1server.DelegateClient) {
 		// studio signs in but stays out of the delegate's allowed source clients.
 		c.PublicClients = append(c.PublicClients, studio)

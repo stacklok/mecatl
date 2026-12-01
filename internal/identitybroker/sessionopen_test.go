@@ -83,7 +83,7 @@ func newOpenFixtureWithSkew(t *testing.T, skew time.Duration) *openFixture {
 
 func startOpenFixture(t *testing.T, edit func(*as1server.Config, *as1server.DelegateClient), skew time.Duration) *openFixture {
 	t.Helper()
-	a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), edit)
+	a := as1servertest.Start(t, identityharness.New(t), edit)
 	clock := &brokerClock{}
 	b := newBrokerWithSkew(t, skew, identitybroker.WithAuthServer(a.Client(t)))
 	identitybroker.SetClock(b, clock.Now)
@@ -1112,25 +1112,16 @@ func openWithFake(t *testing.T, as1 identitybroker.AuthServer) (*identitybroker.
 }
 
 // TestSessionOpenClosesOnAnAnswerItCannotUse covers unusable answers from a
-// fake AuthServer, including ones AS-1 and the fault transport cannot be made
-// to give: the session closes, and the refresh token, if any, is neither kept
-// nor disclosed.
+// fake AuthServer that AS-1 and the fault transport cannot be made to give:
+// the session closes, and the refresh token, if any, is neither kept nor
+// disclosed. A missing or doubled grant echo is covered against the real AS-1
+// (TestSessionOpenEchoMismatchClosesTheSession).
 func TestSessionOpenClosesOnAnAnswerItCannotUse(t *testing.T) {
 	const refresh = "rt-fake-secret"
 	tests := map[string]func() (identitybroker.TokenExchangeResult, error){
 		"another issued token type": func() (identitybroker.TokenExchangeResult, error) {
 			r := grantResult(refresh)
 			r.IssuedTokenType = "urn:ietf:params:oauth:token-type:access_token"
-			return r, nil
-		},
-		"no grants": func() (identitybroker.TokenExchangeResult, error) {
-			r := grantResult(refresh)
-			r.Grants = nil
-			return r, nil
-		},
-		"two grants": func() (identitybroker.TokenExchangeResult, error) {
-			r := grantResult(refresh)
-			r.Grants = append(r.Grants, matchingGrant())
 			return r, nil
 		},
 		"no refresh token": func() (identitybroker.TokenExchangeResult, error) {

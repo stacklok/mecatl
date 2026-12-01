@@ -67,7 +67,7 @@ func (r *recorder) all() []identitybroker.Token {
 // session-open tests.
 func startAS1(t *testing.T) *as1servertest.AS1 {
 	t.Helper()
-	return as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), nil)
+	return as1servertest.Start(t, identityharness.New(t), nil)
 }
 
 // as1Client returns a client for the real AS-1 a, reaching it through a's
