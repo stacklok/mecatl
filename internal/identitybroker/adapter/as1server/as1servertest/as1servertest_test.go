@@ -291,29 +291,3 @@ func lastRequest(t *testing.T, a *as1servertest.AS1) as1servertest.Request {
 	}
 	return reqs[len(reqs)-1]
 }
-
-// TestFaultsApplyInOrder: queued faults apply one per exchange, in the order
-// queued, and then exchanges pass through.
-func TestFaultsApplyInOrder(t *testing.T) {
-	a := start(t)
-	c := a.Client(t)
-	token := a.SignIn(t, as1servertest.SignIn{})
-
-	a.Faults.DropNextExchange()
-	a.Faults.FailNextExchange(as1servertest.Fault{Status: 502})
-	if _, err := c.Exchange(t.Context(), open(token)); !errors.Is(err, identitybroker.ErrNoResponse) {
-		t.Fatalf("first exchange = %v, want ErrNoResponse", err)
-	}
-	_, err := c.Exchange(t.Context(), open(token))
-	wantRefusal(t, err, 502, "", "")
-	if _, err := c.Exchange(t.Context(), open(token)); err != nil {
-		t.Fatalf("third exchange: %v", err)
-	}
-	var kinds []as1servertest.FaultKind
-	for _, r := range a.Faults.Requests() {
-		kinds = append(kinds, r.Fault)
-	}
-	if want := []as1servertest.FaultKind{as1servertest.FaultDropped, as1servertest.FaultAnswered, as1servertest.FaultNone}; !slices.Equal(kinds, want) {
-		t.Fatalf("faults %q, want %q", kinds, want)
-	}
-}

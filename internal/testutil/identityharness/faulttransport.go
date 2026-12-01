@@ -25,26 +25,31 @@ const (
 type GrantKind string
 
 // The grant kinds. A request of any other kind, such as a session open's
-// token exchange, is forwarded and recorded with an empty kind, and no fault
-// applies to it.
+// token exchange to a NewFaultTransport, is forwarded and recorded with an
+// empty kind, and no fault applies to it.
 const (
 	// KindIDJAG is a token exchange for an ID-JAG (design step (7)).
 	KindIDJAG GrantKind = "id_jag"
 	// KindRedemption is a JWT-bearer redemption of an ID-JAG (design step (8)).
 	KindRedemption GrantKind = "redemption"
+	// KindExchange is any token exchange, the only kind a
+	// NewExchangeFaultTransport tells apart.
+	KindExchange GrantKind = "exchange"
 )
 
 // What FaultTransport did to a request, in GrantRequest.Fault.
 const (
 	FaultForwarded = ""
 	FaultAnswered  = "answered"
+	FaultDropped   = "dropped"
 	FaultLost      = "lost"
 	FaultOnNext    = "on_next"
+	FaultReplaced  = "replaced"
 	// FaultDuplicate is the resubmission DuplicateNext sends.
 	FaultDuplicate = "duplicate"
 )
 
-// errConnectionClosed is what a lost response returns,
+// errConnectionClosed is what a dropped request or a lost response returns,
 // as a connection closed without a response.
 var errConnectionClosed = fmt.Errorf("identityharness: connection closed without a response: %w", io.ErrUnexpectedEOF)
 
@@ -65,10 +70,12 @@ type Fault struct {
 // endpoint, and applies the faults a test queued, one per request of the
 // fault's kind in the order queued. It is a transport rather than a handler
 // wrapper because a lost connection can only be modelled on the caller's
-// side. It is safe for concurrent use.
+// side: an in-process transport re-raises a handler's panic, such as
+// http.ErrAbortHandler, in the caller. It is safe for concurrent use.
 type FaultTransport struct {
 	next          http.RoundTripper
 	tokenEndpoint string
+	kind          func(url.Values) GrantKind
 
 	mu       sync.Mutex
 	queues   map[GrantKind][]queuedFault
@@ -76,23 +83,43 @@ type FaultTransport struct {
 }
 
 type queuedFault struct {
-	fault  string
-	answer Fault
-	fn     func()
+	fault   string
+	answer  Fault
+	fn      func()
+	replace func([]byte) ([]byte, error)
 }
 
 // NewFaultTransport returns a FaultTransport forwarding to next that
-// records and faults requests for tokenEndpoint.
+// records and faults requests for tokenEndpoint, telling KindIDJAG and
+// KindRedemption apart.
 func NewFaultTransport(next http.RoundTripper, tokenEndpoint string) *FaultTransport {
-	return &FaultTransport{next: next, tokenEndpoint: tokenEndpoint, queues: make(map[GrantKind][]queuedFault)}
+	return newFaultTransport(next, tokenEndpoint, grantKind)
+}
+
+// NewExchangeFaultTransport is NewFaultTransport telling only KindExchange
+// apart, whatever token the exchange requests.
+func NewExchangeFaultTransport(next http.RoundTripper, tokenEndpoint string) *FaultTransport {
+	return newFaultTransport(next, tokenEndpoint, func(form url.Values) GrantKind {
+		if form.Get("grant_type") == grantTokenExchange {
+			return KindExchange
+		}
+		return ""
+	})
+}
+
+func newFaultTransport(next http.RoundTripper, tokenEndpoint string, kind func(url.Values) GrantKind) *FaultTransport {
+	return &FaultTransport{next: next, tokenEndpoint: tokenEndpoint, kind: kind, queues: make(map[GrantKind][]queuedFault)}
 }
 
 // GrantRequest is a token endpoint request FaultTransport saw. The token
 // fields are test instrumentation only.
 type GrantRequest struct {
 	Kind GrantKind
+	// GrantType is the request's grant_type.
+	GrantType string
 	// Fault is what FaultTransport did to the request: FaultForwarded,
-	// FaultAnswered, FaultLost, FaultOnNext, or FaultDuplicate.
+	// FaultAnswered, FaultDropped, FaultLost, FaultOnNext, FaultReplaced, or
+	// FaultDuplicate.
 	Fault string
 	// Reached reports whether the server processed the request.
 	Reached bool
@@ -120,6 +147,19 @@ type GrantRequest struct {
 // it.
 func (f *FaultTransport) FailNext(kind GrantKind, answer Fault) {
 	f.push(kind, queuedFault{fault: FaultAnswered, answer: answer})
+}
+
+// DropNext fails the next request of kind without a response and without
+// forwarding it, as a request lost on its way.
+func (f *FaultTransport) DropNext(kind GrantKind) {
+	f.push(kind, queuedFault{fault: FaultDropped})
+}
+
+// ReplaceNextResponse forwards the next request of kind and, if the server
+// answers 200, replaces the response body with what replace returns for it.
+// Any other answer is returned unchanged and recorded as FaultForwarded.
+func (f *FaultTransport) ReplaceNextResponse(kind GrantKind, replace func(body []byte) ([]byte, error)) {
+	f.push(kind, queuedFault{fault: FaultReplaced, replace: replace})
 }
 
 // LoseNextResponse forwards the next request of kind and then fails it
@@ -156,6 +196,18 @@ func (f *FaultTransport) pop(kind GrantKind) queuedFault {
 	}
 	f.queues[kind] = queue[1:]
 	return queue[0]
+}
+
+// Pending returns the queued faults of kind no request has used yet, in the
+// order queued.
+func (f *FaultTransport) Pending(kind GrantKind) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var faults []string
+	for _, q := range f.queues[kind] {
+		faults = append(faults, q.fault)
+	}
+	return faults
 }
 
 // Requests returns the token endpoint requests, oldest first.
@@ -209,7 +261,7 @@ func (f *FaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	form, _ := url.ParseQuery(string(body))
 	rec := GrantRequest{
-		Kind: grantKind(form), ClientAssertion: form.Get("client_assertion"), Assertion: form.Get("assertion"),
+		Kind: f.kind(form), GrantType: form.Get("grant_type"), ClientAssertion: form.Get("client_assertion"), Assertion: form.Get("assertion"),
 		ActorToken: form.Get("actor_token"), Operation: entryOperation(form.Get("authorization_details")),
 		AuthorizationDetails: form.Get("authorization_details"), HasAuthorizationDetails: form.Has("authorization_details"),
 	}
@@ -223,13 +275,27 @@ func (f *FaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case FaultAnswered:
 		f.record(rec)
 		return oauthErrorResponse(req, q.answer), nil
+	case FaultDropped:
+		f.record(rec)
+		return nil, errConnectionClosed
 	case FaultOnNext:
 		q.fn()
 	}
 	// sent is the request as sent, before the answer fills rec in, so a
 	// duplicate carries every request field.
 	sent := rec
-	resp, err := f.forward(req, body, &rec)
+	resp, answer, err := f.forward(req, body, &rec)
+	switch {
+	case err != nil && q.fault != FaultOnNext:
+		// Only OnNext's fault applied before forwarding failed.
+		rec.Fault = FaultForwarded
+	case q.fault == FaultReplaced && resp.StatusCode == http.StatusOK:
+		if answer, err = q.replace(answer); err == nil {
+			setBody(resp, answer)
+		}
+	case q.fault == FaultReplaced:
+		rec.Fault = FaultForwarded
+	}
 	f.record(rec)
 	if err != nil {
 		return nil, err
@@ -241,30 +307,28 @@ func (f *FaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case FaultDuplicate:
 		dup := sent
 		dup.Fault = FaultDuplicate
-		if again, err := f.forward(req, body, &dup); err == nil {
-			_ = again.Body.Close()
-		}
+		_, _, _ = f.forward(req, body, &dup)
 		f.record(dup)
 	}
 	return resp, nil
 }
 
 // forward sends body to the server as req did and fills rec in from the
-// answer, returning the response with its body buffered.
-func (f *FaultTransport) forward(req *http.Request, body []byte, rec *GrantRequest) (*http.Response, error) {
+// answer, returning the response with its body buffered, and the body.
+func (f *FaultTransport) forward(req *http.Request, body []byte, rec *GrantRequest) (*http.Response, []byte, error) {
 	inner := req.Clone(req.Context())
 	inner.Body = io.NopCloser(bytes.NewReader(body))
 	inner.ContentLength = int64(len(body))
 	resp, err := f.next.RoundTrip(inner)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	answer, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if err != nil {
-		return nil, err
-	}
 	rec.Reached, rec.Status = true, resp.StatusCode
+	if err != nil {
+		return nil, nil, err
+	}
 	var members struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
@@ -278,10 +342,14 @@ func (f *FaultTransport) forward(req *http.Request, body []byte, rec *GrantReque
 			rec.IssuedToken = members.AccessToken
 		}
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(answer))
-	resp.ContentLength = int64(len(answer))
-	resp.Header.Set("Content-Length", strconv.Itoa(len(answer)))
-	return resp, nil
+	setBody(resp, answer)
+	return resp, answer, nil
+}
+
+func setBody(resp *http.Response, body []byte) {
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
 }
 
 // oauthErrorResponse is FaultTransport's answer to req with answer.
