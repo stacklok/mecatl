@@ -131,7 +131,7 @@ func TestAuthorizeCallChecksTheEffectiveCeiling(t *testing.T) {
 // delegation, as operation.
 func (f ceilingFixture) list(cred identitybroker.Token, run, delegation, operation string) identitybroker.AuthorizeCallRequest {
 	req := f.call(cred, run, delegation, operation, "")
-	req.Method, req.Tool, req.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+	req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 	return req
 }
 

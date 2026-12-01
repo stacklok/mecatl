@@ -30,6 +30,7 @@ export const ServerFeature = {
   SessionAgentDefinitions: "session_agent_definitions",
   SessionPermissionModes: "session_permission_modes",
   SkillFiles: "skill_files",
+  TranscriptPoint: "transcript_point",
   WatchSessionEvents: "watch_session_events",
 } as const;
 // END MECATL_SERVER_FEATURES

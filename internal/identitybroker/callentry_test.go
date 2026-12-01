@@ -18,7 +18,7 @@ func TestAuthorizeCallSendsTheCallEntry(t *testing.T) {
 	call := func(f perCallFixture) identitybroker.AuthorizeCallRequest { return callRequest(f.s.ID, f.cred) }
 	list := func(f perCallFixture) identitybroker.AuthorizeCallRequest {
 		req := callRequest(f.s.ID, f.cred)
-		req.Method, req.Tool, req.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+		req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 		return req
 	}
 	for name, c := range map[string]struct {

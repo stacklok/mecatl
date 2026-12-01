@@ -10,6 +10,7 @@ import (
 
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
 type previousWriterEnvelope struct {
@@ -101,7 +102,7 @@ func TestPreviousCurrentWriterSessionsListAndOpenTranscript(t *testing.T) {
 		}
 	}
 
-	transcript, err := svc.GetTranscript(context.Background(), "previous-completed-spend")
+	transcript, err := svc.GetTranscript(context.Background(), "previous-completed-spend", server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript(previous current writer): %v", err)
 	}

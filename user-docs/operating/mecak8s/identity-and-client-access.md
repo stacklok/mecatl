@@ -795,6 +795,35 @@ find the request among the `mecatl_api_request` records above by its owner
 first record. Every other registration and delegation record sets its mark to
 `false`.
 
+A tool-call decision's `data.transcript_point.tool_call_id` names the model's
+tool call the decision is for, as `mecak8s` reported it. With the host session
+(`data.lineage.host_session_id`) and incarnation (the `agent_instance_ref`
+subject) of the registration in the decision's
+`data.lineage.registration_record`, it leads to the point in the agent's
+transcript where the call was made. The record holds no transcript content.
+The session's owner opens that point:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://mecak8s.example.com/v1/sessions/<HOST_SESSION_ID>/transcript?incarnation=<INCARNATION>&tool_call_id=<TOOL_CALL_ID>"
+```
+
+The response's `point` names the message that made the call, in the transcript
+or in the compaction archive that removed it. Otherwise it says the call is no
+longer kept, or that the ID is ambiguous because more than one call used it. A
+helper's compaction archive is not kept, so a helper's call that compaction
+removed answers `not_kept`.
+Only the owner can read it; anyone else gets `404`. The transcript is context,
+not evidence: it lives in the session store, which `mecak8s` can change. If
+the host session was deleted, a `mecatl_session_deleted` record with
+`target.name` set to the host session ID says why: `data.cause` is
+`owner_delete`, or `retention` with `data.retention_reason` `age` or `cap`.
+Its `data.incarnation` tells it apart from a session created again under the
+same ID, and `data.api_request` names the request that deleted it, when one
+did. Helper and scheduled-run transcripts are deleted after seven days by
+default while their audit records stay; see
+[session retention](/operating/session-storage-operations.md#put-retention-in-operator-settings).
+
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier

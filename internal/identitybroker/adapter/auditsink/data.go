@@ -166,6 +166,31 @@ type decisionData struct {
 	GatewayTokenUnreferenced bool           `json:"gateway_token_unreferenced,omitempty"`
 	CallEntryCheck           string         `json:"call_entry_check,omitempty"`
 	Lineage                  callLineage    `json:"lineage"`
+	TranscriptPoint          *transcriptRef `json:"transcript_point,omitempty"`
+}
+
+// transcriptRef is Data.transcript_point of a tool-call decision: the tool
+// call mecak8s reported. With the host session and incarnation in the
+// registration that Data.lineage references, it names the point in the
+// transcript where the call was made; it is a reference, never transcript
+// content (audit.md, "Transcript point").
+type transcriptRef struct {
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	Provenance string `json:"provenance"`
+}
+
+// transcriptPoint returns the transcript point of a decision on a call of
+// method with toolCallID: unavailable for a tools/call that names no tool
+// call, never left out silently, and nil for a tools/list, which has none.
+func transcriptPoint(method, toolCallID string) *transcriptRef {
+	switch {
+	case method != string(ib.MethodToolsCall):
+		return nil
+	case toolCallID == "":
+		return &transcriptRef{Provenance: string(ib.ProvenanceUnavailable)}
+	default:
+		return &transcriptRef{ToolCallID: toolCallID, Provenance: string(ib.ProvenanceReportedByMecak8s)}
+	}
 }
 
 // callReportData is the Data of a reported dispatch, observed outcome, or
@@ -274,7 +299,8 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			common: c, SessionID: r.SessionID, RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
 			CeilingEvaluated: r.Ceiling != "", Ceiling: r.Ceiling, IDJAG: credRef(r.IDJAG), GatewayToken: credRef(r.GatewayToken),
 			GatewayTokenUnreferenced: r.GatewayTokenUnreferenced, CallEntryCheck: string(r.CallEntryCheck),
-			Lineage: callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
+			Lineage:         callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
+			TranscriptPoint: transcriptPoint(r.Method, r.ToolCallID),
 		}
 		d.target = toolTarget(r.Method, r.Server, r.Tool)
 	case *ib.DispatchRecord:

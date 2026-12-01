@@ -31,6 +31,7 @@ type auditLine struct {
 			Run                string `json:"run"`
 			RegistrationRecord string `json:"registration_record"`
 			DelegationRecord   string `json:"delegation_record"`
+			HostSessionID      string `json:"host_session_id"`
 			// The stand-in marks; nil when the record leaves them out.
 			StandInParent        *bool `json:"stand_in_parent"`
 			StandInDelegatingRun *bool `json:"stand_in_delegating_run"`
@@ -44,11 +45,16 @@ type auditLine struct {
 		AccessToken    struct {
 			ID string `json:"jti"`
 		} `json:"access_token"`
-		APIRequest string `json:"api_request"`
-		Code       string `json:"code"`
-		Mismatch   string `json:"mismatch"`
-		Cause      string `json:"cause"`
-		Provenance string `json:"provenance"`
+		APIRequest      string `json:"api_request"`
+		TranscriptPoint struct {
+			ToolCallID string `json:"tool_call_id"`
+			Provenance string `json:"provenance"`
+		} `json:"transcript_point"`
+		Incarnation string `json:"incarnation"`
+		Code        string `json:"code"`
+		Mismatch    string `json:"mismatch"`
+		Cause       string `json:"cause"`
+		Provenance  string `json:"provenance"`
 	} `json:"data"`
 	Delegation json.RawMessage `json:"delegation"`
 }

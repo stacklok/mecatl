@@ -40,7 +40,7 @@ func TestIdentityBrokerBindsEachGatewayTokenToItsCall(t *testing.T) {
 		t.Helper()
 		got, err := gw.built.IdentityBroker.AuthorizeCall(t.Context(), identitybroker.AuthorizeCallRequest{
 			SessionID: opened.ID, Credential: agent.Credential, OperationID: op, RunID: "R1", RunOwner: opened.Owner,
-			Method: method, Server: "calendar", Tool: tool, ArgumentsSHA256: hash,
+			Method: method, Server: "calendar", Tool: tool, ArgumentsSHA256: hash, ToolCallID: toolCallID(method, op),
 		})
 		if err != nil {
 			t.Fatalf("authorize %s: %v", op, err)
@@ -92,4 +92,13 @@ func TestIdentityBrokerBindsEachGatewayTokenToItsCall(t *testing.T) {
 	if _, status, body := servedVMCP(t, http.MethodDelete, gw.api, listing.GatewayToken.Value(), session, ""); status >= 300 {
 		t.Fatalf("DELETE of the listing token's session: %d %s", status, body)
 	}
+}
+
+// toolCallID is the tool call a request of method for operation op serves:
+// a tools/call names one, a tools/list none.
+func toolCallID(method, op string) string {
+	if method != identitybroker.MethodToolsCall {
+		return ""
+	}
+	return "toolu_" + op
 }

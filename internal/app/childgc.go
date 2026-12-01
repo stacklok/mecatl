@@ -133,7 +133,7 @@ func (p childGCPolicy) enabled() bool {
 type childGC struct {
 	store           port.PrunableStore
 	pager           port.SessionMetadataPager
-	deleteCandidate func(context.Context, port.SessionDiscoveryMeta) error
+	deleteCandidate func(context.Context, port.SessionDiscoveryMeta, string) error
 	policy          childGCPolicy
 	// ownershipEnforced keeps pre-OIDC ownerless snapshots stranded and
 	// untouched after cutover. They are filtered before liveness checks,
@@ -307,7 +307,7 @@ func (g *childGC) sweep(ctx context.Context) (deleted, retained int) {
 		if ctx.Err() != nil {
 			break
 		}
-		if g.remove(ctx, item.Metadata, &errs) {
+		if g.remove(ctx, item.Metadata, item.Reason, &errs) {
 			deleted++
 		}
 		if g.unavailable {
@@ -338,14 +338,14 @@ type deleteErrors struct {
 }
 
 // remove best-effort-deletes one id, tallying a failure into errs.
-func (g *childGC) remove(ctx context.Context, candidate port.SessionDiscoveryMeta, errs *deleteErrors) bool {
-	deleteSession := func(ctx context.Context, candidate port.SessionDiscoveryMeta) error {
+func (g *childGC) remove(ctx context.Context, candidate port.SessionDiscoveryMeta, reason string, errs *deleteErrors) bool {
+	deleteSession := func(ctx context.Context, candidate port.SessionDiscoveryMeta, _ string) error {
 		return g.store.Delete(ctx, candidate.ID)
 	}
 	if g.deleteCandidate != nil {
 		deleteSession = g.deleteCandidate
 	}
-	if err := deleteSession(ctx, candidate); err != nil {
+	if err := deleteSession(ctx, candidate, reason); err != nil {
 		if errors.Is(err, server.ErrMaintenanceExclusionUnavailable) {
 			g.unavailable = true
 			return false
@@ -366,7 +366,7 @@ func (g *childGC) remove(ctx context.Context, candidate port.SessionDiscoveryMet
 // background goroutine. The returned idempotent cleanup cancels the worker and
 // joins it; Build runs that cleanup before closing Service or the store, so no
 // sweep can outlive its dependencies.
-func startChildGC(parent context.Context, cfg Config, store port.SessionStore, isLive func(session.SessionID) bool, deleters ...func(context.Context, port.SessionDiscoveryMeta) error) func() {
+func startChildGC(parent context.Context, cfg Config, store port.SessionStore, isLive func(session.SessionID) bool, deleters ...func(context.Context, port.SessionDiscoveryMeta, string) error) func() {
 	noop := func() {}
 	// The sweeper has no caller: it runs as the explicit system principal,
 	// never an absent one.
@@ -402,7 +402,7 @@ func startChildGC(parent context.Context, cfg Config, store port.SessionStore, i
 		cfg.diag().Log(parent, port.LevelInfo, "session GC unavailable (session store has no atomic conditional delete); store is never swept")
 		return noop
 	}
-	var deleteCandidate func(context.Context, port.SessionDiscoveryMeta) error
+	var deleteCandidate func(context.Context, port.SessionDiscoveryMeta, string) error
 	if len(deleters) > 0 {
 		deleteCandidate = deleters[0]
 	}

@@ -149,10 +149,13 @@ type DecisionRecord struct {
 	OperationID       string
 	AttemptID         string
 	RejectedAttemptID string
-	Method            string
-	Server            string
-	Tool              string
-	ArgumentsSHA256   string
+	// ToolCallID is the tool call mecak8s reported the call serves: with
+	// the registration's host session and incarnation, the transcript point.
+	ToolCallID      string
+	Method          string
+	Server          string
+	Tool            string
+	ArgumentsSHA256 string
 	// Ceiling is the acting agent's effective ceiling the call was checked
 	// against (check 7), in Ceiling.String's form; empty when the call was
 	// refused before that check.
