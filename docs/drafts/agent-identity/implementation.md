@@ -297,9 +297,9 @@ Verify the [AuditEvent profile](audit.md#auditevent-profile) through the real to
 - `Data` is valid JSON matching its structure version, and `Subjects`, `Target`, and `Data` contain only keys allowlisted for the type.
 - No token, assertion, refresh token, authorization header, or token-endpoint request body appears in any record, including errors.
 - `DelegationChain` output matches what toolhive-core produces for the same `act` chain.
-- A three-level delegation chain, main to reviewer to specialist, can be reconstructed from lineage events after a broker restart and after session cleanup.
+- A three-level delegation chain, main to reviewer to specialist, can be read from each decision's chain after a broker restart and after session cleanup, and checked against the lineage events that created it.
 - Two instances of the same definition under different parents stay distinct in reconstruction.
-- A missing or malformed lineage record makes reconstruction report an incomplete chain, not a shorter one.
+- A chain whose creation event is missing or malformed is reported as incomplete, not shorter, and a chain at the depth limit is marked truncated.
 - In the reference deployment, nothing mecak8s holds can change or delete a delivered record, an investigator's credential reads it but cannot change or delete it, and each record lands in its retention class by `type` and `component`.
 - From a helper's gateway record, the operation ID leads to the decision, and its `transcript_point` with the registration's host session and incarnation leads to the message that made the call, in the transcript or, for a main or scheduled-run session, in the compaction archive that removed it. Another user gets not found. A deleted host session leads to its deletion record with the cause, and a host session created again under its ID leads to no conversation. No record contains transcript content.
 - A delivery failure is reported through the logger, as toolhive-core [#343](https://github.com/stacklok/toolhive-core/issues/343) proposes.
