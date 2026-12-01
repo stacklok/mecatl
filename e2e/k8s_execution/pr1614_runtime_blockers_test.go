@@ -16,10 +16,10 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T) {
@@ -27,11 +27,11 @@ func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T
 	defer cancel()
 	client, _ := productionClient(t, ctx, state, kubeconfig)
 	owner, binding, attached := createProductionEnvironment(t, ctx, client, "expired-final-reference")
-	claim, err := client.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "expired-final-reference", OperationID: "acquire-expired-final-reference", TTL: executionenv.MinRunTTL})
+	claim, err := client.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "expired-final-reference", OperationID: "acquire-expired-final-reference", TTL: kubernetes.MinRunTTL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
+	rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 	status := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
 	commandDone := make(chan error, 1)
 	go func() {
@@ -52,14 +52,14 @@ func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T
 		"final-reference-started",
 		commandDone,
 	)
-	deleteRef := executionenv.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "delete-expired-final-reference"}
+	deleteRef := kubernetes.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "delete-expired-final-reference"}
 	if err := client.PrepareReferenceDelete(ctx, deleteRef); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.ConfirmReferenceDelete(ctx, deleteRef); err != nil {
 		t.Fatal(err)
 	}
-	retire := executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-expired-final-reference"}
+	retire := kubernetes.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-expired-final-reference"}
 	if err := client.RetireEnvironment(ctx, retire); err == nil {
 		t.Fatal("retirement admitted active work")
 	}
@@ -123,7 +123,7 @@ func TestKindExecutionServiceExplicitIDRetriesReuseOneAllocation(t *testing.T) {
 	state, kubeconfig, ctx, cancel := requireProduction(t)
 	defer cancel()
 	client, _ := productionClient(t, ctx, state, kubeconfig)
-	provider, err := executionclient.NewTemplateProvider(client, "go", kindTemplateRevision(t, ctx, client, "go"))
+	provider, err := kubeclient.NewTemplateProvider(client, "go", kindTemplateRevision(t, ctx, client, "go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +199,6 @@ func TestKindExecutionServiceExplicitIDRetriesReuseOneAllocation(t *testing.T) {
 	if _, err := services[0].CreateSessionWithProfile(principalCtx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileNoFS, server.WithSessionID(id)); !errors.Is(err, server.ErrInvalidArgument) {
 		t.Fatalf("changed profile error=%v", err)
 	}
-	owner := executionenv.Owner{Issuer: principal.Issuer, Subject: principal.Subject}
-	retireSyntheticEnvironment(t, ctx, client, kubeconfig, owner, string(id), executionenv.EnvironmentRef{ID: first.EnvironmentRef.ID, Revision: first.EnvironmentRef.Revision})
+	owner := kubernetes.Owner{Issuer: principal.Issuer, Subject: principal.Subject}
+	retireSyntheticEnvironment(t, ctx, client, kubeconfig, owner, string(id), kubernetes.EnvironmentRef{ID: first.EnvironmentRef.ID, Revision: first.EnvironmentRef.Revision})
 }

@@ -27,8 +27,8 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 // The authorized catalog is read-only and independent of the active run lease.
@@ -47,8 +47,8 @@ func inflightCatalogSerial(ctx context.Context, client grpc.ClientConnInterface)
 	return info.State.PeerCertificates[0].SerialNumber.String(), nil
 }
 
-func inflightVerifyReload(ctx context.Context, client grpc.ClientConnInterface, files executionclient.TLSFiles, serverSerial, clientSerial string) error {
-	cfg, err := executionclient.LoadTLSConfig(files)
+func inflightVerifyReload(ctx context.Context, client grpc.ClientConnInterface, files kubeclient.TLSFiles, serverSerial, clientSerial string) error {
+	cfg, err := kubeclient.LoadTLSConfig(files)
 	if err != nil {
 		return err
 	}
@@ -69,8 +69,8 @@ func inflightVerifyReload(ctx context.Context, client grpc.ClientConnInterface, 
 	return nil
 }
 
-func inflightHandshake(endpoint string, files executionclient.TLSFiles) (string, error) {
-	cfg, err := executionclient.LoadTLSConfig(files)
+func inflightHandshake(endpoint string, files kubeclient.TLSFiles) (string, error) {
+	cfg, err := kubeclient.LoadTLSConfig(files)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +232,7 @@ func TestKindExecutionInFlightAutomaticRenewal(t *testing.T) {
 		return secret
 	}
 	projection := t.TempDir()
-	files := executionclient.TLSFiles{CA: filepath.Join(projection, "ca.crt"), Cert: filepath.Join(projection, "tls.crt"), Key: filepath.Join(projection, "tls.key"), ServerName: "mecatl-execution.execution-qualification.svc.cluster.local"}
+	files := kubeclient.TLSFiles{CA: filepath.Join(projection, "ca.crt"), Cert: filepath.Join(projection, "tls.crt"), Key: filepath.Join(projection, "tls.key"), ServerName: "mecatl-execution.execution-qualification.svc.cluster.local"}
 	ca, err := os.ReadFile(filepath.Join(state, "pki", "ca.crt"))
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +277,7 @@ func TestKindExecutionInFlightAutomaticRenewal(t *testing.T) {
 	}
 	oldClientSerial := publish(readIssued(), 0)
 	forward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
-	client, err := executionclient.NewWithTLSFiles(forward.addr, files)
+	client, err := kubeclient.NewWithTLSFiles(forward.addr, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,15 +312,15 @@ func TestKindExecutionInFlightAutomaticRenewal(t *testing.T) {
 	}
 	t.Logf("controlled_renewal_baseline server_revision=%d client_revision=%d", serverRevision, clientRevision)
 	runID := fmt.Sprintf("inflight-%d", time.Now().UnixNano())
-	claim, err := client.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: runID, OperationID: "acquire-" + runID, TTL: 5 * time.Minute})
+	claim, err := client.AcquireRun(ctx, protocol.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: runID, OperationID: "acquire-" + runID, TTL: 5 * time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
+	rc := protocol.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
-		if err := client.ReleaseRun(cleanup, executionenv.RunClaimRequest{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "release-" + runID}); err != nil {
+		if err := client.ReleaseRun(cleanup, protocol.RunClaimRequest{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "release-" + runID}); err != nil {
 			t.Errorf("release in-flight run: %v", err)
 		}
 	}()

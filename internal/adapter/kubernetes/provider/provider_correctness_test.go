@@ -1,0 +1,527 @@
+package provider
+
+import (
+	"errors"
+	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
+	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+)
+
+func TestRevokedFencedEnvironmentStopsExecutor(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "revoked"
+		if missing {
+			name = "missing"
+		}
+		t.Run(name, func(t *testing.T) {
+			env := lifecycleAdminEnvironment(3, []any{})
+			_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
+			profiles := testProfiles()
+			if missing {
+				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+			} else {
+				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+			}
+			pod := terminalExecutor()
+			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning}
+			pod.ResourceVersion = "42"
+			kube := kubefake.NewSimpleClientset(pod, retainedPVC(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: profileAllocationConfigMap("go"), Namespace: "ns"}, Data: map[string]string{profileAllocationKey("go"): `["env"]`}})
+			kube.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				current, err := kube.Tracker().Get(corev1.SchemeGroupVersion.WithResource("pods"), "ns", action.(k8stesting.DeleteAction).GetName())
+				if err != nil {
+					return true, nil, err
+				}
+				terminating := current.(*corev1.Pod).DeepCopy()
+				preconditions := action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
+				if preconditions == nil || preconditions.UID == nil || *preconditions.UID != terminating.UID || preconditions.ResourceVersion == nil || *preconditions.ResourceVersion != terminating.ResourceVersion {
+					t.Fatal("revocation delete did not pin the observed Pod UID and resource version")
+				}
+				now := metav1.Now()
+				terminating.DeletionTimestamp = &now
+				return true, nil, kube.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), terminating, "ns")
+			})
+			dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+			r := NewReconciler(dynamicClient, kube, "ns", profiles)
+			t.Cleanup(r.queue.ShutDown)
+			if err := r.Reconcile(t.Context(), "env"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fence := textNested(got.Object, "status", "fenceState")
+			if fence != "FenceUnknown" || conditionTrue(got, "Ready") {
+				t.Fatalf("revocation cleared the fence: %v", got.Object["status"])
+			}
+			if retained, err := kube.CoreV1().Pods("ns").Get(t.Context(), "executor", metav1.GetOptions{}); err != nil || !contains(retained.Finalizers, executorFinalizer) || retained.DeletionTimestamp == nil || podTerminal(retained) {
+				t.Fatalf("nonterminal executor proof was lost: %v %v", retained, err)
+			}
+			if _, err := kube.CoreV1().PersistentVolumeClaims("ns").Get(t.Context(), "workspace", metav1.GetOptions{}); err != nil {
+				t.Fatalf("workspace lost: %v", err)
+			}
+			store := NewStore(dynamicClient, "ns", profiles).WithKubeClient(kube)
+			q := adminRequestFixture()
+			if err := store.RecoverEnvironment(t.Context(), q); err == nil {
+				t.Fatal("deleted Pod incorrectly proved termination")
+			}
+			got, _ = dynamicClient.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+			if textNested(got.Object, "status", "fenceState") != "FenceUnknown" {
+				t.Fatalf("failed recovery changed fence: %v", got.Object["status"])
+			}
+		})
+	}
+}
+
+func TestRevokedFencedEnvironmentWithTerminalPodCanRecoverAndRetire(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(map[bool]string{true: "missing", false: "revoked"}[missing], func(t *testing.T) {
+			env := lifecycleAdminEnvironment(3, []any{})
+			_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
+			profiles := testProfiles()
+			if missing {
+				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+			} else {
+				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+			}
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+			pod := terminalExecutor()
+			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning}
+			pod.ResourceVersion = "42"
+			kube := kubefake.NewSimpleClientset(pod, retainedPVC(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: profileAllocationConfigMap("go"), Namespace: "ns"}, Data: map[string]string{profileAllocationKey("go"): `["env"]`}})
+			kube.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				current, err := kube.Tracker().Get(corev1.SchemeGroupVersion.WithResource("pods"), "ns", action.(k8stesting.DeleteAction).GetName())
+				if err != nil {
+					return true, nil, err
+				}
+				if len(current.(*corev1.Pod).Finalizers) == 0 {
+					return false, nil, nil
+				}
+				if current.(*corev1.Pod).DeletionTimestamp == nil {
+					terminating := current.(*corev1.Pod).DeepCopy()
+					now := metav1.Now()
+					terminating.DeletionTimestamp = &now
+					if err := kube.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), terminating, "ns"); err != nil {
+						return true, nil, err
+					}
+				}
+				return true, nil, nil
+			})
+			r := NewReconciler(client, kube, "ns", profiles)
+			t.Cleanup(r.queue.ShutDown)
+			if err := r.Reconcile(t.Context(), "env"); err != nil {
+				t.Fatal(err)
+			}
+			store := NewStore(client, "ns", profiles).WithKubeClient(kube)
+			q := adminRequestFixture()
+			if err := store.RecoverEnvironment(t.Context(), q); !codeIs(err, kubernetes.CodeFenceUnknown) {
+				t.Fatalf("running executor incorrectly proved termination: %v", err)
+			}
+			stopped, err := kube.CoreV1().Pods("ns").Get(t.Context(), "executor", metav1.GetOptions{})
+			if err != nil || !contains(stopped.Finalizers, executorFinalizer) || stopped.DeletionTimestamp == nil {
+				t.Fatalf("executor finalizer did not retain identity: %v %v", stopped, err)
+			}
+			stopped.Status = terminalExecutor().Status
+			if _, err := kube.CoreV1().Pods("ns").UpdateStatus(t.Context(), stopped, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			// A fresh reconciler and store must finish from persisted Kubernetes and CR state.
+			r = NewReconciler(client, kube, "ns", profiles)
+			t.Cleanup(r.queue.ShutDown)
+			store = NewStore(client, "ns", profiles).WithKubeClient(kube)
+			if err := store.RecoverEnvironment(t.Context(), q); err != nil {
+				t.Fatalf("terminal executor could not prove recovery: %v", err)
+			}
+			got, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+			proof := textNested(got.Object, "status", "terminationProof", "podUID")
+			if err != nil || proof != "pod-uid" {
+				t.Fatalf("recovery did not retain exact proof: %v %v", got, err)
+			}
+			q.OperationID = "retire-after-crash"
+			if err := store.RetireExact(t.Context(), q); err != nil {
+				t.Fatalf("recovered environment cannot retire: %v", err)
+			}
+			for range 8 {
+				if err := r.Reconcile(t.Context(), "env"); err != nil {
+					t.Fatal(err)
+				}
+				current, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+				if err == nil && conditionTrue(current, "Retired") {
+					break
+				}
+			}
+			retired, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+			if err != nil || !conditionTrue(retired, "Retired") || !conditionTrue(retired, "ExecutorTerminated") {
+				t.Fatalf("retirement did not finish with exact proof: %v %v", retired, err)
+			}
+			if _, err := kube.CoreV1().PersistentVolumeClaims("ns").Get(t.Context(), "workspace", metav1.GetOptions{}); err != nil {
+				t.Fatalf("retirement lost retained workspace: %v", err)
+			}
+			q.OperationID = "delete-after-crash"
+			if err := store.DeleteRetiredEnvironment(t.Context(), q); err != nil {
+				t.Fatal(err)
+			}
+			for range 6 {
+				if err := r.Reconcile(t.Context(), "env"); err != nil && !apierrors.IsNotFound(err) {
+					t.Fatal(err)
+				}
+			}
+			if _, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("retained environment not deleted: %v", err)
+			}
+			if _, err := kube.CoreV1().PersistentVolumeClaims("ns").Get(t.Context(), "workspace", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("retained workspace not deleted: %v", err)
+			}
+		})
+	}
+}
+
+func TestMissingRevokedExecutorCannotProveTermination(t *testing.T) {
+	env := lifecycleAdminEnvironment(3, []any{})
+	_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
+	profiles := testProfiles()
+	profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+	kube := kubefake.NewSimpleClientset(retainedPVC())
+	r := NewReconciler(client, kube, "ns", profiles)
+	t.Cleanup(r.queue.ShutDown)
+	if err := r.Reconcile(t.Context(), "env"); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(client, "ns", profiles).WithKubeClient(kube)
+	if err := store.RecoverEnvironment(t.Context(), adminRequestFixture()); !codeIs(err, kubernetes.CodeFenceUnknown) {
+		t.Fatalf("missing Pod incorrectly proved terminal: %v", err)
+	}
+	got, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})
+	if err != nil || textNested(got.Object, "status", "fenceState") != "FenceUnknown" || textNested(got.Object, "status", "terminationProof", "podUID") != "" {
+		t.Fatalf("missing Pod changed durable proof: %v %v", got, err)
+	}
+	if _, err := kube.CoreV1().PersistentVolumeClaims("ns").Get(t.Context(), "workspace", metav1.GetOptions{}); err != nil {
+		t.Fatalf("missing Pod triggered workspace deletion: %v", err)
+	}
+}
+
+func TestPendingEnsureAfterDeprecationAndRevocation(t *testing.T) {
+	profiles := testProfiles()
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
+	store := NewStore(client, "ns", profiles)
+	revision := profiles.defaultRevision["go"]
+	first, err := store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		revision,
+		"fingerprint",
+		"operation",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles.eligibility["go"][revision] = TemplatePolicy{Deprecated: true}
+	again, err := store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		revision,
+		"fingerprint",
+		"operation",
+		nil,
+	)
+	if err != nil || again.Environment != first.Environment {
+		t.Fatalf("deprecated retry: %+v %v", again, err)
+	}
+	if err := store.CommitReference(t.Context(), first.Environment, "client", ownerHash(owner), "binding", "operation"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"fresh",
+		"go",
+		revision,
+		"fingerprint",
+		"operation",
+		nil,
+	)
+	if !codeIs(err, kubernetes.CodeNotFound) {
+		t.Fatalf("new allocation after deprecation: %v", err)
+	}
+	profiles.eligibility["go"][revision] = TemplatePolicy{Revoked: true}
+	_, err = store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		revision,
+		"fingerprint",
+		"operation",
+		nil,
+	)
+	if !codeIs(err, kubernetes.CodeNotFound) {
+		t.Fatalf("revoked retry: %v", err)
+	}
+}
+
+func TestForeignPrivateRequestsDoNotDiscloseRunOrTemplateState(t *testing.T) {
+	clientID := "spiffe://cluster/ns/mecak8s"
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
+	for _, state := range []string{"active", "idle", "revoked", "missing-definition", "absent"} {
+		for _, foreign := range []string{"owner", "client"} {
+			t.Run(state+"/"+foreign, func(t *testing.T) {
+				env := runFixtureEnvironment(7, 3)
+				_ = unstructured.SetNestedField(env.Object, ownerHash(owner), "spec", "ownerHash")
+				_ = unstructured.SetNestedField(env.Object, ownerHash(owner), "status", "activeRun", "ownerHash")
+				_ = unstructured.SetNestedField(env.Object, hashText(clientID), "spec", "clientHash")
+				_ = unstructured.SetNestedField(env.Object, hashText(clientID), "status", "activeRun", "clientHash")
+				profiles := testProfiles()
+				if foreign == "owner" {
+					_ = unstructured.SetNestedField(env.Object, "another-owner", "spec", "ownerHash")
+				} else {
+					_ = unstructured.SetNestedField(env.Object, hashText("another-client"), "spec", "clientHash")
+				}
+				if state == "idle" {
+					unstructured.RemoveNestedField(env.Object, "status", "activeRun")
+				}
+				if state == "revoked" {
+					profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+				}
+				if state == "missing-definition" {
+					delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+				}
+				objects := []runtime.Object{env}
+				if state == "absent" {
+					objects = nil
+				}
+				dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
+				store := NewStore(dynamicClient, "ns", profiles)
+				h := NewHandler(HandlerConfig{Clients: map[string]ClientPolicy{clientID: {MayAttestOwner: true}}}, store)
+				ctx := authenticatedContext(clientID)
+				rc := &executionv1.RequestContext{Environment: &executionv1.EnvironmentRef{Id: "env", Revision: "rev"}, Owner: &executionv1.Owner{Issuer: owner.Issuer, Subject: owner.Subject}, BindingId: "binding", RunId: "run", ClaimId: "claim", Epoch: 7, GrantGeneration: 3}
+				files := NewFileProxy(h, (&recordingConnector{}).Connect)
+				stat := &executorv1.StatFileRequest{Context: executorRequest(rc), Path: "file"}
+				if _, err := files.StatFile(ctx, stat); status.Code(err) != codes.NotFound {
+					t.Fatalf("file disclosed foreign state: %v", err)
+				}
+				if _, err := h.AcquireRun(ctx, &executionv1.AcquireRunRequest{Environment: rc.Environment, Owner: rc.Owner, BindingId: rc.BindingId, RunId: rc.RunId, OperationId: "new-run", TtlMillis: 60000}); status.Code(err) != codes.NotFound {
+					t.Fatalf("acquire disclosed foreign state: %v", err)
+				}
+				if _, err := h.AttachEnvironment(ctx, &executionv1.AttachEnvironmentRequest{Context: rc, Purpose: kubernetes.PurposeSession}); status.Code(err) != codes.NotFound {
+					t.Fatalf("attach disclosed foreign state: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestMatchingOwnerSeesActualRunAndTemplateState(t *testing.T) {
+	clientID := "spiffe://cluster/ns/mecak8s"
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
+	for _, tc := range []struct {
+		state string
+		want  codes.Code
+	}{{"active", codes.Aborted}, {"idle", codes.OK}, {"revoked", codes.Unavailable}, {"missing-definition", codes.Unavailable}} {
+		t.Run(tc.state, func(t *testing.T) {
+			env := runFixtureEnvironment(7, 3)
+			_ = unstructured.SetNestedField(env.Object, ownerHash(owner), "spec", "ownerHash")
+			_ = unstructured.SetNestedField(env.Object, ownerHash(owner), "status", "activeRun", "ownerHash")
+			_ = unstructured.SetNestedField(env.Object, hashText(clientID), "spec", "clientHash")
+			_ = unstructured.SetNestedField(env.Object, hashText(clientID), "status", "activeRun", "clientHash")
+			profiles := testProfiles()
+			switch tc.state {
+			case "idle":
+				unstructured.RemoveNestedField(env.Object, "status", "activeRun")
+			case "revoked":
+				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+			case "missing-definition":
+				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+			}
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+			h := NewHandler(
+				HandlerConfig{Clients: map[string]ClientPolicy{clientID: {MayAttestOwner: true}}},
+				NewStore(client, "ns", profiles),
+			)
+			_, err := h.AcquireRun(authenticatedContext(clientID), &executionv1.AcquireRunRequest{Environment: &executionv1.EnvironmentRef{Id: "env", Revision: "rev"}, Owner: &executionv1.Owner{Issuer: owner.Issuer, Subject: owner.Subject}, BindingId: "binding", RunId: "new-run", OperationId: "new-run", TtlMillis: 60000})
+			if got := status.Code(err); got != tc.want {
+				t.Fatalf("matching owner %s: got %s, want %s: %v", tc.state, got, tc.want, err)
+			}
+		})
+	}
+}
+
+func codeIs(err error, code kubernetes.ErrorCode) bool {
+	var controlled *kubernetes.Error
+	return errors.As(err, &controlled) && controlled.Code == code
+}
+
+func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
+	profiles := testProfiles()
+	revision := profiles.defaultRevision["go"]
+	other := "v1-other-revision"
+	profiles.revisions["go"][other] = profiles.revisions["go"][revision]
+	profiles.eligibility["go"][other] = TemplatePolicy{}
+	env := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "execution.mecatl.dev/v1alpha1",
+			"kind":       "ExecutionEnvironment",
+			"metadata": map[string]any{
+				"name":      allocationName("client", ownerHash(owner), "binding"),
+				"namespace": "ns",
+			},
+			"spec": map[string]any{
+				"schemaVersion":      int64(3),
+				"revision":           "allocation-rev",
+				"ownerHash":          ownerHash(owner),
+				"clientHash":         hashText("client"),
+				"bindingID":          "binding",
+				"requestFingerprint": "old-fp",
+				"templateID":         "go",
+				"templateRevision":   revision,
+				"templateDigest":     profiles.revisions["go"][revision].Digest,
+				"desired":            "Active",
+			},
+		},
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+	resources := client.Resource(ExecutionEnvironmentGVR).Namespace("ns")
+	stale := env.DeepCopy()
+	current, err := resources.Get(t.Context(), env.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(current.Object, other, "spec", "templateRevision")
+	_ = unstructured.SetNestedField(current.Object, "winner-fp", "spec", "requestFingerprint")
+	if _, err := resources.Update(t.Context(), current, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(client, "ns", profiles)
+	if err := store.initializeStatus(t.Context(), stale, "client", ownerHash(owner), "binding", "go", revision, "old-fp", "loser-op"); !codeIs(err, kubernetes.CodeConflict) {
+		t.Fatalf("stale selector initialized winner: %v", err)
+	}
+	got, err := resources.Get(t.Context(), env.GetName(), metav1.GetOptions{})
+	if err != nil || intNested(got.Object, "status", "epoch") != 0 {
+		t.Fatalf("loser wrote winner status: %v %v", got, err)
+	}
+	_, err = store.EnsurePendingOwnedRevision(
+		t.Context(),
+		"client",
+		ownerHash(owner),
+		owner,
+		"binding",
+		"go",
+		other,
+		"winner-fp",
+		"winner-op",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("winner cannot initialize: %v", err)
+	}
+	if err := store.CommitReference(t.Context(), kubernetes.EnvironmentRef{ID: env.GetName(), Revision: "allocation-rev"}, "client", ownerHash(owner), "binding", "winner-op"); err != nil {
+		t.Fatalf("winner cannot commit: %v", err)
+	}
+}
+
+func TestCompetingPendingEnsureCannotInitializeWinnersReference(t *testing.T) {
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
+	profiles := testProfiles()
+	revision := profiles.defaultRevision["go"]
+	other := "v1-other-revision"
+	profiles.revisions["go"][other] = profiles.revisions["go"][revision]
+	profiles.eligibility["go"][other] = TemplatePolicy{}
+	env := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "execution.mecatl.dev/v1alpha1",
+			"kind":       "ExecutionEnvironment",
+			"metadata": map[string]any{
+				"name":      allocationName("client", ownerHash(owner), "binding"),
+				"namespace": "ns",
+			},
+			"spec": map[string]any{
+				"schemaVersion":      int64(3),
+				"revision":           "allocation-rev",
+				"ownerHash":          ownerHash(owner),
+				"clientHash":         hashText("client"),
+				"bindingID":          "binding",
+				"requestFingerprint": "winner-fp",
+				"templateID":         "go",
+				"templateRevision":   revision,
+				"templateDigest":     profiles.revisions["go"][revision].Digest,
+				"desired":            "Active",
+			},
+		},
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+	barrier := make(chan struct{})
+	store := NewStore(client, "ns", profiles)
+	results := make(chan error, 2)
+	for _, tc := range []struct{ rev, fp, op string }{{revision, "winner-fp", "winner-op"}, {other, "loser-fp", "loser-op"}} {
+		go func() {
+			<-barrier
+			_, err := store.EnsurePendingOwnedRevision(
+				t.Context(),
+				"client",
+				ownerHash(owner),
+				owner,
+				"binding",
+				"go",
+				tc.rev,
+				tc.fp,
+				tc.op,
+				nil,
+			)
+			results <- err
+		}()
+	}
+	close(barrier)
+	var wins, losses int
+	for range 2 {
+		err := <-results
+		if err == nil {
+			wins++
+		} else if codeIs(err, kubernetes.CodeConflict) {
+			losses++
+		} else {
+			t.Fatalf("unexpected ensure result: %v", err)
+		}
+	}
+	if wins != 1 || losses != 1 {
+		t.Fatalf("winner=%d loser=%d", wins, losses)
+	}
+	got, err := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), env.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !referenceOperationMatches(got, "binding", "winner-op") || referenceOperationMatches(got, "binding", "loser-op") {
+		t.Fatalf("loser poisoned pending reference: %v", got.Object["status"])
+	}
+	if err := store.CommitReference(t.Context(), kubernetes.EnvironmentRef{ID: env.GetName(), Revision: "allocation-rev"}, "client", ownerHash(owner), "binding", "winner-op"); err != nil {
+		t.Fatalf("winner cannot commit: %v", err)
+	}
+}

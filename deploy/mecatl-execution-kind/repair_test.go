@@ -13,7 +13,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 func scriptRange(t *testing.T, file, start, end string) string {
@@ -251,7 +251,7 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("render template fixture: %v: %s", err, out)
 		}
-		registry, err := executioncontroller.LoadTemplates(path)
+		registry, err := provider.LoadTemplates(path)
 		if err != nil {
 			t.Fatal("rendered chart values disagree with provider loader:", err)
 		}

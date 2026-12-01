@@ -16,11 +16,11 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executionexecutor"
-	"github.com/stacklok/mecatl/internal/executorrpc/commandserver"
-	"github.com/stacklok/mecatl/internal/executorrpc/fileserver"
+	commandsserver "github.com/stacklok/mecatl/internal/executor/server/commands"
+	filesserver "github.com/stacklok/mecatl/internal/executor/server/files"
+	execsupervisor "github.com/stacklok/mecatl/internal/executor/supervisor"
 )
 
 const orphanReapInterval = time.Second
@@ -29,7 +29,7 @@ type serveConfig struct {
 	files        bool
 	commands     bool
 	maxFileBytes int
-	keepalive    executionenv.ExecutorKeepalive
+	keepalive    kubernetes.ExecutorKeepalive
 }
 
 type serveFlags struct {
@@ -48,7 +48,7 @@ func runServeMode(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	tlsConfig, err := executionexecutor.ServerTLSConfig(sf.tlsDir, sf.trustDir)
+	tlsConfig, err := execsupervisor.ServerTLSConfig(sf.tlsDir, sf.trustDir)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -102,7 +102,7 @@ func newHealthServer(ctx context.Context, root string, cfg serveConfig) *grpc.Se
 	if cfg.commands {
 		services = append(services, executorv1.CommandService_ServiceDesc.ServiceName)
 	}
-	health := executionexecutor.NewWorkspaceHealth(root, services...)
+	health := execsupervisor.NewWorkspaceHealth(root, services...)
 	go health.Run(ctx)
 	srv := grpc.NewServer(grpc.Creds(insecure.NewCredentials()))
 	healthpb.RegisterHealthServer(srv, health)
@@ -111,12 +111,12 @@ func newHealthServer(ctx context.Context, root string, cfg serveConfig) *grpc.Se
 
 func parseServeFlags(args []string) (serveFlags, error) {
 	flags := flag.NewFlagSet(serveMode, flag.ContinueOnError)
-	sf := serveFlags{cfg: serveConfig{keepalive: executionenv.DefaultExecutorKeepalive()}}
+	sf := serveFlags{cfg: serveConfig{keepalive: kubernetes.DefaultExecutorKeepalive()}}
 	cfg := &sf.cfg
 	flags.StringVar(&sf.listen, "listen", "", "TCP address to serve the executor gRPC services on")
 	flags.StringVar(
 		&sf.healthListen,
-		executionenv.HealthListenFlag,
+		kubernetes.HealthListenFlag,
 		"",
 		"TCP address to serve plaintext gRPC health on, reporting whether /workspace is writable",
 	)
@@ -125,31 +125,31 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	flags.IntVar(
 		&cfg.maxFileBytes,
 		"max-file-bytes",
-		executionenv.MaxFileBytes,
+		kubernetes.MaxFileBytes,
 		"largest file the Files service reads or writes, from the template",
 	)
 	flags.DurationVar(
 		&cfg.keepalive.Interval,
-		executionenv.KeepaliveIntervalFlag,
+		kubernetes.KeepaliveIntervalFlag,
 		cfg.keepalive.Interval,
 		"idle time before pinging the provider",
 	)
 	flags.DurationVar(
 		&cfg.keepalive.Timeout,
-		executionenv.KeepaliveTimeoutFlag,
+		kubernetes.KeepaliveTimeoutFlag,
 		cfg.keepalive.Timeout,
 		"wait for a ping reply before closing the connection and cancelling its calls",
 	)
 	flags.StringVar(
 		&sf.tlsDir,
 		"tls-dir",
-		executionenv.ExecutorServerTLSDir,
+		kubernetes.ExecutorServerTLSDir,
 		"directory holding the server tls.crt and tls.key",
 	)
 	flags.StringVar(
 		&sf.trustDir,
 		"provider-trust-dir",
-		executionenv.ExecutorProviderTrustDir,
+		kubernetes.ExecutorProviderTrustDir,
 		"directory holding the provider's ca.crt and client-uri",
 	)
 	if err := flags.Parse(args); err != nil {
@@ -161,17 +161,17 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	if !cfg.files && !cfg.commands {
 		return serveFlags{}, errors.New("serve: enable at least one of -files and -commands")
 	}
-	if cfg.maxFileBytes <= 0 || cfg.maxFileBytes > executionenv.MaxFileBytes {
+	if cfg.maxFileBytes <= 0 || cfg.maxFileBytes > kubernetes.MaxFileBytes {
 		return serveFlags{}, fmt.Errorf(
 			"serve: -max-file-bytes must be in 1..%d",
-			executionenv.MaxFileBytes,
+			kubernetes.MaxFileBytes,
 		)
 	}
 	if err := cfg.keepalive.Validate(); err != nil {
 		return serveFlags{}, fmt.Errorf(
 			"serve: -%s, -%s: %w",
-			executionenv.KeepaliveIntervalFlag,
-			executionenv.KeepaliveTimeoutFlag,
+			kubernetes.KeepaliveIntervalFlag,
+			kubernetes.KeepaliveTimeoutFlag,
 			err,
 		)
 	}
@@ -188,7 +188,7 @@ func newExecutorServer(
 ) (*grpc.Server, error) {
 	opts := append(
 		[]grpc.ServerOption{grpc.Creds(creds), grpc.WaitForHandlers(true)},
-		executionexecutor.ServerKeepalive(cfg.keepalive)...,
+		execsupervisor.ServerKeepalive(cfg.keepalive)...,
 	)
 	srv := grpc.NewServer(opts...)
 	if cfg.files {
@@ -211,20 +211,20 @@ func newExecutorServer(
 
 func newCommandServer(
 	root string,
-) (*commandserver.Server, *executionexecutor.CommandSupervisor, error) {
-	if err := executionexecutor.EnableCommandExecution(); err != nil {
+) (*commandsserver.Server, *execsupervisor.CommandSupervisor, error) {
+	if err := execsupervisor.EnableCommandExecution(); err != nil {
 		return nil, nil, err
 	}
-	supervisor := executionexecutor.NewCommandSupervisor(
+	supervisor := execsupervisor.NewCommandSupervisor(
 		[]string{"/proc/self/exe", superviseMode},
 		[]string{},
 		root,
 	)
-	commands, err := commandserver.New(
+	commands, err := commandsserver.New(
 		supervisor,
-		commandserver.WithMaxTimeout(commandTimeout),
-		commandserver.WithMaxOutputBytes(executionenv.MaxFileBytes),
-		commandserver.WithMaxCommandBytes(executionenv.MaxCommandBytes),
+		commandsserver.WithMaxTimeout(commandTimeout),
+		commandsserver.WithMaxOutputBytes(kubernetes.MaxFileBytes),
+		commandsserver.WithMaxCommandBytes(kubernetes.MaxCommandBytes),
 	)
 	if err != nil {
 		return nil, nil, err
@@ -232,17 +232,17 @@ func newCommandServer(
 	return commands, supervisor, nil
 }
 
-func newFileServer(root string, maxFileBytes int) (*fileserver.Server, error) {
+func newFileServer(root string, maxFileBytes int) (*filesserver.Server, error) {
 	ws, err := osfs.NewWorkspace(root)
 	if err != nil {
 		return nil, err
 	}
-	return fileserver.New(
+	return filesserver.New(
 		ws,
-		fileserver.WithMaxFileBytes(maxFileBytes),
-		fileserver.WithMaxResults(executionenv.MaxListEntries),
-		fileserver.WithMaxPathBytes(executionenv.MaxPathBytes),
-		fileserver.WithPathEscapeErrors(osfs.ErrPathEscape),
-		fileserver.WithStorageFullErrors(syscall.ENOSPC, syscall.EDQUOT),
+		filesserver.WithMaxFileBytes(maxFileBytes),
+		filesserver.WithMaxResults(kubernetes.MaxListEntries),
+		filesserver.WithMaxPathBytes(kubernetes.MaxPathBytes),
+		filesserver.WithPathEscapeErrors(osfs.ErrPathEscape),
+		filesserver.WithStorageFullErrors(syscall.ENOSPC, syscall.EDQUOT),
 	)
 }

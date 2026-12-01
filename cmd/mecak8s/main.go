@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 	"github.com/stacklok/mecatl/internal/app"
@@ -94,14 +94,14 @@ func run() error {
 
 	composition := appConfig(cfg, diag, obs)
 	if cfg.executionEnabled {
-		client, clientErr := executionclient.NewWithTLSFiles(cfg.executionEndpoint, executionclient.TLSFiles{CA: cfg.executionTLSCA, Cert: cfg.executionTLSCert, Key: cfg.executionTLSKey})
+		client, clientErr := kubeclient.NewWithTLSFiles(cfg.executionEndpoint, kubeclient.TLSFiles{CA: cfg.executionTLSCA, Cert: cfg.executionTLSCert, Key: cfg.executionTLSKey})
 		if clientErr != nil {
 			flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 			return clientErr
 		}
 		defer client.Close()
 		go client.RunTLSReload(ctx, 2*time.Second)
-		placement, placementErr := executionclient.NewTemplateProvider(client, cfg.executionTemplateID, cfg.executionTemplateRevision)
+		placement, placementErr := kubeclient.NewTemplateProvider(client, cfg.executionTemplateID, cfg.executionTemplateRevision)
 		if placementErr != nil {
 			flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 			return placementErr

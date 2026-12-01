@@ -30,20 +30,20 @@ import (
 
 	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/fsconformance"
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executionexecutor"
-	"github.com/stacklok/mecatl/internal/executorrpc/fileconformance"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	filesconformance "github.com/stacklok/mecatl/internal/executor/conformance/files"
+	"github.com/stacklok/mecatl/internal/executor/supervisor"
 )
 
 func TestFileServiceOverOSFSConformance(t *testing.T) {
-	fileconformance.Run(t, func(t *testing.T) fileconformance.Target {
+	filesconformance.Run(t, func(t *testing.T) filesconformance.Target {
 		root := t.TempDir()
 		srv, err := newFileServer(root, 1<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fileconformance.Target{
-			Conn: fileconformance.NewClient(t, srv),
+		return filesconformance.Target{
+			Conn: filesconformance.NewClient(t, srv),
 			Root: root,
 			External: fsconformance.ExternalAccess{
 				Read: func(p string) ([]byte, error) {
@@ -63,7 +63,7 @@ func TestFileServiceOverOSFSBoundsFileSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws := fileconformance.NewWorkspace(fileconformance.NewClient(t, srv), root)
+	ws := filesconformance.NewWorkspace(filesconformance.NewClient(t, srv), root)
 	oversized := bytes.Repeat([]byte("x"), 5)
 	if err := os.WriteFile(filepath.Join(root, "big"), oversized, 0o600); err != nil {
 		t.Fatal(err)
@@ -89,8 +89,8 @@ func TestServeRejectsInvalidMaxFileBytes(t *testing.T) {
 func TestServeRejectsInvalidKeepalive(t *testing.T) {
 	const want = "keepalive interval and timeout must be"
 	for _, flag := range []string{
-		"-" + executionenv.KeepaliveIntervalFlag,
-		"-" + executionenv.KeepaliveTimeoutFlag,
+		"-" + kubernetes.KeepaliveIntervalFlag,
+		"-" + kubernetes.KeepaliveTimeoutFlag,
 	} {
 		for _, value := range []string{"0s", "999ms", "11m"} {
 			args := []string{serveMode, "-listen", "127.0.0.1:0", "-files", flag, value}
@@ -102,17 +102,17 @@ func TestServeRejectsInvalidKeepalive(t *testing.T) {
 	}
 }
 
-func keepaliveArgs(k executionenv.ExecutorKeepalive) []string {
+func keepaliveArgs(k kubernetes.ExecutorKeepalive) []string {
 	return []string{
 		"-listen=127.0.0.1:0",
 		"-files",
-		"-" + executionenv.KeepaliveIntervalFlag + "=" + k.Interval.String(),
-		"-" + executionenv.KeepaliveTimeoutFlag + "=" + k.Timeout.String(),
+		"-" + kubernetes.KeepaliveIntervalFlag + "=" + k.Interval.String(),
+		"-" + kubernetes.KeepaliveTimeoutFlag + "=" + k.Timeout.String(),
 	}
 }
 
 func TestServeParsesProviderKeepaliveArgs(t *testing.T) {
-	want := executionenv.ExecutorKeepalive{Interval: 7 * time.Second, Timeout: 3 * time.Second}
+	want := kubernetes.ExecutorKeepalive{Interval: 7 * time.Second, Timeout: 3 * time.Second}
 	sf, err := parseServeFlags(keepaliveArgs(want))
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func (c *blackholeConn) Write(p []byte) (int, error) {
 }
 
 func TestServeKeepaliveClosesBlackholedConnection(t *testing.T) {
-	keepalive := executionenv.ExecutorKeepalive{Interval: time.Second, Timeout: time.Second}
+	keepalive := kubernetes.ExecutorKeepalive{Interval: time.Second, Timeout: time.Second}
 	sf, err := parseServeFlags(keepaliveArgs(keepalive))
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestServeAdmitsOnlyTheProviderOverLocalhost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "f"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tlsConfig, err := executionexecutor.ServerTLSConfig(pki.certDir, pki.trustDir)
+	tlsConfig, err := supervisor.ServerTLSConfig(pki.certDir, pki.trustDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestHealthReportsWhetherWorkspaceIsWritable(t *testing.T) {
 }
 
 func TestServeParsesHealthListen(t *testing.T) {
-	flag := "-" + executionenv.HealthListenFlag + "=:7444"
+	flag := "-" + kubernetes.HealthListenFlag + "=:7444"
 	sf, err := parseServeFlags([]string{"-listen=:7443", "-files", flag})
 	if err != nil {
 		t.Fatal(err)

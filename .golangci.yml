@@ -1157,16 +1157,22 @@ linters:
             - $gostd
             - golang.org/x/net/html$
         # Executor service adapters stay movable (#2716): engine, contract, gRPC.
-        internal-executorrpc:
+        internal-executor-rpc:
           list-mode: strict
           files:
-            - '**/internal/executorrpc/**.go'
+            - '**/internal/executor/client/**.go'
+            - '**/internal/executor/server/**.go'
+            - '**/internal/executor/fake/**.go'
+            - '**/internal/executor/conformance/**.go'
             - '!$test'
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine
             - github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1$
-            - github.com/stacklok/mecatl/internal/executorrpc
+            - github.com/stacklok/mecatl/internal/executor/client
+            - github.com/stacklok/mecatl/internal/executor/server
+            - github.com/stacklok/mecatl/internal/executor/fake
+            - github.com/stacklok/mecatl/internal/executor/conformance
             - google.golang.org/grpc
             - google.golang.org/protobuf
           deny:

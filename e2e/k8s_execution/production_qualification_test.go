@@ -21,8 +21,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 func requireProduction(t *testing.T) (string, string, context.Context, context.CancelFunc) {
@@ -38,7 +38,7 @@ func requireProduction(t *testing.T) (string, string, context.Context, context.C
 	return state, filepath.Join(state, "kubeconfig"), ctx, cancel
 }
 
-func productionClient(t *testing.T, ctx context.Context, state, kubeconfig string) (*executionclient.Client, *forward) {
+func productionClient(t *testing.T, ctx context.Context, state, kubeconfig string) (*kubeclient.Client, *forward) {
 	t.Helper()
 	return productionClientAs(t, ctx, state, kubeconfig, "mecak8s")
 }
@@ -47,11 +47,11 @@ func productionClient(t *testing.T, ctx context.Context, state, kubeconfig strin
 // client-scoped, so a test that must hold a synthetic intent open uses an identity
 // other than mecak8s: the deployed mecak8s reconciler confirms its client's
 // pending deletes whose binding has no durable session.
-func productionClientAs(t *testing.T, ctx context.Context, state, kubeconfig, identity string) (*executionclient.Client, *forward) {
+func productionClientAs(t *testing.T, ctx context.Context, state, kubeconfig, identity string) (*kubeclient.Client, *forward) {
 	t.Helper()
 	f := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	tlsConfig := loadTLS(t, filepath.Join(state, "pki"), identity, "mecatl-execution.execution-qualification.svc.cluster.local")
-	client, err := executionclient.New(f.addr, tlsConfig)
+	client, err := kubeclient.New(f.addr, tlsConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func productionClientAs(t *testing.T, ctx context.Context, state, kubeconfig, id
 	return client, f
 }
 
-func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconfig string) ([2]*executionclient.Client, [2]string) {
+func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconfig string) ([2]*kubeclient.Client, [2]string) {
 	t.Helper()
 	var pods corev1.PodList
 	raw := runKubectl(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=mecatl-execution", "-o", "json")
@@ -70,11 +70,11 @@ func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconf
 	if pods.Items[0].UID == "" || pods.Items[1].UID == "" || pods.Items[0].UID == pods.Items[1].UID {
 		t.Fatal("provider replica Pod UIDs are missing or identical")
 	}
-	var clients [2]*executionclient.Client
+	var clients [2]*kubeclient.Client
 	var podUIDs [2]string
 	for i := range clients {
 		forward := portForward(t, ctx, kubeconfig, "pod/"+pods.Items[i].Name, 8443)
-		client, err := executionclient.New(forward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
+		client, err := kubeclient.New(forward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,16 +85,16 @@ func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconf
 	return clients, podUIDs
 }
 
-func createProductionEnvironment(t *testing.T, ctx context.Context, c *executionclient.Client, suffix string) (executionenv.Owner, string, executionenv.AttachEnvironmentResponse) {
+func createProductionEnvironment(t *testing.T, ctx context.Context, c *kubeclient.Client, suffix string) (kubernetes.Owner, string, kubernetes.AttachEnvironmentResponse) {
 	t.Helper()
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "production-" + suffix}
+	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "production-" + suffix}
 	binding := fmt.Sprintf("production-%s-%d", suffix, time.Now().UnixNano())
 	op := "ensure-" + binding
 	ensured, err := c.EnsureTemplate(ctx, binding, "go", kindTemplateRevision(t, ctx, c, "go"), owner, op)
 	if err != nil {
 		t.Fatalf("ensure production environment: %v", err)
 	}
-	if err := c.CommitReference(ctx, executionenv.ReferenceRequest{Environment: ensured.Environment, Owner: owner, BindingID: binding, OperationID: op}); err != nil {
+	if err := c.CommitReference(ctx, kubernetes.ReferenceRequest{Environment: ensured.Environment, Owner: owner, BindingID: binding, OperationID: op}); err != nil {
 		t.Fatalf("commit production reference: %v", err)
 	}
 	return owner, binding, waitReady(t, ctx, c, owner, binding, ensured.Environment)
@@ -105,7 +105,7 @@ func TestKindExecutionProductionNetworkPolicyEnforced(t *testing.T) {
 	defer cancel()
 	client, _ := productionClient(t, ctx, state, kubeconfig)
 	owner, binding, attached := createProductionEnvironment(t, ctx, client, "network")
-	rc, release := acquireRunWithTTL(t, ctx, client, owner, binding, attached, fmt.Sprintf("network-%d", time.Now().UnixNano()), executionenv.MaxRunTTL)
+	rc, release := acquireRunWithTTL(t, ctx, client, owner, binding, attached, fmt.Sprintf("network-%d", time.Now().UnixNano()), kubernetes.MaxRunTTL)
 	defer release()
 
 	assertProductionExecutorPod(t, ctx, kubeconfig, attached.Environment.ID)
@@ -142,7 +142,7 @@ func TestKindExecutionProductionNetworkPolicyEnforced(t *testing.T) {
 	executorIP := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace,
 		"-l", "execution.mecatl.dev/environment="+attached.Environment.ID,
 		"-o", "jsonpath={.items[0].status.podIP}")
-	server := net.JoinHostPort(executorIP, strconv.Itoa(executionenv.ExecutorServerPort))
+	server := net.JoinHostPort(executorIP, strconv.Itoa(kubernetes.ExecutorServerPort))
 	out, err = command(ctx, kubeconfig, "exec", "-n", namespace, "pod/network-intruder", "--",
 		"/ko-app/netprobe", "-target", server, "-timeout", "2s").CombinedOutput()
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 {
@@ -197,7 +197,7 @@ func TestKindExecutionProductionExecutorServerRestartsInPlace(t *testing.T) {
 		binding,
 		attached,
 		runID,
-		executionenv.MaxRunTTL,
+		kubernetes.MaxRunTTL,
 	)
 	release = cleanupOnce(release)
 	defer release()
@@ -255,8 +255,8 @@ func TestKindExecutionProductionExecutorServerRestartsInPlace(t *testing.T) {
 func assertRestartShell(
 	ctx context.Context,
 	t *testing.T,
-	client *executionclient.Client,
-	rc executionenv.RequestContext,
+	client *kubeclient.Client,
+	rc kubernetes.RequestContext,
 	phase string,
 ) {
 	t.Helper()
@@ -269,8 +269,8 @@ func assertRestartShell(
 func runOwnedProbe(
 	t *testing.T,
 	ctx context.Context,
-	c *executionclient.Client,
-	rc executionenv.RequestContext,
+	c *kubeclient.Client,
+	rc kubernetes.RequestContext,
 	endpoint string,
 ) tool.CommandResult {
 	t.Helper()
@@ -333,11 +333,11 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	})
 	oldClient, forward := productionClient(t, ctx, state, kubeconfig)
 	owner, binding, attached := createProductionEnvironment(t, ctx, oldClient, "rotation")
-	oldClaim, err := oldClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-old-grant", OperationID: "acquire-rotation-old-grant", TTL: time.Minute})
+	oldClaim, err := oldClient.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-old-grant", OperationID: "acquire-rotation-old-grant", TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRun := executionenv.RequestContext{Environment: oldClaim.Environment, Owner: owner, BindingID: binding, RunID: oldClaim.RunID, ClaimID: oldClaim.ClaimID, Epoch: oldClaim.Epoch, GrantGeneration: oldClaim.GrantGeneration}
+	oldRun := kubernetes.RequestContext{Environment: oldClaim.Environment, Owner: owner, BindingID: binding, RunID: oldClaim.RunID, ClaimID: oldClaim.ClaimID, Epoch: oldClaim.Epoch, GrantGeneration: oldClaim.GrantGeneration}
 	sentinel := []byte("old-authority\n")
 	_, err = oldClient.Workspace(oldRun).CreateFile(ctx, "rotation-sentinel.txt", sentinel)
 	if err != nil {
@@ -380,16 +380,16 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "deny_and_apply_recovery")
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2, "invalid_and_recovery")
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "wait_ready")
-	recovered, err := oldClient.RenewRun(ctx, executionenv.RunClaimRequest{Environment: oldRun.Environment, Owner: owner, BindingID: binding, RunID: oldRun.RunID, ClaimID: oldRun.ClaimID, Epoch: oldRun.Epoch, GrantGeneration: oldRun.GrantGeneration, OperationID: "renew-rotation-recovered-grant", TTL: time.Minute})
-	if isRemoteCode(err, executionenv.CodeConflict) {
-		recovered, err = oldClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-recovered-grant", OperationID: "acquire-rotation-recovered-grant", TTL: time.Minute})
+	recovered, err := oldClient.RenewRun(ctx, kubernetes.RunClaimRequest{Environment: oldRun.Environment, Owner: owner, BindingID: binding, RunID: oldRun.RunID, ClaimID: oldRun.ClaimID, Epoch: oldRun.Epoch, GrantGeneration: oldRun.GrantGeneration, OperationID: "renew-rotation-recovered-grant", TTL: time.Minute})
+	if isRemoteCode(err, kubernetes.CodeConflict) {
+		recovered, err = oldClient.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-recovered-grant", OperationID: "acquire-rotation-recovered-grant", TTL: time.Minute})
 	}
 	if err != nil {
 		t.Fatalf("establish fresh claim after authority recovery: code=%s", remoteErrorCode(err))
 	}
-	recoveredRun := executionenv.RequestContext{Environment: recovered.Environment, Owner: owner, BindingID: binding, RunID: recovered.RunID, ClaimID: recovered.ClaimID, Epoch: recovered.Epoch, GrantGeneration: recovered.GrantGeneration}
+	recoveredRun := kubernetes.RequestContext{Environment: recovered.Environment, Owner: owner, BindingID: binding, RunID: recovered.RunID, ClaimID: recovered.ClaimID, Epoch: recovered.Epoch, GrantGeneration: recovered.GrantGeneration}
 	waitFileContent(t, ctx, oldClient, recoveredRun, "rotation-sentinel.txt", "old-authority\n", "valid authority recovery")
-	if err := oldClient.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: recovered.Environment, Owner: owner, BindingID: binding, RunID: recovered.RunID, ClaimID: recovered.ClaimID, Epoch: recovered.Epoch, GrantGeneration: recovered.GrantGeneration, OperationID: "rotation-release-recovered"}); err != nil {
+	if err := oldClient.ReleaseRun(ctx, kubernetes.RunClaimRequest{Environment: recovered.Environment, Owner: owner, BindingID: binding, RunID: recovered.RunID, ClaimID: recovered.ClaimID, Epoch: recovered.Epoch, GrantGeneration: recovered.GrantGeneration, OperationID: "rotation-release-recovered"}); err != nil {
 		t.Fatalf("release recovery-phase claim: code=%s", remoteErrorCode(err))
 	}
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "recovery_rpc")
@@ -404,27 +404,27 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	logQualificationStep(t, &stepStarted, "bridge_authority", "wait_ledger")
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2, "bridge_authority")
 	logQualificationStep(t, &stepStarted, "bridge_authority", "wait_ready")
-	newTLS, err := executionclient.LoadTLSConfig(executionclient.TLSFiles{CA: filepath.Join(rotationDir, "client-roots.pem"), Cert: filepath.Join(rotationDir, "mecak8s-new.crt"), Key: filepath.Join(rotationDir, "mecak8s-new.key")})
+	newTLS, err := kubeclient.LoadTLSConfig(kubeclient.TLSFiles{CA: filepath.Join(rotationDir, "client-roots.pem"), Cert: filepath.Join(rotationDir, "mecak8s-new.crt"), Key: filepath.Join(rotationDir, "mecak8s-new.key")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	newTLS.ServerName = "mecatl-execution.execution-qualification.svc.cluster.local"
-	newClient, err := executionclient.New(forward.addr, newTLS)
+	newClient, err := kubeclient.New(forward.addr, newTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer newClient.Close()
 	newAttached := waitReady(t, ctx, newClient, owner, binding, attached.Environment)
-	if _, err := newClient.RenewRun(ctx, executionenv.RunClaimRequest{Environment: recoveredRun.Environment, Owner: owner, BindingID: binding, RunID: recoveredRun.RunID, ClaimID: recoveredRun.ClaimID, Epoch: recoveredRun.Epoch, GrantGeneration: recoveredRun.GrantGeneration, OperationID: "rotation-renew-released-phase-claim", TTL: time.Minute}); !isRemoteCode(err, executionenv.CodeConflict) {
+	if _, err := newClient.RenewRun(ctx, kubernetes.RunClaimRequest{Environment: recoveredRun.Environment, Owner: owner, BindingID: binding, RunID: recoveredRun.RunID, ClaimID: recoveredRun.ClaimID, Epoch: recoveredRun.Epoch, GrantGeneration: recoveredRun.GrantGeneration, OperationID: "rotation-renew-released-phase-claim", TTL: time.Minute}); !isRemoteCode(err, kubernetes.CodeConflict) {
 		t.Fatalf("released recovery-phase claim renewal code=%s, want conflict", remoteErrorCode(err))
 	}
-	renewed, err := newClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: newAttached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-k2-grant", OperationID: "rotation-acquire-k2", TTL: time.Minute})
+	renewed, err := newClient.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: newAttached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-k2-grant", OperationID: "rotation-acquire-k2", TTL: time.Minute})
 	if err != nil {
 		t.Fatalf("acquire bridge-authority claim: code=%s", remoteErrorCode(err))
 	}
-	newRun := executionenv.RequestContext{Environment: renewed.Environment, Owner: owner, BindingID: binding, RunID: renewed.RunID, ClaimID: renewed.ClaimID, Epoch: renewed.Epoch, GrantGeneration: renewed.GrantGeneration}
+	newRun := kubernetes.RequestContext{Environment: renewed.Environment, Owner: owner, BindingID: binding, RunID: renewed.RunID, ClaimID: renewed.ClaimID, Epoch: renewed.Epoch, GrantGeneration: renewed.GrantGeneration}
 	waitFileContent(t, ctx, newClient, newRun, "rotation-sentinel.txt", "old-authority\n", "bridge authority")
-	if err := newClient.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: renewed.Environment, Owner: owner, BindingID: binding, RunID: renewed.RunID, ClaimID: renewed.ClaimID, Epoch: renewed.Epoch, GrantGeneration: renewed.GrantGeneration, OperationID: "rotation-release-k2-bridge"}); err != nil {
+	if err := newClient.ReleaseRun(ctx, kubernetes.RunClaimRequest{Environment: renewed.Environment, Owner: owner, BindingID: binding, RunID: renewed.RunID, ClaimID: renewed.ClaimID, Epoch: renewed.Epoch, GrantGeneration: renewed.GrantGeneration, OperationID: "rotation-release-k2-bridge"}); err != nil {
 		t.Fatalf("release bridge-phase claim: code=%s", remoteErrorCode(err))
 	}
 	logQualificationStep(t, &stepStarted, "bridge_authority", "rpc_proof")
@@ -441,32 +441,32 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2, "final_authority")
 	logQualificationStep(t, &stepStarted, "final_authority", "wait_ready")
 	finalAttached := waitReady(t, ctx, newClient, owner, binding, attached.Environment)
-	finalRequest := executionenv.RunClaimRequest{Environment: finalAttached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-final-grant", OperationID: "rotation-acquire-final", TTL: time.Minute}
+	finalRequest := kubernetes.RunClaimRequest{Environment: finalAttached.Environment, Owner: owner, BindingID: binding, RunID: "rotation-final-grant", OperationID: "rotation-acquire-final", TTL: time.Minute}
 	finalClaim, err := acquireCurrentAuthorityRun(ctx, finalRequest, newClient.AcquireRun, 500*time.Millisecond)
 	if err != nil {
 		t.Fatalf("acquire final-authority claim: errorCode=%s retryable=%t",
 			remoteErrorCode(err), remoteRetryable(err))
 	}
-	finalRun := executionenv.RequestContext{Environment: finalClaim.Environment, Owner: owner, BindingID: binding, RunID: finalClaim.RunID, ClaimID: finalClaim.ClaimID, Epoch: finalClaim.Epoch, GrantGeneration: finalClaim.GrantGeneration}
+	finalRun := kubernetes.RequestContext{Environment: finalClaim.Environment, Owner: owner, BindingID: binding, RunID: finalClaim.RunID, ClaimID: finalClaim.ClaimID, Epoch: finalClaim.Epoch, GrantGeneration: finalClaim.GrantGeneration}
 	waitFileContent(t, ctx, newClient, finalRun, "rotation-sentinel.txt", "old-authority\n", "final authority")
 	// Both fixture certificates attest the same URI. Only the CA differs; the
 	// current claim below has just succeeded and has not been released.
 	_, err = oldClient.Workspace(finalRun).Read(ctx, "rotation-sentinel.txt")
-	if !isRemoteCode(err, executionenv.CodeUnauthenticated) {
+	if !isRemoteCode(err, kubernetes.CodeUnauthenticated) {
 		t.Fatalf("removed client CA rejection: errorCode=%s retryable=%t",
 			remoteErrorCode(err), remoteRetryable(err))
 	}
 	waitFileContent(t, ctx, newClient, finalRun, "rotation-sentinel.txt", "old-authority\n", "final run after CA rotation")
-	freshClient, err := executionclient.New(forward.addr, newTLS)
+	freshClient, err := kubeclient.New(forward.addr, newTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer freshClient.Close()
-	if _, err := freshClient.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession}); err != nil {
+	if _, err := freshClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession}); err != nil {
 		t.Fatalf("fresh new-CA client failed after TLS switch: %v", err)
 	}
 
-	if err := newClient.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: finalClaim.Environment, Owner: owner, BindingID: binding, RunID: finalClaim.RunID, ClaimID: finalClaim.ClaimID, Epoch: finalClaim.Epoch, GrantGeneration: finalClaim.GrantGeneration, OperationID: "rotation-release-final"}); err != nil {
+	if err := newClient.ReleaseRun(ctx, kubernetes.RunClaimRequest{Environment: finalClaim.Environment, Owner: owner, BindingID: binding, RunID: finalClaim.RunID, ClaimID: finalClaim.ClaimID, Epoch: finalClaim.Epoch, GrantGeneration: finalClaim.GrantGeneration, OperationID: "rotation-release-final"}); err != nil {
 		t.Fatal(err)
 	}
 	logQualificationStep(t, &stepStarted, "final_authority", "rpc_proof")
@@ -482,7 +482,7 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	runKubectl(t, ctx, kubeconfig, "rollout", "restart", "deployment/mecatl-execution", "-n", namespace)
 	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecatl-execution", "-n", namespace, "--timeout=240s")
 	postRestartForward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
-	postRestartClient, err := executionclient.New(postRestartForward.addr, newTLS)
+	postRestartClient, err := kubeclient.New(postRestartForward.addr, newTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	stale.GrantGeneration = newAttached.GrantGeneration
 	waitFileContent(t, ctx, postRestartClient, currentRun, "rotation-sentinel.txt", "old-authority\n", "post-restart revocation positive control")
 	_, err = postRestartClient.Workspace(stale).Read(ctx, "rotation-sentinel.txt")
-	if !isRemoteCode(err, executionenv.CodeUnauthenticated) {
+	if !isRemoteCode(err, kubernetes.CodeUnauthenticated) {
 		t.Fatalf("revoked claim generation rejection: code=%s, want unauthenticated",
 			remoteErrorCode(err))
 	}
@@ -521,20 +521,20 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 	logQualificationStage(t, &stageStarted, "scoped_administrator", "cleanup")
 }
 
-func acquireCurrentAuthorityRun(ctx context.Context, req executionenv.RunClaimRequest, acquire func(context.Context, executionenv.RunClaimRequest) (executionenv.RunClaim, error), retryDelay time.Duration) (executionenv.RunClaim, error) {
+func acquireCurrentAuthorityRun(ctx context.Context, req kubernetes.RunClaimRequest, acquire func(context.Context, kubernetes.RunClaimRequest) (kubernetes.RunClaim, error), retryDelay time.Duration) (kubernetes.RunClaim, error) {
 	const maxAttempts = 8
 
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return executionenv.RunClaim{}, err
+			return kubernetes.RunClaim{}, err
 		}
 		claim, err := acquire(ctx, req)
 		if err == nil {
 			return claim, nil
 		}
 		if !isRetryableAuthorityConvergence(err) {
-			return executionenv.RunClaim{}, err
+			return kubernetes.RunClaim{}, err
 		}
 		lastErr = err
 		if attempt == maxAttempts {
@@ -552,15 +552,15 @@ func acquireCurrentAuthorityRun(ctx context.Context, req executionenv.RunClaimRe
 				default:
 				}
 			}
-			return executionenv.RunClaim{}, ctx.Err()
+			return kubernetes.RunClaim{}, ctx.Err()
 		case <-timer.C:
 		}
 	}
-	return executionenv.RunClaim{}, fmt.Errorf("final-authority acquire did not converge after %d attempts: %w", maxAttempts, lastErr)
+	return kubernetes.RunClaim{}, fmt.Errorf("final-authority acquire did not converge after %d attempts: %w", maxAttempts, lastErr)
 }
 
 func isRetryableAuthorityConvergence(err error) bool {
-	return isRemoteCode(err, executionenv.CodeNotReady) && remoteRetryable(err)
+	return isRemoteCode(err, kubernetes.CodeNotReady) && remoteRetryable(err)
 }
 
 func remoteRetryable(err error) bool {
@@ -569,8 +569,8 @@ func remoteRetryable(err error) bool {
 }
 
 func TestAcquireCurrentAuthorityRunRetriesOnlyRetryableNotReady(t *testing.T) {
-	req := executionenv.RunClaimRequest{Environment: executionenv.EnvironmentRef{ID: "environment", Revision: "revision"}, Owner: executionenv.Owner{Issuer: "issuer", Subject: "subject"}, BindingID: "binding", RunID: "run", OperationID: "same-operation", TTL: time.Minute}
-	success := executionenv.RunClaim{Environment: req.Environment, BindingID: req.BindingID, RunID: req.RunID, ClaimID: "claim"}
+	req := kubernetes.RunClaimRequest{Environment: kubernetes.EnvironmentRef{ID: "environment", Revision: "revision"}, Owner: kubernetes.Owner{Issuer: "issuer", Subject: "subject"}, BindingID: "binding", RunID: "run", OperationID: "same-operation", TTL: time.Minute}
+	success := kubernetes.RunClaim{Environment: req.Environment, BindingID: req.BindingID, RunID: req.RunID, ClaimID: "claim"}
 
 	for _, tc := range []struct {
 		name      string
@@ -578,22 +578,22 @@ func TestAcquireCurrentAuthorityRunRetriesOnlyRetryableNotReady(t *testing.T) {
 		wantCalls int
 		wantErr   bool
 	}{
-		{name: "retryable not ready", errs: []error{&executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}}, wantCalls: 2},
-		{name: "not ready without retryability", errs: []error{&executionenv.Error{Code: executionenv.CodeNotReady}}, wantCalls: 1, wantErr: true},
-		{name: "retryable unauthenticated", errs: []error{&executionenv.Error{Code: executionenv.CodeUnauthenticated, Retryable: true}}, wantCalls: 1, wantErr: true},
-		{name: "permission denied", errs: []error{&executionenv.Error{Code: executionenv.CodePermissionDenied}}, wantCalls: 1, wantErr: true},
-		{name: "internal", errs: []error{&executionenv.Error{Code: executionenv.CodeInternal}}, wantCalls: 1, wantErr: true},
+		{name: "retryable not ready", errs: []error{&kubernetes.Error{Code: kubernetes.CodeNotReady, Retryable: true}}, wantCalls: 2},
+		{name: "not ready without retryability", errs: []error{&kubernetes.Error{Code: kubernetes.CodeNotReady}}, wantCalls: 1, wantErr: true},
+		{name: "retryable unauthenticated", errs: []error{&kubernetes.Error{Code: kubernetes.CodeUnauthenticated, Retryable: true}}, wantCalls: 1, wantErr: true},
+		{name: "permission denied", errs: []error{&kubernetes.Error{Code: kubernetes.CodePermissionDenied}}, wantCalls: 1, wantErr: true},
+		{name: "internal", errs: []error{&kubernetes.Error{Code: kubernetes.CodeInternal}}, wantCalls: 1, wantErr: true},
 		{name: "malformed error", errs: []error{errors.New("unexpected failure")}, wantCalls: 1, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			claim, err := acquireCurrentAuthorityRun(t.Context(), req, func(_ context.Context, got executionenv.RunClaimRequest) (executionenv.RunClaim, error) {
+			claim, err := acquireCurrentAuthorityRun(t.Context(), req, func(_ context.Context, got kubernetes.RunClaimRequest) (kubernetes.RunClaim, error) {
 				calls++
 				if got != req {
 					t.Fatalf("retry request changed: got %+v want %+v", got, req)
 				}
 				if calls <= len(tc.errs) {
-					return executionenv.RunClaim{}, tc.errs[calls-1]
+					return kubernetes.RunClaim{}, tc.errs[calls-1]
 				}
 				return success, nil
 			}, 0)
@@ -614,14 +614,14 @@ func TestAcquireCurrentAuthorityRunRetriesOnlyRetryableNotReady(t *testing.T) {
 }
 
 func TestAcquireCurrentAuthorityRunStopsAtBoundAndHonorsContext(t *testing.T) {
-	req := executionenv.RunClaimRequest{OperationID: "same-operation"}
+	req := kubernetes.RunClaimRequest{OperationID: "same-operation"}
 	t.Run("bound", func(t *testing.T) {
 		calls := 0
-		_, err := acquireCurrentAuthorityRun(t.Context(), req, func(context.Context, executionenv.RunClaimRequest) (executionenv.RunClaim, error) {
+		_, err := acquireCurrentAuthorityRun(t.Context(), req, func(context.Context, kubernetes.RunClaimRequest) (kubernetes.RunClaim, error) {
 			calls++
-			return executionenv.RunClaim{}, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
+			return kubernetes.RunClaim{}, &kubernetes.Error{Code: kubernetes.CodeNotReady, Retryable: true}
 		}, 0)
-		if calls != 8 || !isRemoteCode(err, executionenv.CodeNotReady) {
+		if calls != 8 || !isRemoteCode(err, kubernetes.CodeNotReady) {
 			t.Fatalf("calls=%d code=%s, want 8/not_ready", calls, remoteErrorCode(err))
 		}
 	})
@@ -629,9 +629,9 @@ func TestAcquireCurrentAuthorityRunStopsAtBoundAndHonorsContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		calls := 0
-		_, err := acquireCurrentAuthorityRun(ctx, req, func(context.Context, executionenv.RunClaimRequest) (executionenv.RunClaim, error) {
+		_, err := acquireCurrentAuthorityRun(ctx, req, func(context.Context, kubernetes.RunClaimRequest) (kubernetes.RunClaim, error) {
 			calls++
-			return executionenv.RunClaim{}, nil
+			return kubernetes.RunClaim{}, nil
 		}, 0)
 		if calls != 0 || !errors.Is(err, context.Canceled) {
 			t.Fatalf("calls=%d err=%v, want 0/context canceled", calls, err)
@@ -639,7 +639,7 @@ func TestAcquireCurrentAuthorityRunStopsAtBoundAndHonorsContext(t *testing.T) {
 	})
 }
 
-func waitFileContent(t *testing.T, ctx context.Context, client *executionclient.Client, rc executionenv.RequestContext, path, want, proof string) {
+func waitFileContent(t *testing.T, ctx context.Context, client *kubeclient.Client, rc kubernetes.RequestContext, path, want, proof string) {
 	t.Helper()
 	if err := readCurrentAuthorityContent(ctx, func(ctx context.Context) ([]byte, error) {
 		return client.Workspace(rc).Read(ctx, path)
@@ -691,11 +691,11 @@ func TestReadCurrentAuthorityContentRetriesOnlyPreDispatchLag(t *testing.T) {
 		wantErr   bool
 	}{
 		{"success", nil, "sentinel", 1, false},
-		{"authority lag", &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}, "", 2, false},
+		{"authority lag", &kubernetes.Error{Code: kubernetes.CodeNotReady, Retryable: true}, "", 2, false},
 		{"wrong content", nil, "wrong", 1, true},
-		{"store not ready", &executionenv.Error{Code: executionenv.CodeNotReady}, "", 1, true},
-		{"expired client", &executionenv.Error{Code: executionenv.CodeUnauthenticated, Retryable: true}, "", 1, true},
-		{"revoked key", &executionenv.Error{Code: executionenv.CodePermissionDenied}, "", 1, true},
+		{"store not ready", &kubernetes.Error{Code: kubernetes.CodeNotReady}, "", 1, true},
+		{"expired client", &kubernetes.Error{Code: kubernetes.CodeUnauthenticated, Retryable: true}, "", 1, true},
+		{"revoked key", &kubernetes.Error{Code: kubernetes.CodePermissionDenied}, "", 1, true},
 		{"unknown error", errors.New("not_ready"), "", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -719,7 +719,7 @@ func TestReadCurrentAuthorityContentBoundAndCancellation(t *testing.T) {
 		calls := 0
 		err := readCurrentAuthorityContent(t.Context(), func(context.Context) ([]byte, error) {
 			calls++
-			return nil, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
+			return nil, &kubernetes.Error{Code: kubernetes.CodeNotReady, Retryable: true}
 		}, "sentinel", 0)
 		if calls != 60 || !isRetryableAuthorityConvergence(err) {
 			t.Fatalf("calls=%d errorCode=%s", calls, remoteErrorCode(err))
@@ -737,7 +737,7 @@ func TestReadCurrentAuthorityContentBoundAndCancellation(t *testing.T) {
 				t.Fatal("read has no bounded deadline")
 			}
 			cancel()
-			return nil, &executionenv.Error{Code: executionenv.CodeNotReady, Retryable: true}
+			return nil, &kubernetes.Error{Code: kubernetes.CodeNotReady, Retryable: true}
 		}, "sentinel", time.Hour)
 		cancel()
 		wantCalls := 0
@@ -910,7 +910,7 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 	}
 
 	type acquireResult struct {
-		claim executionenv.RunClaim
+		claim kubernetes.RunClaim
 		err   error
 	}
 	startAcquire := make(chan struct{})
@@ -919,18 +919,18 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 		i := i
 		go func() {
 			<-startAcquire
-			claim, err := replicas[i].AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: fmt.Sprintf("run-%d", i), OperationID: fmt.Sprintf("acquire-%d", i), TTL: time.Minute})
+			claim, err := replicas[i].AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: fmt.Sprintf("run-%d", i), OperationID: fmt.Sprintf("acquire-%d", i), TTL: time.Minute})
 			acquired <- acquireResult{claim: claim, err: err}
 		}()
 	}
 	close(startAcquire)
-	var claim1 executionenv.RunClaim
+	var claim1 kubernetes.RunClaim
 	conflicts := 0
 	for range replicas {
 		result := <-acquired
 		if result.err == nil {
 			claim1 = result.claim
-		} else if isRemoteCode(result.err, executionenv.CodeConflict) {
+		} else if isRemoteCode(result.err, kubernetes.CodeConflict) {
 			conflicts++
 		} else {
 			t.Fatalf("cross-replica run acquisition returned unexpected error: %v", result.err)
@@ -943,15 +943,15 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 	if statusWithClaim.ActiveGrantGeneration != claim1.GrantGeneration {
 		t.Fatal("CRD pruned activeRun.grantGeneration")
 	}
-	if _, err := client.RenewRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: "stale", Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration, OperationID: "renew-stale", TTL: time.Minute}); err == nil {
+	if _, err := client.RenewRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: "stale", Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration, OperationID: "renew-stale", TTL: time.Minute}); err == nil {
 		t.Fatal("stale renewal unexpectedly succeeded")
 	}
-	rc := executionenv.RequestContext{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration}
+	rc := kubernetes.RequestContext{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration}
 	_, err := client.Workspace(rc).CreateFile(ctx, "lifecycle-proof.txt", []byte("preserved\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration, OperationID: "release-a"}); err != nil {
+	if err := client.ReleaseRun(ctx, kubernetes.RunClaimRequest{Environment: claim1.Environment, Owner: owner, BindingID: binding, RunID: claim1.RunID, ClaimID: claim1.ClaimID, Epoch: claim1.Epoch, GrantGeneration: claim1.GrantGeneration, OperationID: "release-a"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1019,7 +1019,7 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 		t.Fatal("revocation generation was not durable across provider restart")
 	}
 
-	refReq := executionenv.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "delete-ref-lifecycle"}
+	refReq := kubernetes.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "delete-ref-lifecycle"}
 	if err := client.PrepareReferenceDelete(ctx, refReq); err != nil {
 		t.Fatal(err)
 	}
@@ -1027,7 +1027,7 @@ func TestKindExecutionProductionReplicaLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	retireStatus := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
-	retire := executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: retireStatus.Epoch, ExpectedPodUID: retireStatus.PodUID, ExpectedPVCUID: retireStatus.PVCUID, OperationID: "retire-lifecycle"}
+	retire := kubernetes.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: retireStatus.Epoch, ExpectedPodUID: retireStatus.PodUID, ExpectedPVCUID: retireStatus.PVCUID, OperationID: "retire-lifecycle"}
 	if err := client.RetireEnvironment(ctx, retire); err != nil {
 		t.Fatalf("retire exact environment: %v", err)
 	}
@@ -1054,9 +1054,9 @@ type executionStatus struct {
 	ReadyReason                        string
 }
 
-func replacementProofRequests(ref executionenv.EnvironmentRef, owner executionenv.Owner, staleStatus, current executionStatus) (executionenv.RetireEnvironmentRequest, executionenv.RetireEnvironmentRequest, executionenv.RetireEnvironmentRequest) {
-	stale := executionenv.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: staleStatus.Epoch, ExpectedPodUID: staleStatus.PodUID, ExpectedPVCUID: staleStatus.PVCUID, OperationID: "replace-stale-epoch"}
-	wrong := executionenv.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: current.Epoch, ExpectedPodUID: "wrong-pod-uid", ExpectedPVCUID: current.PVCUID, OperationID: "replace-wrong"}
+func replacementProofRequests(ref kubernetes.EnvironmentRef, owner kubernetes.Owner, staleStatus, current executionStatus) (kubernetes.RetireEnvironmentRequest, kubernetes.RetireEnvironmentRequest, kubernetes.RetireEnvironmentRequest) {
+	stale := kubernetes.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: staleStatus.Epoch, ExpectedPodUID: staleStatus.PodUID, ExpectedPVCUID: staleStatus.PVCUID, OperationID: "replace-stale-epoch"}
+	wrong := kubernetes.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: current.Epoch, ExpectedPodUID: "wrong-pod-uid", ExpectedPVCUID: current.PVCUID, OperationID: "replace-wrong"}
 	exact := wrong
 	exact.ExpectedPodUID = current.PodUID
 	exact.OperationID = "replace-exact"
@@ -1216,9 +1216,9 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 	// First prove the provider's profile-wide CAS authority under concurrent
 	// requests. Exactly one distinct allocation may consume quota-cas's sole slot.
 	type ensureResult struct {
-		owner   executionenv.Owner
+		owner   kubernetes.Owner
 		binding string
-		out     executionenv.EnsureEnvironmentResponse
+		out     kubernetes.EnsureEnvironmentResponse
 		err     error
 	}
 	quotaCASRevision := kindTemplateRevision(t, ctx, client, "quota-cas")
@@ -1228,7 +1228,7 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 		i := i
 		go func() {
 			<-start
-			owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: fmt.Sprintf("quota-cas-%d", i)}
+			owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: fmt.Sprintf("quota-cas-%d", i)}
 			binding := fmt.Sprintf("quota-cas-%d-%d", i, time.Now().UnixNano())
 			out, err := replicas[i].EnsureTemplate(ctx, binding, "quota-cas", quotaCASRevision, owner, "ensure-"+binding)
 			results <- ensureResult{owner: owner, binding: binding, out: out, err: err}
@@ -1242,7 +1242,7 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 		if result.err == nil {
 			copy := result
 			accepted = &copy
-		} else if isRemoteCode(result.err, executionenv.CodeResourceExhausted) {
+		} else if isRemoteCode(result.err, kubernetes.CodeResourceExhausted) {
 			denied++
 		} else {
 			t.Fatalf("quota CAS returned unexpected error: %v", result.err)
@@ -1251,7 +1251,7 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 	if accepted == nil || denied != 1 {
 		t.Fatalf("quota CAS pod_uids=%v accepted=%v resource_exhausted=%d, want one each", replicaUIDs, accepted != nil, denied)
 	}
-	if err := client.CommitReference(ctx, executionenv.ReferenceRequest{Environment: accepted.out.Environment, Owner: accepted.owner, BindingID: accepted.binding, OperationID: "ensure-" + accepted.binding}); err != nil {
+	if err := client.CommitReference(ctx, kubernetes.ReferenceRequest{Environment: accepted.out.Environment, Owner: accepted.owner, BindingID: accepted.binding, OperationID: "ensure-" + accepted.binding}); err != nil {
 		t.Fatal(err)
 	}
 	waitReady(t, ctx, client, accepted.owner, accepted.binding, accepted.out.Environment)
@@ -1270,7 +1270,7 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 	allocations := make([]ensureResult, 0, 2)
 	quotaKubeRevision := kindTemplateRevision(t, ctx, client, "quota-kube")
 	for i := 0; i < 2; i++ {
-		owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: fmt.Sprintf("quota-kube-%d", i)}
+		owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: fmt.Sprintf("quota-kube-%d", i)}
 		binding := fmt.Sprintf("quota-kube-%d-%d", i, time.Now().UnixNano())
 		out, err := client.EnsureTemplate(ctx, binding, "quota-kube", quotaKubeRevision, owner, "ensure-"+binding)
 		if err != nil {
@@ -1303,7 +1303,7 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 
 	all := append(allocations, *accepted)
 	for _, allocation := range all {
-		if err := client.CommitReference(ctx, executionenv.ReferenceRequest{Environment: allocation.out.Environment, Owner: allocation.owner, BindingID: allocation.binding, OperationID: "ensure-" + allocation.binding}); err != nil {
+		if err := client.CommitReference(ctx, kubernetes.ReferenceRequest{Environment: allocation.out.Environment, Owner: allocation.owner, BindingID: allocation.binding, OperationID: "ensure-" + allocation.binding}); err != nil {
 			t.Fatal(err)
 		}
 		waitReady(t, ctx, client, allocation.owner, allocation.binding, allocation.out.Environment)
@@ -1311,9 +1311,9 @@ func TestKindExecutionProductionQuotaSaturation(t *testing.T) {
 	}
 }
 
-func retireSyntheticEnvironment(t *testing.T, ctx context.Context, client *executionclient.Client, kubeconfig string, owner executionenv.Owner, binding string, ref executionenv.EnvironmentRef) {
+func retireSyntheticEnvironment(t *testing.T, ctx context.Context, client *kubeclient.Client, kubeconfig string, owner kubernetes.Owner, binding string, ref kubernetes.EnvironmentRef) {
 	t.Helper()
-	deleteRef := executionenv.ReferenceRequest{Environment: ref, Owner: owner, BindingID: binding, OperationID: "delete-ref-" + binding}
+	deleteRef := kubernetes.ReferenceRequest{Environment: ref, Owner: owner, BindingID: binding, OperationID: "delete-ref-" + binding}
 	if err := client.PrepareReferenceDelete(ctx, deleteRef); err != nil {
 		t.Fatal(err)
 	}
@@ -1321,7 +1321,7 @@ func retireSyntheticEnvironment(t *testing.T, ctx context.Context, client *execu
 		t.Fatal(err)
 	}
 	status := readExecutionStatus(t, ctx, kubeconfig, ref.ID)
-	request := executionenv.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-" + binding}
+	request := kubernetes.RetireEnvironmentRequest{Environment: ref, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-" + binding}
 	if err := client.RetireEnvironment(ctx, request); err != nil {
 		t.Fatal(err)
 	}
@@ -1348,11 +1348,11 @@ func TestKindExecutionProductionPendingDeleteOutageRecovery(t *testing.T) {
 		runKubectl(t, restoreCtx, kubeconfig, "scale", "deployment/mecak8s", "-n", namespace, "--replicas=1")
 		runKubectl(t, restoreCtx, kubeconfig, "rollout", "status", "deployment/mecak8s", "-n", namespace, "--timeout=240s")
 	})
-	request := executionenv.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "pending-delete-outage"}
+	request := kubernetes.ReferenceRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, OperationID: "pending-delete-outage"}
 	if err := client.PrepareReferenceDelete(ctx, request); err != nil {
 		t.Fatal(err)
 	}
-	if got := executionReferences(t, ctx, kubeconfig, attached.Environment.ID)[binding]; got != string(executionenv.ReferencePendingDelete) {
+	if got := executionReferences(t, ctx, kubeconfig, attached.Environment.ID)[binding]; got != string(kubernetes.ReferencePendingDelete) {
 		t.Fatalf("prepared reference state=%q", got)
 	}
 	runKubectl(t, ctx, kubeconfig, "rollout", "restart", "deployment/mecatl-execution", "-n", namespace)
@@ -1364,7 +1364,7 @@ func TestKindExecutionProductionPendingDeleteOutageRecovery(t *testing.T) {
 	}
 	found := false
 	for _, intent := range intents {
-		if intent.Environment == attached.Environment && intent.BindingID == binding && intent.State == executionenv.ReferencePendingDelete && intent.OperationID == request.OperationID {
+		if intent.Environment == attached.Environment && intent.BindingID == binding && intent.State == kubernetes.ReferencePendingDelete && intent.OperationID == request.OperationID {
 			found = true
 		}
 	}
@@ -1374,7 +1374,7 @@ func TestKindExecutionProductionPendingDeleteOutageRecovery(t *testing.T) {
 	}
 	intruderTLS := loadTLS(t, filepath.Join(state, "pki"), "intruder", "mecatl-execution.execution-qualification.svc.cluster.local")
 	forward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
-	intruder, err := executionclient.New(forward.addr, intruderTLS)
+	intruder, err := kubeclient.New(forward.addr, intruderTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1394,7 +1394,7 @@ func TestKindExecutionProductionPendingDeleteOutageRecovery(t *testing.T) {
 		t.Fatal("pending-delete recovery removed retained storage")
 	}
 	status := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
-	retire := executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-pending-delete"}
+	retire := kubernetes.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: status.Epoch, ExpectedPodUID: status.PodUID, ExpectedPVCUID: status.PVCUID, OperationID: "retire-pending-delete"}
 	if err := client.RetireEnvironment(ctx, retire); err != nil {
 		t.Fatal(err)
 	}
@@ -1454,8 +1454,8 @@ func TestKindExecutionProductionClearForkLifecycle(t *testing.T) {
 	logQualificationStep(t, &stepStarted, "scripted_source", "prompt_stream")
 	assertMockJourney(t, body)
 	logQualificationStage(t, &stageStarted, "scripted_source", "source_ready")
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
-	allocation := executionenv.EnsureEnvironmentResponse{Environment: environmentForBinding(t, ctx, kubeconfig, source)}
+	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
+	allocation := kubernetes.EnsureEnvironmentResponse{Environment: environmentForBinding(t, ctx, kubeconfig, source)}
 	attached := waitReady(t, ctx, provider, owner, source, allocation.Environment)
 	before := readExecutionStatus(t, ctx, kubeconfig, allocation.Environment.ID)
 	logQualificationStage(t, &stageStarted, "source_ready", "publish_successors")
@@ -1478,19 +1478,19 @@ func TestKindExecutionProductionClearForkLifecycle(t *testing.T) {
 		t.Fatal("Clear/Fork changed the exact remote execution identity")
 	}
 	for _, binding := range []string{forkID, clearID} {
-		if _, err := provider.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: allocation.Environment, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession}); err != nil {
+		if _, err := provider.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: allocation.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession}); err != nil {
 			t.Fatalf("successor %s did not attach to source environment: %v", binding, err)
 		}
 	}
 
-	claim, err := provider.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: source, RunID: "source-blocker", OperationID: "source-blocker-acquire", TTL: time.Minute})
+	claim, err := provider.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: source, RunID: "source-blocker", OperationID: "source-blocker-acquire", TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: clearID, RunID: "clear-overlap", OperationID: "clear-overlap-acquire", TTL: time.Minute}); err == nil || !isRemoteCode(err, executionenv.CodeConflict) {
+	if _, err := provider.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: clearID, RunID: "clear-overlap", OperationID: "clear-overlap-acquire", TTL: time.Minute}); err == nil || !isRemoteCode(err, kubernetes.CodeConflict) {
 		t.Fatalf("second session admitted an overlapping run: %v", err)
 	}
-	if err := provider.ReleaseRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: source, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "source-blocker-release"}); err != nil {
+	if err := provider.ReleaseRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: source, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "source-blocker-release"}); err != nil {
 		t.Fatal(err)
 	}
 	clearAttached := waitReady(t, ctx, provider, owner, clearID, allocation.Environment)
@@ -1512,7 +1512,7 @@ func TestKindExecutionProductionClearForkLifecycle(t *testing.T) {
 	logQualificationStage(t, &stageStarted, "delete_references", "complete")
 }
 
-func environmentForBinding(t *testing.T, ctx context.Context, kubeconfig, binding string) executionenv.EnvironmentRef {
+func environmentForBinding(t *testing.T, ctx context.Context, kubeconfig, binding string) kubernetes.EnvironmentRef {
 	t.Helper()
 	var list struct {
 		Items []struct {
@@ -1535,12 +1535,12 @@ func environmentForBinding(t *testing.T, ctx context.Context, kubeconfig, bindin
 	for _, item := range list.Items {
 		for _, ref := range item.Status.References {
 			if ref.BindingID == binding && item.Metadata.Name != "" && item.Spec.Revision != "" {
-				return executionenv.EnvironmentRef{ID: item.Metadata.Name, Revision: item.Spec.Revision}
+				return kubernetes.EnvironmentRef{ID: item.Metadata.Name, Revision: item.Spec.Revision}
 			}
 		}
 	}
 	t.Fatalf("no exact execution environment owns binding %s", binding)
-	return executionenv.EnvironmentRef{}
+	return kubernetes.EnvironmentRef{}
 }
 
 func successorSession(t *testing.T, ctx context.Context, addr, source, token, operation string) string {
@@ -1576,7 +1576,7 @@ func waitReferenceSet(t *testing.T, ctx context.Context, kubeconfig, environment
 		if len(got) == len(want) {
 			matched := true
 			for _, binding := range want {
-				if got[binding] != string(executionenv.ReferencePublished) {
+				if got[binding] != string(kubernetes.ReferencePublished) {
 					matched = false
 				}
 			}
