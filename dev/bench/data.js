@@ -470650,6 +470650,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796083314363,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29c348f804e2cec0d37319c0798c9de4e5177bc4",
+          "message": "test(e2e): follow-ups to the phase 1 Kind test (#3067)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T09:04:10Z",
+          "tree_id": "0f055b9b965c18b2a4c6d86b2fc7efc6d180578d",
+          "url": "https://github.com/stacklok/mecatl/commit/29c348f804e2cec0d37319c0798c9de4e5177bc4"
+        },
+        "date": 1796116637561,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13417,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -612390,6 +612429,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796116632649,
+  "lastUpdate": 1796116638801,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
