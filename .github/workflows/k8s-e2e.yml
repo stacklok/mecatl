@@ -54,6 +54,7 @@ on:
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
       - internal/app/mcp_broker_construction.go
+      - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
       - internal/mcpbroker/**
       - internal/agentcredential/**
@@ -98,6 +99,7 @@ on:
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
       - internal/app/mcp_broker_construction.go
+      - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
       - internal/mcpbroker/**
       - internal/agentcredential/**
