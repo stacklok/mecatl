@@ -1119,6 +1119,17 @@ linters:
           deny:
             - pkg: github.com/stacklok/mecatl/internal
               desc: 'the harness is an independent stand-in; it never imports the code under test'
+        # The shared test browser approves consent pages for the identity
+        # harness and the MCP broker's tests. It imports only the standard
+        # library and an HTML parser, so the harness stays independent of the
+        # code under test through it too.
+        internal-testutil-oauthbrowser:
+          list-mode: strict
+          files:
+            - '**/internal/testutil/oauthbrowser/**.go'
+          allow:
+            - $gostd
+            - golang.org/x/net/html$
         # Executor service adapters stay movable (#2716): engine, contract, gRPC.
         internal-executorrpc:
           list-mode: strict
