@@ -13,7 +13,11 @@ data:
   # The name of the mecak8s Deployment (the chart's fullname:
   # <release>-mecak8s, or fullnameOverride) and its namespace, which name the
   # agent containers' log files on the node. Any other Deployment in the
-  # namespace whose name starts with this one and a dash would match too.
+  # namespace whose name starts with this one and a dash would match too,
+  # and its records would be stored as the release's: keep who can create
+  # pods in that namespace as narrow as who can change the release.
+  # Keep it to 57 characters or fewer: Kubernetes cuts longer pod names, and
+  # the collector would then find no logs.
   MECAK8S_FULLNAME: mecak8s-mecak8s
   MECAK8S_NAMESPACE: mecatl
   # One bucket per retention class, each created with object lock and a
@@ -38,7 +42,6 @@ metadata:
 type: Opaque
 stringData:
   # The collector's credential: it may put objects into both buckets and
-  # nothing else. Prefer workload identity (IRSA, Workload Identity) over a
-  # static key where your platform offers it.
+  # nothing else.
   AWS_ACCESS_KEY_ID: REPLACE_ME
   AWS_SECRET_ACCESS_KEY: REPLACE_ME

@@ -613,8 +613,10 @@ owns a session the request names. When protected MCP servers are served through 
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by token ID, and issuer where recorded, never their values.
-Keep registration and delegation events at least as long as any event that
-refers to them: later events name them by their `audit_id`.
+Later events name session-open, registration, and delegation events by their
+`audit_id`, so keep those longer; the
+[retention classes](#deliver-the-records-to-storage-mecak8s-cannot-change)
+say how long.
 
 The broker waits until a record is written before it opens a session, admits
 an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
@@ -654,12 +656,13 @@ the store's only write credential; nothing in the `mecak8s` namespace holds
 one.
 
 Create one bucket per retention class with object lock turned on, and give each
-a default retention in compliance mode, which no credential can shorten or
-remove:
+a default retention in compliance mode. No credential can shorten or remove a
+delivered record's retention, but the bucket's default applies only to records
+delivered later, so restrict who can change a bucket's lock configuration:
 
-|Setting|Record `type`|Default retention|Why|
+|Setting|Records|Default retention|Why|
 |-|-|-|-|
-|`AUDIT_SESSION_BUCKET`|`mecatl_session_open`, `mecatl_instance_registered`, `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime`|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
+|`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime`|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
 
 You choose the retention period and the store enforces it; these are the
@@ -681,17 +684,20 @@ kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 
 The collector reads its settings when it starts, so restart the DaemonSet after
 changing them. Add the node selector and tolerations your `mecak8s` pods use.
-Its NetworkPolicy allows egress only to DNS and HTTPS, and no ingress; add a
-rule for your metrics scraper on port 2020.
+Its NetworkPolicy allows no ingress, and egress only to DNS and to TCP port 443
+on any address. Narrow that rule to your store's addresses, add one for a store
+inside the cluster if your network plugin does not match pod addresses by IP
+block, and allow your metrics scraper in on port 2020.
 
 A record is delivered once the store has it. Until the collector reads a
 record, `mecak8s` can lose it but cannot change it. The record leaves the
 container as it is written, and the collector reads it within about a second,
 but `mecak8s` can write enough output to rotate unread records off the node,
 and nothing detects that loss yet. Size the kubelet's container log rotation
-(`containerLogMaxSize` and `containerLogMaxFiles`) for your audit volume, and
-alert on the collector's retries and output errors, since a stalled collector
-leaves records unread for longer. A record the collector has read waits on the
+(`containerLogMaxSize` and `containerLogMaxFiles`) for your audit volume.
+Alert when a node runs no ready collector pod and on the collector's retries
+and output errors, since records stay unread while the collector is missing or
+stalled. A record the collector has read waits on the
 node until it is uploaded, out of `mecak8s`'s reach.
 
 Object lock keeps every version of an object. A write to an existing key adds

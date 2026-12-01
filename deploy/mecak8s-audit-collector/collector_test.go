@@ -79,7 +79,7 @@ func readManifests(t *testing.T) map[string]manifest {
 		}
 		objects[m.Kind] = m
 	}
-	for _, kind := range []string{"Namespace", "ServiceAccount", "ConfigMap", "DaemonSet"} {
+	for _, kind := range []string{"Namespace", "ResourceQuota", "ServiceAccount", "ConfigMap", "DaemonSet", "NetworkPolicy"} {
 		if _, ok := objects[kind]; !ok {
 			t.Fatalf("collector.yaml has no %s", kind)
 		}
@@ -129,10 +129,11 @@ func TestOutputsKeepEveryRecord(t *testing.T) {
 	for _, section := range sections {
 		settings := map[string]string{}
 		for line := range strings.Lines(section) {
-			if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "[") {
-				if strings.HasPrefix(line, "[") {
-					break
-				}
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				break
+			}
+			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
 			key, value, _ := strings.Cut(line, " ")
@@ -205,8 +206,5 @@ func TestCollectorHasNoAPIAccessAndReadsLogsReadOnly(t *testing.T) {
 		if strings.HasPrefix(path, "/var/log/") && !readOnly[name] {
 			t.Errorf("the node's %s is mounted writable", path)
 		}
-	}
-	if objects["NetworkPolicy"].Kind == "" {
-		t.Error("collector.yaml ships no NetworkPolicy")
 	}
 }

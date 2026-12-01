@@ -288,13 +288,13 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		for _, stop := range stops {
 			stop()
 		}
+		removeAuditStore()
 		ginkgo.By("removing the " + as1Release + " release, its Dex, and the " + as1Namespace + " namespace")
 		runCmdQuiet("helm", "uninstall", as1Release, "-n", as1Namespace, "--wait", "--timeout=2m", "--ignore-not-found")
 		ctx, cancel := shortCtx(4 * time.Minute)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "kubectl", "delete", "namespace", as1Namespace, "--ignore-not-found", "--wait", "--timeout=3m").CombinedOutput()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "delete namespace %s\n%s", as1Namespace, out)
-		removeAuditStore()
 	})
 
 	ginkgo.It("names AS-1 as the only authorization server, for the TUI client, in the protected-resource metadata", func() {

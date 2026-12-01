@@ -168,6 +168,15 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		defer cancel()
 		gomega.Eventually(func(g gomega.Gomega) {
 			written := as1AuditLines(g)
+			writtenComponents := map[string]bool{}
+			for _, line := range written {
+				var ev as1AuditEvent
+				g.Expect(json.Unmarshal([]byte(line), &ev)).To(gomega.Succeed())
+				writtenComponents[ev.Component] = true
+			}
+			g.Expect(writtenComponents).To(gomega.HaveKey(auditsink.Component), "mecak8s's standard output holds no broker record")
+			g.Expect(writtenComponents).To(gomega.HaveKey("mecak8s"), "mecak8s's standard output holds no mecak8s record")
+			g.Expect(writtenComponents).To(gomega.HaveKey("vmcp-server"), "mecak8s's standard output holds no gateway record")
 			delivered := map[string]string{}
 			components := map[string]bool{}
 			for _, bucket := range []string{auditSessionBucket, auditStandardBucket} {
@@ -192,7 +201,7 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 				g.Expect(delivered).To(gomega.HaveKey(id), "record %s on standard output was not delivered", id)
 				g.Expect(delivered[id]).To(gomega.Equal(line), "record %s was delivered changed", id)
 			}
-			g.Expect(components).To(gomega.HaveKey("mecatl-broker"))
+			g.Expect(components).To(gomega.HaveKey(auditsink.Component))
 			g.Expect(components).To(gomega.HaveKey("mecak8s"))
 			g.Expect(components).To(gomega.HaveKey("vmcp-server"))
 		}, 2*time.Minute, 5*time.Second).Should(gomega.Succeed())
@@ -232,6 +241,8 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 			{"get", "secrets", "-n", auditCollectorNamespace},
 			{"create", "pods", "-n", auditCollectorNamespace},
 			{"create", "pods/exec", "-n", auditCollectorNamespace},
+			{"patch", "daemonsets", "-n", auditCollectorNamespace},
+			{"update", "configmaps", "-n", auditCollectorNamespace},
 			{"get", "secrets", "-n", auditStoreNamespace},
 			{"create", "pods", "-n", as1Namespace},
 		} {
@@ -264,14 +275,49 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		// one as it was.
 		for name, cred := range map[string]*s3Credential{"collector": &store.collector, "admin": &store.admin} {
 			status, _, body := store.do(ctx, cred, http.MethodDelete, path, version, nil, nil)
-			gomega.Expect(status).To(gomega.BeNumerically(">=", 400), "%s deleted a locked version: %s", name, body)
+			gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "%s deleting a locked version: %s", name, body)
 			shorten := fmt.Sprintf(`<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Mode>GOVERNANCE</Mode><RetainUntilDate>%s</RetainUntilDate></Retention>`, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
 			status, _, body = store.do(ctx, cred, http.MethodPut, path, url.Values{"retention": {""}, "versionId": {target.VersionID}}, []byte(shorten), nil)
-			gomega.Expect(status).To(gomega.BeNumerically(">=", 400), "%s shortened a locked version's retention: %s", name, body)
+			gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "%s shortening a locked version's retention: %s", name, body)
 		}
 		status, _, body := store.do(ctx, &store.collector, http.MethodPut, path, nil, []byte("forged\n"), nil)
 		gomega.Expect(status).To(gomega.Equal(http.StatusOK), "the collector's write: %s", body)
 		gomega.Expect(store.get(ctx, gomega.Default, auditStandardBucket, target)).To(gomega.Equal(original), "the delivered version changed")
+	})
+
+	// The release's records are far shorter than the 16 KiB at which the
+	// container runtime splits a line, and its standard output holds only
+	// audit events, so a probe pod the collector also reads (its name and
+	// container match the collector's path) plants both cases.
+	ginkgo.It("audit store: rejoins an event the container runtime split into partial lines, and keeps a line that is not an event under unparsed/", func() {
+		store := fixture()
+		ctx, cancel := shortCtx(3 * time.Minute)
+		defer cancel()
+		id := "e2e-probe-" + strings.ToLower(rand.Text())
+		event := fmt.Sprintf(`{"audit_id":"%s","type":"e2e_probe","component":"e2e-probe","outcome":"success","pad":"%s"}`, id, strings.Repeat("a", 40<<10))
+		junk := "not an audit event " + id
+		script := fmt.Sprintf(`printf '%%s' '%s'; printf '%%s' '%s'; printf '%%s\n' '"}'; echo '%s'; sleep 600`,
+			event[:len(event)-len(strings.Repeat("a", 20<<10))-2], strings.Repeat("a", 20<<10), junk)
+		kubectlApplyStdin(ctx, []byte(fmt.Sprintf(auditProbeManifest, as1Release+"-probe", as1Namespace, auditProbeImage, mustJSON(script))))
+		defer runCmdQuiet("kubectl", "delete", "pod", "-n", as1Namespace, as1Release+"-probe", "--ignore-not-found", "--wait=false")
+		gomega.Eventually(func(g gomega.Gomega) {
+			var events, unparsed []string
+			for _, obj := range store.versions(ctx, g, auditStandardBucket) {
+				for line := range strings.Lines(string(store.get(ctx, g, auditStandardBucket, obj))) {
+					line = strings.TrimSuffix(line, "\n")
+					if !strings.Contains(line, id) {
+						continue
+					}
+					if strings.HasPrefix(obj.Key, "unparsed/") {
+						unparsed = append(unparsed, line)
+					} else {
+						events = append(events, line)
+					}
+				}
+			}
+			g.Expect(events).To(gomega.ContainElement(event), "the split event was not delivered as one whole line")
+			g.Expect(unparsed).To(gomega.ContainElement(junk), "the line that is not an event was not kept under unparsed/")
+		}, 2*time.Minute, 5*time.Second).Should(gomega.Succeed())
 	})
 }
 
@@ -446,3 +492,42 @@ spec:
       ports:
         - {protocol: TCP, port: %[3]d}
 `, auditCollectorNamespace, auditStoreNamespace, auditStorePort)
+
+// auditProbeImage is busybox 1.37.0.
+const auditProbeImage = "busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+
+// auditProbeManifest runs a restricted pod named %[1]s in %[2]s whose
+// container, named agent like mecak8s's, runs the shell script %[4]s (a JSON
+// string) in image %[3]s.
+const auditProbeManifest = `
+apiVersion: v1
+kind: Pod
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: agent
+      image: %[3]s
+      imagePullPolicy: IfNotPresent
+      command: ["sh", "-c", %[4]s]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+`
+
+func mustJSON(v any) string {
+	out, err := json.Marshal(v)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return string(out)
+}
