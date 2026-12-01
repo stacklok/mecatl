@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -158,10 +159,17 @@ func TestFaultTransportFaults(t *testing.T) {
 
 	// Faults apply to their kind only, in the order queued.
 	ft.FailNext(identityharness.KindIDJAG, identityharness.Fault{Error: "invalid_request", Reason: "revoked: grant revoked"})
+	ft.DropNext(identityharness.KindIDJAG)
 	ft.LoseNextResponse(identityharness.KindIDJAG)
 	ft.FailNext(identityharness.KindRedemption, identityharness.Fault{Status: http.StatusServiceUnavailable})
+	if got := ft.Pending(identityharness.KindIDJAG); !slices.Equal(got, []string{identityharness.FaultAnswered, identityharness.FaultDropped, identityharness.FaultLost}) {
+		t.Fatalf("Pending = %q, want the ID-JAG faults in queue order", got)
+	}
 	if status, err := idjag(); err != nil || status != http.StatusBadRequest {
 		t.Fatalf("failed exchange = %d, %v; want 400", status, err)
+	}
+	if _, err := idjag(); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("dropped exchange = %v, want a closed connection", err)
 	}
 	if _, err := idjag(); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("lost exchange = %v, want a closed connection", err)
@@ -175,6 +183,7 @@ func TestFaultTransportFaults(t *testing.T) {
 		reached bool
 	}{
 		{identityharness.FaultAnswered, false},
+		{identityharness.FaultDropped, false},
 		{identityharness.FaultLost, true},
 		{identityharness.FaultForwarded, true},
 	}
@@ -187,12 +196,53 @@ func TestFaultTransportFaults(t *testing.T) {
 		}
 	}
 	// A lost response's ID-JAG was issued: the server processed it.
-	if got[1].IssuedToken == "" || s.issuedCount() != 2 {
-		t.Fatalf("lost request = %+v with %d ID-JAGs issued, want it issued", got[1], s.issuedCount())
+	if got[2].IssuedToken == "" || s.issuedCount() != 2 {
+		t.Fatalf("lost request = %+v with %d ID-JAGs issued, want it issued", got[2], s.issuedCount())
+	}
+	if p := ft.Pending(identityharness.KindIDJAG); len(p) != 0 {
+		t.Fatalf("Pending = %q after the faults applied, want none", p)
 	}
 	// The redemption fault is still queued for its own kind.
 	if status, err := post(t, client, s.endpoint, url.Values{"grant_type": {grantJWTBearer}, "assertion": {"jag"}}); err != nil || status != http.StatusServiceUnavailable {
 		t.Fatalf("faulted redemption = %d, %v; want 503", status, err)
+	}
+}
+
+// TestExchangeFaultTransportReplacesResponses: an exchange transport faults
+// every token exchange as one kind, and ReplaceNextResponse replaces only a
+// 200 answer, recording any other as forwarded.
+func TestExchangeFaultTransportReplacesResponses(t *testing.T) {
+	s := startTokenServer(t)
+	ft := identityharness.NewExchangeFaultTransport(s.client.Transport, s.endpoint)
+	client := &http.Client{Transport: ft}
+	replaced := func([]byte) ([]byte, error) { return []byte(`{"access_token":"replaced"}`), nil }
+
+	ft.ReplaceNextResponse(identityharness.KindExchange, replaced)
+	resp, err := client.PostForm(s.endpoint, url.Values{"grant_type": {grantTokenExchange}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(body) != `{"access_token":"replaced"}` || resp.ContentLength != int64(len(body)) {
+		t.Fatalf("replaced answer = %s (length %d), want the replacement", body, resp.ContentLength)
+	}
+	s.revoke()
+	ft.ReplaceNextResponse(identityharness.KindExchange, replaced)
+	if status, err := post(t, client, s.endpoint, idjagForm()); err != nil || status != http.StatusBadRequest {
+		t.Fatalf("refused exchange = %d, %v; want the server's 400", status, err)
+	}
+	if status, err := post(t, client, s.endpoint, url.Values{"grant_type": {grantJWTBearer}}); err != nil || status != http.StatusBadRequest {
+		t.Fatalf("redemption = %d, %v", status, err)
+	}
+	got := ft.Requests()
+	if len(got) != 3 || got[0].Kind != identityharness.KindExchange || got[0].Fault != identityharness.FaultReplaced || got[0].IssuedToken == "" ||
+		got[1].Kind != identityharness.KindExchange || got[1].Fault != identityharness.FaultForwarded || got[1].Reason != "revoked" ||
+		got[2].Kind != "" || got[2].GrantType != grantJWTBearer {
+		t.Fatalf("requests = %+v, want a replaced exchange, a refused one recorded as forwarded, and a redemption of no kind", got)
+	}
+	if p := ft.Pending(identityharness.KindExchange); len(p) != 0 {
+		t.Fatalf("Pending = %q, want the refused exchange to have used the fault", p)
 	}
 }
 
