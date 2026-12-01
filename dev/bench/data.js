@@ -426056,6 +426056,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796122860825,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fbbbcd29dfdda7f42a4f0585df982976b1d3b75d",
+          "message": "feat(deploy): deliver mecak8s audit records to storage it cannot change (#3077)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T06:00:46-05:00",
+          "tree_id": "bdd6710dc95c84d23364121aed89f7f9f0b53560",
+          "url": "https://github.com/stacklok/mecatl/commit/fbbbcd29dfdda7f42a4f0585df982976b1d3b75d"
+        },
+        "date": 1796123614289,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -614400,6 +614434,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796123610057,
+  "lastUpdate": 1796123615086,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
