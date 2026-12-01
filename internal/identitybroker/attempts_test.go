@@ -61,6 +61,7 @@ func TestMemoryAttemptsMatchTheCall(t *testing.T) {
 		{"server", func(c *callKey) { c.server = "calendar" }},
 		{"tool", func(c *callKey) { c.tool = "github.create_pull_request" }},
 		{"arguments hash", func(c *callKey) { c.argumentsSHA256 = strings.Repeat("cd", 32) }},
+		{"tool call ID", func(c *callKey) { c.toolCallID = "toolu_2" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAttemptLedger()

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"strconv"
 	"strings"
 
@@ -620,7 +621,13 @@ func (h *HTTPHandler) getSession(w http.ResponseWriter, r *http.Request) {
 // optional incarnation and tool_call_id query parameters of the
 // transcript_point feature.
 func (h *HTTPHandler) getSessionTranscript(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	// URL.Query drops a pair it cannot decode, which would read a malformed
+	// reference as none and return the whole transcript.
+	q, err := neturl.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "malformed query string")
+		return
+	}
 	ref, err := transcriptReference(q.Get("incarnation"), q.Get("tool_call_id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

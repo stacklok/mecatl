@@ -299,6 +299,34 @@ func TestEventLogDeletedWithSessionOnlyForTheStoresOwnLog(t *testing.T) {
 	}
 }
 
+// TestABuildFollowsArchivesOnlyInALogDeletedWithItsSession pins the flag a
+// real Build gives the server: on for a JSONL store, which is its own event
+// log, and off for the in-memory store and for a log behind --event-log-url,
+// which outlive a deleted session.
+func TestABuildFollowsArchivesOnlyInALogDeletedWithItsSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg  func() Config
+		want bool
+	}{
+		"in-memory store":            {cfg: func() Config { return Config{} }},
+		"jsonl store":                {cfg: func() Config { return Config{StoreDir: t.TempDir()} }, want: true},
+		"jsonl store, event log URL": {cfg: func() Config { return Config{StoreDir: t.TempDir(), EventLogURL: "127.0.0.1:7444"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := tc.cfg()
+			cfg.UseMock, cfg.NoSoul, cfg.Workspace = true, true, t.TempDir()
+			built, err := buildIsolated(t, context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			defer built.Close()
+			if built.eventLogDeletedWithSession != tc.want {
+				t.Fatalf("EventLogDeletedWithSession = %v, want %v", built.eventLogDeletedWithSession, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateDriverConfigRejectsMemoryDirectoryCollisions(t *testing.T) {
 	dir := t.TempDir()
 	if err := validateDriverConfig(Config{MemoryDir: dir, UserModelDir: dir}); err == nil {

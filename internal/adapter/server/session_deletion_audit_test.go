@@ -2,8 +2,11 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/stacklok/toolhive-core/audit"
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
@@ -185,4 +188,65 @@ func TestRetentionRecordsEachSweptKindWithItsReason(t *testing.T) {
 	if got != len(want) {
 		t.Fatalf("%d deletion records, want %d", got, len(want))
 	}
+}
+
+// stalledAuditWriter holds every write until release is closed.
+type stalledAuditWriter struct{ release chan struct{} }
+
+func (w stalledAuditWriter) AppendEvent(ctx context.Context, _ *audit.AuditEvent) error {
+	select {
+	case <-w.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// TestADeleteNeverWaitsOnTheAuditDestination pins that a delete finishes
+// while the audit destination is stalled and the recorder's queue is full:
+// the deletion record is dropped and reported, and the delete is not held
+// back for it.
+func TestADeleteNeverWaitsOnTheAuditDestination(t *testing.T) {
+	w := stalledAuditWriter{release: make(chan struct{})}
+	diag := &recordingDiagnostics{}
+	rec := apiaudit.New(w, apiaudit.Origin{}, diag)
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(w.release)
+		}
+	}
+	t.Cleanup(release)
+	svc := newIdentityBrokerService(t, newRecordingBroker(), mockllm.New(), func(cfg *server.Config) {
+		cfg.LocalStorageMaintenanceSingleWriter = true
+		cfg.Audit = rec
+	})
+	ctx := aliceContext(t)
+	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Far more than the queue holds, so it is full whatever its size.
+	for range 4096 {
+		rec.APIRequest(apiaudit.Request{Outcome: audit.OutcomeSuccess})
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.DeleteSession(ctx, sess.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete waited on a stalled audit destination")
+	}
+	if _, err := svc.GetSession(ctx, sess.ID); !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("after the delete, GetSession = %v, want not found", err)
+	}
+	if !diag.contains(apiaudit.TypeSessionDeleted) {
+		t.Fatal("the dropped deletion record was not reported")
+	}
+	release()
+	rec.Close(t.Context())
 }

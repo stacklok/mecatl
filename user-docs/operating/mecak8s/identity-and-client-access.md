@@ -809,7 +809,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 The response's `point` names the message that made the call, in the transcript
-or in the compaction archive that removed it, or says it is no longer kept. A
+or in the compaction archive that removed it. Otherwise it says the call is no
+longer kept, or that the ID is ambiguous because more than one call used it. A
 helper's compaction archive is not kept, so a helper's call that compaction
 removed answers `not_kept`.
 Only the owner can read it; anyone else gets `404`. The transcript is context,

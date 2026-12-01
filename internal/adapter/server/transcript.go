@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -53,6 +55,10 @@ const (
 	// PointOtherIncarnation: the session has another incarnation, so the
 	// transcript shows no conversation.
 	PointOtherIncarnation = "other_incarnation"
+	// PointAmbiguous: more than one message the server can see made a call
+	// with this ID, so the reference names none of them; MessageIndex is
+	// unset.
+	PointAmbiguous = "ambiguous"
 )
 
 // TranscriptPoint is where the referenced tool call was found.
@@ -108,72 +114,126 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 		return t, err
 	}
 	if ref.Incarnation != "" && ref.Incarnation != sess.Incarnation() {
-		return &SessionTranscript{
-			SessionID: sess.ID, Activity: t.Activity,
-			Point: &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointOtherIncarnation},
-		}, nil
+		return otherIncarnation(t, ref), nil
 	}
 	if ref.ToolCallID == "" {
 		return t, nil
 	}
-	t.Point = &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointNotKept}
-	if i := callIndex(t.Messages, ref.ToolCallID); i >= 0 {
-		t.Point.Status, t.Point.MessageIndex = PointInTranscript, i
-		return t, nil
-	}
-	archived, i, err := s.archivedCall(ctx, sess.ID, ref.ToolCallID)
+	calls := map[callContent]bool{}
+	inTranscript := callsIn(t.Messages, ref.ToolCallID, calls)
+	archives, err := s.scanArchives(ctx, sess.ID, ref.ToolCallID, calls)
 	if err != nil {
 		// A failed read is not evidence the call is not kept: the caller
 		// retries rather than taking not_kept as the answer.
 		return nil, fmt.Errorf("%w: compaction archive storage unavailable", ErrInternal)
 	}
-	if i >= 0 {
-		t.Point.Status, t.Point.MessageIndex, t.Point.ArchivedMessages = PointInCompactionArchive, i, archived
+	if archives.read {
+		// The archives were read by session ID alone. A session deleted
+		// and created again meanwhile has a new incarnation, and its log
+		// may be what the read saw.
+		again, err := s.cfg.Store.Load(ctx, sess.ID)
+		switch {
+		case errors.Is(err, port.ErrSessionNotFound):
+			return nil, fmt.Errorf("%w: %q", ErrNotFound, sess.ID)
+		case err != nil:
+			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "session transcript reload failed", "session", sess.ID, "error", err)
+			return nil, fmt.Errorf("%w: transcript storage unavailable", ErrInternal)
+		case again == nil || again.Incarnation() != sess.Incarnation():
+			return otherIncarnation(t, ref), nil
+		}
+	}
+	t.Point = &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointNotKept}
+	switch {
+	case len(inTranscript) > 1 || archives.repeated || len(calls) > 1:
+		t.Point.Status = PointAmbiguous
+	case len(inTranscript) == 1:
+		t.Point.Status, t.Point.MessageIndex = PointInTranscript, inTranscript[0]
+	case archives.index >= 0:
+		t.Point.Status, t.Point.MessageIndex, t.Point.ArchivedMessages = PointInCompactionArchive, archives.index, archives.messages
 	}
 	return t, nil
 }
 
-// archivedCall returns the projected messages of the first compaction archive
-// in id's event log that holds call, and the index of the message that made
-// it; -1 when none does. Each archive holds the whole history its compaction
-// replaced, so any archive that holds the call holds the message that made
-// it; the first one is returned. The event log is optional, so a deployment
-// without one, or with one that outlives its sessions, answers -1: the point
-// is not kept. A log that fails to read returns the error.
+// otherIncarnation is the answer to a reference to another incarnation of
+// the session t shows: the point, and no conversation.
+func otherIncarnation(t *SessionTranscript, ref TranscriptReference) *SessionTranscript {
+	return &SessionTranscript{
+		SessionID: t.SessionID, Activity: t.Activity,
+		Point: &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointOtherIncarnation},
+	}
+}
+
+// archiveScan is what the compaction archives in a session's event log say
+// about one tool call.
+type archiveScan struct {
+	// read reports that the event log was read.
+	read bool
+	// messages is the first archive that holds the call, and index the
+	// message in it that made the call; -1 when no archive holds it.
+	messages []session.Message
+	index    int
+	// repeated reports that one archive holds two messages that made the
+	// call.
+	repeated bool
+}
+
+// scanArchives reads the compaction archives in id's event log for call,
+// adding the content of each call it finds to calls. Each archive holds the
+// whole history its compaction replaced, so the same call can appear in
+// several archives and in the transcript; its content tells those copies
+// from another call that reused its ID. The event log is optional, so a
+// deployment without one, or with one that outlives its sessions, reads
+// nothing. A log that fails to read returns the error.
 //
 // Shortcut: a helper's compaction archive is not kept in its event log, so a
 // helper's call that compaction removed answers not kept; removed by #3075.
-func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int, error) {
+func (s *Service) scanArchives(ctx context.Context, id session.SessionID, call session.ToolCallID, calls map[callContent]bool) (archiveScan, error) {
+	scan := archiveScan{index: -1}
 	if s.cfg.EventLog == nil || !s.cfg.EventLogDeletedWithSession {
-		return nil, -1, nil
+		return scan, nil
 	}
+	scan.read = true
 	for ev, err := range s.cfg.EventLog.Read(ctx, id) {
 		if err != nil {
 			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "compaction archive read failed", "session", id, "error", err)
-			return nil, -1, err
+			return scan, err
 		}
 		if ev.Type != session.EvCompactionArchive || ev.CompactionArchive == nil {
 			continue
 		}
 		messages := transcriptMessages(ev.CompactionArchive.Replaced)
-		if i := callIndex(messages, call); i >= 0 {
-			return messages, i, nil
+		found := callsIn(messages, call, calls)
+		scan.repeated = scan.repeated || len(found) > 1
+		if len(found) > 0 && scan.index < 0 {
+			scan.messages, scan.index = messages, found[0]
 		}
 	}
-	return nil, -1, nil
+	return scan, nil
 }
 
-// callIndex returns the index of the message in messages that made call, or
-// -1.
-func callIndex(messages []session.Message, call session.ToolCallID) int {
+// callContent is what a tool call asked for: two calls with one ID and
+// different content are different calls.
+type callContent struct{ name, args, item string }
+
+// callsIn returns the indexes of the messages in messages that made call,
+// adding the content of each to calls.
+func callsIn(messages []session.Message, call session.ToolCallID, calls map[callContent]bool) []int {
+	var found []int
 	for i, m := range messages {
 		for _, c := range m.ToolCalls {
-			if c.ID == call {
-				return i
+			if c.ID != call {
+				continue
 			}
+			found = append(found, i)
+			var args bytes.Buffer
+			if json.Compact(&args, c.Args) != nil {
+				args.Reset()
+				args.Write(c.Args)
+			}
+			calls[callContent{name: c.Name, args: args.String(), item: c.ItemID}] = true
 		}
 	}
-	return -1
+	return found
 }
 
 func (s *Service) transcriptFromSession(sess *session.Session) (*SessionTranscript, error) {

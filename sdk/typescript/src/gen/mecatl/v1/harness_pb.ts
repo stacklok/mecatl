@@ -1287,7 +1287,9 @@ export type TranscriptPoint = Message<"mecatl.v1.TranscriptPoint"> & {
    *     can follow holds it. An event log that fails to read returns
    *     INTERNAL instead, to retry;
    *   "other_incarnation": the session has another incarnation, so the
-   *     response shows no conversation.
+   *     response shows no conversation;
+   *   "ambiguous": more than one message the server can see made a call
+   *     with this ID, so the reference names none of them.
    *
    * @generated from field: string status = 2;
    */
@@ -1295,7 +1297,8 @@ export type TranscriptPoint = Message<"mecatl.v1.TranscriptPoint"> & {
 
   /**
    * message_index is the index of the message that made the call, in messages
-   * or archived_messages as status says; zero otherwise.
+   * or archived_messages as status says; zero otherwise. JSON omits a zero
+   * index, so an absent message_index means 0.
    *
    * @generated from field: int32 message_index = 3;
    */

@@ -2963,10 +2963,13 @@ type TranscriptPoint struct {
 	//	  can follow holds it. An event log that fails to read returns
 	//	  INTERNAL instead, to retry;
 	//	"other_incarnation": the session has another incarnation, so the
-	//	  response shows no conversation.
+	//	  response shows no conversation;
+	//	"ambiguous": more than one message the server can see made a call
+	//	  with this ID, so the reference names none of them.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	// message_index is the index of the message that made the call, in messages
-	// or archived_messages as status says; zero otherwise.
+	// or archived_messages as status says; zero otherwise. JSON omits a zero
+	// index, so an absent message_index means 0.
 	MessageIndex int32 `protobuf:"varint,3,opt,name=message_index,json=messageIndex,proto3" json:"message_index,omitempty"`
 	// archived_messages are the human-display projection of the compaction
 	// archive that holds the call, for status "compaction_archive" only. The

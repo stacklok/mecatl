@@ -1627,6 +1627,9 @@ type Built struct {
 	// sessions in the server's default mode (yolo); other modes keep it enforcing.
 	GuardrailsAdvisory bool
 	Close              func()
+	// eventLogDeletedWithSession is the value Build gave the server's
+	// EventLogDeletedWithSession, kept for tests of a real build.
+	eventLogDeletedWithSession bool
 }
 
 // MountMCPBrokerHandlers mounts the complete fixed broker bundle on a
@@ -2290,6 +2293,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		commandConnClose()
 		return nil, err
 	}
+	logDeletedWithSession := eventLogDeletedWithSession(store, eventLog)
 	if err := requireAtomicSessionCreate(cfg, store); err != nil {
 		storeClose()
 		commandConnClose()
@@ -3014,7 +3018,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		// leaves it nil unless --event-log-url is set. Diagnostics is the same sink the rest of the build
 		// uses, for the best-effort Append-failure WARN.
 		EventLog:                   eventLog,
-		EventLogDeletedWithSession: eventLogDeletedWithSession(store, eventLog),
+		EventLogDeletedWithSession: logDeletedWithSession,
 		Diagnostics:                cfg.diag(),
 		// Verdict replay: repopulate the in-memory learned-rule
 		// store from the durable EventLog's allow-always verdicts when a session is
@@ -3183,7 +3187,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		diag.Log(ctx, port.LevelWarn, "durable automatic reservation reconciliation unavailable")
 	})
 	attempts = startAttemptRecovery(ctx, cfg, reg, store, eventLog, assets.attemptRepository, assets.reflectionRepository, assets, placementProvider, placementScope)
-	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
+	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), eventLogDeletedWithSession: logDeletedWithSession, Close: closeAll}, nil
 }
 
 // resolveAgentSeam resolves the agent-definition registry from cfg: the

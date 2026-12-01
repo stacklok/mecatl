@@ -135,12 +135,14 @@ unchanged; feature discovery is not authorization.
 
 `GET /v1/sessions/{id}/transcript` takes an identity-broker audit record's
 `incarnation` and `tool_call_id` as query parameters and answers with `point`,
-whose `status` is `transcript`, `compaction_archive`, `not_kept`, or
-`other_incarnation`, as the
-[gRPC contract](grpc-api.md#transcript-at-an-audit-reference) defines. Clients
+whose `status` is `transcript`, `compaction_archive`, `not_kept`,
+`other_incarnation`, or `ambiguous`, as the
+[gRPC contract](grpc-api.md#transcript-at-an-audit-reference) defines. The JSON
+omits a zero `point.message_index`, so an absent index means `0`. Clients
 **MUST** require `transcript_point` in `GET /v1/compatibility` `features`
 before relying on it: an older server ignores the parameters. A malformed
-value, or `tool_call_id` without `incarnation`, returns `400`, and an event
+value, a query string that does not decode, or `tool_call_id` without
+`incarnation`, returns `400`, and an event
 log that fails to read returns `500`, to retry; another caller gets `404`, as
 without a reference.
 

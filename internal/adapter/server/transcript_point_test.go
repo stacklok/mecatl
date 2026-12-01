@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -181,17 +182,180 @@ func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 }
 
 // TestAFailedArchiveReadIsNotNotKept pins that an event log that fails to
-// read fails the read, so the caller retries, rather than answering not_kept,
-// which says the call is gone. A call the transcript holds needs no archive.
+// read fails a reference read, so the caller retries, rather than answering
+// not_kept, which says the call is gone. A call the transcript holds fails
+// too: without the archives, the server cannot tell that no other call used
+// its ID. A read without a reference does not read the archives.
 func TestAFailedArchiveReadIsNotNotKept(t *testing.T) {
 	f := newPointFixture(t, failingLog)
-	got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{ToolCallID: "toolu_compacted"})
-	if got != nil || !errors.Is(err, server.ErrInternal) {
-		t.Fatalf("read with a failing event log = (%+v, %v), want an internal error", got, err)
+	for _, call := range []session.ToolCallID{"toolu_compacted", "toolu_now"} {
+		got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{ToolCallID: call})
+		if got != nil || !errors.Is(err, server.ErrInternal) {
+			t.Fatalf("read of %s with a failing event log = (%+v, %v), want an internal error", call, got, err)
+		}
 	}
-	got, err = f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{ToolCallID: "toolu_now"})
-	if err != nil || got.Point == nil || got.Point.Status != server.PointInTranscript {
-		t.Fatalf("read of a call in the transcript = (%+v, %v), want it found", got, err)
+	if got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{}); err != nil || len(got.Messages) != 3 {
+		t.Fatalf("read without a reference = (%+v, %v), want the transcript", got, err)
+	}
+}
+
+// newArchivedPointService is Alice's session "pointed" whose transcript is
+// current and whose event log, deleted with the session, holds a
+// compaction archive of each of archives. wrap, when set, wraps that log.
+func newArchivedPointService(t *testing.T, current []session.Message, archives [][]session.Message, wrap func(*memstore.Store, port.EventLog) port.EventLog) pointFixture {
+	t.Helper()
+	ctx := context.Background()
+	store := memstore.New()
+	sess := session.New("pointed", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/workspace", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1, 0))
+	if err := sess.RestoreLabels(pointAlice, session.Authority{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.SeedHistory(current); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	mem := memstore.NewEventLog()
+	for _, replaced := range archives {
+		if err := mem.Append(ctx, sess.ID, session.Event{Type: session.EvCompactionArchive, CompactionArchive: &session.CompactionArchivePayload{Replaced: replaced}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log port.EventLog = mem
+	if wrap != nil {
+		log = wrap(store, mem)
+	}
+	svc, err := newPlacementTestService(server.Config{
+		Engine:                     agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
+		Store:                      store,
+		EventLog:                   log,
+		EventLogDeletedWithSession: true,
+		OwnershipEnforced:          true,
+		Diagnostics:                &recordingDiagnostics{},
+		Now:                        func() time.Time { return time.Unix(1, 0) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pointFixture{svc: svc, sess: sess, ctx: session.WithPrincipal(ctx, pointAlice)}
+}
+
+// argsTurn is callTurn with the call's arguments.
+func argsTurn(id session.ToolCallID, text, args string) []session.Message {
+	turn := callTurn(id, text)
+	turn[0].ToolCalls[0].Args = json.RawMessage(args)
+	return turn
+}
+
+// TestARepeatedToolCallIDIsAmbiguous pins that a reference whose tool-call
+// ID more than one call used names none of them, while the same call seen
+// in the transcript and in an archive of the history before it is one call.
+func TestARepeatedToolCallIDIsAmbiguous(t *testing.T) {
+	prompt := []session.Message{session.NewUserMessage("look it up")}
+	cat := func(parts ...[]session.Message) []session.Message {
+		var all []session.Message
+		for _, p := range parts {
+			all = append(all, p...)
+		}
+		return all
+	}
+	for name, tc := range map[string]struct {
+		current  []session.Message
+		archives [][]session.Message
+		status   string
+		index    int
+	}{
+		"twice in the transcript": {
+			current: cat(prompt, argsTurn("toolu_x", "first", `{"q":"a"}`), argsTurn("toolu_x", "second", `{"q":"b"}`)),
+			status:  server.PointAmbiguous,
+		},
+		"twice in one archive": {
+			current:  cat(prompt, callTurn("toolu_now", "now")),
+			archives: [][]session.Message{cat(prompt, argsTurn("toolu_x", "first", `{"q":"a"}`), argsTurn("toolu_x", "second", `{"q":"a"}`))},
+			status:   server.PointAmbiguous,
+		},
+		// A live call with the same ID as a different, compacted one must
+		// not hide it.
+		"in the transcript and, as another call, in an archive": {
+			current:  cat(prompt, argsTurn("toolu_x", "later", `{"q":"b"}`)),
+			archives: [][]session.Message{cat(prompt, argsTurn("toolu_x", "earlier", `{"q":"a"}`))},
+			status:   server.PointAmbiguous,
+		},
+		// Compaction keeps a tail, and its archive holds the whole history
+		// it replaced, so the kept call is in both: one call.
+		"in the transcript and, as the same call, in an archive": {
+			current:  cat(prompt, argsTurn("toolu_x", "kept", `{"q": "a"}`)),
+			archives: [][]session.Message{cat(prompt, argsTurn("toolu_x", "kept", `{"q":"a"}`))},
+			status:   server.PointInTranscript, index: 1,
+		},
+		"in two archives, as the same call": {
+			current: cat(prompt, callTurn("toolu_now", "now")),
+			archives: [][]session.Message{
+				cat(prompt, argsTurn("toolu_x", "kept", `{"q":"a"}`)),
+				cat(prompt, argsTurn("toolu_x", "kept", `{"q":"a"}`), prompt),
+			},
+			status: server.PointInCompactionArchive, index: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newArchivedPointService(t, tc.current, tc.archives, nil)
+			got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{Incarnation: f.sess.Incarnation(), ToolCallID: "toolu_x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := got.Point; p == nil || p.Status != tc.status || p.MessageIndex != tc.index {
+				t.Fatalf("point = %+v, want %s at %d", p, tc.status, tc.index)
+			}
+		})
+	}
+}
+
+// recreatingLog deletes the session, and saves a new one under its ID when
+// recreate is set, as a read of its log begins: the race between a
+// transcript read and a delete.
+type recreatingLog struct {
+	port.EventLog
+	store    *memstore.Store
+	recreate bool
+}
+
+func (l recreatingLog) Read(ctx context.Context, id session.SessionID) iter.Seq2[session.Event, error] {
+	if err := l.store.Delete(ctx, id); err != nil {
+		panic(err)
+	}
+	if l.recreate {
+		again := session.New(id, session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/workspace", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(2, 0))
+		if err := again.RestoreLabels(pointAlice, session.Authority{}); err != nil {
+			panic(err)
+		}
+		if err := l.store.Save(ctx, again); err != nil {
+			panic(err)
+		}
+	}
+	return l.EventLog.Read(ctx, id)
+}
+
+// TestAnArchiveReadRacingADeleteShowsNoOtherConversation pins that the
+// archives, read by session ID after the incarnation was checked, never
+// answer for a session deleted, or deleted and created again, meanwhile.
+func TestAnArchiveReadRacingADeleteShowsNoOtherConversation(t *testing.T) {
+	current := append([]session.Message{session.NewUserMessage("now")}, callTurn("toolu_now", "now")...)
+	archive := append([]session.Message{session.NewUserMessage("look it up")}, callTurn("toolu_compacted", "earlier")...)
+	for _, recreate := range []bool{false, true} {
+		f := newArchivedPointService(t, current, [][]session.Message{archive}, func(store *memstore.Store, log port.EventLog) port.EventLog {
+			return recreatingLog{EventLog: log, store: store, recreate: recreate}
+		})
+		got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{Incarnation: f.sess.Incarnation(), ToolCallID: "toolu_compacted"})
+		if !recreate {
+			if got != nil || !errors.Is(err, server.ErrNotFound) {
+				t.Fatalf("read racing a delete = (%+v, %v), want not found", got, err)
+			}
+			continue
+		}
+		if err != nil || got.Point == nil || got.Point.Status != server.PointOtherIncarnation || len(got.Messages) != 0 || got.Point.ArchivedMessages != nil {
+			t.Fatalf("read racing a delete and re-creation = (%+v, %v), want another incarnation and no conversation", got, err)
+		}
 	}
 }
 
@@ -269,6 +433,9 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 		"incarnation=" + string(f.sess.Incarnation()) + "&tool_call_id=toolu%01",
 		"tool_call_id=toolu_now",
 		"incarnation=inc_earlier",
+		// A pair that does not decode is not an absent reference.
+		"incarnation=%zz&tool_call_id=toolu_now",
+		"incarnation=%zz",
 	} {
 		bad := get(query)
 		_ = bad.Body.Close()
