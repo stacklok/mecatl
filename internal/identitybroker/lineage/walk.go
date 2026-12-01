@@ -132,7 +132,7 @@ func (x *Index) fromRecord(t *Trail, id string) (*event, error) {
 		t.Creation, t.Session = x.creation(id, "", "")
 	case ev.Type == ib.TypeDelegation:
 		var receiving string
-		t.Delegation, receiving = x.delegationChain(id, "", "")
+		t.Delegation, receiving = x.delegationChain(id, "", "", "")
 		x.disagreements(t)
 		if len(t.Delegation.Links) == 0 {
 			// The start record itself could not be read.
@@ -198,7 +198,7 @@ func (x *Index) decisionFor(jti, op string) (*event, *Stop) {
 	}
 	if key != "" {
 		if u := x.unreadable(ib.TypeToolDecision, key); len(u) != 0 {
-			_, stop := x.lookup(u[0], ib.TypeToolDecision)
+			stop := x.unreadableStop(u[0], ib.TypeToolDecision)
 			stop.Detail += fmt.Sprintf("; it may be a decision of %s %q", what, key)
 			return nil, stop
 		}
@@ -281,7 +281,7 @@ func (x *Index) fromCall(t *Trail, ev *event) {
 	l := d.Lineage
 	switch {
 	case l.DelegationRecord != "":
-		t.Delegation, _ = x.delegationChain(l.DelegationRecord, l.Run, ev.Subjects[ib.SubjectAgentSPIFFEID])
+		t.Delegation, _ = x.delegationChain(l.DelegationRecord, l.Delegation, l.Run, ev.Subjects[ib.SubjectAgentSPIFFEID])
 		x.disagreements(t)
 	case l.Delegation != "":
 		t.Delegation = incomplete(l.Run, &Stop{Record: ev.AuditID, Reason: ReasonUnresolved,
@@ -322,7 +322,7 @@ func (x *Index) fromAgent(t *Trail, spiffeID string) {
 	}
 	t.Session = &Session{Stop: &Stop{Reason: ReasonUnresolved, Detail: agentOnly}}
 	if u := x.unreadable(ib.TypeInstanceRegistered, spiffeID); len(u) != 0 {
-		_, stop := x.lookup(u[0], ib.TypeInstanceRegistered)
+		stop := x.unreadableStop(u[0], ib.TypeInstanceRegistered)
 		stop.Detail += "; it may be the agent's latest registration"
 		t.Creation = incomplete("", stop)
 		return
@@ -443,12 +443,14 @@ func (x *Index) registrationLink(id string, seen map[string]bool) (Link, *event,
 }
 
 // delegationChain walks the delegation chain from delegation record id up
-// to a root run or a stand-in mark. run and agent, when set, are the run
-// that acts under it and that run's agent, which must be its receiving run
-// and agent; each parent delegation must likewise receive the run, and the
-// agent, that delegated. It returns the receiving instance's registration
-// record of the first delegation.
-func (x *Index) delegationChain(id, run, agent string) (*Chain, string) {
+// to a root run or a stand-in mark. delegation, run, and agent, when set,
+// are the delegation a call names, the run that acts under it, and that
+// run's agent, which must be its ID and its receiving run and agent; each
+// parent delegation must likewise receive the run, and the agent, that
+// delegated. Each delegation's receiving registration, when it names one
+// the walk can read, must register its receiving agent. It returns the
+// receiving instance's registration record of the first delegation.
+func (x *Index) delegationChain(id, delegation, run, agent string) (*Chain, string) {
 	c := &Chain{Run: run, Links: []Link{}}
 	seen := map[string]bool{}
 	var receiving string
@@ -466,6 +468,17 @@ func (x *Index) delegationChain(id, run, agent string) (*Chain, string) {
 		case agent != "" && link.ReceivingAgent != agent:
 			stop = &Stop{Record: id, Reason: ReasonMalformed,
 				Detail: fmt.Sprintf("the delegation's receiving agent is %q, not %q, the agent of the run that acts under it", link.ReceivingAgent, agent)}
+		case delegation != "" && link.Delegation != delegation:
+			stop = &Stop{Record: id, Reason: ReasonMalformed,
+				Detail: fmt.Sprintf("the record reports delegation %q, but the call names delegation %q", link.Delegation, delegation)}
+		default:
+			if reg := d.Lineage.Receiving.Registration; reg != "" {
+				if rev, _, rstop := x.registration(reg); rstop == nil && rev.Subjects[ib.SubjectAgentSPIFFEID] != link.ReceivingAgent {
+					stop = &Stop{Record: id, Reason: ReasonMalformed,
+						Detail: fmt.Sprintf("its receiving registration %s registers agent %q, not its receiving agent %q",
+							reg, rev.Subjects[ib.SubjectAgentSPIFFEID], link.ReceivingAgent)}
+				}
+			}
 		}
 		if stop != nil {
 			c.End, c.Stop = EndIncomplete, stop
@@ -489,7 +502,7 @@ func (x *Index) delegationChain(id, run, agent string) (*Chain, string) {
 			c.RunOwner = &Identity{Issuer: ev.Subjects[ib.SubjectRunOwnerIssuer], ID: owner, Provenance: provenanceOf(ev, ib.SubjectRunOwnerID)}
 			return c, receiving
 		case d.Lineage.ParentDelegationRecord != "":
-			id, run, agent = d.Lineage.ParentDelegationRecord, d.Lineage.Delegating.Run, d.Lineage.Delegating.SPIFFEID
+			id, delegation, run, agent = d.Lineage.ParentDelegationRecord, "", d.Lineage.Delegating.Run, d.Lineage.Delegating.SPIFFEID
 		default:
 			c.End, c.RootRun = EndRoot, d.Lineage.Delegating.Run
 			return c, receiving

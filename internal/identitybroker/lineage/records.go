@@ -121,6 +121,28 @@ func (x *Index) lookup(id, typ string) (*event, *Stop) {
 	return e.ev, nil
 }
 
+// unreadableStop returns where and why a walk cannot read record id as a
+// successful broker record of type typ, data included; nil when it can.
+func (x *Index) unreadableStop(id, typ string) *Stop {
+	switch typ {
+	case ib.TypeInstanceRegistered:
+		_, _, stop := x.registration(id)
+		return stop
+	case ib.TypeDelegation:
+		_, _, stop := x.delegation(id)
+		return stop
+	}
+	ev, stop := x.lookup(id, typ)
+	if stop != nil {
+		return stop
+	}
+	var d callData
+	if err := decode(ev, &d); err != nil {
+		return &Stop{Record: id, Reason: ReasonMalformed, Detail: err.Error()}
+	}
+	return nil
+}
+
 // notAnEvent is the detail of a record that is valid JSON but not an audit
 // event, for decode error err.
 func notAnEvent(err error) string {

@@ -67,8 +67,11 @@ type entry struct {
 	// line is the line of a torn record or of one that is not an audit
 	// event, which unreadable searches.
 	line []byte
-	// conflict reports that two different records have this AuditID.
+	// conflict reports that two different records have this AuditID, and
+	// alts holds the text of each version after the first, so a search of
+	// the conflicting versions does not depend on which arrived first.
 	conflict bool
+	alts     [][]byte
 }
 
 // Index holds audit records by AuditID. Add or Read records from every
@@ -204,10 +207,20 @@ func (x *Index) put(id string, e *entry) {
 	switch {
 	case !ok, old.torn && !e.torn:
 		x.records[id] = e
-	case e.torn, old.conflict:
-	case !reflect.DeepEqual(old.raw, e.raw):
+	case e.torn, reflect.DeepEqual(old.raw, e.raw):
+	default:
 		old.conflict = true
+		old.alts = append(old.alts, e.text())
 	}
+}
+
+// text returns e's line, or its decoded line written again.
+func (e *entry) text() []byte {
+	if e.line != nil {
+		return e.line
+	}
+	b, _ := json.Marshal(e.raw)
+	return b
 }
 
 // rolledBack returns the AuditID of the broker refusal that rolled record
@@ -233,31 +246,36 @@ func (x *Index) rolledBack(id string) string {
 
 // unreadable returns, in AuditID order, the records a walk cannot read that
 // may be of type typ and name each of values, as far as their text shows:
-// torn lines, lines that are not audit events, and AuditIDs two different
-// records share. Rolled-back records are left out. A walk looking for such
-// a record cannot tell whether one of these is it.
+// torn lines, lines that are not audit events, AuditIDs two different
+// records share (any version), and successful broker records of type typ
+// whose data does not parse. Rolled-back records are left out. A walk
+// looking for such a record cannot tell whether one of these is it.
 func (x *Index) unreadable(typ string, values ...string) []string {
 	typeField := regexp.MustCompile(`"type"\s*:\s*"` + regexp.QuoteMeta(typ) + `"`)
 	var ids []string
 	for id, e := range x.records {
-		text := e.line
+		var texts [][]byte
 		switch {
 		case x.rolledBack(id) != "":
 			continue
 		case e.conflict:
-			text, _ = json.Marshal(e.raw)
-		case e.ev != nil:
+			texts = append([][]byte{e.text()}, e.alts...)
+		case e.ev == nil:
+			texts = [][]byte{e.line}
+		case e.ev.broker() && e.ev.Type == typ && e.ev.Outcome == string(ib.OutcomeSuccess) && x.unreadableStop(id, typ) != nil:
+			texts = [][]byte{e.text()}
+		default:
 			continue
 		}
-		if !typeField.Match(text) {
-			continue
-		}
-		named := true
-		for _, v := range values {
-			named = named && bytes.Contains(text, []byte(`"`+v+`"`))
-		}
-		if named {
-			ids = append(ids, id)
+		for _, text := range texts {
+			named := typeField.Match(text)
+			for _, v := range values {
+				named = named && bytes.Contains(text, []byte(`"`+v+`"`))
+			}
+			if named {
+				ids = append(ids, id)
+				break
+			}
 		}
 	}
 	slices.Sort(ids)

@@ -666,7 +666,7 @@ func TestCyclesAndDeepChainsAreTruncated(t *testing.T) {
 				delegation = l.deleg(deleg{id: fmt.Sprintf("D%d", i), fromRun: run, from: fmt.Sprintf("ag_%d", i-1), toRun: next, to: agent, toRecord: parent, parent: delegation})
 				run = next
 			}
-			dec := l.call(call{agent: fmt.Sprintf("ag_%d", lineage.MaxLevels+extra), op: "op-deep", jti: "gw-deep", run: run, delegation: "Dn", delegationRecord: delegation, registration: parent})
+			dec := l.call(call{agent: fmt.Sprintf("ag_%d", lineage.MaxLevels+extra), op: "op-deep", jti: "gw-deep", run: run, delegation: fmt.Sprintf("D%d", lineage.MaxLevels+extra), delegationRecord: delegation, registration: parent})
 			trail := l.walk(lineage.Start{Record: dec})
 			if extra == 0 {
 				if !trail.Complete || len(trail.Creation.Links) != lineage.MaxLevels+1 || len(trail.Delegation.Links) != lineage.MaxLevels {
@@ -882,15 +882,103 @@ func TestTheFirstRegistrationMustBeOfTheActingAgent(t *testing.T) {
 	l := newLog(t)
 	tr := writeTree(l)
 	dec := l.call(call{agent: "ag_spec", op: "op-x", jti: "gw-x", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.reviewer})
-	d := l.deleg(deleg{id: "D9", fromRun: "R1", from: "ag_main", toRun: "R9", to: "ag_spec", toRecord: tr.reviewer})
-	for _, start := range []string{dec, d} {
-		trail := l.walk(lineage.Start{Record: start})
-		if s := trail.Creation.Stop; trail.Complete || s == nil || s.Record != tr.reviewer || s.Reason != lineage.ReasonMalformed ||
-			!strings.Contains(s.Detail, spiffe("ag_spec")) {
-			t.Fatalf("creation from %s = %+v, stop %+v; want malformed at %s, naming the acting agent", start, trail.Creation, s, tr.reviewer)
+	trail := l.walk(lineage.Start{Record: dec})
+	if s := trail.Creation.Stop; trail.Complete || s == nil || s.Record != tr.reviewer || s.Reason != lineage.ReasonMalformed ||
+		!strings.Contains(s.Detail, spiffe("ag_spec")) {
+		t.Fatalf("creation = %+v, stop %+v; want malformed at %s, naming the acting agent", trail.Creation, s, tr.reviewer)
+	}
+	if trail.Session == nil || trail.Session.Stop != trail.Creation.Stop {
+		t.Fatalf("session = %+v, want it stopped where the creation ancestry stopped", trail.Session)
+	}
+}
+
+// TestADelegationsReceivingRegistrationMustBeOfItsReceivingAgent: a
+// delegation, or a parent delegation, whose receiving registration is of
+// another agent than its receiving agent stops the chain at it; a
+// delegation start then stops both chains there.
+func TestADelegationsReceivingRegistrationMustBeOfItsReceivingAgent(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	start := l.deleg(deleg{id: "D9", fromRun: "R1", from: "ag_main", toRun: "R9", to: "ag_spec", toRecord: tr.reviewer})
+	trail := l.walk(lineage.Start{Record: start})
+	for _, c := range []*lineage.Chain{trail.Delegation, trail.Creation} {
+		if s := c.Stop; trail.Complete || s == nil || s.Record != start || s.Reason != lineage.ReasonMalformed || !strings.Contains(s.Detail, tr.reviewer) {
+			t.Fatalf("chain = %+v, stop %+v; want malformed at %s, naming %s", c, s, start, tr.reviewer)
 		}
-		if trail.Session == nil || trail.Session.Stop != trail.Creation.Stop {
-			t.Fatalf("session from %s = %+v, want it stopped where the creation ancestry stopped", start, trail.Session)
+	}
+	parent := l.deleg(deleg{id: "D1", fromRun: "R1", from: "ag_main", toRun: "R2", to: "ag_rev", toRecord: tr.main})
+	child := l.deleg(deleg{id: "D2", fromRun: "R2", from: "ag_rev", toRun: "R3", to: "ag_spec", toRecord: tr.specialist, parent: parent})
+	dec := l.call(call{agent: "ag_spec", op: "op-p", jti: "gw-p", run: "R3", delegation: "D2", delegationRecord: child, registration: tr.specialist})
+	if s := l.walk(lineage.Start{Record: dec}).Delegation.Stop; s == nil || s.Record != parent || s.Reason != lineage.ReasonMalformed {
+		t.Fatalf("delegation chain stops at %+v, want malformed at the parent %s", s, parent)
+	}
+}
+
+// TestACallsDelegationMustBeTheOneItsRecordReports: a call that names one
+// delegation but the record of another stops the chain at that record.
+func TestACallsDelegationMustBeTheOneItsRecordReports(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	dec := l.call(call{agent: "ag_spec", op: "op-d", jti: "gw-d", run: "R3", delegation: "D9", delegationRecord: tr.d2, registration: tr.specialist})
+	if s := l.walk(lineage.Start{Record: dec}).Delegation.Stop; s == nil || s.Record != tr.d2 || s.Reason != lineage.ReasonMalformed {
+		t.Fatalf("delegation chain stops at %+v, want malformed at %s", s, tr.d2)
+	}
+}
+
+// TestEveryVersionOfAConflictIsSearched: when two different records share
+// an AuditID, a decision that only the later version names still makes the
+// join malformed, whichever order the lines arrive in.
+func TestEveryVersionOfAConflictIsSearched(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	lines := slices.Collect(bytes.Lines(l.buf.Bytes()))
+	var decision []byte
+	for _, line := range lines {
+		if bytes.Contains(line, []byte(`"audit_id":"`+tr.decision+`"`)) {
+			decision = line
+		}
+	}
+	other := bytes.ReplaceAll(decision, []byte(`"gw-1"`), []byte(`"gw-later"`))
+	for name, extra := range map[string][][]byte{"later version second": {decision, other}, "later version first": {other, decision}} {
+		t.Run(name, func(t *testing.T) {
+			var out []byte
+			for _, line := range lines {
+				if !bytes.Equal(line, decision) {
+					out = append(out, line...)
+				}
+			}
+			for _, line := range extra {
+				out = append(out, line...)
+			}
+			for _, jti := range []string{"gw-1", "gw-later"} {
+				trail := walkLines(t, out, lineage.Start{GatewayTokenJTI: jti})
+				if s := trail.Delegation.Stop; s == nil || s.Record != tr.decision || s.Reason != lineage.ReasonMalformed {
+					t.Fatalf("walk from %s stops at %+v, want malformed at %s", jti, s, tr.decision)
+				}
+			}
+		})
+	}
+}
+
+// TestADecisionWhoseDataDoesNotParseMakesTheJoinMalformed: a successful
+// decision whose envelope reads but whose data does not parse may be the
+// decision of its token or operation, so the join is malformed rather than
+// joining an earlier attempt or none.
+func TestADecisionWhoseDataDoesNotParseMakesTheJoinMalformed(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	retry := l.call(call{agent: "ag_spec", op: "op-1", jti: "gw-1b", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.specialist})
+	var out []byte
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		if bytes.Contains(line, []byte(`"audit_id":"`+retry+`"`)) {
+			line = bytes.Replace(line, []byte(`"lineage":{"run":"R3"`), []byte(`"lineage":{"run":3`), 1)
+		}
+		out = append(out, line...)
+	}
+	for _, start := range []lineage.Start{{OperationID: "op-1"}, {GatewayTokenJTI: "gw-1b"}} {
+		trail := walkLines(t, out, start)
+		if s := trail.Delegation.Stop; trail.Complete || s == nil || s.Record != retry || s.Reason != lineage.ReasonMalformed {
+			t.Fatalf("walk from %+v = %+v, stop %+v; want malformed at %s", start, trail, s, retry)
 		}
 	}
 }
