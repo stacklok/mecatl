@@ -426414,6 +426414,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796123614289,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "63903ec555b9c3e3dc68a1ac2712c0236d5c9a59",
+          "message": "test(testutil): share one consent-page approval and one fake provider (#3079)\n\nCo-authored-by: Chris Burns <chrisburns@Chriss-MacBook-Pro-2.local>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T11:16:04Z",
+          "tree_id": "9a34305cba8db1e89dd732e4b2232584e52f56f6",
+          "url": "https://github.com/stacklok/mecatl/commit/63903ec555b9c3e3dc68a1ac2712c0236d5c9a59"
+        },
+        "date": 1796124505817,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -614911,6 +614945,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796124502011,
+  "lastUpdate": 1796124506988,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
