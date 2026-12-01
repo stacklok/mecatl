@@ -773,10 +773,29 @@ tasks:
       - task: e2e:_k8s
         vars: {K8S_GOWORK: 'off'}
 
+  e2e:k8s:idbroker:
+    desc: |
+      Run only the identity broker Kind suite (e2e/k8s/idbroker): mecatui
+      signs in at the hosted AS-1 through Dex, broker sessions, gateway tool
+      calls with the caller's own provider token, the broker's key rotation
+      and restart behaviour, and audit delivery. Same cluster,
+      runtime, and tool requirements as e2e:k8s, plus kind v0.33.0 or newer.
+      Mock model only. NOT part of `task test` (~3-5 min).
+    preconditions:
+      # The suite's KindNodeImage (e2e/k8s/k8se2e/cluster.go) needs kind v0.33.0,
+      # the version .github/workflows/k8s-e2e.yml installs.
+      - sh: kind version | awk '{v = $2; sub(/^v/, "", v); split(v, p, "."); exit !(p[1] + 0 > 0 || p[2] + 0 >= 33)}'
+        msg: "kind v0.33.0 or newer is required (CI pins v0.33.0 in .github/workflows/k8s-e2e.yml): go install sigs.k8s.io/kind@v0.33.0"
+    cmds:
+      - task: e2e:_k8s
+        vars: {K8S_PKGS: './e2e/k8s/idbroker'}
+
   e2e:_k8s:
     internal: true
     vars:
       K8S_GOWORK: '{{default "" .K8S_GOWORK}}'
+      K8S_PKGS: '{{default "./e2e/k8s/..." .K8S_PKGS}}'
+      K8S_TEST_ARGS: '{{default "" .K8S_TEST_ARGS}}'
     preconditions:
       - sh: command -v kind >/dev/null 2>&1
         msg: "kind is not installed (https://kind.sigs.k8s.io/docs/user/quick-start/#installation)"
@@ -811,7 +830,7 @@ tasks:
             podman:) export KIND_EXPERIMENTAL_PROVIDER=podman ;;
             *) echo "CONTAINER_ENGINE and KIND_EXPERIMENTAL_PROVIDER disagree" >&2; exit 2 ;;
           esac
-          {{if .K8S_GOWORK}}GOWORK={{.K8S_GOWORK | shellQuote}} {{end}}go test -tags kind_e2e -count=1 -p 1 -timeout 30m ./e2e/k8s/...
+          {{if .K8S_GOWORK}}GOWORK={{.K8S_GOWORK | shellQuote}} {{end}}go test -tags kind_e2e -count=1 -p 1 -timeout 30m {{.K8S_PKGS}}{{if .K8S_TEST_ARGS}} {{.K8S_TEST_ARGS}}{{end}}
 
   e2e:k8s:execution:
     desc: |
