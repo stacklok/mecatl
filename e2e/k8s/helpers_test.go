@@ -27,14 +27,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -43,13 +40,9 @@ import (
 
 // Cluster + manifest constants (deploy/helm/mecak8s/).
 const (
-	kindClusterName    = "mecatl-e2e"
-	kindNodeImage      = "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
 	k8sNamespace       = "mecatl"
-	agentComponent     = "agent" // app.kubernetes.io/component label value
 	agentContainerName = "agent" // deployment.yaml application container
 	agentGRPCPort      = 8080    // the gRPC listener (--grpc-addr default in the pod)
-	agentPodPort       = 8081    // the HTTP/SSE listener (--http-addr default in the pod)
 	agentServiceName   = "mecak8s-agent"
 
 	// liveProviderSecret is the k8s Secret holding OPENROUTER_API_KEY for the live
@@ -74,77 +67,6 @@ func liveProviderEnabled() bool {
 	return liveProviderConfigured
 }
 
-// --- tool availability / cluster lifecycle -----------------------------------
-
-// requireTools skips the suite (ginkgo.Skip) if a container runtime (Docker OR
-// podman), kind, ko, helm, or kubectl is not on PATH. This is a tool-availability
-// gate, not a failure — the Taskfile also has preconditions, but the Go code
-// skips too so a bare `go test -tags kind_e2e` does not hard-fail on a machine
-// without the toolchain. The suite header says "Needs Docker + kind + ko + helm +
-// kubectl", but podman is an ACCEPTABLE ALTERNATIVE container runtime: when
-// KIND_EXPERIMENTAL_PROVIDER=podman is set, ko loads into podman's store and
-// `podman save` feeds the kind `image-archive` load. So EITHER docker OR podman
-// satisfies the runtime requirement (the other tools are mandatory);
-// without a runtime those commands hit an Expect and fail the spec instead of
-// skipping.
-func requireTools() {
-	ginkgo.GinkgoHelper()
-	// Docker OR podman (the chosen runtime saves the image to a tarball that
-	// `kind load image-archive` reads, sidestepping the snapshotter bridge).
-	_, dockerErr := exec.LookPath("docker")
-	_, podmanErr := exec.LookPath("podman")
-	if dockerErr != nil && podmanErr != nil {
-		ginkgo.Skip("neither docker nor podman is on PATH — skipping the kind k8s e2e suite")
-	}
-	for _, tool := range []string{"kind", "ko", "helm", "kubectl"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			ginkgo.Skip(fmt.Sprintf("%q is not on PATH — skipping the kind k8s e2e suite (needs container runtime + kind + ko + helm + kubectl)", tool))
-		}
-	}
-}
-
-// kindCreateCluster creates a fresh kind cluster. It is idempotent-ish: if a
-// cluster with the same name already exists (a prior run left it), it is
-// deleted first so the suite starts from a clean slate. The kind node image is
-// pulled by kind itself.
-func kindCreateCluster() {
-	ginkgo.GinkgoHelper()
-	// Best-effort delete of a leftover cluster (ignore errors — it may not exist).
-	_ = exec.Command("kind", "delete", "cluster", "--name", kindClusterName).Run()
-	runCmd(ginkgoSuiteCtx(), "kind", "create", "cluster",
-		"--name", kindClusterName, "--image", kindNodeImage)
-}
-
-// kindDeleteCluster tears the cluster down. Called in AfterSuite / DeferCleanup.
-func kindDeleteCluster() {
-	_ = exec.Command("kind", "delete", "cluster", "--name", kindClusterName).Run()
-}
-
-// e2eImageRef is the deterministic local image ref koBuildMecak8sImage produces:
-// KO_DOCKER_REPO pins the repo path, --bare --tags=e2e make the tag reproducible.
-// ko also prints a sha-tagged ref on its own stdout, but --tags adds a SECOND,
-// deterministic tag to that SAME image — deploy/mecak8s-vmcp/Taskfile.yml's
-// image-build-load task uses the identical pattern, so there is no ref to parse
-// out of ko's output.
-const e2eImageRef = "ko.local/mecak8s:e2e"
-
-// koBuildMecak8sImage builds the mecak8s image with ko into the local container
-// daemon under e2eImageRef. Unlike the old one-shot kustomize-era `ko resolve`
-// (which built the image AND rendered manifests with the ko:// placeholder
-// substituted), the Helm chart takes explicit image.repository/image.tag values
-// instead of a placeholder, so building and installing are two separate steps —
-// see helmInstallMecak8sChart.
-func koBuildMecak8sImage() {
-	ginkgo.GinkgoHelper()
-	ctx := ginkgoSuiteCtx()
-	build := exec.CommandContext(ctx, "ko", "build", "--local", "--bare", "--tags=e2e", "./cmd/mecak8s")
-	build.Dir = repoRoot()
-	build.Env = append(build.Environ(), "KO_DOCKER_REPO=ko.local/mecak8s")
-	out, err := build.CombinedOutput()
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"ko build --local --bare --tags=e2e ./cmd/mecak8s failed\n--- output ---\n%s", out)
-}
-
 func koBuildLearningDriverImage() {
 	ginkgo.GinkgoHelper()
 	ctx := ginkgoSuiteCtx()
@@ -154,68 +76,6 @@ func koBuildLearningDriverImage() {
 	out, err := build.CombinedOutput()
 	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
 		"ko build learning driver failed\n--- output ---\n%s", out)
-}
-
-// gatewayFixtureImage is e2e/k8s/fixture/gatewayfixture's image: the
-// embedded MCP gateway's protected upstream, run as --role provider or
-// --role backend.
-const gatewayFixtureImage = "ko.local/mecatl-gateway-fixture:e2e"
-
-func koBuildGatewayFixtureImage() {
-	ginkgo.GinkgoHelper()
-	ctx := ginkgoSuiteCtx()
-	build := exec.CommandContext(ctx, "ko", "build", "--local", "--bare", "--tags=e2e", "./e2e/k8s/fixture/gatewayfixture")
-	build.Dir = repoRoot()
-	build.Env = append(build.Environ(), "KO_DOCKER_REPO=ko.local/mecatl-gateway-fixture")
-	out, err := build.CombinedOutput()
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"ko build gateway fixture failed\n--- output ---\n%s", out)
-}
-
-// containerRuntime is the local daemon ko loaded the image into: podman when
-// KIND_EXPERIMENTAL_PROVIDER=podman is set (ko routes there in that case),
-// otherwise docker (ko's default). It is the runtime whose store holds the
-// resolved image, so it is the runtime that must `save` it to a tarball.
-func containerRuntime() string {
-	if os.Getenv("KIND_EXPERIMENTAL_PROVIDER") == "podman" {
-		return "podman"
-	}
-	return "docker"
-}
-
-// saveAndLoadImage loads a local image into the kind cluster's node via a
-// tarball: `<runtime> save <ref> -o <tar>` then `kind load image-archive <tar>`.
-// This bypasses `kind load docker-image`'s containerd-snapshotter detection
-// entirely — the snapshotter bridge is a known failure on some Docker daemons
-// (the GitHub runner's overlayfs), and `image-archive` reads the tarball
-// straight into the kind node's containerd regardless of the host's snapshotter.
-// It works against EITHER docker OR podman (whichever holds the image, per
-// containerRuntime). The tarball is a transient runtime artifact, cleaned up on
-// return.
-func saveAndLoadImage(imageRef string) {
-	ginkgo.GinkgoHelper()
-	ctx := ginkgoSuiteCtx()
-	runtime := containerRuntime()
-
-	tmp, err := os.CreateTemp("", "mecak8s-e2e-*.tar")
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(), "create image tarball")
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	defer os.Remove(tmpPath)
-
-	// `<runtime> save` writes the image (under the EXACT resolved ref the pod
-	// references) to a tarball. CombinedOutput captures save progress on stderr.
-	saveOut, err := exec.CommandContext(ctx, runtime, "save", imageRef, "-o", tmpPath).CombinedOutput()
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"%s save %s -o %s failed\n--- output ---\n%s", runtime, imageRef, tmpPath, saveOut)
-
-	// `kind load image-archive` loads the tarball into the kind node's containerd
-	// without touching the host snapshotter — the portable path that works on
-	// Docker (CI) and podman (local) alike.
-	loadOut, err := exec.CommandContext(ctx, "kind", "load", "image-archive", tmpPath,
-		"--name", kindClusterName).CombinedOutput()
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"kind load image-archive %s failed\n--- output ---\n%s", tmpPath, loadOut)
 }
 
 // helmInstallMecak8sChart creates + labels the mecatl namespace (PSS restricted,
@@ -757,73 +617,6 @@ func portForwardResource(resource string, targetPort int) (addr string, stop fun
 	return portForwardResourceIn(k8sNamespace, resource, targetPort)
 }
 
-// portForwardResourceIn is portForwardResource for a resource in namespace.
-func portForwardResourceIn(namespace, resource string, targetPort int) (addr string, stop func()) {
-	ginkgo.GinkgoHelper()
-	port := freeLocalPort()
-	ctx, cancel := context.WithCancel(ginkgoSuiteCtx())
-	cmd := exec.CommandContext(ctx, "kubectl", "port-forward",
-		"-n", namespace,
-		resource,
-		fmt.Sprintf("%d:%d", port, targetPort))
-	// port-forward writes progress to stderr; capture it for failure diagnosis.
-	var buf ginkgoWriter
-	cmd.Stderr = &buf
-	gomega.ExpectWithOffset(1, cmd.Start()).To(gomega.Succeed(),
-		"start kubectl port-forward for %s", resource)
-
-	addr = fmt.Sprintf("127.0.0.1:%d", port)
-	// Wait for the forward to be accepting connections before returning, so the
-	// caller's first HTTP request does not race the tunnel setup.
-	gomega.Eventually(func() bool {
-		c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
-		if err != nil {
-			return false
-		}
-		_ = c.Close()
-		return true
-	}, 30*time.Second, 500*time.Millisecond).Should(gomega.BeTrue(),
-		"port-forward to pod %s never accepted on %s\n--- port-forward stderr ---\n%s",
-		resource, addr, buf.String())
-
-	return addr, func() {
-		cancel()
-		_ = cmd.Wait()
-	}
-}
-
-// ginkgoWriter is a thread-safe bytes.Buffer suitable for an exec Cmd's Stderr
-// capture (port-forward writes from its own goroutine).
-type ginkgoWriter struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (g *ginkgoWriter) Write(p []byte) (int, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.buf.Write(p)
-}
-
-func (g *ginkgoWriter) String() string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.buf.String()
-}
-
-// freeLocalPort returns a free loopback TCP port. It binds :0, reads the
-// assigned port, and closes — the standard ephemeral-port probe. The bind→close
-// →hand-to-port-forward window is racy in principle against other processes
-// (loopback-private in practice; FlakeAttempts covers the rare collision).
-func freeLocalPort() int {
-	ginkgo.GinkgoHelper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(), "bind free local port")
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	return port
-}
-
 // --- HTTP API helpers --------------------------------------------------------
 
 // createLiveSessionOverHTTP creates a session on the explicit OpenRouter/Haiku
@@ -1079,38 +872,13 @@ func liveProviderArgs(current []string) []string {
 	)
 }
 
-type boundedDrainWriter struct {
-	mu    sync.Mutex
-	buf   bytes.Buffer
-	limit int
-}
-
-func (w *boundedDrainWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	remaining := w.limit - w.buf.Len()
-	if remaining > len(p) {
-		remaining = len(p)
-	}
-	if remaining > 0 {
-		_, _ = w.buf.Write(p[:remaining])
-	}
-	return len(p), nil // keep draining the child even after the capture fills.
-}
-
-func (w *boundedDrainWriter) String() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.String()
-}
-
 func liveRolloutDiagnostics(parent context.Context, key string) string {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 
 	var report strings.Builder
 	run := func(title string, args ...string) {
-		captured := &boundedDrainWriter{limit: 16 * 1024}
+		captured := &boundedDrainWriter{Limit: 16 * 1024}
 		cmd := exec.CommandContext(ctx, "kubectl", args...)
 		cmd.Stdout = captured
 		cmd.Stderr = captured
@@ -1184,7 +952,7 @@ func enableLiveProvider(key string) {
 		liveProviderSecret, k8sNamespace, key)
 	applySecret := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 	applySecret.Stdin = strings.NewReader(envSecretApply)
-	secretOutput := &boundedDrainWriter{limit: 16 * 1024}
+	secretOutput := &boundedDrainWriter{Limit: 16 * 1024}
 	applySecret.Stdout = secretOutput
 	applySecret.Stderr = secretOutput
 	err := applySecret.Run()
@@ -1362,57 +1130,6 @@ func drainRunSSE(ctx context.Context, addr, sessionID, text string) (status int,
 // without invoking any tools. It mirrors e2e/provider_test.go's default-lane
 // canary so the same verified-cheap lane + phrasing is exercised through the pod.
 const promptLiveProviderSm = "Reply with exactly the single word: ok. Do not call any tools."
-
-// ginkgoSuiteCtx returns a context cancelled when the ginkgo suite exits. It is
-// the parent for all kubectl/kind/ko commands so a suite abort tears them down.
-func ginkgoSuiteCtx() context.Context { return suiteCtx }
-
-func boundedCommandOutput(ctx context.Context, limit int, name string, args ...string) ([]byte, error) {
-	captured := &boundedDrainWriter{limit: limit}
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout = captured
-	cmd.Stderr = captured
-	err := cmd.Run()
-	return []byte(captured.String()), err
-}
-
-// runCmd runs a command under the suite context and fails the spec on a non-zero
-// exit, attaching combined output. It is the loud variant for commands whose
-// failure is fatal to the spec.
-func runCmd(ctx context.Context, name string, args ...string) string {
-	ginkgo.GinkgoHelper()
-	out, err := boundedCommandOutput(ctx, 1<<20, name, args...)
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"%s %s failed\n--- output ---\n%s", name, strings.Join(args, " "), out)
-	return string(out)
-}
-
-// runCmdQuiet runs a command and returns its combined output WITHOUT failing on
-// a non-zero exit. It is the probe variant — used in Eventually loops where a
-// transient failure (pod not yet ready) is expected and retried.
-func runCmdQuiet(name string, args ...string) string {
-	out, _ := boundedCommandOutput(ginkgoSuiteCtx(), 1<<20, name, args...)
-	return string(out)
-}
-
-// repoRoot returns the repository root directory so ko/kubectl commands that
-// reference relative paths (./cmd/mecak8s, deploy/helm/mecak8s/) resolve correctly
-// regardless of the Go test's working directory.
-func repoRoot() string {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return "." // fallback: the test's CWD (usually the repo root anyway)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// formatBody clamps a response body for an assertion message.
-func formatBody(b []byte) string {
-	if len(b) > 1024 {
-		return string(b[:1024]) + "…(truncated)"
-	}
-	return string(b)
-}
 
 // expectLeaseConflict asserts an HTTP 409 response is the LEASE-ELSEWHERE
 // refusal, not an unrelated 409. HTTP 409 is returned for two distinct

@@ -38,10 +38,7 @@ const (
 	dexIssuer    = "http://dex.mecatl.svc.cluster.local:5556"
 	dexClient    = "mecatl"
 	dexSecret    = "mecatl-secret"
-	dexPass      = "password"
 	jwksProxyURI = "http://jwks-proxy.mecatl.svc.cluster.local:8080/keys"
-	aliceEmail   = "alice@example.com"
-	bobEmail     = "bob@example.com"
 )
 
 // idp is the in-cluster identity provider plus a local tunnel to it, so the test
@@ -353,16 +350,6 @@ func restoreAgentFromOIDC(ctx context.Context) {
 		return getErr == nil && strings.TrimSpace(string(out)) == ""
 	}, 60*time.Second, time.Second).Should(gomega.BeTrue(),
 		"Dex pods did not terminate before the next caller-identity journey")
-}
-
-// kubectlApplyStdin applies a manifest from stdin.
-func kubectlApplyStdin(ctx context.Context, manifest []byte) {
-	ginkgo.GinkgoHelper()
-	apply := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
-	apply.Stdin = strings.NewReader(string(manifest))
-	out, err := apply.CombinedOutput()
-	gomega.ExpectWithOffset(1, err).NotTo(gomega.HaveOccurred(),
-		"kubectl apply (stdin) failed\n--- output ---\n%s", out)
 }
 
 // jwksProxyManifests is a disposable transport fault boundary in front of Dex's

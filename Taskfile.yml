@@ -751,7 +751,9 @@ tasks:
 
   e2e:k8s:
     desc: |
-      Run the kind-based k8s e2e suite (e2e/k8s/, build tag kind_e2e).
+      Run the kind-based k8s e2e suites (e2e/k8s/, build tag kind_e2e): e2e/k8s
+      and the identity broker's e2e/k8s/idbroker, one after the other (-p 1),
+      since each creates and deletes the one mecatl-e2e cluster.
       Spins a real kind cluster with a Redis StatefulSet + two storage-free
       mecak8s agent replicas and asserts lease exclusion, graceful failover,
       session persistence, and OIDC caller identity against an in-cluster Dex.
@@ -773,21 +775,20 @@ tasks:
 
   e2e:k8s:idbroker:
     desc: |
-      Run only the identity broker Kind specs (e2e/k8s/, Ginkgo focus
-      "hosted AS-1"): mecatui signs in at the hosted AS-1 through Dex, broker
-      sessions, gateway tool calls with the caller's own provider token, and
-      the broker's key rotation and restart behaviour. Same cluster,
+      Run only the identity broker Kind suite (e2e/k8s/idbroker): mecatui
+      signs in at the hosted AS-1 through Dex, broker sessions, gateway tool
+      calls with the caller's own provider token, the broker's key rotation
+      and restart behaviour, and audit delivery. Same cluster,
       runtime, and tool requirements as e2e:k8s, plus kind v0.33.0 or newer.
       Mock model only. NOT part of `task test` (~3-5 min).
     preconditions:
-      # The suite's kindNodeImage (e2e/k8s/helpers_test.go) needs kind v0.33.0,
+      # The suite's KindNodeImage (e2e/k8s/k8se2e/cluster.go) needs kind v0.33.0,
       # the version .github/workflows/k8s-e2e.yml installs.
       - sh: kind version | awk '{v = $2; sub(/^v/, "", v); split(v, p, "."); exit !(p[1] + 0 > 0 || p[2] + 0 >= 33)}'
         msg: "kind v0.33.0 or newer is required (CI pins v0.33.0 in .github/workflows/k8s-e2e.yml): go install sigs.k8s.io/kind@v0.33.0"
     cmds:
       - task: e2e:_k8s
-        # One package: the fixture packages under e2e/k8s/ reject the Ginkgo flag.
-        vars: {K8S_PKGS: './e2e/k8s', K8S_TEST_ARGS: '-ginkgo.focus="hosted AS-1"'}
+        vars: {K8S_PKGS: './e2e/k8s/idbroker'}
 
   e2e:_k8s:
     internal: true
@@ -829,7 +830,7 @@ tasks:
             podman:) export KIND_EXPERIMENTAL_PROVIDER=podman ;;
             *) echo "CONTAINER_ENGINE and KIND_EXPERIMENTAL_PROVIDER disagree" >&2; exit 2 ;;
           esac
-          {{if .K8S_GOWORK}}GOWORK={{.K8S_GOWORK | shellQuote}} {{end}}go test -tags kind_e2e -count=1 -timeout 30m {{.K8S_PKGS}}{{if .K8S_TEST_ARGS}} {{.K8S_TEST_ARGS}}{{end}}
+          {{if .K8S_GOWORK}}GOWORK={{.K8S_GOWORK | shellQuote}} {{end}}go test -tags kind_e2e -count=1 -p 1 -timeout 30m {{.K8S_PKGS}}{{if .K8S_TEST_ARGS}} {{.K8S_TEST_ARGS}}{{end}}
 
   e2e:k8s:execution:
     desc: |

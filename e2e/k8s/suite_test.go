@@ -3,19 +3,12 @@
 package k8s_e2e_test
 
 import (
-	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
-
-// suiteCtx is the suite-lifetime context cancelled in AfterSuite. It parents
-// every kubectl/kind/ko command (via ginkgoSuiteCtx) so a suite abort tears
-// down long-running port-forwards and waits.
-var suiteCtx, suiteCancel = context.WithCancel(context.Background())
 
 // agentPods holds the two agent pod names captured in BeforeSuite, addressed as
 // pod-A / pod-B across the suite. They are refreshed after any delete by the
@@ -49,15 +42,13 @@ var _ = ginkgo.BeforeSuite(func() {
 	ginkgo.By("creating the kind cluster")
 	kindCreateCluster()
 
-	ginkgo.By("building the mecak8s, fixture learning-driver, and gateway fixture images with ko")
+	ginkgo.By("building the mecak8s and fixture learning-driver images with ko")
 	koBuildMecak8sImage()
 	koBuildLearningDriverImage()
-	koBuildGatewayFixtureImage()
 
 	ginkgo.By("saving the images to tarballs + loading them into the kind node")
 	saveAndLoadImage(e2eImageRef)
 	saveAndLoadImage(learningDriverImage)
-	saveAndLoadImage(gatewayFixtureImage)
 
 	ginkgo.By("installing the deploy/helm/mecak8s chart (values-kind.yaml)")
 	helmInstallMecak8sChart()
@@ -115,10 +106,4 @@ var _ = ginkgo.Describe("mecak8s cloud-native properties", ginkgo.Serial, ginkgo
 func refreshPods() {
 	ginkgo.GinkgoHelper()
 	agentPods = podNames()
-}
-
-// shortCtx returns a context with a per-call timeout, parented at the suite
-// context. It is the per-spec command/HTTP timeout helper.
-func shortCtx(timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(suiteCtx, timeout)
 }
