@@ -56,12 +56,66 @@ tasks:
       - task: ca-refresh
       - silent: true
         cmd: |
-          printf '\nmecatl-idbroker is ready. Next steps:\n\n'
+          {{if .FROM_UP}}exit 0{{end}}
+          printf '\nmecatl-idbroker is ready. Next steps (or task mecak8s-idbroker:up for all of them):\n\n'
           printf '  task mecak8s-idbroker:hosts-add   # once; sudo; aliases %s, %s, and %s to 127.0.0.1\n' '{{.MECAK8S_HOST}}' '{{.DEX_HOST}}' '{{.GATEWAY_PROVIDER_HOST}}'
           printf '  task build                        # builds ./bin/mecatui\n'
           printf '  task mecak8s-idbroker:login       # browser: approve AS-1 consent, then sign in to Dex as dev@example.com / password\n'
           printf '  task mecak8s-idbroker:connect\n\n'
           printf 'The browser does not trust the fixture CA (%s); accept its warning or trust that CA.\n' '{{.STATE}}/fixture-ca.crt'
+
+  up:
+    desc: >-
+      Try the gateway flow in one command: recreate the cluster (kind-setup),
+      add the hosts aliases (sudo only when missing), build ./bin/mecatui, sign
+      in (login), and connect. Export OPENROUTER_API_KEY or ANTHROPIC_API_KEY
+      first: the mock model calls no tools. Then run check.
+    cmds:
+      - silent: true
+        cmd: |
+          if [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            echo 'warning: neither OPENROUTER_API_KEY nor ANTHROPIC_API_KEY is set; the mock model will not call the gateway tool' >&2
+          fi
+      - task: kind-setup
+        vars: {FROM_UP: 'true'}
+      - task: hosts-add
+      - task: :build
+      - silent: true
+        cmd: |
+          printf '\nThe browser opens: approve AS-1 consent and Dex approval, sign in as dev@example.com / password.\n'
+          printf 'It does not trust the fixture CA (%s); accept its warning or trust that CA.\n\n' '{{.STATE}}/fixture-ca.crt'
+      - task: login
+      - silent: true
+        cmd: |
+          printf '\nIn mecatui, ask: "Call the calendar echo tool". Open the connect link from the tool error in the\n'
+          printf 'same browser, approve, enter any provider username, then ask again. Afterwards: task mecak8s-idbroker:check\n\n'
+      - task: connect
+
+  check:
+    desc: >-
+      Report the gateway flow, read-only: the tokens the fixture provider
+      issued and the calls its backend received (last six characters of each
+      token), whether the latest call's bearer was issued to a user, and the
+      identity broker's and gateway's audit events from the mecak8s log, with
+      whether the latest allowed decision's gateway token is the one the
+      gateway accepted. Works without the hosts aliases.
+    preconditions:
+      - sh: command -v curl >/dev/null 2>&1
+        msg: curl is required
+      - sh: test -f {{.STATE}}/fixture-ca.crt
+        msg: '{{.STATE}}/fixture-ca.crt not found; run task mecak8s-idbroker:login or connect to export it'
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          set -eu
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          p={{.GATEWAY_PROVIDER_HOST}}
+          # Each fetch that fails leaves its file empty; the report says so.
+          curl -fsS --resolve "$p:18443:127.0.0.1" --cacert {{.STATE}}/fixture-ca.crt "https://$p:18443/test/issued" >"$dir/issued" || : >"$dir/issued"
+          kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} get --raw /api/v1/namespaces/{{.NAMESPACE}}/services/https:gateway-backend:https/proxy/test/calls >"$dir/calls" || : >"$dir/calls"
+          kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} logs deployment/{{.RELEASE}}-mecak8s >"$dir/log"
+          go run ./deploy/mecak8s-idbroker/check -issued "$dir/issued" -calls "$dir/calls" -log "$dir/log"
 
   image-refresh:
     desc: >-

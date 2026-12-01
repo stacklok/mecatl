@@ -24,39 +24,51 @@ kubeconfig is never modified.
 ## Use it
 
 ```sh
-task mecak8s-idbroker:kind-setup   # recreate the cluster; prints these next steps
-task mecak8s-idbroker:hosts-add    # once; sudo; loopback aliases in /etc/hosts
-task build                         # ./bin/mecatui
-task mecak8s-idbroker:login
-task mecak8s-idbroker:connect
+export ANTHROPIC_API_KEY=...       # or OPENROUTER_API_KEY; not both
+task mecak8s-idbroker:up           # recreate the cluster, hosts-add, task build, login, connect
+task mecak8s-idbroker:check        # read-only report of what the gateway did
+task e2e:k8s:gateway               # the same flow as a Kind e2e run, in its own cluster
 ```
 
-`login` and `connect` run `hosts-add` (no `sudo` prompt when the aliases are
-present) and re-export the current fixture CA to
-`.scratch/kind/mecatl-idbroker/fixture-ca.crt` first; every `kind-setup` mints a
-new CA. `login` runs:
+`up` deletes and recreates the `mecatl-idbroker` cluster. It asks for `sudo`
+only when an `/etc/hosts` alias is missing. Without a key, `mecak8s` runs the
+offline mock model, which calls no tools, and `up` warns. With Anthropic the
+model is `claude-sonnet-4-6` unless you pass `MODEL=<id>`; OpenRouter uses
+`provider-real.yaml`'s model. The key reaches the cluster only as the
+`mecak8s-anthropic` or `mecak8s-openrouter` Secret, from standard input.
 
-```sh
-./bin/mecatui login mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18090 \
-  --issuer https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/as1 \
-  --client-id mecatui \
-  --audience https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/api \
-  --tls-ca .scratch/kind/mecatl-idbroker/fixture-ca.crt --private-issuer \
-  --scopes openid,profile,offline_access
-```
+At `login` the browser opens AS-1's consent page, then Dex's (Dex v2.46 asks
+for approval too, because AS-1 asks for consent). Both use the fixture CA
+(`.scratch/kind/mecatl-idbroker/fixture-ca.crt`, re-exported by `login` and
+`connect`; every setup mints a new one), which the browser does not trust:
+accept the warning or trust that file. Sign in as the dev-only Dex user
+`dev@example.com` with password `password`. Sessions are owned by the Dex
+identity in the access token's `sub_id`.
 
-The browser opens AS-1's consent page, then Dex's login form. Dex v2.46 shows
-its own approval page as well, because AS-1 asks for consent; approve it. Both are served
-with the fixture CA, which the browser does not trust: accept the warning or
-trust that CA file. Sign in as the dev-only Dex user `dev@example.com` with
-password `password`. It exists only in this Dex's in-memory configuration.
-Sessions are owned by the Dex identity in the access token's `sub_id`.
+In `mecatui`, ask the agent to call the `calendar` server's `echo` tool:
 
-Export `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` (not both) before
-`kind-setup` for a real provider; without either, `mecak8s` runs the offline
-mock provider. With Anthropic the model is `claude-sonnet-4-6` unless you pass
-`MODEL=<id>`. The key reaches the cluster only as the `mecak8s-openrouter` or
-`mecak8s-anthropic` Secret, from standard input.
+1. The first call returns `connection_required` with the connect link,
+   AS-2's issuer plus `/connect`, the same for every user.
+2. Open the link in the browser you signed in with and approve AS-2's consent
+   page. Dex reuses that sign-in, then the provider's form asks for a
+   username: any value works. The sign-in ends on a page asking you to go back
+   and retry the call.
+3. Ask again: the tool returns `echoed`, called with your own provider token.
+
+Whoever opens the link connects their own account; if the retry returns the
+link again, you signed in as someone else. Tool listing shows the values
+file's static `echo` definition until #2729.
+
+`check` lists the provider's issued tokens and the backend's calls (last six
+characters only), says whether the latest call's bearer was issued to a user,
+and tabulates the `mecatl_session_open`, `mecatl_id_jag`,
+`mecatl_tool_decision`, and `mcp_tool_call` audit events from the `mecak8s`
+log, ending with whether the latest allowed decision's gateway token `jti` is
+the one the gateway accepted. The log starts at the pod's last restart.
+
+`e2e:k8s:gateway` needs kind v0.33.0 or newer and uses the mock model.
+The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
+`login`, and `connect`.
 
 ## Names and ports
 
@@ -93,24 +105,6 @@ cert-manager issues `fixture-ca`, `mecak8s-tls`, `dex-tls`,
 `gateway-provider-tls`, and `gateway-backend-tls`.
 Sessions are file-less: the identity broker refuses a workspace beside its key
 files.
-
-## Call a gateway tool
-
-Export `OPENROUTER_API_KEY` before `kind-setup`: the mock model calls no tools
-without a script. After `login` and `connect`, ask the agent to call the
-`calendar` server's `echo` tool:
-
-1. The first call returns `connection_required` with the connect link,
-   AS-2's issuer plus `/connect`, the same for every user.
-2. Open the link in the browser you signed in with and approve AS-2's consent
-   page. Dex reuses that sign-in, then the provider's form asks for a
-   username: any value works. The sign-in ends on a page asking you to go back
-   and retry the call.
-3. Ask again: the tool returns `echoed`, called with your own provider token.
-
-Whoever opens the link connects their own account; if the retry returns the
-link again, you signed in as someone else. Tool listing shows the values
-file's static `echo` definition until #2729.
 
 ## Poke it
 
