@@ -217,13 +217,15 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditStandardBucket: auditStandardDays} {
 			objs := store.versions(ctx, g, bucket)
 			gomega.Expect(objs).NotTo(gomega.BeEmpty(), "no records in %s", bucket)
-			status, header, _ := store.do(ctx, &store.investigator, http.MethodHead, "/"+bucket+"/"+objs[0].Key, url.Values{"versionId": {objs[0].VersionID}}, nil, nil)
-			gomega.Expect(status).To(gomega.Equal(http.StatusOK), "head %s/%s", bucket, objs[0].Key)
-			gomega.Expect(header.Get("x-amz-object-lock-mode")).To(gomega.Equal("COMPLIANCE"), "%s/%s", bucket, objs[0].Key)
-			until, err := time.Parse(time.RFC3339, header.Get("x-amz-object-lock-retain-until-date"))
-			gomega.Expect(err).NotTo(gomega.HaveOccurred(), "retain-until of %s/%s", bucket, objs[0].Key)
-			gomega.Expect(until.Sub(objs[0].LastModified)).To(gomega.BeNumerically("~", time.Duration(days)*24*time.Hour, 5*time.Minute),
-				"%s/%s is kept until %s, written %s", bucket, objs[0].Key, until, objs[0].LastModified)
+			for _, obj := range objs {
+				status, header, _ := store.do(ctx, &store.investigator, http.MethodHead, "/"+bucket+"/"+obj.Key, url.Values{"versionId": {obj.VersionID}}, nil, nil)
+				gomega.Expect(status).To(gomega.Equal(http.StatusOK), "head %s/%s", bucket, obj.Key)
+				gomega.Expect(header.Get("x-amz-object-lock-mode")).To(gomega.Equal("COMPLIANCE"), "%s/%s", bucket, obj.Key)
+				until, err := time.Parse(time.RFC3339, header.Get("x-amz-object-lock-retain-until-date"))
+				gomega.Expect(err).NotTo(gomega.HaveOccurred(), "retain-until of %s/%s", bucket, obj.Key)
+				gomega.Expect(until.Sub(obj.LastModified)).To(gomega.BeNumerically("~", time.Duration(days)*24*time.Hour, 5*time.Minute),
+					"%s/%s is kept until %s, written %s", bucket, obj.Key, until, obj.LastModified)
+			}
 		}
 	})
 
@@ -260,29 +262,40 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		original := store.get(ctx, gomega.Default, auditStandardBucket, target)
 
 		// Without a credential, as mecak8s is, the store refuses any change.
-		status, _, _ := store.do(ctx, nil, http.MethodDelete, path, version, nil, nil)
-		gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "anonymous delete")
-		status, _, _ = store.do(ctx, nil, http.MethodPut, path, nil, []byte("forged\n"), nil)
-		gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "anonymous overwrite")
+		status, _, body := store.do(ctx, nil, http.MethodDelete, path, version, nil, nil)
+		expectRefused(status, body, "anonymous delete")
+		status, _, body = store.do(ctx, nil, http.MethodPut, path, nil, []byte("forged\n"), nil)
+		expectRefused(status, body, "anonymous overwrite")
 
 		// The investigator reads, but cannot write or delete.
-		status, _, _ = store.do(ctx, &store.investigator, http.MethodDelete, path, version, nil, nil)
-		gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "investigator delete")
-		status, _, _ = store.do(ctx, &store.investigator, http.MethodPut, path, nil, []byte("forged\n"), nil)
-		gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "investigator overwrite")
+		status, _, body = store.do(ctx, &store.investigator, http.MethodDelete, path, version, nil, nil)
+		expectRefused(status, body, "investigator delete")
+		status, _, body = store.do(ctx, &store.investigator, http.MethodPut, path, nil, []byte("forged\n"), nil)
+		expectRefused(status, body, "investigator overwrite")
 
 		// The lock holds even for the store's only write credential and its
 		// admin: neither can delete the delivered version or shorten its
 		// retention, and an overwrite adds a version, leaving the delivered
 		// one as it was.
+		// Each retention request changes one thing, the mode or the date, so
+		// a store that refuses one but allows the other fails the spec.
+		_, lockHeader, _ := store.do(ctx, &store.investigator, http.MethodHead, path, version, nil, nil)
+		current := lockHeader.Get("x-amz-object-lock-retain-until-date")
+		gomega.Expect(current).NotTo(gomega.BeEmpty(), "the delivered version has no retain-until date")
+		earlier := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
 		for name, cred := range map[string]*s3Credential{"collector": &store.collector, "admin": &store.admin} {
-			status, _, body := store.do(ctx, cred, http.MethodDelete, path, version, nil, nil)
-			gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "%s deleting a locked version: %s", name, body)
-			shorten := fmt.Sprintf(`<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Mode>GOVERNANCE</Mode><RetainUntilDate>%s</RetainUntilDate></Retention>`, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
-			status, _, body = store.do(ctx, cred, http.MethodPut, path, url.Values{"retention": {""}, "versionId": {target.VersionID}}, []byte(shorten), nil)
-			gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "%s shortening a locked version's retention: %s", name, body)
+			status, _, body = store.do(ctx, cred, http.MethodDelete, path, version, nil, nil)
+			expectRefused(status, body, name+" deleting a locked version")
+			for change, request := range map[string][2]string{
+				"changing a locked version's mode":   {"GOVERNANCE", current},
+				"shortening a locked version's date": {"COMPLIANCE", earlier},
+			} {
+				retention := fmt.Sprintf(`<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Mode>%s</Mode><RetainUntilDate>%s</RetainUntilDate></Retention>`, request[0], request[1])
+				status, _, body = store.do(ctx, cred, http.MethodPut, path, url.Values{"retention": {""}, "versionId": {target.VersionID}}, []byte(retention), nil)
+				expectRefused(status, body, name+" "+change)
+			}
 		}
-		status, _, body := store.do(ctx, &store.collector, http.MethodPut, path, nil, []byte("forged\n"), nil)
+		status, _, body = store.do(ctx, &store.collector, http.MethodPut, path, nil, []byte("forged\n"), nil)
 		gomega.Expect(status).To(gomega.Equal(http.StatusOK), "the collector's write: %s", body)
 		gomega.Expect(store.get(ctx, gomega.Default, auditStandardBucket, target)).To(gomega.Equal(original), "the delivered version changed")
 	})
@@ -346,6 +359,18 @@ type s3Version struct {
 	Key          string    `xml:"Key"`
 	VersionID    string    `xml:"VersionId"`
 	LastModified time.Time `xml:"LastModified"`
+}
+
+// expectRefused checks that the store refused a request with 403 and not
+// because the request was badly signed: S3 also answers 403 for a wrong
+// signature, key or clock, which would make a "cannot" check pass for the
+// wrong reason.
+func expectRefused(status int, body []byte, what string) {
+	ginkgo.GinkgoHelper()
+	gomega.Expect(status).To(gomega.Equal(http.StatusForbidden), "%s: %s", what, body)
+	for _, code := range []string{"SignatureDoesNotMatch", "InvalidAccessKeyId", "RequestTimeTooSkewed", "AuthorizationHeaderMalformed"} {
+		gomega.Expect(string(body)).NotTo(gomega.ContainSubstring(code), "%s was refused for its signature, not by the store's rules: %s", what, body)
+	}
 }
 
 // versions lists every object version in bucket, as the investigator. A

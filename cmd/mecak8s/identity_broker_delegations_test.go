@@ -75,7 +75,7 @@ func serveDelegationsWith(t *testing.T, args ...string) *delegationServe {
 	// parallel branches and API-created teams, which need one, run only with
 	// Kubernetes execution, which this suite cannot start. They report their
 	// delegations through the same RegisterHelper path these tests drive.
-	d.gatewayServe = serveGatewayIdentityBroker(t, notesRoute(t),
+	d.gatewayServe = serveConnectedGatewayIdentityBroker(t, "",
 		args,
 		func(cfg *app.Config) {
 			cfg.MockProvider = model
@@ -103,15 +103,17 @@ func gatewayTurn(id string) string {
 	return fmt.Sprintf(`{"tool_calls":[{"id":%q,"name":"mcp__calendar__echo","args":{"a":1}}]}`, id)
 }
 
-// wantHelperGatewayCalls fails t unless every gateway call reached the vMCP
-// with an ID-JAG (wantStandInRefusal), the first naming the main agent, and
-// at least minHelperCalls named another agent.
+// wantHelperGatewayCalls fails t unless every gateway call completed with an
+// ID-JAG, the calendar backend running it with Alice's provider token, the
+// first naming the main agent, and at least minHelperCalls named another
+// agent.
 func (d *delegationServe) wantHelperGatewayCalls(t *testing.T, minHelperCalls int) {
 	t.Helper()
 	ops := d.diag.operations(d.session)
 	for _, op := range ops {
-		d.wantStandInRefusal(t, op, d.diag.call(op))
+		d.wantCompletedCall(t, op, d.diag.call(op))
 	}
+	d.wantCalendarRan(t, len(ops))
 	issued := d.idjags(t)
 	if len(issued) != len(ops) || len(issued) == 0 {
 		t.Fatalf("AS-1 issued %d ID-JAGs for %d gateway calls", len(issued), len(ops))

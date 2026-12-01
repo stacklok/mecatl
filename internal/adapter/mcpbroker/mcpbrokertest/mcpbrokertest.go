@@ -62,17 +62,8 @@ func Trust(t testing.TB, as1 AS1, as2Issuer string) *mcpbroker.AS1Trust {
 	}
 }
 
-// RegisterAtIdP registers AS-2 at as2Issuer as a client of h's company IdP,
-// as an operator would, and returns its client ID, its client secret file,
-// and a CA file trusted for every loopback TLS server a test starts, such as
-// the IdP and a hosted AS-1 served with httptest.
-func RegisterAtIdP(t testing.TB, h *identityharness.Harness, as2Issuer string) (clientID, secretFile, caFile string) {
-	t.Helper()
-	return as2signin.RegisterAtIdP(t, h, as2Issuer)
-}
-
-// SignInSeam is the test seam that has AS-2 register the client SignIn signs
-// users in through, for an AS-2 a test cannot give a store, such as one
+// SignInSeam is the test seam that has AS-2 register the client
+// as2signin.SignIn signs users in through, for an AS-2 a test cannot give a store, such as one
 // composition builds (app.Config.MCPBrokerTestSeam).
 func SignInSeam() mcpbroker.TestSeam {
 	return mcpbroker.NewTestSeam(signInSeam(0))
@@ -83,48 +74,6 @@ func signInSeam(maxCallDuration time.Duration) testseam.Seam {
 		GatewayMaxCallDuration: maxCallDuration,
 		SignInClient:           &testseam.Client{ID: as2signin.ClientID, RedirectURI: as2signin.RedirectURI},
 	}
-}
-
-// SignIn signs user, a user of the company IdP at h, in at the AS-2 at
-// issuer for resource, its vMCP resource, as a browser would, through the
-// company IdP and each provider upstream, and returns their AS-2 access
-// token. AS-2 must have been built with SignInSeam, and its provider
-// upstreams' providers must sign users in at once, as Provider's do. as2
-// serves AS-2's routes, such as a mux the MCP broker's handlers are mounted
-// on. From then on AS-2 resolves ID-JAGs whose upstream_subject names user.
-// It selects the user at the IdP, so it must not run concurrently with
-// another sign-in at h.
-func SignIn(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, resource, user string) string {
-	t.Helper()
-	return as2signin.SignIn(t, h, as2, issuer, resource, user)
-}
-
-// SignInAtCompanyIdP is SignIn through the company IdP only: it stops where
-// AS-2 sends the browser on to the first provider upstream. AS-2 then
-// resolves ID-JAGs naming user but holds no provider credential for them, and
-// the providers, which need not be reachable, are never contacted.
-func SignInAtCompanyIdP(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, resource, user string) {
-	t.Helper()
-	as2signin.SignInAtCompanyIdP(t, h, as2, issuer, resource, user)
-}
-
-// Provider starts a fake OAuth provider for a protected upstream, which
-// signs every user in at once, so SignIn can complete the upstream's leg.
-func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
-	t.Helper()
-	return as2signin.Provider(t)
-}
-
-// TokenProvider is a fake OAuth provider like Provider's that issues each
-// sign-in its own access token, which a test reads with LastIssued, and
-// refreshes them; see as2signin.TokenProvider.
-type TokenProvider = as2signin.TokenProvider
-
-// NewTokenProvider starts a TokenProvider whose access tokens from a sign-in
-// last lifetime, a whole number of seconds.
-func NewTokenProvider(t testing.TB, lifetime time.Duration) *TokenProvider {
-	t.Helper()
-	return as2signin.NewTokenProvider(t, lifetime)
 }
 
 // Process is an MCP broker process StartAS2 started, with AS-2 set up.
@@ -141,7 +90,7 @@ type Process struct {
 // so it must not run concurrently with another sign-in at the same harness.
 func (p *Process) SignIn(t testing.TB, user string) string {
 	t.Helper()
-	return SignIn(t, p.harness, p.mux, p.AS2.Issuer, p.AS2.Resource, user)
+	return as2signin.SignIn(t, p.harness, p.mux, p.AS2.Issuer, p.AS2.Resource, user)
 }
 
 // StartAS2 starts an MCP broker process with one static protected upstream
@@ -159,7 +108,8 @@ func StartAS2(t testing.TB, brokerClientID string, brokerKeySet []byte, as1 AS1)
 type AS2Options struct {
 	// Profiles are upstreams added after the static protected one, such as
 	// anonymous backends the vMCP routes. A protected one's provider must
-	// sign users in at once, as Provider's does, for SignIn to pass it.
+	// sign users in at once, as as2signin.Provider's does, for SignIn to pass
+	// it.
 	Profiles []mcpbroker.ToolHiveProfile
 	// MaxCallDuration sets the vMCP's maximum call duration, which is also
 	// its grace after a gateway token's exp; zero keeps the default.
@@ -178,7 +128,7 @@ func StartAS2With(t testing.TB, brokerClientID string, brokerKeySet []byte, as1 
 	if err := os.WriteFile(keySetFile, brokerKeySet, 0o600); err != nil {
 		t.Fatalf("mcpbrokertest: write the broker key set: %v", err)
 	}
-	authorize, token := Provider(t)
+	authorize, token := as2signin.Provider(t)
 	cfg := mcpbroker.ToolHiveConfig{
 		CallbackURL: CallbackURL,
 		Profiles: append([]mcpbroker.ToolHiveProfile{{
