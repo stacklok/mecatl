@@ -427488,6 +427488,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796127928712,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bf455529053e5de57311a041fac25525043572fe",
+          "message": "test(mcpbroker): call as2signin directly, not through mcpbrokertest (#3086)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T12:40:32Z",
+          "tree_id": "996efe645f0b8293b03f3608b658bf929734a236",
+          "url": "https://github.com/stacklok/mecatl/commit/bf455529053e5de57311a041fac25525043572fe"
+        },
+        "date": 1796129555767,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -616444,6 +616478,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796129551937,
+  "lastUpdate": 1796129556622,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
