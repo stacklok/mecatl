@@ -428204,6 +428204,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796130366480,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9b2b30ac7376b06baa7a9a45ab24213ef23cf9d3",
+          "message": "feat(mcpbroker): list gateway tools with a broker-issued token (#3088)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T15:36:43Z",
+          "tree_id": "5eee19d40c7c7e4e91cdbf71dde123021f281c21",
+          "url": "https://github.com/stacklok/mecatl/commit/9b2b30ac7376b06baa7a9a45ab24213ef23cf9d3"
+        },
+        "date": 1796140200906,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -617466,6 +617500,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796140196518,
+  "lastUpdate": 1796140202061,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
