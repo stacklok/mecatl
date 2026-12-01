@@ -427130,6 +427130,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796127191697,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6b1af891e9678540450d82b13c26a06d2304845c",
+          "message": "fix(deploy): follow-ups to the reference audit collector (#3083)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T13:08:57+01:00",
+          "tree_id": "a4a0e875708b9ffc03f5acf37bcb072df839635c",
+          "url": "https://github.com/stacklok/mecatl/commit/6b1af891e9678540450d82b13c26a06d2304845c"
+        },
+        "date": 1796127928712,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -615933,6 +615967,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796127924848,
+  "lastUpdate": 1796127929653,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
