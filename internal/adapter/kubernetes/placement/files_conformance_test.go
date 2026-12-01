@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -18,6 +18,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executor/fake"
@@ -42,13 +44,15 @@ func osfsExecutor(t *testing.T, root string) grpc.ClientConnInterface {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return serveExecutor(t, func(s *grpc.Server) { executorv1.RegisterFileServiceServer(s, srv) })
+	return fixture.ServeExecutor(t, func(s *grpc.Server) {
+		executorv1.RegisterFileServiceServer(s, srv)
+	})
 }
 
 func remoteExecutorEnvironment(t *testing.T) tool.Environment {
 	t.Helper()
 	fx := startFixture(t, &integrationBackend{}, nil, osfsExecutor(t, t.TempDir()))
-	t.Cleanup(fx.stop)
+	t.Cleanup(fx.Stop)
 	return acquireRemoteRun(t, fx)
 }
 
@@ -85,18 +89,18 @@ func executorServicesEnvironment(
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor := serveExecutor(t, func(s *grpc.Server) {
+	executor := fixture.ServeExecutor(t, func(s *grpc.Server) {
 		executorv1.RegisterFileServiceServer(s, files)
 		executorv1.RegisterCommandServiceServer(s, commands)
 	})
 	fx := startFixture(t, &integrationBackend{}, nil, executor)
-	t.Cleanup(fx.stop)
+	t.Cleanup(fx.Stop)
 	return acquireRemoteRun(t, fx), files
 }
 
-func acquireRemoteRun(t *testing.T, fx grpcFixture) tool.Environment {
+func acquireRemoteRun(t *testing.T, fx fixture.Server) tool.Environment {
 	t.Helper()
-	client, err := New(fx.endpoint, fx.clientTLS)
+	client, err := kubeclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}

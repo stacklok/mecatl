@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -35,6 +35,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
@@ -244,8 +245,11 @@ func TestNativePendingApprovalStartupRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			executionFixture := startFixture(t, controllerStore, nil, executor.conn(t))
-			defer executionFixture.stop()
-			executionClient, err := New(executionFixture.endpoint, executionFixture.clientTLS)
+			defer executionFixture.Stop()
+			executionClient, err := kubeclient.New(
+				executionFixture.Endpoint,
+				executionFixture.ClientTLS,
+			)
 			if err != nil {
 				t.Fatal(err)
 			}

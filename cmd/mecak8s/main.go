@@ -12,6 +12,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/placement"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 	"github.com/stacklok/mecatl/internal/app"
@@ -101,12 +102,16 @@ func run() error {
 		}
 		defer client.Close()
 		go client.RunTLSReload(ctx, 2*time.Second)
-		placement, placementErr := kubeclient.NewTemplateProvider(client, cfg.executionTemplateID, cfg.executionTemplateRevision)
-		if placementErr != nil {
+		provider, providerErr := placement.NewTemplateProvider(
+			client,
+			cfg.executionTemplateID,
+			cfg.executionTemplateRevision,
+		)
+		if providerErr != nil {
 			flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
-			return placementErr
+			return providerErr
 		}
-		composition.PlacementProvider = placement
+		composition.PlacementProvider = provider
 		composition.PlacementScope = "remote-execution"
 	}
 	built, err := app.Build(ctx, composition)

@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -23,7 +22,8 @@ type admittedRPC struct {
 }
 
 func (r *admittedRPC) ReserveSuccessor(
-	_ context.Context, req *executionv1.ReserveSuccessorRequest, _ ...grpc.CallOption,
+	_ context.Context,
+	req *executionv1.ReserveSuccessorRequest,
 ) (*executionv1.ReferenceReservationResponse, error) {
 	r.lastSuccessor = req
 	return &executionv1.ReferenceReservationResponse{
@@ -33,7 +33,8 @@ func (r *admittedRPC) ReserveSuccessor(
 }
 
 func (r *admittedRPC) AttachEnvironment(
-	_ context.Context, req *executionv1.AttachEnvironmentRequest, _ ...grpc.CallOption,
+	_ context.Context,
+	req *executionv1.AttachEnvironmentRequest,
 ) (*executionv1.AttachEnvironmentResponse, error) {
 	return &executionv1.AttachEnvironmentResponse{
 		Environment:          req.GetContext().GetEnvironment(),
@@ -73,7 +74,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rpc := &admittedRPC{reserved: tc.reserved, attached: bothAdmitted}
-			provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+			provider := fakeProvider(t, rpc)
 			_, err := provider.ReserveSuccessor(t.Context(), successorReq)
 			changed := errors.Is(err, server.ErrPlacementChanged)
 			if err == nil || rpc.aborts != 1 || tc.changed != changed {
@@ -83,7 +84,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 	}
 	inherited := []string{"foreground-command", "filesystem"}
 	rpc := &admittedRPC{reserved: inherited, attached: bothAdmitted}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := fakeProvider(t, rpc)
 	binding, err := provider.ReserveSuccessor(t.Context(), successorReq)
 	if err != nil || binding.Environment.CommandRunner() == nil {
 		t.Fatalf("inherited set refused: %v", err)
@@ -93,7 +94,7 @@ func TestSuccessorRefusesMissingOrChangedAdmittedSet(t *testing.T) {
 func TestAttachEnforcesAdmittedSet(t *testing.T) {
 	reattach := func(admitted []string) (server.PlacementBinding, error) {
 		rpc := &admittedRPC{attached: admitted}
-		provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+		provider := fakeProvider(t, rpc)
 		return provider.Reattach(t.Context(), server.PlacementReattachRequest{
 			Ref:       capabilityRef,
 			Principal: capabilityOwner,
@@ -118,22 +119,6 @@ func TestAttachEnforcesAdmittedSet(t *testing.T) {
 	}
 }
 
-func TestEnsureRefusesMissingAdmittedSet(t *testing.T) {
-	missing := &executionv1.EnsureEnvironmentResponse{
-		Environment: &executionv1.EnvironmentRef{Id: "env", Revision: "rev"},
-		Ready:       true,
-	}
-	if _, err := ensureFromProto(missing); err == nil {
-		t.Fatal("ensure without an admitted set was accepted")
-	}
-	got, err := ensureFromProto(&executionv1.EnsureEnvironmentResponse{
-		AdmittedCapabilities: kubernetes.TemplateCapabilities(),
-	})
-	if err != nil || len(got.AdmittedCapabilities) != 2 {
-		t.Fatalf("ensure = %+v, %v", got, err)
-	}
-}
-
 type ensuringRPC struct {
 	admittedRPC
 	requested []string
@@ -141,7 +126,8 @@ type ensuringRPC struct {
 }
 
 func (r *ensuringRPC) EnsureTemplate(
-	_ context.Context, req *executionv1.EnsureTemplateRequest, _ ...grpc.CallOption,
+	_ context.Context,
+	req *executionv1.EnsureTemplateRequest,
 ) (*executionv1.EnsureEnvironmentResponse, error) {
 	r.requested = req.GetCapabilities()
 	if r.err != nil {
@@ -172,6 +158,7 @@ func providerStatus(
 }
 
 func TestBindForwardsCapabilitiesAndKeepsAdmissionRefusals(t *testing.T) {
+	const genericProviderMessage = "execution provider request failed"
 	const reason = `execution template does not declare capability "foreground-command"`
 	denied := func(message string) error {
 		return providerStatus(t, codes.PermissionDenied, kubernetes.CodePermissionDenied, message)
@@ -193,7 +180,8 @@ func TestBindForwardsCapabilitiesAndKeepsAdmissionRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rpc := &ensuringRPC{admittedRPC: admittedRPC{attached: bothAdmitted}, err: tc.err}
-			provider := &Provider{client: &Client{rpc: rpc}, profile: "coding", revision: "rev"}
+			provider := fakeProvider(t, rpc)
+			provider.revision = "rev"
 			binding, err := provider.Bind(t.Context(), server.PlacementBindRequest{
 				Selector:     server.DefaultPlacement(),
 				Principal:    capabilityOwner,
@@ -218,7 +206,7 @@ func TestBindForwardsCapabilitiesAndKeepsAdmissionRefusals(t *testing.T) {
 
 func TestSuccessorRefusesUnadmittedSourceCapabilities(t *testing.T) {
 	rpc := &admittedRPC{reserved: []string{"filesystem"}, attached: bothAdmitted}
-	provider := &Provider{client: &Client{rpc: rpc}, profile: "coding"}
+	provider := fakeProvider(t, rpc)
 	req := successorReq
 	req.Capabilities = bothAdmitted
 	_, err := provider.ReserveSuccessor(t.Context(), req)

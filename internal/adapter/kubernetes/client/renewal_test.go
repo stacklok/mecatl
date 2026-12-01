@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
@@ -78,8 +79,8 @@ func writeRenewalPair(t *testing.T, f TLSFiles, leaf tls.Certificate, key *ecdsa
 }
 
 func TestTLSFilesExplicitVerifiedServerName(t *testing.T) {
-	_, ca, caKey := certificate(t, nil, nil, "ca", false)
-	leaf, _, key := certificate(t, ca, caKey, "client", true)
+	_, ca, caKey := fixture.Certificate(t, nil, nil, "ca", false)
+	leaf, _, key := fixture.Certificate(t, ca, caKey, "client", true)
 	dir := t.TempDir()
 	files := TLSFiles{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key"), ServerName: "mecatl-execution.execution-qualification.svc.cluster.local"}
 	if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600); err != nil {
@@ -96,10 +97,10 @@ func TestTLSFilesExplicitVerifiedServerName(t *testing.T) {
 }
 
 func TestReloadTLSDrainsVerifiedSameIdentityRPCs(t *testing.T) {
-	_, ca, caKey := certificate(t, nil, nil, "ca", false)
-	serverCert, _, _ := certificate(t, ca, caKey, "localhost", false)
-	first, _, firstKey := certificate(t, ca, caKey, "client", true)
-	next, _, nextKey := certificate(t, ca, caKey, "client", true)
+	_, ca, caKey := fixture.Certificate(t, nil, nil, "ca", false)
+	serverCert, _, _ := fixture.Certificate(t, ca, caKey, "localhost", false)
+	first, _, firstKey := fixture.Certificate(t, ca, caKey, "client", true)
+	next, _, nextKey := fixture.Certificate(t, ca, caKey, "client", true)
 	dir := t.TempDir()
 	files := TLSFiles{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key")}
 	if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600); err != nil {
@@ -184,8 +185,8 @@ func TestReloadTLSDrainsVerifiedSameIdentityRPCs(t *testing.T) {
 
 func TestReloadTLSRetiredChannelExpiresAndReleasesReferences(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, ca, caKey := certificate(t, nil, nil, "ca", false)
-		first, _, firstKey := certificate(t, ca, caKey, "client", true)
+		_, ca, caKey := fixture.Certificate(t, nil, nil, "ca", false)
+		first, _, firstKey := fixture.Certificate(t, ca, caKey, "client", true)
 		dir := t.TempDir()
 		files := TLSFiles{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key")}
 		if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600); err != nil {
@@ -207,7 +208,7 @@ func TestReloadTLSRetiredChannelExpiresAndReleasesReferences(t *testing.T) {
 		}
 		// Advance only the synctest clock; issued DER remains untouched.
 		time.Sleep(time.Second)
-		next, _, nextKey := certificate(t, ca, caKey, "client", true)
+		next, _, nextKey := fixture.Certificate(t, ca, caKey, "client", true)
 		writeRenewalPair(t, files, next, nextKey)
 		if err := client.ReloadTLS(); err != nil {
 			t.Fatal(err)
@@ -244,9 +245,9 @@ func TestReloadTLSRetiredChannelExpiresAndReleasesReferences(t *testing.T) {
 }
 
 func TestReloadTLSWithdrawsTrustDuringActiveRPC(t *testing.T) {
-	_, ca, caKey := certificate(t, nil, nil, "ca", false)
-	serverCert, _, _ := certificate(t, ca, caKey, "localhost", false)
-	clientCert, _, clientKey := certificate(t, ca, caKey, "client", true)
+	_, ca, caKey := fixture.Certificate(t, nil, nil, "ca", false)
+	serverCert, _, _ := fixture.Certificate(t, ca, caKey, "localhost", false)
+	clientCert, _, clientKey := fixture.Certificate(t, ca, caKey, "client", true)
 	dir := t.TempDir()
 	files := TLSFiles{CA: filepath.Join(dir, "ca.pem"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key")}
 	if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600); err != nil {
@@ -287,7 +288,7 @@ func TestReloadTLSWithdrawsTrustDuringActiveRPC(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("mutation did not start")
 	}
-	_, other, _ := certificate(t, nil, nil, "other CA", false)
+	_, other, _ := fixture.Certificate(t, nil, nil, "other CA", false)
 	if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}

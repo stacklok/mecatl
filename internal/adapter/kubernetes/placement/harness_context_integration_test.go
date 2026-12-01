@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
@@ -64,8 +65,8 @@ func TestNativeBuildPreservesIndependentContext(t *testing.T) {
 			}
 			backend := &contextPublicationBackend{failCommit: tc.failCommit}
 			fx := startFixture(t, backend, nil)
-			defer fx.stop()
-			client, err := New(fx.endpoint, fx.clientTLS)
+			defer fx.Stop()
+			client, err := kubeclient.New(fx.Endpoint, fx.ClientTLS)
 			if err != nil {
 				t.Fatal(err)
 			}

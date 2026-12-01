@@ -17,7 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
-	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/placement"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
@@ -123,7 +123,8 @@ func TestKindExecutionServiceExplicitIDRetriesReuseOneAllocation(t *testing.T) {
 	state, kubeconfig, ctx, cancel := requireProduction(t)
 	defer cancel()
 	client, _ := productionClient(t, ctx, state, kubeconfig)
-	provider, err := kubeclient.NewTemplateProvider(client, "go", kindTemplateRevision(t, ctx, client, "go"))
+	revision := kindTemplateRevision(t, ctx, client, "go")
+	provider, err := placement.NewTemplateProvider(client, "go", revision)
 	if err != nil {
 		t.Fatal(err)
 	}
