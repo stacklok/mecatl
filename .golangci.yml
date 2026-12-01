@@ -1107,8 +1107,8 @@ linters:
             - github.com/stacklok/mecatl/internal/testutil/identityharness$
         # The identity harness stands in for the IdP and the gateway; it
         # never imports the code under test, so a broker bug cannot also bend
-        # the stand-in. Its external tests import the harness itself; it
-        # approves consent pages through oauthbrowser, another stand-in.
+        # the stand-in. Its external tests import the harness itself, and it
+        # approves consent pages through oauthbrowser, the shared test browser.
         internal-testutil-identityharness:
           list-mode: lax
           files:
