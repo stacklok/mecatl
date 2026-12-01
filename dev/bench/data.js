@@ -471841,6 +471841,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796122122032,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e4b9b17b1de6b875f71398ea13bcc940cff2e994",
+          "message": "feat(deploy): one command to try and check the phase 1 gateway flow (#3081)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T10:35:58Z",
+          "tree_id": "125e62310bd43a9dc9fd51a089b41284f5e1adf9",
+          "url": "https://github.com/stacklok/mecatl/commit/e4b9b17b1de6b875f71398ea13bcc940cff2e994"
+        },
+        "date": 1796122866810,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13382,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12881.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -613923,6 +613962,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796122861971,
+  "lastUpdate": 1796122867921,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
