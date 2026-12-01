@@ -7,20 +7,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/auditlineage"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
-// lineage runs `mecak8s lineage` with args over the audit file and returns
-// its trail.
-func lineage(t *testing.T, auditFile string, args ...string) auditlineage.Trail {
+// traceLineage runs `mecak8s lineage` with args over the audit file and
+// returns its trail.
+func traceLineage(t *testing.T, auditFile string, args ...string) lineage.Trail {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	if code := runLineage(append(args, auditFile), strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("mecak8s lineage %v exited %d: %s", args, code, stderr.String())
 	}
-	var trail auditlineage.Trail
+	var trail lineage.Trail
 	if err := json.Unmarshal(stdout.Bytes(), &trail); err != nil {
 		t.Fatalf("mecak8s lineage wrote %q: %v", stdout.String(), err)
 	}
@@ -49,12 +49,12 @@ func TestIdentityBrokerLineageFromAHelpersGatewayEvent(t *testing.T) {
 			tokens[ev.AuditID] = ev.Data.GatewayToken.ID
 		}
 	}
-	var helper, main []auditlineage.Trail
+	var helper, main []lineage.Trail
 	for _, ev := range events {
 		if ev.Component != "vmcp-server" || ev.Type != "mcp_tool_call" {
 			continue
 		}
-		trail := lineage(t, d.auditFile, "--record", ev.AuditID)
+		trail := traceLineage(t, d.auditFile, "--record", ev.AuditID)
 		if !trail.Complete || trail.Decision == "" {
 			t.Fatalf("trail from gateway event %s = %+v, want a complete one through its decision", ev.AuditID, trail)
 		}
@@ -78,13 +78,13 @@ func TestIdentityBrokerLineageFromAHelpersGatewayEvent(t *testing.T) {
 
 	// Creation: the subagent, then main, which is the root.
 	mainAgent := m.Creation.Links[0].Agent
-	if c := h.Creation; c.End != auditlineage.EndRoot || c.Links[1].Agent != mainAgent || c.Links[0].Agent == mainAgent || c.Links[0].StandIn {
+	if c := h.Creation; c.End != lineage.EndRoot || c.Links[1].Agent != mainAgent || c.Links[0].Agent == mainAgent || c.Links[0].StandIn {
 		t.Fatalf("subagent's creation ancestry = %+v, want the subagent under main %s", c, mainAgent)
 	}
 	// Delegation: one delegation from main's root run, the run main called
 	// in, to the subagent's run.
 	dl := h.Delegation
-	if dl.End != auditlineage.EndRoot || len(dl.Links) != 1 || dl.Links[0].DelegatingAgent != mainAgent ||
+	if dl.End != lineage.EndRoot || len(dl.Links) != 1 || dl.Links[0].DelegatingAgent != mainAgent ||
 		dl.RootRun != m.Delegation.RootRun || dl.Run == dl.RootRun || dl.Links[0].Provenance != identitybroker.ProvenanceReportedByMecak8s {
 		t.Fatalf("subagent's delegation chain = %+v, main's root run %q; want one delegation from main's run", dl, m.Delegation.RootRun)
 	}
@@ -97,9 +97,9 @@ func TestIdentityBrokerLineageFromAHelpersGatewayEvent(t *testing.T) {
 
 	// act.sub alone leads to the subagent's creation ancestry, not to a
 	// session or run.
-	byAgent := lineage(t, d.auditFile, "--agent", h.Creation.Links[0].Agent)
+	byAgent := traceLineage(t, d.auditFile, "--agent", h.Creation.Links[0].Agent)
 	if byAgent.Complete || byAgent.Session.Stop == nil || byAgent.Delegation.Stop == nil || len(byAgent.Creation.Links) != 2 ||
-		byAgent.Creation.End != auditlineage.EndRoot {
+		byAgent.Creation.End != lineage.EndRoot {
 		t.Fatalf("trail by agent = %+v, want the creation ancestry, and the session and run unresolved", byAgent)
 	}
 }

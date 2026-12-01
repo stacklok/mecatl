@@ -1,11 +1,11 @@
-// Package auditlineage follows the identity broker's lineage records in an
+// Package lineage follows the identity broker's lineage records in an
 // audit trail. From a gateway call, or from a broker record of a call,
 // registration, or delegation, it walks the acting agent's delegation chain
 // and creation ancestry up to the root, and reaches the session and its user
 // (docs/drafts/agent-identity/audit.md, "Lineage"). It reads audit records
 // only, never the broker's live state, from any number of sources in any
 // order.
-package auditlineage
+package lineage
 
 import (
 	"bufio"

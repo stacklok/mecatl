@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/stacklok/mecatl/internal/auditlineage"
 	"github.com/stacklok/mecatl/internal/flaghelp"
+	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
 )
 
 // lineageCommand is the subcommand that walks audit records.
@@ -24,7 +24,7 @@ const lineageCommand = "lineage"
 func runLineage(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mecak8s "+lineageCommand, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var start auditlineage.Start
+	var start lineage.Start
 	fs.StringVar(&start.Record, "record", "", "Start from the event with this `AUDIT_ID`: a gateway event, or a broker ID-JAG, decision, dispatch, outcome, registration, or delegation record")
 	fs.StringVar(&start.GatewayTokenJTI, "gateway-token-jti", "", "Start from the decision that issued the gateway token with this `JTI`")
 	fs.StringVar(&start.OperationID, "operation-id", "", "Start from the latest decision of the call with this `OPERATION_ID`")
@@ -52,7 +52,7 @@ cannot be followed is reported as incomplete, with where and why it stopped.
 		_, _ = fmt.Fprintf(stderr, "mecak8s lineage: %v: pass one of --record, --gateway-token-jti, --operation-id, or --agent\n", err)
 		return 2
 	}
-	x := auditlineage.NewIndex()
+	x := lineage.NewIndex()
 	files := fs.Args()
 	if len(files) == 0 {
 		files = []string{"-"}
@@ -78,7 +78,7 @@ cannot be followed is reported as incomplete, with where and why it stopped.
 }
 
 // readAudit adds the records in file name, or in stdin for "-", to x.
-func readAudit(x *auditlineage.Index, name string, stdin io.Reader) error {
+func readAudit(x *lineage.Index, name string, stdin io.Reader) error {
 	if name == "-" {
 		if err := x.Read(stdin); err != nil {
 			return fmt.Errorf("standard input: %w", err)

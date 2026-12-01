@@ -1,4 +1,4 @@
-package auditlineage
+package lineage
 
 import (
 	"cmp"

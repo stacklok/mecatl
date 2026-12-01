@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/auditlineage"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
+	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
 )
 
 // The tests in this file are implementation.md's lineage checks (#2844): a
@@ -108,9 +108,9 @@ func (f lineageFixture) threeLevels(t *testing.T, op string) (reviewer, speciali
 }
 
 // walk walks lines from start.
-func walk(t *testing.T, lines []byte, start auditlineage.Start) auditlineage.Trail {
+func walk(t *testing.T, lines []byte, start lineage.Start) lineage.Trail {
 	t.Helper()
-	x := auditlineage.NewIndex()
+	x := lineage.NewIndex()
 	if err := x.Read(bytes.NewReader(lines)); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -122,7 +122,7 @@ func walk(t *testing.T, lines []byte, start auditlineage.Start) auditlineage.Tra
 }
 
 // agents returns the SPIFFE IDs of c's registrations, acting one first.
-func agents(c *auditlineage.Chain) []string {
+func agents(c *lineage.Chain) []string {
 	var out []string
 	for _, l := range c.Links {
 		out = append(out, l.Agent)
@@ -131,7 +131,7 @@ func agents(c *auditlineage.Chain) []string {
 }
 
 // delegations returns the delegation IDs of c's links, acting one first.
-func delegations(c *auditlineage.Chain) []string {
+func delegations(c *lineage.Chain) []string {
 	var out []string
 	for _, l := range c.Links {
 		out = append(out, l.Delegation)
@@ -141,13 +141,13 @@ func delegations(c *auditlineage.Chain) []string {
 
 // wantThreeLevels fails t unless trail is the specialist's complete
 // three-level trail in f's session.
-func (f lineageFixture) wantThreeLevels(t *testing.T, trail auditlineage.Trail, reviewer, specialist identitybroker.Registration) {
+func (f lineageFixture) wantThreeLevels(t *testing.T, trail lineage.Trail, reviewer, specialist identitybroker.Registration) {
 	t.Helper()
 	if !trail.Complete {
 		t.Fatalf("trail %+v is not complete", trail)
 	}
 	d := trail.Delegation
-	if d.End != auditlineage.EndRoot || d.Run != "R44" || d.RootRun != "R42" || strings.Join(delegations(d), ",") != "D43,D42" {
+	if d.End != lineage.EndRoot || d.Run != "R44" || d.RootRun != "R42" || strings.Join(delegations(d), ",") != "D43,D42" {
 		t.Fatalf("delegation chain = %+v, want D43 then D42 from run R44 to root run R42", d)
 	}
 	// The run and delegation IDs repeat across brokers; the agents do not.
@@ -157,10 +157,10 @@ func (f lineageFixture) wantThreeLevels(t *testing.T, trail auditlineage.Trail, 
 	}
 	c := trail.Creation
 	want := []string{specialist.Agent.Subject, reviewer.Agent.Subject, f.main.Agent.Subject}
-	if c.End != auditlineage.EndRoot || strings.Join(agents(c), ",") != strings.Join(want, ",") {
+	if c.End != lineage.EndRoot || strings.Join(agents(c), ",") != strings.Join(want, ",") {
 		t.Fatalf("creation ancestry = %v (%s), want %v ending at the root", agents(c), c.End, want)
 	}
-	for _, chain := range []*auditlineage.Chain{d, c} {
+	for _, chain := range []*lineage.Chain{d, c} {
 		for _, l := range chain.Links {
 			if l.Provenance != identitybroker.ProvenanceReportedByMecak8s || l.StandIn {
 				t.Fatalf("link %+v, want reported by mecak8s and no stand-in", l)
@@ -197,16 +197,16 @@ func TestAuditWalkReconstructsThreeLevelsAcrossARestart(t *testing.T) {
 	}
 	lines := audit.bytes()
 
-	trail := walk(t, lines, auditlineage.Start{OperationID: "op-before"})
+	trail := walk(t, lines, lineage.Start{OperationID: "op-before"})
 	before.wantThreeLevels(t, trail, reviewer, specialist)
-	for _, start := range []auditlineage.Start{{Record: trail.Decision}, {GatewayTokenJTI: decisionToken(t, lines, trail.Decision)}} {
+	for _, start := range []lineage.Start{{Record: trail.Decision}, {GatewayTokenJTI: decisionToken(t, lines, trail.Decision)}} {
 		again := walk(t, lines, start)
 		before.wantThreeLevels(t, again, reviewer, specialist)
 		if again.Decision != trail.Decision && again.StartRecord != trail.Decision {
 			t.Fatalf("walk from %+v reached decision %q, want %q", start, again.Decision, trail.Decision)
 		}
 	}
-	after.wantThreeLevels(t, walk(t, lines, auditlineage.Start{OperationID: "op-after"}), reviewer2, specialist2)
+	after.wantThreeLevels(t, walk(t, lines, lineage.Start{OperationID: "op-after"}), reviewer2, specialist2)
 	// The restarted broker minted new identities; nothing links them yet
 	// (#2563).
 	if specialist.Agent == specialist2.Agent || before.main.Agent == after.main.Agent {
@@ -246,15 +246,15 @@ func TestAuditWalkKeepsTwoInstancesOfOneDefinitionApart(t *testing.T) {
 	identitybroker.WaitRecords(f.b)
 	lines := f.audit.bytes()
 
-	f.wantThreeLevels(t, walk(t, lines, auditlineage.Start{OperationID: "op-deep"}), reviewer, specialist)
-	trail := walk(t, lines, auditlineage.Start{OperationID: "op-shallow"})
+	f.wantThreeLevels(t, walk(t, lines, lineage.Start{OperationID: "op-deep"}), reviewer, specialist)
+	trail := walk(t, lines, lineage.Start{OperationID: "op-shallow"})
 	if got, want := agents(trail.Creation), []string{sibling.Agent.Subject, f.main.Agent.Subject}; !trail.Complete || strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("sibling's creation ancestry = %v (complete %t), want %v", got, trail.Complete, want)
 	}
 	if got := delegations(trail.Delegation); strings.Join(got, ",") != "D44" || trail.Delegation.RootRun != "R42" {
 		t.Fatalf("sibling's delegation chain = %v from root %q, want D44 from R42", got, trail.Delegation.RootRun)
 	}
-	deep := walk(t, lines, auditlineage.Start{OperationID: "op-deep"})
+	deep := walk(t, lines, lineage.Start{OperationID: "op-deep"})
 	if a, b := deep.Creation.Links[0], trail.Creation.Links[0]; a.Definition == "" || a.Definition != b.Definition || a.Agent == b.Agent || a.Record == b.Record {
 		t.Fatalf("specialist %+v and sibling %+v, want one definition and two instances", a, b)
 	}
@@ -269,29 +269,29 @@ func TestAuditWalkReportsAMissingOrMalformedLineageRecord(t *testing.T) {
 	f.threeLevels(t, "op-1")
 	identitybroker.WaitRecords(f.b)
 	lines := f.audit.bytes()
-	full := walk(t, lines, auditlineage.Start{OperationID: "op-1"})
+	full := walk(t, lines, lineage.Start{OperationID: "op-1"})
 	d42 := full.Delegation.Links[1].Record
 	reviewerReg := full.Creation.Links[1].Record
 
 	for _, tc := range []struct {
 		name   string
 		edit   func(line []byte) []byte
-		chain  func(auditlineage.Trail) *auditlineage.Chain
+		chain  func(lineage.Trail) *lineage.Chain
 		record string
-		reason auditlineage.Reason
+		reason lineage.Reason
 	}{
 		{"missing delegation", func(line []byte) []byte {
 			if bytes.Contains(line, []byte(`"audit_id":"`+d42+`"`)) {
 				return nil
 			}
 			return line
-		}, func(tr auditlineage.Trail) *auditlineage.Chain { return tr.Delegation }, d42, auditlineage.ReasonUnresolved},
+		}, func(tr lineage.Trail) *lineage.Chain { return tr.Delegation }, d42, lineage.ReasonUnresolved},
 		{"torn registration", func(line []byte) []byte {
 			if bytes.Contains(line, []byte(`"audit_id":"`+reviewerReg+`"`)) {
 				return line[:len(line)/2]
 			}
 			return line
-		}, func(tr auditlineage.Trail) *auditlineage.Chain { return tr.Creation }, reviewerReg, auditlineage.ReasonMalformed},
+		}, func(tr lineage.Trail) *lineage.Chain { return tr.Creation }, reviewerReg, lineage.ReasonMalformed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var edited []byte
@@ -301,9 +301,9 @@ func TestAuditWalkReportsAMissingOrMalformedLineageRecord(t *testing.T) {
 					edited = append(edited, '\n')
 				}
 			}
-			trail := walk(t, edited, auditlineage.Start{OperationID: "op-1"})
+			trail := walk(t, edited, lineage.Start{OperationID: "op-1"})
 			c := tc.chain(trail)
-			if trail.Complete || c.End != auditlineage.EndIncomplete || c.Stop == nil || c.Stop.Record != tc.record || c.Stop.Reason != tc.reason {
+			if trail.Complete || c.End != lineage.EndIncomplete || c.Stop == nil || c.Stop.Record != tc.record || c.Stop.Reason != tc.reason {
 				t.Fatalf("chain = %+v (complete %t), want incomplete at %s, %s", c, trail.Complete, tc.record, tc.reason)
 			}
 			if len(c.Links) != 1 {

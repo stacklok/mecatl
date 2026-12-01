@@ -12,8 +12,8 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/auditlineage"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	brokerlineage "github.com/stacklok/mecatl/internal/identitybroker/lineage"
 )
 
 // TestAnAPITeamMemberRecordsAStandInParent is #2986's slice test through the
@@ -120,19 +120,19 @@ func TestAnAPITeamMemberRecordsAStandInParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := auditlineage.NewIndex()
+	x := brokerlineage.NewIndex()
 	if err := x.Read(bytes.NewReader(raw)); err != nil {
 		t.Fatal(err)
 	}
-	trail, err := x.Trace(auditlineage.Start{Record: delegations[0].str("audit_id")})
+	trail, err := x.Trace(brokerlineage.Start{Record: delegations[0].str("audit_id")})
 	if err != nil {
 		t.Fatalf("Trace: %v", err)
 	}
 	d, c := trail.Delegation, trail.Creation
-	if !trail.Complete || d.End != auditlineage.EndStandIn || d.RunOwner == nil || d.RunOwner.ID != "alice-204" || len(d.Links) != 1 {
+	if !trail.Complete || d.End != brokerlineage.EndStandIn || d.RunOwner == nil || d.RunOwner.ID != "alice-204" || len(d.Links) != 1 {
 		t.Fatalf("trail %+v, delegation chain %+v; want it to end at run owner alice-204", trail, d)
 	}
-	if c.End != auditlineage.EndStandIn || len(c.Links) != 1 || c.Links[0].Record != memberReg.str("audit_id") || trail.Disagreements != nil {
+	if c.End != brokerlineage.EndStandIn || len(c.Links) != 1 || c.Links[0].Record != memberReg.str("audit_id") || trail.Disagreements != nil {
 		t.Fatalf("creation ancestry %+v, disagreements %+v; want the member alone, ending at its mark", c, trail.Disagreements)
 	}
 	if trail.Session == nil || trail.Session.Stop != nil || trail.Session.Owner == nil || trail.Session.Owner.ID != "alice-204" {
