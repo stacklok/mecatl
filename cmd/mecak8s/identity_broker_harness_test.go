@@ -369,14 +369,12 @@ const gatewaySettings = `mcp:
 //	                                                 connect link
 //	the embedded vMCP as the gateway, reached      #2812
 //	  in process
-//	Alice signs in at AS-2 through the company     none: settings take only
-//	  IdP only, connecting no calendar               https provider endpoints,
-//	  provider, so the vMCP finds no provider        which a test cannot serve
-//	  credential for her and drops the backend       trusted; TestIdentityBroker-
-//	  from the call's session (#2973's               SessionToolCallUsesTheUsers-
-//	  shortcut): it accepts the call-bound           ProviderCredential connects
-//	  token and refuses the call as                  a loopback provider in the
-//	  tool_not_found (wantStandInRefusal)            route's place
+//	the calendar route's provider and backend      none: settings take only
+//	  are on loopback, set past settings.yaml        https provider endpoints,
+//	  (calendarAuthorityLoader), where a test        which a test cannot serve
+//	  runs a call (serveConnectedGateway-            trusted
+//	  IdentityBroker); in this test Alice
+//	  connects no provider and runs no tool
 //	in-memory send-once record                     #2564
 //
 // It is not parallel: the protected route's client secret is read from an
@@ -522,7 +520,7 @@ func TestIdentityBrokerGatewayCallRenewsAnExpiredCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	diag := &gatewayCallDiagnostics{}
-	gw := serveGatewayIdentityBroker(t, notesRoute(t), []string{"--mock-script", script}, func(cfg *app.Config) { cfg.Diagnostics = diag })
+	gw := serveConnectedGatewayIdentityBroker(t, "", []string{"--mock-script", script}, func(cfg *app.Config) { cfg.Diagnostics = diag })
 	status, body := apiCall(t, http.MethodPost, gw.api+"/v1/sessions", gw.alice, "{}")
 	var created struct {
 		ID string `json:"session_id"`
@@ -564,7 +562,9 @@ func TestIdentityBrokerGatewayCallRenewsAnExpiredCredential(t *testing.T) {
 	if issued := gw.idjags(t); len(issued) != 1 || exchanges[1].IssuedToken == "" {
 		t.Fatalf("AS-1 issued %d ID-JAGs, want one, for the retry", len(issued))
 	}
-	gw.wantStandInRefusal(t, ops[0], diag.call(ops[0]))
+	gw.wantCompletedCall(t, ops[0], diag.call(ops[0]))
+	gw.wantCalendarRan(t, 1)
+	gw.wantCalendarResult(t, session.SessionID(created.ID), "call-expiring")
 }
 
 // brokerTrustDomain is the agent trust domain of the identity broker's test
@@ -596,6 +596,8 @@ type gatewayServe struct {
 	// auditFile is where the identity broker's and the embedded gateway's
 	// audit events go.
 	auditFile string
+	// calendar serves the calendar route, when the test connects one.
+	calendar *connectedCalendar
 }
 
 // bindingRefusals is a slog handler that records the reason of each
@@ -662,25 +664,6 @@ func (h *bindingRefusals) reasons(op string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.byOp[op])
-}
-
-// wantStandInRefusal fails t unless the gateway call op, whose diagnostic
-// is got, reached the vMCP once with a call-bound token the vMCP accepted,
-// and the vMCP refused it before running it only because it finds no
-// provider credential for Alice, who connected no calendar provider (the
-// stand-in on TestIdentityBrokerGatewayCallAgainstRealAS1): the call
-// binding's tool_not_found, and no other refusal. A token the vMCP did not
-// accept gets 401, and one whose call entry does not match the call another
-// reason.
-func (gw *gatewayServe) wantStandInRefusal(t *testing.T, op string, got map[string]string) {
-	t.Helper()
-	if got["code"] != "gateway_refused" || got["outcome"] != "refused" || got["http_status"] != "403" ||
-		got["attempts"] == "" || strings.Contains(got["attempts"], ",") {
-		t.Errorf("gateway call %s diagnostics %v; want one attempt the vMCP refused before running it", op, got)
-	}
-	if reasons := gw.refusals.reasons(op); !slices.Equal(reasons, []string{"tool_not_found"}) {
-		t.Errorf("the vMCP refused gateway call %s for %v; want only tool_not_found, the stand-in's missing provider credential", op, reasons)
-	}
 }
 
 // wantMecak8sRecords waits for mecak8s's own records in the audit file at
@@ -804,10 +787,6 @@ func wantReportedAttempt(t *testing.T, path, op string, outcome identitybroker.D
 	}
 }
 
-// standInResult is the tool result of a gateway call wantStandInRefusal
-// accepts.
-const standInResult = "MCP gateway call not run: the gateway refused it before running it; it is not retried (code gateway_refused)."
-
 // idjags returns the claims of the ID-JAGs AS-1 issued the broker, oldest
 // first, after checking each is for AS-2 and the vMCP and names an ag_ agent
 // of the broker's trust domain in act.
@@ -914,7 +893,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	if host != nil {
 		h.IdP.GivePairwiseSubjects(t, as2Trust.CompanyIdP.ClientID)
 	}
-	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl")}
+	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl"), calendar: calendar}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
 	as1HTTP := a.HTTPClient()
 	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
@@ -1173,7 +1152,8 @@ const gatewayToolScript = `{"turns":[
 // gateway route's tool, the user approves it, and the MCP broker has the
 // identity broker authorize the call for the session's main agent, getting an
 // ID-JAG at AS-1 for the call's operation and a gateway token at AS-2, then
-// sends it to the embedded vMCP, which accepts the token. When the broker
+// sends it to the embedded vMCP, which accepts the token and has the
+// calendar backend run the call with Alice's provider token. When the broker
 // session closes while a later call waits for approval, the approved call is
 // refused with the closing reason, without an ID-JAG and without reopening
 // the broker session. Approval resolves the live run without passing run
@@ -1187,8 +1167,7 @@ func TestIdentityBrokerSessionToolCallThroughGateway(t *testing.T) {
 	diag := &gatewayCallDiagnostics{}
 	// Every call of the echo tool asks, so the test acts between the model's
 	// call and its dispatch.
-	extraSettings := notesRoute(t) + "permissions:\n  ask: [mcp__calendar__echo]\n"
-	gw := serveGatewayIdentityBroker(t, extraSettings,
+	gw := serveConnectedGatewayIdentityBroker(t, "permissions:\n  ask: [mcp__calendar__echo]\n",
 		[]string{"--mock-script", script}, func(cfg *app.Config) { cfg.Diagnostics = diag })
 	h, api, built, alice := gw.h, gw.api, gw.built, gw.alice
 
@@ -1247,17 +1226,17 @@ func TestIdentityBrokerSessionToolCallThroughGateway(t *testing.T) {
 		t.Fatalf("AS-1 issued %d ID-JAGs for operations %v, want one for the call's operation %s", len(issued), ops, operation("call-open"))
 	}
 	// The broker allowed the call: only an allowed decision issues an
-	// attempt, and the vMCP accepted its call-bound token. Without a
-	// provider credential the vMCP does not route the tool, so it refuses
-	// the call before running it.
-	gw.wantStandInRefusal(t, operation("call-open"), diag.call(operation("call-open")))
-	if res := toolResult("call-open"); !res.IsError || res.Content != standInResult {
-		t.Fatalf("the call's result = %q, want the stand-in's refusal", res.Content)
+	// attempt; the vMCP accepted its call-bound token, and the backend ran
+	// it with Alice's provider credential.
+	gw.wantCompletedCall(t, operation("call-open"), diag.call(operation("call-open")))
+	gw.wantCalendarRan(t, 1)
+	if res := toolResult("call-open"); res.IsError || res.Content != calendarResult {
+		t.Fatalf("the call's result = %+v, want the calendar backend's", res)
 	}
 	// The MCP client reported the attempt, and the broker joined its
 	// dispatch and observed outcome to the decision: dispatched, and
-	// refused before running.
-	wantReportedAttempt(t, gw.auditFile, operation("call-open"), identitybroker.OutcomeFailure, "denied")
+	// completed.
+	wantReportedAttempt(t, gw.auditFile, operation("call-open"), identitybroker.OutcomeSuccess, "")
 	// mecak8s recorded its own events: Alice's requests, a refused one, and
 	// the checks that she owns the session.
 	if status, _ := apiCall(t, http.MethodGet, api+"/v1/sessions/"+created.ID, "forged", ""); status != http.StatusUnauthorized {

@@ -18,11 +18,10 @@ import (
 // (stacklok/mecatl#3009). One byte over it, the call is refused as
 // refused_arguments before anything is authorized: no ID-JAG is issued and
 // nothing reaches the vMCP. At the cap, the call is authorized and sent, and
-// the vMCP's call binding refuses the stand-in as in the other gateway tests.
-// That refusal comes before the MCP SDK's handler reads the body, so the
-// identity broker's TestRealVMCPRefusesACallTooLargeForItBeforeRunningIt,
-// with a routed backend, pins the cap against both of the vMCP's body
-// limits. The arguments are too large for a --mock-script file, so the
+// the calendar backend runs it with Alice's provider token. The identity
+// broker's TestRealVMCPRefusesACallTooLargeForItBeforeRunningIt pins the cap
+// against both of the vMCP's body limits from the other side. The arguments
+// are too large for a --mock-script file, so the
 // scripted model is set directly. It is not parallel: the protected route's
 // client secret is read from an environment variable.
 func TestIdentityBrokerRefusesAGatewayCallTooLargeForTheVMCP(t *testing.T) {
@@ -37,7 +36,7 @@ func TestIdentityBrokerRefusesAGatewayCallTooLargeForTheVMCP(t *testing.T) {
 		mockllm.TextTurn("done"),
 	)
 	diag := &gatewayCallDiagnostics{}
-	gw := serveGatewayIdentityBroker(t, notesRoute(t), []string{"--mock"}, func(cfg *app.Config) {
+	gw := serveConnectedGatewayIdentityBroker(t, "", []string{"--mock"}, func(cfg *app.Config) {
 		cfg.Diagnostics, cfg.MockProvider = diag, model
 	})
 	created := createSession(t, gw.api, gw.alice)
@@ -65,5 +64,7 @@ func TestIdentityBrokerRefusesAGatewayCallTooLargeForTheVMCP(t *testing.T) {
 	if reasons := gw.refusals.reasons(ops[0]); len(reasons) != 0 {
 		t.Fatalf("the vMCP refused the call over the cap for %v, want it never sent", reasons)
 	}
-	gw.wantStandInRefusal(t, ops[1], diag.call(ops[1]))
+	gw.wantCompletedCall(t, ops[1], diag.call(ops[1]))
+	gw.wantCalendarRan(t, 1)
+	gw.wantCalendarResult(t, session.SessionID(created), "call-at-cap")
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -13,12 +12,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
@@ -56,25 +52,14 @@ type connectGateway struct {
 	// tokenRequests counts the requests to AS-2's token endpoint the
 	// gateway's host served.
 	tokenRequests atomic.Int32
-
-	mu      sync.Mutex
-	bearers []string
 }
 
 // serveConnectGateway starts a connectGateway whose mock model follows
 // script.
 func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	t.Helper()
-	g := &connectGateway{diag: &gatewayCallDiagnostics{}, provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
-	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "calendar", Version: "v1"}, nil)
-	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "echo"}, func(_ context.Context, req *mcpsdk.CallToolRequest, _ map[string]any) (*mcpsdk.CallToolResult, any, error) {
-		g.mu.Lock()
-		g.bearers = append(g.bearers, req.Extra.Header.Get("Authorization"))
-		g.mu.Unlock()
-		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "echoed"}}}, nil, nil
-	})
-	backend := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, nil))
-	t.Cleanup(func() { backend.CloseClientConnections(); backend.Close() })
+	calendar := newConnectedCalendar(t)
+	g := &connectGateway{diag: &gatewayCallDiagnostics{}, provider: calendar.provider}
 
 	// The gateway's host serves the MCP broker's handlers once mecak8s is
 	// built.
@@ -99,7 +84,7 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 		t.Fatal(err)
 	}
 	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL}, "", []string{"--mock-script", scriptFile},
-		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, &connectedCalendar{url: backend.URL, provider: g.provider})
+		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, calendar)
 	mux := http.NewServeMux()
 	if err := g.built.MountMCPBrokerHandlers(mux); err != nil {
 		t.Fatalf("MountMCPBrokerHandlers: %v", err)
@@ -180,13 +165,6 @@ func (g *connectGateway) open(t *testing.T, link, user string) (int, string, *co
 	return response.StatusCode, string(page), consent
 }
 
-// calls are the bearers the calendar backend ran calls with.
-func (g *connectGateway) calls() []string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return slices.Clone(g.bearers)
-}
-
 // TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn runs the
 // connect link end to end through mecak8s's startup, with the real AS-1 and
 // the real embedded AS-2: Alice has never signed in at the gateway, so her
@@ -241,7 +219,7 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	if got := connectToolResult(t, g.gatewayServe, identityharness.Alice, id, "call-after"); got == nil || got.IsError || got.Content != "echoed" {
 		t.Fatalf("the call's result after Alice connected = %+v, want the backend's", got)
 	}
-	if ran := g.calls(); !slices.Equal(ran, []string{"Bearer " + connected}) {
+	if ran := g.calendar.backend.calls(); !slices.Equal(ran, []string{"Bearer " + connected}) {
 		t.Fatalf("the calendar backend ran %d calls; want one, with the provider token Alice connected", len(ran))
 	}
 }
@@ -286,7 +264,7 @@ func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 		t.Fatalf("Alice's retry asked %d times, want none", asks)
 	}
 	g.wantConnectLink(t, identityharness.Alice, alices, "call-alice-retry")
-	if ran := g.calls(); len(ran) != 0 {
+	if ran := g.calendar.backend.calls(); len(ran) != 0 {
 		t.Fatalf("the calendar backend ran %d calls before anyone's call could, want none", len(ran))
 	}
 
@@ -298,7 +276,7 @@ func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 	if got := connectToolResult(t, g.gatewayServe, identityharness.Bob, bobsSession, "call-bob"); got == nil || got.IsError || got.Content != "echoed" {
 		t.Fatalf("Bob's call = %+v, want the backend's: Bob is known at the gateway from opening the link", got)
 	}
-	if ran := g.calls(); !slices.Equal(ran, []string{"Bearer " + bobs}) {
+	if ran := g.calendar.backend.calls(); !slices.Equal(ran, []string{"Bearer " + bobs}) {
 		t.Fatalf("the calendar backend ran %d calls; want one, with the provider token Bob connected", len(ran))
 	}
 }
