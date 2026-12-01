@@ -3,8 +3,9 @@
 # Spins a real kind cluster + Redis StatefulSet + two storage-free mecak8s agent
 # replicas and asserts lease exclusion, graceful failover, session persistence,
 # caller identity against an in-cluster Dex OIDC provider, and mecatui sign-in at
-# the hosted AS-1 of a second release in front of an HTTPS Dex. The suite lives
-# under e2e/k8s/ (build tag `kind_e2e`); `task e2e:k8s` tests checkout siblings
+# the hosted AS-1 of a second release in front of an HTTPS Dex. The suites live
+# under e2e/k8s/ (build tag `kind_e2e`), the identity broker's in e2e/k8s/idbroker,
+# and run one after the other on one cluster name; `task e2e:k8s` tests checkout siblings
 # by default, while `task e2e:k8s:pinned` selects declared dependencies. Slow
 # (~5-8 min) and needs Docker, so it is NOT part of `task test` and runs only on
 # changes (the mecak8s binary, the Redis store, the server surface it composes, the

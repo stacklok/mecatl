@@ -15,7 +15,7 @@
 // provider account, connected through the connect link in the browser that
 // signed in at AS-1, so Dex's session spares a second password form.
 
-package k8s_e2e_test
+package idbroker_e2e_test
 
 import (
 	"bufio"

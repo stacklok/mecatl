@@ -1,6 +1,6 @@
 //go:build kind_e2e
 
-package k8s_e2e_test
+package idbroker_e2e_test
 
 import (
 	"bytes"

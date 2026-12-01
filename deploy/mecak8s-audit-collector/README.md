@@ -14,9 +14,11 @@ this README covers only the files.
 | `settings.example.yaml` | The collector's settings and its store credential, to copy and fill in |
 | `collector_test.go` | Offline checks: each kind of record reaches its class's bucket, with the broker's routing and without it; the session route matches the broker's record types; every output keeps every record; and the DaemonSet has no API access and reads logs read-only |
 
-The Kind end-to-end test in `e2e/k8s` (`audit_store_test.go`) applies
-`collector.yaml` and `broker-routing.yaml` unchanged against an S3-compatible store with object lock and
-checks delivery, retention, and that `mecak8s` cannot reach the records.
+The identity broker's Kind end-to-end suite
+(`e2e/k8s/idbroker/audit_store_test.go`) applies `collector.yaml` and
+`broker-routing.yaml` unchanged against an S3-compatible store with object
+lock and checks delivery, retention, and that `mecak8s` cannot reach the
+records.
 
 ## Create the store
 
@@ -50,5 +52,5 @@ records never fall into the shorter class unnoticed.
 
 The collector's NetworkPolicy allows egress to DNS and to TCP port 443 on any
 address; narrow it to your store's addresses. A store inside the cluster needs
-an egress rule to its namespace and port, as `e2e/k8s/audit_store_test.go` adds
+an egress rule to its namespace and port, as `e2e/k8s/idbroker/audit_store_test.go` adds
 for its test store.
