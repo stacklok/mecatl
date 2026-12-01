@@ -686,14 +686,15 @@ func hostedAS1Config(t *testing.T, h *identityharness.Harness, issuer string) *I
 	}
 }
 
-// as1StorageRunning reports whether a hosted AS-1's in-memory storage is
-// still running its cleanup loop, the one goroutine Close stops.
-func as1StorageRunning() bool {
+// memoryStorageLoops counts the in-memory authorization-server storages
+// running their cleanup loop, the one goroutine a hosted AS-1's Close stops.
+// It counts the whole process, so a test compares it with a baseline.
+func memoryStorageLoops() int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
 		if n < len(buf) {
-			return strings.Contains(string(buf[:n]), "storage.(*MemoryStorage).cleanupLoop")
+			return strings.Count(string(buf[:n]), "storage.(*MemoryStorage).cleanupLoop")
 		}
 		buf = make([]byte, 2*len(buf))
 	}
@@ -707,6 +708,7 @@ func as1StorageRunning() bool {
 func TestIdentityBrokerHostsAS1(t *testing.T) {
 	h := identityharness.New(t)
 	const issuer = "https://mecatl.test/as1"
+	baseline := memoryStorageLoops()
 	built, err := buildIsolated(t, t.Context(), Config{UseMock: true, NoSoul: true, IdentityBroker: true, IdentityBrokerConfigFile: testHostedAS1BrokerConfigFile(t), IdentityBrokerHostedAS1: hostedAS1Config(t, h, issuer)})
 	if err != nil {
 		t.Fatal(err)
@@ -741,13 +743,17 @@ func TestIdentityBrokerHostsAS1(t *testing.T) {
 	if err != nil || opened.HoldsRefreshToken {
 		t.Fatalf("tokenless OpenSession = %+v, %v; want a session holding no refresh token", opened, err)
 	}
-	if !as1StorageRunning() {
+	if memoryStorageLoops() <= baseline {
 		t.Fatal("the hosted AS-1's storage is not running")
 	}
 	built.Close()
 	closed = true
-	if as1StorageRunning() {
-		t.Fatal("the hosted AS-1 was not released on shutdown")
+	// Close waits for the cleanup loop to finish, but its goroutine can still
+	// be on the stack for a moment after, so poll until it has gone.
+	for deadline := time.Now().Add(5 * time.Second); memoryStorageLoops() > baseline; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the hosted AS-1 was not released on shutdown")
+		}
 	}
 }
 
