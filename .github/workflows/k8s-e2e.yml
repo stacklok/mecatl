@@ -67,6 +67,7 @@ on:
       - authn/oidc/**
       - mcp/oauthlogin/**
       - deploy/helm/mecak8s/**
+      - deploy/mecak8s-audit-collector/**
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
@@ -112,6 +113,7 @@ on:
       - authn/oidc/**
       - mcp/oauthlogin/**
       - deploy/helm/mecak8s/**
+      - deploy/mecak8s-audit-collector/**
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
