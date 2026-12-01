@@ -473429,6 +473429,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796127196977,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6b1af891e9678540450d82b13c26a06d2304845c",
+          "message": "fix(deploy): follow-ups to the reference audit collector (#3083)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T13:08:57+01:00",
+          "tree_id": "a4a0e875708b9ffc03f5acf37bcb072df839635c",
+          "url": "https://github.com/stacklok/mecatl/commit/6b1af891e9678540450d82b13c26a06d2304845c"
+        },
+        "date": 1796127933594,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -615967,6 +616006,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796127929653,
+  "lastUpdate": 1796127934640,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
