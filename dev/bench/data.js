@@ -424982,6 +424982,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796116631497,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c9ff2c81915b902e13eba074b6326f425a0d3aa9",
+          "message": "test(identity): drop harness code the real AS-1 and AS-2 replace (#3073)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T09:04:30Z",
+          "tree_id": "945a93119227532f0fbd696620927884f54887a2",
+          "url": "https://github.com/stacklok/mecatl/commit/c9ff2c81915b902e13eba074b6326f425a0d3aa9"
+        },
+        "date": 1796117423033,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -612867,6 +612901,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796117418896,
+  "lastUpdate": 1796117423948,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
