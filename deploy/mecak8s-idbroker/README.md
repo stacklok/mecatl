@@ -26,7 +26,6 @@ kubeconfig is never modified.
 ```sh
 export ANTHROPIC_API_KEY=...       # or OPENROUTER_API_KEY; not both
 task mecak8s-idbroker:up           # recreate the cluster, hosts-add, task build, login, connect
-task mecak8s-idbroker:check        # read-only report of what the gateway did
 task e2e:k8s:gateway               # the same flow as a Kind e2e run, in its own cluster
 ```
 
@@ -58,13 +57,6 @@ In `mecatui`, ask the agent to call the `calendar` server's `echo` tool:
 Whoever opens the link connects their own account; if the retry returns the
 link again, you signed in as someone else. Tool listing shows the values
 file's static `echo` definition until #2729.
-
-`check` lists the provider's issued tokens and the backend's calls (last six
-characters only), says whether the latest call's bearer was issued to a user,
-and tabulates the `mecatl_session_open`, `mecatl_id_jag`,
-`mecatl_tool_decision`, and `mcp_tool_call` audit events from the `mecak8s`
-log, ending with whether the latest allowed decision's gateway token `jti` is
-the one the gateway accepted. The log starts at the pod's last restart.
 
 `e2e:k8s:gateway` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
