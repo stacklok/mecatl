@@ -185,13 +185,26 @@ func ValidateTrustDomain(td string) error {
 const MaxToolCallIDBytes = 256
 
 // ValidToolCallID reports whether id can be recorded as a transcript point:
-// printable text without spaces, at most MaxToolCallIDBytes long. mecak8s
-// sends no ID it fails, and the decision then marks the point unavailable.
-// The broker core imports no Mecatl package, so this is its own copy of
-// session.ValidToolCallID, which the transcript read and mecak8s use; a test
-// pins the two to the same accepted IDs.
+// non-empty, valid UTF-8, printable text without spaces, at most
+// MaxToolCallIDBytes long. mecak8s sends no ID it fails, and the decision then
+// marks the point unavailable.
+//
+// This is a deliberate second copy of session.ValidToolCallID, which the
+// transcript read and mecak8s use. The broker core imports no Mecatl package,
+// so it can become its own service, and it keeps the rule here rather than
+// import it. It does not share isToken with the broker's other fields, so
+// changing those rules leaves this one alone; TestTheBrokerRecordsTheToolCallIDsATranscriptReadFollows
+// pins both copies to the same accepted IDs.
 func ValidToolCallID(id string) bool {
-	return len(id) <= MaxToolCallIDBytes && isToken(id)
+	if id == "" || len(id) > MaxToolCallIDBytes || !utf8.ValidString(id) {
+		return false
+	}
+	for _, r := range id {
+		if r == ' ' || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // isToken reports whether s is a non-empty, valid UTF-8 string of printable,

@@ -979,14 +979,6 @@ type Config struct {
 	// sibling when no store dir is configured.
 	EventLog port.EventLog
 
-	// EventLogDeletedWithSession reports that EventLog is the session store's
-	// own log, deleted with each session, so a compaction archive it holds
-	// belongs to the session's current incarnation. When false, as with an
-	// event log driver independent of the store, an archive may be left from
-	// a deleted session saved again under the same ID, so a transcript read
-	// does not follow a reference into it.
-	EventLogDeletedWithSession bool
-
 	// Diagnostics is the operational logging sink the relay uses to WARN once per
 	// recorder after EventLog.Append failures (a best-effort durable log must not
 	// break the live stream). Optional and nil-safe: when nil, Append failures are

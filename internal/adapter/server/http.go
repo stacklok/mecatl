@@ -621,11 +621,13 @@ func (h *HTTPHandler) getSession(w http.ResponseWriter, r *http.Request) {
 // optional incarnation and tool_call_id query parameters of the
 // transcript_point feature.
 func (h *HTTPHandler) getSessionTranscript(w http.ResponseWriter, r *http.Request) {
-	// URL.Query drops a pair it cannot decode, which would read a malformed
-	// reference as none and return the whole transcript.
+	// ParseQuery drops a pair it cannot decode, which would read a malformed
+	// reference as none and return the whole transcript. A query that does
+	// not decode is refused only when it names a reference parameter, so the
+	// route answers other queries as it did before it took a reference.
 	q, err := neturl.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "malformed query string")
+	if err != nil && (strings.Contains(r.URL.RawQuery, "incarnation") || strings.Contains(r.URL.RawQuery, "tool_call_id")) {
+		writeError(w, http.StatusBadRequest, "malformed transcript reference")
 		return
 	}
 	ref, err := transcriptReference(q.Get("incarnation"), q.Get("tool_call_id"))

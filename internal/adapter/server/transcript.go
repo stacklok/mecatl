@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -69,25 +70,32 @@ type TranscriptPoint struct {
 	ArchivedMessages []session.Message
 }
 
-// GetTranscript performs exactly one ownership-checked SessionStore load and
-// returns its current Conversation. It deliberately bypasses run entry: no
+// GetTranscript performs one ownership-checked SessionStore load and returns
+// its current Conversation. It deliberately bypasses run entry: no
 // environment resolution, engine rehydration, lease, or persistence occurs.
 // A non-empty ref also locates the point an audit record references (audit.md,
-// "Following a call in an investigation"); the ownership check is the same.
+// "Following a call in an investigation"); a reference that reads compaction
+// archives loads the session a second time, with the same ownership check.
 //
 // Shortcut: only the session's owner opens a transcript from an audit
 // reference; investigators cannot open other users' transcripts; removed by #3071.
 func (s *Service) GetTranscript(ctx context.Context, id session.SessionID, ref TranscriptReference) (*SessionTranscript, error) {
+	sess, err := s.loadTranscriptSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.transcriptAt(ctx, sess, ref)
+}
+
+// loadTranscriptSession is the ownership-checked load of id a transcript read
+// makes, the first time and after reading compaction archives.
+func (s *Service) loadTranscriptSession(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	if s.cfg.OwnershipEnforced {
 		// Option 2: a transcript-load failure is absence-shaped for every caller.
 		// A failed decode leaves no trustworthy owner to compare, and returning an
 		// actionable storage error would disclose that a caller-selected id exists.
 		// This deliberately trades owner-visible diagnostics for non-disclosure.
-		sess, err := s.GetSession(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		return s.transcriptAt(ctx, sess, ref)
+		return s.GetSession(ctx, id)
 	}
 
 	sess, err := s.cfg.Store.Load(ctx, id)
@@ -101,7 +109,7 @@ func (s *Service) GetTranscript(ctx context.Context, id session.SessionID, ref T
 	if sess == nil {
 		return nil, fmt.Errorf("%w: load transcript returned nil session", ErrInternal)
 	}
-	return s.transcriptAt(ctx, sess, ref)
+	return sess, nil
 }
 
 // transcriptAt returns sess's transcript and, for a non-empty ref, the point
@@ -130,15 +138,13 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 	if archives.read {
 		// The archives were read by session ID alone. A session deleted
 		// and created again meanwhile has a new incarnation, and its log
-		// may be what the read saw.
-		again, err := s.cfg.Store.Load(ctx, sess.ID)
-		switch {
-		case errors.Is(err, port.ErrSessionNotFound):
-			return nil, fmt.Errorf("%w: %q", ErrNotFound, sess.ID)
-		case err != nil:
-			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "session transcript reload failed", "session", sess.ID, "error", err)
-			return nil, fmt.Errorf("%w: transcript storage unavailable", ErrInternal)
-		case again == nil || again.Incarnation() != sess.Incarnation():
+		// may be what the read saw. The reload checks ownership as the first
+		// load did, so another owner's new session is not found.
+		again, err := s.loadTranscriptSession(ctx, sess.ID)
+		if err != nil {
+			return nil, err
+		}
+		if again.Incarnation() != sess.Incarnation() {
 			return otherIncarnation(t, ref), nil
 		}
 	}
@@ -161,6 +167,21 @@ func otherIncarnation(t *SessionTranscript, ref TranscriptReference) *SessionTra
 		SessionID: t.SessionID, Activity: t.Activity,
 		Point: &TranscriptPoint{ToolCallID: ref.ToolCallID, Status: PointOtherIncarnation},
 	}
+}
+
+// EventLogDeletedWithSession reports that log is store itself, as with the
+// JSONL and Redis stores, whose Delete removes a session's events with its
+// record; only then does a compaction archive in log belong to the session's
+// current incarnation. The in-memory store's sibling log, a log behind an
+// event-log driver, and no log at all outlive a deleted session, so an
+// archive in them may be from an earlier session saved under the same ID.
+// It is derived from the store and log the server holds, so composition
+// cannot set it apart from them.
+func EventLogDeletedWithSession(store port.SessionStore, log port.EventLog) bool {
+	s, ok := log.(port.SessionStore)
+	// Only pointers are compared: two values of one uncomparable type would
+	// panic.
+	return ok && store != nil && reflect.TypeOf(s).Kind() == reflect.Pointer && s == store
 }
 
 // archiveScan is what the compaction archives in a session's event log say
@@ -189,7 +210,7 @@ type archiveScan struct {
 // helper's call that compaction removed answers not kept; removed by #3075.
 func (s *Service) scanArchives(ctx context.Context, id session.SessionID, call session.ToolCallID, calls map[callContent]bool) (archiveScan, error) {
 	scan := archiveScan{index: -1}
-	if s.cfg.EventLog == nil || !s.cfg.EventLogDeletedWithSession {
+	if !EventLogDeletedWithSession(s.cfg.Store, s.cfg.EventLog) {
 		return scan, nil
 	}
 	scan.read = true

@@ -1070,7 +1070,8 @@ message TranscriptPoint {
   //     archived_messages[message_index] made the call;
   //   "not_kept": neither the transcript nor a compaction archive the server
   //     can follow holds it. An event log that fails to read returns
-  //     INTERNAL instead, to retry;
+  //     INTERNAL instead, to retry; a failure that persists means the log
+  //     needs repair;
   //   "other_incarnation": the session has another incarnation, so the
   //     response shows no conversation;
   //   "ambiguous": more than one message the server can see made a call

@@ -675,9 +675,11 @@ ignores them and returns the whole transcript with no `point`. Send
 `incarnation` exactly as the audit record names it, as the `agent_instance_ref`
 subject of the agent's registration record, and `tool_call_id` as printable
 text without spaces, at most 256 bytes; anything else returns
-`INVALID_ARGUMENT`. If the event log fails to read while the server looks for
-a compaction archive, the read returns `INTERNAL` rather than `not_kept`;
-retry it. Ownership is unchanged: another caller gets `NOT_FOUND`,
+`INVALID_ARGUMENT`. A read with a `tool_call_id` reads the session's
+compaction archives. If the event log fails to read, the read returns
+`INTERNAL` rather than `not_kept`, so retry it. If it keeps failing, a record
+in the session's event log cannot be read and the log needs repair; a read
+without a reference still returns the transcript. Ownership is unchanged: another caller gets `NOT_FOUND`,
 as without a reference. [Follow a call to its transcript](/operating/mecak8s/identity-and-client-access.md#read-the-records)
 shows where the reference comes from.
 

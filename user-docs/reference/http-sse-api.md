@@ -141,10 +141,11 @@ whose `status` is `transcript`, `compaction_archive`, `not_kept`,
 omits a zero `point.message_index`, so an absent index means `0`. Clients
 **MUST** require `transcript_point` in `GET /v1/compatibility` `features`
 before relying on it: an older server ignores the parameters. A malformed
-value, a query string that does not decode, or `tool_call_id` without
-`incarnation`, returns `400`, and an event
-log that fails to read returns `500`, to retry; another caller gets `404`, as
-without a reference.
+value, a query string that names `incarnation` or `tool_call_id` and does
+not decode, or `tool_call_id` without `incarnation`, returns `400`. An event
+log that fails to read returns `500`: retry, and if it keeps failing, the
+session's event log needs repair, as the gRPC contract describes. Another
+caller gets `404`, as without a reference.
 
 ### Durable event replay
 

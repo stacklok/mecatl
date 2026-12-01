@@ -96,14 +96,18 @@ func newPointFixture(t *testing.T, logKind pointLog) pointFixture {
 	case failingLog:
 		log = brokenActivityLog{reads: &atomic.Int32{}}
 	}
+	var sessionStore port.SessionStore = store
+	if logKind == sessionLog || logKind == failingLog {
+		own := &ownLogStore{Store: store, EventLog: log}
+		sessionStore, log = own, own
+	}
 	svc, err := newPlacementTestService(server.Config{
-		Engine:                     agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
-		Store:                      store,
-		EventLog:                   log,
-		EventLogDeletedWithSession: logKind == sessionLog || logKind == failingLog,
-		OwnershipEnforced:          true,
-		Diagnostics:                &recordingDiagnostics{},
-		Now:                        func() time.Time { return time.Unix(1, 0) },
+		Engine:            agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
+		Store:             sessionStore,
+		EventLog:          log,
+		OwnershipEnforced: true,
+		Diagnostics:       &recordingDiagnostics{},
+		Now:               func() time.Time { return time.Unix(1, 0) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,10 +203,26 @@ func TestAFailedArchiveReadIsNotNotKept(t *testing.T) {
 	}
 }
 
+// ownLogStore is a session store that is its own event log, as the JSONL and
+// Redis stores are, so the server follows the compaction archives in it.
+// While failLoads is set, every Load fails.
+type ownLogStore struct {
+	*memstore.Store
+	port.EventLog
+	failLoads atomic.Bool
+}
+
+func (s *ownLogStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
+	if s.failLoads.Load() {
+		return nil, errors.New("session store unavailable")
+	}
+	return s.Store.Load(ctx, id)
+}
+
 // newArchivedPointService is Alice's session "pointed" whose transcript is
-// current and whose event log, deleted with the session, holds a
-// compaction archive of each of archives. wrap, when set, wraps that log.
-func newArchivedPointService(t *testing.T, current []session.Message, archives [][]session.Message, wrap func(*memstore.Store, port.EventLog) port.EventLog) pointFixture {
+// current and whose store is its own event log, holding a compaction archive
+// of each of archives. wrap, when set, wraps that log.
+func newArchivedPointService(t *testing.T, current []session.Message, archives [][]session.Message, wrap func(*ownLogStore, port.EventLog) port.EventLog) pointFixture {
 	t.Helper()
 	ctx := context.Background()
 	store := memstore.New()
@@ -222,18 +242,17 @@ func newArchivedPointService(t *testing.T, current []session.Message, archives [
 			t.Fatal(err)
 		}
 	}
-	var log port.EventLog = mem
+	own := &ownLogStore{Store: store, EventLog: mem}
 	if wrap != nil {
-		log = wrap(store, mem)
+		own.EventLog = wrap(own, mem)
 	}
 	svc, err := newPlacementTestService(server.Config{
-		Engine:                     agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
-		Store:                      store,
-		EventLog:                   log,
-		EventLogDeletedWithSession: true,
-		OwnershipEnforced:          true,
-		Diagnostics:                &recordingDiagnostics{},
-		Now:                        func() time.Time { return time.Unix(1, 0) },
+		Engine:            agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
+		Store:             own,
+		EventLog:          own,
+		OwnershipEnforced: true,
+		Diagnostics:       &recordingDiagnostics{},
+		Now:               func() time.Time { return time.Unix(1, 0) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +287,12 @@ func TestARepeatedToolCallIDIsAmbiguous(t *testing.T) {
 	}{
 		"twice in the transcript": {
 			current: cat(prompt, argsTurn("toolu_x", "first", `{"q":"a"}`), argsTurn("toolu_x", "second", `{"q":"b"}`)),
+			status:  server.PointAmbiguous,
+		},
+		// The same name and arguments: only the count of messages tells the
+		// two calls apart.
+		"twice in the transcript, as the same call": {
+			current: cat(prompt, argsTurn("toolu_x", "first", `{"q":"a"}`), argsTurn("toolu_x", "second", `{"q":"a"}`)),
 			status:  server.PointAmbiguous,
 		},
 		"twice in one archive": {
@@ -343,8 +368,8 @@ func TestAnArchiveReadRacingADeleteShowsNoOtherConversation(t *testing.T) {
 	current := append([]session.Message{session.NewUserMessage("now")}, callTurn("toolu_now", "now")...)
 	archive := append([]session.Message{session.NewUserMessage("look it up")}, callTurn("toolu_compacted", "earlier")...)
 	for _, recreate := range []bool{false, true} {
-		f := newArchivedPointService(t, current, [][]session.Message{archive}, func(store *memstore.Store, log port.EventLog) port.EventLog {
-			return recreatingLog{EventLog: log, store: store, recreate: recreate}
+		f := newArchivedPointService(t, current, [][]session.Message{archive}, func(own *ownLogStore, log port.EventLog) port.EventLog {
+			return recreatingLog{EventLog: log, store: own.Store, recreate: recreate}
 		})
 		got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{Incarnation: f.sess.Incarnation(), ToolCallID: "toolu_compacted"})
 		if !recreate {
@@ -355,6 +380,66 @@ func TestAnArchiveReadRacingADeleteShowsNoOtherConversation(t *testing.T) {
 		}
 		if err != nil || got.Point == nil || got.Point.Status != server.PointOtherIncarnation || len(got.Messages) != 0 || got.Point.ArchivedMessages != nil {
 			t.Fatalf("read racing a delete and re-creation = (%+v, %v), want another incarnation and no conversation", got, err)
+		}
+	}
+}
+
+// failingReloadLog makes the store's loads fail as a read of its archives
+// begins, so the reload after the archives fails.
+type failingReloadLog struct {
+	port.EventLog
+	own *ownLogStore
+}
+
+func (l failingReloadLog) Read(ctx context.Context, id session.SessionID) iter.Seq2[session.Event, error] {
+	l.own.failLoads.Store(true)
+	return l.EventLog.Read(ctx, id)
+}
+
+// TestAFailedReloadAnswersAsTheFirstLoadWould pins that the reload after the
+// archives is the same ownership-checked load as the first: when ownership is
+// enforced, a failed load is absence-shaped, so the read is not found rather
+// than an answer about a session it could not load.
+func TestAFailedReloadAnswersAsTheFirstLoadWould(t *testing.T) {
+	current := append([]session.Message{session.NewUserMessage("now")}, callTurn("toolu_now", "now")...)
+	f := newArchivedPointService(t, current, nil, func(own *ownLogStore, log port.EventLog) port.EventLog {
+		return failingReloadLog{EventLog: log, own: own}
+	})
+	got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{Incarnation: f.sess.Incarnation(), ToolCallID: "toolu_now"})
+	if got != nil || !errors.Is(err, server.ErrNotFound) {
+		t.Fatalf("read whose reload failed = (%+v, %v), want not found", got, err)
+	}
+}
+
+// valueLog is an event log and session store of an uncomparable value type.
+type valueLog struct {
+	port.SessionStore
+	port.EventLog
+	_ []int
+}
+
+// TestOnlyAStoreThatIsItsOwnLogDeletesItsArchives pins when the server
+// follows compaction archives: only when the event log is the session store
+// itself. The in-memory store's sibling log, a log apart from the store, and
+// no log are not deleted with a session.
+func TestOnlyAStoreThatIsItsOwnLogDeletesItsArchives(t *testing.T) {
+	store := memstore.New()
+	own := &ownLogStore{Store: store, EventLog: memstore.NewEventLog()}
+	other := &ownLogStore{Store: memstore.New(), EventLog: memstore.NewEventLog()}
+	value := valueLog{SessionStore: store, EventLog: memstore.NewEventLog()}
+	for name, tc := range map[string]struct {
+		store port.SessionStore
+		log   port.EventLog
+		want  bool
+	}{
+		"its own log":               {store: own, log: own, want: true},
+		"the in-memory sibling log": {store: store, log: memstore.NewEventLog()},
+		"another store's own log":   {store: own, log: other},
+		"no log":                    {store: own},
+		"an uncomparable value as both, no panic": {store: value, log: value},
+	} {
+		if got := server.EventLogDeletedWithSession(tc.store, tc.log); got != tc.want {
+			t.Errorf("%s: EventLogDeletedWithSession = %v, want %v", name, got, tc.want)
 		}
 	}
 }
@@ -441,6 +526,15 @@ func TestATranscriptPointOnBothTransports(t *testing.T) {
 		_ = bad.Body.Close()
 		if bad.StatusCode != http.StatusBadRequest {
 			t.Fatalf("HTTP %s = %d, want 400", query, bad.StatusCode)
+		}
+	}
+	// A query that does not decode but names no reference parameter is
+	// answered as it was before the route took a reference.
+	for _, query := range []string{"x=%zz", "a=1;b=2"} {
+		other := get(query)
+		_ = other.Body.Close()
+		if other.StatusCode != http.StatusOK {
+			t.Fatalf("HTTP %s = %d, want 200", query, other.StatusCode)
 		}
 	}
 }
