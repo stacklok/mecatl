@@ -144,6 +144,12 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gwSession       string
 		gwLink          string
 		gwBrokerSession string
+		// gwListToken, gwListSession, and gwEnrollment are alice's second
+		// sign-in, the session whose workspace enrollment lists the gateway's
+		// tools, and that enrollment.
+		gwListToken   string
+		gwListSession string
+		gwEnrollment  string
 
 		// auditStore is the store the reference audit collector delivers
 		// the release's records to.
@@ -445,6 +451,31 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.BeEmpty(), "the backend ran a call before alice connected")
 	})
 
+	// Listing (#2729): before alice has signed in at the gateway, connecting a
+	// session's workspace services lists the gateway's tools with her sign-in
+	// at AS-1, which AS-2 refuses as subject_unknown, so the enrollment is
+	// parked with the connect link rather than asking her to sign in at the
+	// gateway.
+	ginkgo.It("gateway: parks alice's workspace enrollment at listing with the connect link, not a gateway sign-in", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		// A session open converts its access token once, so this session
+		// takes a second sign-in, which Dex grants from its session.
+		before := len(gwBrowser.steps)
+		tok, err := clientauth.Login(ctx, clientauth.LoginConfig{Identity: identity, Presenter: gwBrowser.presenter(), HTTPClient: client, IdentityBrokerSignIn: true})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "clientauth.Login as alice again")
+		gomega.Expect(gwBrowser.steps[before:]).NotTo(gomega.ContainElement("dex login"), "the second sign-in showed Dex's password form")
+		gwListToken = tok.AccessToken
+		var status int
+		status, gwListSession = as1CreateSession(ctx, client, gwListToken)
+		gomega.Expect(status).To(gomega.Equal(http.StatusCreated), "session create as alice")
+
+		got := as1WorkspaceEnrollment(ctx, client, gwListToken, gwListSession, "connect")
+		gomega.Expect(got.Status).To(gomega.Equal("pending"), "connect = %+v", got)
+		gomega.Expect(got.PresentationURL).To(gomega.Equal(gwLink), "connect = %+v", got)
+		gwEnrollment = got.ID
+	})
+
 	ginkgo.It("gateway: connects alice's provider account through the link in the same browser, without a second Dex password form", func() {
 		ctx, cancel := shortCtx(90 * time.Second)
 		defer cancel()
@@ -459,6 +490,41 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		// provider's form.
 		gomega.Expect(steps).To(gomega.Equal([]string{"as2 consent", "provider login"}))
 		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.BeEmpty(), "the provider issued alice no token")
+	})
+
+	ginkgo.It("gateway: lists the calendar's tools for alice's parked enrollment with no further sign-in, each listing decided by the broker", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		before := len(gwBrowser.steps)
+		// A retry begins a new enrollment, which lists at once; the parked one
+		// would list again only after its interval.
+		got := as1WorkspaceEnrollment(ctx, client, gwListToken, gwListSession, url.PathEscape(gwEnrollment)+"/retry")
+		gomega.Expect(got.Status).To(gomega.Equal("connected"), "retry = %+v", got)
+		gomega.Expect(got.PresentationURL).To(gomega.BeEmpty(), "retry = %+v", got)
+		gomega.Expect(gwBrowser.steps[before:]).To(gomega.BeEmpty(), "the listing opened the browser")
+
+		// The broker decided each listing, for alice and her session's main
+		// agent: refused while AS-2 did not know her, allowed after.
+		gomega.Eventually(func(g gomega.Gomega) {
+			events := brokerAuditEvents(g)
+			var brokerSession string
+			for _, ev := range events {
+				if ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwListSession {
+					brokerSession = ev.Data.SessionID
+				}
+			}
+			g.Expect(brokerSession).NotTo(gomega.BeEmpty(), "no successful mecatl_session_open record for session %s", gwListSession)
+			outcomes := map[string]int{}
+			for _, ev := range events {
+				if ev.Type == "mecatl_tool_decision" && ev.Data.SessionID == brokerSession &&
+					ev.Target["type"] == "server" && ev.Target["method"] == "tools/list" && ev.Target["server"] == "calendar" {
+					g.Expect(ev.Subjects).To(gomega.HaveKeyWithValue("owner_id", subID.Sub))
+					g.Expect(ev.Subjects["agent_actor_id"]).To(gomega.HavePrefix("ag_"))
+					outcomes[ev.Outcome]++
+				}
+			}
+			g.Expect(outcomes["success"]).To(gomega.BeNumerically(">=", 1), "listing decisions in broker session %s: %v", brokerSession, outcomes)
+		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
 
 	ginkgo.It("gateway: runs alice's retry with her own provider token, audited as her agent's call", func() {
@@ -1310,6 +1376,24 @@ func as1Prompt(ctx context.Context, client *http.Client, bearer, sessionID, text
 	return results
 }
 
+// as1Enrollment is the API's workspace enrollment projection.
+type as1Enrollment struct {
+	ID              string `json:"enrollment_id"`
+	Status          string `json:"status"`
+	PresentationURL string `json:"presentation_url"`
+}
+
+// as1WorkspaceEnrollment posts path, "connect" or "<enrollment>/retry", under
+// sessionID's workspace enrollment as bearer and returns the projection.
+func as1WorkspaceEnrollment(ctx context.Context, client *http.Client, bearer, sessionID, path string) as1Enrollment {
+	ginkgo.GinkgoHelper()
+	status, raw := as1Do(ctx, client, http.MethodPost, as1Resource+"/v1/sessions/"+url.PathEscape(sessionID)+"/workspace-enrollment/"+path, bearer, nil)
+	gomega.Expect(status).To(gomega.Equal(http.StatusOK), "workspace enrollment %s: %s", path, formatBody(raw))
+	var got as1Enrollment
+	gomega.Expect(json.Unmarshal(raw, &got)).To(gomega.Succeed(), "decode the workspace enrollment: %s", formatBody(raw))
+	return got
+}
+
 // gatewayBackendCall is one tools/call the gateway fixture's backend ran.
 type gatewayBackendCall struct {
 	Authorization string `json:"authorization"`
@@ -1375,6 +1459,7 @@ type as1AuditEvent struct {
 	Outcome   string            `json:"outcome"`
 	Component string            `json:"component"`
 	Subjects  map[string]string `json:"subjects"`
+	Target    map[string]string `json:"target"`
 	Data      struct {
 		SessionID     string `json:"session_id"`
 		HostSessionID string `json:"host_session_id"`

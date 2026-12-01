@@ -367,6 +367,12 @@ injection, so a token for one backend is not used for another. Mecatl discovers
 every protected backend and freezes the complete catalog only after successful
 enrollment.
 
+When the identity broker routes the protected servers through the embedded
+gateway, enrollment asks for no ToolHive sign-in: it lists their tools with the
+user's sign-in at Mecatl, and shows a connect link only to a user who has never
+signed in at the gateway. See
+[Route servers through the gateway](/operating/mecak8s/identity-and-client-access.md#route-servers-through-the-gateway).
+
 Static declarations appear as placeholders before authentication. Calling one
 starts authorization, performs authenticated discovery, and retries the parked
 call. Live metadata replaces declared placeholders; undeclared tools remain

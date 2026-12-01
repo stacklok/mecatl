@@ -13,8 +13,6 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp"
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
 	"golang.org/x/oauth2"
-
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // ErrAuthenticatedDiscovery reports a provider-scoped capability discovery
@@ -104,27 +102,34 @@ var (
 	errGatewayListedNoTools = fmt.Errorf("%w: the gateway listed no tools for a configured server", ErrAuthenticatedDiscovery)
 )
 
+// catalogueCredential is what a catalogue freeze discovers each backend
+// with: the MCP broker's own sign-in for in-process discovery, and the
+// identity broker's per-listing tokens for a gateway route.
+type catalogueCredential struct {
+	oauth   oauth2.TokenSource
+	listing *gatewayListing
+}
+
 // discoverBackend discovers backend's tools for the catalogue: through the
 // gateway's listing for a gateway route, in process otherwise.
-func (r *Runtime) discoverBackend(ctx context.Context, credential oauth2.TokenSource, backend string) (AuthenticatedCapabilities, error) {
+func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCredential, backend string) (AuthenticatedCapabilities, error) {
 	if r.gateway == nil || !r.gatewayRoutes(backend) {
-		return r.discovery.QueryAuthenticatedCapabilities(ctx, credential, backend)
+		if credential.oauth == nil {
+			return AuthenticatedCapabilities{}, ErrAuthenticatedDiscovery
+		}
+		return r.discovery.QueryAuthenticatedCapabilities(ctx, credential.oauth, backend)
 	}
-	if credential == nil {
+	if credential.listing == nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
 	}
-	// The listing is sent with this one token, so it is the one scrubbed for.
-	token, err := credential.Token()
-	if err != nil || !validBearerToken(token) {
-		return AuthenticatedCapabilities{}, errGatewayListingFailed
-	}
-	// The embedded gateway routes each backend under its own name.
-	listed, err := r.gateway.ListTools(ctx, backend, identitybroker.NewToken(token.AccessToken))
+	// The tools listed were sent with this one token, so it is the one
+	// scrubbed for.
+	listed, token, err := credential.listing.list(ctx, backend)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return AuthenticatedCapabilities{}, ctxErr
 		}
-		return AuthenticatedCapabilities{}, errGatewayListingFailed
+		return AuthenticatedCapabilities{}, err
 	}
 	if len(listed) == 0 {
 		return AuthenticatedCapabilities{}, errGatewayListedNoTools
@@ -135,7 +140,7 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential oauth2.TokenSo
 		candidates[i] = vmcp.Tool{BackendID: backend, Name: tool.Name, Description: tool.Description,
 			InputSchema: tool.InputSchema, Annotations: &vmcp.ToolAnnotations{ReadOnlyHint: &readOnly}}
 	}
-	capabilities, err := neutralCapabilities(backend, &aggregator.BackendCapabilities{Tools: candidates}, []string{token.AccessToken})
+	capabilities, err := neutralCapabilities(backend, &aggregator.BackendCapabilities{Tools: candidates}, []string{token.Value()})
 	if err != nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
 	}

@@ -179,6 +179,10 @@ client IDs from it; the chart renders the same derived values.
 {{- end -}}
 {{- /* Routing servers needs AS-2 to trust the hosted AS-1's ID-JAGs. */ -}}
 {{- if $entry.servers -}}
+{{- /* With servers routed, enrollment lists them with the identity broker's tokens and asks for no OAuth sign-in, so it cannot enroll another OAuth server. */ -}}
+{{- range $oauth -}}
+{{- if not (has . $entry.servers) -}}{{ fail (printf "identityBroker.gateways[0].servers routes servers, so it must route every mcp.servers entry with auth.mode oauth; %q is not routed" .) }}{{- end -}}
+{{- end -}}
 {{- if not $broker.as1.issuer -}}{{ fail "identityBroker.gateways[0].servers requires identityBroker.as1.issuer: the broker obtains ID-JAGs for the gateway from the AS-1 it hosts" }}{{- end -}}
 {{- if not (include "mecak8s.identityBrokerAS2" $ | fromJson).clientID -}}{{ fail "identityBroker.gateways[0].servers requires identityBroker.as2.upstream.clientID: the embedded gateway's authorization server (AS-2) trusts AS-1's ID-JAGs only once it is registered at the identity provider AS-1 signs users in at" }}{{- end -}}
 {{- end -}}

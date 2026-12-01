@@ -154,6 +154,77 @@ tests:
       - failedTemplate:
           errorMessage: "identityBroker.gateways[0].kind external: external gateways are not supported yet (#2812)"
 
+  - it: refuses a gateway entry that routes servers but not every OAuth server
+    set:
+      mcp.broker.callbackURL: https://mecatl.example.com/v1/mcp/authorization/callback
+      mcp.broker.signingKey.secretName: mcp-gateway-signing
+      mcp.broker.signingKey.key: key.pem
+      mcp.servers:
+        - name: calendar
+          url: https://calendar.example.com/mcp
+          auth:
+            mode: oauth
+            oauth:
+              issuer: https://calendar.example.com
+              client: {mode: preregistered, preregistered: {id: mecatl, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+              scopes: [openid]
+              network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+        - name: drive
+          url: https://drive.example.com/mcp
+          auth:
+            mode: oauth
+            oauth:
+              issuer: https://drive.example.com
+              client: {mode: preregistered, preregistered: {id: mecatl, secretKeyRef: {name: drive-oauth, key: client-secret}}}
+              scopes: [openid]
+              network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+      identityBroker.as2.upstream.clientID: as2
+      identityBroker.gateways:
+        - kind: embedded
+          as2Issuer: https://mecatl.example.com/v1/mcp/broker
+          tokenEndpoint: https://mecatl.example.com/v1/mcp/broker/oauth/token
+          resource: https://mecatl.example.com/v1/mcp/broker/mcp
+          servers: [calendar]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'identityBroker.gateways[0].servers routes servers, so it must route every mcp.servers entry with auth.mode oauth; "drive" is not routed'
+
+  - it: renders a gateway entry that routes every OAuth server
+    set:
+      mcp.broker.callbackURL: https://mecatl.example.com/v1/mcp/authorization/callback
+      mcp.broker.signingKey.secretName: mcp-gateway-signing
+      mcp.broker.signingKey.key: key.pem
+      mcp.servers:
+        - name: calendar
+          url: https://calendar.example.com/mcp
+          auth:
+            mode: oauth
+            oauth:
+              issuer: https://calendar.example.com
+              client: {mode: preregistered, preregistered: {id: mecatl, secretKeyRef: {name: calendar-oauth, key: client-secret}}}
+              scopes: [openid]
+              network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+        - name: drive
+          url: https://drive.example.com/mcp
+          auth:
+            mode: oauth
+            oauth:
+              issuer: https://drive.example.com
+              client: {mode: preregistered, preregistered: {id: mecatl, secretKeyRef: {name: drive-oauth, key: client-secret}}}
+              scopes: [openid]
+              network: {additionalOrigins: [], privateOrigins: [], maxRedirects: 0}
+      identityBroker.as2.upstream.clientID: as2
+      identityBroker.gateways:
+        - kind: embedded
+          as2Issuer: https://mecatl.example.com/v1/mcp/broker
+          tokenEndpoint: https://mecatl.example.com/v1/mcp/broker/oauth/token
+          resource: https://mecatl.example.com/v1/mcp/broker/mcp
+          servers: [calendar, drive]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --identity-broker-as2-upstream-client-id=as2
+
   - it: rejects private upstream addresses without the upstream CA
     set:
       identityBroker.as1.upstream.allowPrivateAddresses: true

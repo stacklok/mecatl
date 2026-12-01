@@ -855,6 +855,10 @@ type Config struct {
 	// IdentityBroker; the MCP broker presents them on gateway calls. NewService
 	// creates one when IdentityBroker is set and it is nil. Close closes it.
 	IdentityAgents *agentcredential.Holder
+	// IdentityBrokerListings reports that the MCP broker lists its gateway
+	// routes with IdentityBroker's tokens, as the session's main agent, so a
+	// workspace enrollment that begins opens the session's broker session first.
+	IdentityBrokerListings bool
 	// IdentityDefinitions are the references of the definitions IdentityBroker
 	// loaded. A session's main agent registers with the reference of the one
 	// it runs: the global definition of its name, or the built-in main. With

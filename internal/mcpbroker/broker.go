@@ -138,6 +138,9 @@ type WorkspaceEnrollmentPresentation struct {
 	Ref WorkspaceEnrollmentRef
 	// URL is a short-lived presentation address; callers must not persist it as authority.
 	URL string
+	// ObserveNow reports that the bundle may complete without the browser: the
+	// caller observes it at once and presents URL only while it stays pending.
+	ObserveNow bool
 }
 
 // Valid reports whether p has a valid reference and an absolute HTTP(S) URL.

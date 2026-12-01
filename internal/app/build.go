@@ -3068,6 +3068,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	svcCfg.Audit = ib.apiAudit
 	svcCfg.IdentityDefinitions = identityDefinitionRefs(cfg, ib.definitions)
 	svcCfg.IdentityAgents = agentCredentials
+	svcCfg.IdentityBrokerListings = len(broker.gatewayServers) != 0
 	// Workspace enrollment (pre-prompt authenticate-then-discover) applies only
 	// to the bundled ToolHive Process path: a plain Compile-based Runtime has no
 	// live discovery primitive and never satisfies the enrollment boundary.

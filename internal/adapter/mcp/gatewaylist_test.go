@@ -362,3 +362,38 @@ func TestGatewayListLimitsDefaultsForNegative(t *testing.T) {
 		t.Fatalf("withDefaults = %+v, want %+v", got, want)
 	}
 }
+
+// TestListGatewayToolsTellsARejectedToken: a 401 invalid_token is
+// ErrGatewayListTokenRejected, which a caller may retry with a fresh token;
+// a token the gateway says was already used, or any other failure, is
+// ErrGatewayList alone.
+func TestListGatewayToolsTellsARejectedToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status    int
+		challenge string
+		rejected  bool
+	}{
+		"invalid token":        {status: http.StatusUnauthorized, challenge: `Bearer error="invalid_token", error_description="expired"`, rejected: true},
+		"token already used":   {status: http.StatusUnauthorized, challenge: `Bearer error="invalid_token", error_description="the access token is not accepted (token_reused)"`},
+		"no invalid_token":     {status: http.StatusUnauthorized, challenge: `Bearer realm="vmcp"`},
+		"insufficient scope":   {status: http.StatusForbidden, challenge: `Bearer error="insufficient_scope"`},
+		"gateway server error": {status: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.challenge != "" {
+					w.Header().Set("WWW-Authenticate", tc.challenge)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(server.Close)
+			tools, err := ListGatewayTools(t.Context(), server.URL, server.Client(), identitybroker.NewToken("listing-token"), GatewayListLimits{})
+			if !errors.Is(err, ErrGatewayList) || tools != nil {
+				t.Fatalf("ListGatewayTools = %v, %v; want nil and ErrGatewayList", tools, err)
+			}
+			if got := errors.Is(err, ErrGatewayListTokenRejected); got != tc.rejected {
+				t.Fatalf("ListGatewayTools = %v: rejected token %t, want %t", err, got, tc.rejected)
+			}
+		})
+	}
+}

@@ -18,6 +18,11 @@ import (
 
 const (
 	diagnosticEventGatewayCall = "gateway_call"
+	// diagnosticEventGatewayListing is a gateway listing the identity broker
+	// did not authorize.
+	diagnosticEventGatewayListing = "gateway_listing"
+	// diagnosticKeyEvent names a diagnostic's event.
+	diagnosticKeyEvent = "event"
 	// diagnosticEventGatewayCallReport is a dispatch and outcome report that
 	// failed.
 	diagnosticEventGatewayCallReport = "gateway_call_report"

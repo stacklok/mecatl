@@ -3,7 +3,9 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,6 +16,11 @@ import (
 // ErrGatewayList reports a failed gateway tools/list. It never carries the
 // gateway's answer, which could echo the token.
 var ErrGatewayList = errors.New("mcp: gateway tools/list failed")
+
+// ErrGatewayListTokenRejected is an ErrGatewayList whose token the gateway
+// rejected as invalid (401 invalid_token), not as already used: a caller may
+// list once more with a fresh token.
+var ErrGatewayListTokenRejected = fmt.Errorf("%w: the gateway rejected the token", ErrGatewayList)
 
 // Default gateway listing limits. Each bounds one listing of one gateway route:
 // the size limits take the values the catalogue's budget uses, though that
@@ -62,7 +69,7 @@ func (l GatewayListLimits) withDefaults() GatewayListLimits {
 // the Authorization header; client's Transport and Timeout are used, and
 // redirects are never followed. A listing over a limit, with a repeated
 // cursor, or past its timeout fails rather than returning part of the tools.
-// An error is ErrGatewayList or ctx's error.
+// An error is ErrGatewayList, ErrGatewayListTokenRejected, or ctx's error.
 func ListGatewayTools(ctx context.Context, endpoint string, client *http.Client, token identitybroker.Token, limits GatewayListLimits) ([]*mcpsdk.Tool, error) {
 	if endpoint == "" || client == nil || token.IsZero() {
 		return nil, ErrGatewayList
@@ -75,13 +82,23 @@ func ListGatewayTools(ctx context.Context, endpoint string, client *http.Client,
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	bearer := &bearerTransport{
+		base:          candidateBudgetRoundTripper{base: base, budget: budget},
+		authorization: "Bearer " + token.Value(),
+	}
+	listError := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if bearer.rejected.Load() {
+			return ErrGatewayListTokenRejected
+		}
+		return ErrGatewayList
+	}
 	transport := &mcpsdk.StreamableClientTransport{
 		Endpoint: endpoint,
 		HTTPClient: &http.Client{
-			Transport: bearerTransport{
-				base:          candidateBudgetRoundTripper{base: base, budget: budget},
-				authorization: "Bearer " + token.Value(),
-			},
+			Transport:     bearer,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       client.Timeout,
 		},
@@ -95,7 +112,7 @@ func ListGatewayTools(ctx context.Context, endpoint string, client *http.Client,
 	// so the gateway sees one protocol (see gatewayProtocolVersion).
 	cs, err := sdkClient.Connect(listCtx, transport, &mcpsdk.ClientSessionOptions{ProtocolVersion: gatewayProtocolVersion})
 	if err != nil {
-		return nil, listError(ctx)
+		return nil, listError()
 	}
 	defer func() { _ = cs.Close() }()
 	var tools []*mcpsdk.Tool
@@ -107,28 +124,25 @@ func ListGatewayTools(ctx context.Context, endpoint string, client *http.Client,
 		return nil
 	})
 	if err != nil {
-		return nil, listError(ctx)
+		return nil, listError()
 	}
 	return tools, nil
 }
 
-// listError is ctx's error when the caller's context ended, and ErrGatewayList
-// otherwise, including when only the listing's own timeout ran out.
-func listError(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return ErrGatewayList
-}
-
-// bearerTransport sets the Authorization header of every request.
+// bearerTransport sets the Authorization header of every request, and notes
+// a 401 invalid_token answer that does not say the token was already used.
 type bearerTransport struct {
 	base          http.RoundTripper
 	authorization string
+	rejected      atomic.Bool
 }
 
-func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.Header.Set("Authorization", t.authorization)
-	return t.base.RoundTrip(out)
+	resp, err := t.base.RoundTrip(out)
+	if err == nil && answerOf(out, resp).rejection == GatewayRejectionInvalidToken {
+		t.rejected.Store(true)
+	}
+	return resp, err
 }

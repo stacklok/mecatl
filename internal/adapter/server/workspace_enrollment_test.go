@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +33,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -50,6 +55,8 @@ type enrollmentAttachment struct {
 	mu            sync.Mutex
 	beginEntered  chan struct{}
 	releaseBegin  <-chan struct{}
+	// observeNow is the begun presentation's ObserveNow.
+	observeNow bool
 }
 
 func (a *enrollmentAttachment) ResetWorkspaceEnrollment(context.Context) error {
@@ -69,7 +76,9 @@ func (a *enrollmentAttachment) BeginWorkspaceEnrollment(context.Context) (broker
 	if release != nil {
 		<-release
 	}
-	return brokercontract.WorkspaceEnrollmentPresentation{Ref: a.ref, URL: "https://broker.example/authorize?state=opaque"}, nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return brokercontract.WorkspaceEnrollmentPresentation{Ref: a.ref, URL: "https://broker.example/authorize?state=opaque", ObserveNow: a.observeNow}, nil
 }
 
 func (a *enrollmentAttachment) ObserveWorkspaceEnrollment(context.Context, brokercontract.WorkspaceEnrollmentRef) (brokercontract.WorkspaceEnrollmentResult, error) {
@@ -107,6 +116,8 @@ type enrollmentBroker struct {
 	brokercontract.Service
 	attachment *enrollmentAttachment
 	attachErr  error
+	// onAttach, when set, prepares the attachment when it is created.
+	onAttach func(*enrollmentAttachment)
 }
 
 func (b *enrollmentBroker) AttachSession(ctx context.Context, id session.SessionID) (brokercontract.Attachment, brokercontract.AttachOutcome, error) {
@@ -120,6 +131,9 @@ func (b *enrollmentBroker) AttachSession(ctx context.Context, id session.Session
 	if b.attachment == nil {
 		ref := brokercontract.WorkspaceEnrollmentRef{ID: "enrollment-1", RequiredServices: 1, ExpiresAt: time.Now().Add(time.Hour)}
 		b.attachment = &enrollmentAttachment{Attachment: attachment, ref: ref, result: brokercontract.WorkspaceEnrollmentResult{Ref: ref, Status: brokercontract.WorkspaceEnrollmentPending}}
+		if b.onAttach != nil {
+			b.onAttach(b.attachment)
+		}
 	}
 	return b.attachment, outcome, nil
 }
@@ -145,12 +159,12 @@ func newWorkspaceEnrollmentHTTPService(t *testing.T, ownershipEnforced bool) (*S
 	return newWorkspaceEnrollmentServiceWithStore(t, ownershipEnforced, memstore.New())
 }
 
-func newWorkspaceEnrollmentServiceWithStore(t *testing.T, ownershipEnforced bool, store port.SessionStore) (*Service, *enrollmentBroker, *session.Session) {
+func newWorkspaceEnrollmentServiceWithStore(t *testing.T, ownershipEnforced bool, store port.SessionStore, configure ...func(*Config)) (*Service, *enrollmentBroker, *session.Session) {
 	t.Helper()
 	runtime := testBrokerRuntime(t)
 	t.Cleanup(func() { _ = runtime.Close() })
 	broker := &enrollmentBroker{Service: runtime}
-	svc, err := NewService(Config{
+	cfg := Config{
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "workspace-enrollment-http" }, MCPBroker: broker,
@@ -161,7 +175,11 @@ func newWorkspaceEnrollmentServiceWithStore(t *testing.T, ownershipEnforced bool
 		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
-	})
+	}
+	for _, c := range configure {
+		c(&cfg)
+	}
+	svc, err := NewService(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2091,5 +2109,164 @@ func TestWorkspaceEnrollmentAuthority_Scenario1_DirectRefreshRefusesBrokerSessio
 	afterKeys, afterPresent := after.WorkspaceEnrollmentBrokerKeys()
 	if !reflect.DeepEqual(afterAuthority, beforeAuthority) || afterPresent != beforePresent || !slices.Equal(afterKeys, beforeKeys) {
 		t.Fatalf("direct refresh changed broker session: authority=%#v keys=%q present=%t", afterAuthority, afterKeys, afterPresent)
+	}
+}
+
+// TestWorkspaceEnrollmentObservedAtOnce: a begun enrollment whose broker asks
+// for it to be observed at once is observed in the same connect. Still
+// pending, it returns the begun URL to present; connected, it completes with
+// no browser step.
+func TestWorkspaceEnrollmentObservedAtOnce(t *testing.T) {
+	prepare := func(broker *enrollmentBroker, edit func(*enrollmentAttachment)) {
+		if broker.attachment != nil {
+			broker.attachment.mu.Lock()
+			edit(broker.attachment)
+			broker.attachment.mu.Unlock()
+			return
+		}
+		broker.onAttach = edit
+	}
+	t.Run("pending", func(t *testing.T) {
+		svc, broker, created := newWorkspaceEnrollmentHTTPService(t, false)
+		prepare(broker, func(a *enrollmentAttachment) { a.observeNow = true })
+		got, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != brokercontract.WorkspaceEnrollmentPending || got.URL != "https://broker.example/authorize?state=opaque" {
+			t.Fatalf("connect = %+v, want pending with the begun URL", got)
+		}
+		if begin, observe, _ := enrollmentCallCounts(broker.attachment); begin != 1 || observe != 1 {
+			t.Fatalf("begin %d, observe %d; want one of each", begin, observe)
+		}
+		// A later connect observes again, presenting nothing.
+		again, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil || again.Status != brokercontract.WorkspaceEnrollmentPending || again.URL != "" {
+			t.Fatalf("a later connect = %+v, %v; want pending with no URL", again, err)
+		}
+	})
+	t.Run("pending, presented again with gateway listings", func(t *testing.T) {
+		// A client whose begin answer was lost gets the connect link back
+		// from a later connect, without a second enrollment beginning.
+		svc, broker, created := newWorkspaceEnrollmentServiceWithStore(t, false, memstore.New(), func(cfg *Config) { cfg.IdentityBrokerListings = true })
+		prepare(broker, func(a *enrollmentAttachment) { a.observeNow = true })
+		first, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil || again.Status != brokercontract.WorkspaceEnrollmentPending || again.URL != first.URL || again.Ref != first.Ref {
+			t.Fatalf("a later connect = %+v, %v; want the same pending enrollment with its URL %q", again, err, first.URL)
+		}
+	})
+	t.Run("connected", func(t *testing.T) {
+		svc, broker, created := newWorkspaceEnrollmentHTTPService(t, false)
+		prepare(broker, func(a *enrollmentAttachment) {
+			a.observeNow = true
+			catalogue, err := brokercontract.NewWorkspaceCatalogue(a.ref, []tool.Tool{enrollmentTool{name: "mcp__calendar__list"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.result = brokercontract.WorkspaceEnrollmentResult{Ref: a.ref, Status: brokercontract.WorkspaceEnrollmentConnected, Catalogue: catalogue}
+		})
+		got, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != brokercontract.WorkspaceEnrollmentConnected || got.URL != "" {
+			t.Fatalf("connect = %+v, want connected with no URL", got)
+		}
+		stored, err := svc.cfg.Store.Load(t.Context(), created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, pending := stored.PendingWorkspaceEnrollment(); pending {
+			t.Fatal("the completed enrollment is still pending")
+		}
+	})
+	t.Run("not observed at once", func(t *testing.T) {
+		svc, broker, created := newWorkspaceEnrollmentHTTPService(t, false)
+		got, err := svc.ConnectWorkspaceServices(t.Context(), created.ID)
+		if err != nil || got.Status != brokercontract.WorkspaceEnrollmentPending || got.URL == "" {
+			t.Fatalf("connect = %+v, %v; want pending with a URL", got, err)
+		}
+		if _, observe, _ := enrollmentCallCounts(broker.attachment); observe != 0 {
+			t.Fatalf("observe %d, want none", observe)
+		}
+	})
+}
+
+// findCountingBroker counts the identity broker's FindSession calls, which
+// every broker-session open makes first.
+type findCountingBroker struct {
+	identitybroker.Service
+	finds atomic.Int32
+}
+
+func (b *findCountingBroker) FindSession(ctx context.Context, req identitybroker.FindSessionRequest) (identitybroker.Session, bool, error) {
+	b.finds.Add(1)
+	return b.Service.FindSession(ctx, req)
+}
+
+// TestWorkspaceEnrollmentOpensTheBrokerSessionOnlyToBegin: with gateway
+// listings, an enrollment that begins, by connect or retry, opens the
+// session's broker session, whose main agent lists; observing and cancelling
+// do not touch the identity broker. Without gateway listings, nothing does.
+func TestWorkspaceEnrollmentOpensTheBrokerSessionOnlyToBegin(t *testing.T) {
+	owner := session.WithPrincipal(t.Context(), &session.Principal{Issuer: "https://idp.example", Subject: "owner", GrantType: session.GrantTypeUser})
+	for _, listings := range []bool{true, false} {
+		t.Run(fmt.Sprintf("listings %t", listings), func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			core, err := identitybroker.New(identitybroker.Config{
+				TrustDomain: "agents.example.com", Audience: "https://broker.example.com", CredentialLifetime: 5 * time.Minute,
+			}, conformance.Definitions(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			broker := &findCountingBroker{Service: identitybroker.NewInProcess(identitybroker.UnverifiedAuthenticator{Name: "mecak8s-test"}, core)}
+			svc, _, created := newWorkspaceEnrollmentServiceWithStore(t, true, memstore.New(), func(cfg *Config) {
+				cfg.IdentityBroker, cfg.IdentityDefinitions, cfg.IdentityBrokerListings = broker, conformance.DefinitionRefs(), listings
+			})
+			opens := func() int32 { return broker.finds.Load() }
+			wantOpen := func(step string, before int32, opened bool) {
+				t.Helper()
+				if got := opens() > before; got != opened {
+					t.Fatalf("%s opened the broker session: %t, want %t", step, got, opened)
+				}
+			}
+
+			before := opens()
+			begun, err := svc.ConnectWorkspaceServices(owner, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOpen("a connect that begins", before, listings)
+
+			before = opens()
+			if _, err := svc.ConnectWorkspaceServices(owner, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantOpen("a connect that observes", before, false)
+
+			before = opens()
+			if _, err := svc.RetryWorkspaceEnrollment(owner, created.ID, begun.Ref.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantOpen("a retry", before, listings)
+
+			stored, err := svc.cfg.Store.Load(t.Context(), created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, _ := stored.PendingWorkspaceEnrollment()
+			before = opens()
+			if _, err := svc.CancelWorkspaceEnrollment(owner, created.ID, pending.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantOpen("a cancel", before, false)
+		})
 	}
 }

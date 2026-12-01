@@ -209,6 +209,22 @@ func TestCheckGatewayRefusesAnIncompleteGateway(t *testing.T) {
 			t.Errorf("%s: checkGateway = %v, want %v", name, err, tc.want)
 		}
 	}
+	// Every protected backend workspace enrollment enrolls must be a gateway
+	// route, as enrollment then opens no OAuth sign-in.
+	for name, tc := range map[string]struct {
+		servers []string
+		want    error
+	}{
+		"all routed":     {[]string{"private", "other"}, nil},
+		"one not routed": {[]string{"private"}, ErrInvalidCatalogue},
+	} {
+		r := &Runtime{enrollment: &enrollmentConfig{backends: []string{"private", "other"}}}
+		calls.Servers = tc.servers
+		r.setGateway(complete, calls)
+		if err := r.checkGateway(); !errors.Is(err, tc.want) {
+			t.Errorf("%s: checkGateway = %v, want %v", name, err, tc.want)
+		}
+	}
 }
 
 type wireRequest struct {

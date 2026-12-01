@@ -179,6 +179,12 @@ var errEmbeddedEntryDisagrees = errors.New("the identity broker's embedded gatew
 // a server the MCP broker does not route through its embedded gateway.
 var errEmbeddedEntryServerIsNotARoute = errors.New("the identity broker's embedded gateway entry routes a server that is not one of the MCP broker's OAuth servers (mcp.servers with auth.mode: oauth; names match exactly)")
 
+// errOAuthRouteOutsideGateway refuses an MCP broker OAuth server the embedded
+// gateway entry does not route, while it routes others: the gateway's tools
+// are listed with the user's sign-in at AS-1, and one enrollment cannot also
+// ask for another sign-in.
+var errOAuthRouteOutsideGateway = errors.New("the identity broker's embedded gateway entry routes servers, so it must route every MCP broker OAuth server (mcp.servers with auth.mode: oauth); add this one to the entry's servers or remove it")
+
 // errGatewayServersWithoutAS2Trust refuses an entry routing servers while
 // AS-2 trusts no AS-1 the broker uses (IdentityBrokerAS1.AS2Trust), so it
 // would refuse every call's ID-JAG.
@@ -257,6 +263,13 @@ func checkGatewayEntry(cfg Config, file brokerconfig.File, embedded *embeddedGat
 	for _, server := range entry.Servers {
 		if !slices.Contains(embedded.Routes, server) {
 			return nil, fmt.Errorf("%w: %q", errEmbeddedEntryServerIsNotARoute, server)
+		}
+	}
+	if len(entry.Servers) != 0 {
+		for _, route := range embedded.Routes {
+			if !slices.Contains(entry.Servers, route) {
+				return nil, fmt.Errorf("%w: %q", errOAuthRouteOutsideGateway, route)
+			}
 		}
 	}
 	if err := checkAS2Trust(cfg, &entry); err != nil {

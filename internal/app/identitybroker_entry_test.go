@@ -96,6 +96,14 @@ func TestBuildRefusesADisagreeingGatewayEntry(t *testing.T) {
 				cfg.MCPAuthority = mcpauthority.NewBroker(declaration)
 			},
 		},
+		"an OAuth server the entry does not route": {
+			gateways: embeddedEntry(gatewayTestServer), want: errOAuthRouteOutsideGateway, detail: `"github"`,
+			edit: func(cfg *Config) {
+				declaration, _ := cfg.MCPAuthority.Broker()
+				declaration.Routes = append(declaration.Routes, protectedToolHiveRoute("github"))
+				cfg.MCPAuthority = mcpauthority.NewBroker(declaration)
+			},
+		},
 		"no MCP broker": {
 			gateways: embeddedEntry(), want: errEmbeddedEntryWithoutEmbeddedGateway,
 			edit: func(cfg *Config) { cfg.MCPAuthority = nil },

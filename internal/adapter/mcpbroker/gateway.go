@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/agentcredential"
@@ -16,8 +17,8 @@ import (
 const defaultSendOnceLimit = 4096
 
 // Gateway is an MCP gateway reached only over HTTP. A tools/call on a route it
-// serves is authorized by the identity broker and sent with a per-call token.
-// Shortcut: tool listing for gateway routes still uses the MCP broker's OAuth login (workspace enrollment), a second sign-in after #2533; removed by #2729 (listing with a broker-issued token through Gateway).
+// serves, and each listing of a server's tools for the catalogue, is
+// authorized by the identity broker and sent with a token for it alone.
 type Gateway interface {
 	// Endpoint is the gateway's MCP endpoint URL, where requests are sent.
 	Endpoint() string
@@ -92,13 +93,15 @@ func (g embeddedGateway) ListTools(ctx context.Context, server string, token ide
 	if err != nil {
 		return nil, err
 	}
-	// Shortcut: the embedded gateway filters the vMCP's aggregate listing by its routed-name prefix; removed by #2729 (a listing V the vMCP answers with only that server's tools, toolhive#7062).
+	// The listing token names server, so the vMCP lists only server's tools,
+	// under its routed name, "<server>.<tool>". A tool under another name is a
+	// listing the token does not cover, and fails it.
 	prefix := server + "."
 	var tools []GatewayTool
 	for _, t := range listed {
 		name, ok := strings.CutPrefix(t.Name, prefix)
 		if !ok {
-			continue
+			return nil, mcpadapter.ErrGatewayList
 		}
 		// The SDK decodes a listed schema as a JSON object; any other value is
 		// left nil for the catalogue to refuse.
@@ -146,6 +149,9 @@ type GatewayCalls struct {
 	// it lets tests lower a limit until external gateways (#2812) need their
 	// own.
 	ListLimits mcpadapter.GatewayListLimits
+	// ListingInterval is the least time between two listings of a pending
+	// workspace enrollment; zero means defaultGatewayListingInterval.
+	ListingInterval time.Duration
 }
 
 // WithGatewayCalls sends calls on calls.Servers' broker routes to g.
@@ -157,6 +163,9 @@ func (r *Runtime) setGateway(g Gateway, calls GatewayCalls) {
 	if calls.SendOnce == nil {
 		calls.SendOnce = NewMemorySendOnceRecord(defaultSendOnceLimit)
 	}
+	if calls.ListingInterval <= 0 {
+		calls.ListingInterval = defaultGatewayListingInterval
+	}
 	servers := make(map[string]bool, len(calls.Servers))
 	for _, server := range calls.Servers {
 		servers[server] = true
@@ -167,13 +176,23 @@ func (r *Runtime) setGateway(g Gateway, calls GatewayCalls) {
 	}
 }
 
-// checkGateway refuses an installed gateway that cannot authorize or send.
+// checkGateway refuses an installed gateway that cannot authorize or send,
+// or that leaves a protected backend outside it.
 func (r *Runtime) checkGateway() error {
 	if r.gateway == nil {
 		return nil
 	}
 	if r.gatewayCalls.Authorizer == nil || r.gatewayCalls.Reporter == nil || r.gatewayCalls.Credentials == nil || r.gateway.Endpoint() == "" || r.gateway.Resource() == "" || r.gateway.HTTPClient() == nil {
 		return fmt.Errorf("%w: gateway calls need an authorizer, a reporter, agent credentials, an endpoint, a resource, and an HTTP client", ErrInvalidCatalogue)
+	}
+	// With a gateway, workspace enrollment lists with the identity broker's
+	// tokens and opens no OAuth sign-in, so it can enroll only gateway routes.
+	if r.enrollment != nil {
+		for _, backend := range r.enrollment.backends {
+			if !r.gatewayRoutes(backend) {
+				return fmt.Errorf("%w: protected server %q is not a gateway route", ErrInvalidCatalogue, backend)
+			}
+		}
 	}
 	return nil
 }
