@@ -511,7 +511,7 @@ The request names the tool as the gateway routes it, exactly as the MCP client s
 4. The run belongs to `A42` and is bound to the SVID's instance. The broker keeps a run record of session, run, instance, owner, and delegation, created the first time the run appears and compared on every later call; two replicas racing to create it keep one and compare against it. A new run naming no delegation is a root run and needs a root instance, one with no parent. A run naming a delegation needs that delegation already [reported](#delegation-report) in `A42`, with this run and the SVID's instance as its receiving run and instance.
 5. The reported run owner equals the run record's owner and the grant's recorded owner, the company identity `(https://login.example.com, alice-204)` the broker stored with `RT-A42`, not AS-1's subject `u-alice-91`. The run owner never selects the grant.
 6. A configured gateway routes the server. The gateway owns the routing from tool to server, which the vMCP checks against `V` ([step (9)](#9-vmcp-decision-and-provider-credential), check 3); per-tool limits are check 7.
-7. Once the authority work is in place, the instance's stored effective ceiling allows this server and tool, with no Cedar evaluation errors.
+7. Once the authority work is in place, the instance's stored effective ceiling allows this server and tool, or for a list method this server, with no Cedar evaluation errors.
 
 The broker takes `RT-A42` from `A42`'s record only after checks 3 to 5 have passed, and obtains a `V` for this call through steps (7) and (8).
 

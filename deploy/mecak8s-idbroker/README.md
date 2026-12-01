@@ -56,7 +56,9 @@ In `mecatui`, ask the agent to call the `calendar` server's `echo` tool:
 
 Whoever opens the link connects their own account; if the retry returns the
 link again, you signed in as someone else. Tool listing shows the values
-file's static `echo` definition until #2729.
+file's static `echo` definition until you run `/mcp-refresh`, which lists the
+gateway's tools with your sign-in at AS-1. If you have not signed in at the
+gateway yet, it opens the connect link first and lists once you have.
 
 `e2e:k8s:idbroker` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,

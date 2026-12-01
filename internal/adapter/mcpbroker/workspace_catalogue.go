@@ -169,7 +169,7 @@ func resolveGrantedBundle(logical *logicalSession, authorization session.Externa
 // assembles the candidate attachment catalogue that replaces the static
 // declarations, without publishing it.
 func (a *Attachment) buildRefreshedCatalogue(ctx context.Context, logical *logicalSession, backends []string) (*attachmentCatalogue, error) {
-	stagedRoutes, err := stageAuthenticatedDeclaredRoutes(ctx, a.runtime, &brokerTokenSource{runtime: a.runtime, logical: logical, ctx: ctx}, backends, a.catalogue, a.runtime.enrollment.occupied)
+	stagedRoutes, err := stageAuthenticatedDeclaredRoutes(ctx, a.runtime, catalogueCredential{oauth: &brokerTokenSource{runtime: a.runtime, logical: logical, ctx: ctx}}, backends, a.catalogue, a.runtime.enrollment.occupied)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +280,7 @@ func (a *Attachment) RefreshGrantedAuthorizationCatalogue(ctx context.Context, a
 // brokerCredential is opaque and is passed only through ToolHive's incoming
 // identity middleware.
 func (a *Attachment) FreezeAuthenticatedCatalogue(ctx context.Context, ref contract.WorkspaceEnrollmentRef, brokerCredential oauth2.TokenSource) (contract.WorkspaceCatalogue, error) {
-	frozen, _, err := a.freezeAuthenticatedCatalogue(ctx, ref, brokerCredential, true)
+	frozen, _, err := a.freezeAuthenticatedCatalogue(ctx, ref, catalogueCredential{oauth: brokerCredential}, true)
 	return frozen, err
 }
 
@@ -288,11 +288,11 @@ func (a *Attachment) FreezeAuthenticatedCatalogue(ctx context.Context, ref contr
 // uses publish=false so the catalogue remains private until its logical commit.
 //
 //nolint:gocyclo // every early-return guards a distinct precondition (closed, stale ref, process authority, publish race); splitting would scatter the single freeze/publish invariant
-func (a *Attachment) freezeAuthenticatedCatalogue(ctx context.Context, ref contract.WorkspaceEnrollmentRef, brokerCredential oauth2.TokenSource, publish bool) (contract.WorkspaceCatalogue, *attachmentCatalogue, error) {
+func (a *Attachment) freezeAuthenticatedCatalogue(ctx context.Context, ref contract.WorkspaceEnrollmentRef, credential catalogueCredential, publish bool) (contract.WorkspaceCatalogue, *attachmentCatalogue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if a == nil || a.runtime.enrollment == nil || a.runtime.discovery == nil || a.runtime.publication == nil || brokerCredential == nil || !ref.Valid() {
+	if a == nil || a.runtime.enrollment == nil || a.runtime.discovery == nil || a.runtime.publication == nil || (credential.oauth == nil && credential.listing == nil) || !ref.Valid() {
 		return nil, nil, ErrAuthenticatedDiscovery
 	}
 	runtime := a.runtime
@@ -328,7 +328,7 @@ func (a *Attachment) freezeAuthenticatedCatalogue(ctx context.Context, ref contr
 		return nil, nil, ErrAuthenticatedDiscovery
 	}
 
-	stagedRoutes, err := stageAuthenticatedRoutes(ctx, runtime, brokerCredential, backends, base, config.occupied)
+	stagedRoutes, err := stageAuthenticatedRoutes(ctx, runtime, credential, backends, base, config.occupied)
 	if err != nil {
 		reason := diagnosticReasonDiscoveryFailed
 		if errors.Is(err, ErrInvalidCatalogue) {
@@ -382,7 +382,7 @@ func (a *Attachment) stateErrorLocked() error {
 	return nil
 }
 
-func stageAuthenticatedDeclaredRoutes(ctx context.Context, runtime *Runtime, brokerCredential oauth2.TokenSource, backends []string, base *attachmentCatalogue, occupied []string) ([]route, error) {
+func stageAuthenticatedDeclaredRoutes(ctx context.Context, runtime *Runtime, credential catalogueCredential, backends []string, base *attachmentCatalogue, occupied []string) ([]route, error) {
 	declared := make(map[string]string)
 	for _, route := range runtime.catalogue.routes {
 		if route.oauth != nil && route.broker {
@@ -403,7 +403,7 @@ func stageAuthenticatedDeclaredRoutes(ctx context.Context, runtime *Runtime, bro
 	}
 	staged := make([]route, 0, len(declared))
 	for _, backend := range backends {
-		capabilities, err := runtime.discoverBackend(ctx, brokerCredential, backend)
+		capabilities, err := runtime.discoverBackend(ctx, credential, backend)
 		if err != nil || capabilities.Backend != backend {
 			runtime.diag.Log(ctx, port.LevelWarn, "authenticated discovery failed; catalogue freeze aborted", "backend", backend)
 			return nil, discoveryFailure(err)
@@ -433,7 +433,7 @@ func stageAuthenticatedDeclaredRoutes(ctx context.Context, runtime *Runtime, bro
 	return staged, nil
 }
 
-func stageAuthenticatedRoutes(ctx context.Context, runtime *Runtime, brokerCredential oauth2.TokenSource, backends []string, base *attachmentCatalogue, occupied []string) ([]route, error) {
+func stageAuthenticatedRoutes(ctx context.Context, runtime *Runtime, credential catalogueCredential, backends []string, base *attachmentCatalogue, occupied []string) ([]route, error) {
 	// The attachment lock remains held by FreezeAuthenticatedCatalogue throughout
 	// this work. Cancel/close races have one winner, and Tools cannot expose a
 	// partly staged catalogue.
@@ -451,7 +451,7 @@ func stageAuthenticatedRoutes(ctx context.Context, runtime *Runtime, brokerCrede
 	}
 	staged := make([]route, 0)
 	for backendIndex, backend := range backends {
-		capabilities, err := runtime.discoverBackend(ctx, brokerCredential, backend)
+		capabilities, err := runtime.discoverBackend(ctx, credential, backend)
 		if err != nil || capabilities.Backend != backend {
 			// The underlying cause is deliberately not distinguishable beyond this
 			// point (authenticated_discovery.go collapses every failure mode —
@@ -487,7 +487,7 @@ func stageAuthenticatedRoutes(ctx context.Context, runtime *Runtime, brokerCrede
 // catalogue with: a gateway listing's own error, which says why, or
 // ErrAuthenticatedDiscovery.
 func discoveryFailure(err error) error {
-	if errors.Is(err, errGatewayListingFailed) || errors.Is(err, errGatewayListedNoTools) {
+	if errors.Is(err, errGatewayListingFailed) || errors.Is(err, errGatewayListedNoTools) || errors.Is(err, errGatewayListingNotAuthorized) {
 		return err
 	}
 	return ErrAuthenticatedDiscovery
@@ -496,6 +496,9 @@ func discoveryFailure(err error) error {
 func discoveryFailureReason(err error) string {
 	if errors.Is(err, errGatewayListedNoTools) {
 		return diagnosticReasonNoTools
+	}
+	if errors.Is(err, errGatewayListingNotAuthorized) {
+		return diagnosticReasonListingNotAuthorized
 	}
 	return diagnosticReasonDiscoveryFailed
 }

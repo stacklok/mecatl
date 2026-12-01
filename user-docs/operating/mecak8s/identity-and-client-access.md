@@ -461,7 +461,7 @@ file's names; the chart names `as2_issuer` and `token_endpoint` as
 |`as2_issuer`|The issuer of the gateway's authorization server: the scheme and host of `mcp.broker.callback_url` followed by `/v1/mcp/broker`. It must differ from AS-1's issuer, comparing the path too, because the broker authenticates to both with the same key.|
 |`token_endpoint`|That issuer followed by `/oauth/token`, as the authorization server advertises it.|
 |`resource`|That issuer followed by `/mcp`.|
-|`servers`|MCP server names, matched exactly, each with `auth.mode: oauth`. Listing any requires a hosted AS-1 and AS-2's client at the company IdP; see [Route servers through the gateway](#route-servers-through-the-gateway).|
+|`servers`|MCP server names, matched exactly, each with `auth.mode: oauth`. Listing any requires a hosted AS-1 and AS-2's client at the company IdP, and then every `auth.mode: oauth` server must be listed; see [Route servers through the gateway](#route-servers-through-the-gateway).|
 
 `mecak8s` derives the embedded gateway's issuer, token endpoint, and resource
 from `mcp.broker.callback_url` and refuses to start when the entry names
@@ -501,7 +501,9 @@ To route servers through the gateway, the gateway's authorization server
 (AS-2) must trust the grants AS-1 issues for each call. AS-2 signs each user in
 at the same company IdP as AS-1 and matches them by the same `subjectClaim`.
 `mecak8s` refuses to start when the entry lists `servers` without a hosted
-AS-1 and AS-2's client ID, and the chart refuses to render.
+AS-1 and AS-2's client ID, and the chart refuses to render. It also refuses to
+start when the entry lists `servers` but leaves out an `auth.mode: oauth`
+server: list every one, or remove the ones you don't route.
 
 ```yaml
 identityBroker:
@@ -528,9 +530,8 @@ the IdP of `identityBroker.as1.upstream.issuer`, with the redirect URI
 refresh token without showing a consent screen. Otherwise, a user's gateway
 sign-in stops working when the IdP's access token expires.
 
-With AS-2's client set, every sign-in at the gateway starts at the company IdP,
-including [enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
-of protected servers. The step is silent while the user's IdP session is live.
+With AS-2's client set, every sign-in at the gateway starts at the company IdP.
+The step is silent while the user's IdP session is live.
 AS-2 then keys users by their company identity, so after you set the client on
 a running deployment, users must enroll again and connect their providers
 again. Expect these effects of IdP policy at the gateway sign-in:
@@ -569,14 +570,19 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
-without the user. A user who has never signed in at the gateway gets a connect
-link in the agent's tool error: `<AS2_ISSUER>/connect`, the same link for every
-user. Opening it first shows the gateway's own consent page, then signs the
-user in at the company IdP and asks them to approve each provider; canceling
-any provider fails the whole sign-in. The last page tells the user to go back
-and ask the agent to retry. Users can also connect by signing in at the gateway
-another way, for example by enrolling a protected server. Calls to servers
-whose provider a user hasn't connected fail without reaching them.
+without the user.
+[Enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
+lists the servers' tools with the user's sign-in at AS-1, with no sign-in at
+the gateway. A user who has never signed in at the gateway gets a connect link
+instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
+presents it and stays pending, and an agent call to a listed server returns
+it in the tool error. Opening it first shows the gateway's own consent page,
+then signs the user in at the company IdP and asks them to approve each
+provider; canceling any provider fails the whole sign-in. The last page tells
+the user to go back and retry. A pending enrollment lists again when the
+client checks it, at most once every 15 seconds. Enrollment fails, and calls
+to a server fail without reaching it, while a user hasn't connected that
+server's provider.
 
 The connect link connects whoever signs in through it, under their own company
 account. When the browser is signed in to the company IdP with another account

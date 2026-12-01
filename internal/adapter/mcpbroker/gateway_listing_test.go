@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
 )
@@ -83,9 +85,10 @@ func embeddedGatewayProcess(t *testing.T, limits mcpadapter.GatewayListLimits) *
 	return process
 }
 
-// vmcpToken is a token the vMCP accepts: signed by the embedded authorization
-// server for the vMCP's resource.
-func vmcpToken(t *testing.T, process *Process) string {
+// vmcpToken is a token the vMCP accepts for one listing of server's tools:
+// signed by the embedded authorization server for the vMCP's resource, with
+// the list entry the identity broker asks for.
+func vmcpToken(t *testing.T, process *Process, server string) string {
 	t.Helper()
 	signing, err := process.auth.KeyProvider().SigningKey(t.Context())
 	if err != nil {
@@ -94,7 +97,8 @@ func vmcpToken(t *testing.T, process *Process) string {
 	now := time.Now()
 	token := jwt.NewWithClaims(jwt.GetSigningMethod(signing.Algorithm), jwt.MapClaims{
 		"iss": as2TestIssuer, "aud": []string{process.Gateway.Resource()}, "sub": "alice",
-		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(time.Hour).Unix(), "jti": "list-" + server + "-" + strconv.FormatInt(now.UnixNano(), 36),
+		"authorization_details": []any{map[string]any{"type": identitybroker.CallEntryType, "server": server, "method": identitybroker.MethodToolsList}},
 	})
 	token.Header["kid"] = signing.KeyID
 	signed, err := token.SignedString(signing.Key)
@@ -106,7 +110,6 @@ func vmcpToken(t *testing.T, process *Process) string {
 
 func TestEmbeddedGatewayListsOnlyTheServersTools(t *testing.T) {
 	process := embeddedGatewayProcess(t, mcpadapter.GatewayListLimits{})
-	token := identitybroker.NewToken(vmcpToken(t, process))
 	for server, want := range map[string][]GatewayTool{
 		"notes": {
 			{Name: "echo", Description: "notes echo", ReadOnly: true},
@@ -114,7 +117,7 @@ func TestEmbeddedGatewayListsOnlyTheServersTools(t *testing.T) {
 		},
 		"other": {{Name: "ping", Description: "other ping"}},
 	} {
-		listed, err := process.Gateway.ListTools(t.Context(), server, token)
+		listed, err := process.Gateway.ListTools(t.Context(), server, identitybroker.NewToken(vmcpToken(t, process, server)))
 		if err != nil {
 			t.Fatalf("ListTools(%s): %v", server, err)
 		}
@@ -139,8 +142,13 @@ func TestEmbeddedGatewayListsOnlyTheServersTools(t *testing.T) {
 			t.Fatalf("ListTools(%s) = %+v, want %+v", server, listed, want)
 		}
 	}
-	if listed, err := process.Gateway.ListTools(t.Context(), "private", token); err != nil || len(listed) != 0 {
-		t.Fatalf("ListTools(private) without an upstream credential = %+v, %v; want no tools", listed, err)
+	if listed, err := process.Gateway.ListTools(t.Context(), "private", identitybroker.NewToken(vmcpToken(t, process, "private"))); err == nil {
+		t.Fatalf("ListTools(private) without an upstream credential = %+v; want an error", listed)
+	}
+	// A token listing another server's tools fails the listing: they are not
+	// this server's.
+	if listed, err := process.Gateway.ListTools(t.Context(), "notes", identitybroker.NewToken(vmcpToken(t, process, "other"))); !errors.Is(err, mcpadapter.ErrGatewayList) || listed != nil {
+		t.Fatalf("ListTools(notes) with other's listing token = %+v, %v; want nil and ErrGatewayList", listed, err)
 	}
 	if _, err := process.Gateway.ListTools(t.Context(), "notes", identitybroker.NewToken("not-a-vmcp-token")); !errors.Is(err, mcpadapter.ErrGatewayList) {
 		t.Fatalf("ListTools with a token the vMCP refuses = %v, want ErrGatewayList", err)
@@ -148,17 +156,33 @@ func TestEmbeddedGatewayListsOnlyTheServersTools(t *testing.T) {
 }
 
 // TestEmbeddedGatewayListsWithinGatewayCallsLimits lists within the limits
-// GatewayCalls sets: the vMCP lists three tools, over a one-tool limit.
+// GatewayCalls sets: the vMCP lists two tools, over a one-tool limit.
 func TestEmbeddedGatewayListsWithinGatewayCallsLimits(t *testing.T) {
 	process := embeddedGatewayProcess(t, mcpadapter.GatewayListLimits{MaxTools: 1})
-	if listed, err := process.Gateway.ListTools(t.Context(), "other", identitybroker.NewToken(vmcpToken(t, process))); !errors.Is(err, mcpadapter.ErrGatewayList) || listed != nil {
+	if listed, err := process.Gateway.ListTools(t.Context(), "notes", identitybroker.NewToken(vmcpToken(t, process, "notes"))); !errors.Is(err, mcpadapter.ErrGatewayList) || listed != nil {
 		t.Fatalf("ListTools over the tool limit = %+v, %v; want nil and ErrGatewayList", listed, err)
 	}
 }
 
+// gatewayListingTestKey is the test attachment's main agent, whose
+// credential its gateway listings use.
+var gatewayListingTestKey = agentcredential.Key{RootSessionID: "session", AgentSessionID: "session"}
+
+// gatewayListingTestRun is the run the test attachment's listings name.
+var gatewayListingTestRun = agentcredential.Run{ID: "run_listing", Owner: gatewayTestOwner}
+
+// gatewayListingCredentials holds the test attachment's main agent's
+// credential.
+func gatewayListingCredentials() *fakeCredentials {
+	return &fakeCredentials{held: map[agentcredential.Key]agentcredential.Credential{
+		gatewayListingTestKey: {BrokerSessionID: "broker-session", Token: identitybroker.NewToken("main-svid")},
+	}}
+}
+
 // gatewayCatalogue is a runtime whose "first" backend is discovered in
-// process and whose "second" is a gateway route listed by list.
-func gatewayCatalogue(t *testing.T, list func(string, identitybroker.Token) ([]GatewayTool, error)) (*Attachment, *orderedCapabilityQueries, *recordingBrokerDiagnostics) {
+// process and whose "second" is a gateway route listed by list, with tokens
+// auth issues.
+func gatewayCatalogue(t *testing.T, auth *fakeAuthorizer, list func(string, identitybroker.Token) ([]GatewayTool, error)) (*Attachment, *orderedCapabilityQueries, *recordingBrokerDiagnostics) {
 	t.Helper()
 	runtime := testAnonymousRuntime(t)
 	diag := &recordingBrokerDiagnostics{}
@@ -168,8 +192,18 @@ func gatewayCatalogue(t *testing.T, list func(string, identitybroker.Token) ([]G
 	}}
 	testCatalogueProcess(runtime, queries, nil, "first", "second")
 	WithGatewayCalls(testGateway{endpoint: "https://gateway.example/mcp", resource: "https://gateway.example/mcp", client: &http.Client{}, list: list},
-		GatewayCalls{Authorizer: &fakeAuthorizer{}, Reporter: &fakeAuthorizer{}, Credentials: &fakeCredentials{}, Servers: []string{"second"}})(runtime)
+		GatewayCalls{Authorizer: auth, Reporter: auth, Credentials: gatewayListingCredentials(), Servers: []string{"second"}})(runtime)
 	return testAttachment(t, runtime), queries, diag
+}
+
+// freezeListing freezes a's catalogue, discovering in process with
+// enrollment and listing gateway routes in gatewayListingTestRun.
+func freezeListing(t *testing.T, a *Attachment, enrollment string) error {
+	t.Helper()
+	_, _, err := a.freezeAuthenticatedCatalogue(t.Context(), testEnrollmentRef(), catalogueCredential{
+		oauth: staticTokenSource(enrollment), listing: &gatewayListing{r: a.runtime, root: "session", run: gatewayListingTestRun},
+	}, true)
+	return err
 }
 
 func objectSchema() map[string]any { return map[string]any{"type": "object"} }
@@ -177,20 +211,36 @@ func objectSchema() map[string]any { return map[string]any{"type": "object"} }
 func TestFreezeListsGatewayRoutesThroughTheGateway(t *testing.T) {
 	var mu sync.Mutex
 	var listedServers, bearers []string
-	attachment, queries, _ := gatewayCatalogue(t, func(server string, token identitybroker.Token) ([]GatewayTool, error) {
+	auth := &fakeAuthorizer{tokenPrefix: "listing-token-"}
+	attachment, queries, _ := gatewayCatalogue(t, auth, func(server string, token identitybroker.Token) ([]GatewayTool, error) {
 		mu.Lock()
 		listedServers, bearers = append(listedServers, server), append(bearers, token.Value())
 		mu.Unlock()
 		return []GatewayTool{{Name: "two", Description: "two", InputSchema: objectSchema(), ReadOnly: true}}, nil
 	})
-	if _, err := attachment.FreezeAuthenticatedCatalogue(t.Context(), testEnrollmentRef(), staticTokenSource("enrollment-token")); err != nil {
-		t.Fatalf("FreezeAuthenticatedCatalogue: %v", err)
+	if err := freezeListing(t, attachment, "enrollment-token"); err != nil {
+		t.Fatalf("freeze: %v", err)
 	}
 	if !reflect.DeepEqual(queries.order, []string{"first"}) {
 		t.Fatalf("in-process queries = %v, want only the non-gateway backend", queries.order)
 	}
-	if !reflect.DeepEqual(listedServers, []string{"second"}) || !reflect.DeepEqual(bearers, []string{"enrollment-token"}) {
-		t.Fatalf("gateway listings = %v with %v, want second with the enrollment credential", listedServers, bearers)
+	if !reflect.DeepEqual(listedServers, []string{"second"}) || !reflect.DeepEqual(bearers, []string{"listing-token-1"}) {
+		t.Fatalf("gateway listings = %v with %v, want second with the identity broker's token", listedServers, bearers)
+	}
+	// The listing was authorized as the main agent's listing of second, in
+	// the enrollment's run.
+	requests := auth.calls()
+	if len(requests) != 1 {
+		t.Fatalf("AuthorizeCall requests = %+v, want one", requests)
+	}
+	got := requests[0]
+	if got.Method != identitybroker.MethodToolsList || got.Server != "second" || got.Tool != "" || got.ArgumentsSHA256 != "" ||
+		got.SessionID != "broker-session" || got.Credential.Value() != "main-svid" ||
+		got.RunID != gatewayListingTestRun.ID || got.RunOwner != gatewayListingTestRun.Owner || !strings.HasPrefix(got.OperationID, "op_") {
+		t.Fatalf("AuthorizeCall request = %+v", got)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("the listing's request is not valid: %v", err)
 	}
 	if got, want := toolNames(attachment.Tools()), []string{"mcp__anonymous__status", "mcp__first__one", "mcp__second__two"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tools = %v, want %v", got, want)
@@ -206,23 +256,29 @@ func TestFreezeListsGatewayRoutesThroughTheGateway(t *testing.T) {
 
 func TestFreezeFailsClosedOnAGatewayListing(t *testing.T) {
 	for name, tc := range map[string]struct {
-		listed []GatewayTool
-		err    error
-		want   error
-		reason string
+		authErr error
+		listed  []GatewayTool
+		err     error
+		want    error
+		reason  string
 	}{
+		"not authorized": {
+			authErr: identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, ""), want: identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, ""),
+			reason: diagnosticReasonListingNotAuthorized,
+		},
 		"listing error":  {err: mcpadapter.ErrGatewayList, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"no tools":       {want: errGatewayListedNoTools, reason: diagnosticReasonNoTools},
 		"duplicate tool": {listed: []GatewayTool{{Name: "two", InputSchema: objectSchema()}, {Name: "two", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
-		"private string": {listed: []GatewayTool{{Name: "two", Description: "see enrollment-token", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
-		"private schema": {listed: []GatewayTool{{Name: "two", InputSchema: map[string]any{"type": "object", "default": "enrollment-token"}}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
+		"private string": {listed: []GatewayTool{{Name: "two", Description: "see listing-token-1", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
+		"private schema": {listed: []GatewayTool{{Name: "two", InputSchema: map[string]any{"type": "object", "default": "listing-token-1"}}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"invalid name":   {listed: []GatewayTool{{Name: "two words", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"invalid UTF-8":  {listed: []GatewayTool{{Name: "two", Description: "\xff", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"no schema":      {listed: []GatewayTool{{Name: "two"}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			attachment, _, diag := gatewayCatalogue(t, func(string, identitybroker.Token) ([]GatewayTool, error) { return tc.listed, tc.err })
-			_, err := attachment.FreezeAuthenticatedCatalogue(t.Context(), testEnrollmentRef(), staticTokenSource("enrollment-token"))
+			auth := &fakeAuthorizer{tokenPrefix: "listing-token-", script: []error{tc.authErr}}
+			attachment, _, diag := gatewayCatalogue(t, auth, func(string, identitybroker.Token) ([]GatewayTool, error) { return tc.listed, tc.err })
+			err := freezeListing(t, attachment, "enrollment-token")
 			if !errors.Is(err, tc.want) || !errors.Is(err, ErrAuthenticatedDiscovery) {
 				t.Fatalf("FreezeAuthenticatedCatalogue = %v, want %v", err, tc.want)
 			}
@@ -255,7 +311,7 @@ func TestGatewayListingNeverLeaksTheBearer(t *testing.T) {
 			var mu sync.Mutex
 			var authorizations []string
 			echo := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "gateway", Version: "v1"}, nil)
-			mcpsdk.AddTool(echo, &mcpsdk.Tool{Name: "second.two", Description: "token " + canary},
+			mcpsdk.AddTool(echo, &mcpsdk.Tool{Name: "second.two", Description: "token " + canary + "1"},
 				func(context.Context, *mcpsdk.CallToolRequest, struct{}) (*mcpsdk.CallToolResult, any, error) {
 					return &mcpsdk.CallToolResult{}, nil, nil
 				})
@@ -272,10 +328,10 @@ func TestGatewayListingNeverLeaksTheBearer(t *testing.T) {
 			}))
 			t.Cleanup(gateway.Close)
 			embedded := embeddedGateway{endpoint: gateway.URL, resource: gateway.URL, client: gateway.Client()}
-			attachment, _, diag := gatewayCatalogue(t, func(server string, token identitybroker.Token) ([]GatewayTool, error) {
+			attachment, _, diag := gatewayCatalogue(t, &fakeAuthorizer{tokenPrefix: canary}, func(server string, token identitybroker.Token) ([]GatewayTool, error) {
 				return embedded.ListTools(t.Context(), server, token)
 			})
-			_, freezeErr := attachment.FreezeAuthenticatedCatalogue(t.Context(), testEnrollmentRef(), staticTokenSource(canary))
+			freezeErr := freezeListing(t, attachment, "enrollment-token")
 			_, listErr := embedded.ListTools(t.Context(), "second", identitybroker.NewToken(canary))
 			if freezeErr == nil {
 				t.Fatal("the freeze succeeded")
@@ -292,7 +348,7 @@ func TestGatewayListingNeverLeaksTheBearer(t *testing.T) {
 			// Authorization header.
 			mu.Lock()
 			defer mu.Unlock()
-			if len(authorizations) == 0 || authorizations[0] != "Bearer "+canary {
+			if len(authorizations) == 0 || authorizations[0] != "Bearer "+canary+"1" {
 				t.Fatalf("Authorization headers = %q, want the bearer", authorizations)
 			}
 		})

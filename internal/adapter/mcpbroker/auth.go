@@ -260,6 +260,12 @@ type authorizationTransaction struct {
 	// non-nil value marks the aggregate pre-prompt ToolHive enrollment. Its
 	// resulting credential is broker-scoped and never copied into backend grants.
 	bundleBackends []string
+	// listing, set only on an enrollment of gateway routes, lists them with
+	// the identity broker's tokens instead of an OAuth sign-in; such an
+	// enrollment has no route, state, verifier, or secret. nextListing is the
+	// earliest time it lists again while pending.
+	listing     *gatewayListing
+	nextListing time.Time
 }
 
 type oauthGrant struct {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -43,8 +44,15 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	defer func() { release() }()
 
 	pending, exists := sess.PendingWorkspaceEnrollment()
+	// presentURL is the begun enrollment's browser address, returned while it
+	// stays pending when it is observed at once.
+	var presentURL string
 	if !exists {
-		return s.beginWorkspaceEnrollment(ctx, id, sess, enroller)
+		begun, observeNow, err := s.beginWorkspaceEnrollment(ctx, id, sess, enroller)
+		if err != nil || !observeNow {
+			return begun, err
+		}
+		pending, presentURL = pendingEnrollment(begun.Ref), begun.URL
 	}
 
 	expectedRef := enrollmentRef(pending)
@@ -53,7 +61,11 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: observe workspace enrollment", ErrFailedPrecondition)
 	}
 	if result.Status != brokercontract.WorkspaceEnrollmentConnected {
-		return s.recordObservedWorkspaceEnrollment(ctx, sess, pending, result)
+		projection, err := s.recordObservedWorkspaceEnrollment(ctx, sess, pending, result)
+		if err == nil && projection.Status == brokercontract.WorkspaceEnrollmentPending {
+			projection.URL = presentURL
+		}
+		return projection, err
 	}
 
 	// The authenticated result is the single snapshot for both executable wrappers
@@ -92,27 +104,35 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	return WorkspaceEnrollmentProjection{Ref: result.Ref, Status: result.Status}, nil
 }
 
-func (s *Service) beginWorkspaceEnrollment(ctx context.Context, id session.SessionID, sess *session.Session, enroller brokercontract.WorkspaceEnrollmentAttachment) (WorkspaceEnrollmentProjection, error) {
+// beginWorkspaceEnrollment begins and records a new enrollment. observeNow
+// reports that the broker asks for it to be observed at once, before its URL
+// is presented. With the identity broker, the enrollment's gateway listings
+// run as the session's main agent in a run started here for it, owned by
+// the caller.
+func (s *Service) beginWorkspaceEnrollment(ctx context.Context, id session.SessionID, sess *session.Session, enroller brokercontract.WorkspaceEnrollmentAttachment) (projection WorkspaceEnrollmentProjection, observeNow bool, err error) {
 	if len(sess.Conversation.Messages) != 0 {
 		if err := enroller.ResetWorkspaceEnrollment(ctx); err != nil {
-			return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: reset workspace enrollment", ErrFailedPrecondition)
+			return WorkspaceEnrollmentProjection{}, false, fmt.Errorf("%w: reset workspace enrollment", ErrFailedPrecondition)
 		}
 		s.withdrawBrokerEngine(id)
 	}
+	if owner, ok := identityBrokerOwner(session.PrincipalFromContext(ctx)); ok && s.cfg.IdentityBroker != nil {
+		ctx = agentcredential.WithRun(ctx, agentcredential.Run{ID: newRunID(), Owner: owner})
+	}
 	presentation, err := enroller.BeginWorkspaceEnrollment(ctx)
 	if err != nil || !presentation.Valid() {
-		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: begin workspace enrollment", ErrFailedPrecondition)
+		return WorkspaceEnrollmentProjection{}, false, fmt.Errorf("%w: begin workspace enrollment", ErrFailedPrecondition)
 	}
 	pending := pendingEnrollment(presentation.Ref)
 	if err := sess.BeginWorkspaceEnrollment(pending); err != nil {
 		cancelWorkspaceEnrollmentDetached(ctx, enroller, presentation.Ref)
-		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: record workspace enrollment", ErrFailedPrecondition)
+		return WorkspaceEnrollmentProjection{}, false, fmt.Errorf("%w: record workspace enrollment", ErrFailedPrecondition)
 	}
 	if err := s.saveSession(ctx, sess); err != nil {
 		cancelWorkspaceEnrollmentDetached(ctx, enroller, presentation.Ref)
-		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: persist workspace enrollment", ErrInternal)
+		return WorkspaceEnrollmentProjection{}, false, fmt.Errorf("%w: persist workspace enrollment", ErrInternal)
 	}
-	return WorkspaceEnrollmentProjection{Ref: presentation.Ref, Status: brokercontract.WorkspaceEnrollmentPending, URL: presentation.URL}, nil
+	return WorkspaceEnrollmentProjection{Ref: presentation.Ref, Status: brokercontract.WorkspaceEnrollmentPending, URL: presentation.URL}, presentation.ObserveNow, nil
 }
 
 func (s *Service) recordObservedWorkspaceEnrollment(ctx context.Context, sess *session.Session, pending session.PendingWorkspaceEnrollment, result brokercontract.WorkspaceEnrollmentResult) (WorkspaceEnrollmentProjection, error) {
@@ -227,6 +247,11 @@ func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.Sess
 	}
 	if _, present := sess.WorkspaceEnrollmentBrokerKeys(); !present {
 		return sess, nil, nil, fmt.Errorf("%w: workspace enrollment provenance is unavailable; create a fresh session", ErrFailedPrecondition)
+	}
+	// Gateway listings run as the session's main agent, registered in its
+	// broker session; opened before anything is saved (requireEarlierOpen).
+	if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
+		return nil, nil, nil, err
 	}
 	if sess.State == session.StateCompleted {
 		if err := sess.Reopen(); err != nil {

@@ -36,6 +36,7 @@ const (
 	diagnosticReasonDiscoveryFailed              = "discovery_failed"
 	diagnosticReasonDiscovered                   = "discovered"
 	diagnosticReasonNoTools                      = "no_tools"
+	diagnosticReasonListingNotAuthorized         = "listing_not_authorized"
 	diagnosticReasonValidationFailed             = "validation_failed"
 	diagnosticReasonMaterializeFailed            = "materialize_failed"
 	diagnosticReasonAuthorityUnavailable         = "authority_unavailable"

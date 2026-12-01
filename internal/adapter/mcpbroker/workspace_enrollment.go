@@ -7,6 +7,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/agentcredential"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -56,7 +57,7 @@ func existingWorkspaceEnrollmentLocked(a *Attachment, logical *logicalSession) (
 		}
 		a.expireLocked(transaction)
 		if transaction.status == session.AuthorizationPending {
-			url := presentWorkspaceTransaction(transaction)
+			url := a.runtime.presentWorkspaceTransaction(transaction)
 			return contract.WorkspaceEnrollmentPresentation{Ref: workspaceEnrollmentRef(transaction), URL: url}, true, nil
 		}
 		// A terminal observation remains retryable until the host has persisted
@@ -125,10 +126,18 @@ func (a *Attachment) ResetWorkspaceEnrollment(ctx context.Context) error {
 // BeginWorkspaceEnrollment starts, or idempotently re-presents, the one
 // bundle-wide pre-prompt ToolHive authorization transaction for every protected
 // backend.
+//
+// With a gateway, every protected backend is a gateway route, listed with the
+// identity broker's tokens: the enrollment is observed at once, and its
+// browser step is the connect link, for a user the gateway does not know yet.
+// It lists in the run ctx carries, the main agent's, which the caller starts
+// for the enrollment.
 func (a *Attachment) BeginWorkspaceEnrollment(ctx context.Context) (contract.WorkspaceEnrollmentPresentation, error) {
 	if err := ctx.Err(); err != nil {
 		return contract.WorkspaceEnrollmentPresentation{}, err
 	}
+	// The operation's context does not carry ctx's values.
+	run, _ := agentcredential.RunFromContext(ctx)
 	opCtx, done, err := a.beginOperation(ctx)
 	if err != nil {
 		return contract.WorkspaceEnrollmentPresentation{}, err
@@ -154,6 +163,10 @@ func (a *Attachment) BeginWorkspaceEnrollment(ctx context.Context) (contract.Wor
 		}
 		a.runtime.logWorkspaceEnrollment(ctx, port.LevelInfo, diagnosticEnrollmentOperationBegin, reason, "backend_count", len(backends))
 		return result, err
+	}
+	if a.runtime.gateway != nil {
+		defer logical.mu.Unlock()
+		return a.beginGatewayEnrollmentLocked(ctx, logical, backends, run)
 	}
 	logical.mu.Unlock()
 
@@ -206,7 +219,7 @@ func (a *Attachment) BeginWorkspaceEnrollment(ctx context.Context) (contract.Wor
 		delete(logical.authorizations, transaction.identity)
 		return contract.WorkspaceEnrollmentPresentation{}, errors.New("mcpbroker: create unique callback state")
 	}
-	url := presentWorkspaceTransaction(transaction)
+	url := a.runtime.presentWorkspaceTransaction(transaction)
 	a.runtime.logWorkspaceEnrollment(ctx, port.LevelInfo, diagnosticEnrollmentOperationBegin, diagnosticEnrollmentReasonStarted, "backend_count", len(backends))
 	return contract.WorkspaceEnrollmentPresentation{Ref: workspaceEnrollmentRef(transaction), URL: url}, nil
 }
@@ -260,6 +273,11 @@ func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref contrac
 	status := transaction.status
 	switch status {
 	case session.AuthorizationPending:
+		if now := a.runtime.oauth.now(); transaction.listing != nil && !now.Before(transaction.nextListing) {
+			transaction.nextListing = now.Add(a.runtime.gatewayCalls.ListingInterval)
+			logical.mu.Unlock()
+			return a.observeGatewayEnrollment(ctx, opCtx, ref, logical, transaction)
+		}
 		logical.mu.Unlock()
 		a.runtime.logWorkspaceEnrollment(ctx, port.LevelInfo, diagnosticEnrollmentOperationObserve, diagnosticEnrollmentReasonRequestObserved, "status", contract.WorkspaceEnrollmentPending)
 		return contract.WorkspaceEnrollmentResult{Ref: ref, Status: contract.WorkspaceEnrollmentPending}, nil
@@ -300,7 +318,7 @@ func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref contrac
 	if a.runtime.enrollment == nil || a.runtime.discovery == nil || a.runtime.publication == nil {
 		return a.failWorkspaceTransaction(logical, transaction), nil
 	}
-	catalogue, candidate, err := a.freezeAuthenticatedCatalogue(opCtx, ref, &brokerTokenSource{runtime: a.runtime, logical: logical, ctx: opCtx}, false)
+	catalogue, candidate, err := a.freezeAuthenticatedCatalogue(opCtx, ref, catalogueCredential{oauth: &brokerTokenSource{runtime: a.runtime, logical: logical, ctx: opCtx}}, false)
 	if err != nil {
 		if callerErr := ctx.Err(); callerErr != nil {
 			// Discovery was interrupted by this observer, not rejected by the
@@ -310,6 +328,14 @@ func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref contrac
 		}
 		return a.failWorkspaceTransaction(logical, transaction), nil
 	}
+	return a.publishWorkspaceEnrollment(ctx, ref, logical, transaction, session.AuthorizationGranted, grant, catalogue, candidate)
+}
+
+// publishWorkspaceEnrollment publishes candidate, the catalogue transaction's
+// discovery froze, completing the enrollment, if transaction is still in
+// status and logical still holds grant, the credential it was discovered with.
+func (a *Attachment) publishWorkspaceEnrollment(ctx context.Context, ref contract.WorkspaceEnrollmentRef, logical *logicalSession, transaction *authorizationTransaction,
+	status session.AuthorizationStatus, grant *oauthGrant, catalogue contract.WorkspaceCatalogue, candidate *attachmentCatalogue) (contract.WorkspaceEnrollmentResult, error) {
 	if callerErr := ctx.Err(); callerErr != nil {
 		return contract.WorkspaceEnrollmentResult{}, callerErr
 	}
@@ -322,7 +348,7 @@ func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref contrac
 	routes = cloneRoutes(routes)
 	a.mu.Lock()
 	var state string
-	err = a.runtime.publication.WhileOpen(func() error {
+	err := a.runtime.publication.WhileOpen(func() error {
 		a.runtime.mu.RLock()
 		defer a.runtime.mu.RUnlock()
 		logical.mu.Lock()
@@ -334,7 +360,7 @@ func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref contrac
 			return err
 		}
 		if a.runtime.closed || a.runtime.sessions[logical.ref.id] != logical || logical.deleted ||
-			logical.authorizations[transaction.identity] != transaction || transaction.status != session.AuthorizationGranted || logical.brokerCredential != grant {
+			logical.authorizations[transaction.identity] != transaction || transaction.status != status || logical.brokerCredential != grant {
 			return contract.ErrStateUnavailable
 		}
 		logical.completedEnrollment = &completedWorkspaceEnrollment{ref: ref, routes: routes}
@@ -450,7 +476,13 @@ func workspaceEnrollmentRef(transaction *authorizationTransaction) contract.Work
 	}
 }
 
-func presentWorkspaceTransaction(transaction *authorizationTransaction) string {
+// presentWorkspaceTransaction is the address the browser opens for
+// transaction: AS-2's authorization endpoint, or, for an enrollment of
+// gateway routes, the connect link, where a user AS-2 does not know signs in.
+func (r *Runtime) presentWorkspaceTransaction(transaction *authorizationTransaction) string {
+	if transaction.listing != nil {
+		return r.connectLink()
+	}
 	cfg := transaction.oauthConfig(transaction.clientSecret)
 	return cfg.AuthCodeURL(transaction.state.value, transaction.authCodeOptions()...)
 }

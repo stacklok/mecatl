@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
 	"golang.org/x/oauth2"
 
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
@@ -104,22 +105,44 @@ var (
 	errGatewayListedNoTools = fmt.Errorf("%w: the gateway listed no tools for a configured server", ErrAuthenticatedDiscovery)
 )
 
+// catalogueCredential is what a catalogue freeze discovers each backend
+// with: the MCP broker's own sign-in for in-process discovery, and the
+// identity broker's per-listing tokens for a gateway route.
+type catalogueCredential struct {
+	oauth   oauth2.TokenSource
+	listing *gatewayListing
+}
+
 // discoverBackend discovers backend's tools for the catalogue: through the
 // gateway's listing for a gateway route, in process otherwise.
-func (r *Runtime) discoverBackend(ctx context.Context, credential oauth2.TokenSource, backend string) (AuthenticatedCapabilities, error) {
+func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCredential, backend string) (AuthenticatedCapabilities, error) {
 	if r.gateway == nil || !r.gatewayRoutes(backend) {
-		return r.discovery.QueryAuthenticatedCapabilities(ctx, credential, backend)
+		if credential.oauth == nil {
+			return AuthenticatedCapabilities{}, ErrAuthenticatedDiscovery
+		}
+		return r.discovery.QueryAuthenticatedCapabilities(ctx, credential.oauth, backend)
 	}
-	if credential == nil {
+	if credential.listing == nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
+	}
+	auth, err := credential.listing.authorize(ctx, backend)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return AuthenticatedCapabilities{}, ctxErr
+		}
+		args := []any{diagnosticKeyEvent, diagnosticEventGatewayListing}
+		var brokerErr *identitybroker.Error
+		if errors.As(err, &brokerErr) {
+			args = append(args, "broker_code", string(brokerErr.Code), "broker_reason", string(brokerErr.Reason), "broker_detail", brokerErr.Detail)
+		} else {
+			args = append(args, "cause", failureCause(err))
+		}
+		r.diag.Log(ctx, port.LevelWarn, "mcp broker gateway listing not authorized", args...)
+		return AuthenticatedCapabilities{}, fmt.Errorf("%w: %w", errGatewayListingNotAuthorized, err)
 	}
 	// The listing is sent with this one token, so it is the one scrubbed for.
-	token, err := credential.Token()
-	if err != nil || !validBearerToken(token) {
-		return AuthenticatedCapabilities{}, errGatewayListingFailed
-	}
-	// The embedded gateway routes each backend under its own name.
-	listed, err := r.gateway.ListTools(ctx, backend, identitybroker.NewToken(token.AccessToken))
+	token := auth.GatewayToken
+	listed, err := r.gateway.ListTools(ctx, backend, token)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return AuthenticatedCapabilities{}, ctxErr
@@ -135,7 +158,7 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential oauth2.TokenSo
 		candidates[i] = vmcp.Tool{BackendID: backend, Name: tool.Name, Description: tool.Description,
 			InputSchema: tool.InputSchema, Annotations: &vmcp.ToolAnnotations{ReadOnlyHint: &readOnly}}
 	}
-	capabilities, err := neutralCapabilities(backend, &aggregator.BackendCapabilities{Tools: candidates}, []string{token.AccessToken})
+	capabilities, err := neutralCapabilities(backend, &aggregator.BackendCapabilities{Tools: candidates}, []string{token.Value()})
 	if err != nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
 	}
