@@ -424624,6 +424624,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796083309299,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29c348f804e2cec0d37319c0798c9de4e5177bc4",
+          "message": "test(e2e): follow-ups to the phase 1 Kind test (#3067)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T09:04:10Z",
+          "tree_id": "0f055b9b965c18b2a4c6d86b2fc7efc6d180578d",
+          "url": "https://github.com/stacklok/mecatl/commit/29c348f804e2cec0d37319c0798c9de4e5177bc4"
+        },
+        "date": 1796116631497,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -612356,6 +612390,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796116627536,
+  "lastUpdate": 1796116632649,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
