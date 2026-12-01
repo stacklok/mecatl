@@ -615,17 +615,25 @@ func TestBrokerClientKeySetScript(t *testing.T) {
 }
 
 // TestChartRenders renders the overlay as kind-setup installs it, with the
-// mock default and with the real-provider overlay.
+// mock default and with each real-provider overlay.
 func TestChartRenders(t *testing.T) {
 	tf := loadTaskfile(t)
 	chart := taskCommands(t, tf, "chart-apply")
 	for _, want := range []string{
 		"--values=deploy/helm/mecak8s/values-kind.yaml --values=deploy/helm/mecak8s/values-kind-idbroker.yaml",
 		`if [ -n "${OPENROUTER_API_KEY:-}" ]; then`, "--values=deploy/mecak8s-idbroker/provider-real.yaml",
+		`elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then`, "--values=deploy/mecak8s-idbroker/provider-anthropic.yaml --set-string=model={{.MODEL | shellQuote}}",
 	} {
 		if !strings.Contains(chart, want) {
 			t.Errorf("chart-apply missing %q", want)
 		}
+	}
+	if secrets := taskCommands(t, tf, "secrets-apply"); !strings.Contains(secrets, `printf '%s' "$ANTHROPIC_API_KEY" | `) ||
+		!strings.Contains(secrets, "create secret generic mecak8s-anthropic --from-file=ANTHROPIC_API_KEY=/dev/stdin") {
+		t.Error("secrets-apply does not create the mecak8s-anthropic Secret from standard input")
+	}
+	if tf.Vars["MODEL"] != `{{.MODEL | default "claude-sonnet-4-6"}}` {
+		t.Errorf("MODEL = %q, want an overridable claude-sonnet-4-6 default", tf.Vars["MODEL"])
 	}
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is required to render the chart")
@@ -675,7 +683,7 @@ func TestChartRenders(t *testing.T) {
 		}
 	}
 	// No --workspace: the identity broker refuses one beside its key files.
-	for _, forbidden := range []string{"--oidc-allow-private-https-issuer", "--oidc-jwks-uri", "OPENROUTER_API_KEY", "--allow-unsafe", "--workspace"} {
+	for _, forbidden := range []string{"--oidc-allow-private-https-issuer", "--oidc-jwks-uri", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "--allow-unsafe", "--workspace"} {
 		if strings.Contains(mock, forbidden) {
 			t.Errorf("rendered profile contains %q", forbidden)
 		}
@@ -683,5 +691,14 @@ func TestChartRenders(t *testing.T) {
 	withProvider := render("-f", "../../mecak8s-idbroker/provider-real.yaml")
 	if strings.Contains(withProvider, "- --mock") || !strings.Contains(withProvider, "--model=openai/gpt-6-sol") || !strings.Contains(withProvider, "name: mecak8s-openrouter") {
 		t.Error("real-provider render must drop --mock, pin the model, and project the mecak8s-openrouter Secret")
+	}
+	anthropic := render("-f", "../../mecak8s-idbroker/provider-anthropic.yaml", "--set-string=model=claude-sonnet-4-6")
+	for _, want := range []string{`"--default-provider=anthropic"`, `"--model=claude-sonnet-4-6"`, "name: ANTHROPIC_API_KEY", "name: mecak8s-anthropic"} {
+		if !strings.Contains(anthropic, want) {
+			t.Errorf("Anthropic render missing %q", want)
+		}
+	}
+	if strings.Contains(anthropic, "- --mock") || strings.Contains(anthropic, "OPENROUTER_API_KEY") {
+		t.Error("Anthropic render must drop --mock and project no OpenRouter key")
 	}
 }

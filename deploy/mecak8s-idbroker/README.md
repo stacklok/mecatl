@@ -52,9 +52,11 @@ trust that CA file. Sign in as the dev-only Dex user `dev@example.com` with
 password `password`. It exists only in this Dex's in-memory configuration.
 Sessions are owned by the Dex identity in the access token's `sub_id`.
 
-Export `OPENROUTER_API_KEY` before `kind-setup` for a real provider; without
-it, `mecak8s` runs the offline mock provider. The key reaches the cluster only
-as the `mecak8s-openrouter` Secret, from standard input.
+Export `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` (not both) before
+`kind-setup` for a real provider; without either, `mecak8s` runs the offline
+mock provider. With Anthropic the model is `claude-sonnet-4-6` unless you pass
+`MODEL=<id>`. The key reaches the cluster only as the `mecak8s-openrouter` or
+`mecak8s-anthropic` Secret, from standard input.
 
 ## Names and ports
 
