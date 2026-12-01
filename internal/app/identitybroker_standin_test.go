@@ -129,13 +129,15 @@ func TestAnAPITeamMemberRecordsAStandInParent(t *testing.T) {
 		t.Fatalf("Trace: %v", err)
 	}
 	d, c := trail.Delegation, trail.Creation
-	if !trail.Complete || d.End != brokerlineage.EndStandIn || d.RunOwner == nil || d.RunOwner.ID != "alice-204" || len(d.Links) != 1 {
+	if !trail.Complete || d.End != brokerlineage.EndStandIn || d.RunOwner == nil || d.RunOwner.ID != "alice-204" ||
+		d.RunOwner.Issuer != "https://login.example.com" || len(d.Links) != 1 {
 		t.Fatalf("trail %+v, delegation chain %+v; want it to end at run owner alice-204", trail, d)
 	}
 	if c.End != brokerlineage.EndStandIn || len(c.Links) != 1 || c.Links[0].Record != memberReg.str("audit_id") || trail.Disagreements != nil {
 		t.Fatalf("creation ancestry %+v, disagreements %+v; want the member alone, ending at its mark", c, trail.Disagreements)
 	}
-	if trail.Session == nil || trail.Session.Stop != nil || trail.Session.Owner == nil || trail.Session.Owner.ID != "alice-204" {
+	if trail.Session == nil || trail.Session.Stop != nil || trail.Session.Owner == nil || trail.Session.Owner.ID != "alice-204" ||
+		trail.Session.Owner.Issuer != "https://login.example.com" {
 		t.Fatalf("session = %+v, want alice-204's", trail.Session)
 	}
 }

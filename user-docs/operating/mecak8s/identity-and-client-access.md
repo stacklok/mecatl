@@ -831,7 +831,8 @@ From a gateway event, the walk joins the decision that issued the event's
 gateway token, and only an event that names no token by its operation ID. An
 event whose token no decision names stays unjoined, even when a decision of
 the same operation exists: that decision belongs to another attempt, so
-investigate the token. The decision must name the event's acting agent.
+investigate the token. When the event names its acting agent or operation,
+the decision must name the same ones.
 
 `--record` also starts from a broker decision, dispatch, outcome, ID-JAG,
 registration, or delegation record. `--gateway-token-jti` and
@@ -850,13 +851,14 @@ The command writes the trail as JSON:
 
 |Field|Holds|
 |-|-|
-|`start`|The `audit_id` the walk started from|
+|`start`|The `audit_id` given to `--record`; empty for the other starts|
 |`rolled_back_by`|The record that cancelled the start record, when one did; the trail is then never complete|
+|`start_outcome`|The outcome of a start record the broker refused, such as `denied`; its lineage was never accepted, so the trail is never complete|
 |`decision`|The `audit_id` of the broker decision the walk joined|
-|`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and no record cancelled the start record|
+|`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and the start record was neither cancelled nor refused|
 |`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
 |`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
-|`session`|The session's open record, its owner, and its user when the open names one, with the provenance of each|
+|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
 |`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
 
 Each link merges the records written again for the same registration or

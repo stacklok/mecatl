@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	ib "github.com/stacklok/mecatl/internal/identitybroker"
 )
@@ -50,15 +51,18 @@ func (x *Index) Trace(s Start) (Trail, error) {
 		return Trail{}, err
 	}
 	var t Trail
+	// anchor is the record the walk takes the session's user from.
+	var anchor *event
 	switch {
 	case s.Record != "":
-		if err := x.fromRecord(&t, s.Record); err != nil {
+		var err error
+		if anchor, err = x.fromRecord(&t, s.Record); err != nil {
 			return Trail{}, err
 		}
 	case s.GatewayTokenJTI != "":
-		x.fromGateway(&t, s.GatewayTokenJTI, "", "")
+		anchor = x.fromGateway(&t, s.GatewayTokenJTI, "", "")
 	case s.OperationID != "":
-		x.fromGateway(&t, "", s.OperationID, "")
+		anchor = x.fromGateway(&t, "", s.OperationID, "")
 	default:
 		x.fromAgent(&t, s.Agent)
 	}
@@ -70,8 +74,12 @@ func (x *Index) Trace(s Start) (Trail, error) {
 		}
 		t.Session = &Session{Stop: stop}
 	}
-	// A rolled-back record took no effect, so its trail is never complete.
-	t.Complete = t.RolledBackBy == "" && t.Session.Stop == nil && complete(t.Creation) &&
+	if anchor != nil && t.Session.Stop == nil {
+		x.sessionUser(t.Session, anchor)
+	}
+	// A rolled-back or refused record took no effect, so its trail is never
+	// complete.
+	t.Complete = t.RolledBackBy == "" && t.StartOutcome == "" && t.Session.Stop == nil && complete(t.Creation) &&
 		(t.Delegation == nil || t.Delegation.End != EndIncomplete)
 	return t, nil
 }
@@ -81,19 +89,20 @@ func complete(c *Chain) bool { return c != nil && c.End != EndIncomplete }
 // agentOnly is why a walk from an agent alone reaches no session or run.
 const agentOnly = "an agent's SPIFFE ID matches every registration of the instance, not one session or run"
 
-// fromRecord walks from record id.
-func (x *Index) fromRecord(t *Trail, id string) error {
+// fromRecord walks from record id, and returns the record that names the
+// session's user: the start record, or the decision a gateway record joins.
+func (x *Index) fromRecord(t *Trail, id string) (*event, error) {
 	t.StartRecord = id
 	e, ok := x.records[id]
 	switch {
 	case !ok:
-		return fmt.Errorf("%w: no record has AuditID %q", ErrStart, id)
+		return nil, fmt.Errorf("%w: no record has AuditID %q", ErrStart, id)
 	case e.torn:
-		return fmt.Errorf("%w: record %q is not valid JSON", ErrStart, id)
+		return nil, fmt.Errorf("%w: record %q is not valid JSON", ErrStart, id)
 	case e.conflict:
-		return fmt.Errorf("%w: two different records have AuditID %q", ErrStart, id)
+		return nil, fmt.Errorf("%w: two different records have AuditID %q", ErrStart, id)
 	case e.err != nil:
-		return fmt.Errorf("%w: record %q: %s", ErrStart, id, notAnEvent(e.err))
+		return nil, fmt.Errorf("%w: record %q: %s", ErrStart, id, notAnEvent(e.err))
 	}
 	t.RolledBackBy = x.rolledBack(id)
 	ev := e.ev
@@ -102,12 +111,14 @@ func (x *Index) fromRecord(t *Trail, id string) error {
 		if ev.Delegation != nil && len(ev.Delegation.Chain) != 0 {
 			act = ev.Delegation.Chain[0].Subject
 		}
-		jti, op := ev.Subjects[subjectGatewayTokenJTI], ev.Subjects[subjectOperationID]
+		jti, op := ev.Subjects[ib.SubjectGatewayTokenJTI], ev.Subjects[ib.SubjectOperationID]
 		if jti == "" && op == "" && act == "" {
-			return fmt.Errorf("%w: %q record %q from %q names no gateway token, operation, or acting agent", ErrStart, ev.Type, id, ev.Component)
+			return nil, fmt.Errorf("%w: %q record %q from %q names no gateway token, operation, or acting agent", ErrStart, ev.Type, id, ev.Component)
 		}
-		x.fromGateway(t, jti, op, act)
-		return nil
+		return x.fromGateway(t, jti, op, act), nil
+	}
+	if ev.Outcome != string(ib.OutcomeSuccess) {
+		t.StartOutcome = ev.Outcome
 	}
 	switch {
 	case slices.Contains(callTypes, ev.Type):
@@ -125,46 +136,68 @@ func (x *Index) fromRecord(t *Trail, id string) error {
 		}
 		x.fromRegistration(t, receiving, t.Delegation.Links[0].ReceivingAgent, "delegation "+id)
 	default:
-		return fmt.Errorf("%w: a walk does not start from a %q record", ErrStart, ev.Type)
+		return nil, fmt.Errorf("%w: a walk does not start from a %q record", ErrStart, ev.Type)
 	}
-	return nil
+	return ev, nil
 }
 
 // fromGateway walks from the decision a gateway token's jti names or, when
-// the gateway record names no jti, from the decision of its operation ID.
-// act, when set, is the gateway record's acting agent, which the decision
-// must name. When no decision is found, the delegation chain is unresolved,
-// and act still leads to the agent's creation ancestry.
-func (x *Index) fromGateway(t *Trail, jti, op, act string) {
+// the gateway record names no jti, from the decision of its operation ID,
+// and returns that decision. act and op, when set with a jti, are the
+// gateway record's acting agent and operation, which the decision must
+// name. When no decision is found, the delegation chain is unresolved, and
+// act still leads to the agent's creation ancestry.
+func (x *Index) fromGateway(t *Trail, jti, op, act string) *event {
 	dec, stop := x.decisionFor(jti, op)
 	if stop == nil {
 		t.Decision = dec.AuditID
-		if agent := dec.Subjects[ib.SubjectAgentSPIFFEID]; act != "" && agent != act {
+		agent, decOp := dec.Subjects[ib.SubjectAgentSPIFFEID], dec.extra(ib.ExtraOperationID)
+		switch {
+		case act != "" && agent != act:
 			stop = &Stop{Record: dec.AuditID, Reason: ReasonMalformed,
 				Detail: fmt.Sprintf("the gateway record's acting agent is %q, but the decision names %q", act, agent)}
+		case op != "" && decOp != op:
+			stop = &Stop{Record: dec.AuditID, Reason: ReasonMalformed,
+				Detail: fmt.Sprintf("the gateway record's operation is %q, but the decision names %q", op, decOp)}
+		}
+		if stop != nil {
 			t.Delegation, t.Creation = incomplete("", stop), incomplete("", stop)
-			return
+			return nil
 		}
 		x.fromCall(t, dec)
-		return
+		return dec
 	}
 	t.Delegation = incomplete("", stop)
 	if act != "" {
 		x.fromAgent(t, act)
-		return
+		return nil
 	}
 	t.Creation = incomplete("", stop)
+	return nil
 }
 
 // decisionFor returns the decision gateway token jti names. Without a jti,
 // as for a token the decision could not reference, it returns the latest
-// decision of operation op: every decision of one operation must name the
-// same lineage, as its attempts are one agent's call in one run. A jti no
-// decision names is never joined by its operation instead: both come from
-// one signed token, so a decision of that operation is another attempt's,
-// and the token's own decision is missing or rolled back.
+// decision of operation op: its attempts are one agent's call in one run,
+// so each decision of the operation must name the same run and delegation,
+// and the same registration or a later one of it. A jti no decision names
+// is never joined by its operation instead: both come from one signed
+// token, so a decision of that operation is another attempt's, and the
+// token's own decision is missing or rolled back. An unreadable record
+// that may be the decision the walk looks for makes the join malformed.
 func (x *Index) decisionFor(jti, op string) (*event, *Stop) {
 	c := x.decisions()
+	key, what := jti, "gateway token"
+	if jti == "" {
+		key, what = op, "operation"
+	}
+	if key != "" {
+		if u := x.unreadable(ib.TypeToolDecision, key); len(u) != 0 {
+			_, stop := x.lookup(u[0], ib.TypeToolDecision)
+			stop.Detail += fmt.Sprintf("; it may be a decision of %s %q", what, key)
+			return nil, stop
+		}
+	}
 	switch {
 	case jti != "":
 		switch evs := c.byToken[jti]; len(evs) {
@@ -182,20 +215,45 @@ func (x *Index) decisionFor(jti, op string) (*event, *Stop) {
 			return nil, &Stop{Reason: ReasonUnresolved,
 				Detail: fmt.Sprintf("no successful decision that was not rolled back names operation %q", op)}
 		}
-		var first callData
+		var prev callLineage
 		for i, ev := range evs {
 			var d callData
 			_ = decode(ev, &d) // the index holds only decisions that decode
-			if i == 0 {
-				first = d
-			} else if d.Lineage != first.Lineage {
+			l := d.Lineage
+			if i > 0 && (l.Run != prev.Run || l.Delegation != prev.Delegation || l.DelegationRecord != prev.DelegationRecord ||
+				!x.sameRegistration(l.RegistrationRecord, prev.RegistrationRecord)) {
 				return nil, &Stop{Record: ev.AuditID, Reason: ReasonMalformed,
-					Detail: fmt.Sprintf("decisions %s and %s of operation %q name different lineage", evs[0].AuditID, ev.AuditID, op)}
+					Detail: fmt.Sprintf("decisions %s and %s of operation %q name different lineage", evs[i-1].AuditID, ev.AuditID, op)}
 			}
+			prev = l
 		}
 		return evs[len(evs)-1], nil
 	}
 	return nil, &Stop{Reason: ReasonUnresolved, Detail: "the gateway record names no gateway token or operation"}
+}
+
+// sameRegistration reports whether registration records a and b are one
+// registration: the same record, or one that names the other through its
+// earlier records, as a credential renewal between attempts writes.
+func (x *Index) sameRegistration(a, b string) bool {
+	return a == b || x.precedes(b, a) || x.precedes(a, b)
+}
+
+// precedes reports whether registration record earlier is one of the
+// earlier records of registration record later.
+func (x *Index) precedes(earlier, later string) bool {
+	seen := map[string]bool{}
+	for id := later; id != "" && !seen[id]; {
+		seen[id] = true
+		_, d, stop := x.registration(id)
+		if stop != nil {
+			return false
+		}
+		if id = d.Lineage.PreviousRecord; id == earlier {
+			return true
+		}
+	}
+	return false
 }
 
 // fromCall walks from a per-call record's Data.lineage: the run's
@@ -250,34 +308,26 @@ func (x *Index) fromAgent(t *Trail, spiffeID string) {
 		t.Delegation = incomplete("", &Stop{Reason: ReasonUnresolved, Detail: agentOnly})
 	}
 	t.Session = &Session{Stop: &Stop{Reason: ReasonUnresolved, Detail: agentOnly}}
-	var regs []*event
-	var unreadable []string
-	named := map[string]bool{}
-	for id, e := range x.records {
-		switch {
-		case x.rolledBack(id) != "":
-		case e.ev == nil:
-			if e.mayRegister(spiffeID) {
-				unreadable = append(unreadable, id)
-			}
-		case e.ev.Type != ib.TypeInstanceRegistered || e.ev.Subjects[ib.SubjectAgentSPIFFEID] != spiffeID || !e.ev.broker():
-		case e.ev.Outcome != string(ib.OutcomeSuccess):
-		default:
-			// A conflicting record stays a candidate: the walk stops at it
-			// if it is the latest.
-			regs = append(regs, e.ev)
-			var d registrationData
-			if !e.conflict && decode(e.ev, &d) == nil && d.Lineage.PreviousRecord != "" {
-				named[d.Lineage.PreviousRecord] = true
-			}
-		}
-	}
-	if len(unreadable) != 0 {
-		slices.Sort(unreadable)
-		_, stop := x.lookup(unreadable[0], ib.TypeInstanceRegistered)
+	if u := x.unreadable(ib.TypeInstanceRegistered, spiffeID); len(u) != 0 {
+		_, stop := x.lookup(u[0], ib.TypeInstanceRegistered)
 		stop.Detail += "; it may be the agent's latest registration"
 		t.Creation = incomplete("", stop)
 		return
+	}
+	var regs []*event
+	named := map[string]bool{}
+	for id, e := range x.records {
+		switch {
+		case e.ev == nil || e.conflict || x.rolledBack(id) != "":
+		case e.ev.Type != ib.TypeInstanceRegistered || e.ev.Subjects[ib.SubjectAgentSPIFFEID] != spiffeID || !e.ev.broker():
+		case e.ev.Outcome != string(ib.OutcomeSuccess):
+		default:
+			regs = append(regs, e.ev)
+			var d registrationData
+			if decode(e.ev, &d) == nil && d.Lineage.PreviousRecord != "" {
+				named[d.Lineage.PreviousRecord] = true
+			}
+		}
 	}
 	regs = slices.DeleteFunc(regs, func(ev *event) bool { return named[ev.AuditID] })
 	if len(regs) == 0 {
@@ -533,10 +583,56 @@ func (x *Index) session(id, hostSessionID string, reg *event, sessionID string) 
 		return s
 	}
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: owner, Provenance: provenanceOf(ev, ib.SubjectOwnerID)}
+	return s
+}
+
+// userKeys are the subjects that name a session's owner and user.
+var userKeys = []string{ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUserIssuer, ib.SubjectUserID}
+
+// sessionUser takes s's owner and user from the open that verified them,
+// which rec names by its owner's provenance, record:<AuditID>. The session
+// may have verified no user when rec was made, or another one since, as
+// after a sign-in that follows a tokenless open or a new grant. That open
+// must be a successful open of s's session that verified the owner and
+// user rec names. Without such a reference s keeps the owner of the open
+// that created it, and no user.
+func (x *Index) sessionUser(s *Session, rec *event) {
+	id, ok := strings.CutPrefix(string(provenanceOf(rec, ib.SubjectOwnerID)), "record:")
+	if !ok {
+		return
+	}
+	s.UserRecord = id
+	malformed := func(format string, args ...any) {
+		s.Stop = &Stop{Record: id, Reason: ReasonMalformed, Detail: fmt.Sprintf(format, args...)}
+	}
+	ev, stop := x.lookup(id, ib.TypeSessionOpen)
+	if stop != nil {
+		s.Stop = stop
+		return
+	}
+	var d sessionOpenData
+	if err := decode(ev, &d); err != nil {
+		malformed("%s", err)
+		return
+	}
+	if d.SessionID != s.SessionID {
+		malformed("record %s names the open of session %q, but this open is of session %q", rec.AuditID, s.SessionID, d.SessionID)
+		return
+	}
+	for _, key := range userKeys {
+		if got, want := ev.Subjects[key], rec.Subjects[key]; got != want {
+			malformed("record %s names %s %q, but the open names %q", rec.AuditID, key, want, got)
+			return
+		}
+	}
+	if p := provenanceOf(ev, ib.SubjectOwnerID); p != ib.ProvenanceVerified {
+		malformed("the open did not verify the owner: its provenance is %q", p)
+		return
+	}
+	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: ev.Subjects[ib.SubjectOwnerID], Provenance: ib.ProvenanceVerified}
 	if v := ev.Subjects[ib.SubjectUserID]; v != "" {
 		s.User = &Identity{Issuer: ev.Subjects[ib.SubjectUserIssuer], ID: v, Provenance: provenanceOf(ev, ib.SubjectUserID)}
 	}
-	return s
 }
 
 // provenanceOf returns how ev knows subject key, from its mecatl.provenance.

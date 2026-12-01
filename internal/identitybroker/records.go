@@ -109,6 +109,18 @@ const (
 	SubjectRunOwnerID       = "run_owner_id"
 )
 
+// The Subjects keys the embedded MCP gateway's events name the accepted
+// gateway token and its call by, which join each event to one decision.
+const (
+	// SubjectGatewayTokenJTI is the accepted gateway token's jti, the
+	// decision's data.gateway_token.jti: one attempt of one call.
+	SubjectGatewayTokenJTI = "gateway_token_jti"
+	// SubjectOperationID is the operation the accepted token is bound to,
+	// the decision's metadata.extra "mecatl.operation_id": the call, across
+	// its attempts.
+	SubjectOperationID = "operation_id"
+)
+
 // SubjectProvenance says how a record knows a subject, as audit.md's
 // mecatl.provenance marks it.
 type SubjectProvenance string

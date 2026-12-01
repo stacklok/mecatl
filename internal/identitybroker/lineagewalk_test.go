@@ -170,8 +170,8 @@ func (f lineageFixture) wantThreeLevels(t *testing.T, trail lineage.Trail, revie
 	s := trail.Session
 	// The fixture's access token names its user by sub_id alone, so the
 	// open records the verified owner and no user ID.
-	if s.Owner == nil || s.Owner.ID != testOwner.Subject || s.Owner.Provenance != identitybroker.ProvenanceVerified ||
-		s.SessionID != f.s.ID || s.HostSessionID != "hostS-specialist" {
+	if s.Owner == nil || s.Owner.ID != testOwner.Subject || s.Owner.Issuer != testOwner.Issuer || s.Owner.Provenance != identitybroker.ProvenanceVerified ||
+		s.UserRecord != s.Record || s.User != nil || s.SessionID != f.s.ID || s.HostSessionID != "hostS-specialist" {
 		t.Fatalf("session = %+v, owner %+v; want %s, owned by %s, verified", s, s.Owner, f.s.ID, testOwner.Subject)
 	}
 }
@@ -310,5 +310,86 @@ func TestAuditWalkReportsAMissingOrMalformedLineageRecord(t *testing.T) {
 				t.Fatalf("chain links = %+v, want only the specialist's before the stop", c.Links)
 			}
 		})
+	}
+}
+
+// sessionOpens returns the AuditIDs of session id's successful opens, in
+// the order the broker wrote them.
+func sessionOpens(t *testing.T, lines []byte, id string) []string {
+	t.Helper()
+	var out []string
+	for line := range bytes.Lines(lines) {
+		var ev struct {
+			AuditID string `json:"audit_id"`
+			Type    string `json:"type"`
+			Outcome string `json:"outcome"`
+			Data    struct {
+				SessionID string `json:"session_id"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Type == identitybroker.TypeSessionOpen && ev.Outcome == "success" && ev.Data.SessionID == id {
+			out = append(out, ev.AuditID)
+		}
+	}
+	return out
+}
+
+// TestAuditWalkFindsTheUserOfALaterSignIn: a session opened without a token
+// has its user verified by a later sign-in, then by a new grant. Each call
+// leads to the user of the open that verified them when it was made, and
+// the registration made before the sign-in to no user, through the open
+// that created the session.
+func TestAuditWalkFindsTheUserOfALaterSignIn(t *testing.T) {
+	f := newLineage(t, &auditLines{})
+	open := func(token identitybroker.Token) identitybroker.Session {
+		t.Helper()
+		s, err := f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+			HostSessionID: "hostT", Incarnation: "inc_ubcdefghijklmnopqrstuvwxya", Owner: testOwner, AccessToken: token,
+		})
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		return s
+	}
+	s := open(identitybroker.Token{})
+	main, err := f.b.RegisterAgent(context.Background(), testWorkload, mainAgent(s))
+	if err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	call := func(op string) {
+		t.Helper()
+		req := callRequest(s.ID, main.Credential)
+		req.OperationID, req.RunID = op, "R50"
+		if _, err := f.authorize(req); err != nil {
+			t.Fatalf("AuthorizeCall %s: %v", op, err)
+		}
+	}
+	open(userToken(t, testOwner))
+	call("op-signed-in")
+	open(userToken(t, testOwner))
+	call("op-regranted")
+	identitybroker.WaitRecords(f.b)
+	lines := f.audit.bytes()
+	opens := sessionOpens(t, lines, s.ID)
+	if len(opens) != 3 {
+		t.Fatalf("opens of %s = %v, want the tokenless open, the sign-in, and the new grant", s.ID, opens)
+	}
+
+	for op, userOpen := range map[string]string{"op-signed-in": opens[1], "op-regranted": opens[2]} {
+		trail := walk(t, lines, lineage.Start{OperationID: op})
+		got := trail.Session
+		if !trail.Complete || got.Record != opens[0] || got.UserRecord != userOpen ||
+			got.Owner == nil || got.Owner.ID != testOwner.Subject || got.Owner.Issuer != testOwner.Issuer || got.Owner.Provenance != identitybroker.ProvenanceVerified ||
+			got.User == nil || got.User.ID != as1Subject || got.User.Issuer != userTokenIssuer || got.User.Provenance != identitybroker.ProvenanceVerified {
+			t.Fatalf("session of %s = %+v (owner %+v, user %+v), want the open %s and user %s verified by %s", op, got, got.Owner, got.User, opens[0], as1Subject, userOpen)
+		}
+	}
+	trail := walk(t, lines, lineage.Start{Agent: main.Agent.Subject})
+	if trail.Creation.End != lineage.EndRoot || len(trail.Creation.Links) != 1 {
+		t.Fatalf("main's creation ancestry = %+v, want main alone", trail.Creation)
+	}
+	reg := walk(t, lines, lineage.Start{Record: trail.Creation.Links[0].Record})
+	if got := reg.Session; !reg.Complete || got.UserRecord != "" || got.User != nil || got.Owner.Provenance != identitybroker.ProvenanceReportedByMecak8s {
+		t.Fatalf("session of the registration before the sign-in = %+v (owner %+v), want the reported owner and no user", got, got.Owner)
 	}
 }

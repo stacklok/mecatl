@@ -25,6 +25,11 @@ type trailLog struct {
 	buf  bytes.Buffer
 	n    int
 	at   time.Time
+	// userOpen is the open that verified the session's user, verified,
+	// which every later record names, as the broker's do; empty before one
+	// did.
+	userOpen string
+	verified ib.User
 }
 
 func newLog(t *testing.T) *trailLog {
@@ -33,7 +38,10 @@ func newLog(t *testing.T) *trailLog {
 	return l
 }
 
-var alice = ib.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}
+var (
+	alice     = ib.Owner{Issuer: "https://login.example.com", Subject: "alice-204"}
+	aliceUser = ib.User{Owner: alice, Issuer: "https://as1.example.com", Subject: "u-alice"}
+)
 
 // header returns the next record's header: a fresh AuditID, a later time,
 // and outcome success.
@@ -50,11 +58,21 @@ func (l *trailLog) write(rec ib.Record) string {
 	return rec.Header().AuditID
 }
 
+// open writes the session's open, which verifies Alice as its user.
 func (l *trailLog) open() string {
-	return l.write(&ib.SessionOpenRecord{
-		RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenConverted,
-		User: &ib.User{Owner: alice, Issuer: "https://as1.example.com", Subject: "u-alice"},
-	})
+	u := aliceUser
+	l.userOpen, l.verified = l.write(&ib.SessionOpenRecord{
+		RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenConverted, User: &u,
+	}), aliceUser
+	return l.userOpen
+}
+
+// user returns the user every record names and the open that verified them.
+func (l *trailLog) user() (string, ib.User) {
+	if l.userOpen == "" {
+		return "", ib.User{}
+	}
+	return l.userOpen, l.verified
 }
 
 // reg is a registration to write.
@@ -64,8 +82,9 @@ type reg struct {
 }
 
 func (l *trailLog) reg(r reg) string {
+	userRecord, user := l.user()
 	return l.write(&ib.RegistrationRecord{
-		RecordHeader: l.header(), SessionID: "bs_1", SessionRecord: r.session, HostSessionID: "host-" + r.agent, Owner: alice,
+		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, SessionRecord: r.session, HostSessionID: "host-" + r.agent, Owner: alice,
 		Agent: ib.AgentRef{Subject: spiffe(r.agent)}, AgentID: r.agent, Definition: ib.DefinitionRef{Source: "global", Name: "reviewer"},
 		New: r.previous == "", PreviousRecord: r.previous, Parent: ib.AgentRef{Subject: spiffeOrNone(r.parent)}, ParentRecord: r.parentRecord,
 		StandInParent: r.standIn, LineageProvenance: ib.ProvenanceReportedByMecak8s,
@@ -92,8 +111,9 @@ func (l *trailLog) deleg(d deleg) string {
 	if d.noRunOwner {
 		runOwner = ib.Owner{}
 	}
+	userRecord, user := l.user()
 	return l.write(&ib.DelegationRecord{
-		RecordHeader: l.header(), SessionID: "bs_1", DelegationID: d.id, Owner: alice, RunOwner: runOwner,
+		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, DelegationID: d.id, Owner: alice, RunOwner: runOwner,
 		DelegatingRun: d.fromRun, DelegatingAgent: ib.AgentRef{Subject: spiffe(d.from)},
 		ReceivingRun: d.toRun, ReceivingAgent: ib.AgentRef{Subject: spiffe(d.to)}, ReceivingRecord: d.toRecord,
 		ParentDelegationRecord: d.parent, PreviousRecord: d.previous, StandInDelegatingRun: d.standIn,
@@ -107,8 +127,9 @@ type call struct {
 }
 
 func (l *trailLog) call(c call) string {
+	userRecord, user := l.user()
 	return l.write(&ib.DecisionRecord{
-		RecordHeader: l.header(), SessionID: "bs_1", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
+		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
 		Agent: ib.AgentRef{Subject: spiffe(c.agent)}, AgentID: c.agent,
 		RunID: c.run, DelegationID: c.delegation, DelegationRecord: c.delegationRecord, RegistrationRecord: c.registration,
 		Method: string(ib.MethodToolsCall), Server: "github", Tool: "github.issue_read",
@@ -663,7 +684,7 @@ func TestARecordSentAgainIsOneRecord(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	if err := l.sink.Record(context.Background(), &ib.RegistrationRecord{
 		RecordHeader: ib.RecordHeader{AuditID: tr.reviewer, At: l.at.Add(3 * time.Second), Outcome: ib.OutcomeSuccess},
-		SessionID:    "bs_1", SessionRecord: tr.open, HostSessionID: "host-ag_rev", Owner: alice,
+		SessionID:    "bs_1", SessionRecord: tr.open, HostSessionID: "host-ag_rev", Owner: alice, UserRecord: tr.open, User: aliceUser,
 		Agent: ib.AgentRef{Subject: spiffe("ag_rev")}, AgentID: "ag_rev", Definition: ib.DefinitionRef{Source: "global", Name: "reviewer"},
 		New: true, Parent: ib.AgentRef{Subject: spiffe("ag_main")}, ParentRecord: tr.main, LineageProvenance: ib.ProvenanceReportedByMecak8s,
 	}); err != nil {
@@ -775,7 +796,7 @@ func TestReadRefusesAnOverlongLine(t *testing.T) {
 func TestOnlyTheBrokerRollsBack(t *testing.T) {
 	l := newLog(t)
 	tr := writeTree(l)
-	_, _ = fmt.Fprintf(&l.buf, `{"audit_id":"gw_x","type":"mcp_tool_call","component":"vmcp-server","outcome":"success","metadata":{"extra":{"mecatl.supersedes":%q}}}`+"\n", tr.reviewer)
+	_, _ = fmt.Fprintf(&l.buf, `{"audit_id":"gw_x","type":"mcp_tool_call","component":"vmcp-server","outcome":"error","metadata":{"extra":{"mecatl.supersedes":%q}}}`+"\n", tr.reviewer)
 	if trail := l.walk(lineage.Start{Record: tr.decision}); !trail.Complete {
 		t.Fatalf("trail = %+v, creation %+v; want complete", trail, trail.Creation)
 	}
@@ -980,5 +1001,184 @@ func TestReadNamesTheOverlongLine(t *testing.T) {
 	err := lineage.NewIndex().Read(strings.NewReader("{}\n\n" + strings.Repeat("x", 17<<20)))
 	if !errors.Is(err, lineage.ErrLineTooLong) || !strings.Contains(err.Error(), "line 3") || !strings.Contains(err.Error(), "16 MiB") {
 		t.Fatalf("Read = %v, want ErrLineTooLong naming line 3 and the limit", err)
+	}
+}
+
+// signIn writes an open of the session that verifies user, as a sign-in
+// after a tokenless open or a new grant does; later records name it.
+func (l *trailLog) signIn(creating string, user ib.User) string {
+	u := user
+	l.userOpen, l.verified = l.write(&ib.SessionOpenRecord{
+		RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenConverted, User: &u,
+	}), user
+	return l.userOpen
+}
+
+// TestTheUserIsTheOneTheStartRecordNames: a session opened without a token
+// verifies its user at a later sign-in, and a new grant may verify another
+// user ID; each trail reports the user its own record names, from the open
+// that verified them, and the owner from that open.
+func TestTheUserIsTheOneTheStartRecordNames(t *testing.T) {
+	first := aliceUser
+	l := newLog(t)
+	creating := l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenTokenless, ReportedOwner: alice})
+	main := l.reg(reg{agent: "ag_main", session: creating})
+	signedIn := l.signIn(creating, first)
+	before := l.call(call{agent: "ag_main", op: "op-1", jti: "gw-1", run: "R1", registration: main})
+	second := ib.User{Owner: alice, Issuer: first.Issuer, Subject: "u-alice-2"}
+	regranted := l.signIn(creating, second)
+	after := l.call(call{agent: "ag_main", op: "op-2", jti: "gw-2", run: "R1", registration: main})
+
+	for start, want := range map[string]struct {
+		userRecord, user string
+	}{before: {signedIn, first.Subject}, after: {regranted, second.Subject}} {
+		trail := l.walk(lineage.Start{Record: start})
+		s := trail.Session
+		if !trail.Complete || s.Record != creating || s.UserRecord != want.userRecord || s.User == nil || s.User.ID != want.user ||
+			s.User.Issuer != first.Issuer || s.User.Provenance != ib.ProvenanceVerified ||
+			s.Owner.ID != alice.Subject || s.Owner.Issuer != alice.Issuer || s.Owner.Provenance != ib.ProvenanceVerified {
+			t.Fatalf("session from %s = %+v, owner %+v, user %+v; want user %s from %s, and the verified owner", start, s, s.Owner, s.User, want.user, want.userRecord)
+		}
+	}
+	// The registration was made before the sign-in: no user, and the owner
+	// the tokenless open reported.
+	trail := l.walk(lineage.Start{Record: main})
+	if s := trail.Session; !trail.Complete || s.UserRecord != "" || s.User != nil || s.Owner.ID != alice.Subject || s.Owner.Provenance != ib.ProvenanceReportedByMecak8s {
+		t.Fatalf("session from the registration = %+v, owner %+v; want the reported owner and no user", s, s.Owner)
+	}
+}
+
+// TestAUserOpenThatDisagreesIsMalformed: the open a record names for its
+// user must exist, be of the same session, name the same owner and user,
+// and have verified them.
+func TestAUserOpenThatDisagreesIsMalformed(t *testing.T) {
+	first := aliceUser
+	for name, tc := range map[string]struct {
+		userOpen func(l *trailLog, creating string) string
+		reason   lineage.Reason
+	}{
+		"missing": {func(*trailLog, string) string { return "rec_missing" }, lineage.ReasonUnresolved},
+		"another session": {func(l *trailLog, _ string) string {
+			u := first
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-other", SessionID: "bs_9", NewSession: true, Kind: ib.OpenConverted, User: &u})
+		}, lineage.ReasonMalformed},
+		"another user": {func(l *trailLog, creating string) string {
+			u := ib.User{Owner: alice, Issuer: first.Issuer, Subject: "u-mallory"}
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenConverted, User: &u})
+		}, lineage.ReasonMalformed},
+		"not verifying": {func(l *trailLog, creating string) string {
+			u := first
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", SessionRecord: creating, Kind: ib.OpenTokenless, User: &u, UserRecord: creating})
+		}, lineage.ReasonMalformed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t)
+			creating := l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenTokenless, ReportedOwner: alice})
+			main := l.reg(reg{agent: "ag_main", session: creating})
+			l.userOpen, l.verified = tc.userOpen(l, creating), first
+			dec := l.call(call{agent: "ag_main", op: "op-1", jti: "gw-1", run: "R1", registration: main})
+			trail := l.walk(lineage.Start{Record: dec})
+			if s := trail.Session; trail.Complete || s.Stop == nil || s.Stop.Record != l.userOpen || s.Stop.Reason != tc.reason || s.User != nil {
+				t.Fatalf("session = %+v, stop %+v; want %s at %s and no user", s, s.Stop, tc.reason, l.userOpen)
+			}
+		})
+	}
+}
+
+// TestARefusedStartIsNeverComplete: a refused decision still names its
+// lineage, which the broker never accepted, so its trail says so and is
+// not complete.
+func TestARefusedStartIsNeverComplete(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	h := l.header()
+	h.Outcome, h.Code = ib.OutcomeDenied, ib.CodePermissionDenied
+	userRecord, user := l.user()
+	denied := l.write(&ib.DecisionRecord{
+		RecordHeader: h, SessionID: "bs_1", Owner: alice, OwnerVerified: true, UserRecord: userRecord, User: user, RunOwner: alice, OperationID: "op-7",
+		Agent: ib.AgentRef{Subject: spiffe("ag_main")}, AgentID: "ag_main", RunID: "R7", RegistrationRecord: tr.main, Method: string(ib.MethodToolsCall),
+	})
+	trail := l.walk(lineage.Start{Record: denied})
+	if trail.Complete || trail.StartOutcome != string(ib.OutcomeDenied) || trail.Delegation.RootRun != "R7" || trail.Session.Stop != nil {
+		t.Fatalf("trail from a refused decision = %+v, want its lineage, marked refused and not complete", trail)
+	}
+}
+
+// TestAnOperationRetriedAfterARenewalJoins: a retry that renewed its
+// credential names the agent's newer registration, which names the earlier
+// one; its operation still joins its latest decision. A registration of
+// another agent does not.
+func TestAnOperationRetriedAfterARenewalJoins(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	l.call(call{agent: "ag_spec", op: "op-r", jti: "gw-r1", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.specialist})
+	renewed := l.reg(reg{agent: "ag_spec", parent: "ag_rev", parentRecord: tr.reviewer, session: tr.open, previous: tr.specialist})
+	retry := l.call(call{agent: "ag_spec", op: "op-r", jti: "gw-r2", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: renewed})
+	if trail := l.walk(lineage.Start{OperationID: "op-r"}); !trail.Complete || trail.Decision != retry {
+		t.Fatalf("trail of the retried operation = %+v, want the complete trail of %s", trail, retry)
+	}
+	l.call(call{agent: "ag_spec", op: "op-r", jti: "gw-r3", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.reviewer})
+	if s := l.walk(lineage.Start{OperationID: "op-r"}).Delegation.Stop; s == nil || s.Reason != lineage.ReasonMalformed {
+		t.Fatalf("operation with another registration stops at %+v, want malformed", s)
+	}
+}
+
+// TestADamagedDecisionMakesTheJoinMalformed: an unreadable record that may
+// be the decision a gateway token or operation names makes the join
+// malformed, rather than leading to another decision or none.
+func TestADamagedDecisionMakesTheJoinMalformed(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	newer := l.call(call{agent: "ag_spec", op: "op-1", jti: "gw-1b", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.specialist})
+	var out []byte
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		if bytes.Contains(line, []byte(`"audit_id":"`+newer+`"`)) {
+			line = bytes.Replace(line, []byte(`"outcome":"success"`), []byte(`"outcome":1`), 1)
+		}
+		out = append(out, line...)
+	}
+	for _, start := range []lineage.Start{{OperationID: "op-1"}, {GatewayTokenJTI: "gw-1b"}} {
+		trail := walkLines(t, out, start)
+		if s := trail.Delegation.Stop; trail.Complete || s == nil || s.Record != newer || s.Reason != lineage.ReasonMalformed {
+			t.Fatalf("walk from %+v stops at %+v, want malformed at the damaged %s", start, s, newer)
+		}
+	}
+	if trail := walkLines(t, out, lineage.Start{GatewayTokenJTI: "gw-1"}); !trail.Complete || trail.Decision != tr.decision {
+		t.Fatalf("walk from the other token = %+v, want the complete trail of %s", trail, tr.decision)
+	}
+}
+
+// TestAGatewayEventOfAnotherOperationIsMalformed: an event whose token's
+// decision names another operation than the event does is malformed.
+func TestAGatewayEventOfAnotherOperationIsMalformed(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	ev := l.gateway("gw_o", map[string]string{"gateway_token_jti": "gw-1", "operation_id": "op-other"}, spiffe("ag_spec"))
+	trail := l.walk(lineage.Start{Record: ev})
+	if s := trail.Creation.Stop; trail.Complete || s == nil || s.Record != tr.decision || s.Reason != lineage.ReasonMalformed {
+		t.Fatalf("trail = %+v, stop %+v; want malformed at %s", trail, s, tr.decision)
+	}
+}
+
+// TestARecordAppendedToATornFragmentIsRead: a writer that restarts after a
+// torn write appends its next record to the fragment on the same line;
+// that record is read, and the fragment is kept as torn.
+func TestARecordAppendedToATornFragmentIsRead(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	fragment := []byte(`{"time":"2026-11-30T12:00:00Z","level":"AUDIT","msg":"audit_event","audit_id":"rec_lost","type":"mecatl_tool_dec`)
+	out := bytes.Replace(l.buf.Bytes(), []byte(`{"time":`), append(fragment, []byte(`{"time":`)...), 1)
+	if bytes.Count(out, []byte("\n")) != bytes.Count(l.buf.Bytes(), []byte("\n")) || !bytes.HasPrefix(out, fragment) {
+		t.Fatal("the fragment did not join the first line")
+	}
+	if trail := walkLines(t, out, lineage.Start{Record: tr.decision}); !trail.Complete || trail.Session.Record != tr.open {
+		t.Fatalf("trail = %+v, session %+v; want complete through the open after the fragment", trail, trail.Session)
+	}
+	x := lineage.NewIndex()
+	if err := x.Read(bytes.NewReader(out)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Trace(lineage.Start{Record: "rec_lost"}); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("Trace from the fragment = %v, want it torn", err)
 	}
 }

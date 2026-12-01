@@ -88,11 +88,14 @@ func TestIdentityBrokerLineageFromAHelpersGatewayEvent(t *testing.T) {
 		dl.RootRun != m.Delegation.RootRun || dl.Run == dl.RootRun || dl.Links[0].Provenance != identitybroker.ProvenanceReportedByMecak8s {
 		t.Fatalf("subagent's delegation chain = %+v, main's root run %q; want one delegation from main's run", dl, m.Delegation.RootRun)
 	}
-	// Session: the same one, and Alice, whom AS-1 verified.
+	// Session: the same one, and Alice, whom AS-1 verified: her company
+	// identity at the IdP, and her user at AS-1.
 	s := h.Session
-	if s.Record != m.Session.Record || s.Owner == nil || s.Owner.ID != identityharness.Alice ||
-		s.User == nil || s.User.ID == "" || s.User.Provenance != identitybroker.ProvenanceVerified {
-		t.Fatalf("subagent's session = %+v (owner %+v, user %+v), want main's, Alice's, with a verified user", s, s.Owner, s.User)
+	if s.Record != m.Session.Record || s.UserRecord == "" || s.UserRecord != m.Session.UserRecord ||
+		s.Owner == nil || s.Owner.ID != identityharness.Alice || s.Owner.Issuer != d.h.IdP.Issuer() || s.Owner.Provenance != identitybroker.ProvenanceVerified ||
+		s.User == nil || s.User.ID == "" || s.User.Issuer != d.as1Server.Issuer() || s.User.Provenance != identitybroker.ProvenanceVerified {
+		t.Fatalf("subagent's session = %+v (owner %+v, user %+v), want main's, Alice's from %s, with a user AS-1 %s verified",
+			s, s.Owner, s.User, d.h.IdP.Issuer(), d.as1Server.Issuer())
 	}
 
 	// act.sub alone leads to the subagent's creation ancestry, not to a

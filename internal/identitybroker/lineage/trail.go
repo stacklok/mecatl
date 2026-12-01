@@ -17,12 +17,17 @@ type Trail struct {
 	// RolledBackBy is the refusal that rolled back the start record, when
 	// one did.
 	RolledBackBy string `json:"rolled_back_by,omitempty"`
+	// StartOutcome is the outcome of a broker start record that is not a
+	// success: the broker refused what the record names, so its lineage was
+	// never accepted.
+	StartOutcome string `json:"start_outcome,omitempty"`
 	// Decision is the broker decision the walk joined a gateway record,
 	// token, or operation to.
 	Decision string `json:"decision,omitempty"`
-	// Complete reports that the walk reached the session and its owner, and
+	// Complete reports that the walk reached the session and its owner,
 	// that every chain it followed ended at its root or at a stand-in mark
-	// with its run owner.
+	// with its run owner, and that the start record was neither rolled back
+	// nor refused.
 	Complete bool `json:"complete"`
 	// Delegation is the execution delegation chain, from the acting run up;
 	// nil for a walk from a registration, which names no run.
@@ -140,8 +145,14 @@ type Session struct {
 	Record        string `json:"record"`
 	SessionID     string `json:"session_id,omitempty"`
 	HostSessionID string `json:"host_session_id,omitempty"`
-	// Owner is the identity sessions belong to, and User the signed-in
-	// user, as the open recorded them.
+	// UserRecord is the AuditID of the open that verified the session's
+	// user, as the record the walk started from names it: the user can sign
+	// in after the session opened, or again with a new grant. Empty when the
+	// session had no verified user when that record was made.
+	UserRecord string `json:"user_record,omitempty"`
+	// Owner is the identity sessions belong to, from the open UserRecord
+	// names or else from the open that created the session, and User the
+	// signed-in user, from the open UserRecord names.
 	Owner *Identity `json:"owner,omitempty"`
 	User  *Identity `json:"user,omitempty"`
 	// Stop is why the walk could not read the open.

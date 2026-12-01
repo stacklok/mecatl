@@ -16,16 +16,10 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"slices"
 	"time"
 
 	ib "github.com/stacklok/mecatl/internal/identitybroker"
-)
-
-// The subjects the embedded gateway's events name its accepted token and
-// call by (audit.md, "Decision, dispatch, and observed outcome").
-const (
-	subjectGatewayTokenJTI = "gateway_token_jti"
-	subjectOperationID     = "operation_id"
 )
 
 // event is one audit event as the toolhive-core audit logger writes it, with
@@ -65,13 +59,14 @@ type entry struct {
 	// raw is the decoded line without the logger's time, to tell a repeat
 	// of the same record from a different record with the same AuditID.
 	raw map[string]any
-	// torn reports that the only line with this AuditID is not valid JSON;
-	// line is that line.
+	// torn reports that the only line with this AuditID is not valid JSON.
 	torn bool
-	line []byte
 	// err is why a line that is valid JSON is not an audit event, such as a
 	// subject that is not text; ev is nil then.
 	err error
+	// line is the line of a torn record or of one that is not an audit
+	// event, which unreadable searches.
+	line []byte
 	// conflict reports that two different records have this AuditID.
 	conflict bool
 }
@@ -133,12 +128,18 @@ var auditIDField = regexp.MustCompile(`"audit_id"\s*:\s*"([^"\\]+)"`)
 // a malformed record. A line with no AuditID, such as other log output, is
 // ignored. The same record added twice, as from overlapping sources, counts
 // once; two different records with one AuditID make it malformed.
+//
+// A writer that restarts after a torn write appends its next record to the
+// fragment, on the same line; that record is read as its own.
 func (x *Index) Add(line []byte) {
 	line = bytes.TrimSpace(line)
 	if !json.Valid(line) {
-		if m := auditIDField.FindSubmatch(line); m != nil {
-			x.put(string(m[1]), &entry{torn: true, line: bytes.Clone(line)})
+		if i := appendedRecord(line); i > 0 {
+			x.addTorn(line[:i])
+			x.Add(line[i:])
+			return
 		}
+		x.addTorn(line)
 		return
 	}
 	var raw map[string]any
@@ -154,10 +155,46 @@ func (x *Index) Add(line []byte) {
 	delete(raw, "time")
 	var ev event
 	if err := json.Unmarshal(line, &ev); err != nil {
-		x.put(id, &entry{raw: raw, err: err})
+		x.put(id, &entry{raw: raw, err: err, line: bytes.Clone(line)})
 		return
 	}
 	x.put(id, &entry{ev: &ev, raw: raw})
+}
+
+// addTorn keeps line, which is not valid JSON, as a torn record when it
+// names an AuditID.
+func (x *Index) addTorn(line []byte) {
+	if m := auditIDField.FindSubmatch(line); m != nil {
+		x.put(string(m[1]), &entry{torn: true, line: bytes.Clone(line)})
+	}
+}
+
+// recordStarts are how a record's line starts: the audit logger writes the
+// time first, and audit_id first without it.
+var recordStarts = [][]byte{[]byte(`{"time":`), []byte(`{"audit_id":`)}
+
+// appendedRecord returns where in line, which is not valid JSON, a whole
+// record with an AuditID starts after a torn fragment, or 0.
+func appendedRecord(line []byte) int {
+	for i := 1; i < len(line); i++ {
+		next := -1
+		for _, start := range recordStarts {
+			if j := bytes.Index(line[i:], start); j >= 0 && (next < 0 || j < next) {
+				next = j
+			}
+		}
+		if next < 0 {
+			return 0
+		}
+		i += next
+		var head struct {
+			AuditID string `json:"audit_id"`
+		}
+		if json.Valid(line[i:]) && json.Unmarshal(line[i:], &head) == nil && head.AuditID != "" {
+			return i
+		}
+	}
+	return 0
 }
 
 // put keeps e for id, as Add describes.
@@ -194,17 +231,37 @@ func (x *Index) rolledBack(id string) string {
 	return x.superseded[id]
 }
 
-// tornRegistration matches the type of a registration in a torn line.
-var tornRegistration = regexp.MustCompile(`"type"\s*:\s*"` + regexp.QuoteMeta(ib.TypeInstanceRegistered) + `"`)
-
-// mayRegister reports whether e, a record that is not an audit event, may
-// be a registration of agent spiffeID, as far as what it holds shows.
-func (e *entry) mayRegister(spiffeID string) bool {
-	if e.torn {
-		return tornRegistration.Match(e.line) && bytes.Contains(e.line, []byte(`"`+spiffeID+`"`))
+// unreadable returns, in AuditID order, the records a walk cannot read that
+// may be of type typ and name each of values, as far as their text shows:
+// torn lines, lines that are not audit events, and AuditIDs two different
+// records share. Rolled-back records are left out. A walk looking for such
+// a record cannot tell whether one of these is it.
+func (x *Index) unreadable(typ string, values ...string) []string {
+	typeField := regexp.MustCompile(`"type"\s*:\s*"` + regexp.QuoteMeta(typ) + `"`)
+	var ids []string
+	for id, e := range x.records {
+		text := e.line
+		switch {
+		case x.rolledBack(id) != "":
+			continue
+		case e.conflict:
+			text, _ = json.Marshal(e.raw)
+		case e.ev != nil:
+			continue
+		}
+		if !typeField.Match(text) {
+			continue
+		}
+		named := true
+		for _, v := range values {
+			named = named && bytes.Contains(text, []byte(`"`+v+`"`))
+		}
+		if named {
+			ids = append(ids, id)
+		}
 	}
-	subjects, _ := e.raw["subjects"].(map[string]any)
-	return e.raw["type"] == ib.TypeInstanceRegistered && subjects[ib.SubjectAgentSPIFFEID] == spiffeID
+	slices.Sort(ids)
+	return ids
 }
 
 // Len returns how many AuditIDs the index holds.
