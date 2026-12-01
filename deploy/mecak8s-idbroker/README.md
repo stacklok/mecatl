@@ -26,7 +26,7 @@ kubeconfig is never modified.
 ```sh
 export ANTHROPIC_API_KEY=...       # or OPENROUTER_API_KEY; not both
 task mecak8s-idbroker:up           # recreate the cluster, hosts-add, task build, login, connect
-task e2e:k8s:gateway               # the same flow as a Kind e2e run, in its own cluster
+task e2e:k8s:idbroker              # the identity broker Kind e2e specs, in their own cluster
 ```
 
 `up` deletes and recreates the `mecatl-idbroker` cluster. It asks for `sudo`
@@ -58,7 +58,7 @@ Whoever opens the link connects their own account; if the retry returns the
 link again, you signed in as someone else. Tool listing shows the values
 file's static `echo` definition until #2729.
 
-`e2e:k8s:gateway` needs kind v0.33.0 or newer and uses the mock model.
+`e2e:k8s:idbroker` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
 `login`, and `connect`.
 

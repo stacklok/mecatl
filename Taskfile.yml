@@ -771,11 +771,12 @@ tasks:
       - task: e2e:_k8s
         vars: {K8S_GOWORK: 'off'}
 
-  e2e:k8s:gateway:
+  e2e:k8s:idbroker:
     desc: |
-      Run only the hosted AS-1 and embedded MCP gateway Kind specs (e2e/k8s/,
-      Ginkgo focus "hosted AS-1"): mecatui signs in through Dex, and a gateway
-      tool call runs with the caller's own provider token. Same cluster,
+      Run only the identity broker Kind specs (e2e/k8s/, Ginkgo focus
+      "hosted AS-1"): mecatui signs in at the hosted AS-1 through Dex, broker
+      sessions, gateway tool calls with the caller's own provider token, and
+      the broker's key rotation and restart behaviour. Same cluster,
       runtime, and tool requirements as e2e:k8s, plus kind v0.33.0 or newer.
       Mock model only. NOT part of `task test` (~3-5 min).
     preconditions:
