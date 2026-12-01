@@ -472635,6 +472635,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796123619952,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "63903ec555b9c3e3dc68a1ac2712c0236d5c9a59",
+          "message": "test(testutil): share one consent-page approval and one fake provider (#3079)\n\nCo-authored-by: Chris Burns <chrisburns@Chriss-MacBook-Pro-2.local>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T11:16:04Z",
+          "tree_id": "9a34305cba8db1e89dd732e4b2232584e52f56f6",
+          "url": "https://github.com/stacklok/mecatl/commit/63903ec555b9c3e3dc68a1ac2712c0236d5c9a59"
+        },
+        "date": 1796124511025,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -614945,6 +614984,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796124506988,
+  "lastUpdate": 1796124512188,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
