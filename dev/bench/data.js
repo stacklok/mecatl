@@ -473032,6 +473032,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796124511025,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4d8257bc77a3c43ac10313130c9273872d94f63a",
+          "message": "test(mecak8s): assert completed gateway calls, not the stand-in refusal (#3080)\n\nCo-authored-by: Chris Burns <chrisburns@Chriss-MacBook-Pro-2.local>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T12:00:03Z",
+          "tree_id": "81b8198eaa7dca02dc883228591fc53d16d34195",
+          "url": "https://github.com/stacklok/mecatl/commit/4d8257bc77a3c43ac10313130c9273872d94f63a"
+        },
+        "date": 1796127196977,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13403,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12897,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -615456,6 +615495,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796127192634,
+  "lastUpdate": 1796127197880,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
