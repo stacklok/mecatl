@@ -176,13 +176,23 @@ func (r *Runtime) setGateway(g Gateway, calls GatewayCalls) {
 	}
 }
 
-// checkGateway refuses an installed gateway that cannot authorize or send.
+// checkGateway refuses an installed gateway that cannot authorize or send,
+// or that leaves a protected backend outside it.
 func (r *Runtime) checkGateway() error {
 	if r.gateway == nil {
 		return nil
 	}
 	if r.gatewayCalls.Authorizer == nil || r.gatewayCalls.Reporter == nil || r.gatewayCalls.Credentials == nil || r.gateway.Endpoint() == "" || r.gateway.Resource() == "" || r.gateway.HTTPClient() == nil {
 		return fmt.Errorf("%w: gateway calls need an authorizer, a reporter, agent credentials, an endpoint, a resource, and an HTTP client", ErrInvalidCatalogue)
+	}
+	// With a gateway, workspace enrollment lists with the identity broker's
+	// tokens and opens no OAuth sign-in, so it can enroll only gateway routes.
+	if r.enrollment != nil {
+		for _, backend := range r.enrollment.backends {
+			if !r.gatewayRoutes(backend) {
+				return fmt.Errorf("%w: protected server %q is not a gateway route", ErrInvalidCatalogue, backend)
+			}
+		}
 	}
 	return nil
 }

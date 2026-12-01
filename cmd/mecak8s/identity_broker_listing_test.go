@@ -49,6 +49,12 @@ func TestIdentityBrokerListsGatewayToolsWithOneSignIn(t *testing.T) {
 		t.Fatalf("connect before Alice signed in at the gateway = %+v, want pending with the connect link %s", pending, link)
 	}
 
+	// Connecting again keeps the one enrollment and presents the link again,
+	// so a client that lost the first answer can still open it.
+	if again := enroll(t, g, id, "connect"); again.ID != pending.ID || again.Status != "pending" || again.PresentationURL != link {
+		t.Fatalf("connect again = %+v, want enrollment %s pending with the connect link", again, pending.ID)
+	}
+
 	status, page, _ := g.open(t, link, identityharness.Alice)
 	wantRetryPage(t, status, page)
 

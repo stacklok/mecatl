@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,7 +58,7 @@ func embeddedGatewayProcess(t *testing.T, limits mcpadapter.GatewayListLimits) *
 	t.Helper()
 	t.Setenv("MECATL_TEST_CLIENT_SECRET", "construction-only-secret")
 	t.Setenv("TMPDIR", t.TempDir())
-	calls := GatewayCalls{Authorizer: &fakeAuthorizer{}, Reporter: &fakeAuthorizer{}, Credentials: &fakeCredentials{}, Servers: []string{"notes", "other"}, ListLimits: limits}
+	calls := GatewayCalls{Authorizer: &fakeAuthorizer{}, Reporter: &fakeAuthorizer{}, Credentials: &fakeCredentials{}, Servers: []string{"private", "notes", "other"}, ListLimits: limits}
 	process, err := NewToolHiveProcess(t.Context(), ToolHiveConfig{
 		CallbackURL: as2TestCallbackURL, BrokerClient: newAS2BrokerClient(t).config, GatewayCalls: &calls,
 		Profiles: []ToolHiveProfile{
@@ -408,5 +409,25 @@ func TestGatewayListingRetriesARejectedTokenOnce(t *testing.T) {
 				t.Fatalf("the retry's request = %+v, want the first attempt reported in the same operation", requests[1])
 			}
 		})
+	}
+}
+
+// TestGatewayRoutesNeverListWithTheOAuthSignIn: a catalogue built with only
+// the MCP broker's own sign-in, as a freeze outside workspace enrollment or a
+// lazy refresh is, fails closed on a gateway route rather than listing it
+// with that sign-in or discovering it in process.
+func TestGatewayRoutesNeverListWithTheOAuthSignIn(t *testing.T) {
+	listed := false
+	auth := &fakeAuthorizer{}
+	attachment, queries, _ := gatewayCatalogue(t, auth, func(string, identitybroker.Token) ([]GatewayTool, error) {
+		listed = true
+		return nil, nil
+	})
+	_, err := attachment.FreezeAuthenticatedCatalogue(t.Context(), testEnrollmentRef(), staticTokenSource("enrollment-token"))
+	if !errors.Is(err, errGatewayListingFailed) {
+		t.Fatalf("FreezeAuthenticatedCatalogue with the OAuth sign-in = %v, want errGatewayListingFailed", err)
+	}
+	if listed || len(auth.calls()) != 0 || slices.Contains(queries.order, "second") {
+		t.Fatalf("the gateway route was listed (%t), authorized (%d), or discovered in process (%v)", listed, len(auth.calls()), queries.order)
 	}
 }

@@ -58,7 +58,7 @@ func existingWorkspaceEnrollmentLocked(a *Attachment, logical *logicalSession) (
 		a.expireLocked(transaction)
 		if transaction.status == session.AuthorizationPending {
 			url := a.runtime.presentWorkspaceTransaction(transaction)
-			return contract.WorkspaceEnrollmentPresentation{Ref: workspaceEnrollmentRef(transaction), URL: url}, true, nil
+			return contract.WorkspaceEnrollmentPresentation{Ref: workspaceEnrollmentRef(transaction), URL: url, ObserveNow: transaction.listing != nil}, true, nil
 		}
 		// A terminal observation remains retryable until the host has persisted
 		// it. Reaching Begin again proves the aggregate no longer carries that

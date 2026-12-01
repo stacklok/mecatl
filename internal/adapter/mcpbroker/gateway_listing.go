@@ -100,12 +100,12 @@ func (l *gatewayListing) list(ctx context.Context, server string) ([]GatewayTool
 	op = "op_" + op
 	auth, err := l.authorize(ctx, server, op, "")
 	if err != nil {
-		return nil, identitybroker.Token{}, l.notAuthorized(ctx, err)
+		return nil, identitybroker.Token{}, l.notAuthorized(ctx, op, err)
 	}
 	listed, err := l.r.gateway.ListTools(ctx, server, auth.GatewayToken)
 	if errors.Is(err, mcpadapter.ErrGatewayListTokenRejected) && ctx.Err() == nil {
 		if auth, err = l.authorize(ctx, server, op, auth.AttemptID); err != nil {
-			return nil, identitybroker.Token{}, l.notAuthorized(ctx, err)
+			return nil, identitybroker.Token{}, l.notAuthorized(ctx, op, err)
 		}
 		listed, err = l.r.gateway.ListTools(ctx, server, auth.GatewayToken)
 	}
@@ -115,12 +115,12 @@ func (l *gatewayListing) list(ctx context.Context, server string) ([]GatewayTool
 	return listed, auth.GatewayToken, nil
 }
 
-// notAuthorized logs the identity broker's refusal of a listing, its code
-// and reason or, for another failure, its cause, and returns the listing's
-// error.
-func (l *gatewayListing) notAuthorized(ctx context.Context, err error) error {
+// notAuthorized logs the identity broker's refusal of operation op's
+// listing, its code and reason or, for another failure, its cause, and
+// returns the listing's error.
+func (l *gatewayListing) notAuthorized(ctx context.Context, op string, err error) error {
 	if ctx.Err() == nil {
-		args := []any{diagnosticKeyEvent, diagnosticEventGatewayListing}
+		args := []any{diagnosticKeyEvent, diagnosticEventGatewayListing, "operation", op, "session", l.root}
 		var brokerErr *identitybroker.Error
 		if errors.As(err, &brokerErr) {
 			args = append(args, "broker_code", string(brokerErr.Code), "broker_reason", string(brokerErr.Reason), "broker_detail", brokerErr.Detail)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ func (s *Service) ConnectWorkspaceServices(ctx context.Context, id session.Sessi
 // under ONE lock/lease acquisition so a prompt can never enter between the
 // cancellation and the replacement begin.
 func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session.SessionID) (WorkspaceEnrollmentProjection, error) {
-	sess, enroller, release, err := s.workspaceEnrollmentTarget(ctx, id)
+	sess, enroller, release, err := s.workspaceEnrollmentTarget(ctx, id, enrollmentConnect)
 	if err != nil {
 		if sess != nil && errors.Is(err, brokercontract.ErrStateUnavailable) {
 			return s.settleTerminalWorkspaceEnrollment(ctx, sess, brokercontract.WorkspaceEnrollmentFailed)
@@ -44,8 +45,9 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	defer func() { release() }()
 
 	pending, exists := sess.PendingWorkspaceEnrollment()
-	// presentURL is the begun enrollment's browser address, returned while it
-	// stays pending when it is observed at once.
+	// presentURL is the browser address returned while the enrollment stays
+	// pending: the begun one's, when it is observed at once, or one the
+	// broker presents again on any observation.
 	var presentURL string
 	if !exists {
 		begun, observeNow, err := s.beginWorkspaceEnrollment(ctx, id, sess, enroller)
@@ -63,7 +65,7 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	if result.Status != brokercontract.WorkspaceEnrollmentConnected {
 		projection, err := s.recordObservedWorkspaceEnrollment(ctx, sess, pending, result)
 		if err == nil && projection.Status == brokercontract.WorkspaceEnrollmentPending {
-			projection.URL = presentURL
+			projection.URL = cmp.Or(presentURL, s.presentAgain(ctx, enroller, expectedRef))
 		}
 		return projection, err
 	}
@@ -104,6 +106,22 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	return WorkspaceEnrollmentProjection{Ref: result.Ref, Status: result.Status}, nil
 }
 
+// presentAgain is the browser address of the pending enrollment ref, when
+// its broker lists gateway routes: the connect link, the same for every
+// user, which a client whose begin answer was lost could not otherwise get
+// back. Begin presents the pending enrollment again without starting
+// another. An OAuth enrollment's address is presented only by its begin.
+func (s *Service) presentAgain(ctx context.Context, enroller brokercontract.WorkspaceEnrollmentAttachment, ref brokercontract.WorkspaceEnrollmentRef) string {
+	if !s.cfg.IdentityBrokerListings {
+		return ""
+	}
+	presentation, err := enroller.BeginWorkspaceEnrollment(ctx)
+	if err != nil || !presentation.Valid() || !presentation.ObserveNow || !sameWorkspaceEnrollmentRef(presentation.Ref, ref) {
+		return ""
+	}
+	return presentation.URL
+}
+
 // beginWorkspaceEnrollment begins and records a new enrollment. observeNow
 // reports that the broker asks for it to be observed at once, before its URL
 // is presented. With the identity broker, the enrollment's gateway listings
@@ -116,7 +134,7 @@ func (s *Service) beginWorkspaceEnrollment(ctx context.Context, id session.Sessi
 		}
 		s.withdrawBrokerEngine(id)
 	}
-	if owner, ok := identityBrokerOwner(session.PrincipalFromContext(ctx)); ok && s.cfg.IdentityBroker != nil {
+	if owner, ok := identityBrokerOwner(newRunOwner(ctx, sess, runPurposeChat)); ok && s.cfg.IdentityBroker != nil {
 		ctx = agentcredential.WithRun(ctx, agentcredential.Run{ID: newRunID(), Owner: owner})
 	}
 	presentation, err := enroller.BeginWorkspaceEnrollment(ctx)
@@ -158,7 +176,7 @@ func (s *Service) RetryWorkspaceEnrollment(ctx context.Context, id session.Sessi
 	if err := s.acquireLease(ctx, id); err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
-	if _, err := s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID); err != nil {
+	if _, err := s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID, enrollmentRetry); err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
 	return s.connectWorkspaceServicesLocked(ctx, id)
@@ -171,14 +189,14 @@ func (s *Service) CancelWorkspaceEnrollment(ctx context.Context, id session.Sess
 	if err := s.acquireLease(ctx, id); err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
-	return s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID)
+	return s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID, enrollmentCancel)
 }
 
 // cancelWorkspaceEnrollmentLocked is the shared cancel body for
 // RetryWorkspaceEnrollment and CancelWorkspaceEnrollment. The caller must
 // already hold runEntryMu for id and have acquired the session lease.
-func (s *Service) cancelWorkspaceEnrollmentLocked(ctx context.Context, id session.SessionID, enrollmentID session.WorkspaceEnrollmentID) (WorkspaceEnrollmentProjection, error) {
-	sess, enroller, release, err := s.workspaceEnrollmentTarget(ctx, id)
+func (s *Service) cancelWorkspaceEnrollmentLocked(ctx context.Context, id session.SessionID, enrollmentID session.WorkspaceEnrollmentID, step enrollmentStep) (WorkspaceEnrollmentProjection, error) {
+	sess, enroller, release, err := s.workspaceEnrollmentTarget(ctx, id, step)
 	if err != nil {
 		if sess != nil && errors.Is(err, brokercontract.ErrStateUnavailable) {
 			pending, ok := sess.PendingWorkspaceEnrollment()
@@ -237,7 +255,26 @@ func (s *Service) settleTerminalWorkspaceEnrollment(ctx context.Context, sess *s
 	return WorkspaceEnrollmentProjection{Ref: enrollmentRef(pending), Status: status}, nil
 }
 
-func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.SessionID) (*session.Session, brokercontract.WorkspaceEnrollmentAttachment, func(), error) {
+// enrollmentStep is the control a workspaceEnrollmentTarget call serves.
+type enrollmentStep int
+
+const (
+	// enrollmentConnect begins an enrollment when none is pending, and
+	// observes the pending one otherwise.
+	enrollmentConnect enrollmentStep = iota
+	// enrollmentRetry cancels the pending enrollment, then begins another.
+	enrollmentRetry
+	// enrollmentCancel cancels the pending enrollment.
+	enrollmentCancel
+)
+
+// begins reports whether step begins an enrollment for sess.
+func (step enrollmentStep) begins(sess *session.Session) bool {
+	_, pending := sess.PendingWorkspaceEnrollment()
+	return step == enrollmentRetry || step == enrollmentConnect && !pending
+}
+
+func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.SessionID, step enrollmentStep) (*session.Session, brokercontract.WorkspaceEnrollmentAttachment, func(), error) {
 	sess, err := s.cfg.Store.Load(ctx, id)
 	if err != nil || sess == nil || sess.ID != id || s.authorizeSession(ctx, sess) != nil {
 		return nil, nil, nil, ErrNotFound
@@ -248,10 +285,14 @@ func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.Sess
 	if _, present := sess.WorkspaceEnrollmentBrokerKeys(); !present {
 		return sess, nil, nil, fmt.Errorf("%w: workspace enrollment provenance is unavailable; create a fresh session", ErrFailedPrecondition)
 	}
-	// Gateway listings run as the session's main agent, registered in its
-	// broker session; opened before anything is saved (requireEarlierOpen).
-	if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
-		return nil, nil, nil, err
+	// An enrollment's gateway listings run as the session's main agent,
+	// registered in its broker session, so one that begins opens it, before
+	// anything is saved (requireEarlierOpen): a retry's cancel saves first.
+	// Observing or cancelling needs no broker.
+	if s.cfg.IdentityBrokerListings && step.begins(sess) {
+		if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	if sess.State == session.StateCompleted {
 		if err := sess.Reopen(); err != nil {
