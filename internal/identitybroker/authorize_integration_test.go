@@ -99,7 +99,7 @@ func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	issueIDJAGs := as1servertest.IssueIDJAGs(testTrustDomain, as2Issuer, as2Resource)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
@@ -428,38 +428,11 @@ func TestAuthorizeCallWriteOrderAtAS2(t *testing.T) {
 	}
 }
 
-// callGateway sends a tools/call to the gateway stand-in with token and
-// returns the status and WWW-Authenticate.
-func callGateway(t *testing.T, f *harnessFixture, g *identityharness.Gateway, token identitybroker.Token) (int, string) {
-	t.Helper()
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"github.pull_request_read","arguments":{}}}`
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, g.URL(), strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token.Value())
-	resp, err := f.h.HTTPClient().Do(req)
-	if err != nil {
-		t.Fatalf("gateway call: %v", err)
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode, resp.Header.Get("WWW-Authenticate")
-}
-
 // TestAuthorizeCallRejectedTokenRetryAtGateway reports a token the gateway
-// rejected and gets one fresh one for it, once (#2535 done-when 1, 4, and 10).
+// rejected and gets one fresh one for it, once, which the real vMCP accepts
+// (#2535 done-when 1, 4, and 10).
 func TestAuthorizeCallRejectedTokenRetryAtGateway(t *testing.T) {
 	f := newHarnessFixture(t)
-	// The gateway accepts only gateway tokens AS-2 issued.
-	g := f.h.StartGateway(t, identityharness.GatewayOptions{Verify: func(token string) error {
-		for _, r := range requests(f.as2, identityharness.KindRedemption) {
-			if r.IssuedToken != "" && r.IssuedToken == token {
-				return nil
-			}
-		}
-		return errors.New("not a gateway token AS-2 issued")
-	}})
 	report := func(id string) identitybroker.AuthorizeCallRequest {
 		req := ownerCall(f.s, f.cred)
 		req.RejectedAttemptID = id
@@ -470,10 +443,7 @@ func TestAuthorizeCallRejectedTokenRetryAtGateway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthorizeCall: %v", err)
 	}
-	g.RejectNextToken()
-	if status, challenge := callGateway(t, f, g, first.GatewayToken); status != http.StatusUnauthorized || !strings.Contains(challenge, `error="invalid_token"`) {
-		t.Fatalf("the gateway answered %d %q, want 401 invalid_token", status, challenge)
-	}
+	// The MCP client reports that the gateway rejected first's token.
 	retry, err := f.authorize(report(first.AttemptID))
 	if err != nil {
 		t.Fatalf("the retry: %v", err)
@@ -482,12 +452,8 @@ func TestAuthorizeCallRejectedTokenRetryAtGateway(t *testing.T) {
 		t.Fatal("the retry repeated the first attempt or its token")
 	}
 	f.wantCounts(t, 2, 2)
-	if status, _ := callGateway(t, f, g, retry.GatewayToken); status != http.StatusOK {
-		t.Fatalf("the gateway answered the retry's token with %d, want 200", status)
-	}
-	calls := g.Calls()
-	if len(calls) != 2 || calls[0].TokenJTI == calls[1].TokenJTI || calls[1].TokenJTI != f.rec.Decisions()[1].GatewayToken.ID {
-		t.Fatalf("gateway calls = %+v, want the rejected token then the retry's", calls)
+	if status := vmcpStatus(t, f, retry.GatewayToken.Value()); status != http.StatusOK {
+		t.Fatalf("the vMCP answered the retry's token with %d, want 200", status)
 	}
 	if d := f.rec.Decisions()[1]; d.RejectedAttemptID != first.AttemptID || d.AttemptID != retry.AttemptID || d.Outcome != identitybroker.OutcomeSuccess {
 		t.Fatalf("the retry's decision = %+v", d)

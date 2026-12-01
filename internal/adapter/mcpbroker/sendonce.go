@@ -62,7 +62,7 @@ type memorySendOnce struct {
 // oldest completed claim, and fails closed for that root session only when
 // every claim held is in flight or has an unknown outcome; those are never
 // dropped.
-// Shortcut: the send-once record is in memory, holding calls in flight or with an unknown outcome until the root session is deleted and dropping the oldest completed calls when a root session's share is full; removed by #2730 (durable gateway call state in mecak8s).
+// Shortcut: the send-once record is in memory, holding calls in flight or with an unknown outcome until the root session is deleted and dropping the oldest completed calls when a root session's share is full; removed by #2564 (durable mecak8s-side call state).
 func NewMemorySendOnceRecord(perRoot int) SendOnceRecord {
 	return &memorySendOnce{perRoot: perRoot, roots: make(map[string]*rootSendOnce)}
 }

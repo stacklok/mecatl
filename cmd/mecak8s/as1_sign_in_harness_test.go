@@ -291,7 +291,7 @@ func TestHostedAS1RateLimitsAreGlobalPerSurface(t *testing.T) {
 // AS-1 issued before a restart still passes after it, and the next session
 // create opens a new broker session that converts it.
 func TestHostedAS1SignsTheTUIIn(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	dir := t.TempDir()
 	certFile, keyFile := h.WriteServerKeyPair(t, dir)
 	caFile := h.WriteCACert(t, dir)

@@ -40,15 +40,11 @@ const (
 	RedirectURI = "https://sign-in.example/callback"
 )
 
-// Store is an in-memory store for AS-2, for ToolHiveConfig.AuthStorage,
-// that tells how many users AS-2 recorded.
+// Store is an in-memory store for AS-2, for ToolHiveConfig.AuthStorage.
 type Store struct{ *storage.MemoryStorage }
 
 // NewStore returns an empty Store.
 func NewStore() Store { return Store{storage.NewMemoryStorage()} }
-
-// Users is how many users AS-2 recorded: one per user signed in at it.
-func (s Store) Users() int { return s.Stats().Users }
 
 // RegisterAtIdP registers AS-2 at issuer as a new client at h's IdP, with
 // AS-2's upstream callback as its redirect URI, and returns what AS-2's
