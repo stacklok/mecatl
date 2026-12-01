@@ -1232,7 +1232,9 @@ export type GetSessionTranscriptRequest = Message<"mecatl.v1.GetSessionTranscrip
   sessionId: string;
 
   /**
-   * incarnation, when set, is the session incarnation an audit record names.
+   * incarnation, when set, is the session incarnation an audit record names,
+   * exactly as its agent_instance_ref subject; any other value is
+   * INVALID_ARGUMENT.
    * When the session now has another incarnation, as when it was deleted and
    * created again under its ID, the response carries no messages and
    * point.status is "other_incarnation". Advertised by the transcript_point
@@ -1282,7 +1284,8 @@ export type TranscriptPoint = Message<"mecatl.v1.TranscriptPoint"> & {
    *   "compaction_archive": compaction removed it from the transcript, and
    *     archived_messages[message_index] made the call;
    *   "not_kept": neither the transcript nor a compaction archive the server
-   *     can follow holds it;
+   *     can follow holds it. An event log that fails to read returns
+   *     INTERNAL instead, to retry;
    *   "other_incarnation": the session has another incarnation, so the
    *     response shows no conversation.
    *

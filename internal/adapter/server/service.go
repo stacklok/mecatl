@@ -4663,7 +4663,9 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, sess.ID, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
-			s.sessionRecordGone(ctx, sess, apiaudit.DeletionOwner, "")
+			// Another path deleted the record and recorded why; this one
+			// only closes the broker session (sessionRecordGone).
+			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted session reference: %v", ErrInternal, confirmErr)
 			}
@@ -4834,7 +4836,9 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, id, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
-			s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, "")
+			// Another path deleted the record and recorded why; this one
+			// only closes the broker session (sessionRecordGone).
+			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted retention reference: %v", ErrInternal, confirmErr)
 			}

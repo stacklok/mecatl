@@ -264,6 +264,41 @@ func TestBuildStoreEventLogURL(t *testing.T) {
 	})
 }
 
+// TestEventLogDeletedWithSessionOnlyForTheStoresOwnLog pins the flag that
+// lets a transcript read follow a compaction archive: only a store that is
+// its own event log deletes a session's events with it. The in-memory
+// sibling, a log behind --event-log-url, and no log at all leave the flag
+// off, so an archive a deleted session left is never followed.
+func TestEventLogDeletedWithSessionOnlyForTheStoresOwnLog(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("miniredis: %v", err)
+	}
+	defer mr.Close()
+	for name, tc := range map[string]struct {
+		cfg  func() Config
+		want bool
+	}{
+		"in-memory store":                {cfg: func() Config { return Config{} }},
+		"jsonl store":                    {cfg: func() Config { return Config{StoreDir: t.TempDir()} }, want: true},
+		"redis store":                    {cfg: func() Config { return Config{RedisURL: mr.Addr(), RedisAllowPlaintext: true} }, want: true},
+		"jsonl store, event log URL":     {cfg: func() Config { return Config{StoreDir: t.TempDir(), EventLogURL: "127.0.0.1:7444"} }},
+		"session-store driver":           {cfg: func() Config { return Config{SessionStoreURL: startSessionStoreDriver(t, memstore.New())} }},
+		"in-memory store, event log URL": {cfg: func() Config { return Config{EventLogURL: "127.0.0.1:7444"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, eventLog, closeFn, err := buildStore(tc.cfg())
+			if err != nil {
+				t.Fatalf("buildStore: %v", err)
+			}
+			defer closeFn()
+			if got := eventLogDeletedWithSession(st, eventLog); got != tc.want {
+				t.Fatalf("eventLogDeletedWithSession(%T, %T) = %v, want %v", st, eventLog, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateDriverConfigRejectsMemoryDirectoryCollisions(t *testing.T) {
 	dir := t.TempDir()
 	if err := validateDriverConfig(Config{MemoryDir: dir, UserModelDir: dir}); err == nil {

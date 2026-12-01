@@ -121,7 +121,13 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 		t.Point.Status, t.Point.MessageIndex = PointInTranscript, i
 		return t, nil
 	}
-	if archived, i := s.archivedCall(ctx, sess.ID, ref.ToolCallID); i >= 0 {
+	archived, i, err := s.archivedCall(ctx, sess.ID, ref.ToolCallID)
+	if err != nil {
+		// A failed read is not evidence the call is not kept: the caller
+		// retries rather than taking not_kept as the answer.
+		return nil, fmt.Errorf("%w: compaction archive storage unavailable", ErrInternal)
+	}
+	if i >= 0 {
 		t.Point.Status, t.Point.MessageIndex, t.Point.ArchivedMessages = PointInCompactionArchive, i, archived
 	}
 	return t, nil
@@ -131,30 +137,30 @@ func (s *Service) transcriptAt(ctx context.Context, sess *session.Session, ref T
 // in id's event log that holds call, and the index of the message that made
 // it; -1 when none does. Each archive holds the whole history its compaction
 // replaced, so any archive that holds the call holds the message that made
-// it; the first one is returned. The event log is optional and not
-// authoritative, so a deployment without one, with one that outlives its
-// sessions, or a log that fails to read, answers -1: the point is not kept.
+// it; the first one is returned. The event log is optional, so a deployment
+// without one, or with one that outlives its sessions, answers -1: the point
+// is not kept. A log that fails to read returns the error.
 //
 // Shortcut: a helper's compaction archive is not kept in its event log, so a
 // helper's call that compaction removed answers not kept; removed by #3075.
-func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int) {
+func (s *Service) archivedCall(ctx context.Context, id session.SessionID, call session.ToolCallID) ([]session.Message, int, error) {
 	if s.cfg.EventLog == nil || !s.cfg.EventLogDeletedWithSession {
-		return nil, -1
+		return nil, -1, nil
 	}
 	for ev, err := range s.cfg.EventLog.Read(ctx, id) {
 		if err != nil {
 			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "compaction archive read failed", "session", id, "error", err)
-			return nil, -1
+			return nil, -1, err
 		}
 		if ev.Type != session.EvCompactionArchive || ev.CompactionArchive == nil {
 			continue
 		}
 		messages := transcriptMessages(ev.CompactionArchive.Replaced)
 		if i := callIndex(messages, call); i >= 0 {
-			return messages, i
+			return messages, i, nil
 		}
 	}
-	return nil, -1
+	return nil, -1, nil
 }
 
 // callIndex returns the index of the message in messages that made call, or

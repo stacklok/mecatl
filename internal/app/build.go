@@ -3013,10 +3013,8 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		// the memstore path supplies an in-memory sibling; the gRPC-driver path
 		// leaves it nil unless --event-log-url is set. Diagnostics is the same sink the rest of the build
 		// uses, for the best-effort Append-failure WARN.
-		EventLog: eventLog,
-		// A store-derived event log is deleted with its session; one behind
-		// --event-log-url outlives it (buildStore).
-		EventLogDeletedWithSession: cfg.EventLogURL == "",
+		EventLog:                   eventLog,
+		EventLogDeletedWithSession: eventLogDeletedWithSession(store, eventLog),
 		Diagnostics:                cfg.diag(),
 		// Verdict replay: repopulate the in-memory learned-rule
 		// store from the durable EventLog's allow-always verdicts when a session is
@@ -3885,6 +3883,16 @@ func buildStore(cfg Config) (port.SessionStore, port.EventLog, func(), error) {
 		closeStore = chainClose(closeStore, closeLog)
 	}
 	return store, log, closeStore, nil
+}
+
+// eventLogDeletedWithSession reports that log is the session store itself, as
+// with jsonlstore and redisstore, whose Delete removes a session's events with
+// its record. The in-memory sibling log and a log behind --event-log-url
+// outlive a deleted session, so a compaction archive in them may belong to an
+// earlier session saved under the same ID.
+func eventLogDeletedWithSession(store port.SessionStore, log port.EventLog) bool {
+	s, ok := log.(port.SessionStore)
+	return ok && s == store
 }
 
 // buildStoreAndLease builds the session store (+ its durable EventLog) and, on

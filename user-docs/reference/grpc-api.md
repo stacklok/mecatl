@@ -665,14 +665,18 @@ value as not found. A matching incarnation sent alone returns no `point`:
 |-|-|
 |`transcript`|`messages[point.message_index]` made the call.|
 |`compaction_archive`|Compaction removed the call, and `point.archived_messages[point.message_index]` made it. The archive comes from the durable event log, which is not authoritative.|
-|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session, not behind a separate event-log driver. A helper session keeps no archive.|
+|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session: the JSONL and Redis session stores, not the in-memory store or a separate event-log driver. A helper session keeps no archive.|
 |`other_incarnation`|The session was deleted and created again under the same ID. The response carries no messages.|
 
 Clients **MUST** require `transcript_point` in
 `GetCompatibilityInfo.features` before sending either field: an older server
-ignores them and returns the whole transcript with no `point`. Each field is
-printable text without spaces, at most 256 bytes; anything else returns
-`INVALID_ARGUMENT`. Ownership is unchanged: another caller gets `NOT_FOUND`,
+ignores them and returns the whole transcript with no `point`. Send
+`incarnation` exactly as the audit record names it, as the `agent_instance_ref`
+subject of the agent's registration record, and `tool_call_id` as printable
+text without spaces, at most 256 bytes; anything else returns
+`INVALID_ARGUMENT`. If the event log fails to read while the server looks for
+a compaction archive, the read returns `INTERNAL` rather than `not_kept`;
+retry it. Ownership is unchanged: another caller gets `NOT_FOUND`,
 as without a reference. [Follow a call to its transcript](/operating/mecak8s/identity-and-client-access.md#read-the-records)
 shows where the reference comes from.
 

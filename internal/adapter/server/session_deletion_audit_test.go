@@ -17,8 +17,10 @@ import (
 
 // TestEveryDeletionPathRecordsItsCause pins that each path that deletes a
 // host session records the deletion with the session, its incarnation, and
-// why, including a delete that finds the record already gone. A reference to
-// the session's transcript then leads to that record, not to nothing.
+// why. A reference to the session's transcript then leads to that record, not
+// to nothing. A delete that finds the record already gone lost a race to
+// another path, which recorded the deletion and its cause, so it records
+// nothing: one deletion never carries two causes.
 func TestEveryDeletionPathRecordsItsCause(t *testing.T) {
 	type deletion func(*server.Service, *memstore.Store, context.Context, session.SessionID) error
 	candidate := func(reason string) deletion {
@@ -88,6 +90,12 @@ func TestEveryDeletionPathRecordsItsCause(t *testing.T) {
 				if l["type"] == apiaudit.TypeSessionDeleted {
 					deleted = append(deleted, l)
 				}
+			}
+			if tc.lost {
+				if len(deleted) != 0 {
+					t.Fatalf("a delete that lost the race recorded %v", deleted)
+				}
+				return
 			}
 			if len(deleted) != 1 {
 				t.Fatalf("%d deletion records, want 1", len(deleted))

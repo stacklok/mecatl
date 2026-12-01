@@ -140,11 +140,6 @@ func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 		"compacted, event log independent of the store": {
 			eventLog: independentLog, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"}, status: server.PointNotKept, messages: 3,
 		},
-		// The event log is not authoritative: a failed read answers not
-		// kept rather than failing the transcript.
-		"compacted, event log fails to read": {
-			eventLog: failingLog, ref: server.TranscriptReference{ToolCallID: "toolu_compacted"}, status: server.PointNotKept, messages: 3,
-		},
 		"never made": {
 			eventLog: sessionLog, ref: server.TranscriptReference{ToolCallID: "toolu_other"}, status: server.PointNotKept, messages: 3,
 		},
@@ -182,6 +177,21 @@ func TestATranscriptReferenceLeadsToItsPoint(t *testing.T) {
 				t.Fatalf("point %d does not name the message that made the call (%+v)", p.MessageIndex, from)
 			}
 		})
+	}
+}
+
+// TestAFailedArchiveReadIsNotNotKept pins that an event log that fails to
+// read fails the read, so the caller retries, rather than answering not_kept,
+// which says the call is gone. A call the transcript holds needs no archive.
+func TestAFailedArchiveReadIsNotNotKept(t *testing.T) {
+	f := newPointFixture(t, failingLog)
+	got, err := f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{ToolCallID: "toolu_compacted"})
+	if got != nil || !errors.Is(err, server.ErrInternal) {
+		t.Fatalf("read with a failing event log = (%+v, %v), want an internal error", got, err)
+	}
+	got, err = f.svc.GetTranscript(f.ctx, f.sess.ID, server.TranscriptReference{ToolCallID: "toolu_now"})
+	if err != nil || got.Point == nil || got.Point.Status != server.PointInTranscript {
+		t.Fatalf("read of a call in the transcript = (%+v, %v), want it found", got, err)
 	}
 }
 

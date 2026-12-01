@@ -60,8 +60,9 @@ equivalent flag. Review the effective retention summary before enabling it.
 Retention protects unknown, corrupt, active, awaiting, live, and leased
 sessions.
 
-Retention deletes a session's transcript and event log with it. With the
-identity broker on, `mecak8s` keeps audit records of the session's tool calls
+Retention deletes a session's transcript. The JSONL and Redis session stores
+delete its event log with it; an event log behind `--event-log-url` outlives
+the session, so retain or purge it separately. With the identity broker on, `mecak8s` keeps audit records of the session's tool calls
 in a separate store for longer, and each record can lead an investigator to
 the transcript. Set `child.max_age` and `scheduled.max_age`, which default to
 seven days in `mecak8s`, at least as long as your investigation window if
