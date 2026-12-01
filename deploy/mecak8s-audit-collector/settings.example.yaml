@@ -1,0 +1,44 @@
+# Settings for the reference audit collector (collector.yaml). Copy this
+# file, set each value for your deployment, and apply it after
+# collector.yaml, which creates the namespace. Never commit a filled-in copy:
+# the Secret holds the store's write credential. The collector reads these
+# when it starts, so restart it after a change:
+#   kubectl rollout restart daemonset/mecatl-audit-collector -n mecatl-audit
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mecatl-audit-collector-settings
+  namespace: mecatl-audit
+data:
+  # The name of the mecak8s Deployment (the chart's fullname:
+  # <release>-mecak8s, or fullnameOverride) and its namespace, which name the
+  # agent containers' log files on the node. Any other Deployment in the
+  # namespace whose name starts with this one and a dash would match too.
+  MECAK8S_FULLNAME: mecak8s-mecak8s
+  MECAK8S_NAMESPACE: mecatl
+  # One bucket per retention class, each created with object lock and a
+  # default retention in compliance mode (README.md, "Create the store").
+  AUDIT_SESSION_BUCKET: mecatl-audit-session
+  AUDIT_STANDARD_BUCKET: mecatl-audit-standard
+  AUDIT_STORE_REGION: us-east-1
+  # The store's S3 endpoint: https://s3.<region>.amazonaws.com for AWS S3,
+  # or an S3-compatible store's address.
+  AUDIT_STORE_ENDPOINT: https://s3.example.internal
+  AUDIT_STORE_TLS: "on"
+  # How long the collector gathers records into one object before it
+  # uploads. Records it has read are already out of mecak8s's reach, but
+  # until uploaded they exist only on the node, so keep this short.
+  AUDIT_UPLOAD_TIMEOUT: 30s
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mecatl-audit-collector-store
+  namespace: mecatl-audit
+type: Opaque
+stringData:
+  # The collector's credential: it may put objects into both buckets and
+  # nothing else. Prefer workload identity (IRSA, Workload Identity) over a
+  # static key where your platform offers it.
+  AWS_ACCESS_KEY_ID: REPLACE_ME
+  AWS_SECRET_ACCESS_KEY: REPLACE_ME

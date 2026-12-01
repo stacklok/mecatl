@@ -144,6 +144,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gwSession       string
 		gwLink          string
 		gwBrokerSession string
+
+		// auditStore is the store the reference audit collector delivers
+		// the release's records to.
+		auditStore *auditStoreFixture
 	)
 
 	// signIn signs alice in at AS-1 through Dex and returns her access token.
@@ -238,6 +242,12 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			runCmd(ctx, "kubectl", "rollout", "status", "deployment/"+name, "-n", as1Namespace, "--timeout=180s")
 		}
 
+		// The collector runs before the release, as in a deployment, so it
+		// reads the release's standard output from its first line.
+		var stopAuditStore func()
+		auditStore, stopAuditStore = deployAuditStore(ctx)
+		stops = append(stops, stopAuditStore)
+
 		ginkgo.By("installing the " + as1Release + " release with hosted AS-1 upstream of that Dex, the identity broker's settings, and an embedded gateway entry")
 		installAS1Release(ctx)
 
@@ -284,6 +294,7 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "kubectl", "delete", "namespace", as1Namespace, "--ignore-not-found", "--wait", "--timeout=3m").CombinedOutput()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "delete namespace %s\n%s", as1Namespace, out)
+		removeAuditStore()
 	})
 
 	ginkgo.It("names AS-1 as the only authorization server, for the TUI client, in the protected-resource metadata", func() {
@@ -509,6 +520,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			g.Expect(chains[0]).To(gomega.Equal(want), "the gateway event's delegation chain")
 		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
+
+	// The broker's, mecak8s's, and the gateway's records now exist, and the
+	// release has not restarted, so its standard output holds them all.
+	auditStoreSpecs(func() *auditStoreFixture { return auditStore })
 
 	ginkgo.It("gateway: refuses MCP requests at the gateway's vMCP endpoint without a gateway token, with an AS-1 token, or with a wrongly signed one", func() {
 		ctx, cancel := shortCtx(60 * time.Second)

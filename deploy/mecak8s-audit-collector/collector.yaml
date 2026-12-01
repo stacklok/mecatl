@@ -1,0 +1,320 @@
+# The reference audit collector for mecak8s (README.md): a Fluent Bit
+# DaemonSet, in a namespace of its own, that reads the standard output of the
+# mecak8s release's agent containers on each node and delivers each audit
+# record, byte for byte, to object storage with retention locks, routed by
+# component and type into the bucket of its retention class. It holds the store's only write
+# credential; mecak8s holds none.
+#
+# Apply settings.example.yaml (edited) first: the DaemonSet reads its settings
+# and the store credential from there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mecatl-audit
+  labels:
+    app.kubernetes.io/part-of: mecatl-audit
+    # Reading the node's container logs needs a hostPath volume, which the
+    # baseline and restricted Pod Security levels refuse. Keep this
+    # namespace for the collector alone.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mecatl-audit-collector
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/name: mecatl-audit-collector
+    app.kubernetes.io/part-of: mecatl-audit
+# The collector reads files on the node and needs no Kubernetes API access.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mecatl-audit-collector
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/name: mecatl-audit-collector
+    app.kubernetes.io/part-of: mecatl-audit
+data:
+  # Pipeline: tail the release's agent container logs (CRI format, partial
+  # lines rejoined) -> keep standard output -> parse each line as JSON,
+  # keeping the original line in `log` -> route by `component` and `type` to
+  # a retention class -> write `log`, unchanged, to that class's bucket. A standard-output
+  # line that is not an audit event goes to `unparsed/` in the standard
+  # bucket rather than being dropped.
+  fluent-bit.conf: |
+    [SERVICE]
+        Flush            1
+        Log_Level        info
+        Parsers_File     /fluent-bit/etc/mecatl-parsers.conf
+        storage.path     /var/lib/mecatl-audit-collector/storage
+        storage.sync     full
+        storage.checksum on
+        # Replay a backlog in small steps, so catching up after a store
+        # outage stays within the container's memory limit.
+        storage.max_chunks_up     16
+        storage.backlog.mem_limit 16M
+        # Caps the wait between retries, so a store that comes back is
+        # caught up within a minute.
+        scheduler.cap    60
+        # On shutdown, keep delivering for up to two minutes.
+        Grace            120
+        HTTP_Server      On
+        HTTP_Listen      0.0.0.0
+        HTTP_Port        2020
+        Health_Check     On
+
+    [INPUT]
+        Name             tail
+        Tag              kube.mecak8s
+        Path             /var/log/containers/${MECAK8S_FULLNAME}-*_${MECAK8S_NAMESPACE}_agent-*.log
+        multiline.parser cri
+        DB               /var/lib/mecatl-audit-collector/tail.db
+        Read_from_Head   true
+        Refresh_Interval 1
+        Rotate_Wait      30
+        Skip_Long_Lines  off
+        Buffer_Max_Size  1M
+        storage.type     filesystem
+
+    [FILTER]
+        Name    grep
+        Match   kube.*
+        Regex   stream ^stdout$
+
+    [FILTER]
+        Name         parser
+        Match        kube.*
+        Key_Name     log
+        Parser       mecatl_audit_event
+        Reserve_Data On
+        Preserve_Key On
+
+    # Records route by component, then type (audit.md, "Retention"). The
+    # broker's records are set apart first.
+    [FILTER]
+        Name                 rewrite_tag
+        Match                kube.*
+        Rule                 $component ^mecatl-broker$ broker.mecak8s false
+        Emitter_Name         audit_broker
+        Emitter_Storage.type filesystem
+
+    # The longer class: the broker's records that every per-call record of
+    # a session references for the session's life.
+    [FILTER]
+        Name                 rewrite_tag
+        Match                broker.*
+        Rule                 $type ^(mecatl_session_open|mecatl_instance_registered|mecatl_delegation)$ audit.session false
+        Emitter_Name         audit_session
+        Emitter_Storage.type filesystem
+
+    [FILTER]
+        Name                 rewrite_tag
+        Match_Regex          ^(kube|broker)\.
+        Rule                 $audit_id .+ audit.standard false
+        Emitter_Name         audit_standard
+        Emitter_Storage.type filesystem
+
+    [FILTER]
+        Name                 rewrite_tag
+        Match_Regex          ^(kube|broker)\.
+        Rule                 $log .* audit.unparsed false
+        Emitter_Name         audit_unparsed
+        Emitter_Storage.type filesystem
+
+    # Retry_Limit is a number, not no_limits: the S3 output turns no_limits
+    # into 5 retries and then quarantines the records, which it never sends.
+    [OUTPUT]
+        Name             s3
+        Match            audit.session
+        bucket           ${AUDIT_SESSION_BUCKET}
+        region           ${AUDIT_STORE_REGION}
+        endpoint         ${AUDIT_STORE_ENDPOINT}
+        tls              ${AUDIT_STORE_TLS}
+        use_put_object   On
+        send_content_md5 On
+        log_key          log
+        total_file_size  1M
+        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
+        s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
+        store_dir        /var/lib/mecatl-audit-collector/s3-session
+        Retry_Limit      1000000
+
+    [OUTPUT]
+        Name             s3
+        Match            audit.standard
+        bucket           ${AUDIT_STANDARD_BUCKET}
+        region           ${AUDIT_STORE_REGION}
+        endpoint         ${AUDIT_STORE_ENDPOINT}
+        tls              ${AUDIT_STORE_TLS}
+        use_put_object   On
+        send_content_md5 On
+        log_key          log
+        total_file_size  1M
+        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
+        s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
+        store_dir        /var/lib/mecatl-audit-collector/s3-standard
+        Retry_Limit      1000000
+
+    [OUTPUT]
+        Name             s3
+        Match            audit.unparsed
+        bucket           ${AUDIT_STANDARD_BUCKET}
+        region           ${AUDIT_STORE_REGION}
+        endpoint         ${AUDIT_STORE_ENDPOINT}
+        tls              ${AUDIT_STORE_TLS}
+        use_put_object   On
+        send_content_md5 On
+        log_key          log
+        total_file_size  1M
+        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
+        s3_key_format    /unparsed/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
+        store_dir        /var/lib/mecatl-audit-collector/s3-unparsed
+        Retry_Limit      1000000
+  mecatl-parsers.conf: |
+    [PARSER]
+        Name   mecatl_audit_event
+        Format json
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mecatl-audit-collector
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/name: mecatl-audit-collector
+    app.kubernetes.io/part-of: mecatl-audit
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mecatl-audit-collector
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mecatl-audit-collector
+        app.kubernetes.io/part-of: mecatl-audit
+    spec:
+      serviceAccountName: mecatl-audit-collector
+      automountServiceAccountToken: false
+      # Root reads the node's root-owned container logs and writes the
+      # collector's state directory; it gets no capabilities.
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      # Graceful node shutdown and scale-down stop DaemonSet pods too: be
+      # among the last to stop, and leave time to deliver what was read.
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 150
+      # Add the nodeSelector and tolerations your mecak8s pods use, so the
+      # collector runs on every node they do and nowhere else.
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:5.1.4@sha256:a9cc9627aeabb8bb33077ee85b6ec8c0fe40aff8e7000bb4e8cd924511fa626c
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: mecatl-audit-collector-settings
+            - secretRef:
+                name: mecatl-audit-collector-store
+          ports:
+            - name: http
+              containerPort: 2020
+          # Liveness does not depend on the store: /api/v1/health fails
+          # while uploads fail, and a restart then would stop reading the
+          # node's logs while the kubelet rotates them away.
+          livenessProbe:
+            httpGet:
+              path: /api/v1/uptime
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /fluent-bit/etc
+              readOnly: true
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: container-logs
+              mountPath: /var/log/containers
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/mecatl-audit-collector
+      volumes:
+        - name: config
+          configMap:
+            name: mecatl-audit-collector
+        # /var/log/containers links into /var/log/pods, so both are mounted,
+        # and nothing else of the node's /var/log.
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: container-logs
+          hostPath:
+            path: /var/log/containers
+            type: Directory
+        # Read positions and records read but not yet delivered, kept on the
+        # node so they survive a collector restart and stay out of
+        # mecak8s's reach.
+        - name: state
+          hostPath:
+            path: /var/lib/mecatl-audit-collector
+            type: DirectoryOrCreate
+---
+# No ingress: the kubelet's probes come from the node, which a NetworkPolicy
+# does not block. Egress only to DNS and to the store over HTTPS, never to the
+# cloud metadata address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mecatl-audit-collector
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/name: mecatl-audit-collector
+    app.kubernetes.io/part-of: mecatl-audit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mecatl-audit-collector
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.169.254/32]
+      ports:
+        - {protocol: TCP, port: 443}

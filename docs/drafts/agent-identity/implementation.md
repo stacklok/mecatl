@@ -300,6 +300,7 @@ Verify the [AuditEvent profile](audit.md#auditevent-profile) through the real to
 - A three-level delegation chain, main to reviewer to specialist, can be reconstructed from lineage events after a broker restart and after session cleanup.
 - Two instances of the same definition under different parents stay distinct in reconstruction.
 - A missing or malformed lineage record makes reconstruction report an incomplete chain, not a shorter one.
+- In the reference deployment, nothing mecak8s holds can change or delete a delivered record, an investigator's credential reads it but cannot change or delete it, and each record lands in its retention class by `type` and `component`.
 - A delivery failure is reported through the logger, as toolhive-core [#343](https://github.com/stacklok/toolhive-core/issues/343) proposes.
 - With a lossless sink configured, an unavailable sink blocks dispatch, and no record is dropped under back-pressure or when the sink restarts.
 - The broker refuses to dispatch when its decision record cannot be delivered, and dispatches only after the sink accepts it.
