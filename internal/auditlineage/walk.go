@@ -62,7 +62,16 @@ func (x *Index) Trace(s Start) (Trail, error) {
 	default:
 		x.fromAgent(&t, s.Agent)
 	}
-	t.Complete = t.Session != nil && t.Session.Stop == nil && complete(t.Creation) &&
+	if t.Session == nil {
+		// The walk reached no registration, which names the session.
+		stop := &Stop{Reason: ReasonUnresolved, Detail: "the walk reached no registration"}
+		if t.Creation != nil && t.Creation.Stop != nil {
+			stop = t.Creation.Stop
+		}
+		t.Session = &Session{Stop: stop}
+	}
+	// A rolled-back record took no effect, so its trail is never complete.
+	t.Complete = t.RolledBackBy == "" && t.Session.Stop == nil && complete(t.Creation) &&
 		(t.Delegation == nil || t.Delegation.End != EndIncomplete)
 	return t, nil
 }
@@ -83,8 +92,10 @@ func (x *Index) fromRecord(t *Trail, id string) error {
 		return fmt.Errorf("%w: record %q is not valid JSON", ErrStart, id)
 	case e.conflict:
 		return fmt.Errorf("%w: two different records have AuditID %q", ErrStart, id)
+	case e.err != nil:
+		return fmt.Errorf("%w: record %q: %s", ErrStart, id, notAnEvent(e.err))
 	}
-	t.RolledBackBy = x.superseded[id]
+	t.RolledBackBy = x.rolledBack(id)
 	ev := e.ev
 	if !ev.broker() {
 		var act string
@@ -102,7 +113,7 @@ func (x *Index) fromRecord(t *Trail, id string) error {
 	case slices.Contains(callTypes, ev.Type):
 		x.fromCall(t, ev)
 	case ev.Type == ib.TypeInstanceRegistered:
-		t.Creation, t.Session = x.creation(id)
+		t.Creation, t.Session = x.creation(id, "", "")
 	case ev.Type == ib.TypeDelegation:
 		var receiving string
 		t.Delegation, receiving = x.delegationChain(id, "", "")
@@ -112,7 +123,7 @@ func (x *Index) fromRecord(t *Trail, id string) error {
 			t.Creation = incomplete("", t.Delegation.Stop)
 			break
 		}
-		x.fromRegistration(t, receiving, "delegation "+id)
+		x.fromRegistration(t, receiving, t.Delegation.Links[0].ReceivingAgent, "delegation "+id)
 	default:
 		return fmt.Errorf("%w: a walk does not start from a %q record", ErrStart, ev.Type)
 	}
@@ -209,17 +220,18 @@ func (x *Index) fromCall(t *Trail, ev *event) {
 	default:
 		t.Delegation = incomplete("", &Stop{Record: ev.AuditID, Reason: ReasonUnresolved, Detail: "the record names no run"})
 	}
-	x.fromRegistration(t, l.RegistrationRecord, "record "+ev.AuditID)
+	x.fromRegistration(t, l.RegistrationRecord, ev.Subjects[ib.SubjectAgentSPIFFEID], "record "+ev.AuditID)
 }
 
 // fromRegistration walks the creation ancestry from registration record
-// id, which by names; an empty id is unresolved.
-func (x *Index) fromRegistration(t *Trail, id, by string) {
+// id, which by names as the registration of agent; an empty id is
+// unresolved.
+func (x *Index) fromRegistration(t *Trail, id, agent, by string) {
 	if id == "" {
 		t.Creation = incomplete("", &Stop{Reason: ReasonUnresolved, Detail: by + " names no registration"})
 		return
 	}
-	t.Creation, t.Session = x.creation(id)
+	t.Creation, t.Session = x.creation(id, agent, by)
 }
 
 func incomplete(run string, stop *Stop) *Chain {
@@ -228,26 +240,44 @@ func incomplete(run string, stop *Stop) *Chain {
 
 // fromAgent walks the creation ancestry of the agent with SPIFFE ID
 // spiffeID, from its latest registration. It reaches no session or run:
-// every registration of the instance names its own session.
+// every registration of the instance names its own session. A refused or
+// rolled-back registration registered nothing and is passed over. An
+// unreadable record that may be a registration of the agent stops the
+// walk, as it may be the latest; a record torn before it names the agent
+// cannot be told apart from any other.
 func (x *Index) fromAgent(t *Trail, spiffeID string) {
 	if t.Delegation == nil {
 		t.Delegation = incomplete("", &Stop{Reason: ReasonUnresolved, Detail: agentOnly})
 	}
 	t.Session = &Session{Stop: &Stop{Reason: ReasonUnresolved, Detail: agentOnly}}
 	var regs []*event
+	var unreadable []string
 	named := map[string]bool{}
 	for id, e := range x.records {
-		if e.ev == nil || e.ev.Type != ib.TypeInstanceRegistered || e.ev.Subjects[ib.SubjectAgentSPIFFEID] != spiffeID {
-			continue
+		switch {
+		case x.rolledBack(id) != "":
+		case e.ev == nil:
+			if e.mayRegister(spiffeID) {
+				unreadable = append(unreadable, id)
+			}
+		case e.ev.Type != ib.TypeInstanceRegistered || e.ev.Subjects[ib.SubjectAgentSPIFFEID] != spiffeID || !e.ev.broker():
+		case e.ev.Outcome != string(ib.OutcomeSuccess):
+		default:
+			// A conflicting record stays a candidate: the walk stops at it
+			// if it is the latest.
+			regs = append(regs, e.ev)
+			var d registrationData
+			if !e.conflict && decode(e.ev, &d) == nil && d.Lineage.PreviousRecord != "" {
+				named[d.Lineage.PreviousRecord] = true
+			}
 		}
-		if _, stop := x.lookup(id, ib.TypeInstanceRegistered); stop != nil {
-			continue
-		}
-		regs = append(regs, e.ev)
-		var d registrationData
-		if decode(e.ev, &d) == nil && d.Lineage.PreviousRecord != "" {
-			named[d.Lineage.PreviousRecord] = true
-		}
+	}
+	if len(unreadable) != 0 {
+		slices.Sort(unreadable)
+		_, stop := x.lookup(unreadable[0], ib.TypeInstanceRegistered)
+		stop.Detail += "; it may be the agent's latest registration"
+		t.Creation = incomplete("", stop)
+		return
 	}
 	regs = slices.DeleteFunc(regs, func(ev *event) bool { return named[ev.AuditID] })
 	if len(regs) == 0 {
@@ -255,27 +285,27 @@ func (x *Index) fromAgent(t *Trail, spiffeID string) {
 		return
 	}
 	slices.SortFunc(regs, byTime)
-	t.Creation, _ = x.creation(regs[len(regs)-1].AuditID)
+	t.Creation, _ = x.creation(regs[len(regs)-1].AuditID, "", "")
 }
 
 // creation walks the creation ancestry from registration record id up to
 // the root's main agent or a stand-in mark, and returns the session the
-// first registration names. Each parent record must register the parent
-// its child names.
-func (x *Index) creation(id string) (*Chain, *Session) {
+// first registration names. The first record must register agent, when
+// set, which by names; each parent record must register the parent its
+// child names.
+func (x *Index) creation(id, agent, by string) (*Chain, *Session) {
 	c := &Chain{Links: []Link{}}
 	seen := map[string]bool{}
 	var session *Session
-	var parent string
 	for {
 		if len(c.Links) > MaxLevels {
 			c.End, c.Stop = EndIncomplete, truncatedDepth(id)
 			return c, session
 		}
 		link, ev, d, stop := x.registrationLink(id, seen)
-		if stop == nil && parent != "" && link.Agent != parent {
+		if stop == nil && agent != "" && link.Agent != agent {
 			stop = &Stop{Record: id, Reason: ReasonMalformed,
-				Detail: fmt.Sprintf("the record registers agent %q, not the parent %q its child names", link.Agent, parent)}
+				Detail: fmt.Sprintf("the record registers agent %q, but %s names agent %q", link.Agent, by, agent)}
 		}
 		if stop != nil {
 			c.End, c.Stop = EndIncomplete, stop
@@ -283,14 +313,14 @@ func (x *Index) creation(id string) (*Chain, *Session) {
 		}
 		c.Links = append(c.Links, link)
 		if session == nil {
-			session = x.session(d.Lineage.SessionRecord, d.Lineage.HostSessionID, ev.AuditID)
+			session = x.session(d.Lineage.SessionRecord, d.Lineage.HostSessionID, ev, d.SessionID)
 		}
 		switch {
 		case *d.Lineage.StandInParent:
 			c.End = EndStandIn
 			return c, session
 		case d.Lineage.ParentRecord != "":
-			id, parent = d.Lineage.ParentRecord, d.Lineage.Parent
+			id, agent, by = d.Lineage.ParentRecord, d.Lineage.Parent, "its child, record "+ev.AuditID+","
 		case d.Lineage.Parent != "":
 			c.End, c.Stop = EndIncomplete, &Stop{Record: ev.AuditID, Reason: ReasonUnresolved,
 				Detail: fmt.Sprintf("the record names parent %q but no parent record", d.Lineage.Parent)}
@@ -467,11 +497,13 @@ func (x *Index) disagreements(t *Trail) {
 	}
 }
 
-// session reads the session open record id, which registration by names.
-func (x *Index) session(id, hostSessionID, by string) *Session {
+// session reads the session open record id, which registration reg names
+// as the open of broker session sessionID. The open must be of that
+// session and, when reg names an owner, of that owner.
+func (x *Index) session(id, hostSessionID string, reg *event, sessionID string) *Session {
 	s := &Session{Record: id, HostSessionID: hostSessionID}
 	if id == "" {
-		s.Stop = &Stop{Record: by, Reason: ReasonUnresolved, Detail: "the registration names no session record"}
+		s.Stop = &Stop{Record: reg.AuditID, Reason: ReasonUnresolved, Detail: "the registration names no session record"}
 		return s
 	}
 	ev, stop := x.lookup(id, ib.TypeSessionOpen)
@@ -485,9 +517,19 @@ func (x *Index) session(id, hostSessionID, by string) *Session {
 		return s
 	}
 	s.SessionID = d.SessionID
+	if sessionID != "" && d.SessionID != sessionID {
+		s.Stop = &Stop{Record: id, Reason: ReasonMalformed,
+			Detail: fmt.Sprintf("the open is of session %q, but registration %s is of session %q", d.SessionID, reg.AuditID, sessionID)}
+		return s
+	}
 	owner := ev.Subjects[ib.SubjectOwnerID]
 	if owner == "" {
 		s.Stop = &Stop{Record: id, Reason: ReasonMalformed, Detail: "the open names no owner"}
+		return s
+	}
+	if want := reg.Subjects[ib.SubjectOwnerID]; want != "" && owner != want {
+		s.Stop = &Stop{Record: id, Reason: ReasonMalformed,
+			Detail: fmt.Sprintf("the open's owner is %q, but registration %s names owner %q", owner, reg.AuditID, want)}
 		return s
 	}
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: owner, Provenance: provenanceOf(ev, ib.SubjectOwnerID)}

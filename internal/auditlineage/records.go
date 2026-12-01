@@ -104,12 +104,14 @@ func (x *Index) lookup(id, typ string) (*event, *Stop) {
 	switch {
 	case !ok:
 		return nil, &Stop{Record: id, Reason: ReasonUnresolved, Detail: "no record has this AuditID"}
-	case x.superseded[id] != "":
-		return nil, &Stop{Record: id, Reason: ReasonUnresolved, Detail: "record " + x.superseded[id] + " rolled it back"}
+	case x.rolledBack(id) != "":
+		return nil, &Stop{Record: id, Reason: ReasonUnresolved, Detail: "record " + x.rolledBack(id) + " rolled it back"}
 	case e.torn:
 		return nil, &Stop{Record: id, Reason: ReasonMalformed, Detail: "the record is not valid JSON"}
 	case e.conflict:
 		return nil, &Stop{Record: id, Reason: ReasonMalformed, Detail: "two different records have this AuditID"}
+	case e.err != nil:
+		return nil, &Stop{Record: id, Reason: ReasonMalformed, Detail: notAnEvent(e.err)}
 	case !e.ev.broker() || e.ev.Type != typ:
 		return nil, &Stop{Record: id, Reason: ReasonMalformed,
 			Detail: fmt.Sprintf("the record is a %q record from %q, not a broker %q record", e.ev.Type, e.ev.Component, typ)}
@@ -117,6 +119,12 @@ func (x *Index) lookup(id, typ string) (*event, *Stop) {
 		return nil, &Stop{Record: id, Reason: ReasonMalformed, Detail: fmt.Sprintf("the record's outcome is %q, not success", e.ev.Outcome)}
 	}
 	return e.ev, nil
+}
+
+// notAnEvent is the detail of a record that is valid JSON but not an audit
+// event, for decode error err.
+func notAnEvent(err error) string {
+	return "the record is JSON but not an audit event: " + err.Error()
 }
 
 // registration returns registration record id and its Data.

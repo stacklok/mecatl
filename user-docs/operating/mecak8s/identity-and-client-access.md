@@ -822,6 +822,11 @@ docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
   lineage --record <GATEWAY_EVENT_AUDIT_ID> < audit.log
 ```
 
+The walk trusts the records it reads: any line with the broker's `component`
+counts as a broker record. Run it over the file from
+`--identity-broker-audit-file` once it reaches storage that `mecak8s` cannot
+change, not over the pod's mixed standard output.
+
 From a gateway event, the walk joins the decision that issued the event's
 gateway token, and only an event that names no token by its operation ID. An
 event whose token no decision names stays unjoined, even when a decision of
@@ -833,16 +838,22 @@ registration, or delegation record. `--gateway-token-jti` and
 `--operation-id` start from those values instead of an event. `--agent` takes
 a SPIFFE ID, such as the gateway event's `act.sub`, and finds only the agent's
 creation ancestry: one agent has many registrations, so its SPIFFE ID names no
-single session or run, and the trail reports both as unresolved.
+single session or run, and the trail reports both as unresolved. It starts
+from the agent's latest registration, and stops at any registration of the
+agent it cannot read, because that one may be the latest.
+
+The command exits with status 0 when it writes a trail, complete or not, 1
+when it cannot read the records or start the walk, and 2 for a usage error.
+Check `complete` in the trail rather than the exit status.
 
 The command writes the trail as JSON:
 
 |Field|Holds|
 |-|-|
 |`start`|The `audit_id` the walk started from|
-|`rolled_back_by`|The record that cancelled the start record, when one did|
+|`rolled_back_by`|The record that cancelled the start record, when one did; the trail is then never complete|
 |`decision`|The `audit_id` of the broker decision the walk joined|
-|`complete`|`true` when the walk reached the session and its owner, and every chain ended at its root or at a stand-in mark with its run owner|
+|`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and no record cancelled the start record|
 |`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
 |`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
 |`session`|The session's open record, its owner, and its user when the open names one, with the provenance of each|
@@ -858,9 +869,11 @@ the `record` it could not follow and the `reason`:
   record names a parent, delegation, or session without its `audit_id`.
   Records can be missing when standard output dropped them; see
   [Collect the broker's audit records](#collect-the-brokers-audit-records).
-- `malformed`: the record does not parse, is of another type or component,
-  was refused, or disagrees with the record that refers to it, such as a
-  parent registration of another agent than the child names.
+- `malformed`: the record is not valid JSON or not an audit event, is of
+  another type or component, was refused, or disagrees with the record that
+  refers to it. For example, a registration is of another agent than the call
+  or child that names it, or a session open is of another session or owner
+  than the registration.
 - `truncated`: the references form a cycle, or the chain goes past eight
   levels below the main agent.
 

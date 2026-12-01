@@ -122,4 +122,10 @@ func TestLineageUsage(t *testing.T) {
 			t.Errorf("mecak8s lineage %v exited %d, want %d: %s", tc.args, code, tc.code, stderr.String())
 		}
 	}
+	// A read error names standard input as its source.
+	var stdout, stderr bytes.Buffer
+	if code := runLineage([]string{"--record", "rec_1"}, strings.NewReader(strings.Repeat("x", 17<<20)), &stdout, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "standard input: line 1") {
+		t.Errorf("mecak8s lineage over an overlong line on standard input exited %d: %s; want 1, naming standard input", code, stderr.String())
+	}
 }

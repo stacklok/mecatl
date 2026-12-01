@@ -532,8 +532,11 @@ func TestARolledBackRecordIsSkipped(t *testing.T) {
 	if trail.Complete || trail.Delegation.Stop == nil || trail.Delegation.Stop.Reason != auditlineage.ReasonUnresolved {
 		t.Fatalf("walk from the rolled-back decision's token = %+v, want unresolved", trail)
 	}
-	if trail := l.walk(auditlineage.Start{Record: tr.decision}); trail.RolledBackBy != refusal || !trail.Complete {
-		t.Fatalf("walk from the rolled-back decision = %+v, want it marked rolled back by %s", trail, refusal)
+	// Its chains are whole, but it took no effect, so the trail is not
+	// complete.
+	if trail := l.walk(auditlineage.Start{Record: tr.decision}); trail.RolledBackBy != refusal || trail.Complete || trail.Session.Stop != nil ||
+		trail.Creation.End != auditlineage.EndRoot || trail.Delegation.End != auditlineage.EndRoot {
+		t.Fatalf("walk from the rolled-back decision = %+v, want whole chains, marked rolled back by %s and not complete", trail, refusal)
 	}
 
 	late := l.reg(reg{agent: "ag_late", parent: "ag_main", parentRecord: tr.main, session: tr.open})
@@ -734,6 +737,9 @@ func TestAnUnreadableStartDelegationStopsBothChains(t *testing.T) {
 			t.Fatalf("chain = %+v, want malformed at the start delegation %s", c, tr.d2)
 		}
 	}
+	if trail.Session == nil || trail.Session.Stop != trail.Creation.Stop {
+		t.Fatalf("session = %+v, want the creation ancestry's stop", trail.Session)
+	}
 }
 
 func TestAWalkNeedsOneReadableStart(t *testing.T) {
@@ -801,5 +807,178 @@ func TestAnAgentWalksFromItsLatestRegistration(t *testing.T) {
 	}
 	if trail.Complete || trail.Session.Stop == nil || trail.Delegation.Stop == nil {
 		t.Fatalf("trail = %+v, want the session and run unresolved", trail)
+	}
+}
+
+// TestTheFirstRegistrationMustBeOfTheActingAgent: a call, or a delegation
+// start, that names the registration of another agent than the one acting
+// or receiving stops the creation ancestry as malformed at it.
+func TestTheFirstRegistrationMustBeOfTheActingAgent(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	dec := l.call(call{agent: "ag_spec", op: "op-x", jti: "gw-x", run: "R3", delegation: "D2", delegationRecord: tr.d2, registration: tr.reviewer})
+	d := l.deleg(deleg{id: "D9", fromRun: "R1", from: "ag_main", toRun: "R9", to: "ag_spec", toRecord: tr.reviewer})
+	for _, start := range []string{dec, d} {
+		trail := l.walk(auditlineage.Start{Record: start})
+		if s := trail.Creation.Stop; trail.Complete || s == nil || s.Record != tr.reviewer || s.Reason != auditlineage.ReasonMalformed ||
+			!strings.Contains(s.Detail, spiffe("ag_spec")) {
+			t.Fatalf("creation from %s = %+v, stop %+v; want malformed at %s, naming the acting agent", start, trail.Creation, s, tr.reviewer)
+		}
+		if trail.Session == nil || trail.Session.Stop != trail.Creation.Stop {
+			t.Fatalf("session from %s = %+v, want it stopped where the creation ancestry stopped", start, trail.Session)
+		}
+	}
+}
+
+// TestASessionOfAnotherSessionOrOwnerIsMalformed: an open of another broker
+// session, or of another owner, than the registration names is malformed,
+// so the trail names no user.
+func TestASessionOfAnotherSessionOrOwnerIsMalformed(t *testing.T) {
+	bob := ib.Owner{Issuer: alice.Issuer, Subject: "bob-17"}
+	for name, open := range map[string]func(l *trailLog) string{
+		"session": func(l *trailLog) string {
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_2", NewSession: true, Kind: ib.OpenConverted,
+				User: &ib.User{Owner: alice, Issuer: "https://as1.example.com", Subject: "u-alice"}})
+		},
+		"owner": func(l *trailLog) string {
+			return l.write(&ib.SessionOpenRecord{RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenConverted,
+				User: &ib.User{Owner: bob, Issuer: "https://as1.example.com", Subject: "u-bob"}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t)
+			o := open(l)
+			main := l.reg(reg{agent: "ag_main", session: o})
+			trail := l.walk(auditlineage.Start{Record: l.call(call{agent: "ag_main", op: "op-1", jti: "gw-1", run: "R1", registration: main})})
+			if s := trail.Session; trail.Complete || s.Stop == nil || s.Stop.Record != o || s.Stop.Reason != auditlineage.ReasonMalformed || s.Owner != nil || s.User != nil {
+				t.Fatalf("session = %+v, want malformed at %s with no owner or user", s, o)
+			}
+		})
+	}
+}
+
+// TestAWalkThatReachesNoRegistrationStopsTheSession: when the walk stops
+// before a registration, the session carries the same stop.
+func TestAWalkThatReachesNoRegistrationStopsTheSession(t *testing.T) {
+	l := newLog(t)
+	writeTree(l)
+	for name, start := range map[string]auditlineage.Start{
+		"no registration":      {Record: l.call(call{agent: "ag_main", op: "op-n", jti: "gw-n", run: "R1"})},
+		"another acting agent": {Record: l.gateway("gw_e", map[string]string{"gateway_token_jti": "gw-1"}, spiffe("ag_rev"))},
+		"missing registration": {Record: l.call(call{agent: "ag_main", op: "op-m", jti: "gw-m", run: "R1", registration: "rec_missing"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			trail := l.walk(start)
+			if s := trail.Session; trail.Complete || s == nil || s.Stop == nil || s.Stop != trail.Creation.Stop {
+				t.Fatalf("session = %+v, creation %+v; want the creation ancestry's stop", s, trail.Creation)
+			}
+		})
+	}
+}
+
+// TestValidJSONThatIsNotAnEventIsMalformed: a line that is valid JSON but
+// does not fit an audit event is malformed, and said to be so rather than
+// torn.
+func TestValidJSONThatIsNotAnEventIsMalformed(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	var out []byte
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		if bytes.Contains(line, []byte(`"audit_id":"`+tr.reviewer+`"`)) {
+			line = bytes.Replace(line, []byte(`"outcome":"success"`), []byte(`"outcome":1`), 1)
+		}
+		out = append(out, line...)
+	}
+	trail := walkLines(t, out, auditlineage.Start{Record: tr.decision})
+	if s := trail.Creation.Stop; s == nil || s.Record != tr.reviewer || s.Reason != auditlineage.ReasonMalformed ||
+		!strings.Contains(s.Detail, "not an audit event") || strings.Contains(s.Detail, "valid JSON") {
+		t.Fatalf("creation stop = %+v, want malformed at %s as not an audit event", s, tr.reviewer)
+	}
+	x := auditlineage.NewIndex()
+	if err := x.Read(bytes.NewReader(out)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Trace(auditlineage.Start{Record: tr.reviewer}); !errors.Is(err, auditlineage.ErrStart) || !strings.Contains(err.Error(), "not an audit event") {
+		t.Fatalf("Trace from it = %v, want ErrStart saying it is not an audit event", err)
+	}
+}
+
+// TestAnAgentWalkStopsAtAnUnreadableRegistration: a walk from an agent
+// stops at a registration of the agent it cannot read, as that may be the
+// latest, and passes over a refused one, which registered nothing.
+func TestAnAgentWalkStopsAtAnUnreadableRegistration(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	again := l.reg(reg{agent: "ag_rev", parent: "ag_main", parentRecord: tr.main, session: tr.open, previous: tr.reviewer})
+	lines := slices.Collect(bytes.Lines(l.buf.Bytes()))
+	edit := func(f func([]byte) []byte) []byte {
+		var out []byte
+		for _, line := range lines {
+			if bytes.Contains(line, []byte(`"audit_id":"`+again+`"`)) {
+				line = f(line)
+			}
+			out = append(out, line...)
+		}
+		return out
+	}
+	for name, logged := range map[string][]byte{
+		"torn": edit(func(b []byte) []byte {
+			return append(b[:bytes.Index(b, []byte(`"metadata"`)):bytes.Index(b, []byte(`"metadata"`))], '\n')
+		}),
+		"two records": edit(func(b []byte) []byte {
+			return append(slices.Clone(b), bytes.Replace(b, []byte(`"host-ag_rev"`), []byte(`"host-other"`), 1)...)
+		}),
+		"not an event": edit(func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"outcome":"success"`), []byte(`"outcome":1`), 1)
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			trail := walkLines(t, logged, auditlineage.Start{Agent: spiffe("ag_rev")})
+			if s := trail.Creation.Stop; s == nil || s.Record != again || s.Reason != auditlineage.ReasonMalformed {
+				t.Fatalf("creation = %+v, stop %+v; want malformed at %s", trail.Creation, s, again)
+			}
+		})
+	}
+
+	refused := edit(func(b []byte) []byte {
+		return bytes.Replace(b, []byte(`"outcome":"success"`), []byte(`"outcome":"denied"`), 1)
+	})
+	trail := walkLines(t, refused, auditlineage.Start{Agent: spiffe("ag_rev")})
+	if got := records(trail.Creation); !slices.Equal(got, []string{tr.reviewer, tr.main}) || trail.Creation.End != auditlineage.EndRoot {
+		t.Fatalf("creation past a refused registration = %+v, want the earlier one, then main", trail.Creation)
+	}
+}
+
+// TestOnlyAReadableRefusalRollsBack: a mecatl.supersedes on a successful
+// broker record, or on a refusal whose AuditID two records share, rolls
+// nothing back.
+func TestOnlyAReadableRefusalRollsBack(t *testing.T) {
+	l := newLog(t)
+	tr := writeTree(l)
+	h := l.header()
+	h.Supersedes = tr.reviewer
+	l.write(&ib.DecisionRecord{RecordHeader: h, SessionID: "bs_1", Owner: alice, OperationID: "op-s", Method: string(ib.MethodToolsCall)})
+	if trail := l.walk(auditlineage.Start{Record: tr.decision}); !trail.Complete {
+		t.Fatalf("trail past a success naming the reviewer = %+v, creation %+v; want complete", trail, trail.Creation)
+	}
+
+	refusal := l.rollBack(tr.specialist)
+	lines := slices.Collect(bytes.Lines(l.buf.Bytes()))
+	var out []byte
+	for _, line := range lines {
+		out = append(out, line...)
+		if bytes.Contains(line, []byte(`"audit_id":"`+refusal+`"`)) {
+			out = append(out, bytes.Replace(line, []byte(`"op-rolled"`), []byte(`"op-other"`), 1)...)
+		}
+	}
+	if trail := walkLines(t, out, auditlineage.Start{Record: tr.decision}); !trail.Complete {
+		t.Fatalf("trail past a conflicting refusal = %+v, creation %+v; want complete", trail, trail.Creation)
+	}
+}
+
+func TestReadNamesTheOverlongLine(t *testing.T) {
+	err := auditlineage.NewIndex().Read(strings.NewReader("{}\n\n" + strings.Repeat("x", 17<<20)))
+	if !errors.Is(err, auditlineage.ErrLineTooLong) || !strings.Contains(err.Error(), "line 3") || !strings.Contains(err.Error(), "16 MiB") {
+		t.Fatalf("Read = %v, want ErrLineTooLong naming line 3 and the limit", err)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"regexp"
@@ -63,8 +65,13 @@ type entry struct {
 	// raw is the decoded line without the logger's time, to tell a repeat
 	// of the same record from a different record with the same AuditID.
 	raw map[string]any
-	// torn reports that the only line with this AuditID is not valid JSON.
+	// torn reports that the only line with this AuditID is not valid JSON;
+	// line is that line.
 	torn bool
+	line []byte
+	// err is why a line that is valid JSON is not an audit event, such as a
+	// subject that is not text; ev is nil then.
+	err error
 	// conflict reports that two different records have this AuditID.
 	conflict bool
 }
@@ -75,7 +82,8 @@ type entry struct {
 type Index struct {
 	records map[string]*entry
 	// superseded maps the AuditID of a rolled-back record to the AuditID of
-	// the broker refusal that names it in mecatl.supersedes.
+	// the broker refusal that names it in mecatl.supersedes; nil until a
+	// walk needs it after a change.
 	superseded map[string]string
 	// calls indexes successful decisions by gateway token jti and by
 	// operation ID; nil until a walk needs it after a change.
@@ -84,7 +92,7 @@ type Index struct {
 
 // NewIndex returns an empty Index.
 func NewIndex() *Index {
-	return &Index{records: map[string]*entry{}, superseded: map[string]string{}}
+	return &Index{records: map[string]*entry{}}
 }
 
 // maxLine bounds one line Read accepts, far above any audit event.
@@ -98,12 +106,20 @@ var ErrLineTooLong = bufio.ErrTooLong
 func (x *Index) Read(r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(nil, maxLine)
+	n := 0
 	for sc.Scan() {
+		n++
 		if line := sc.Bytes(); len(bytes.TrimSpace(line)) != 0 {
 			x.Add(line)
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		if errors.Is(err, ErrLineTooLong) {
+			return fmt.Errorf("line %d: %w: a line can hold at most 16 MiB", n+1, err)
+		}
+		return fmt.Errorf("after line %d: %w", n, err)
+	}
+	return nil
 }
 
 // auditIDField finds the AuditID of a line that is not valid JSON, such as
@@ -111,37 +127,42 @@ func (x *Index) Read(r io.Reader) error {
 var auditIDField = regexp.MustCompile(`"audit_id"\s*:\s*"([^"\\]+)"`)
 
 // Add adds one audit event. A line that is not valid JSON but names an
-// AuditID is kept as a malformed record, unless a valid line has the same
+// AuditID is kept as a torn record, unless a valid line has the same
 // AuditID, as when the sink wrote the record again after a torn write. A
-// line with no AuditID, such as other log output, is ignored. The same
-// record added twice, as from overlapping sources, counts once; two
-// different records with one AuditID make it malformed.
+// line that is valid JSON with an AuditID but not an audit event is kept as
+// a malformed record. A line with no AuditID, such as other log output, is
+// ignored. The same record added twice, as from overlapping sources, counts
+// once; two different records with one AuditID make it malformed.
 func (x *Index) Add(line []byte) {
 	line = bytes.TrimSpace(line)
-	var ev event
-	if err := json.Unmarshal(line, &ev); err != nil {
+	if !json.Valid(line) {
 		if m := auditIDField.FindSubmatch(line); m != nil {
-			x.put(string(m[1]), &entry{torn: true})
+			x.put(string(m[1]), &entry{torn: true, line: bytes.Clone(line)})
 		}
 		return
 	}
-	if ev.AuditID == "" {
+	var raw map[string]any
+	if json.Unmarshal(line, &raw) != nil {
+		return // valid JSON, but not an object
+	}
+	id, _ := raw["audit_id"].(string)
+	if id == "" {
 		return
 	}
-	var raw map[string]any
-	_ = json.Unmarshal(line, &raw)
 	// The logger's time is when the line was written; a record the sink
 	// sent again keeps its AuditID and logged_at but not that.
 	delete(raw, "time")
-	x.put(ev.AuditID, &entry{ev: &ev, raw: raw})
-	if s := ev.extra(ib.ExtraSupersedes); s != "" && ev.broker() {
-		x.superseded[s] = ev.AuditID
+	var ev event
+	if err := json.Unmarshal(line, &ev); err != nil {
+		x.put(id, &entry{raw: raw, err: err})
+		return
 	}
+	x.put(id, &entry{ev: &ev, raw: raw})
 }
 
 // put keeps e for id, as Add describes.
 func (x *Index) put(id string, e *entry) {
-	x.calls = nil
+	x.calls, x.superseded = nil, nil
 	old, ok := x.records[id]
 	switch {
 	case !ok, old.torn && !e.torn:
@@ -150,6 +171,40 @@ func (x *Index) put(id string, e *entry) {
 	case !reflect.DeepEqual(old.raw, e.raw):
 		old.conflict = true
 	}
+}
+
+// rolledBack returns the AuditID of the broker refusal that rolled record
+// id back, or "". Only a readable broker refusal rolls a record back: the
+// broker names a record in mecatl.supersedes only from a refusal that
+// follows it. Of two such refusals, the first by AuditID is returned.
+func (x *Index) rolledBack(id string) string {
+	if x.superseded == nil {
+		x.superseded = map[string]string{}
+		for rid, e := range x.records {
+			if e.ev == nil || e.conflict || !e.ev.broker() || e.ev.Outcome == string(ib.OutcomeSuccess) {
+				continue
+			}
+			if s := e.ev.extra(ib.ExtraSupersedes); s != "" {
+				if old, ok := x.superseded[s]; !ok || rid < old {
+					x.superseded[s] = rid
+				}
+			}
+		}
+	}
+	return x.superseded[id]
+}
+
+// tornRegistration matches the type of a registration in a torn line.
+var tornRegistration = regexp.MustCompile(`"type"\s*:\s*"` + regexp.QuoteMeta(ib.TypeInstanceRegistered) + `"`)
+
+// mayRegister reports whether e, a record that is not an audit event, may
+// be a registration of agent spiffeID, as far as what it holds shows.
+func (e *entry) mayRegister(spiffeID string) bool {
+	if e.torn {
+		return tornRegistration.Match(e.line) && bytes.Contains(e.line, []byte(`"`+spiffeID+`"`))
+	}
+	subjects, _ := e.raw["subjects"].(map[string]any)
+	return e.raw["type"] == ib.TypeInstanceRegistered && subjects[ib.SubjectAgentSPIFFEID] == spiffeID
 }
 
 // Len returns how many AuditIDs the index holds.

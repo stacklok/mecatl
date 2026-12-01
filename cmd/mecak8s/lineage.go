@@ -80,7 +80,10 @@ cannot be followed is reported as incomplete, with where and why it stopped.
 // readAudit adds the records in file name, or in stdin for "-", to x.
 func readAudit(x *auditlineage.Index, name string, stdin io.Reader) error {
 	if name == "-" {
-		return x.Read(stdin)
+		if err := x.Read(stdin); err != nil {
+			return fmt.Errorf("standard input: %w", err)
+		}
+		return nil
 	}
 	f, err := os.Open(name) // #nosec G304 -- the operator names the audit files to read.
 	if err != nil {
