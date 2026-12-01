@@ -31,6 +31,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/buildinfo"
@@ -940,9 +941,9 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	case host != nil:
 		// Alice has never signed in at AS-2.
 	case calendar != nil:
-		mcpbrokertest.SignIn(t, h, mux, as2Issuer, resource, identityharness.Alice)
+		as2signin.SignIn(t, h, mux, as2Issuer, resource, identityharness.Alice)
 	default:
-		mcpbrokertest.SignInAtCompanyIdP(t, h, mux, as2Issuer, resource, identityharness.Alice)
+		as2signin.SignInAtCompanyIdP(t, h, mux, as2Issuer, resource, identityharness.Alice)
 	}
 	gw.api, gw.built, gw.as1, gw.alice = api, built, faults, alice.Value()
 	return gw
@@ -970,7 +971,7 @@ func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
 	httpAddr := listeners.bind(t)
 	issuer := "https://" + httpAddr + "/as1"
 	as1Secret := h.RegisterAS1Upstream(t, t.TempDir(), "mecak8s-as1", issuer)
-	as2ClientID, as2Secret, _ := mcpbrokertest.RegisterAtIdP(t, h, gatewayAS2Issuer)
+	as2ClientID, as2Secret, _ := as2signin.RegisterAtIdP(t, h, gatewayAS2Issuer)
 	t.Setenv(gatewayClientSecretEnv, "construction-only-secret")
 	settings := filepath.Join(dir, "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(dir, "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
@@ -1078,7 +1079,7 @@ func TestHostedAS1GatewayCallFromFlags(t *testing.T) {
 	if err := built.MountMCPBrokerHandlers(mux); err != nil {
 		t.Fatalf("MountMCPBrokerHandlers: %v", err)
 	}
-	mcpbrokertest.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
+	as2signin.SignInAtCompanyIdP(t, h, mux, gatewayAS2Issuer, gatewayResource, identityharness.Alice)
 	auth, err := call("op-2")
 	if err != nil {
 		t.Fatalf("AuthorizeCall after Alice signed in at AS-2: %v", err)
