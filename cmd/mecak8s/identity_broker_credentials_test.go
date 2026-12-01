@@ -34,34 +34,41 @@ type connectedCalendar struct {
 // it, both on loopback.
 func newConnectedCalendar(t *testing.T) *connectedCalendar {
 	t.Helper()
-	return &connectedCalendar{backend: startCalendarBackend(t), provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
+	return &connectedCalendar{backend: startCalendarBackend(t, true), provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
 }
 
 // calendarResult is the result of every call the calendar backend runs.
 const calendarResult = "echoed"
 
 // calendarBackend is the calendar route's MCP server on loopback: its echo
-// tool answers calendarResult and records the bearer of each call it runs.
+// tool, when it has one, answers calendarResult and records the bearer of
+// each call it runs.
 type calendarBackend struct {
 	url     string
 	mu      sync.Mutex
 	bearers []string
 }
 
-func startCalendarBackend(t *testing.T) *calendarBackend {
+func startCalendarBackend(t *testing.T, echo bool) *calendarBackend {
 	t.Helper()
 	b := &calendarBackend{}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "calendar", Version: "v1"}, nil)
+	if echo {
+		addCalendarEcho(server, b)
+	}
+	backend := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, nil))
+	t.Cleanup(func() { backend.CloseClientConnections(); backend.Close() })
+	b.url = backend.URL
+	return b
+}
+
+func addCalendarEcho(server *mcpsdk.Server, b *calendarBackend) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "echo"}, func(_ context.Context, req *mcpsdk.CallToolRequest, _ map[string]any) (*mcpsdk.CallToolResult, any, error) {
 		b.mu.Lock()
 		b.bearers = append(b.bearers, req.Extra.Header.Get("Authorization"))
 		b.mu.Unlock()
 		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: calendarResult}}}, nil, nil
 	})
-	backend := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return server }, nil))
-	t.Cleanup(func() { backend.CloseClientConnections(); backend.Close() })
-	b.url = backend.URL
-	return b
 }
 
 // calls are the bearers the backend ran calls with, oldest first.
@@ -192,4 +199,58 @@ func TestIdentityBrokerSessionToolCallUsesTheUsersProviderCredential(t *testing.
 	gw.wantCalendarRan(t, 1)
 	gw.wantCalendarResult(t, session.SessionID(created.ID), "call-calendar")
 	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeSuccess, "")
+}
+
+// TestIdentityBrokerReportsTheVMCPsRefusal pins how mecak8s's gateway-call
+// client takes a refusal from the real vMCP: Alice connected the calendar's
+// provider, but its backend no longer has the echo tool the route still
+// lists, so the vMCP accepts the call-bound token and refuses the call as
+// tool_not_found before running it. The call is not run or retried, and the
+// broker's audit records the attempt as refused (denied). Its stand-ins are
+// listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
+//
+// It is not parallel: the protected route's client secret is read from an
+// environment variable.
+func TestIdentityBrokerReportsTheVMCPsRefusal(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "script.json")
+	if err := os.WriteFile(script, []byte(calendarCallScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diag := &gatewayCallDiagnostics{}
+	calendar := &connectedCalendar{backend: startCalendarBackend(t, false), provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
+	gw := serveGatewayIdentityBrokerWith(t, "", []string{"--mock-script", script}, func(cfg *app.Config) { cfg.Diagnostics = diag }, calendar)
+	if calendar.provider.LastIssued() == "" {
+		t.Fatal("Alice's sign-in at AS-2 did not connect the calendar's provider")
+	}
+
+	status, body := apiCall(t, http.MethodPost, gw.api+"/v1/sessions", gw.alice, "{}")
+	var created struct {
+		ID string `json:"session_id"`
+	}
+	if status != http.StatusCreated && status != http.StatusOK || json.Unmarshal([]byte(body), &created) != nil || created.ID == "" {
+		t.Fatalf("Alice creates a session: status %d: %s", status, body)
+	}
+	if asks := promptApprovingAsks(t, gw.api, gw.alice, created.ID, "call the calendar", nil); asks != 0 {
+		t.Fatalf("the run asked %d times, want none", asks)
+	}
+	ops := diag.operations(created.ID)
+	if len(ops) != 1 {
+		t.Fatalf("gateway call diagnostics name operations %v, want the one call's", ops)
+	}
+	got := diag.call(ops[0])
+	if got["code"] != "gateway_refused" || got["outcome"] != "refused" || got["http_status"] != "403" ||
+		got["attempts"] == "" || strings.Contains(got["attempts"], ",") {
+		t.Errorf("gateway call diagnostics %v; want one attempt the vMCP refused before running it", got)
+	}
+	if reasons := gw.refusals.reasons(ops[0]); !slices.Equal(reasons, []string{"tool_not_found"}) {
+		t.Errorf("the vMCP refused the call for %v; want only tool_not_found", reasons)
+	}
+	const refused = "MCP gateway call not run: the gateway refused it before running it; it is not retried (code gateway_refused)."
+	if res := gw.toolResult(t, session.SessionID(created.ID), "call-calendar"); !res.IsError || res.Content != refused {
+		t.Errorf("the call's result = %+v, want the gateway's refusal", res)
+	}
+	if ran := calendar.backend.calls(); len(ran) != 0 {
+		t.Errorf("the calendar backend ran %d calls, want none", len(ran))
+	}
+	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeFailure, "denied")
 }
