@@ -425340,6 +425340,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796117423033,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d88bc811438660af62e94f20fa0cb59ed2902519",
+          "message": "test(identityharness): build as1servertest's fault transport on identityharness's (#3078)\n\nCo-authored-by: Chris Burns <chrisburns@Chriss-MacBook-Pro-2.local>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T10:35:19Z",
+          "tree_id": "7f87869214c9c726a5318a666b89b14a8b96d9f3",
+          "url": "https://github.com/stacklok/mecatl/commit/d88bc811438660af62e94f20fa0cb59ed2902519"
+        },
+        "date": 1796122116313,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -613378,6 +613412,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796122111511,
+  "lastUpdate": 1796122117384,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
