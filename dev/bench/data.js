@@ -471444,6 +471444,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796117428591,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d88bc811438660af62e94f20fa0cb59ed2902519",
+          "message": "test(identityharness): build as1servertest's fault transport on identityharness's (#3078)\n\nCo-authored-by: Chris Burns <chrisburns@Chriss-MacBook-Pro-2.local>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-01T10:35:19Z",
+          "tree_id": "7f87869214c9c726a5318a666b89b14a8b96d9f3",
+          "url": "https://github.com/stacklok/mecatl/commit/d88bc811438660af62e94f20fa0cb59ed2902519"
+        },
+        "date": 1796122122032,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13421,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12915,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680.5,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -613412,6 +613451,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796122117384,
+  "lastUpdate": 1796122123211,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
