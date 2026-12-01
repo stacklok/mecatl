@@ -294,7 +294,7 @@ func TestReportCallJoinsAfterTheSessionCloses(t *testing.T) {
 func TestReportCallListingAttemptsAreNotReported(t *testing.T) {
 	f := newReportFixture(t)
 	req := callRequest(f.s.ID, f.cred)
-	req.Method, req.Tool, req.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+	req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 	auth, err := f.authorize(req)
 	if err != nil {
 		t.Fatalf("AuthorizeCall tools/list: %v", err)

@@ -123,6 +123,6 @@ func callRequest(id string, credential identitybroker.Token) identitybroker.Auth
 	return identitybroker.AuthorizeCallRequest{
 		SessionID: id, Credential: credential, OperationID: "op-1", RunID: "R42", RunOwner: testOwner,
 		Method: identitybroker.MethodToolsCall, Server: "github", Tool: "github.pull_request_read",
-		ArgumentsSHA256: strings.Repeat("ab", 32),
+		ArgumentsSHA256: strings.Repeat("ab", 32), ToolCallID: "toolu_1",
 	}
 }

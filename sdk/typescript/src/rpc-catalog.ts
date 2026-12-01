@@ -433,7 +433,14 @@ const rpcCatalogRows = [
     shape: "unary",
     backingService: "GetTranscript",
     grpc: grpc(HarnessService.method.getSessionTranscript),
-    http: http("GET", "/v1/sessions/{id}/transcript", ["id=session_id"], [], "none", "json"),
+    http: http(
+      "GET",
+      "/v1/sessions/{id}/transcript",
+      ["id=session_id"],
+      ["incarnation", "tool_call_id"],
+      "none",
+      "json",
+    ),
   }),
   rpc({
     key: "HarnessService.SetMode",

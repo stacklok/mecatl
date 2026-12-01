@@ -1387,6 +1387,8 @@ conversation is requested.
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
 | `session_id` | `string` |  |  |  |
+| `incarnation` | `string` |  |  | incarnation, when set, is the session incarnation an audit record names, exactly as its agent_instance_ref subject; any other value is INVALID_ARGUMENT. When the session now has another incarnation, as when it was deleted and created again under its ID, the response carries no messages and point.status is &#34;other_incarnation&#34;. Advertised by the transcript_point feature; an older server ignores it. |
+| `tool_call_id` | `string` |  |  | tool_call_id, when set, asks for the point in the transcript where the session&#39;s agent made this tool call, as an audit record&#39;s transcript_point names it. It requires incarnation, since tool call IDs can repeat in a conversation saved later under the same session ID. Advertised by the transcript_point feature. |
 
 
 
@@ -1405,6 +1407,7 @@ continuations are omitted, while a successful empty projection is complete.
 | `activity` | `ActivityReplayStatus` |  |  | activity reports the separate, optional, non-authoritative replay plane. |
 | `kind` | `string` |  |  | kind and relationship come from the same authoritative snapshot as messages. |
 | `relationship` | `SessionRelationship` |  |  |  |
+| `point` | `TranscriptPoint` |  |  | point locates the tool call the request named, or reports that its incarnation is not the session&#39;s; absent when the request named neither, or named only an incarnation that matches. |
 
 
 
@@ -3788,6 +3791,20 @@ session.ToolResult.
 | `is_error` | `bool` |  |  | is_error reports whether the tool failed. |
 | `blocks` | `ContentBlock` | repeated |  | blocks are the typed content blocks (text/image/audio/resource-link/ embedded-resource/structured-content) mirroring session.ToolResult.Parts. Both content and blocks may be present; consumers prefer blocks when non-empty, falling back to content. |
 | `structured_content` | `string` |  |  | structured_content is the JSON-stringified structured payload (the TextContent mirror of a structured-content block). |
+
+
+
+
+#### `mecatl.v1.TranscriptPoint`
+
+TranscriptPoint locates the tool call a GetSessionTranscriptRequest named.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `tool_call_id` | `string` |  |  | tool_call_id is the requested tool call, or empty when only an incarnation was checked. |
+| `status` | `string` |  |  | status is where the call was found, as an open string; tolerate an unknown value rather than treating it as an error: &#34;transcript&#34;: messages[message_index] made the call; &#34;compaction_archive&#34;: compaction removed it from the transcript, and archived_messages[message_index] made the call; &#34;not_kept&#34;: neither the transcript nor a compaction archive the server can follow holds it. An event log that fails to read returns INTERNAL instead, to retry; &#34;other_incarnation&#34;: the session has another incarnation, so the response shows no conversation; &#34;ambiguous&#34;: more than one message the server can see made a call with this ID, so the reference names none of them. |
+| `message_index` | `int32` |  |  | message_index is the index of the message that made the call, in messages or archived_messages as status says; zero otherwise. JSON omits a zero index, so an absent message_index means 0. |
+| `archived_messages` | `ConversationMessage` | repeated |  | archived_messages are the human-display projection of the compaction archive that holds the call, for status &#34;compaction_archive&#34; only. The archive comes from the optional event log, which is not authoritative, and is followed only where that log is deleted with its session. |
 
 
 

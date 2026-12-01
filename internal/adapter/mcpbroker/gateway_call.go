@@ -63,6 +63,16 @@ func operationID(root, acting string, call session.ToolCallID) string {
 	return "op_" + base64.RawURLEncoding.EncodeToString(sum[:])[:32]
 }
 
+// transcriptToolCallID is the tool call ID a gateway call reports for its
+// transcript point: the model's ID, or none when the broker could not record
+// it, so an odd ID leaves the point unavailable rather than failing the call.
+func transcriptToolCallID(call session.ToolCallID) string {
+	if !session.ValidToolCallID(call) {
+		return ""
+	}
+	return string(call)
+}
+
 // hashArguments is the argument hash the gateway call's wire is checked
 // against.
 func hashArguments(args json.RawMessage) (string, error) {
@@ -233,6 +243,7 @@ func (g *gatewayCall) request(cred agentcredential.Credential, rejectedAttemptID
 		SessionID:         cred.BrokerSessionID,
 		Credential:        cred.Token,
 		OperationID:       g.op,
+		ToolCallID:        transcriptToolCallID(g.call.ID),
 		RunID:             g.agentRun.ID,
 		DelegationID:      g.delegationID,
 		RunOwner:          g.agentRun.Owner,

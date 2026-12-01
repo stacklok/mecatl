@@ -451,7 +451,7 @@ func TestAuthorizeCallGetsOneGatewayTokenPerCall(t *testing.T) {
 func TestAuthorizeCallListNeedsNoToolOrHash(t *testing.T) {
 	f := newPerCall(t)
 	req := callRequest(f.s.ID, f.cred)
-	req.Method, req.Tool, req.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+	req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 	if got, err := f.authorize(req); err != nil || got.GatewayToken.IsZero() {
 		t.Fatalf("a tools/list = %v, %v; want a gateway token", got, err)
 	}
@@ -1279,7 +1279,7 @@ func TestAuthorizeCallRejectedTokenRetry(t *testing.T) {
 	}{
 		{"operation ID", func(r *identitybroker.AuthorizeCallRequest) { r.OperationID = "op-2" }},
 		{"method", func(r *identitybroker.AuthorizeCallRequest) {
-			r.Method, r.Tool, r.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+			r.Method, r.Tool, r.ArgumentsSHA256, r.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 		}},
 		// The tool keeps its server's name, so the call passes check 7 and
 		// reaches the rejected attempt.
@@ -1288,6 +1288,7 @@ func TestAuthorizeCallRejectedTokenRetry(t *testing.T) {
 		}},
 		{"tool", func(r *identitybroker.AuthorizeCallRequest) { r.Tool = "github.issue_write" }},
 		{"arguments hash", func(r *identitybroker.AuthorizeCallRequest) { r.ArgumentsSHA256 = strings.Repeat("cd", 32) }},
+		{"tool call ID", func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "toolu_2" }},
 		{"agent", func(r *identitybroker.AuthorizeCallRequest) {
 			r.Credential, r.RunID, r.DelegationID = child.Credential, "R43", "D1"
 		}},

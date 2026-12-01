@@ -183,6 +183,7 @@ const HookModified HookDecision = "modified"
 const MaxMediaBytes untyped int = 10485760
 const MaxPromptMediaBytes untyped int = 20971520
 const MaxPromptMediaParts untyped int = 16
+const MaxToolCallIDBytes untyped int = 256
 const MaxToolResultBytes untyped int = 20971520
 const MaxToolResultTextBytes untyped int = 25600
 const MediaAudio MediaKind = "audio"
@@ -342,6 +343,7 @@ func ToValidUTF8(s string) string
 func ToolBlockText(b Content) string
 func ValidActivity(a ActivityState) ActivityState
 func ValidAuthorizationID(value string) bool
+func ValidToolCallID(id ToolCallID) bool
 func ValidWorkspaceEnrollmentToolNames(names []string) bool
 func ValidateJSON(schema json.RawMessage, payload json.RawMessage) error
 func ValidateMediaParts(parts []Content) error

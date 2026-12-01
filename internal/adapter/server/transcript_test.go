@@ -164,7 +164,7 @@ func TestSessionContinuityUX_Scenario3_AuthoritativeTranscript(t *testing.T) {
 	}
 	store.resetCounts()
 
-	got, err := svc.GetTranscript(ctx, sess.ID)
+	got, err := svc.GetTranscript(ctx, sess.ID, server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestTranscriptProjectionHasIndependentMessageSlice(t *testing.T) {
 		t.Fatalf("SeedHistory: %v", err)
 	}
 	store := &samePointerTranscriptStore{session: sess}
-	got, err := newTranscriptService(t, store, nil, false, &atomic.Int32{}, nil).GetTranscript(ctx, sess.ID)
+	got, err := newTranscriptService(t, store, nil, false, &atomic.Int32{}, nil).GetTranscript(ctx, sess.ID, server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestTranscriptOmitsOnlyProvenHarnessControlContinuations(t *testing.T) {
 	}
 
 	svc := newTranscriptService(t, base, nil, false, &atomic.Int32{}, nil)
-	got, err := svc.GetTranscript(ctx, sess.ID)
+	got, err := svc.GetTranscript(ctx, sess.ID, server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestTranscriptAllHarnessControlContinuationsIsCompleteAndEmpty(t *testing.T
 		t.Fatalf("Save: %v", err)
 	}
 
-	got, err := newTranscriptService(t, base, nil, false, &atomic.Int32{}, nil).GetTranscript(ctx, sess.ID)
+	got, err := newTranscriptService(t, base, nil, false, &atomic.Int32{}, nil).GetTranscript(ctx, sess.ID, server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestTranscriptBackendErrorsAreRedacted(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	got, err := svc.GetTranscript(context.Background(), "opaque-id")
+	got, err := svc.GetTranscript(context.Background(), "opaque-id", server.TranscriptReference{})
 	if got != nil || !errors.Is(err, server.ErrInternal) {
 		t.Fatalf("GetTranscript = (%v, %v), want nil internal error", got, err)
 	}
@@ -338,7 +338,7 @@ func TestTranscriptAbsenceIsNotEmptySuccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newTranscriptService(t, tc.store, nil, false, &atomic.Int32{}, nil)
-			got, err := svc.GetTranscript(ctx, "absent")
+			got, err := svc.GetTranscript(ctx, "absent", server.TranscriptReference{})
 			if got != nil || !errors.Is(err, tc.want) {
 				t.Fatalf("GetTranscript = (%v, %v), want nil and %v", got, err, tc.want)
 			}
@@ -362,7 +362,7 @@ func TestSessionContinuityUX_TranscriptOwnershipIsCheckedOnSingleLoad(t *testing
 	store.resetCounts()
 	svc := newTranscriptService(t, store, nil, true, &atomic.Int32{}, nil)
 
-	got, err := svc.GetTranscript(session.WithPrincipal(ctx, bob), sess.ID)
+	got, err := svc.GetTranscript(session.WithPrincipal(ctx, bob), sess.ID, server.TranscriptReference{})
 	if got != nil || !errors.Is(err, server.ErrNotFound) {
 		t.Fatalf("GetTranscript as non-owner = (%v, %v), want nil, not found", got, err)
 	}
@@ -456,7 +456,7 @@ func TestTranscriptOwnershipModeConcealsLoadFailure(t *testing.T) {
 	missingID := session.SessionID("missing")
 
 	for _, id := range []session.SessionID{missingID, foreignID} {
-		got, getErr := svc.GetTranscript(bobCtx, id)
+		got, getErr := svc.GetTranscript(bobCtx, id, server.TranscriptReference{})
 		if got != nil || !errors.Is(getErr, server.ErrNotFound) {
 			t.Fatalf("GetTranscript(%q) = (%v, %v), want nil not found", id, got, getErr)
 		}
@@ -570,7 +570,7 @@ func TestInvariant_event_replay_never_attests_model_context(t *testing.T) {
 	reads := &atomic.Int32{}
 	svc := newTranscriptService(t, base, brokenActivityLog{reads: reads}, false, &atomic.Int32{}, nil)
 
-	transcript, err := svc.GetTranscript(ctx, sess.ID)
+	transcript, err := svc.GetTranscript(ctx, sess.ID, server.TranscriptReference{})
 	if err != nil {
 		t.Fatalf("GetTranscript: %v", err)
 	}

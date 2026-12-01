@@ -226,12 +226,55 @@ func TestAnOwnershipCheckReferencesItsRequest(t *testing.T) {
 	}
 }
 
+// TestADeletionNamesItsSessionAndCause pins that a deleted host session is
+// recorded with its incarnation, kind, and cause, and with the API request
+// that deleted it when one did; a sweep's delete serves no request.
+func TestADeletionNamesItsSessionAndCause(t *testing.T) {
+	r, buf, _ := newRecorder(t)
+	req := r.APIRequest(Request{Transport: "http", Method: "POST", Outcome: audit.OutcomeSuccess, Owner: owner})
+	r.SessionDeleted(WithRequest(t.Context(), req), SessionDeletion{
+		HostSessionID: "sess-1", Incarnation: "inc-1", Kind: "main", Owner: owner, Cause: DeletionOwner,
+	})
+	r.SessionDeleted(t.Context(), SessionDeletion{
+		HostSessionID: "sched--1", Incarnation: "inc-2", Kind: "scheduled", Owner: owner, Cause: DeletionRetention, RetentionReason: "age",
+	})
+	lines := written(t, r, buf)
+	if len(lines) != 3 {
+		t.Fatalf("%d lines, want the request and two deletions", len(lines))
+	}
+	for i, want := range []map[string]any{
+		{"version": TypeSessionDeleted + "/1", "incarnation": "inc-1", "kind": "main", "cause": DeletionOwner, "api_request": req},
+		{"version": TypeSessionDeleted + "/1", "incarnation": "inc-2", "kind": "scheduled", "cause": DeletionRetention, "retention_reason": "age"},
+	} {
+		l := lines[i+1]
+		target, _ := l["target"].(map[string]any)
+		data, _ := l["data"].(map[string]any)
+		subjects, _ := l["subjects"].(map[string]any)
+		name := []string{"sess-1", "sched--1"}[i]
+		// The owner comes from the stored session, not a token verified for
+		// the deletion.
+		if mark := extra(t, l)[auditsink.ExtraProvenance].(map[string]any)["owner_id"]; mark != string(ib.ProvenanceReportedByMecak8s) {
+			t.Errorf("deletion %d owner provenance %v, want reported:mecak8s", i, mark)
+		}
+		if l["type"] != TypeSessionDeleted || l["outcome"] != audit.OutcomeSuccess || target["type"] != "session" || target["name"] != name ||
+			subjects["owner_id"] != owner.Subject || len(data) != len(want) {
+			t.Errorf("deletion %d = %v", i, l)
+		}
+		for k, v := range want {
+			if data[k] != v {
+				t.Errorf("deletion %d data[%s] = %v, want %v", i, k, data[k], v)
+			}
+		}
+	}
+}
+
 func TestANilRecorderRecordsNothing(t *testing.T) {
 	var r *Recorder
 	if id := r.APIRequest(Request{Outcome: audit.OutcomeSuccess}); id != "" {
 		t.Fatalf("nil recorder returned %q", id)
 	}
 	r.SessionOwnership(WithRequest(t.Context(), "rec_x"), "s", true)
+	r.SessionDeleted(t.Context(), SessionDeletion{HostSessionID: "s", Cause: DeletionOwner})
 	r.Close(t.Context())
 }
 
@@ -402,9 +445,10 @@ func TestEventsUseOnlyTheProfilesSubjectKeys(t *testing.T) {
 	})
 	r.APIRequest(Request{Transport: "http", Method: "GET", Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
 	r.SessionOwnership(session.WithPrincipal(WithRequest(t.Context(), admitted), owner), "sess-1", false)
+	r.SessionDeleted(t.Context(), SessionDeletion{HostSessionID: "sess-1", Cause: DeletionRetention})
 	lines := written(t, r, buf)
-	if len(lines) != 3 {
-		t.Fatalf("%d lines, want 3", len(lines))
+	if len(lines) != 4 {
+		t.Fatalf("%d lines, want 4", len(lines))
 	}
 	for _, l := range lines {
 		typ, _ := l["type"].(string)
@@ -422,7 +466,11 @@ func TestEventsUseOnlyTheProfilesSubjectKeys(t *testing.T) {
 		for _, k := range keys {
 			mark := provenance[k]
 			_, present := subjects[k]
-			if (present && mark != string(ib.ProvenanceVerified)) || (!present && mark != string(ib.ProvenanceUnavailable)) {
+			wantPresent := string(ib.ProvenanceVerified)
+			if storedSubjects[typ] {
+				wantPresent = string(ib.ProvenanceReportedByMecak8s)
+			}
+			if (present && mark != wantPresent) || (!present && mark != string(ib.ProvenanceUnavailable)) {
 				t.Errorf("%s subject %q present=%v marked %v", typ, k, present, mark)
 			}
 		}

@@ -120,7 +120,7 @@ func decision() *ib.DecisionRecord {
 		Agent: agent, AgentID: "ag_7hq2x9", AgentInstance: "inc-2", RegistrationRecord: "rec_reg",
 		RunID: "R42", DelegationID: "D42", DelegationRecord: "rec_del", RunOwner: owner,
 		OperationID: "op-pr42-001", AttemptID: "att-1", Method: "tools/call", Server: "github", Tool: "pull_request_read",
-		ArgumentsSHA256: "abc123", Ceiling: "github:[pull_request_read]",
+		ToolCallID: "toolu_pr42", ArgumentsSHA256: "abc123", Ceiling: "github:[pull_request_read]",
 		IDJAG:          ib.CredentialRef{Issuer: "https://as1.example.com", ID: "jag-pr42-001"},
 		GatewayToken:   ib.CredentialRef{Issuer: "https://as2.example.com", ID: "access-pr42-001"},
 		CallEntryCheck: ib.CallEntryEqual,
@@ -438,7 +438,7 @@ var dataKeys = map[string][]string{
 	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
 	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "id_jag", "expires_at", "lineage"},
-	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage"},
+	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
@@ -873,6 +873,50 @@ func TestAToolListingTargetsItsServer(t *testing.T) {
 	want := map[string]string{"type": "server", "method": "tools/list", "server": "github"}
 	if !maps.Equal(ev.Target, want) {
 		t.Fatalf("target %v, want %v", ev.Target, want)
+	}
+}
+
+// TestADecisionNamesItsTranscriptPoint pins that a tool-call decision
+// names the tool call mecak8s reported, marked as reported, and a tools/list
+// decision names none (audit.md, "Transcript point").
+func TestADecisionNamesItsTranscriptPoint(t *testing.T) {
+	ev, err := auditsink.Event(decision(), origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		TranscriptPoint map[string]string `json:"transcript_point"`
+	}
+	if err := json.Unmarshal(*ev.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"tool_call_id": "toolu_pr42", "provenance": string(ib.ProvenanceReportedByMecak8s)}
+	if !maps.Equal(data.TranscriptPoint, want) {
+		t.Fatalf("transcript_point %v, want %v", data.TranscriptPoint, want)
+	}
+
+	unnamed := decision()
+	unnamed.ToolCallID = ""
+	ev, err = auditsink.Event(unnamed, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.TranscriptPoint = nil
+	if err := json.Unmarshal(*ev.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"provenance": string(ib.ProvenanceUnavailable)}; !maps.Equal(data.TranscriptPoint, want) {
+		t.Fatalf("a tools/call naming no tool call has transcript_point %v, want %v", data.TranscriptPoint, want)
+	}
+
+	list := decision()
+	list.Method, list.Tool, list.ToolCallID = ib.MethodToolsList, "", ""
+	ev, err = auditsink.Event(list, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(*ev.Data), "transcript_point") {
+		t.Fatalf("a tools/list decision names a transcript point: %s", *ev.Data)
 	}
 }
 

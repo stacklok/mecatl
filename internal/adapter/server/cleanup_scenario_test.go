@@ -108,7 +108,7 @@ func TestMaintenanceMutationCapabilityRequiresProvenExclusion(t *testing.T) {
 		if err != nil || len(page.Sessions) != 1 {
 			t.Fatalf("metadata page = %+v, %v", page, err)
 		}
-		if err := svc.DeleteSessionForRetentionCandidate(ctx, page.Sessions[0]); !errors.Is(err, ErrMaintenanceExclusionUnavailable) {
+		if err := svc.DeleteSessionForRetentionCandidate(ctx, page.Sessions[0], "age"); !errors.Is(err, ErrMaintenanceExclusionUnavailable) {
 			t.Fatalf("automatic retention delete = %v, want ErrMaintenanceExclusionUnavailable", err)
 		}
 		if _, err := store.Load(ctx, "remote-no-lease"); err != nil {

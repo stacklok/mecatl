@@ -565,7 +565,7 @@ func TestGatewayCallSendsTokenAndMeta(t *testing.T) {
 	op := operationID(gatewayTestSession, gatewayTestSession, "call-1")
 	reqs := f.auth.calls()
 	want := identitybroker.AuthorizeCallRequest{
-		SessionID: "bs_test", OperationID: op, RunID: gatewayTestRun,
+		SessionID: "bs_test", OperationID: op, ToolCallID: "call-1", RunID: gatewayTestRun,
 		RunOwner: gatewayTestOwner,
 		Method:   identitybroker.MethodToolsCall, Server: "github", Tool: gatewayTestRouted,
 		ArgumentsSHA256: testHash(t, gatewayTestArgs),
@@ -1589,5 +1589,23 @@ func TestGatewayCallTokenReusedIsNotRetried(t *testing.T) {
 				t.Fatalf("Claim = %v, want the call kept as possibly run", err)
 			}
 		})
+	}
+}
+
+// TestAnOddToolCallIDLeavesTheTranscriptPointUnavailable pins that a model's
+// tool call ID the broker cannot record is not sent, so the call goes ahead
+// with its transcript point unavailable instead of being refused.
+func TestAnOddToolCallIDLeavesTheTranscriptPointUnavailable(t *testing.T) {
+	for id, want := range map[session.ToolCallID]string{
+		"toolu_01": "toolu_01",
+		"call 1":   "",
+		"call\x01": "",
+		"":         "",
+		session.ToolCallID(strings.Repeat("a", 257)): "",
+		session.ToolCallID(strings.Repeat("a", 256)): strings.Repeat("a", 256),
+	} {
+		if got := transcriptToolCallID(id); got != want {
+			t.Errorf("transcriptToolCallID(%q) = %q, want %q", id, got, want)
+		}
 	}
 }

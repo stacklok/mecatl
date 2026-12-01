@@ -417,7 +417,22 @@ func toProtoTranscript(t *SessionTranscript) *mecatlv1.GetSessionTranscriptRespo
 			Complete:      t.Activity.Complete,
 			Authoritative: t.Activity.Authoritative,
 		},
+		Point: toProtoTranscriptPoint(t.Point),
 	}
+}
+
+// toProtoTranscriptPoint maps p; nil when the read named no point.
+func toProtoTranscriptPoint(p *TranscriptPoint) *mecatlv1.TranscriptPoint {
+	if p == nil {
+		return nil
+	}
+	out := &mecatlv1.TranscriptPoint{
+		ToolCallId: valid(string(p.ToolCallID)), Status: p.Status, MessageIndex: int32(p.MessageIndex), //nolint:gosec // bounded by the message count
+	}
+	for _, m := range p.ArchivedMessages {
+		out.ArchivedMessages = append(out.ArchivedMessages, toProtoTranscriptMessage(m))
+	}
+	return out
 }
 
 // toProtoTranscriptMessage deliberately excludes provider-private replay state.

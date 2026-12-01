@@ -651,6 +651,38 @@ returns `UNIMPLEMENTED`; inventory is empty when the store does not implement
 `PrunableStore`. Neither method has a `ServerCapabilities` bit, so clients
 discover support through these results.
 
+### Transcript at an audit reference
+
+`GetSessionTranscript` returns the owned session's current conversation. To
+open the point an identity-broker audit record references, also send the
+record's `incarnation` and `tool_call_id`. The incarnation may be sent alone
+to check it; a `tool_call_id` without it returns `INVALID_ARGUMENT`, because
+tool-call IDs can repeat in a conversation saved later under the same session
+ID. The response's `point.status` says where the call is; treat an unknown
+value as not found. A matching incarnation sent alone returns no `point`:
+
+|`status`|Meaning|
+|-|-|
+|`transcript`|`messages[point.message_index]` made the call.|
+|`compaction_archive`|Compaction removed the call, and `point.archived_messages[point.message_index]` made it. The archive comes from the durable event log, which is not authoritative.|
+|`not_kept`|Neither the transcript nor a compaction archive the server can follow holds the call. The server follows archives only where the event log is deleted with its session: the JSONL and Redis session stores, not the in-memory store or a separate event-log driver. A helper session keeps no archive.|
+|`other_incarnation`|The session was deleted and created again under the same ID. The response carries no messages.|
+|`ambiguous`|More than one message the server can see made a call with this ID, so the reference names none of them. `point.message_index` is unset.|
+
+Clients **MUST** require `transcript_point` in
+`GetCompatibilityInfo.features` before sending either field: an older server
+ignores them and returns the whole transcript with no `point`. Send
+`incarnation` exactly as the audit record names it, as the `agent_instance_ref`
+subject of the agent's registration record, and `tool_call_id` as printable
+text without spaces, at most 256 bytes; anything else returns
+`INVALID_ARGUMENT`. A read with a `tool_call_id` reads the session's
+compaction archives. If the event log fails to read, the read returns
+`INTERNAL` rather than `not_kept`, so retry it. If it keeps failing, a record
+in the session's event log cannot be read and the log needs repair; a read
+without a reference still returns the transcript. Ownership is unchanged: another caller gets `NOT_FOUND`,
+as without a reference. [Follow a call to its transcript](/operating/mecak8s/identity-and-client-access.md#read-the-records)
+shows where the reference comes from.
+
 ## The terminal UI (`mecatui`)
 
 `mecatui` uses the same gRPC `Converse` stream as other clients. It builds to
