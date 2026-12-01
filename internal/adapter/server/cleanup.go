@@ -432,7 +432,7 @@ func (s *Service) ApplySessionCleanup(ctx context.Context, token string) (Cleanu
 			break
 		}
 		job.Processed++
-		reason := cleanupDeletionReason(s.DeleteSessionForRetentionCandidate(ctx, candidate.metadata))
+		reason := cleanupDeletionReason(s.DeleteSessionForRetentionCandidate(ctx, candidate.metadata, candidate.Reason))
 		recordCleanupOutcome(&job, candidate, reason)
 		job.State = cleanupStateRunning
 		s.rememberCleanupJob(job)

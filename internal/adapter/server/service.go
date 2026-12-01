@@ -4655,6 +4655,8 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, sess.ID, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
+			// Another path deleted the record and recorded why; this one
+			// only closes the broker session (sessionRecordGone).
 			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted session reference: %v", ErrInternal, confirmErr)
@@ -4677,7 +4679,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, sess)
+	s.sessionRecordGone(ctx, sess, apiaudit.DeletionOwner, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: session deleted but reference confirmation must be retried", ErrInternal)
 	}
@@ -4703,8 +4705,10 @@ var (
 // DeleteSessionForRetentionCandidate removes one exact planner candidate while
 // keeping the mandatory maintenance/run-entry lease exclusions held through the
 // backend's atomic final metadata comparison and family deletion. Automatic and
-// manual retention intentionally use the same exclusion posture.
-func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candidate port.SessionDiscoveryMeta) error {
+// manual retention intentionally use the same exclusion posture. reason is the
+// limit the planner selected the candidate by (sessionretention.ReasonAge or
+// ReasonCap); the deletion's audit record names it.
+func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candidate port.SessionDiscoveryMeta, reason string) error {
 	unlock := s.runEntryMu.lock(candidate.ID)
 	defer unlock()
 	deleter, ok := s.cfg.Store.(port.ConditionalPrunableStore)
@@ -4755,7 +4759,7 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, sess)
+	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, reason)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -4824,6 +4828,8 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	defer unlockBroker()
 	if err := s.deleteSessionFamily(ctx, id, prunable); err != nil {
 		if errors.Is(err, port.ErrSessionNotFound) {
+			// Another path deleted the record and recorded why; this one
+			// only closes the broker session (sessionRecordGone).
 			s.closeIdentityBrokerSession(ctx, sess)
 			if confirmErr := s.confirmReferenceDelete(ctx, referenceDelete); confirmErr != nil {
 				return fmt.Errorf("%w: confirm deleted retention reference: %v", ErrInternal, confirmErr)
@@ -4843,7 +4849,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.closeIdentityBrokerSession(ctx, sess)
+	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}

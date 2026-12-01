@@ -439,6 +439,7 @@ func (c *Client) ResolvePendingApproval(ctx context.Context, approval PendingApp
 		SessionId: approval.SessionID, ExpectedRunId: approval.RunID, AskId: approval.AskID, Verdict: wireVerdict,
 	})
 	if err != nil {
+		c.noteRunEntryFailure(approval.SessionID, err)
 		return pendingApprovalControlFailure(err)
 	}
 	c.noteOpened(approval.SessionID)

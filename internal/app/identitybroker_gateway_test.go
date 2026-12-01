@@ -70,7 +70,7 @@ func wantAct(agentID string) map[string]any {
 // makes AS-2 trust AS-1 and signs Alice in at AS-2, so AS-2 resolves her.
 func buildWithRealAS1(t *testing.T, trustAS1 bool, gateways []identitybroker.GatewayEntry, edit func(*Config)) *gatewayBuild {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, as1servertest.IssueIDJAGs(brokerconfigtest.TrustDomain, as2TestIssuer, as2TestIssuer+"/mcp"))
 	access := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
 	as1HTTP := a.HTTPClient()
@@ -204,7 +204,7 @@ func (g *gatewayBuild) call(s identitybroker.Session, cred identitybroker.Token)
 	return identitybroker.AuthorizeCallRequest{
 		SessionID: s.ID, Credential: cred, OperationID: "op-1", RunID: "R42", RunOwner: g.owner(),
 		Method: identitybroker.MethodToolsCall, Server: gatewayTestServer, Tool: "calendar.list_events",
-		ArgumentsSHA256: strings.Repeat("ab", 32),
+		ArgumentsSHA256: strings.Repeat("ab", 32), ToolCallID: "toolu_1",
 	}
 }
 
@@ -692,7 +692,7 @@ func TestHostedAS1IssuesTheGatewaysIDJAGs(t *testing.T) {
 // test sets only on AS-1; without AS-2's client it trusts none. The two
 // private-address settings differ, so each reaches only its own request.
 func TestHostedAS1ComposesAS2sTrust(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	for name, tc := range map[string]struct {
 		gateways []identitybroker.GatewayEntry
 		client   bool
@@ -740,7 +740,7 @@ func TestHostedAS1ComposesAS2sTrust(t *testing.T) {
 // AS-1's keys from loopback fails startup unless private addresses are
 // allowed for that fetch.
 func TestHostedAS1KeysAtAPrivateAddressNeedTheSetting(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	cfg := entryBuild(t, brokerconfigtest.Options{HostedAS1: true, Gateways: embeddedEntry(gatewayTestServer)})
 	cfg.IdentityBrokerHostedAS1 = hostedAS1Config(t, h, "https://127.0.0.1:8443/as1")
 	trustHostedAS1ForSignIn(t, &cfg, h)
@@ -900,7 +900,7 @@ func buildWithHostedAS1(t *testing.T, gateways []identitybroker.GatewayEntry) *h
 // when non-nil.
 func buildWithHostedAS1Durations(t *testing.T, gateways []identitybroker.GatewayEntry, durations map[string]string, now func() time.Time) *hostedBuild {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	// The issuer names the listener the hosted AS-1 is served on once built.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1092,7 +1092,7 @@ func TestBuildFailsWhenAS1sActorTokenCheckCannotBind(t *testing.T) {
 		}
 	})
 	t.Run("already bound", func(t *testing.T) {
-		a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), as1servertest.IssueIDJAGs(brokerconfigtest.TrustDomain, as2TestIssuer, as2TestIssuer+"/mcp"))
+		a := as1servertest.Start(t, identityharness.New(t), as1servertest.IssueIDJAGs(brokerconfigtest.TrustDomain, as2TestIssuer, as2TestIssuer+"/mcp"))
 		cfg := Config{UseMock: true, NoSoul: true, NoShell: true, IdentityBroker: true, IdentityBrokerConfigFile: brokerconfigtest.Write(t, brokerconfigtest.Options{BrokerClientKey: a.Key}).Path,
 			IdentityBrokerAS1: &IdentityBrokerAS1{Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), HTTPClient: a.HTTPClient(), ActorTokens: a.Server}}
 		built, err := buildIsolated(t, t.Context(), cfg)

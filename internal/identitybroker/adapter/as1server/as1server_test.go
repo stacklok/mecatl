@@ -298,7 +298,7 @@ func verify(token string, keys map[string]*ecdsa.PublicKey) error {
 }
 
 func TestSignInIssuesAudienceTokenWithCompanyIdentity(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 
 	tokens := f.signIn(t, testAudience)
@@ -350,7 +350,7 @@ func mapsEqual(got, want map[string]any) bool {
 }
 
 func TestEveryPublicClientCanSignIn(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	second := PublicClient{ID: "studio", RedirectURIs: []string{"http://127.0.0.1:18474/callback"}}
 	f := startAS1(t, h, func(c *Config) { c.PublicClients = append(c.PublicClients, second) })
 
@@ -373,7 +373,7 @@ func TestSubjectClaimReachesTheUpstreamSubject(t *testing.T) {
 		"oid":     {claim: "oid", wantClaim: "oid", wantValue: identityharness.OID(identityharness.Alice)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := identityharness.New(t, identityharness.Options{})
+			h := identityharness.New(t)
 			f := startAS1(t, h, func(cfg *Config) { cfg.Upstream.SubjectClaim = c.claim })
 
 			_, claims := parse(t, f.signIn(t, testAudience).AccessToken)
@@ -389,7 +389,7 @@ func TestSubjectClaimReachesTheUpstreamSubject(t *testing.T) {
 // TestRootIssuerServesAtTheRoot hosts AS-1 at an issuer without a path: its
 // routes sit at the root, sign-in works, and the in-process client reaches it.
 func TestRootIssuerServesAtTheRoot(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1At(t, h, "", nil)
 
 	wantRoutes := []string{
@@ -443,7 +443,7 @@ func TestUpstreamCATrustIsSeparateFromPrivateAddresses(t *testing.T) {
 		t.Errorf("private addresses alone: CAFilePath %q AllowPrivateIPs %v", privateOnly.CAFilePath, privateOnly.AllowPrivateIPs)
 	}
 
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	cfg := testConfig(t, h, "https://as1.mecatl.test"+testIssuerPath)
 	cfg.Upstream.CAFile = ""
 	if server, err := New(t.Context(), cfg); err == nil {
@@ -490,7 +490,7 @@ func waitForStorages(t *testing.T, want int, when string) {
 // TestStorageIsReleased: ToolHive borrows AS-1's storage, so AS-1 closes it
 // when ToolHive's constructor fails and, once, when AS-1 closes.
 func TestStorageIsReleased(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	before := runningStorages()
 	cfg := testConfig(t, h, "https://as1.mecatl.test"+testIssuerPath)
 	cfg.Upstream.CAFile = ""
@@ -514,7 +514,7 @@ func TestStorageIsReleased(t *testing.T) {
 }
 
 func TestTokenForAnotherAudienceCarriesNoSubjectIdentifier(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 
 	_, claims := parse(t, f.signIn(t, otherAudience).AccessToken)
@@ -528,7 +528,7 @@ func TestTokenForAnotherAudienceCarriesNoSubjectIdentifier(t *testing.T) {
 }
 
 func TestRepeatedSignInKeepsSubject(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 
 	_, first := parse(t, f.signIn(t, testAudience).AccessToken)
@@ -545,7 +545,7 @@ func TestRepeatedSignInKeepsSubject(t *testing.T) {
 }
 
 func TestRefreshRotatesAndChecksResource(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 	signedIn := f.signIn(t, testAudience)
 	_, signedInClaims := parse(t, signedIn.AccessToken)
@@ -575,7 +575,7 @@ func TestRefreshRotatesAndChecksResource(t *testing.T) {
 }
 
 func TestSigningKeyFileSurvivesRestart(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	keyFile := h.WriteSigningKey(t, t.TempDir())
 	withKey := func(cfg *Config) { cfg.SigningKeyFile = keyFile }
 	before := startAS1(t, h, withKey)
@@ -596,7 +596,7 @@ func TestSigningKeyFileSurvivesRestart(t *testing.T) {
 // verifies against it, and a sign-in after the rotation is signed by the new
 // key.
 func TestOperatorKeySetIsStableAcrossRestartAndIncludesFallbacks(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	oldKey := h.WriteSigningKey(t, t.TempDir())
 	before := startAS1(t, h, func(cfg *Config) { cfg.SigningKeyFile = oldKey })
 	oldToken := before.signIn(t, testAudience).AccessToken
@@ -644,7 +644,7 @@ func TestOperatorKeySetIsStableAcrossRestartAndIncludesFallbacks(t *testing.T) {
 }
 
 func TestGeneratedSigningKeysDifferPerInstance(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 	token := f.signIn(t, testAudience).AccessToken
 	other := newTestServer(t, h, f.issuer, nil)
@@ -661,7 +661,7 @@ func TestGeneratedSigningKeysDifferPerInstance(t *testing.T) {
 }
 
 func TestServesOnlySignInRoutes(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 	client := h.HTTPClient()
 	origin := strings.TrimSuffix(f.issuer, testIssuerPath)
@@ -723,7 +723,7 @@ func TestServesOnlySignInRoutes(t *testing.T) {
 // endpoints AS-1 serves and drop every other endpoint ToolHive advertises,
 // with a Content-Length that matches the rewritten body.
 func TestDiscoveryOmitsUnroutedEndpoints(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f := startAS1(t, h, nil)
 	for _, doc := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
 		resp, err := h.HTTPClient().Get(f.issuer + doc)
@@ -780,7 +780,7 @@ func TestDiscoveryOmitsUnroutedEndpoints(t *testing.T) {
 // already in progress still completes, and finished sign-ins free capacity.
 func TestPendingSignInsAreCapped(t *testing.T) {
 	const limit = 3
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	var f *fixture
 	var filled atomic.Bool
 	// When the sign-in in progress approves its consent page, it holds one
@@ -853,7 +853,7 @@ func TestPendingCapReservesRoomPastConsent(t *testing.T) {
 }
 
 func TestInProcessClientServesOnlyTheIssuer(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	issuer := "https://as1.mecatl.test" + testIssuerPath
 	server := newTestServer(t, h, issuer, nil)
 	client := server.InProcessClient()

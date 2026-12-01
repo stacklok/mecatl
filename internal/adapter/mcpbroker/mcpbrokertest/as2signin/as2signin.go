@@ -40,15 +40,11 @@ const (
 	RedirectURI = "https://sign-in.example/callback"
 )
 
-// Store is an in-memory store for AS-2, for ToolHiveConfig.AuthStorage,
-// that tells how many users AS-2 recorded.
+// Store is an in-memory store for AS-2, for ToolHiveConfig.AuthStorage.
 type Store struct{ *storage.MemoryStorage }
 
 // NewStore returns an empty Store.
 func NewStore() Store { return Store{storage.NewMemoryStorage()} }
-
-// Users is how many users AS-2 recorded: one per user signed in at it.
-func (s Store) Users() int { return s.Stats().Users }
 
 // RegisterAtIdP registers AS-2 at issuer as a new client at h's IdP, with
 // AS-2's upstream callback as its redirect URI, and returns what AS-2's
@@ -66,27 +62,14 @@ func RegisterAtIdP(t testing.TB, h *identityharness.Harness, issuer string) (cli
 }
 
 // Provider starts a fake OAuth provider on loopback for a protected
-// upstream: it approves every authorization at once and issues an access
-// token for any code. Its endpoints let SignIn complete the provider legs
-// that follow the company IdP.
+// upstream: it approves every authorization at once and issues an hour's
+// access token for any code. Its endpoints let SignIn complete the provider
+// legs that follow the company IdP. It is a TokenProvider whose tokens no
+// test reads.
 func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/authorize":
-			q := r.URL.Query()
-			back := url.Values{"code": {rand.Text()}, "state": {q.Get("state")}}
-			//nolint:gosec // G710: a loopback test provider, redirecting back to the AS-2 under test as any OAuth provider does.
-			http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
-		case "/token":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": rand.Text(), "token_type": "Bearer", "expires_in": 3600})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	return server.URL + "/authorize", server.URL + "/token"
+	p := NewTokenProvider(t, time.Hour)
+	return p.AuthorizationEndpoint, p.TokenEndpoint
 }
 
 // TokenProvider is a fake OAuth provider on loopback, like Provider's, that

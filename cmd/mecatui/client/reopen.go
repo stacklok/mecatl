@@ -42,6 +42,9 @@ type reopenableStream[Req, Resp any] struct {
 	// onAnswered, when set before the read loop starts, runs once with the
 	// first response.
 	onAnswered func()
+	// onUnanswered, when set before the read loop starts, runs with the error
+	// that ends the stream before its first response.
+	onUnanswered func(error)
 }
 
 // armReopen enables the one-time reopen after a rejected bearer.
@@ -61,6 +64,9 @@ func (s *reopenableStream[Req, Resp]) receive() (*Resp, error) {
 		} else {
 			err = refreshFailure(err, reopenErr)
 		}
+	}
+	if err != nil && !s.answered && s.onUnanswered != nil {
+		s.onUnanswered(err)
 	}
 	if err == nil && !s.answered {
 		s.answered = true

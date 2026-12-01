@@ -21,7 +21,7 @@ import (
 
 func start(t *testing.T) *as1servertest.AS1 {
 	t.Helper()
-	return as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), nil)
+	return as1servertest.Start(t, identityharness.New(t), nil)
 }
 
 // open is the broker's session-open exchange of subject.
@@ -68,7 +68,7 @@ func TestStartConvertsASignInThroughTheBrokerClient(t *testing.T) {
 
 func TestSignInSelectsUserScopeAndClient(t *testing.T) {
 	studio := as1server.PublicClient{ID: "studio", RedirectURIs: []string{"http://127.0.0.1:18474/callback"}}
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, _ *as1server.DelegateClient) {
 		// studio signs in but stays out of the delegate's allowed source clients.
 		c.PublicClients = append(c.PublicClients, studio)
@@ -290,30 +290,4 @@ func lastRequest(t *testing.T, a *as1servertest.AS1) as1servertest.Request {
 		t.Fatal("no request recorded")
 	}
 	return reqs[len(reqs)-1]
-}
-
-// TestFaultsApplyInOrder: queued faults apply one per exchange, in the order
-// queued, and then exchanges pass through.
-func TestFaultsApplyInOrder(t *testing.T) {
-	a := start(t)
-	c := a.Client(t)
-	token := a.SignIn(t, as1servertest.SignIn{})
-
-	a.Faults.DropNextExchange()
-	a.Faults.FailNextExchange(as1servertest.Fault{Status: 502})
-	if _, err := c.Exchange(t.Context(), open(token)); !errors.Is(err, identitybroker.ErrNoResponse) {
-		t.Fatalf("first exchange = %v, want ErrNoResponse", err)
-	}
-	_, err := c.Exchange(t.Context(), open(token))
-	wantRefusal(t, err, 502, "", "")
-	if _, err := c.Exchange(t.Context(), open(token)); err != nil {
-		t.Fatalf("third exchange: %v", err)
-	}
-	var kinds []as1servertest.FaultKind
-	for _, r := range a.Faults.Requests() {
-		kinds = append(kinds, r.Fault)
-	}
-	if want := []as1servertest.FaultKind{as1servertest.FaultDropped, as1servertest.FaultAnswered, as1servertest.FaultNone}; !slices.Equal(kinds, want) {
-		t.Fatalf("faults %q, want %q", kinds, want)
-	}
 }

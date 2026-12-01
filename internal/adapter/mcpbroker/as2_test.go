@@ -183,7 +183,7 @@ type trustedAS1 struct {
 // startTrustedAS1 starts the real AS-1 and signs Alice and Bob in.
 func startTrustedAS1(t *testing.T) trustedAS1 {
 	t.Helper()
-	a := as1servertest.Start(t, identityharness.New(t, identityharness.Options{}), nil)
+	a := as1servertest.Start(t, identityharness.New(t), nil)
 	return trustedAS1{
 		a:     a,
 		alice: a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice}),

@@ -40,6 +40,8 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 		// Standard output is a pipe or terminal, which cannot sync, so a
 		// record is accepted once written; the log shipper reading it may
 		// still lose it (audit.md, "Lossless delivery").
+		//
+		// Shortcut: until a collector reads a record from standard output, mecak8s can lose it, though not change it, and nothing detects the loss; removed by #2807 (the broker as its own service) for the broker's records, and by #2848 (gap detection) for the loss going unseen.
 		return auditsink.New(stdoutWriter{}, origin), func() {}, nil
 	}
 	if !filepath.IsAbs(cfg.IdentityBrokerAuditFile) {

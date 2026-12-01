@@ -451,7 +451,7 @@ func TestAuthorizeCallGetsOneGatewayTokenPerCall(t *testing.T) {
 func TestAuthorizeCallListNeedsNoToolOrHash(t *testing.T) {
 	f := newPerCall(t)
 	req := callRequest(f.s.ID, f.cred)
-	req.Method, req.Tool, req.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+	req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 	if got, err := f.authorize(req); err != nil || got.GatewayToken.IsZero() {
 		t.Fatalf("a tools/list = %v, %v; want a gateway token", got, err)
 	}
@@ -596,6 +596,9 @@ func TestAuthorizeCallMapsAS2Refusals(t *testing.T) {
 	}
 }
 
+// TestAuthorizeCallMapsAS1Refusals maps the exchange's failures that
+// TestAuthorizeCallMapsAS1RefusalsAtAS1 does not already inject at the real
+// AS-1.
 func TestAuthorizeCallMapsAS1Refusals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -604,13 +607,6 @@ func TestAuthorizeCallMapsAS1Refusals(t *testing.T) {
 		reason identitybroker.Reason
 	}{
 		{"not_issuable", refusal(400, "invalid_grant", "not_issuable"), identitybroker.CodeInternal, ""},
-		{"actor_token_expired", refusal(400, "invalid_request", "actor_token_expired"), identitybroker.CodeUnauthenticated, identitybroker.ReasonSVIDExpired},
-		{"legacy svid_expired", refusal(400, "invalid_request", "svid_expired"), identitybroker.CodeUnauthenticated, identitybroker.ReasonSVIDExpired},
-		{"approval_required", refusal(400, "invalid_request", "approval_required"), identitybroker.CodePermissionDenied, identitybroker.ReasonDenied},
-		{"upstream_subject_missing", refusal(400, "invalid_request", "upstream_subject_missing"), identitybroker.CodeInternal, ""},
-		{"sub_id_missing", refusal(400, "invalid_request", "sub_id_missing"), identitybroker.CodeInternal, ""},
-		{"dpop_not_supported", refusal(400, "invalid_request", "dpop_not_supported"), identitybroker.CodeInternal, ""},
-		{"bound_elapsed", refusal(400, "invalid_grant", "bound_elapsed"), identitybroker.CodeInternal, ""},
 		{"invalid_client", refusal(401, "invalid_client", ""), identitybroker.CodeInternal, ""},
 		// Only a lost response gets a new ID-JAG; a 502 or 504 fails the call.
 		{"bad gateway", refusal(502, "", ""), identitybroker.CodeUnavailable, ""},
@@ -1283,7 +1279,7 @@ func TestAuthorizeCallRejectedTokenRetry(t *testing.T) {
 	}{
 		{"operation ID", func(r *identitybroker.AuthorizeCallRequest) { r.OperationID = "op-2" }},
 		{"method", func(r *identitybroker.AuthorizeCallRequest) {
-			r.Method, r.Tool, r.ArgumentsSHA256 = identitybroker.MethodToolsList, "", ""
+			r.Method, r.Tool, r.ArgumentsSHA256, r.ToolCallID = identitybroker.MethodToolsList, "", "", ""
 		}},
 		// The tool keeps its server's name, so the call passes check 7 and
 		// reaches the rejected attempt.
@@ -1292,6 +1288,7 @@ func TestAuthorizeCallRejectedTokenRetry(t *testing.T) {
 		}},
 		{"tool", func(r *identitybroker.AuthorizeCallRequest) { r.Tool = "github.issue_write" }},
 		{"arguments hash", func(r *identitybroker.AuthorizeCallRequest) { r.ArgumentsSHA256 = strings.Repeat("cd", 32) }},
+		{"tool call ID", func(r *identitybroker.AuthorizeCallRequest) { r.ToolCallID = "toolu_2" }},
 		{"agent", func(r *identitybroker.AuthorizeCallRequest) {
 			r.Credential, r.RunID, r.DelegationID = child.Credential, "R43", "D1"
 		}},

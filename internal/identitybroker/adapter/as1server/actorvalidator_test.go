@@ -93,7 +93,7 @@ func startIDJAG(t *testing.T) *idjagFixture {
 // startIDJAGWith is startIDJAG after edit, when set, changes the issuance.
 func startIDJAGWith(t *testing.T, edit func(*IDJAGIssuance)) *idjagFixture {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, func(c *Config, d *DelegateClient) {
 		withIDJAG(c, d)
 		if edit != nil {
@@ -396,14 +396,14 @@ func TestIDJAGRequiresAJWTActorToken(t *testing.T) {
 
 func TestUseCredentialVerifierRefuses(t *testing.T) {
 	t.Run("without ID-JAG issuance", func(t *testing.T) {
-		h := identityharness.New(t, identityharness.Options{})
+		h := identityharness.New(t)
 		f, _, _ := startDelegateAS1(t, h, nil)
 		if err := f.server.UseCredentialVerifier(allowing(time.Now())); err == nil {
 			t.Fatal("UseCredentialVerifier succeeded without ID-JAG issuance")
 		}
 	})
 	t.Run("nil and a second verifier", func(t *testing.T) {
-		h := identityharness.New(t, identityharness.Options{})
+		h := identityharness.New(t)
 		f, _, _ := startDelegateAS1(t, h, withIDJAG)
 		if err := f.server.UseCredentialVerifier(nil); err == nil {
 			t.Fatal("UseCredentialVerifier(nil) succeeded")
@@ -418,7 +418,7 @@ func TestUseCredentialVerifierRefuses(t *testing.T) {
 }
 
 func TestIDJAGIssuanceConfig(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	issuer := "https://127.0.0.1:1" + testIssuerPath
 	for name, edit := range map[string]func(*IDJAGIssuance){
 		"no targets":            func(i *IDJAGIssuance) { i.Targets = nil },

@@ -22,7 +22,7 @@ const (
 // newIdPHarness starts a harness whose IdP knows the test client.
 func newIdPHarness(t *testing.T) *identityharness.Harness {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	h.IdP.RegisterClient(idpClientID, idpClientSecret, idpRedirectURI)
 	return h
 }

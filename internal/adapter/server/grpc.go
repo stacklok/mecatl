@@ -245,7 +245,11 @@ func (h *HarnessServer) GetSessionTranscript(ctx context.Context, req *mecatlv1.
 	if req.GetSessionId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "session_id is required")
 	}
-	transcript, err := h.svc.GetTranscript(ctx, session.SessionID(req.GetSessionId()))
+	ref, err := transcriptReference(req.GetIncarnation(), req.GetToolCallId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	transcript, err := h.svc.GetTranscript(ctx, session.SessionID(req.GetSessionId()), ref)
 	if err != nil {
 		return nil, toStatus(err)
 	}

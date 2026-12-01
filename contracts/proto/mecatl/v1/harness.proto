@@ -1042,6 +1042,50 @@ message GetSessionResponse {
 // conversation is requested.
 message GetSessionTranscriptRequest {
   string session_id = 1 [(buf.validate.field).string.min_len = 1];
+  // incarnation, when set, is the session incarnation an audit record names,
+  // exactly as its agent_instance_ref subject; any other value is
+  // INVALID_ARGUMENT.
+  // When the session now has another incarnation, as when it was deleted and
+  // created again under its ID, the response carries no messages and
+  // point.status is "other_incarnation". Advertised by the transcript_point
+  // feature; an older server ignores it.
+  string incarnation = 2 [(buf.validate.field).string.max_len = 256];
+  // tool_call_id, when set, asks for the point in the transcript where the
+  // session's agent made this tool call, as an audit record's
+  // transcript_point names it. It requires incarnation, since tool call IDs
+  // can repeat in a conversation saved later under the same session ID.
+  // Advertised by the transcript_point feature.
+  string tool_call_id = 3 [(buf.validate.field).string.max_len = 256];
+}
+
+// TranscriptPoint locates the tool call a GetSessionTranscriptRequest named.
+message TranscriptPoint {
+  // tool_call_id is the requested tool call, or empty when only an incarnation
+  // was checked.
+  string tool_call_id = 1;
+  // status is where the call was found, as an open string; tolerate an
+  // unknown value rather than treating it as an error:
+  //   "transcript": messages[message_index] made the call;
+  //   "compaction_archive": compaction removed it from the transcript, and
+  //     archived_messages[message_index] made the call;
+  //   "not_kept": neither the transcript nor a compaction archive the server
+  //     can follow holds it. An event log that fails to read returns
+  //     INTERNAL instead, to retry; a failure that persists means the log
+  //     needs repair;
+  //   "other_incarnation": the session has another incarnation, so the
+  //     response shows no conversation;
+  //   "ambiguous": more than one message the server can see made a call
+  //     with this ID, so the reference names none of them.
+  string status = 2;
+  // message_index is the index of the message that made the call, in messages
+  // or archived_messages as status says; zero otherwise. JSON omits a zero
+  // index, so an absent message_index means 0.
+  int32 message_index = 3;
+  // archived_messages are the human-display projection of the compaction
+  // archive that holds the call, for status "compaction_archive" only. The
+  // archive comes from the optional event log, which is not authoritative,
+  // and is followed only where that log is deleted with its session.
+  repeated ConversationMessage archived_messages = 4;
 }
 
 // ActivityReplayStatus describes the optional EventLog activity plane. It is
@@ -1073,6 +1117,10 @@ message GetSessionTranscriptResponse {
   // kind and relationship come from the same authoritative snapshot as messages.
   string kind = 5;
   SessionRelationship relationship = 6;
+  // point locates the tool call the request named, or reports that its
+  // incarnation is not the session's; absent when the request named neither,
+  // or named only an incarnation that matches.
+  TranscriptPoint point = 7;
 }
 
 // StreamSessionEventsRequest names the session whose durable event log is replayed.

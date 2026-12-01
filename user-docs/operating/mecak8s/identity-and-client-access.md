@@ -600,12 +600,12 @@ then file-less. To give them files, use the
 (`redis.filesystem.enabled`) or [Kubernetes execution](native-execution.md)
 (`execution.enabled`); both keep session files outside the pod's filesystem.
 
-### Collect the broker's audit records
+### Collect `mecak8s` audit records
 
-`mecak8s` writes the identity broker's audit records to standard output, one
-JSON audit event per line in the toolhive-core audit format, which your log
-collector picks up with the pod's other output. Each records who acted and for
-whom: session opens and closes, agent registrations, delegations from one
+`mecak8s` writes its audit records to standard output, one JSON audit event
+per line in the toolhive-core audit format, which your log collector picks up
+with the pod's other output. The identity broker's records say who acted and
+for whom: session opens and closes, agent registrations, delegations from one
 agent to another, ID-JAG issuance, each gateway call's decision, and the
 dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
 its own records of each API request, and of each check that a request's caller
@@ -613,8 +613,10 @@ owns a session the request names. When protected MCP servers are served through 
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by token ID, and issuer where recorded, never their values.
-Keep registration and delegation events at least as long as any event that
-refers to them: later events name them by their `audit_id`.
+Later events name session-open, registration, and delegation events by their
+`audit_id`, so keep those longer; the
+[retention classes](#deliver-the-records-to-storage-mecak8s-cannot-change)
+say how long.
 
 The broker waits until a record is written before it opens a session, admits
 an agent, accepts a delegation report, or issues an ID-JAG or a gateway token.
@@ -636,20 +638,85 @@ Closes and refusals take effect without waiting, and so do API requests. The
 broker sends their records, and `mecak8s` its own, in the background, and
 `mecak8s` logs any it could not deliver.
 
-A log shipper reading standard output can drop records under load or when it
-restarts. To have the broker's records on disk before it acts, pass
-`--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs` and mount a
-volume at that path. The broker syncs each of its records to the file before
-it acts, so a call's decision is on disk before the call is sent. `mecak8s`'s
-own records and the embedded MCP gateway's events go to the same file without
-a sync of their own, so a crash can lose the most recent ones. `mecak8s` can
-still change the file, so have a collector ship it promptly to storage that
-`mecak8s` cannot change.
-
 `mecak8s` records every request that reaches its API, refused ones included, so
 audit volume grows with unauthenticated traffic. Rate-limit that traffic in the
 service mesh or ingress in front of `mecak8s`; when its own queue of records is
 full, `mecak8s` drops refused requests first and logs each record it drops.
+
+#### Deliver the records to storage `mecak8s` cannot change
+
+A record is evidence once it is in storage that a compromised `mecak8s` cannot
+change or delete. The reference collector in
+[`deploy/mecak8s-audit-collector`](https://github.com/stacklok/mecatl/tree/main/deploy/mecak8s-audit-collector)
+delivers the records to S3-compatible object storage with object lock in
+compliance mode. It is a Fluent Bit DaemonSet in its own `mecatl-audit`
+namespace: on each node it reads the `agent` container's standard output and
+uploads each record, unchanged, to the bucket of its retention class. It holds
+the store's only write credential; nothing in the `mecak8s` namespace holds
+one.
+
+Create one bucket per retention class with object lock turned on, and give each
+a default retention in compliance mode. No credential can shorten or remove a
+delivered record's retention, but the bucket's default applies only to records
+delivered later, so restrict who can change a bucket's lock configuration:
+
+|Setting|Records|Default retention|Why|
+|-|-|-|-|
+|`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime`|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
+|`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
+
+You choose the retention period and the store enforces it; these are the
+minimums. Object lock counts from the upload, which follows the record's
+`logged_at`. A line on standard output that is not an audit event goes to the
+standard bucket under `unparsed/` rather than being dropped.
+
+Give the collector a credential that can only put objects into both buckets,
+and give investigators one that can only list and read them. Copy
+`settings.example.yaml`, fill in the buckets, the store's endpoint, the
+credential, and `MECAK8S_FULLNAME`, the chart's fullname
+(`<RELEASE>-mecak8s` unless you set `fullnameOverride`). Then apply the
+collector, its routing of the broker's records to the session bucket
+(`broker-routing.yaml`), and your settings:
+
+```sh
+kubectl apply -f deploy/mecak8s-audit-collector/collector.yaml
+kubectl apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
+kubectl apply -f <SETTINGS_FILE>
+kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
+```
+
+The collector reads its settings when it starts, so restart the DaemonSet after
+changing them. Add the node selector and tolerations your `mecak8s` pods use.
+Its NetworkPolicy allows no ingress, and egress only to DNS and to TCP port 443
+on any address. Narrow that rule to your store's addresses, add one for a store
+inside the cluster if your network plugin does not match pod addresses by IP
+block, and allow your metrics scraper in on port 2020.
+
+A record is delivered once the store has it. Until the collector reads a
+record, `mecak8s` can lose it but cannot change it. The record leaves the
+container as it is written, and the collector reads it within about a second,
+but `mecak8s` can write enough output to rotate unread records off the node,
+and nothing detects that loss yet. Size the kubelet's container log rotation
+(`containerLogMaxSize` and `containerLogMaxFiles`) for your audit volume.
+Alert when a node runs no ready collector pod and on the collector's retries
+and output errors, since records stay unread while the collector is missing or
+stalled. A record the collector has read waits on the
+node until it is uploaded, out of `mecak8s`'s reach.
+
+Object lock keeps every version of an object. A write to an existing key adds
+a version and leaves the delivered one as it was, so investigators list and
+read object versions, not only the latest object under each key.
+
+To have the broker's records on disk before it acts, write them to a file
+instead: pass `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs`
+and mount a volume at that path. The broker syncs each of its records to the
+file before it acts, so a call's decision is on disk before the call is sent.
+`mecak8s`'s own records and the embedded MCP gateway's events go to the same
+file without a sync of their own, so a crash can lose the most recent ones.
+`mecak8s` can rewrite or delete any record in the file until a collector has
+shipped it, and nothing detects a rewrite. Ship the file promptly from a
+volume that outlives the pod, since an `emptyDir` is deleted with it. The
+reference collector reads standard output only.
 
 #### Read the records
 
@@ -796,6 +863,35 @@ first record. A team run over gRPC has `target.method`
 `/mecatl.v1.HarnessService/RunTeam`, and one over HTTP has `target.endpoint`
 `/v1/teams/<TEAM_ID>/run`. Every other registration and delegation record
 sets its mark to `false`.
+
+A tool-call decision's `data.transcript_point.tool_call_id` names the model's
+tool call the decision is for, as `mecak8s` reported it. With the host session
+(`data.lineage.host_session_id`) and incarnation (the `agent_instance_ref`
+subject) of the registration in the decision's
+`data.lineage.registration_record`, it leads to the point in the agent's
+transcript where the call was made. The record holds no transcript content.
+The session's owner opens that point:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://mecak8s.example.com/v1/sessions/<HOST_SESSION_ID>/transcript?incarnation=<INCARNATION>&tool_call_id=<TOOL_CALL_ID>"
+```
+
+The response's `point` names the message that made the call, in the transcript
+or in the compaction archive that removed it. Otherwise it says the call is no
+longer kept, or that the ID is ambiguous because more than one call used it. A
+helper's compaction archive is not kept, so a helper's call that compaction
+removed answers `not_kept`.
+Only the owner can read it; anyone else gets `404`. The transcript is context,
+not evidence: it lives in the session store, which `mecak8s` can change. If
+the host session was deleted, a `mecatl_session_deleted` record with
+`target.name` set to the host session ID says why: `data.cause` is
+`owner_delete`, or `retention` with `data.retention_reason` `age` or `cap`.
+Its `data.incarnation` tells it apart from a session created again under the
+same ID, and `data.api_request` names the request that deleted it, when one
+did. Helper and scheduled-run transcripts are deleted after seven days by
+default while their audit records stay; see
+[session retention](/operating/session-storage-operations.md#put-retention-in-operator-settings).
 
 `metadata.extra["mecatl.provenance"]` says how the recording component knows
 each subject:

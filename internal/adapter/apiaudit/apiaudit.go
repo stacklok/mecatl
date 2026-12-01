@@ -1,7 +1,8 @@
 // Package apiaudit records mecak8s's own audit events in Mecatl's AuditEvent
 // profile (docs/drafts/agent-identity/audit.md, "AuditEvent profile" and
-// "Producers"): each request its API admits or refuses, and each check that
-// the caller owns a host session. It writes them through the identity
+// "Producers"): each request its API admits or refuses, each check that the
+// caller owns a host session, and each deletion of a host session with its
+// cause. It writes them through the identity
 // broker's audit destination, so one file holds both components' records.
 package apiaudit
 
@@ -34,6 +35,19 @@ const (
 	// TypeSessionOwnershipCheck records one check that the caller owns a
 	// host session, made for an API request.
 	TypeSessionOwnershipCheck = "mecatl_session_ownership_check"
+	// TypeSessionDeleted records the deletion of one host session, its
+	// transcript included, and why it was deleted (audit.md, "Transcript
+	// retention").
+	TypeSessionDeleted = "mecatl_session_deleted"
+)
+
+// The causes of a host session's deletion.
+const (
+	// DeletionOwner is a delete the session's owner asked for.
+	DeletionOwner = "owner_delete"
+	// DeletionRetention is a delete by session retention: the automatic
+	// sweep, or a cleanup an API request started.
+	DeletionRetention = "retention"
 )
 
 // The Target values of mecak8s's events.
@@ -53,23 +67,31 @@ const sourceInProcess = "in-process"
 
 // The fixed outcomes of each event type: a request is admitted (success),
 // refused (denied), or could not be checked (error); a session ownership
-// check passes (success) or fails (denied).
+// check passes (success) or fails (denied); a deletion took effect (success).
 var outcomes = map[string][]string{
 	TypeAPIRequest:            {audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeError},
 	TypeSessionOwnershipCheck: {audit.OutcomeSuccess, audit.OutcomeDenied},
+	TypeSessionDeleted:        {audit.OutcomeSuccess},
 }
 
 // The Subjects keys each event type records, every one with a provenance
 // mark: an API request names the owner (the company identity mecak8s keys
 // ownership on), the token's own subject, and the client it was issued to;
-// an ownership check names the owner it checked.
+// an ownership check names the owner it checked; a deletion names the deleted
+// session's owner.
 var subjectKeys = map[string][]string{
 	TypeAPIRequest: {
 		ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUserIssuer, ib.SubjectUserID,
 		ib.SubjectUserClientID, ib.SubjectUserClientIssuer,
 	},
 	TypeSessionOwnershipCheck: {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
+	TypeSessionDeleted:        {ib.SubjectOwnerIssuer, ib.SubjectOwnerID},
 }
+
+// storedSubjects are the types whose subjects come from mecak8s's own stored
+// record, not a token verified for the event, so a present subject is marked
+// reported:mecak8s rather than verified.
+var storedSubjects = map[string]bool{TypeSessionDeleted: true}
 
 // TokenIdentity is the verified access token's own identity, as the
 // validator that verified it read it: its issuer and subject, the client it
@@ -252,6 +274,52 @@ func (r *Recorder) SessionOwnership(ctx context.Context, hostSessionID string, o
 	r.record(TypeSessionOwnershipCheck, outcome, source, subjects, target, data, false)
 }
 
+// SessionDeletion is one deleted host session.
+type SessionDeletion struct {
+	// HostSessionID and Incarnation name the deleted host session; a
+	// session created again under the same ID has another incarnation.
+	HostSessionID string
+	Incarnation   string
+	// Kind is the session's kind (session.SessionKind), such as main,
+	// scheduled, subagent, parallel_branch, or team_member.
+	Kind string
+	// Owner is the session's owner, as mecak8s stored it when the session
+	// was created; nil when the session has none. The record marks it
+	// reported:mecak8s: no token is verified for a deletion.
+	Owner *session.Principal
+	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
+	// a retention delete, the limit that selected it: sessionretention's
+	// ReasonAge ("age") or ReasonCap ("cap").
+	Cause           string
+	RetentionReason string
+}
+
+// SessionDeleted records that a host session was deleted, with its cause. It
+// names the API request that deleted it, if one did; the automatic retention
+// sweep serves none. The record is queued, never waited for: a delete is not
+// held back for its record.
+func (r *Recorder) SessionDeleted(ctx context.Context, d SessionDeletion) {
+	if r == nil {
+		return
+	}
+	subjects := map[string]string{}
+	addOwner(subjects, d.Owner)
+	data := struct {
+		Version         string `json:"version"`
+		Incarnation     string `json:"incarnation,omitempty"`
+		Kind            string `json:"kind,omitempty"`
+		Cause           string `json:"cause"`
+		RetentionReason string `json:"retention_reason,omitempty"`
+		APIRequest      string `json:"api_request,omitempty"`
+	}{
+		Version: TypeSessionDeleted + "/1", Incarnation: d.Incarnation, Kind: d.Kind,
+		Cause: d.Cause, RetentionReason: d.RetentionReason, APIRequest: RequestRecord(ctx),
+	}
+	source := audit.EventSource{Type: audit.SourceTypeLocal, Value: sourceInProcess}
+	target := map[string]string{audit.TargetKeyType: targetTypeSession, audit.TargetKeyName: bounded(d.HostSessionID)}
+	r.record(TypeSessionDeleted, audit.OutcomeSuccess, source, subjects, target, data, false)
+}
+
 // addOwner sets the owner subjects from p; a nil p leaves them unavailable.
 func addOwner(subjects map[string]string, p *session.Principal) {
 	subjects[ib.SubjectOwnerIssuer], subjects[ib.SubjectOwnerID] = "", ""
@@ -275,8 +343,9 @@ func (r *Recorder) record(typ, outcome string, source audit.EventSource, subject
 }
 
 // event returns the AuditEvent of one mecak8s event, every subject key of
-// typ marked: verified when it has a value, since mecak8s verified the token
-// it came from, and unavailable otherwise.
+// typ marked: when it has a value, verified, since mecak8s verified the token
+// it came from, or reported:mecak8s for a storedSubjects type; unavailable
+// otherwise.
 func (r *Recorder) event(id, typ, outcome string, source audit.EventSource, subjects, target map[string]string, data any) (*audit.AuditEvent, error) {
 	if !slices.Contains(outcomes[typ], outcome) {
 		return nil, errOutcome{typ: typ, outcome: outcome}
@@ -288,6 +357,9 @@ func (r *Recorder) event(id, typ, outcome string, source audit.EventSource, subj
 		if v := subjects[k]; v != "" {
 			present[k] = v
 			provenance[k] = string(ib.ProvenanceVerified)
+			if storedSubjects[typ] {
+				provenance[k] = string(ib.ProvenanceReportedByMecak8s)
+			}
 		}
 	}
 	raw, err := json.Marshal(data)

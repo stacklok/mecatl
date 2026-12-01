@@ -21,6 +21,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/sessionretention"
 )
 
 // gcFixture builds a deterministic sweep harness: a memstore whose Save times
@@ -1044,7 +1045,7 @@ func TestChildGCRuntimeMaintenanceUnsupportedSettlesUnavailable(t *testing.T) {
 		ChildRetention: time.Hour, ChildGCInterval: time.Millisecond,
 		Diagnostics: port.NopDiagnostics{}, storageMaintenance: health,
 		maintenanceMutationAvailable: func() bool { return true },
-	}, store, func(session.SessionID) bool { return false }, func(context.Context, port.SessionDiscoveryMeta) error {
+	}, store, func(session.SessionID) bool { return false }, func(context.Context, port.SessionDiscoveryMeta, string) error {
 		return server.ErrMaintenanceExclusionUnavailable
 	})
 	defer closeGC()
@@ -1233,7 +1234,7 @@ func TestChildGCCleanupCancelsBlockedDelete(t *testing.T) {
 	blocked := make(chan struct{})
 	done := make(chan struct{})
 	var once sync.Once
-	deleter := func(ctx context.Context, _ port.SessionDiscoveryMeta) error {
+	deleter := func(ctx context.Context, _ port.SessionDiscoveryMeta, _ string) error {
 		once.Do(func() { close(blocked) })
 		defer close(done)
 		<-ctx.Done() // represents a blocked conditional delete or lease acquisition.
@@ -1252,6 +1253,49 @@ func TestChildGCCleanupCancelsBlockedDelete(t *testing.T) {
 	case <-done:
 	default:
 		t.Fatal("cleanup returned before blocked delete joined")
+	}
+}
+
+// TestChildGCPassesThePlannersReasonToTheDeleter pins that the sweep hands
+// each candidate's reason, the limit that selected it, to the deleter, which
+// records it on the deletion's audit record.
+func TestChildGCPassesThePlannersReasonToTheDeleter(t *testing.T) {
+	now := time.Now()
+	store := memstore.New(memstore.WithNow(func() time.Time { return now.Add(-2 * time.Hour) }))
+	for _, id := range []session.SessionID{"subagent-a", "subagent-b"} {
+		s := session.New(id, session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, now.Add(-2*time.Hour))
+		if err := s.RestoreSessionMetadata(session.SessionKindSubagent, session.SessionRelationship{ParentSessionID: "parent", CallID: session.ToolCallID("call-" + id)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	reasons := map[session.SessionID]string{}
+	both := make(chan struct{})
+	deleter := func(_ context.Context, meta port.SessionDiscoveryMeta, reason string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		reasons[meta.ID] = reason
+		if len(reasons) == 2 {
+			close(both)
+		}
+		return nil
+	}
+	closeGC := startChildGC(context.Background(), Config{
+		ChildRetention: time.Hour, Diagnostics: port.NopDiagnostics{},
+	}, store, func(session.SessionID) bool { return false }, deleter)
+	select {
+	case <-both:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep did not delete both candidates")
+	}
+	waitChildGCClose(t, closeGC)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reasons) != 2 || reasons["subagent-a"] != sessionretention.ReasonAge || reasons["subagent-b"] != sessionretention.ReasonAge {
+		t.Fatalf("deleter reasons = %v, want both selected by age", reasons)
 	}
 }
 

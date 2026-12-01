@@ -196,6 +196,7 @@ func authorizeRequest(sessionID string) identitybroker.AuthorizeCallRequest {
 		Server:          "github",
 		Tool:            "github.pull_request_read",
 		ArgumentsSHA256: strings.Repeat("ab", 32),
+		ToolCallID:      "toolu_1",
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"strconv"
 	"strings"
 
@@ -616,9 +617,25 @@ func (h *HTTPHandler) getSession(w http.ResponseWriter, r *http.Request) {
 	h.writeSession(r.Context(), w, http.StatusOK, sess)
 }
 
-// getSessionTranscript handles GET /v1/sessions/{id}/transcript.
+// getSessionTranscript handles GET /v1/sessions/{id}/transcript, with the
+// optional incarnation and tool_call_id query parameters of the
+// transcript_point feature.
 func (h *HTTPHandler) getSessionTranscript(w http.ResponseWriter, r *http.Request) {
-	transcript, err := h.svc.GetTranscript(r.Context(), session.SessionID(r.PathValue("id")))
+	// ParseQuery drops a pair it cannot decode, which would read a malformed
+	// reference as none and return the whole transcript. A query that does
+	// not decode is refused only when it names a reference parameter, so the
+	// route answers other queries as it did before it took a reference.
+	q, err := neturl.ParseQuery(r.URL.RawQuery)
+	if err != nil && (strings.Contains(r.URL.RawQuery, "incarnation") || strings.Contains(r.URL.RawQuery, "tool_call_id")) {
+		writeError(w, http.StatusBadRequest, "malformed transcript reference")
+		return
+	}
+	ref, err := transcriptReference(q.Get("incarnation"), q.Get("tool_call_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	transcript, err := h.svc.GetTranscript(r.Context(), session.SessionID(r.PathValue("id")), ref)
 	if err != nil {
 		writeServiceError(w, err)
 		return

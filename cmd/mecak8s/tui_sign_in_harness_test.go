@@ -141,7 +141,7 @@ func (r *resourceRecorder) grantsWithResource(want string) map[string]int {
 // each and opens a broker session owned by the signed-in company identity.
 // TestHostedAS1SignsTheTUIIn does the same with the AS-1 mecak8s hosts.
 func TestTUISignsInAtAS1AndOpensEachSessionWithAFreshToken(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, _ *as1server.DelegateClient) {
 		c.PublicClients = append(c.PublicClients, as1server.PublicClient{ID: identityharness.DefaultClientID, RedirectURIs: []string{oauthlogin.ExactRedirectURL}})
 	})

@@ -66,7 +66,7 @@ type as1Fixture struct {
 // for offline access, without which AS-1 issues no refresh token.
 func newAS1Fixture(t *testing.T) *as1Fixture {
 	t.Helper()
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, func(c *as1server.Config, _ *as1server.DelegateClient) {
 		c.PublicClients = append(c.PublicClients, as1server.PublicClient{ID: "mecatui", RedirectURIs: []string{oauthlogin.ExactRedirectURL}})
 	})

@@ -106,6 +106,13 @@ const (
 	// effort_levels and effort_levels_known, and resolved_model carries
 	// requested_reasoning_effort. Without it an empty effort_levels says nothing.
 	FeatureModelEffortLevels = "model_effort_levels"
+
+	// FeatureTranscriptPoint reports that GetSessionTranscript, on both
+	// transports, takes an audit record's incarnation and tool_call_id and
+	// answers with the point it references. An older server ignores both
+	// request fields and returns the whole transcript with no point, so a
+	// client following a reference must require this feature.
+	FeatureTranscriptPoint = "transcript_point"
 )
 
 // FeatureScope is what the DEPLOYMENT permits, as distinct from what the build
@@ -150,6 +157,7 @@ var allFeatures = []string{
 	FeatureSessionAgentDefinitions,
 	FeatureSessionPermissionModes,
 	FeatureSkillFiles,
+	FeatureTranscriptPoint,
 	FeatureWatchSessionEvents,
 }
 

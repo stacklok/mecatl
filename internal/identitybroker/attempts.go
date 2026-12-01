@@ -12,7 +12,7 @@ const maxAttemptsPerSession = 1024
 // callKey is what an attempt was issued for. A rejection report must repeat
 // it exactly.
 type callKey struct {
-	operationID, agent, method, server, tool, argumentsSHA256 string
+	operationID, agent, method, server, tool, argumentsSHA256, toolCallID string
 }
 
 // attemptLedger remembers the attempts AuthorizeCall issued, so a caller can

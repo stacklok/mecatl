@@ -17,6 +17,9 @@ vars:
   IMAGE: ko.local/mecak8s:idbroker
   FIXTURE_IMAGE: ko.local/mecatl-gateway-fixture:idbroker
   PROVIDER_SECRET: mecak8s-openrouter
+  ANTHROPIC_SECRET: mecak8s-anthropic
+  # The Anthropic model, with ANTHROPIC_API_KEY; override with MODEL=.
+  MODEL: '{{.MODEL | default "claude-sonnet-4-6"}}'
   # Host names are the in-cluster Service names; hosts-add aliases them to
   # 127.0.0.1 so issuer URLs are identical inside and outside the cluster.
   MECAK8S_HOST: mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local
@@ -32,8 +35,12 @@ tasks:
     desc: >-
       Recreate the mecatl-idbroker Kind cluster with mecak8s (identity broker,
       hosted AS-1, embedded MCP gateway), Dex, the gateway fixture's calendar
-      provider and backend, and local Redis. Export OPENROUTER_API_KEY first for a
+      provider and backend, and local Redis. Export OPENROUTER_API_KEY or
+      ANTHROPIC_API_KEY (model MODEL=, default claude-sonnet-4-6) first for a
       real provider instead of the mock.
+    preconditions:
+      - sh: test -z "${OPENROUTER_API_KEY:-}" || test -z "${ANTHROPIC_API_KEY:-}"
+        msg: OPENROUTER_API_KEY and ANTHROPIC_API_KEY are both exported; unset one to choose the provider
     cmds:
       - task: reset-state
       - task: cluster-create
@@ -49,12 +56,40 @@ tasks:
       - task: ca-refresh
       - silent: true
         cmd: |
-          printf '\nmecatl-idbroker is ready. Next steps:\n\n'
+          {{if .FROM_UP}}exit 0{{end}}
+          printf '\nmecatl-idbroker is ready. Next steps (or task mecak8s-idbroker:up for all of them):\n\n'
           printf '  task mecak8s-idbroker:hosts-add   # once; sudo; aliases %s, %s, and %s to 127.0.0.1\n' '{{.MECAK8S_HOST}}' '{{.DEX_HOST}}' '{{.GATEWAY_PROVIDER_HOST}}'
           printf '  task build                        # builds ./bin/mecatui\n'
           printf '  task mecak8s-idbroker:login       # browser: approve AS-1 consent, then sign in to Dex as dev@example.com / password\n'
           printf '  task mecak8s-idbroker:connect\n\n'
           printf 'The browser does not trust the fixture CA (%s); accept its warning or trust that CA.\n' '{{.STATE}}/fixture-ca.crt'
+
+  up:
+    desc: >-
+      Try the gateway flow in one command: recreate the cluster (kind-setup),
+      add the hosts aliases (sudo only when missing), build ./bin/mecatui, sign
+      in (login), and connect. Export OPENROUTER_API_KEY or ANTHROPIC_API_KEY
+      first: the mock model calls no tools.
+    cmds:
+      - silent: true
+        cmd: |
+          if [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            echo 'warning: neither OPENROUTER_API_KEY nor ANTHROPIC_API_KEY is set; the mock model will not call the gateway tool' >&2
+          fi
+      - task: kind-setup
+        vars: {FROM_UP: 'true'}
+      - task: hosts-add
+      - task: :build
+      - silent: true
+        cmd: |
+          printf '\nThe browser opens: approve AS-1 consent and Dex approval, sign in as dev@example.com / password.\n'
+          printf 'It does not trust the fixture CA (%s); accept its warning or trust that CA.\n\n' '{{.STATE}}/fixture-ca.crt'
+      - task: login
+      - silent: true
+        cmd: |
+          printf '\nIn mecatui, ask: "Call the calendar echo tool". Open the connect link from the tool error in the\n'
+          printf 'same browser, approve, enter any provider username, then ask again.\n\n'
+      - task: connect
 
   image-refresh:
     desc: >-
@@ -381,6 +416,11 @@ tasks:
           else
             $k delete secret {{.PROVIDER_SECRET}} --ignore-not-found
           fi
+          if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+            printf '%s' "$ANTHROPIC_API_KEY" | $k create secret generic {{.ANTHROPIC_SECRET}} --from-file=ANTHROPIC_API_KEY=/dev/stdin --dry-run=client -o yaml | $k apply -f - >/dev/null
+          else
+            $k delete secret {{.ANTHROPIC_SECRET}} --ignore-not-found
+          fi
           echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client gateway-signing-key dex-as1-client dex-as2-client calendar-oauth-client (values not printed)'
 
   dex-apply:
@@ -419,6 +459,8 @@ tasks:
           set -- helm upgrade --install {{.RELEASE}} deploy/helm/mecak8s --namespace={{.NAMESPACE}} --kubeconfig={{.KUBECONFIG}} --kube-context={{.CONTEXT}} --values=deploy/helm/mecak8s/values-kind.yaml --values=deploy/helm/mecak8s/values-kind-idbroker.yaml
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then
             set -- "$@" --values=deploy/mecak8s-idbroker/provider-real.yaml
+          elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+            set -- "$@" --values=deploy/mecak8s-idbroker/provider-anthropic.yaml --set-string=model={{.MODEL | shellQuote}}
           fi
           "$@" --wait --timeout=4m
           kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout status statefulset/redis --timeout=240s

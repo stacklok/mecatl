@@ -15,7 +15,7 @@
 // provider account, connected through the connect link in the browser that
 // signed in at AS-1, so Dex's session spares a second password form.
 
-package k8s_e2e_test
+package idbroker_e2e_test
 
 import (
 	"bufio"
@@ -144,6 +144,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gwSession       string
 		gwLink          string
 		gwBrokerSession string
+
+		// auditStore is the store the reference audit collector delivers
+		// the release's records to.
+		auditStore *auditStoreFixture
 	)
 
 	// signIn signs alice in at AS-1 through Dex and returns her access token.
@@ -238,6 +242,12 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			runCmd(ctx, "kubectl", "rollout", "status", "deployment/"+name, "-n", as1Namespace, "--timeout=180s")
 		}
 
+		// The collector runs before the release, as in a deployment, so it
+		// reads the release's standard output from its first line.
+		var stopAuditStore func()
+		auditStore, stopAuditStore = deployAuditStore(ctx)
+		stops = append(stops, stopAuditStore)
+
 		ginkgo.By("installing the " + as1Release + " release with hosted AS-1 upstream of that Dex, the identity broker's settings, and an embedded gateway entry")
 		installAS1Release(ctx)
 
@@ -278,6 +288,7 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		for _, stop := range stops {
 			stop()
 		}
+		removeAuditStore()
 		ginkgo.By("removing the " + as1Release + " release, its Dex, and the " + as1Namespace + " namespace")
 		runCmdQuiet("helm", "uninstall", as1Release, "-n", as1Namespace, "--wait", "--timeout=2m", "--ignore-not-found")
 		ctx, cancel := shortCtx(4 * time.Minute)
@@ -474,17 +485,17 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		as1Sub, _ := claims["sub"].(string)
 		gomega.Expect(as1Sub).NotTo(gomega.BeEmpty())
 		gomega.Eventually(func(g gomega.Gomega) {
-			events := as1AuditEvents(g)
+			events := brokerAuditEvents(g)
 			gwBrokerSession = ""
 			for _, ev := range events {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwSession {
+				if ev.Type == "mecatl_session_open" && ev.Outcome == "success" && ev.Data.HostSessionID == gwSession {
 					gwBrokerSession = ev.Data.SessionID
 				}
 			}
 			g.Expect(gwBrokerSession).NotTo(gomega.BeEmpty(), "no successful mecatl_session_open record for session %s", gwSession)
 			var idjag *as1AuditEvent
 			for i, ev := range events {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_id_jag" && ev.Outcome == "success" && ev.Data.SessionID == gwBrokerSession {
+				if ev.Type == "mecatl_id_jag" && ev.Outcome == "success" && ev.Data.SessionID == gwBrokerSession {
 					idjag = &events[i]
 				}
 			}
@@ -498,8 +509,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			actorIssuer := "spiffe://" + as1TrustDomain
 			want := delegationChain(g, map[string]any{"iss": actorIssuer, "sub": actorIssuer + "/agent/" + actor})
 			var chains []any
-			for _, ev := range events {
-				if ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" {
+			for _, ev := range gatewayAuditEvents(g) {
+				if ev.Type == "mcp_tool_call" {
 					var chain any
 					g.Expect(json.Unmarshal(ev.Delegation, &chain)).To(gomega.Succeed(), "gateway event delegation %s", ev.Delegation)
 					chains = append(chains, chain)
@@ -509,6 +520,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 			g.Expect(chains[0]).To(gomega.Equal(want), "the gateway event's delegation chain")
 		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
+
+	// The broker's, mecak8s's, and the gateway's records now exist, and the
+	// release has not restarted, so its standard output holds them all.
+	auditStoreSpecs(func() *auditStoreFixture { return auditStore })
 
 	ginkgo.It("gateway: refuses MCP requests at the gateway's vMCP endpoint without a gateway token, with an AS-1 token, or with a wrongly signed one", func() {
 		ctx, cancel := shortCtx(60 * time.Second)
@@ -600,8 +615,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gomega.Expect(status).To(gomega.Equal(http.StatusNoContent), "delete alice's session: %s", formatBody(raw))
 		gomega.Eventually(func(g gomega.Gomega) {
 			closed := false
-			for _, ev := range as1AuditEvents(g) {
-				if ev.Component == "mecatl-broker" && ev.Type == "mecatl_session_close" && ev.Data.SessionID == gwBrokerSession {
+			for _, ev := range brokerAuditEvents(g) {
+				if ev.Type == "mecatl_session_close" && ev.Data.SessionID == gwBrokerSession {
 					closed = true
 				}
 			}
@@ -1367,10 +1382,22 @@ type as1AuditEvent struct {
 	Delegation json.RawMessage `json:"delegation"`
 }
 
-// as1AuditEvents reads the audit events from the release pod's log: with no
-// --identity-broker-audit-file, mecak8s writes them to standard output, one
-// per line, among its other output.
-func as1AuditEvents(g gomega.Gomega) []as1AuditEvent {
+// brokerAuditEvents reads the identity broker's audit records.
+func brokerAuditEvents(g gomega.Gomega) []as1AuditEvent {
+	return as1AuditEvents(g, "mecatl-broker")
+}
+
+// gatewayAuditEvents reads the embedded gateway's audit events.
+func gatewayAuditEvents(g gomega.Gomega) []as1AuditEvent {
+	return as1AuditEvents(g, "vmcp-server")
+}
+
+// as1AuditEvents reads one component's audit events from the release pod's
+// log: with no --identity-broker-audit-file, mecak8s writes them to standard
+// output, one per line, among its other output. The broker and the gateway
+// both run in mecak8s; were either to run separately, its reader would read
+// that pod.
+func as1AuditEvents(g gomega.Gomega, component string) []as1AuditEvent {
 	ctx, cancel := shortCtx(30 * time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "kubectl", "logs", "-n", as1Namespace, "pod/"+as1AgentPod(), "-c", "agent").Output()
@@ -1378,7 +1405,7 @@ func as1AuditEvents(g gomega.Gomega) []as1AuditEvent {
 	var events []as1AuditEvent
 	for line := range strings.Lines(string(out)) {
 		var ev as1AuditEvent
-		if json.Unmarshal([]byte(line), &ev) == nil && ev.AuditID != "" && ev.Component != "" && ev.Type != "" {
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.AuditID != "" && ev.Component == component && ev.Type != "" {
 			events = append(events, ev)
 		}
 	}

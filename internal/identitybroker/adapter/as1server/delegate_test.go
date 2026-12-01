@@ -157,7 +157,7 @@ func TestDelegateKeySetFileIsCheckedBeforeConstruction(t *testing.T) {
 // operator's, such as a mounted Secret, so AS-1 only reads it: it is unchanged
 // after a failed construction, a construction, and Close.
 func TestDelegateKeySetFileIsLeftAsTheOperatorWroteIt(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	d, _, _ := newDelegate(t)
 	want, err := os.ReadFile(d.KeySetFile)
 	if err != nil {
@@ -194,7 +194,7 @@ func TestDelegateKeySetFileIsLeftAsTheOperatorWroteIt(t *testing.T) {
 // key set file, AS-1 accepts client assertions signed by either; rebuilt from
 // a file holding only the new key, it accepts only the new key's.
 func TestDelegateKeySetRotation(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	oldKey, newKey := brokerconfigtest.NewKey(t), brokerconfigtest.NewKey(t)
 	start := func(keys ...*ecdsa.PrivateKey) *fixture {
 		f, _, _ := startDelegateAS1(t, h, func(_ *Config, d *DelegateClient) {
@@ -271,7 +271,7 @@ func idjagGrant() identitybroker.ExchangeGrant {
 }
 
 func TestDelegateConvertsASignIn(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)
 	c := delegateClient(t, f, signer)
 
@@ -298,7 +298,7 @@ func TestDelegateConvertsASignIn(t *testing.T) {
 }
 
 func TestDelegateRefusesASpentSubjectToken(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)
 	c := delegateClient(t, f, signer)
 
@@ -314,7 +314,7 @@ func TestDelegateRefusesASpentSubjectToken(t *testing.T) {
 }
 
 func TestDelegateRefusesAnUnlistedSourceClient(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	second := PublicClient{ID: "studio", RedirectURIs: []string{"http://127.0.0.1:18474/callback"}}
 	f, signer, _ := startDelegateAS1(t, h, func(c *Config, _ *DelegateClient) {
 		// second signs in but stays out of AllowedSourceClients.
@@ -331,7 +331,7 @@ func TestDelegateRefusesAnUnlistedSourceClient(t *testing.T) {
 }
 
 func TestDelegateRefusesBadAssertions(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, key := startDelegateAS1(t, h, nil)
 	kid := signer.JWKS().Keys[0].KeyID
 	issuer := f.server.Issuer()
@@ -383,7 +383,7 @@ func TestDelegateRefusesBadAssertions(t *testing.T) {
 }
 
 func TestDelegateCannotObtainAPIAccessTokens(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)
 
 	form := func(t *testing.T) url.Values {
@@ -430,7 +430,7 @@ func TestDelegateCannotObtainAPIAccessTokens(t *testing.T) {
 }
 
 func TestDelegateRefusesAForeignAudienceSubjectToken(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)
 	c := delegateClient(t, f, signer)
 
@@ -445,7 +445,7 @@ func TestDelegateRefusesAForeignAudienceSubjectToken(t *testing.T) {
 }
 
 func TestDelegateRequiresOfflineAccess(t *testing.T) {
-	h := identityharness.New(t, identityharness.Options{})
+	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)
 	c := delegateClient(t, f, signer)
 

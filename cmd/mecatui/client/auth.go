@@ -104,7 +104,7 @@ func AuthFailure(err error, bearerBacked bool) (AuthReason, bool) {
 		// The server needs a new sign-in, not just a refreshed token: the
 		// user's authority was revoked, so treat it as an expired session,
 		// which offers to sign in again.
-		if hasServerReason(err, "sign_in_required") {
+		if hasServerReason(err, codes.Unauthenticated, "sign_in_required") {
 			return AuthSessionExpired, true
 		}
 		if bearerBacked {
@@ -131,14 +131,20 @@ func (e *IssuerUnavailableError) Unwrap() error { return e.Err }
 // refreshed token. An untagged Unauthenticated (a handler's, or an older
 // server's) is never retried.
 func isBearerRejected(err error) bool {
-	return hasServerReason(err, "bearer_rejected")
+	return hasServerReason(err, codes.Unauthenticated, "bearer_rejected")
 }
 
-// hasServerReason reports an Unauthenticated status carrying the server's
-// ErrorInfo with reason.
-func hasServerReason(err error, reason string) bool {
+// isIdentityBrokerUnavailable reports the server's identity_broker_unavailable
+// refusal: Unavailable tagged with that ErrorInfo.
+func isIdentityBrokerUnavailable(err error) bool {
+	return hasServerReason(err, codes.Unavailable, "identity_broker_unavailable")
+}
+
+// hasServerReason reports a status with code carrying the server's ErrorInfo
+// with reason.
+func hasServerReason(err error, code codes.Code, reason string) bool {
 	st, ok := status.FromError(err)
-	if !ok || st.Code() != codes.Unauthenticated {
+	if !ok || st.Code() != code {
 		return false
 	}
 	for _, detail := range st.Details() {
