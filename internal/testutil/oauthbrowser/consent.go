@@ -2,6 +2,8 @@
 package oauthbrowser
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,12 +33,25 @@ func Approve(client *http.Client, request *http.Request) (*http.Response, error)
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("consent page status: %d", response.StatusCode)
 	}
-	var handle string
-	tokens := html.NewTokenizer(response.Body)
+	approve, err := ApprovalRequest(request.Context(), response.Request.URL, response.Body)
+	if err != nil {
+		return nil, err
+	}
+	return browser.Do(approve)
+}
+
+// ApprovalRequest builds the browser's approval of the consent page at page,
+// whose HTML is body: a POST of the page's form, with its handle and
+// decision=approve, to the form's action, carrying the page's Origin as a
+// browser would. The caller sends it with the cookies that fetched the page.
+func ApprovalRequest(ctx context.Context, page *url.URL, body io.Reader) (*http.Request, error) {
+	var action, handle string
+	var hasForm bool
+	tokens := html.NewTokenizer(body)
 	for {
 		kind := tokens.Next()
 		if kind == html.ErrorToken {
-			if err := tokens.Err(); err != io.EOF {
+			if err := tokens.Err(); !errors.Is(err, io.EOF) {
 				return nil, err
 			}
 			break
@@ -45,34 +60,30 @@ func Approve(client *http.Client, request *http.Request) (*http.Response, error)
 			continue
 		}
 		token := tokens.Token()
-		if token.Data != "input" {
-			continue
-		}
-		var name, value string
+		attrs := make(map[string]string, len(token.Attr))
 		for _, attr := range token.Attr {
-			switch attr.Key {
-			case "name":
-				name = attr.Val
-			case "value":
-				value = attr.Val
-			}
+			attrs[attr.Key] = attr.Val
 		}
-		if name == "handle" {
-			handle = value
+		switch {
+		case token.Data == "form" && !hasForm:
+			action, hasForm = attrs["action"]
+		case token.Data == "input" && attrs["name"] == "handle":
+			handle = attrs["value"]
 		}
 	}
-	if handle == "" {
-		return nil, fmt.Errorf("consent page has no authorization handle")
+	if !hasForm || handle == "" {
+		return nil, fmt.Errorf("consent page %s has no form with an authorization handle", page.Path)
 	}
-	consentURL := *request.URL
-	consentURL.Path = strings.TrimSuffix(consentURL.Path, "/authorize") + "/consent"
-	consentURL.RawQuery = ""
+	target, err := page.Parse(action)
+	if err != nil {
+		return nil, err
+	}
 	form := url.Values{"handle": {handle}, "decision": {"approve"}}
-	approve, err := http.NewRequestWithContext(request.Context(), http.MethodPost, consentURL.String(), strings.NewReader(form.Encode()))
+	approve, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	approve.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	approve.Header.Set("Origin", consentURL.Scheme+"://"+consentURL.Host)
-	return browser.Do(approve)
+	approve.Header.Set("Origin", page.Scheme+"://"+page.Host)
+	return approve, nil
 }
