@@ -472238,6 +472238,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796122866810,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fbbbcd29dfdda7f42a4f0585df982976b1d3b75d",
+          "message": "feat(deploy): deliver mecak8s audit records to storage it cannot change (#3077)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-01T06:00:46-05:00",
+          "tree_id": "bdd6710dc95c84d23364121aed89f7f9f0b53560",
+          "url": "https://github.com/stacklok/mecatl/commit/fbbbcd29dfdda7f42a4f0585df982976b1d3b75d"
+        },
+        "date": 1796123619952,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13384,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12880,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -614434,6 +614473,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796123615086,
+  "lastUpdate": 1796123620855,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
