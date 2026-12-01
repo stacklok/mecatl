@@ -470253,6 +470253,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796082572631,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfc676f4316991e57ed80bd42f9e6d2d527f9de1",
+          "message": "fix(mecatui): ask for a fresh token after a run entry the broker answered unavailable (#3043)",
+          "timestamp": "2026-12-01T01:47:57+02:00",
+          "tree_id": "8d82b0fdd05c3024b4a23381feca7b2742d659d9",
+          "url": "https://github.com/stacklok/mecatl/commit/bfc676f4316991e57ed80bd42f9e6d2d527f9de1"
+        },
+        "date": 1796083314363,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13402,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12898,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -611879,6 +611918,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796083310075,
+  "lastUpdate": 1796083315174,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
