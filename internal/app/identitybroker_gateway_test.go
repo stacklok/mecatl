@@ -26,6 +26,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
@@ -128,19 +129,19 @@ func trustAS1ForSignIn(t *testing.T, cfg *Config, as1 mcpbrokertest.AS1) {
 func trustHostedAS1ForSignIn(t *testing.T, cfg *Config, h *identityharness.Harness) {
 	t.Helper()
 	as2 := &IdentityBrokerAS2Client{AS1AllowPrivateAddresses: true}
-	as2.UpstreamClientID, as2.UpstreamClientSecretFile, as2.AS1CAFile = mcpbrokertest.RegisterAtIdP(t, h, as2TestIssuer)
+	as2.UpstreamClientID, as2.UpstreamClientSecretFile, as2.AS1CAFile = as2signin.RegisterAtIdP(t, h, as2TestIssuer)
 	cfg.IdentityBrokerHostedAS1.AS2 = as2
 	signInReady(t, cfg)
 }
 
 // signInReady has cfg's AS-2 register the sign-in client
-// mcpbrokertest.SignIn uses, and its OAuth routes' provider sign users in at
+// as2signin.SignIn uses, and its OAuth routes' provider sign users in at
 // once, so signInAtAS2 can sign users in.
 func signInReady(t *testing.T, cfg *Config) {
 	t.Helper()
 	cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
 	declaration, _ := cfg.MCPAuthority.Broker()
-	authorize, token := mcpbrokertest.Provider(t)
+	authorize, token := as2signin.Provider(t)
 	routes := slices.Clone(declaration.Routes)
 	for i, route := range routes {
 		oauth := route.Auth.OAuth
@@ -165,7 +166,7 @@ func signInAtAS2(t *testing.T, h *identityharness.Harness, built *Built, user st
 	if err := built.MountMCPBrokerHandlers(mux); err != nil {
 		t.Fatalf("MountMCPBrokerHandlers: %v", err)
 	}
-	sub, _ := jwtClaims(t, mcpbrokertest.SignIn(t, h, mux, as2TestIssuer, as2TestIssuer+"/mcp", user))["sub"].(string)
+	sub, _ := jwtClaims(t, as2signin.SignIn(t, h, mux, as2TestIssuer, as2TestIssuer+"/mcp", user))["sub"].(string)
 	if sub == "" {
 		t.Fatalf("%s's AS-2 access token names no user", user)
 	}

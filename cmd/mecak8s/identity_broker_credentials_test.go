@@ -17,7 +17,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
-	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -27,14 +27,14 @@ import (
 // backend, behind provider.
 type connectedCalendar struct {
 	backend  *calendarBackend
-	provider *mcpbrokertest.TokenProvider
+	provider *as2signin.TokenProvider
 }
 
 // newConnectedCalendar starts a calendar backend and a provider in front of
 // it, both on loopback.
 func newConnectedCalendar(t *testing.T) *connectedCalendar {
 	t.Helper()
-	return &connectedCalendar{backend: startCalendarBackend(t, true), provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
+	return &connectedCalendar{backend: startCalendarBackend(t, true), provider: as2signin.NewTokenProvider(t, time.Hour)}
 }
 
 // calendarResult is the result of every call the calendar backend runs.
@@ -217,7 +217,7 @@ func TestIdentityBrokerReportsTheVMCPsRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	diag := &gatewayCallDiagnostics{}
-	calendar := &connectedCalendar{backend: startCalendarBackend(t, false), provider: mcpbrokertest.NewTokenProvider(t, time.Hour)}
+	calendar := &connectedCalendar{backend: startCalendarBackend(t, false), provider: as2signin.NewTokenProvider(t, time.Hour)}
 	gw := serveGatewayIdentityBrokerWith(t, "", []string{"--mock-script", script}, func(cfg *app.Config) { cfg.Diagnostics = diag }, calendar)
 	if calendar.provider.LastIssued() == "" {
 		t.Fatal("Alice's sign-in at AS-2 did not connect the calendar's provider")

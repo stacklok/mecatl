@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
@@ -44,7 +44,7 @@ const connectCallScript = `{"turns":[
 type connectGateway struct {
 	*gatewayServe
 	diag     *gatewayCallDiagnostics
-	provider *mcpbrokertest.TokenProvider
+	provider *as2signin.TokenProvider
 	// host is the gateway's host; browserRoots verify it and the company
 	// IdP.
 	host         *httptest.Server
