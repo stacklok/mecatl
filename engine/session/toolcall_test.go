@@ -128,3 +128,29 @@ func TestNewToolResultWithParts(t *testing.T) {
 		t.Fatalf("parts = %+v", r.Parts)
 	}
 }
+
+// toolCallIDCases are tool call IDs at the edges of ValidToolCallID.
+var toolCallIDCases = map[ToolCallID]bool{
+	"toolu_01A":        true,
+	"call_abc-123:x/y": true,
+	"呼び出し":             true,
+	ToolCallID(strings.Repeat("a", MaxToolCallIDBytes)):   true,
+	ToolCallID(strings.Repeat("a", MaxToolCallIDBytes+1)): false,
+	"":            false,
+	"toolu 1":     false,
+	"toolu\t1":    false,
+	"toolu\x01":   false,
+	"toolu\u200b": false,
+	"toolu\u202e": false,
+	"\xff":        false,
+}
+
+// TestValidToolCallID pins which model tool call IDs can name a call outside
+// its conversation: printable, space-free, valid UTF-8, bounded.
+func TestValidToolCallID(t *testing.T) {
+	for id, want := range toolCallIDCases {
+		if got := ValidToolCallID(id); got != want {
+			t.Errorf("ValidToolCallID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

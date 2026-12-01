@@ -3,6 +3,8 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/governance"
 )
@@ -10,6 +12,26 @@ import (
 // ToolCallID uniquely identifies a tool invocation within a session. It is
 // produced by the LLM and used to pair a ToolCall with its ToolResult.
 type ToolCallID string
+
+// MaxToolCallIDBytes bounds a tool call ID that names a call outside its
+// conversation, as an audit record's transcript point does.
+const MaxToolCallIDBytes = 256
+
+// ValidToolCallID reports whether id can name a tool call outside its
+// conversation: non-empty, valid UTF-8, printable text without spaces, at most
+// MaxToolCallIDBytes long. The model chooses tool call IDs, so one that fails
+// cannot be recorded or followed back to its transcript.
+func ValidToolCallID(id ToolCallID) bool {
+	if id == "" || len(id) > MaxToolCallIDBytes || !utf8.ValidString(string(id)) {
+		return false
+	}
+	for _, r := range string(id) {
+		if r == ' ' || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // ToolCall is an immutable value object: a request from the model to invoke a
 // named tool with tool-specific arguments. It is produced by the LLM provider

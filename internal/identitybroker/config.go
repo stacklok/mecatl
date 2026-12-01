@@ -180,13 +180,16 @@ func ValidateTrustDomain(td string) error {
 	return nil
 }
 
-// MaxToolCallIDBytes bounds a tool call ID the broker records and a
-// transcript read accepts, so every recorded ID can be followed.
+// MaxToolCallIDBytes bounds a tool call ID the broker records, so every
+// recorded ID can be followed.
 const MaxToolCallIDBytes = 256
 
 // ValidToolCallID reports whether id can be recorded as a transcript point:
 // printable text without spaces, at most MaxToolCallIDBytes long. mecak8s
 // sends no ID it fails, and the decision then marks the point unavailable.
+// The broker core imports no Mecatl package, so this is its own copy of
+// session.ValidToolCallID, which the transcript read and mecak8s use; a test
+// pins the two to the same accepted IDs.
 func ValidToolCallID(id string) bool {
 	return len(id) <= MaxToolCallIDBytes && isToken(id)
 }

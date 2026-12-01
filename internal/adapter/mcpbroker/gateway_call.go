@@ -67,7 +67,7 @@ func operationID(root, acting string, call session.ToolCallID) string {
 // transcript point: the model's ID, or none when the broker could not record
 // it, so an odd ID leaves the point unavailable rather than failing the call.
 func transcriptToolCallID(call session.ToolCallID) string {
-	if !identitybroker.ValidToolCallID(string(call)) {
+	if !session.ValidToolCallID(call) {
 		return ""
 	}
 	return string(call)

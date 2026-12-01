@@ -12,6 +12,12 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Tool call ID check**: adds `session.ValidToolCallID` and
+  `session.MaxToolCallIDBytes`. A tool call ID passes when it can name a call
+  outside its conversation, as an audit record's transcript point does: it is
+  non-empty, valid UTF-8, printable text without spaces, and at most 256
+  bytes. Added (minor).
+
 - **Run owner**: adds `session.Session.BeginRunFor`, which stamps a run's ID
   together with its owner, the verified caller that started it, and
   `session.Session.RunOwner`, which reports it. It records no owner for an
