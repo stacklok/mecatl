@@ -130,7 +130,7 @@ func TestIdentityBrokerGatewayRecordLeadsToTheTranscript(t *testing.T) {
 
 	var gatewayJoined bool
 	var deletions []auditLine
-	for _, ev := range readAuditFile(t, d.auditFile) {
+	for _, ev := range append(readAuditFile(t, d.auditFile), readAuditFile(t, gatewayAuditFile(d.auditFile))...) {
 		switch {
 		case ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" && ev.Subjects["gateway_token_jti"] == helper.decision.Data.GatewayToken.ID:
 			gatewayJoined = ev.Subjects["operation_id"] == helper.decision.extra(auditsink.ExtraOperationID)

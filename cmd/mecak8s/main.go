@@ -109,11 +109,16 @@ func run() error {
 		composition.PlacementProvider = placement
 		composition.PlacementScope = "remote-execution"
 	}
+	// Deferred before Close, so SIGHUP stays handled while Close sends the
+	// broker's queued records.
+	bindAuditReopen, stopAuditReopen := auditReopenOnHangup(cfg)
+	defer stopAuditReopen()
 	built, err := app.Build(ctx, composition)
 	if err != nil {
 		flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 		return err
 	}
+	bindAuditReopen(built.ReopenIdentityBrokerAudit)
 	defer boundedClose(built.Close, cfg.closeTimeout)
 	defer flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -69,6 +70,14 @@ func (e auditLine) extra(key string) string {
 // JSON header) or an opaque OAuth token of ToolHive's authorization
 // servers (ory_at_, ory_rt_, ory_ac_).
 var credentialShape = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|ory_(at|rt|ac)_[A-Za-z0-9_-]{8,}`)
+
+// gatewayAuditFile is the embedded gateway's audit file beside the identity
+// broker's audit file path, an audit.jsonl, when
+// --identity-broker-gateway-audit-file is unset: audit-gateway.jsonl, as
+// the operator docs name it.
+func gatewayAuditFile(path string) string {
+	return filepath.Join(filepath.Dir(path), "audit-gateway.jsonl")
+}
 
 // readAuditFile returns the events in the audit file path, oldest first. It
 // leaves out a last line still being written, so it can be read while

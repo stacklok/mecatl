@@ -758,18 +758,34 @@ Usage: mecak8s [flags]
         File holding AS-2's client secret at the identity provider. Empty makes AS-2 a
         public client there. Requires --identity-broker-as2-upstream-client-id
   --identity-broker-audit-file string
-        Absolute path of the file the identity broker's audit records, mecak8s's own
-        API request and session ownership records, and the embedded MCP gateway's audit
-        events are appended to, one toolhive-core audit event per line; each broker
-        record is synced to it before the broker acts on it, while the others are not.
-        Ship the file to storage this process cannot change. Empty writes them to
-        standard output. Only allowed with --enable-identity-broker
+        Absolute path of the file the identity broker's audit records and mecak8s's own
+        API request and session ownership records are appended to, one toolhive-core
+        audit event per line; each broker record is synced to it before the broker acts
+        on it, while the others are not. SIGHUP reopens it at this path, for a tool
+        that rotates it by renaming it. Ship the file to storage this process cannot
+        change. Empty writes them to standard output. Only allowed with --enable-
+        identity-broker
+  --identity-broker-audit-file-max-backups int
+        Number of rotated audit files to keep, deleting the oldest beyond it after each
+        rotation. 0 keeps every rotated file. Deleting a file deletes its records: set
+        this only when the files are shipped before they are deleted. Requires --
+        identity-broker-audit-file-max-size
+  --identity-broker-audit-file-max-size int
+        Size in mebibytes (MiB) past which --identity-broker-audit-file is rotated
+        before the next record: renamed with the rotation time before its extension,
+        and a new file started. 0 never rotates it
   --identity-broker-config string
         JSON file the identity broker reads its configuration from: the agent trust
         domain, the broker audience, and the paths of its keys (the agent issuer key,
         and with --identity-broker-as1-issuer the broker client key, its public key
         set, and AS-1's signing key). Required with, and only allowed with, --enable-
         identity-broker
+  --identity-broker-gateway-audit-file string
+        Absolute path of the file the embedded MCP gateway's audit events are appended
+        to. The gateway never rotates or reopens it. Empty is the --identity-broker-
+        audit-file path with -gateway before its extension (audit.jsonl gives audit-
+        gateway.jsonl), or standard output when that flag is empty. Only allowed with -
+        -enable-identity-broker
   --identity-broker-subject-claim string
         Upstream identity provider ID-token claim that names the company identity, the
         same for a user in every application: oid for Entra ID, whose sub differs per

@@ -992,16 +992,29 @@ type Config struct {
 	// mecak8s sets it.
 	IdentityBrokerConfigFile string
 	// IdentityBrokerAuditFile is the absolute path of the file the identity
-	// broker's records, mecak8s's own API request and session ownership
-	// events, and the embedded gateway's audit events are appended to, as
-	// toolhive-core audit events; empty writes them to standard output. Each
-	// broker record is synced to the file before the broker treats it as
-	// accepted; the others are not synced on their own. Only allowed with
-	// IdentityBroker.
+	// broker's records and mecak8s's own API request and session ownership
+	// events are appended to, as toolhive-core audit events; empty writes
+	// them to standard output. Each broker record is synced to the file
+	// before the broker treats it as accepted; the others are not synced on
+	// their own. Only allowed with IdentityBroker.
 	IdentityBrokerAuditFile string
+	// IdentityBrokerAuditFileMaxBytes is the size in bytes past which
+	// IdentityBrokerAuditFile rotates before the next record; zero never
+	// rotates it. Only allowed with IdentityBrokerAuditFile.
+	IdentityBrokerAuditFileMaxBytes int64
+	// IdentityBrokerAuditFileMaxBackups is how many rotated audit files are
+	// kept, the oldest beyond it deleted; zero keeps every one. Only allowed
+	// with IdentityBrokerAuditFileMaxBytes.
+	IdentityBrokerAuditFileMaxBackups int
+	// IdentityBrokerGatewayAuditFile is the absolute path of the file the
+	// embedded gateway's audit events are appended to. Empty is the
+	// IdentityBrokerAuditFile sibling named <stem>-gateway<ext> when that is
+	// set, and standard output when it is not. The gateway's file is never
+	// rotated or reopened. Only allowed with IdentityBroker.
+	IdentityBrokerGatewayAuditFile string
 	// identityBrokerAuditWriter replaces the identity broker's audit
 	// destination in tests, so they can make it fail or stall; the embedded
-	// gateway still writes to IdentityBrokerAuditFile.
+	// gateway still writes to its own audit file.
 	identityBrokerAuditWriter auditWriter
 	// identityBrokerConfig replaces the configuration the real identity
 	// broker builds from IdentityBrokerConfigFile in tests; the file's keys
@@ -1607,6 +1620,10 @@ type Built struct {
 	// session ownership check, to the identity broker's audit destination;
 	// nil when the broker is not enabled. Close releases it.
 	APIAudit *apiaudit.Recorder
+	// ReopenIdentityBrokerAudit asks the identity broker's audit file to be
+	// reopened at its path before the next record, as after an external tool
+	// renamed it; a no-op without one. It does not wait.
+	ReopenIdentityBrokerAudit func()
 	// identityBrokerClient signs the identity broker's client assertions at
 	// AS-1 and AS-2; nil without a real identity broker.
 	identityBrokerClient *identitybroker.ClientAssertionSigner
@@ -3183,7 +3200,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		diag.Log(ctx, port.LevelWarn, "durable automatic reservation reconciliation unavailable")
 	})
 	attempts = startAttemptRecovery(ctx, cfg, reg, store, eventLog, assets.attemptRepository, assets.reflectionRepository, assets, placementProvider, placementScope)
-	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
+	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, ReopenIdentityBrokerAudit: ib.reopenAuditFunc(), identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
 }
 
 // resolveAgentSeam resolves the agent-definition registry from cfg: the

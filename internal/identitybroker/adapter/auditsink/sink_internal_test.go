@@ -154,17 +154,15 @@ func TestAFullDiskAtRestartFailsOnlyTheFirstRecord(t *testing.T) {
 	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := OpenFile(path)
+	f, err := OpenFile(path, FileOptions{})
 	if err != nil {
 		t.Fatalf("OpenFile: %v", err)
 	}
 	defer func() { _ = f.Close() }()
-	s := New(f, Origin{})
-	s.dest.w = emptyFailingWriter{}
+	s := New(&fullOnce{File: f}, Origin{})
 	if err := s.Record(t.Context(), decisionForTest()); !errors.Is(err, ErrNotWritten) {
 		t.Fatalf("record on a full disk = %v, want ErrNotWritten", err)
 	}
-	s.dest.w = f
 	if err := s.Record(t.Context(), decisionForTest()); err != nil {
 		t.Fatalf("record once there is space: %v", err)
 	}
@@ -176,6 +174,21 @@ func TestAFullDiskAtRestartFailsOnlyTheFirstRecord(t *testing.T) {
 	if len(lines) != 2 || lines[0] != fragment || !json.Valid([]byte(lines[1])) {
 		t.Fatalf("audit file = %q, want the fragment as it was and the record on its own line", b)
 	}
+}
+
+// fullOnce is a File whose first prepared write fails having written
+// nothing, as on a full disk.
+type fullOnce struct {
+	*File
+	failed bool
+}
+
+func (w *fullOnce) writePrepared(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, errors.New("disk full")
+	}
+	return w.File.writePrepared(p)
 }
 
 // emptyFailingWriter fails every write having written nothing.
