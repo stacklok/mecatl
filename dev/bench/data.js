@@ -618882,9 +618882,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796221834604,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b374cd6815602cfd037eba94b711debed836848",
+          "message": "feat(executioncontroller): delete retired workspaces on Delete revisions (#3055)\n\nThe reconciler now admits `DeleteRetiredEnvironment` itself for a\n`Retired`, `ExecutorTerminated`, unreferenced, idle environment with a\nhealthy fence whose revision sets `workspaceRetention: Delete`. The\nexisting `DeletingPVC` and `ReleasingSlot` phases delete the PVC,\ncapacity slot, and custom resource. Absent, `Retain`, missing, and\nrevoked revisions keep the workspace.\n\nThe trigger replaces the early return for retired environments in\n`Reconcile` and re-checks eligibility on the stored object.\n`reconcilerOperationID` derives the operation ID from the custom\nresource UID, so retries and peer replicas converge on one operation.\n\nAdministrator `RetireExact` and `DeleteRetiredEnvironment` are\nunchanged.\n\nCloses: #3038",
+          "timestamp": "2026-12-02T14:51:35Z",
+          "tree_id": "4cf393c41c91fdf0ca878dbea6bbdaca5d0486ba",
+          "url": "https://github.com/stacklok/mecatl/commit/7b374cd6815602cfd037eba94b711debed836848"
+        },
+        "date": 1796223880896,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 776.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3105,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32198.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796223876264,
+  "lastUpdate": 1796223881920,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
