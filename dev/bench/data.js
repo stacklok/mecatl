@@ -432858,6 +432858,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796254172637,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ad56e351f989ff06be7d35ff2480404c4bac8360",
+          "message": "feat(identitybroker): reopen the embedded gateway's audit file on SIGHUP (#3104)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T01:28:51+02:00",
+          "tree_id": "6fadf78016008c5ae772d55c7ddfa99ab9fa4264",
+          "url": "https://github.com/stacklok/mecatl/commit/ad56e351f989ff06be7d35ff2480404c4bac8360"
+        },
+        "date": 1796254886763,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -624109,6 +624143,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796254882899,
+  "lastUpdate": 1796254887710,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
