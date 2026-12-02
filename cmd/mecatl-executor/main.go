@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/executionexecutor"
+	"github.com/stacklok/mecatl/internal/executor/supervisor"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == superviseMode {
 		status := os.NewFile(3, "status")
-		err := executionexecutor.SuperviseCommand(os.Stdin, status, os.Stdout, os.Stderr)
+		err := supervisor.SuperviseCommand(os.Stdin, status, os.Stdout, os.Stderr)
 		if err != nil {
 			os.Exit(1)
 		}

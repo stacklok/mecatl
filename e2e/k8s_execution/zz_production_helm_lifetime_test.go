@@ -24,8 +24,8 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 // Last in the serial production suite: security rotation shares this
@@ -58,7 +58,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal("reserve lifetime capacity:", remoteErrorCode(err))
 	}
-	if err := client.CommitReference(ctx, executionenv.ReferenceRequest{Environment: quota.Environment, Owner: owner, BindingID: quotaBinding, OperationID: "ensure-" + quotaBinding}); err != nil {
+	if err := client.CommitReference(ctx, kubernetes.ReferenceRequest{Environment: quota.Environment, Owner: owner, BindingID: quotaBinding, OperationID: "ensure-" + quotaBinding}); err != nil {
 		t.Fatal("commit lifetime capacity:", remoteErrorCode(err))
 	}
 	waitReady(t, ctx, client, owner, quotaBinding, quota.Environment)
@@ -253,7 +253,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	waitFileContent(t, ctx, reattachedClient, rc, "helm-sentinel", "retained-helm-data\n", "same-release Helm adoption")
 	waitFileContent(t, ctx, reattachedClient, rc, "helm-sentinel", "retained-helm-data\n", "current run after reattach")
 	release()
-	if _, err := reattachedClient.EnsureTemplate(ctx, quotaBinding+"-excess", "quota-cas", kindTemplateRevision(t, ctx, reattachedClient, "quota-cas"), owner, "ensure-"+quotaBinding+"-excess"); !isRemoteCode(err, executionenv.CodeResourceExhausted) {
+	if _, err := reattachedClient.EnsureTemplate(ctx, quotaBinding+"-excess", "quota-cas", kindTemplateRevision(t, ctx, reattachedClient, "quota-cas"), owner, "ensure-"+quotaBinding+"-excess"); !isRemoteCode(err, kubernetes.CodeResourceExhausted) {
 		t.Fatal("retained capacity did not reject excess allocation:", remoteErrorCode(err))
 	}
 	logQualificationStage(t, &stageStarted, "reinstall_and_reattach", "stale_authority_restore")
@@ -266,7 +266,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	}
 	runKubectl(t, ctx, kubeconfig, "patch", "configmap/mecatl-execution-security-manifest", "-n", namespace, "--type=merge", "-p", string(patch))
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 0)
-	if _, err := reattachedClient.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession}); !isRemoteCode(err, executionenv.CodeNotReady) {
+	if _, err := reattachedClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession}); !isRemoteCode(err, kubernetes.CodeNotReady) {
 		t.Fatal("older still-valid authority did not fail closed with not_ready after reinstall:", remoteErrorCode(err))
 	}
 	authority := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority")
@@ -292,11 +292,11 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var spec executioncontroller.ProfileSpec
+	var spec kubeprovider.ProfileSpec
 	if err := yaml.Unmarshal(canonicalInput, &spec); err != nil {
 		t.Fatal(err)
 	}
-	newRevision, err := executioncontroller.CanonicalTemplateRevision(spec)
+	newRevision, err := kubeprovider.CanonicalTemplateRevision(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if newRef == attached.Environment {
 		t.Fatal("new public revision reused the old allocation")
 	}
-	newOwner := executionenv.Owner{Issuer: owner.Issuer, Subject: "alice"}
+	newOwner := kubernetes.Owner{Issuer: owner.Issuer, Subject: "alice"}
 	if got := waitReady(t, ctx, newClient, newOwner, newSession, newRef); got.Environment != newRef {
 		t.Fatal("new public revision failed to bind")
 	}
@@ -404,7 +404,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	for _, resource := range []string{"executionenvironments.execution.mecatl.dev", "persistentvolumeclaims", "pods"} {
 		countsBeforeRejectedBind[resource] = resourceCount(t, ctx, kubeconfig, resource)
 	}
-	if _, err := deprecatedClient.EnsureTemplate(ctx, "deprecated-new-binding", "go", oldRevision, owner, "deprecated-ensure"); remoteErrorCode(err) != string(executionenv.CodeNotFound) {
+	if _, err := deprecatedClient.EnsureTemplate(ctx, "deprecated-new-binding", "go", oldRevision, owner, "deprecated-ensure"); remoteErrorCode(err) != string(kubernetes.CodeNotFound) {
 		t.Fatal("deprecated revision accepted a new allocation")
 	}
 	deprecatedRequest, err := json.Marshal(map[string]any{"execution": map[string]any{"template": map[string]string{"id": "go", "revision": oldRevision}}})
@@ -440,11 +440,11 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	goTemplate["default"] = oldRevision
 	delete(definitions[oldRevision].(map[string]any), "deprecated")
 	newReady := waitReady(t, ctx, deprecatedClient, newOwner, newSession, newRef)
-	claim, err := deprecatedClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: newReady.Environment, Owner: newOwner, BindingID: newSession, RunID: "helm-revoked-active", OperationID: "helm-revoked-active", TTL: 5 * time.Minute})
+	claim, err := deprecatedClient.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: newReady.Environment, Owner: newOwner, BindingID: newSession, RunID: "helm-revoked-active", OperationID: "helm-revoked-active", TTL: 5 * time.Minute})
 	if err != nil {
 		t.Fatal("acquire revocation proof run:", remoteErrorCode(err))
 	}
-	active := executionenv.RequestContext{Environment: claim.Environment, Owner: newOwner, BindingID: newSession, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
+	active := kubernetes.RequestContext{Environment: claim.Environment, Owner: newOwner, BindingID: newSession, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 	type commandOutcome struct {
 		result tool.CommandResult
 		err    error
@@ -492,10 +492,10 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if uid := readExecutionStatus(t, ctx, kubeconfig, newRef.ID).PVCUID; uid != newStatus.PVCUID || uid == "" {
 		t.Fatal("revocation changed retained workspace PVC")
 	}
-	if _, err := revokedClient.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: newRef, Owner: newOwner, BindingID: newSession}, Purpose: executionenv.PurposeSession}); err == nil {
+	if _, err := revokedClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: newRef, Owner: newOwner, BindingID: newSession}, Purpose: kubernetes.PurposeSession}); err == nil {
 		t.Fatal("revoked allocation reattached")
 	}
-	if _, err := revokedClient.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: newRef, Owner: newOwner, BindingID: newSession, RunID: "revoked-new-run", OperationID: "revoked-new-run", TTL: time.Minute}); err == nil {
+	if _, err := revokedClient.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: newRef, Owner: newOwner, BindingID: newSession, RunID: "revoked-new-run", OperationID: "revoked-new-run", TTL: time.Minute}); err == nil {
 		t.Fatal("revoked allocation admitted a new run")
 	}
 	if _, err := revokedClient.Workspace(active).Read(ctx, "revoke-running"); err == nil {
@@ -523,7 +523,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if _, err := soleClient.ValidateTemplate(ctx, "operator-utility", utilityRevision); err == nil {
 		t.Fatal("revoked sole revision remained selectable")
 	}
-	if _, err := soleClient.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: utilityRef, Owner: owner, BindingID: utilityBinding}, Purpose: executionenv.PurposeSession}); err == nil {
+	if _, err := soleClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: utilityRef, Owner: owner, BindingID: utilityBinding}, Purpose: kubernetes.PurposeSession}); err == nil {
 		t.Fatal("revoked sole revision reattached")
 	}
 	if got := readExecutionStatus(t, ctx, kubeconfig, utilityRef.ID).PVCUID; got != utilityPVC || got == "" {

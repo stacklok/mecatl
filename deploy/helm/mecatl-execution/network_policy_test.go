@@ -6,7 +6,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 func TestChartAdmitsOnlyTheProviderToTheExecutorServer(t *testing.T) {
@@ -18,7 +18,7 @@ func TestChartAdmitsOnlyTheProviderToTheExecutorServer(t *testing.T) {
 		"key": "execution.mecatl.dev/environment", "operator": "Exists",
 	}}}
 	serverPort := []any{map[string]any{
-		"protocol": "TCP", "port": float64(executionenv.ExecutorServerPort),
+		"protocol": "TCP", "port": float64(kubernetes.ExecutorServerPort),
 	}}
 	ingress := objects["NetworkPolicy/test-mecatl-execution-executor-server"]
 	wantIngress := map[string]any{

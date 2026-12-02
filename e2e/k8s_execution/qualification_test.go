@@ -29,9 +29,9 @@ import (
 	tuiClient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	execclient "github.com/stacklok/mecatl/internal/executor/client"
 )
 
 const namespace = "execution-qualification"
@@ -55,7 +55,7 @@ func TestKindExecutionQualification(t *testing.T) {
 	baseline := resourceCount(t, ctx, kubeconfig, "executionenvironments.execution.mecatl.dev")
 	providerForward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	providerTLS := loadTLS(t, pki, "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local")
-	providerClient, err := executionclient.New(providerForward.addr, providerTLS)
+	providerClient, err := kubeclient.New(providerForward.addr, providerTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,14 +68,14 @@ func TestKindExecutionQualification(t *testing.T) {
 		t.Fatalf("profile validation changed environment count from %d to %d", baseline, got)
 	}
 
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
+	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
 	binding := fmt.Sprintf("direct-binding-%d", time.Now().UnixNano())
 	operationID := fmt.Sprintf("direct-ensure-%d", time.Now().UnixNano())
 	first, err := providerClient.EnsureTemplate(ctx, binding, "go", templateRevision, owner, operationID)
 	if err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
-	if err := providerClient.CommitReference(ctx, executionenv.ReferenceRequest{Environment: first.Environment, Owner: owner, BindingID: binding, OperationID: operationID}); err != nil {
+	if err := providerClient.CommitReference(ctx, kubernetes.ReferenceRequest{Environment: first.Environment, Owner: owner, BindingID: binding, OperationID: operationID}); err != nil {
 		t.Fatalf("commit reference: %v", err)
 	}
 	if first.Environment.ID == "" || first.Environment.Revision == "" {
@@ -107,7 +107,7 @@ func TestKindExecutionQualification(t *testing.T) {
 	logQualificationStage(t, &stageStarted, "direct_environment", "authorization_preflight")
 
 	intruderTLS := loadTLS(t, pki, "intruder", "mecatl-execution.execution-qualification.svc.cluster.local")
-	intruder, err := executionclient.New(providerForward.addr, intruderTLS)
+	intruder, err := kubeclient.New(providerForward.addr, intruderTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +115,8 @@ func TestKindExecutionQualification(t *testing.T) {
 	if inventory, err := intruder.ListExecutionTemplates(ctx); err != nil || len(inventory.GetItems()) != 0 {
 		t.Fatalf("ungranted mTLS client saw execution templates: count=%d err=%v", len(inventory.GetItems()), err)
 	}
-	_, err = intruder.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: first.Environment, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession})
-	if err == nil || (!isRemoteCode(err, executionenv.CodePermissionDenied) && !isRemoteCode(err, executionenv.CodeNotFound)) {
+	_, err = intruder.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: first.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession})
+	if err == nil || (!isRemoteCode(err, kubernetes.CodePermissionDenied) && !isRemoteCode(err, kubernetes.CodeNotFound)) {
 		t.Fatalf("different client attach error = %v, want an existence-hiding denial", err)
 	}
 	rc, releaseIntruderTarget := acquireRun(
@@ -142,13 +142,13 @@ func TestKindExecutionQualification(t *testing.T) {
 			return err
 		},
 		"environment retire": func() error {
-			return intruder.RetireEnvironment(ctx, executionenv.RetireEnvironmentRequest{Environment: rc.Environment, Owner: rc.Owner, ExpectedEpoch: rc.Epoch, ExpectedPodUID: "wrong-pod", ExpectedPVCUID: "wrong-pvc", OperationID: "unauthorized-retire"})
+			return intruder.RetireEnvironment(ctx, kubernetes.RetireEnvironmentRequest{Environment: rc.Environment, Owner: rc.Owner, ExpectedEpoch: rc.Epoch, ExpectedPodUID: "wrong-pod", ExpectedPVCUID: "wrong-pvc", OperationID: "unauthorized-retire"})
 		},
 	} {
 		err := call()
-		denied := isRemoteCode(err, executionenv.CodePermissionDenied) ||
-			isRemoteCode(err, executionenv.CodeUnauthenticated) ||
-			name != "environment retire" && isRemoteCode(err, executionenv.CodeNotFound)
+		denied := isRemoteCode(err, kubernetes.CodePermissionDenied) ||
+			isRemoteCode(err, kubernetes.CodeUnauthenticated) ||
+			name != "environment retire" && isRemoteCode(err, kubernetes.CodeNotFound)
 		if err == nil || !denied {
 			t.Fatalf("different client %s error = %v, want an existence-hiding denial", name, err)
 		}
@@ -156,7 +156,7 @@ func TestKindExecutionQualification(t *testing.T) {
 	releaseIntruderTarget()
 	providerForward.stop()
 	providerClient.Close()
-	unreachable, err := executionclient.New(providerForward.addr, providerTLS)
+	unreachable, err := kubeclient.New(providerForward.addr, providerTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestKindExecutionQualification(t *testing.T) {
 	unreachable.Close()
 	providerForward = portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	providerTLS = loadTLS(t, pki, "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local")
-	providerClient, err = executionclient.New(providerForward.addr, providerTLS)
+	providerClient, err = kubeclient.New(providerForward.addr, providerTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestKindExecutionQualification(t *testing.T) {
 	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecatl-execution", "-n", namespace, "--timeout=180s")
 	providerForward = portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	providerTLS = loadTLS(t, pki, "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local")
-	providerClient, err = executionclient.New(providerForward.addr, providerTLS)
+	providerClient, err = kubeclient.New(providerForward.addr, providerTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestKindExecutionDerivativeUtility(t *testing.T) {
 	tokenForward.stop()
 	agentForward := portForward(t, ctx, kubeconfig, "service/mecak8s", 8081)
 	defer agentForward.stop()
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
+	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
 	for _, tc := range []struct {
 		id      string
 		present bool
@@ -377,16 +377,16 @@ func TestKindExecutionDerivativeUtility(t *testing.T) {
 		pod := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "execution.mecatl.dev/environment="+ref.ID, "-o", "jsonpath={.items[0].metadata.name}")
 		// Seed independently of the intentionally misconfigured executor.
 		runKubectl(t, ctx, kubeconfig, "exec", "-n", namespace, pod, "--", "/bin/sh", "-c", "printf 'retained-negative-control\\n' > /workspace/qualification-sentinel")
-		claim, err := client.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: ready.Environment, Owner: owner, BindingID: sessionID, RunID: "incompatible-qualification", OperationID: "incompatible-qualification", TTL: time.Minute})
+		claim, err := client.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: ready.Environment, Owner: owner, BindingID: sessionID, RunID: "incompatible-qualification", OperationID: "incompatible-qualification", TTL: time.Minute})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rc := executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: sessionID, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
+		rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: sessionID, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 		corrupt := "/usr/local/bin/mecatl-operator-utility && " +
 			"printf 'corrupted\\n' > qualification-sentinel"
 		_, err = runCommand(ctx, client, rc, corrupt, 30*time.Second)
 		if grpcstatus.Code(err) != codes.Unimplemented ||
-			errors.Is(err, executorclient.ErrOutcomeUnknown) {
+			errors.Is(err, execclient.ErrOutcomeUnknown) {
 			t.Fatalf("executor without Commands: err=%v, want unimplemented and not started", err)
 		}
 		read, err := client.Workspace(rc).Read(ctx, "qualification-sentinel")
@@ -602,20 +602,20 @@ func classifyMockToolError(content string) string {
 	return "other_redacted"
 }
 
-func acquireRun(t *testing.T, ctx context.Context, c *executionclient.Client, owner executionenv.Owner, binding string, attached executionenv.AttachEnvironmentResponse, runID string) (executionenv.RequestContext, func()) {
+func acquireRun(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string) (kubernetes.RequestContext, func()) {
 	return acquireRunWithTTL(t, ctx, c, owner, binding, attached, runID, time.Minute)
 }
 
-func acquireRunWithTTL(t *testing.T, ctx context.Context, c *executionclient.Client, owner executionenv.Owner, binding string, attached executionenv.AttachEnvironmentResponse, runID string, ttl time.Duration) (executionenv.RequestContext, func()) {
+func acquireRunWithTTL(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string, ttl time.Duration) (kubernetes.RequestContext, func()) {
 	t.Helper()
 	operationID := "acquire-" + runID
-	claim, err := c.AcquireRun(ctx, executionenv.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: runID, OperationID: operationID, TTL: ttl})
+	claim, err := c.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: runID, OperationID: operationID, TTL: ttl})
 	if err != nil {
 		t.Fatalf("acquire run: %v", err)
 	}
-	rc := executionenv.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
+	rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 	release := func() {
-		err := c.ReleaseRun(context.WithoutCancel(ctx), executionenv.RunClaimRequest{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "release-" + runID})
+		err := c.ReleaseRun(context.WithoutCancel(ctx), kubernetes.RunClaimRequest{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration, OperationID: "release-" + runID})
 		if err != nil {
 			t.Errorf("release run: %v", err)
 		}
@@ -623,13 +623,13 @@ func acquireRunWithTTL(t *testing.T, ctx context.Context, c *executionclient.Cli
 	return rc, release
 }
 
-func waitReady(t *testing.T, ctx context.Context, c *executionclient.Client, owner executionenv.Owner, binding string, ref executionenv.EnvironmentRef) executionenv.AttachEnvironmentResponse {
+func waitReady(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, ref kubernetes.EnvironmentRef) kubernetes.AttachEnvironmentResponse {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Minute)
 	lastCode := "none"
 	lastReady := false
 	for time.Now().Before(deadline) {
-		out, err := c.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: ref, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession})
+		out, err := c.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: ref, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession})
 		lastCode, lastReady = remoteErrorCode(err), out.Ready
 		if err == nil && out.Ready {
 			return out
@@ -637,7 +637,7 @@ func waitReady(t *testing.T, ctx context.Context, c *executionclient.Client, own
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("execution environment %q did not become ready: last_code=%s last_ready=%t", ref.ID, lastCode, lastReady)
-	return executionenv.AttachEnvironmentResponse{}
+	return kubernetes.AttachEnvironmentResponse{}
 }
 
 // waitAgentRunReleased waits until the agent's run claim on name is released or
@@ -661,18 +661,18 @@ func waitAgentRunReleased(t *testing.T, ctx context.Context, kubeconfig, name st
 		time.Sleep(250 * time.Millisecond)
 	}
 }
-func remoteError(err error) *executionenv.Error {
-	if refusal := executionclient.Refusal(err); refusal != nil {
+func remoteError(err error) *kubernetes.Error {
+	if refusal := kubeclient.Refusal(err); refusal != nil {
 		return refusal
 	}
-	var remote *executionenv.Error
+	var remote *kubernetes.Error
 	if errors.As(err, &remote) {
 		return remote
 	}
 	return nil
 }
 
-func isRemoteCode(err error, code executionenv.ErrorCode) bool {
+func isRemoteCode(err error, code kubernetes.ErrorCode) bool {
 	remote := remoteError(err)
 	return remote != nil && remote.Code == code
 }
@@ -689,8 +689,8 @@ func remoteErrorCode(err error) string {
 
 func runCommand(
 	ctx context.Context,
-	c *executionclient.Client,
-	rc executionenv.RequestContext,
+	c *kubeclient.Client,
+	rc kubernetes.RequestContext,
 	command string,
 	timeout time.Duration,
 ) (tool.CommandResult, error) {
@@ -699,7 +699,7 @@ func runCommand(
 	return c.Commands(rc).Run(ctx, command)
 }
 
-func kindTemplateRevision(t *testing.T, ctx context.Context, client *executionclient.Client, id string) string {
+func kindTemplateRevision(t *testing.T, ctx context.Context, client *kubeclient.Client, id string) string {
 	t.Helper()
 	if id == "go" {
 		if revision := os.Getenv("MECATL_EXECUTION_TEMPLATE_REVISION"); revision != "" {
@@ -726,7 +726,7 @@ func kindTemplateRevision(t *testing.T, ctx context.Context, client *executioncl
 	return selected
 }
 
-func waitProviderRPCReady(t *testing.T, ctx context.Context, c *executionclient.Client, addr string, cfg *tls.Config) {
+func waitProviderRPCReady(t *testing.T, ctx context.Context, c *kubeclient.Client, addr string, cfg *tls.Config) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
@@ -785,7 +785,7 @@ func loadTLS(t *testing.T, dir, name, serverName string) *tls.Config {
 	} else if err != nil {
 		t.Fatal("inspect synthetic provider trust bundle")
 	}
-	cfg, err := executionclient.LoadTLSConfig(executionclient.TLSFiles{CA: ca, Cert: filepath.Join(dir, name+".crt"), Key: filepath.Join(dir, name+".key")})
+	cfg, err := kubeclient.LoadTLSConfig(kubeclient.TLSFiles{CA: ca, Cert: filepath.Join(dir, name+".crt"), Key: filepath.Join(dir, name+".key")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,8 +22,8 @@ import (
 	tuiClient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 type borrowedScriptCall struct {
@@ -229,17 +229,17 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	providerForward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	defer providerForward.stop()
 	providerTLS := loadLiveIssuedTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local")
-	provider, err := executionclient.New(providerForward.addr, providerTLS)
+	provider, err := client.New(providerForward.addr, providerTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer provider.Close()
 	waitProviderRPCReady(t, ctx, provider, providerForward.addr, providerTLS)
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
-	if attached, err := provider.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: ref, Owner: owner, BindingID: origin}, Purpose: executionenv.PurposeSession}); err != nil || !attached.Ready {
+	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
+	if attached, err := provider.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: ref, Owner: owner, BindingID: origin}, Purpose: kubernetes.PurposeSession}); err != nil || !attached.Ready {
 		t.Fatalf("published origin reference cannot attach after run: ready=%t code=%s", attached.Ready, remoteErrorCode(err))
 	}
-	probe := executionenv.ReferenceRequest{Environment: ref, Owner: owner, SourceBindingID: origin, BindingID: fmt.Sprintf("borrowed-probe-%d", id), OperationID: fmt.Sprintf("borrowed-probe-op-%d", id)}
+	probe := kubernetes.ReferenceRequest{Environment: ref, Owner: owner, SourceBindingID: origin, BindingID: fmt.Sprintf("borrowed-probe-%d", id), OperationID: fmt.Sprintf("borrowed-probe-op-%d", id)}
 	if _, err := provider.ReserveSuccessor(ctx, probe); err != nil {
 		t.Fatalf("native provider cannot reserve from completed origin: code=%s err=%v", remoteErrorCode(err), err)
 	}
@@ -314,7 +314,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	if err != nil || fireID == "" || fireSession == "" {
 		t.Fatalf("manual fire: id=%q session=%q err=%v", fireID, fireSession, err)
 	}
-	fireAttach, err := provider.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: ref, Owner: owner, BindingID: fireSession}, Purpose: executionenv.PurposeSession})
+	fireAttach, err := provider.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: ref, Owner: owner, BindingID: fireSession}, Purpose: kubernetes.PurposeSession})
 	if err != nil || !fireAttach.Ready {
 		t.Fatalf("manual fire reference not attachable: ready=%t code=%s", fireAttach.Ready, remoteErrorCode(err))
 	}
