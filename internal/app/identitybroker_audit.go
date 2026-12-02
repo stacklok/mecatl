@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
@@ -24,17 +27,53 @@ var errIdentityBrokerAuditFileNotAbsolute = errors.New("the identity broker audi
 // record would fail, and with it every session open and gateway call.
 var errIdentityBrokerAuditFileNotRegular = errors.New("the identity broker audit file (--identity-broker-audit-file) must be a regular file; leave it empty for standard output")
 
+// errIdentityBrokerAuditRotationWithoutFile refuses rotation limits for
+// audit records that go to standard output.
+var errIdentityBrokerAuditRotationWithoutFile = errors.New("identity broker audit file rotation (--identity-broker-audit-file-max-size, --identity-broker-audit-file-max-backups) requires an identity broker audit file (--identity-broker-audit-file)")
+
+// errIdentityBrokerAuditBackupsWithoutRotation refuses a count of rotated
+// files to keep for a file that never rotates.
+var errIdentityBrokerAuditBackupsWithoutRotation = errors.New("the identity broker audit file's rotated files to keep (--identity-broker-audit-file-max-backups) require its rotation size (--identity-broker-audit-file-max-size)")
+
+// errIdentityBrokerAuditRotationNegative refuses negative rotation limits.
+var errIdentityBrokerAuditRotationNegative = errors.New("the identity broker audit file's rotation limits (--identity-broker-audit-file-max-size, --identity-broker-audit-file-max-backups) must not be negative")
+
+// errIdentityBrokerGatewayAuditFileWithoutBroker refuses a gateway audit
+// file for an identity broker that is off.
+var errIdentityBrokerGatewayAuditFileWithoutBroker = errors.New("an identity broker gateway audit file (--identity-broker-gateway-audit-file) requires the identity broker (--enable-identity-broker)")
+
+// errIdentityBrokerGatewayAuditFileNotAbsolute refuses a relative gateway
+// audit file path.
+var errIdentityBrokerGatewayAuditFileNotAbsolute = errors.New("the identity broker gateway audit file (--identity-broker-gateway-audit-file) must be an absolute path")
+
+// errIdentityBrokerGatewayAuditFileShared refuses a gateway audit file that
+// is the broker's own: the gateway cannot follow its rotation or reopen.
+var errIdentityBrokerGatewayAuditFileShared = errors.New("the identity broker gateway audit file (--identity-broker-gateway-audit-file) must not be the identity broker audit file (--identity-broker-audit-file)")
+
+// identityBrokerAudit is the identity broker's audit destination.
+type identityBrokerAudit struct {
+	// sink is what the broker and mecak8s's own events record through.
+	sink *auditsink.Sink
+	// close closes the destination.
+	close func()
+	// reopen asks the audit file to be reopened at its path before the next
+	// record; nil for standard output.
+	reopen func()
+}
+
 // openIdentityBrokerAudit opens the identity broker's audit destination,
-// cfg.IdentityBrokerAuditFile or standard output, and returns the sink the
-// broker records through and a function that closes the destination. The
-// sink writes each record through toolhive-core's audit logger, recorded at
-// this host by the broker of config.
+// cfg.IdentityBrokerAuditFile or standard output. The sink writes each
+// record through toolhive-core's audit logger, recorded at this host by the
+// broker of config. The file rotates at cfg.IdentityBrokerAuditFileMaxBytes.
 //
 // Shortcut: definition-load and agent-instance credential issuance events are not recorded; removed by #2848.
-func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsink.Sink, func(), error) {
+func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (identityBrokerAudit, error) {
+	if err := checkIdentityBrokerAuditFiles(cfg); err != nil {
+		return identityBrokerAudit{}, err
+	}
 	origin := auditsink.Origin{Replica: auditReplica(), Deployment: config.Audience, TrustDomain: config.TrustDomain}
 	if cfg.identityBrokerAuditWriter != nil {
-		return auditsink.New(cfg.identityBrokerAuditWriter, origin), func() {}, nil
+		return identityBrokerAudit{sink: auditsink.New(cfg.identityBrokerAuditWriter, origin), close: func() {}}, nil
 	}
 	if cfg.IdentityBrokerAuditFile == "" {
 		// Standard output is a pipe or terminal, which cannot sync, so a
@@ -42,21 +81,60 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 		// still lose it (audit.md, "Lossless delivery").
 		//
 		// Shortcut: until a collector reads a record from standard output, mecak8s can lose it, though not change it, and nothing detects the loss; removed by #2807 (the broker as its own service) for the broker's records, and by #2848 (gap detection) for the loss going unseen.
-		return auditsink.New(stdoutWriter{}, origin), func() {}, nil
+		return identityBrokerAudit{sink: auditsink.New(stdoutWriter{}, origin), close: func() {}}, nil
 	}
-	if !filepath.IsAbs(cfg.IdentityBrokerAuditFile) {
-		return nil, nil, errIdentityBrokerAuditFileNotAbsolute
-	}
-	file, err := auditsink.OpenFile(filepath.Clean(cfg.IdentityBrokerAuditFile))
+	diag := cfg.diag()
+	file, err := auditsink.OpenFile(filepath.Clean(cfg.IdentityBrokerAuditFile), auditsink.FileOptions{
+		MaxSize:    cfg.IdentityBrokerAuditFileMaxBytes,
+		MaxBackups: cfg.IdentityBrokerAuditFileMaxBackups,
+		Report: func(err error) {
+			diag.Log(context.Background(), port.LevelWarn, "identity broker audit file", "err", err.Error())
+		},
+	})
 	if errors.Is(err, auditsink.ErrNotRegularFile) {
-		return nil, nil, fmt.Errorf("%w: %w", errIdentityBrokerAuditFileNotRegular, err)
+		return identityBrokerAudit{}, fmt.Errorf("%w: %w", errIdentityBrokerAuditFileNotRegular, err)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("open the identity broker audit file: %w", err)
+		return identityBrokerAudit{}, fmt.Errorf("open the identity broker audit file: %w", err)
 	}
-	// A File syncs each record before the sink accepts it, and tells it
-	// whether the file ended in a partial line.
-	return auditsink.New(file, origin), func() { _ = file.Close() }, nil
+	// A File syncs each record before the sink accepts it.
+	return identityBrokerAudit{sink: auditsink.New(file, origin), close: func() { _ = file.Close() }, reopen: file.Reopen}, nil
+}
+
+// checkIdentityBrokerAuditFiles checks the audit file paths and rotation
+// limits of an enabled identity broker.
+func checkIdentityBrokerAuditFiles(cfg Config) error {
+	switch {
+	case cfg.IdentityBrokerAuditFileMaxBytes < 0 || cfg.IdentityBrokerAuditFileMaxBackups < 0:
+		return errIdentityBrokerAuditRotationNegative
+	case cfg.IdentityBrokerAuditFile == "" && (cfg.IdentityBrokerAuditFileMaxBytes != 0 || cfg.IdentityBrokerAuditFileMaxBackups != 0):
+		return errIdentityBrokerAuditRotationWithoutFile
+	case cfg.IdentityBrokerAuditFileMaxBackups != 0 && cfg.IdentityBrokerAuditFileMaxBytes == 0:
+		return errIdentityBrokerAuditBackupsWithoutRotation
+	case cfg.IdentityBrokerAuditFile != "" && !filepath.IsAbs(cfg.IdentityBrokerAuditFile):
+		return errIdentityBrokerAuditFileNotAbsolute
+	case cfg.IdentityBrokerGatewayAuditFile != "" && !filepath.IsAbs(cfg.IdentityBrokerGatewayAuditFile):
+		return errIdentityBrokerGatewayAuditFileNotAbsolute
+	case cfg.IdentityBrokerAuditFile != "" && filepath.Clean(cfg.IdentityBrokerGatewayAuditFile) == filepath.Clean(cfg.IdentityBrokerAuditFile):
+		return errIdentityBrokerGatewayAuditFileShared
+	}
+	return nil
+}
+
+// identityBrokerGatewayAuditFile returns the file the embedded gateway's
+// audit events go to: cfg.IdentityBrokerGatewayAuditFile, else the sibling
+// of the identity broker's audit file named <stem>-gateway<ext>, else empty
+// for standard output.
+func identityBrokerGatewayAuditFile(cfg Config) string {
+	if cfg.IdentityBrokerGatewayAuditFile != "" {
+		return filepath.Clean(cfg.IdentityBrokerGatewayAuditFile)
+	}
+	if cfg.IdentityBrokerAuditFile == "" {
+		return ""
+	}
+	path := filepath.Clean(cfg.IdentityBrokerAuditFile)
+	ext := filepath.Ext(path)
+	return strings.TrimSuffix(path, ext) + "-gateway" + ext
 }
 
 // auditReplica is the replica audit records are recorded at: the host,

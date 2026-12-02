@@ -321,6 +321,15 @@ type config struct {
 	// identityBrokerAuditFile is the file the identity broker's audit
 	// records go to; empty writes them to standard output.
 	identityBrokerAuditFile string
+	// identityBrokerAuditFileMaxSize is the audit file's rotation size in
+	// MiB; 0 never rotates it.
+	identityBrokerAuditFileMaxSize int
+	// identityBrokerAuditFileMaxBackups is how many rotated audit files are
+	// kept; 0 keeps every one.
+	identityBrokerAuditFileMaxBackups int
+	// identityBrokerGatewayAuditFile is the embedded gateway's audit file;
+	// empty is the audit file's -gateway sibling, or standard output.
+	identityBrokerGatewayAuditFile string
 	// removedAS1SigningKeyFile reports a use of the removed
 	// --identity-broker-as1-signing-key-file, which fails startup.
 	removedAS1SigningKeyFile bool
@@ -581,7 +590,10 @@ func parseFlags(argv []string) (config, error) {
 	fs.BoolVar(&cfg.enableTeams, "enable-teams", false, "Enable the experimental agent-team capability")
 	fs.BoolVar(&cfg.enableIdentityBroker, "enable-identity-broker", false, "Start the experimental agent identity broker, which gives each signed-in user's session a broker session. Supports a single replica only, requires no shell in this process (--no-shell, or --shell \"\" with Kubernetes execution, which keeps the remote Shell) and no --workspace, and blocks the tool calls of agent definitions that have hooks")
 	fs.StringVar(&cfg.identityBrokerConfig, "identity-broker-config", "", "JSON file the identity broker reads its configuration from: the agent trust domain, the broker audience, and the paths of its keys (the agent issuer key, and with --identity-broker-as1-issuer the broker client key, its public key set, and AS-1's signing key). Required with, and only allowed with, --enable-identity-broker")
-	fs.StringVar(&cfg.identityBrokerAuditFile, "identity-broker-audit-file", "", "Absolute path of the file the identity broker's audit records, mecak8s's own API request and session ownership records, and the embedded MCP gateway's audit events are appended to, one toolhive-core audit event per line; each broker record is synced to it before the broker acts on it, while the others are not. Ship the file to storage this process cannot change. Empty writes them to standard output. Only allowed with --enable-identity-broker")
+	fs.StringVar(&cfg.identityBrokerAuditFile, "identity-broker-audit-file", "", "Absolute path of the file the identity broker's audit records and mecak8s's own API request and session ownership records are appended to, one toolhive-core audit event per line; each broker record is synced to it before the broker acts on it, while the others are not. SIGHUP reopens it at this path, for a tool that rotates it by renaming it. Ship the file to storage this process cannot change. Empty writes them to standard output. Only allowed with --enable-identity-broker")
+	fs.IntVar(&cfg.identityBrokerAuditFileMaxSize, "identity-broker-audit-file-max-size", 0, "Size in mebibytes (MiB) past which --identity-broker-audit-file is rotated before the next record: renamed with the rotation time before its extension, and a new file started. 0 never rotates it")
+	fs.IntVar(&cfg.identityBrokerAuditFileMaxBackups, "identity-broker-audit-file-max-backups", 0, "Number of rotated audit files to keep, deleting the oldest beyond it after each rotation. 0 keeps every rotated file. Deleting a file deletes its records: set this only when the files are shipped before they are deleted. Requires --identity-broker-audit-file-max-size")
+	fs.StringVar(&cfg.identityBrokerGatewayAuditFile, "identity-broker-gateway-audit-file", "", "Absolute path of the file the embedded MCP gateway's audit events are appended to. The gateway never rotates or reopens it. Empty is the --identity-broker-audit-file path with -gateway before its extension (audit.jsonl gives audit-gateway.jsonl), or standard output when that flag is empty. Only allowed with --enable-identity-broker")
 	fs.Func("identity-broker-as1-signing-key-file", "REMOVED: set AS-1's signing key (keys.as1_signing) in the --identity-broker-config file. Any use fails startup", func(string) error {
 		cfg.removedAS1SigningKeyFile = true
 		return nil
@@ -774,6 +786,9 @@ func parseFlags(argv []string) (config, error) {
 	}
 	if cfg.identityBrokerAuditFile != "" && !cfg.enableIdentityBroker {
 		return config{}, errors.New("--identity-broker-audit-file requires --enable-identity-broker")
+	}
+	if err := checkIdentityBrokerAuditFlags(cfg); err != nil {
+		return config{}, err
 	}
 	// Shortcut: the identity broker's keys are files in this process's filesystem, so it refuses a local workspace; removed by #2807 (the broker runs as its own service).
 	// --execution-enabled excludes --workspace, so every mecak8s workspace is
@@ -1083,17 +1098,21 @@ func appConfig(cfg config, diag port.Diagnostics, obs observability) app.Config 
 		IdentityBroker:           cfg.enableIdentityBroker,
 		IdentityBrokerConfigFile: cfg.identityBrokerConfig,
 		IdentityBrokerAuditFile:  cfg.identityBrokerAuditFile,
-		IdentityBrokerHostedAS1:  identityBrokerAS1Config(cfg),
-		SoulPath:                 cfg.soulFile,
-		NoSoul:                   cfg.noSoul,
-		UserModelDir:             cfg.userModelDir,
-		NoUserModel:              cfg.noUserModel,
-		PermissionsConventional:  cfg.permissionsConventional,
-		ImportClaudePermissions:  cfg.importClaudePermissions,
-		TrustProject:             cfg.trustProject,
-		PermissionConfigs:        cfg.permissionConfigs,
-		Posture:                  app.ParsePosture(cfg.posture),
-		PostureFlagSet:           cfg.postureFlagSet,
+		// MiB to bytes; checkIdentityBrokerAuditFlags bounds the size.
+		IdentityBrokerAuditFileMaxBytes:   int64(cfg.identityBrokerAuditFileMaxSize) << 20,
+		IdentityBrokerAuditFileMaxBackups: cfg.identityBrokerAuditFileMaxBackups,
+		IdentityBrokerGatewayAuditFile:    cfg.identityBrokerGatewayAuditFile,
+		IdentityBrokerHostedAS1:           identityBrokerAS1Config(cfg),
+		SoulPath:                          cfg.soulFile,
+		NoSoul:                            cfg.noSoul,
+		UserModelDir:                      cfg.userModelDir,
+		NoUserModel:                       cfg.noUserModel,
+		PermissionsConventional:           cfg.permissionsConventional,
+		ImportClaudePermissions:           cfg.importClaudePermissions,
+		TrustProject:                      cfg.trustProject,
+		PermissionConfigs:                 cfg.permissionConfigs,
+		Posture:                           app.ParsePosture(cfg.posture),
+		PostureFlagSet:                    cfg.postureFlagSet,
 		// Permission mode: an explicit token out-ranks the deprecated
 		// --posture (default auto) in app.Build's foldPermissionMode.
 		PermissionMode:        cfg.permissionMode,

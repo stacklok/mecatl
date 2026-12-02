@@ -766,12 +766,23 @@ To have the broker's records on disk before it acts, write them to a file
 instead: pass `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs`
 and mount a volume at that path. The broker syncs each of its records to the
 file before it acts, so a call's decision is on disk before the call is sent.
-`mecak8s`'s own records and the embedded MCP gateway's events go to the same
-file without a sync of their own, so a crash can lose the most recent ones.
-`mecak8s` can rewrite or delete any record in the file until a collector has
-shipped it, and nothing detects a rewrite. Ship the file promptly from a
+`mecak8s`'s own records go to the same file without a sync of their own, so a
+crash can lose the most recent ones. The embedded MCP gateway writes its
+events to a file of its own in the same directory, named with `-gateway`
+before the extension: `audit.jsonl` gives `audit-gateway.jsonl`. Set
+`--identity-broker-gateway-audit-file=<ABSOLUTE_PATH>` to choose another path.
+`mecak8s` can rewrite or delete any record in these files until a collector
+has shipped it, and nothing detects a rewrite. Ship both files promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
+
+:::info[Changed in v0.71.0]
+
+The embedded MCP gateway's events moved out of the
+`--identity-broker-audit-file` file into the gateway's own file. If your
+shipper reads only the broker's file, add the gateway's file to it.
+
+:::
 
 A write cut short by a full disk or a crash can leave part of a line in the
 file. The broker never rewrites it. The next broker or `mecak8s` record, even
@@ -783,6 +794,41 @@ and one after a failed write that still wrote its whole line. Skip lines that
 are not JSON when you read the file: the examples below start with
 `jq -cR 'fromjson?' audit.log`, which keeps only the complete events.
 `mecak8s lineage` handles such lines itself.
+
+#### Rotate the audit file
+
+Set `--identity-broker-audit-file-max-size=<MIB>` to rotate the broker's audit
+file by size. Before a record would take the file past that size, the broker
+syncs and closes the file, renames it with the rotation time in UTC before its
+extension, such as `audit-2026-12-02T10-07-18.123.jsonl`, and starts a new
+file at the configured path. A record is never split across two files. When
+the rename or the new file fails, the record is not written, as for any other
+write failure: an operation waiting for it fails with `record_not_accepted`,
+and the next record tries the rotation again.
+
+The broker keeps every rotated file. Deleting a rotated file deletes its
+records, so let the store you ship to enforce retention, and remove a rotated
+file once your shipper has delivered it. To bound disk use instead, set
+`--identity-broker-audit-file-max-backups=<COUNT>`: after each rotation, the
+broker deletes the oldest rotated files beyond that count. That is your own
+retention choice, and it is safe only when the shipper always delivers a file
+before it is deleted.
+
+A shipper that tails the file must follow it through a rename, tracking the
+file rather than its name, as Fluent Bit's `tail` input does. A shipper that
+follows only the name misses the records written just before each rotation.
+Ship rotated files, like the file itself, to
+[storage `mecak8s` cannot change](#deliver-the-records-to-storage-mecak8s-cannot-change).
+
+To rotate the file with an external tool instead, rename the file and send
+`mecak8s` a `SIGHUP`: the broker opens the file at its path again before the
+next record. Don't rotate with `copytruncate`, which loses any record written
+between the copy and the truncate.
+
+The gateway's own file is never rotated or reopened, because the gateway
+cannot reopen its file, and a rename leaves it writing to the renamed file.
+Size its volume for that growth, and move the file aside only while `mecak8s`
+is stopped.
 
 #### Read the records
 
