@@ -475811,6 +475811,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796221847907,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b374cd6815602cfd037eba94b711debed836848",
+          "message": "feat(executioncontroller): delete retired workspaces on Delete revisions (#3055)\n\nThe reconciler now admits `DeleteRetiredEnvironment` itself for a\n`Retired`, `ExecutorTerminated`, unreferenced, idle environment with a\nhealthy fence whose revision sets `workspaceRetention: Delete`. The\nexisting `DeletingPVC` and `ReleasingSlot` phases delete the PVC,\ncapacity slot, and custom resource. Absent, `Retain`, missing, and\nrevoked revisions keep the workspace.\n\nThe trigger replaces the early return for retired environments in\n`Reconcile` and re-checks eligibility on the stored object.\n`reconcilerOperationID` derives the operation ID from the custom\nresource UID, so retries and peer replicas converge on one operation.\n\nAdministrator `RetireExact` and `DeleteRetiredEnvironment` are\nunchanged.\n\nCloses: #3038",
+          "timestamp": "2026-12-02T14:51:35Z",
+          "tree_id": "4cf393c41c91fdf0ca878dbea6bbdaca5d0486ba",
+          "url": "https://github.com/stacklok/mecatl/commit/7b374cd6815602cfd037eba94b711debed836848"
+        },
+        "date": 1796223893463,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13418,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -619033,6 +619072,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796223887867,
+  "lastUpdate": 1796223894414,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
