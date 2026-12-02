@@ -41,6 +41,9 @@ func (c *Client) RunTLSReload(ctx context.Context, interval time.Duration) {
 
 // Close disconnects.
 func (c *Client) Close() {
+	if c == nil {
+		return
+	}
 	c.client.Close()
 }
 
@@ -103,17 +106,19 @@ func (c *Client) ReleaseRun(ctx context.Context, req RunClaimRequest) error {
 	return c.client.ReleaseRun(ctx, req)
 }
 
-// Workspace is the run's files.
+// Workspace is the run's files. A Refusal with CodeUnauthenticated and
+// Retryable means a stale claim: RenewRun, then retry reads.
 func (c *Client) Workspace(current RequestContextFunc) tool.Workspace {
 	return c.client.RunWorkspace(current)
 }
 
-// Commands is the run's commands.
+// Commands is the run's commands. Stale claims refuse as in Workspace.
 func (c *Client) Commands(current RequestContextFunc) tool.CommandRunner {
 	return c.client.RunCommands(current)
 }
 
-// Refusal extracts a provider refusal.
+// Refusal returns the provider's refusal of a Workspace or Commands call,
+// else nil.
 func Refusal(err error) *Error {
 	return client.Refusal(err)
 }

@@ -25,16 +25,16 @@ go build ./...
 go vet ./...
 
 # relevant-changes.sh execution_shim lists this closure.
-go list -deps -f '{{with .Module}}{{.Path}} {{end}}{{.ImportPath}}' . |
-	while read -r module pkg; do
-		[ "$module" = github.com/stacklok/mecatl ] || continue
-		case "${pkg#github.com/stacklok/mecatl/}" in
-		execution | internal/adapter/kubernetes | internal/adapter/kubernetes/client) ;;
-		internal/executor/client) ;;
-		contracts/gen/go/mecatl/execution/v1 | contracts/gen/go/mecatl/executor/v1) ;;
-		*)
-			echo "execution shim closure reaches $pkg; widen execution_shim" >&2
-			exit 1
-			;;
-		esac
-	done
+go list -deps -f '{{with .Module}}{{.Path}} {{end}}{{.ImportPath}}' . >"$dir/deps"
+while read -r module pkg; do
+	[ "$module" = github.com/stacklok/mecatl ] || continue
+	case "${pkg#github.com/stacklok/mecatl/}" in
+	execution | internal/adapter/kubernetes | internal/adapter/kubernetes/client) ;;
+	internal/executor/client) ;;
+	contracts/gen/go/mecatl/execution/v1 | contracts/gen/go/mecatl/executor/v1) ;;
+	*)
+		echo "execution shim closure reaches $pkg; widen execution_shim" >&2
+		exit 1
+		;;
+	esac
+done <"$dir/deps"

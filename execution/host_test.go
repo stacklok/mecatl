@@ -243,6 +243,11 @@ func TestHostRecognisesAnOlderProvider(t *testing.T) {
 	}
 }
 
+func TestHostClosesANilClient(*testing.T) {
+	var client *execution.Client
+	client.Close()
+}
+
 func TestHostWorkspaceConformance(t *testing.T) {
 	workspace := func(t *testing.T) tool.Workspace {
 		return startHost(t, provider(t, &backend{}, fake.NewRunner())).env.Workspace()

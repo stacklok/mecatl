@@ -132,11 +132,14 @@ run "microvm: mixed change runs" microvm true docs/intro.md internal/adapter/mic
 run "microvm: unknown path fails closed to run" microvm true new-component/entry.go
 
 # --- execution_shim category: host build against the published engine -------
-run "execution shim: closure runs" execution_shim true execution/execution.go \
+for path in execution/execution.go internal/adapter/kubernetes/types.go \
   internal/adapter/kubernetes/client/client.go internal/executor/client/runner.go \
-  contracts/gen/go/mecatl/executor/v1/executor.pb.go
-run "execution shim: root metadata and check wiring run" execution_shim true go.mod go.sum \
-  Taskfile.yml .github/workflows/ci.yml .github/scripts/execution-consumer.sh
+  contracts/gen/go/mecatl/execution/v1/execution.pb.go \
+  contracts/gen/go/mecatl/executor/v1/executor.pb.go go.mod go.sum Taskfile.yml \
+  .github/workflows/ci.yml .github/scripts/execution-consumer.sh \
+  .github/scripts/relevant-changes.sh; do
+  run "execution shim: $path runs" execution_shim true "$path"
+done
 run "execution shim: engine source alone skips" execution_shim false engine/tool/tool.go
 run "execution shim: unrelated code and docs skip" execution_shim false \
   internal/app/build.go cmd/mecated/main.go docs/intro.md
