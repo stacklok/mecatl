@@ -174,7 +174,7 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 				// The horizon is counted one clock skew early.
 				f.clock.Set(stored.Horizon.Add(-identitybroker.ClockSkew))
 			},
-			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonOwnerActionRequired,
+			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -295,7 +295,7 @@ func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 		code   identitybroker.Code
 		reason identitybroker.Reason
 	}{
-		"revoked":       {identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
+		"revoked":       {identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired},
 		"grant_invalid": {identitybroker.CodeInternal, ""},
 		"not_issuable":  {identitybroker.CodeInternal, ""},
 	} {

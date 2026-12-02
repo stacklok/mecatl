@@ -153,8 +153,8 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 // reason, ReasonScheduleEnded after a deletion); for a run, the stored
 // grant, nil when the schedule holds none, or, for a setup's session, the
 // pending setup req.SetupID; and its horizon has not passed (pastHorizon;
-// ReasonOwnerActionRequired: the owner renews it). A pending setup is never
-// used for a run.
+// ReasonSetupRequired: the owner renews it). A pending setup is never used
+// for a run.
 func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (*scheduleGrant, error) {
 	switch {
 	case st.owner == (Owner{}) || st.owner == req.Owner:
@@ -178,7 +178,7 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 		g = &st.pending.grant
 	}
 	if t.pastHorizon(g) {
-		return nil, ReasonError(ReasonOwnerActionRequired, "the schedule's grant has reached its horizon; its owner must renew it")
+		return nil, ReasonError(ReasonSetupRequired, "the schedule's grant has reached its horizon; its owner must renew it")
 	}
 	return g, nil
 }
@@ -192,20 +192,20 @@ func (t *sessionTable) pastHorizon(g *scheduleGrant) bool {
 // scheduleExchangeError maps a failed exchange of a schedule's grant as the
 // design's failures table for a scheduled run's open says: a revoked grant
 // fails with ended, the reason the broker recorded when the schedule ended,
-// or, as the broker recorded none, ReasonOwnerActionRequired, since only
-// setting the schedule up again gives it a grant; a grant AS-1 no longer
-// accepts once its horizon has passed (pastHorizon) with
-// ReasonOwnerActionRequired; anything else as exchangeError maps it,
-// grant_invalid before the horizon and not_issuable as CodeInternal.
+// or, as the broker recorded none, ReasonSetupRequired, since only setting
+// the schedule up again gives it a grant; a grant AS-1 no longer accepts once
+// its horizon has passed (pastHorizon) with ReasonSetupRequired; anything
+// else as exchangeError maps it, grant_invalid before the horizon and
+// not_issuable as CodeInternal.
 func scheduleExchangeError(err error, ended Reason, pastHorizon bool) error {
 	var r *ServerRefusal
 	switch {
 	case revoked(err) && ended != "":
 		return ReasonError(ended, "the schedule ended")
 	case revoked(err):
-		return ReasonError(ReasonOwnerActionRequired, "the authorization server revoked the schedule's grant; its owner must set the schedule up again")
+		return ReasonError(ReasonSetupRequired, "the authorization server revoked the schedule's grant; its owner must set the schedule up again")
 	case pastHorizon && errors.As(err, &r) && !r.transient() && r.Reason == "grant_invalid":
-		return ReasonError(ReasonOwnerActionRequired, "the authorization server no longer accepts the schedule's grant; its owner must renew it")
+		return ReasonError(ReasonSetupRequired, "the authorization server no longer accepts the schedule's grant; its owner must renew it")
 	}
 	return exchangeError(err, "schedule's session open")
 }

@@ -131,7 +131,7 @@ type Service interface {
 	//     calls fail with ReasonNoGrant; for a setup's session, a setup that
 	//     is not pending: CodeFailedPrecondition;
 	//   - a grant past its horizon: CodeFailedPrecondition,
-	//     ReasonOwnerActionRequired.
+	//     ReasonSetupRequired.
 	// The grant is then exchanged at AS-1 for the session's refresh token,
 	// which ends no later than the horizon, and, for a setup's session, than
 	// the setup lapses, and is held for the schedule's recorded owner, whom a
@@ -141,8 +141,8 @@ type Service interface {
 	// that ends during the open's exchange fails it with
 	// CodeFailedPrecondition. AS-1's revocation
 	// of the grant fails with ReasonScheduleEnded after a deletion and
-	// ReasonOwnerActionRequired otherwise, as does a grant AS-1 no longer
-	// accepts; other failures are as for an access token. A run's open whose
+	// ReasonSetupRequired otherwise, as does a grant AS-1 no longer accepts
+	// once its horizon has passed; other failures are as for an access token. A run's open whose
 	// record is not accepted is tried once more, then fails with
 	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)

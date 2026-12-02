@@ -62,6 +62,11 @@ const (
 	// ReasonScheduleEnded: the schedule was deleted, so it is never set up
 	// again and its runs do not start.
 	ReasonScheduleEnded Reason = "schedule_ended"
+	// ReasonSetupRequired: a scheduled run's schedule needs setup again, as
+	// it changed since setup or its grant's horizon passed; the run does not
+	// start. Signing in again would not help, so it is not
+	// ReasonOwnerActionRequired.
+	ReasonSetupRequired Reason = "setup_required"
 	// ReasonNoGrant: the broker session holds no refresh token, so no call
 	// can be authorized in it; open the session with an access token.
 	ReasonNoGrant Reason = "no_grant"
@@ -105,7 +110,7 @@ const (
 // Code returns the code the design assigns to r.
 func (r Reason) Code() Code {
 	switch r {
-	case ReasonSessionClosed, ReasonSignedOut, ReasonOwnerActionRequired, ReasonNoGrant, ReasonConsentRequired, ReasonSubjectUnknown, ReasonScheduleEnded:
+	case ReasonSessionClosed, ReasonSignedOut, ReasonOwnerActionRequired, ReasonNoGrant, ReasonConsentRequired, ReasonSubjectUnknown, ReasonScheduleEnded, ReasonSetupRequired:
 		return CodeFailedPrecondition
 	case ReasonSessionOwned, ReasonDenied, ReasonOwnerMismatch, ReasonUpstreamRevoked:
 		return CodePermissionDenied

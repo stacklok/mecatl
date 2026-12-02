@@ -202,7 +202,7 @@ func TestScheduleRenewalAgainstAS1(t *testing.T) {
 // schedule_ended before AS-1 is called while a run already open keeps
 // working; a changed schedule's runs open without a grant and their calls
 // fail with no_grant; and a grant AS-1 revoked fails the next run with
-// owner_action_required.
+// setup_required.
 func TestScheduleEndsAgainstAS1(t *testing.T) {
 	ctx := context.Background()
 	setUp := func(t *testing.T) *harnessFixture {
@@ -258,6 +258,6 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 			t.Fatalf("AS-1 RevokeGrant: %v", err)
 		}
 		_, err := openNext(f)
-		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired)
+		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
 	})
 }

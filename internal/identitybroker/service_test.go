@@ -66,6 +66,7 @@ func TestReasonsCarryTheDesignCodes(t *testing.T) {
 		ReasonSubjectUnknown:      CodeFailedPrecondition,
 		ReasonRecordNotAccepted:   CodeUnavailable,
 		ReasonScheduleEnded:       CodeFailedPrecondition,
+		ReasonSetupRequired:       CodeFailedPrecondition,
 		Reason("unknown"):         CodeInternal,
 	}
 	for reason, code := range want {
