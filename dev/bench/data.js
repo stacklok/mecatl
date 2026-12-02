@@ -432500,6 +432500,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796252899922,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2111d017dcd7eccecbd7679bb174ba46301c40f6",
+          "message": "fix(executioncontroller): describe the ExecutorNotReady remedy that works (#3105)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:16:33Z",
+          "tree_id": "ca04986a0f52019d88b5d03504530ba9b547cc03",
+          "url": "https://github.com/stacklok/mecatl/commit/2111d017dcd7eccecbd7679bb174ba46301c40f6"
+        },
+        "date": 1796254172637,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -623598,6 +623632,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796254168617,
+  "lastUpdate": 1796254173476,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
