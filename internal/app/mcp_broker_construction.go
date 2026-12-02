@@ -233,6 +233,8 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 		// The embedded gateway records each call it serves in a file of its
 		// own: it cannot rotate or reopen it, so it must not share the
 		// identity broker's.
+		//
+		// Shortcut: the gateway's audit file is never rotated or reopened; removed by stacklok/toolhive#7448 (the vMCP reopens its audit file).
 		config.Audit = &mcpbroker.ToolHiveAudit{LogFile: identityBrokerGatewayAuditFile(cfg)}
 	}
 	config.AS1Trust = identity.as1Trust

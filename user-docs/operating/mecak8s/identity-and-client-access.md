@@ -828,7 +828,8 @@ between the copy and the truncate.
 The gateway's own file is never rotated or reopened, because the gateway
 cannot reopen its file, and a rename leaves it writing to the renamed file.
 Size its volume for that growth, and move the file aside only while `mecak8s`
-is stopped.
+is stopped. Reopening the gateway's file is tracked in
+[stacklok/toolhive#7448](https://github.com/stacklok/toolhive/issues/7448).
 
 #### Read the records
 
