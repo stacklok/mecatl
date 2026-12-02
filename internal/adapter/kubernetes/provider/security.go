@@ -25,10 +25,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/kubernetes"
+	clientset "k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
-	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 const (
@@ -80,14 +80,14 @@ type securityState struct {
 // projected files and binds its generation to a durable ConfigMap high-water mark.
 type SecurityManager struct {
 	manifestPath, keyDirectory, namespace, configMap string
-	kube                                             kubernetes.Interface
+	kube                                             clientset.Interface
 	now                                              func() time.Time
 	readFile                                         func(*os.Root, string) ([]byte, error)
 	state                                            atomic.Pointer[securityState]
 }
 
 // NewSecurityManager constructs a fail-closed security material reloader.
-func NewSecurityManager(manifestPath, keyDirectory, namespace, configMap string, kube kubernetes.Interface) *SecurityManager {
+func NewSecurityManager(manifestPath, keyDirectory, namespace, configMap string, kube clientset.Interface) *SecurityManager {
 	return &SecurityManager{manifestPath: manifestPath, keyDirectory: keyDirectory, namespace: namespace, configMap: configMap, kube: kube, now: func() time.Time { return time.Now().UTC() }, readFile: readRootFile}
 }
 
@@ -181,7 +181,7 @@ func (m *SecurityManager) authorize(ctx context.Context, chain []*x509.Certifica
 	if _, err := leaf.Verify(opts); err != nil {
 		return "", ClientPolicy{}, err
 	}
-	id, err := protocol.ClientIdentity(leaf)
+	id, err := kubernetes.ClientIdentity(leaf)
 	if err != nil {
 		return "", ClientPolicy{}, err
 	}
@@ -231,7 +231,7 @@ func (m *SecurityManager) verifyAuthority(ctx context.Context, snapshot *securit
 		return err
 	}
 	var ledger securityLedger
-	if err := protocol.DecodeStrict([]byte(cm.Data[securityStateDataKey]), &ledger); err != nil {
+	if err := kubernetes.DecodeStrict([]byte(cm.Data[securityStateDataKey]), &ledger); err != nil {
 		return err
 	}
 	if ledger.Generation != snapshot.generation || ledger.Digest != snapshot.digest {
@@ -320,7 +320,7 @@ func (m *SecurityManager) loadManifest() (securityManifest, error) {
 		return securityManifest{}, fmt.Errorf("read security manifest: %w", err)
 	}
 	var mf securityManifest
-	if err := protocol.DecodeStrict(manifestBytes, &mf); err != nil {
+	if err := kubernetes.DecodeStrict(manifestBytes, &mf); err != nil {
 		return securityManifest{}, fmt.Errorf("decode security manifest: %w", err)
 	}
 	if mf.Version != securityManifestVersion || mf.Generation == 0 || mf.Generation > math.MaxInt64 || len(mf.Clients) == 0 || len(mf.Clients) > maxSecurityClients {
@@ -394,7 +394,7 @@ func clientPolicies(entries []securityClientManifest) (map[string]ClientPolicy, 
 		if err != nil {
 			return nil, errors.New("client URI is invalid")
 		}
-		canonical, err := protocol.ClientIdentity(&x509.Certificate{URIs: []*url.URL{uri}})
+		canonical, err := kubernetes.ClientIdentity(&x509.Certificate{URIs: []*url.URL{uri}})
 		if err != nil || canonical != entry.URI {
 			return nil, errors.New("client URI is not canonical")
 		}
@@ -411,7 +411,7 @@ func clientPolicies(entries []securityClientManifest) (map[string]ClientPolicy, 
 			if err != nil || strings.ContainsAny(creator, "*?") || strings.ContainsAny(uri.Path, "*?") {
 				return nil, errors.New("administrator creator URI is invalid")
 			}
-			canonical, err := protocol.ClientIdentity(&x509.Certificate{URIs: []*url.URL{uri}})
+			canonical, err := kubernetes.ClientIdentity(&x509.Certificate{URIs: []*url.URL{uri}})
 			if err != nil || canonical != creator || i > 0 && scope[i-1] == creator {
 				return nil, errors.New("administrator creator URI is not canonical or is duplicated")
 			}
@@ -500,7 +500,7 @@ func (m *SecurityManager) readSecurityLedger(ctx context.Context, cms corev1clie
 	}
 	ledger := securityLedger{}
 	if raw := cm.Data[securityStateDataKey]; raw != "" {
-		if err := protocol.DecodeStrict([]byte(raw), &ledger); err != nil || ledger.Generation == 0 || ledger.Digest == "" {
+		if err := kubernetes.DecodeStrict([]byte(raw), &ledger); err != nil || ledger.Generation == 0 || ledger.Digest == "" {
 			return nil, false, securityLedger{}, errors.New("security authority state is invalid")
 		}
 	}

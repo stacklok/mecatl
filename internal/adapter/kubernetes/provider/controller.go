@@ -20,12 +20,12 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
+	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/stacklok/mecatl/engine/port"
-	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 // Reconciler maintains executor Pods and retained workspace PVCs.
 type Reconciler struct {
 	dynamic     dynamic.Interface
-	kube        kubernetes.Interface
+	kube        clientset.Interface
 	namespace   string
 	profiles    *Profiles
 	queue       workqueue.TypedRateLimitingInterface[string]
@@ -51,7 +51,7 @@ type Reconciler struct {
 }
 
 // NewReconciler constructs a reconciler for one namespace.
-func NewReconciler(d dynamic.Interface, k kubernetes.Interface, namespace string, p *Profiles) *Reconciler {
+func NewReconciler(d dynamic.Interface, k clientset.Interface, namespace string, p *Profiles) *Reconciler {
 	return &Reconciler{
 		dynamic:   d,
 		kube:      k,
@@ -435,7 +435,7 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 	}
 	if textNested(env.Object, "status", "pod", "uid") != "" {
 		return nil, errors.Join(
-			&protocol.Error{Code: protocol.CodeFenceUnknown, Message: "previous executor termination unconfirmed"},
+			&kubernetes.Error{Code: kubernetes.CodeFenceUnknown, Message: "previous executor termination unconfirmed"},
 			r.setFenceUnknown(ctx, env, "previous executor disappearance is not externally fenced"),
 		)
 	}

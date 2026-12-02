@@ -16,9 +16,9 @@ import (
 	"google.golang.org/grpc/credentials"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/kubernetes"
+	clientset "k8s.io/client-go/kubernetes"
 
-	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/executor/client"
 )
 
@@ -64,32 +64,32 @@ func validFingerprint(v string) bool {
 // ExecutorDialer connects to executor servers by pinned Pod UID and certificate
 // fingerprint, presenting the provider's projected platform client certificate.
 type ExecutorDialer struct {
-	kube            kubernetes.Interface
+	kube            clientset.Interface
 	namespace       string
 	clientDirectory string
 	clientURI       string
 	port            int
-	keepalive       protocol.ExecutorKeepalive
+	keepalive       kubernetes.ExecutorKeepalive
 	now             func() time.Time
 }
 
 // NewExecutorDialer constructs a dialer reading tls.crt and tls.key from clientDirectory.
 func NewExecutorDialer(
-	kube kubernetes.Interface, namespace, clientDirectory, clientURI string,
+	kube clientset.Interface, namespace, clientDirectory, clientURI string,
 ) *ExecutorDialer {
 	return &ExecutorDialer{
 		kube:            kube,
 		namespace:       namespace,
 		clientDirectory: clientDirectory,
 		clientURI:       clientURI,
-		port:            protocol.ExecutorServerPort,
-		keepalive:       protocol.DefaultExecutorKeepalive(),
+		port:            kubernetes.ExecutorServerPort,
+		keepalive:       kubernetes.DefaultExecutorKeepalive(),
 		now:             func() time.Time { return time.Now().UTC() },
 	}
 }
 
 // WithKeepalive sets the client keepalive for executor connections.
-func (d *ExecutorDialer) WithKeepalive(keepalive protocol.ExecutorKeepalive) *ExecutorDialer {
+func (d *ExecutorDialer) WithKeepalive(keepalive kubernetes.ExecutorKeepalive) *ExecutorDialer {
 	d.keepalive = keepalive.OrDefault()
 	return d
 }
@@ -269,7 +269,7 @@ func (d *ExecutorDialer) loadClientCertificate(root *os.Root) (*tls.Certificate,
 		return nil, errors.New(
 			"executor client certificate is not currently valid for client authentication")
 	}
-	if id, err := protocol.ClientIdentity(leaf); err != nil || id != d.clientURI {
+	if id, err := kubernetes.ClientIdentity(leaf); err != nil || id != d.clientURI {
 		return nil, errors.New(
 			"executor client certificate does not name the configured provider URI")
 	}

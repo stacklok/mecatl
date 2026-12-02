@@ -1160,10 +1160,8 @@ linters:
         internal-executor-rpc:
           list-mode: strict
           files:
-            - '**/internal/executor/client/**.go'
-            - '**/internal/executor/server/**.go'
-            - '**/internal/executor/fake/**.go'
-            - '**/internal/executor/conformance/**.go'
+            - '**/internal/executor/**.go'
+            - '!**/internal/executor/supervisor/**.go'
             - '!$test'
           allow:
             - $gostd

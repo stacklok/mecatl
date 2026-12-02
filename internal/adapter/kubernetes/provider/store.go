@@ -18,10 +18,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
+	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 
-	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 // ExecutionEnvironmentGVR identifies the private execution-environment CRD.
@@ -41,7 +41,7 @@ const (
 type Store struct {
 	resources dynamic.ResourceInterface
 	profiles  *Profiles
-	kube      kubernetes.Interface
+	kube      clientset.Interface
 	security  *SecurityManager
 	namespace string
 	now       func() time.Time
@@ -58,7 +58,7 @@ func NewStore(client dynamic.Interface, namespace string, profiles *Profiles) *S
 }
 
 // WithKubeClient enables provider-owned executor and retained-volume lifecycle operations.
-func (s *Store) WithKubeClient(kube kubernetes.Interface) *Store {
+func (s *Store) WithKubeClient(kube clientset.Interface) *Store {
 	s.kube = kube
 	return s
 }
@@ -76,7 +76,7 @@ func (s *Store) EnsurePendingOwnedRevision(
 	ctx context.Context,
 	client string,
 	expectedOwnerHash string,
-	owner protocol.Owner,
+	owner kubernetes.Owner,
 	binding string,
 	id string,
 	revision string,
@@ -85,7 +85,7 @@ func (s *Store) EnsurePendingOwnedRevision(
 	capabilities []string,
 ) (Allocation, error) {
 	if owner.Issuer == "" || owner.Subject == "" || ownerHash(owner) != expectedOwnerHash {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeInvalidArgument, Message: "owner attestation is invalid"}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeInvalidArgument, Message: "owner attestation is invalid"}
 	}
 	return s.ensurePending(
 		ctx,
@@ -106,7 +106,7 @@ func (s *Store) ensurePending(
 	ctx context.Context,
 	client string,
 	owner string,
-	attested protocol.Owner,
+	attested kubernetes.Owner,
 	binding string,
 	profile string,
 	templateRevision string,
@@ -122,7 +122,7 @@ func (s *Store) ensurePending(
 		}
 		existing, ok := s.profiles.forEnvironment(cur)
 		if !ok {
-			return Allocation{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution template not found"}
+			return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: "execution template not found"}
 		}
 		admitted, admitErr := admitCapabilities(requested, existing.Spec.Capabilities)
 		if admitErr != nil {
@@ -139,7 +139,7 @@ func (s *Store) ensurePending(
 			return Allocation{}, err
 		}
 		if !referenceOperationMatches(cur, binding, operationID) {
-			return Allocation{}, &protocol.Error{Code: protocol.CodeConflict, Message: "reference operation conflicts with existing environment"}
+			return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "reference operation conflicts with existing environment"}
 		}
 		return s.allocationFromRevision(cur, client, owner, binding, profile, templateRevision, fp)
 	}
@@ -148,7 +148,7 @@ func (s *Store) ensurePending(
 	}
 	p, ok := s.profiles.selectRevision(profile, templateRevision)
 	if !ok {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution template not found"}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: "execution template not found"}
 	}
 	admitted, err := admitCapabilities(requested, p.Spec.Capabilities)
 	if err != nil {
@@ -221,8 +221,8 @@ func profileAllocationKey(_ string) string { return "slots.json" }
 
 func decodeProfileSlots(raw string) ([]string, error) {
 	var slots []string
-	invalid := &protocol.Error{Code: protocol.CodeNotReady, Message: "profile allocation authority is invalid"}
-	if err := protocol.DecodeStrict([]byte(raw), &slots); err != nil || slots == nil {
+	invalid := &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is invalid"}
+	if err := kubernetes.DecodeStrict([]byte(raw), &slots); err != nil || slots == nil {
 		return nil, invalid
 	}
 	seen := make(map[string]bool, len(slots))
@@ -241,7 +241,7 @@ func (s *Store) reserveProfileSlot(ctx context.Context, profile, allocationID st
 	for range 8 {
 		cm, err := cms.Get(ctx, profileAllocationConfigMap(profile), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return &protocol.Error{Code: protocol.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
+			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
 		}
 		if err != nil {
 			return fmt.Errorf("read profile allocation authority: %w", err)
@@ -270,7 +270,7 @@ func (s *Store) reserveProfileSlot(ctx context.Context, profile, allocationID st
 			}
 		}
 		if len(slots) >= limit {
-			return &protocol.Error{Code: protocol.CodeResourceExhausted, Message: "profile environment limit reached"}
+			return &kubernetes.Error{Code: kubernetes.CodeResourceExhausted, Message: "profile environment limit reached"}
 		}
 		slots = append(slots, allocationID)
 		slices.Sort(slots)
@@ -283,7 +283,7 @@ func (s *Store) reserveProfileSlot(ctx context.Context, profile, allocationID st
 		}
 		cm.Data[key] = string(raw)
 		if len(raw) > 1<<20 {
-			return &protocol.Error{Code: protocol.CodeResourceExhausted, Message: "template ID allocation ConfigMap exceeds Kubernetes 1 MiB data limit; retire environments before reserving more"}
+			return &kubernetes.Error{Code: kubernetes.CodeResourceExhausted, Message: "template ID allocation ConfigMap exceeds Kubernetes 1 MiB data limit; retire environments before reserving more"}
 		}
 		_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
 		if err == nil {
@@ -293,16 +293,16 @@ func (s *Store) reserveProfileSlot(ctx context.Context, profile, allocationID st
 			return fmt.Errorf("reserve profile allocation: %w", err)
 		}
 	}
-	return &protocol.Error{Code: protocol.CodeNotReady, Message: "profile allocation authority changed concurrently", Retryable: true}
+	return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority changed concurrently", Retryable: true}
 }
 
-func releaseProfileSlot(ctx context.Context, kube kubernetes.Interface, namespace, profile, allocationID string) error {
+func releaseProfileSlot(ctx context.Context, kube clientset.Interface, namespace, profile, allocationID string) error {
 	cms := kube.CoreV1().ConfigMaps(namespace)
 	key := profileAllocationKey(profile)
 	for range 8 {
 		cm, err := cms.Get(ctx, profileAllocationConfigMap(profile), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return &protocol.Error{Code: protocol.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
+			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
 		}
 		if err != nil {
 			return err
@@ -333,7 +333,7 @@ func releaseProfileSlot(ctx context.Context, kube kubernetes.Interface, namespac
 
 func (s *Store) initializeStatus(ctx context.Context, env *unstructured.Unstructured, client, owner, binding, profile, templateRevision, fp, operationID string) error {
 	if operationID == "" {
-		return &protocol.Error{Code: protocol.CodeInvalidArgument, Message: "operation identity is required"}
+		return &kubernetes.Error{Code: kubernetes.CodeInvalidArgument, Message: "operation identity is required"}
 	}
 	if err := allocationIdentityMatches(env, client, owner, binding, profile, templateRevision, fp); err != nil {
 		return err
@@ -360,7 +360,7 @@ func (s *Store) initializeStatus(ctx context.Context, env *unstructured.Unstruct
 		if err := unstructured.SetNestedField(o.Object, int64(1), "status", "grantGeneration"); err != nil {
 			return err
 		}
-		ref := map[string]any{"bindingID": binding, "state": string(protocol.ReferencePendingCreate), operationIDField: operationID, "createdAt": time.Now().UTC().Format(time.RFC3339Nano)}
+		ref := map[string]any{"bindingID": binding, "state": string(kubernetes.ReferencePendingCreate), operationIDField: operationID, "createdAt": time.Now().UTC().Format(time.RFC3339Nano)}
 		if err := unstructured.SetNestedSlice(o.Object, []any{ref}, "status", "references"); err != nil {
 			return err
 		}
@@ -375,9 +375,9 @@ func allocationIdentityMatches(o *unstructured.Unstructured, client, owner, bind
 	spec, _, _ := unstructured.NestedMap(o.Object, "spec")
 	if text(spec, "ownerHash") != owner || text(spec, "clientHash") != hashText(client) || text(spec, "bindingID") != binding || text(spec, "templateID") != profile || text(spec, "templateRevision") != templateRevision || text(spec, "requestFingerprint") != fp {
 		if text(spec, "templateID") != profile {
-			return &protocol.Error{Code: protocol.CodeAlreadyExists, Message: "binding belongs to another execution template"}
+			return &kubernetes.Error{Code: kubernetes.CodeAlreadyExists, Message: "binding belongs to another execution template"}
 		}
-		return &protocol.Error{Code: protocol.CodeConflict, Message: "allocation identity conflicts with existing environment"}
+		return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "allocation identity conflicts with existing environment"}
 	}
 	return nil
 }
@@ -411,30 +411,30 @@ func (s *Store) admittedAllocation(
 func exactAllocation(o *unstructured.Unstructured, client, owner, binding string) (Allocation, error) {
 	spec, _, _ := unstructured.NestedMap(o.Object, "spec")
 	if text(spec, "ownerHash") != owner || text(spec, "clientHash") != hashText(client) {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeNotFound, Message: environmentNotFoundMessage}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 	}
 	revision := text(spec, "revision")
 	if revision == "" {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeConflict, Message: "environment identity is incomplete"}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment identity is incomplete"}
 	}
 	epoch, ok := epochValue(o)
 	if !ok {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeConflict, Message: "environment epoch is invalid"}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment epoch is invalid"}
 	}
 	generation := intNested(o.Object, "status", "grantGeneration")
 	if generation <= 0 {
-		return Allocation{}, &protocol.Error{Code: protocol.CodeConflict, Message: "grant generation is invalid"}
+		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "grant generation is invalid"}
 	}
 	ready := conditionTrue(o, "Ready") && textNested(o.Object, "status", "fenceState") == fenceHealthy
-	return Allocation{Environment: protocol.EnvironmentRef{ID: o.GetName(), Revision: revision}, Epoch: epoch, GrantGeneration: uint64(generation), OwnerHash: owner, BindingID: binding, Client: client, Ready: ready}, nil
+	return Allocation{Environment: kubernetes.EnvironmentRef{ID: o.GetName(), Revision: revision}, Epoch: epoch, GrantGeneration: uint64(generation), OwnerHash: owner, BindingID: binding, Client: client, Ready: ready}, nil
 }
 
 // Attach adds a binding reference only to the exact healthy environment.
-func (s *Store) Attach(ctx context.Context, ref protocol.EnvironmentRef, client, owner, binding string) (Allocation, error) {
+func (s *Store) Attach(ctx context.Context, ref kubernetes.EnvironmentRef, client, owner, binding string) (Allocation, error) {
 	var out Allocation
 	err := s.retryUpdateStatusRaw(ctx, ref.ID, func(o *unstructured.Unstructured) error {
 		if textNested(o.Object, "spec", "ownerHash") != owner || textNested(o.Object, "spec", "clientHash") != hashText(client) {
-			return &protocol.Error{Code: protocol.CodeNotFound, Message: environmentNotFoundMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 		}
 		if err := requireCurrentSchema(o); err != nil {
 			return err
@@ -444,20 +444,20 @@ func (s *Store) Attach(ctx context.Context, ref protocol.EnvironmentRef, client,
 			return err
 		}
 		if s.profiles.isRevoked(o) {
-			return &protocol.Error{Code: protocol.CodeNotReady, Message: templateRevokedMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: templateRevokedMessage}
 		}
 		if a.Environment != ref || textNested(o.Object, "spec", "desired") != "Active" {
-			return &protocol.Error{Code: protocol.CodeConflict, Message: "environment revision unavailable"}
+			return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment revision unavailable"}
 		}
 		if !a.Ready {
-			return &protocol.Error{Code: protocol.CodeNotReady, Message: "environment is not ready at requested epoch"}
+			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "environment is not ready at requested epoch"}
 		}
 		refs, refsErr := referenceRecords(o)
 		if refsErr != nil {
 			return refsErr
 		}
 		if !attachedReference(refs, binding) {
-			return &protocol.Error{Code: protocol.CodeNotFound, Message: environmentNotFoundMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 		}
 		out = a
 		return nil
@@ -466,17 +466,17 @@ func (s *Store) Attach(ctx context.Context, ref protocol.EnvironmentRef, client,
 }
 
 // ReleaseReference removes one binding reference without deleting the environment.
-func (s *Store) ReleaseReference(ctx context.Context, ref protocol.EnvironmentRef, client, owner, binding string) error {
+func (s *Store) ReleaseReference(ctx context.Context, ref kubernetes.EnvironmentRef, client, owner, binding string) error {
 	return s.retryUpdateStatus(ctx, ref.ID, func(o *unstructured.Unstructured) error {
 		a, err := exactAllocation(o, client, owner, binding)
 		if err != nil {
 			return err
 		}
 		if a.Environment != ref {
-			return &protocol.Error{Code: protocol.CodeNotFound, Message: environmentNotFoundMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 		}
 		if textNested(o.Object, "status", "lifecycleOperation", "id") != "" {
-			return &protocol.Error{Code: protocol.CodeNotReady, Message: transitioningMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: transitioningMessage}
 		}
 		refs, refsErr := referenceRecords(o)
 		if refsErr != nil {
@@ -484,8 +484,8 @@ func (s *Store) ReleaseReference(ctx context.Context, ref protocol.EnvironmentRe
 		}
 		for i := range refs {
 			if refs[i].BindingID == binding {
-				if refs[i].State != protocol.ReferencePublished {
-					return &protocol.Error{Code: protocol.CodeConflict, Message: "reference has a pending transaction"}
+				if refs[i].State != kubernetes.ReferencePublished {
+					return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "reference has a pending transaction"}
 				}
 				return setReferenceRecords(o, append(refs[:i], refs[i+1:]...))
 			}
@@ -507,7 +507,7 @@ func (s *Store) retryUpdateStatusRaw(ctx context.Context, name string, mutate fu
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cur, err := s.resources.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return &protocol.Error{Code: protocol.CodeNotFound, Message: environmentNotFoundMessage}
+			return &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 		}
 		if err != nil {
 			return err
@@ -521,7 +521,7 @@ func (s *Store) retryUpdateStatusRaw(ctx context.Context, name string, mutate fu
 	if apierrors.IsConflict(err) {
 		// The private wire contract treats conflicts as terminal; a retryable
 		// conflict would be sanitized to internal instead of preserving Aborted.
-		return &protocol.Error{Code: protocol.CodeConflict, Message: "environment changed concurrently"}
+		return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment changed concurrently"}
 	}
 	return err
 }
@@ -533,8 +533,8 @@ func requireCurrentSchema(o *unstructured.Unstructured) error {
 }
 
 func incompatibleSchemaError() error {
-	return &protocol.Error{
-		Code:    protocol.CodeNotReady,
+	return &kubernetes.Error{
+		Code:    kubernetes.CodeNotReady,
 		Message: "environment schema is incompatible; only schema version 3 is supported",
 	}
 }
