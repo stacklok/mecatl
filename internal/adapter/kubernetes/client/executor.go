@@ -20,6 +20,8 @@ var ErrExecutorServicesMissing = errors.New(
 	"execution provider does not serve the executor file and command services",
 )
 
+var errRequestContextMissing = errors.New("execution client: no request context func")
+
 // CheckExecutorServices reports whether the provider serves file and command calls.
 func (c *Client) CheckExecutorServices(ctx context.Context) error {
 	health := healthpb.NewHealthClient(c)
@@ -71,6 +73,11 @@ func fixedContext(rc kubernetes.RequestContext) RequestContextFunc {
 }
 
 func executorRequestContext(current RequestContextFunc) execclient.RequestContextFunc {
+	if current == nil {
+		return func(context.Context) (*executorv1.RequestContext, error) {
+			return nil, errRequestContextMissing
+		}
+	}
 	return func(ctx context.Context) (*executorv1.RequestContext, error) {
 		rc, err := current(ctx)
 		if err != nil {

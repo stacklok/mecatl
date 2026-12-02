@@ -142,3 +142,21 @@ func TestRunWorkspaceAndCommandsReadTheContextPerCall(t *testing.T) {
 		t.Fatalf("routed runs = %v, want each call's current run", got)
 	}
 }
+
+func TestRunWorkspaceRejectsANilContextFunc(t *testing.T) {
+	fx := fixture.ServeProvider(t, &routingBackend{}, fixture.Options{})
+	t.Cleanup(fx.Stop)
+	client, err := New(fx.Endpoint, fx.ClientTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	_, err = client.RunWorkspace(nil).Stat(t.Context(), "f")
+	if !errors.Is(err, errRequestContextMissing) {
+		t.Fatalf("Stat = %v, want %v", err, errRequestContextMissing)
+	}
+	_, err = client.RunCommands(nil).Run(t.Context(), "true")
+	if !errors.Is(err, errRequestContextMissing) {
+		t.Fatalf("Run = %v, want %v", err, errRequestContextMissing)
+	}
+}

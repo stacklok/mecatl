@@ -112,14 +112,14 @@ func (r *droppedReservationRPC) AbortReference(
 	ctx context.Context,
 	req *executionv1.ReferenceMutationRequest,
 ) (*emptypb.Empty, error) {
-	if r.armed() != nil {
-		r.mu.Lock()
+	r.mu.Lock()
+	if r.afterReserve != nil {
 		r.lastAbort = req
 		r.abortErr = ctx.Err()
 		deadline, ok := ctx.Deadline()
 		r.abortBounded = ok && time.Until(deadline) > 0 && time.Until(deadline) <= 10*time.Second
-		r.mu.Unlock()
 	}
+	r.mu.Unlock()
 	return r.ExecutionProviderServiceServer.AbortReference(ctx, req)
 }
 
@@ -127,11 +127,11 @@ func (r *droppedReservationRPC) CommitReference(
 	ctx context.Context,
 	req *executionv1.ReferenceMutationRequest,
 ) (*emptypb.Empty, error) {
-	if r.armed() != nil {
-		r.mu.Lock()
+	r.mu.Lock()
+	if r.afterReserve != nil {
 		r.commits++
-		r.mu.Unlock()
 	}
+	r.mu.Unlock()
 	return r.ExecutionProviderServiceServer.CommitReference(ctx, req)
 }
 
