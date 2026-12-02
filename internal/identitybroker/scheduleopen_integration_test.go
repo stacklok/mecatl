@@ -16,8 +16,11 @@ import (
 // with an ID-JAG for Alice whose records refer to the schedule's setup
 // record; a run owner other than the schedule's is denied. A run of a
 // schedule never set up holds no grant, and its calls fail with no_grant.
+// The gateway routes calendar, which the definition grants but the
+// schedule's ceiling does not, as a server added after setup: the run
+// starts, and its calendar calls are denied by the root's ceiling.
 func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
-	f := newHarnessFixture(t)
+	f := newHarnessFixtureWith(t, harnessOptions{servers: []string{"calendar"}})
 	alice := f.owner(identityharness.Alice)
 	ctx := context.Background()
 	if _, err := f.b.BeginScheduleSetup(ctx, testWorkload, identitybroker.BeginScheduleSetupRequest{
@@ -46,6 +49,15 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 	jags := f.rec.IDJAGs()
 	if jag := jags[len(jags)-1]; jag.SessionID != s.ID || jag.Owner != alice || jag.UserRecord != setupRecord {
 		t.Fatalf("ID-JAG record %+v, want Alice's from the schedule's setup record", jag)
+	}
+
+	calendar := ownerCall(s, reg.Credential)
+	calendar.Server, calendar.Tool, calendar.OperationID = "calendar", "calendar.list_events", "op-cal"
+	_, err = f.authorize(calendar)
+	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, reg.Credential)
+	wantDetail(t, err, "tool limit")
+	if d := f.rec.Decisions(); d[len(d)-1].Ceiling != githubOnly.String() {
+		t.Fatalf("decision %+v, want the denial under the schedule's ceiling %q", d[len(d)-1], githubOnly)
 	}
 
 	other := ownerCall(s, reg.Credential)

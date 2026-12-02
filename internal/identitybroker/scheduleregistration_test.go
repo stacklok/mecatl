@@ -1,0 +1,98 @@
+package identitybroker_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
+	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+)
+
+// definitionCeiling is the conformance definitions' ceiling, github and
+// calendar, which the main agent's definition grants.
+var definitionCeiling = identitybroker.NewCeiling(identitybroker.CeilingServer{Server: "github"}, identitybroker.CeilingServer{Server: "calendar"})
+
+// TestScheduleRootRegistersTheSchedulesDefinition: the root of a run's
+// session runs the definition setup recorded, by source and name, at the
+// revision the broker loaded now, and its ceiling is that revision's
+// narrowed to the schedule's: calendar, in the definition but not the
+// schedule's ceiling, as a server connected after setup, stays out while the
+// run starts. Another definition is refused. The root of a setup's session
+// gets the definition's own ceiling, and a run without a grant records no
+// definition to hold its root to.
+func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
+	ctx := context.Background()
+	register := func(t *testing.T, b *identitybroker.Broker, s identitybroker.Session, def identitybroker.DefinitionRef) (identitybroker.Registration, error) {
+		t.Helper()
+		req := mainAgent(s)
+		req.Definition = def
+		return b.RegisterAgent(ctx, testWorkload, req)
+	}
+	wantCeiling := func(t *testing.T, b *identitybroker.Broker, reg identitybroker.Registration, want identitybroker.Ceiling) {
+		t.Helper()
+		if got := identitybroker.AgentCeiling(b, reg.Agent); got.String() != want.String() {
+			t.Fatalf("root's ceiling %q, want %q", got, want)
+		}
+	}
+
+	t.Run("a run", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+		// The loader has loaded another revision of system/main since setup.
+		identitybroker.SetScheduleRevision(f.b, testWorkload, testSchedule, "v0")
+		s, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		_, err = register(t, f.b, s, conformance.ReviewerDefinition)
+		wantError(t, err, identitybroker.CodePermissionDenied, "")
+		reg, err := register(t, f.b, s, conformance.MainDefinition)
+		if err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+		wantCeiling(t, f.b, reg, githubOnly)
+		// Registering again keeps the ceiling, and another definition is
+		// still refused.
+		again, err := register(t, f.b, s, conformance.MainDefinition)
+		if err != nil || again.Agent != reg.Agent {
+			t.Fatalf("RegisterAgent again = %+v, %v; want the same root", again, err)
+		}
+		_, err = register(t, f.b, s, conformance.ReviewerDefinition)
+		wantError(t, err, identitybroker.CodePermissionDenied, "")
+	})
+
+	t.Run("setup's listing", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		setup := f.mustBegin(t, identityharness.Alice)
+		s, err := f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{
+			Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule, SetupID: setup.SetupID,
+		})
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		_, err = register(t, f.b, s, conformance.ReviewerDefinition)
+		wantError(t, err, identitybroker.CodePermissionDenied, "")
+		reg, err := register(t, f.b, s, conformance.MainDefinition)
+		if err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+		wantCeiling(t, f.b, reg, definitionCeiling)
+	})
+
+	t.Run("a run without a grant", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		s, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		reg, err := register(t, f.b, s, conformance.ReviewerDefinition)
+		if err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+		if got := identitybroker.AgentCeiling(f.b, reg.Agent); got.String() == "none" {
+			t.Fatal("the root of a run without a grant has no ceiling")
+		}
+	})
+}

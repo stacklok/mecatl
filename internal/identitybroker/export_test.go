@@ -192,3 +192,22 @@ const (
 	ScheduleEndedLifetime = scheduleEndedLifetime
 	PendingSetupLifetime  = pendingSetupLifetime
 )
+
+// SetScheduleRevision sets the definition revision workload's schedule id
+// recorded at setup, as when the loader has loaded another revision since.
+func SetScheduleRevision(b *Broker, workload Workload, id, revision string) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		g := *s.grant
+		g.definition.Revision = revision
+		s.grant = &g
+		return nil
+	})
+}
+
+// AgentCeiling returns the effective ceiling of agent, a registered agent.
+func AgentCeiling(b *Broker, agent AgentRef) Ceiling {
+	t := b.sessions
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.agents[agent.Subject].ceiling
+}

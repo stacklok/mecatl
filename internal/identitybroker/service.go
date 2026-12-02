@@ -36,6 +36,13 @@ import (
 //     (StandInParent) is not the session's root agent, and a new agent whose
 //     definition reference is not exactly one the broker loaded. A stand-in
 //     parent mark with no parent is CodeInvalidArgument.
+//   - In a session opened from a schedule's grant, RegisterAgent refuses,
+//     with CodePermissionDenied, an agent with no parent whose definition's
+//     source or name is not the schedule's; its revision is whichever the
+//     broker loaded. In a run's session, that agent's effective ceiling is
+//     its definition's narrowed to the schedule's ceiling, so a server added
+//     after setup stays out until the schedule is renewed; in a setup's
+//     session it is the definition's own.
 //   - Registering the same incarnation again returns the same agent with a
 //     fresh credential, so a lost response or an expiring credential is
 //     handled by registering again. Registering it into a new broker session
