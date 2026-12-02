@@ -479384,6 +479384,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796252904318,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2111d017dcd7eccecbd7679bb174ba46301c40f6",
+          "message": "fix(executioncontroller): describe the ExecutorNotReady remedy that works (#3105)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:16:33Z",
+          "tree_id": "ca04986a0f52019d88b5d03504530ba9b547cc03",
+          "url": "https://github.com/stacklok/mecatl/commit/2111d017dcd7eccecbd7679bb174ba46301c40f6"
+        },
+        "date": 1796254177195,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13418.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12913.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -623632,6 +623671,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796254173476,
+  "lastUpdate": 1796254177782,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
