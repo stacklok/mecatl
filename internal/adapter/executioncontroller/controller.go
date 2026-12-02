@@ -297,7 +297,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, name string) error {
 		return r.reconcileLifecycle(ctx, env)
 	}
 	if conditionTrue(env, "Retired") {
-		return nil
+		return r.reclaimRetiredWorkspace(ctx, env)
 	}
 	if textNested(env.Object, "spec", "desired") == "Retiring" {
 		return r.setCondition(ctx, env, "Ready", false, "UnsupportedRetirementRequest", "retirement requires the exact administrator lifecycle operation")
