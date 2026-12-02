@@ -478590,6 +478590,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796247127022,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2340f87d5ffb395bac897a1ce7f0c1d376415bbc",
+          "message": "fix(identitybroker): start the audit file on a new line after a restart (#3094)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T17:42:56-05:00",
+          "tree_id": "3bf07e0d6d18b8490e251b3dd462a580c80342ab",
+          "url": "https://github.com/stacklok/mecatl/commit/2340f87d5ffb395bac897a1ce7f0c1d376415bbc"
+        },
+        "date": 1796252177608,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13416,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -622610,6 +622649,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796252173837,
+  "lastUpdate": 1796252178474,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
