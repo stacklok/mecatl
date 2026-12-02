@@ -432142,6 +432142,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796252173204,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "109f0561ef989e77c6b3c1069771c16039541a4b",
+          "message": "feat(identitybroker): rotate the audit file by size and reopen it on SIGHUP (#3096)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T17:55:10-05:00",
+          "tree_id": "7b0ff323ab222f900f5233354b92168fbde6b132",
+          "url": "https://github.com/stacklok/mecatl/commit/109f0561ef989e77c6b3c1069771c16039541a4b"
+        },
+        "date": 1796252899922,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -623087,6 +623121,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796252896203,
+  "lastUpdate": 1796252900673,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
