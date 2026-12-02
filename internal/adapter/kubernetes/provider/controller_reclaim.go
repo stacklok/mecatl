@@ -86,7 +86,7 @@ var reclaimBlockers = map[string]string{
 	"TemplateRevoked": "template revision is revoked or mismatched; " +
 		"an administrator retires it and deletes its workspace",
 	"ExecutorFenced":   "executor state is fenced; retirement follows an administrator's recovery",
-	"ExecutorNotReady": "executor is not ready; retirement waits for readiness or an administrator",
+	"ExecutorNotReady": "executor is not ready; retirement waits until it is ready or has terminated",
 	"RunClaimUnusable": "an expired run claim from an earlier epoch or grant generation remains",
 }
 
