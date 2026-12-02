@@ -143,7 +143,8 @@ type Service interface {
 	//   - a server no gateway routes: CodePermissionDenied, ReasonDenied;
 	//   - a call the acting agent's effective ceiling does not allow (its
 	//     definition's ceiling, narrowed by its parent's when it registered):
-	//     a tool the ceiling excludes or on a server it does not grant, or a
+	//     a tool the ceiling excludes, a tool not on a server's list of the
+	//     only tools it allows, or a tool on a server it does not grant, or a
 	//     listing of a server it does not grant: CodePermissionDenied,
 	//     ReasonDenied, recorded with the ceiling checked.
 	//

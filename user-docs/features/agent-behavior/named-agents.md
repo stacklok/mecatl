@@ -55,7 +55,7 @@ Common fields are:
 |-|-|
 |`name`|Name passed to `Subagent(agent=...)` or a team member's `AgentType`.|
 |`description`|Short routing summary that is always available when choosing the specialist.|
-|`tools`|Allowlist of core tools for the specialist.|
+|`tools`|Allowlist of core tools for the specialist. It can also limit an MCP server to exact tools; see [Limit MCP tools](#limit-mcp-tools).|
 |`model`|Model alias or ID; empty or `inherit` keeps the parent model.|
 |`provider`|Provider ID; empty inherits the session provider.|
 |`permissionMode`|Specialist mode such as `default`, `plan`, or `acceptEdits`.|
@@ -70,6 +70,50 @@ headers, or the body.
 
 Definitions are bounded: descriptions are capped at 2000 bytes and bodies at 32
 KiB. Unknown frontmatter keys are ignored for forward compatibility.
+
+## Limit MCP tools
+
+`mcpServers` gives the specialist the tools of each MCP server it names. By
+default the specialist gets all of a server's tools, minus each tool that
+`disallowedTools` names as `mcp__<server>__<tool>`. To give it only some MCP
+tools, name them in `tools` the same way:
+
+```md
+---
+name: pr-summarizer
+description: Summarize open pull requests.
+tools:
+  - Read
+  - mcp__github__pull_request_read
+  - mcp__github__list_pull_requests
+mcpServers:
+  - github
+---
+```
+
+When `tools` names at least one MCP tool, it lists every MCP tool the
+specialist may use: from each server in `mcpServers`, the specialist gets only
+the named tools, minus any that `disallowedTools` names. A server in
+`mcpServers` none of whose tools are named gets no tools. A tool a server adds
+or renames later is not offered until the definition names it. A definition
+whose `tools` names no MCP tool, or that has no `tools`, gets every tool of
+its servers.
+
+As in a Claude Code definition file, a `tools` list that names MCP tools
+lists every tool the specialist may use, built-in and MCP alike: list the
+built-in tools it needs too, as `Read` in the example. A server routed through the identity
+broker's gateway also keeps its `sign_in` tool, which the specialist uses to
+connect the server's account, unless `disallowedTools` names it.
+
+A named tool of a server that `mcpServers` doesn't name grants nothing, but
+it still makes `tools` the list of the only MCP tools allowed. A named tool
+the server does not offer is left out, and Mecatl logs a warning. For how the
+identity broker applies the same list to gateway calls, see
+[Identity and client access](/operating/mecak8s/identity-and-client-access.md).
+
+Mecatl v0.0.52 and earlier ignore MCP tool names in `tools` and give the
+specialist every tool of its servers. If a definition must keep its limit on
+those versions too, also name the tools to leave out in `disallowedTools`.
 
 ## Choose where definitions are discovered
 

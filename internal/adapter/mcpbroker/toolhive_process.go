@@ -666,7 +666,10 @@ func toolHiveAggregationConfig() *vmcpconfig.AggregationConfig {
 // gatewaySignInTool is the name, on its server, of the sign-in tool ToolHive's
 // vMCP lists for a server whose provider the user has not connected:
 // "<server>.sign_in" under the vMCP's "{workload}." prefix.
-const gatewaySignInTool = "sign_in"
+//
+// It is the identity broker's GatewaySignInTool, which the broker keeps in a
+// definition's named tools, so the two cannot drift apart.
+const gatewaySignInTool = identitybroker.GatewaySignInTool
 
 // toolHiveSignInToolName is the name the vMCP lists backend's sign-in tool
 // under: gatewaySignInTool under the "{workload}." prefix of the backend's

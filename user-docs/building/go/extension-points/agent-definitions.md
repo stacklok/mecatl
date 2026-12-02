@@ -28,7 +28,7 @@ or another backend. Use `engine/adapter/agentfs` to load Markdown files.
 |`Name`|Stable name used by Subagent and team members|
 |`Description`|One-line routing summary|
 |`Body`|Specialist instructions|
-|`Tools`|Optional tool allowlist|
+|`Tools`|Optional tool allowlist; once it holds an `mcp__<server>__<tool>` name, it also lists the only MCP tools allowed|
 |`DisallowedTools`|Tool names removed from the selected set|
 |`Model`|Model alias, full ID, `inherit`, or empty|
 |`Provider`|Provider ID, or empty to inherit|
@@ -119,7 +119,9 @@ mappings.
 An MCP entry containing only a name references a server already configured for
 the main application. An inline entry supplies a name, streamable HTTP URL, and
 optional headers. Mecatl rejects stdio and other inline transports but keeps the
-rest of the definition.
+rest of the definition. When `tools` names any MCP tool as
+`mcp__<server>__<tool>`, the specialist gets only the MCP tools it names; see
+[Limit MCP tools](/features/agent-behavior/named-agents.md#limit-mcp-tools).
 
 Treat inline headers as secrets. Do not log them or include them in inventory,
 diagnostic, or snapshot output.
