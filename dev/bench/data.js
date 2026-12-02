@@ -430710,6 +430710,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796238959087,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "650480184c46a27ce7fa1c251411ad82c828cdfc",
+          "message": "feat(mcpbroker): skip a failed provider leg at the gateway's sign-in (#3095)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:35:03+02:00",
+          "tree_id": "d28787efe4aa288483b010e2bb9ce8148e43e821",
+          "url": "https://github.com/stacklok/mecatl/commit/650480184c46a27ce7fa1c251411ad82c828cdfc"
+        },
+        "date": 1796244466881,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -621043,6 +621077,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796244463347,
+  "lastUpdate": 1796244467647,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
