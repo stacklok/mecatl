@@ -236,3 +236,32 @@ func TestRevokeScheduleIsRecorded(t *testing.T) {
 		t.Fatalf("owner provenance %q, want the grant record", p)
 	}
 }
+
+// TestRevokeScheduleWithoutAGrantRecord: a revocation of a schedule with
+// only a setup pending has no grant record to cite, so its owner is marked
+// as mecak8s reported it when the setup began, never verified, and the
+// user's own keys are unavailable; with nothing held, the owner is
+// unavailable too.
+func TestRevokeScheduleWithoutAGrantRecord(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.mustBegin(t, identityharness.Alice)
+	deleteSchedule(t, f)
+	f.sink.wait()
+	revs := f.sink.ScheduleRevocations()
+	subjects := revs[len(revs)-1].Subjects()
+	if o := subjects[identitybroker.SubjectOwnerID]; o.Value != f.owner(identityharness.Alice).Subject || o.Provenance != identitybroker.ProvenanceReportedByMecak8s {
+		t.Fatalf("owner %+v, want Alice as mecak8s reported her", o)
+	}
+	if u := subjects[identitybroker.SubjectUserID]; u.Provenance != identitybroker.ProvenanceUnavailable {
+		t.Fatalf("user %+v, want it unavailable", u)
+	}
+
+	if err := f.b.RevokeSchedule(context.Background(), testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: "sch-never"}); err != nil {
+		t.Fatalf("RevokeSchedule: %v", err)
+	}
+	f.sink.wait()
+	revs = f.sink.ScheduleRevocations()
+	if o := revs[len(revs)-1].Subjects()[identitybroker.SubjectOwnerID]; o.Provenance != identitybroker.ProvenanceUnavailable {
+		t.Fatalf("owner %+v, want it unavailable", o)
+	}
+}

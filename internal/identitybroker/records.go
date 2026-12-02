@@ -502,16 +502,14 @@ func (r *ScheduleRevokedRecord) Header() RecordHeader { return r.header(TypeSche
 
 // Subjects implements Record. The owner is the one the broker recorded with
 // the schedule's grants: taken from the grant record when a grant was
-// stored, and otherwise as AS-1 accepted it for the pending setup.
+// stored, and otherwise, with no record to cite, as mecak8s reported it when
+// the setup began, or unavailable when the broker held none.
 func (r *ScheduleRevokedRecord) Subjects() Subjects {
 	s := Subjects{}
-	switch {
-	case r.GrantRecord != "":
+	if r.GrantRecord != "" {
 		s.addUser(true, r.User, ProvenanceFromRecord(r.GrantRecord), Owner{})
-	case r.Owner != (Owner{}):
-		s.addUser(true, User{Owner: r.Owner}, ProvenanceVerified, Owner{})
-	default:
-		s.addUser(false, User{}, "", Owner{})
+	} else {
+		s.addUser(false, User{}, "", r.Owner)
 	}
 	s.addWorkload(r.Workload)
 	return s
