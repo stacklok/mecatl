@@ -42,6 +42,8 @@ type FileOptions struct {
 	now func() time.Time
 	// remove deletes a rotated file; nil is os.Remove.
 	remove func(string) error
+	// syncDir syncs the file's directory; nil is syncDir.
+	syncDir func(string) error
 }
 
 // File is the audit file a Sink appends records to: a regular file at a
@@ -70,7 +72,11 @@ type File struct {
 	// process stopped part way through a record.
 	fresh   bool
 	midLine bool
-	closed  bool
+	// dirUnsynced reports that a file was created or renamed in the file's
+	// directory since the directory was last synced: the next open syncs
+	// it, and keeps trying until a sync succeeds.
+	dirUnsynced bool
+	closed      bool
 }
 
 // OpenFile opens the audit file at path for appending, creating it with
@@ -80,9 +86,9 @@ type File struct {
 // with a newline, as it does after a torn write of its own: the newline goes
 // in the same write and sync as that record, so a disk still full fails only
 // the record, and the partial line itself stays as it is. A non-empty file
-// it cannot read is taken to end in a partial line, so at worst it gains one
-// empty line. A file opened again, by a reopen or a rotation, is treated
-// the same.
+// it cannot read is taken to end in a partial line, so at worst it gains an
+// empty line each time it is opened. A file opened again, by a reopen or a
+// rotation, is treated the same.
 func OpenFile(path string, opts FileOptions) (*File, error) {
 	if opts.MaxSize < 0 || opts.MaxBackups < 0 {
 		return nil, errors.New("audit file rotation limits must not be negative")
@@ -92,6 +98,9 @@ func OpenFile(path string, opts FileOptions) (*File, error) {
 	}
 	if opts.remove == nil {
 		opts.remove = os.Remove
+	}
+	if opts.syncDir == nil {
+		opts.syncDir = syncDir
 	}
 	file := &File{path: path, opts: opts}
 	if err := file.open(); err != nil {
@@ -106,6 +115,8 @@ func OpenFile(path string, opts FileOptions) (*File, error) {
 func (f *File) Reopen() { f.reopen.Store(true) }
 
 // Write appends p, first rotating or reopening the file when that is due.
+// It does not end a partial line the file was opened with: a Sink does
+// that, with its first record to the file.
 func (f *File) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -211,6 +222,7 @@ func (f *File) prepareLocked(n int) error {
 	if err := f.rename(); err != nil {
 		return fmt.Errorf("rotate the audit file: %w", err)
 	}
+	f.dirUnsynced = true
 	if err := f.open(); err != nil {
 		return fmt.Errorf("rotate the audit file: %w", err)
 	}
@@ -330,21 +342,54 @@ func (f *File) report(err error) {
 }
 
 // open opens the file at path, noting whether it ends in a partial line.
-// When it created the file, it syncs the directory, so the new file, and the rename a
-// rotation made before it, survive a crash with the records synced in it.
+// When it created the file, or a rotation renamed one, it syncs the
+// directory, so the new file and the rename survive a crash with the
+// records synced in them. When that sync fails, it removes the empty file it
+// created and fails, so the next open, in this process or the next one,
+// creates the file again and syncs again.
 func (f *File) open() error {
 	file, size, created, midLine, err := openAppend(f.path)
 	if err != nil {
 		return err
 	}
 	if created {
-		if err := syncDir(filepath.Dir(f.path)); err != nil {
+		f.dirUnsynced = true
+	}
+	if f.dirUnsynced {
+		if err := f.opts.syncDir(filepath.Dir(f.path)); err != nil {
+			opened, _ := file.Stat()
 			_ = file.Close()
+			if created && size == 0 {
+				removeIfSame(f.path, opened)
+			}
 			return fmt.Errorf("sync the audit file's directory: %w", err)
 		}
+		f.dirUnsynced = false
 	}
 	f.f, f.size, f.fresh, f.midLine = file, size, true, midLine
 	return nil
+}
+
+// removeIfSame removes the file at path if it is still the file opened,
+// described by opened, and not one put there since.
+func removeIfSame(path string, opened os.FileInfo) {
+	if opened == nil {
+		return
+	}
+	if current, err := os.Stat(path); err == nil && os.SameFile(opened, current) {
+		_ = os.Remove(path)
+	}
+}
+
+// Stat returns the FileInfo of the file the next record is written to, or
+// of the file at the path when none is open.
+func (f *File) Stat() (os.FileInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.f != nil {
+		return f.f.Stat()
+	}
+	return os.Stat(f.path)
 }
 
 // openAppend opens the regular file at path for appending, creating it with

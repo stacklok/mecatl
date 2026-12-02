@@ -554,7 +554,7 @@ func checkIdentityBrokerOff(cfg Config, as2Key as2SigningKey) error {
 	case cfg.IdentityBrokerGatewayAuditFile != "":
 		return errIdentityBrokerGatewayAuditFileWithoutBroker
 	case cfg.IdentityBrokerAuditFileMaxBytes != 0 || cfg.IdentityBrokerAuditFileMaxBackups != 0:
-		return errIdentityBrokerAuditRotationWithoutFile
+		return errIdentityBrokerAuditRotationWithoutBroker
 	case as2Key.file != "":
 		return errAS2SigningKeyWithoutEntry
 	}

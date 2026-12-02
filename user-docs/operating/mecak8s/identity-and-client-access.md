@@ -764,7 +764,8 @@ aws s3api get-object-retention --bucket <BUCKET> --key <KEY> --version-id <VERSI
 
 To have the broker's records on disk before it acts, write them to a file
 instead: pass `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs`
-and mount a volume at that path. The broker syncs each of its records to the
+and mount a writable volume at that file's directory, where the gateway's file
+and rotated files are created too. The broker syncs each of its records to the
 file before it acts, so a call's decision is on disk before the call is sent.
 `mecak8s`'s own records go to the same file without a sync of their own, so a
 crash can lose the most recent ones. The embedded MCP gateway writes its
@@ -780,19 +781,24 @@ reference collector reads standard output only.
 
 The embedded MCP gateway's events moved out of the
 `--identity-broker-audit-file` file into the gateway's own file. If your
-shipper reads only the broker's file, add the gateway's file to it.
+shipper reads only the broker's file, add the gateway's file to it. The
+gateway's file is created in the broker's file's directory, so that directory
+must be writable. If you mount only the file itself, for example with a
+`subPath` mount, set `--identity-broker-gateway-audit-file` to a path on a
+writable volume.
 
 :::
 
 A write cut short by a full disk or a crash can leave part of a line in the
 file. The broker never rewrites it. The next broker or `mecak8s` record, even
-after a restart, starts on a new line. The embedded MCP gateway opens the file
-itself, so a gateway event written first after a restart, such as one for a
-refused request, can join that partial line. The file can also gain empty
-lines: one per restart when `mecak8s` can append to the file but not read it,
-and one after a failed write that still wrote its whole line. Skip lines that
-are not JSON when you read the file: the examples below start with
-`jq -cR 'fromjson?' audit.log`, which keeps only the complete events.
+after a restart or a reopen, starts on a new line. The gateway writes its own
+file and doesn't do this, so a gateway event written first after a crash can
+join a partial line in the gateway's file. The broker's file can also gain
+empty lines: one each time `mecak8s` opens it when it can append to the file
+but not read it, such as at a restart, and one after a failed write that still
+wrote its whole line. Skip lines that are not JSON when you read the files:
+the examples below start with `jq -cR 'fromjson?'`, which keeps only the
+complete events.
 `mecak8s lineage` handles such lines itself.
 
 #### Rotate the audit file
@@ -833,6 +839,13 @@ is stopped. Reopening the gateway's file is tracked in
 
 #### Read the records
 
+The examples below read every audit file in the directory under the default
+names: `audit-*.jsonl audit.jsonl` matches the broker's rotated files, the
+gateway's `audit-gateway.jsonl`, and the broker's current file. Gateway events
+are only in the gateway's file, so if you set
+`--identity-broker-gateway-audit-file`, add that file to the command. Add the
+files an external rotation tool renamed too, such as `audit.jsonl.1`.
+
 Each complete line is one event, and records are never edited. A record whose
 `metadata.extra["mecatl.supersedes"]` names another record's
 `audit_id` cancels it: the earlier event did not take effect. For
@@ -841,7 +854,7 @@ call's decision was written. Leave cancelled records out when you count or
 alert on successes:
 
 ```sh
-jq -cR 'fromjson?' audit.log |
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
        | map(select(.audit_id as $id | $cancelled | index($id) | not))'
 ```
@@ -852,8 +865,8 @@ merged or re-sorted.
 
 A `mecatl_tool_decision` with outcome `success` means the broker allowed the
 call and issued its gateway token. It does not mean the call ran. The MCP
-gateway's events (`component` `vmcp-server`) record whether the gateway served
-the request; a tool that failed inside a successful response is still
+gateway's events (`component` `vmcp-server`), in the gateway's own file,
+record whether the gateway served the request; a tool that failed inside a successful response is still
 `success` there.
 
 Each gateway event of a request the gateway admitted names the gateway token it
@@ -874,7 +887,7 @@ its gateway event by operation ID. To pair each gateway event with its
 decision by token ID:
 
 ```sh
-jq -cR 'fromjson?' audit.log |
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
                    and .data.gateway_token.jti))
         | INDEX(.data.gateway_token.jti)) as $decision
@@ -893,7 +906,7 @@ sent, and `failure` when it never was. An outcome is `success`, `failure`,
 example after the run was cancelled. To list each decision's reported result:
 
 ```sh
-jq -cR 'fromjson?' audit.log |
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s 'map(select(.type == "mecatl_tool_outcome" and (.data.mismatch // "") == ""))
        | map({decision: .data.decision_record, outcome, cause: .data.cause})'
 ```
@@ -938,7 +951,7 @@ token carry that `source_jti` too, so match only the converting open. One
 token covers many requests, so many requests can match one session open:
 
 ```sh
-jq -cR 'fromjson?' audit.log |
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
                    and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
        | map(select(.type == "mecatl_api_request" and .outcome == "success"))
@@ -956,7 +969,7 @@ from one owner across many sessions is worth investigating. To list which
 owner reached each session, and with which request:
 
 ```sh
-jq -cR 'fromjson?' audit.log |
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
        | map({session: .target.name, owner: .subjects.owner_id,

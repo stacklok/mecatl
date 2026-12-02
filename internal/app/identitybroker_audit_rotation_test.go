@@ -154,10 +154,55 @@ func TestIdentityBrokerAuditFileSettings(t *testing.T) {
 			t.Errorf("gateway audit file of %+v = %q, want %q", tc.cfg, got, tc.want)
 		}
 	}
-	// Refused with the broker off too.
-	for _, cfg := range []Config{{IdentityBrokerGatewayAuditFile: "/a/gateway.jsonl"}, {IdentityBrokerAuditFileMaxBytes: 1}} {
-		if err := checkIdentityBrokerOff(cfg, as2SigningKey{}); err == nil {
-			t.Errorf("checkIdentityBrokerOff(%+v) = nil, want refused", cfg)
+	// Refused with the broker off too, naming the broker as the cause.
+	for _, tc := range []struct {
+		cfg  Config
+		want error
+	}{
+		{Config{IdentityBrokerGatewayAuditFile: "/a/gateway.jsonl"}, errIdentityBrokerGatewayAuditFileWithoutBroker},
+		{Config{IdentityBrokerAuditFileMaxBytes: 1}, errIdentityBrokerAuditRotationWithoutBroker},
+		{Config{IdentityBrokerAuditFileMaxBackups: 2}, errIdentityBrokerAuditRotationWithoutBroker},
+	} {
+		if err := checkIdentityBrokerOff(tc.cfg, as2SigningKey{}); !errors.Is(err, tc.want) {
+			t.Errorf("checkIdentityBrokerOff(%+v) = %v, want %v", tc.cfg, err, tc.want)
+		}
+	}
+}
+
+// TestAGatewayAuditFileLinkedToTheBrokersIsRefused pins that a gateway
+// audit file that is the broker's under another name, a symlink or a hard
+// link, is refused when the broker's file is opened, as the same path is
+// before.
+func TestAGatewayAuditFileLinkedToTheBrokersIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	broker := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(broker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.jsonl")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type linkCase struct {
+		gateway string
+		want    error
+	}
+	cases := []linkCase{{other, nil}, {filepath.Join(dir, "absent.jsonl"), nil}}
+	for name, mk := range map[string]func(oldname, newname string) error{"symlink.jsonl": os.Symlink, "hardlink.jsonl": os.Link} {
+		path := filepath.Join(dir, name)
+		if err := mk(broker, path); err != nil {
+			t.Logf("%s: cannot link here: %v", name, err)
+			continue
+		}
+		cases = append(cases, linkCase{path, errIdentityBrokerGatewayAuditFileShared})
+	}
+	for _, tc := range cases {
+		audit, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: broker, IdentityBrokerGatewayAuditFile: tc.gateway}, identitybroker.Config{})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("gateway file %s: %v, want %v", filepath.Base(tc.gateway), err, tc.want)
+		}
+		if err == nil {
+			audit.close()
 		}
 	}
 }

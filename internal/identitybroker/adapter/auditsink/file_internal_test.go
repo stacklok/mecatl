@@ -199,3 +199,54 @@ func TestAReopenBetweenPrepareAndWriteWaitsForTheNextRecord(t *testing.T) {
 		}
 	}
 }
+
+// TestAFailedDirectorySyncIsRetried pins that a file created when its
+// directory could not be synced is not left behind for the next start to
+// take as synced, and that a rotation whose directory sync failed fails its
+// record and syncs again at the next one.
+func TestAFailedDirectorySyncIsRetried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	syncs, fail := 0, true
+	opts := FileOptions{syncDir: func(string) error {
+		syncs++
+		if fail {
+			return errors.New("sync failed")
+		}
+		return nil
+	}}
+	if _, err := OpenFile(path, opts); err == nil {
+		t.Fatal("OpenFile with a failing directory sync succeeded")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the file created before the failed sync = %v, want it removed", err)
+	}
+
+	fail, opts.MaxSize = false, 1
+	f, err := OpenFile(path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if syncs != 2 {
+		t.Fatalf("%d directory syncs, want the failed one and the one creating the file again", syncs)
+	}
+	s := New(f, Origin{})
+	if err := s.Record(t.Context(), decisionForTest()); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if err := s.Record(t.Context(), decisionForTest()); !errors.Is(err, ErrNotWritten) {
+		t.Fatalf("record whose rotation could not sync the directory = %v, want ErrNotWritten", err)
+	}
+	fail, before := false, syncs
+	if err := s.Record(t.Context(), decisionForTest()); err != nil {
+		t.Fatal(err)
+	}
+	if syncs == before {
+		t.Fatal("the next record's rotation did not sync the directory again")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("file at the path = %q, %v; want the last record alone", b, err)
+	}
+}

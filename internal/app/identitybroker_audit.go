@@ -31,6 +31,10 @@ var errIdentityBrokerAuditFileNotRegular = errors.New("the identity broker audit
 // audit records that go to standard output.
 var errIdentityBrokerAuditRotationWithoutFile = errors.New("identity broker audit file rotation (--identity-broker-audit-file-max-size, --identity-broker-audit-file-max-backups) requires an identity broker audit file (--identity-broker-audit-file)")
 
+// errIdentityBrokerAuditRotationWithoutBroker refuses rotation limits for
+// an identity broker that is off.
+var errIdentityBrokerAuditRotationWithoutBroker = errors.New("identity broker audit file rotation (--identity-broker-audit-file-max-size, --identity-broker-audit-file-max-backups) requires the identity broker (--enable-identity-broker)")
+
 // errIdentityBrokerAuditBackupsWithoutRotation refuses a count of rotated
 // files to keep for a file that never rotates.
 var errIdentityBrokerAuditBackupsWithoutRotation = errors.New("the identity broker audit file's rotated files to keep (--identity-broker-audit-file-max-backups) require its rotation size (--identity-broker-audit-file-max-size)")
@@ -97,6 +101,10 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (identity
 	if err != nil {
 		return identityBrokerAudit{}, fmt.Errorf("open the identity broker audit file: %w", err)
 	}
+	if err := checkGatewayAuditFileIsNotTheBrokers(cfg, file); err != nil {
+		_ = file.Close()
+		return identityBrokerAudit{}, err
+	}
 	// A File syncs each record before the sink accepts it.
 	return identityBrokerAudit{sink: auditsink.New(file, origin), close: func() { _ = file.Close() }, reopen: file.Reopen}, nil
 }
@@ -116,6 +124,34 @@ func checkIdentityBrokerAuditFiles(cfg Config) error {
 	case cfg.IdentityBrokerGatewayAuditFile != "" && !filepath.IsAbs(cfg.IdentityBrokerGatewayAuditFile):
 		return errIdentityBrokerGatewayAuditFileNotAbsolute
 	case cfg.IdentityBrokerAuditFile != "" && filepath.Clean(cfg.IdentityBrokerGatewayAuditFile) == filepath.Clean(cfg.IdentityBrokerAuditFile):
+		return errIdentityBrokerGatewayAuditFileShared
+	}
+	return nil
+}
+
+// checkGatewayAuditFileIsNotTheBrokers refuses a gateway audit file that is
+// the broker's open file under another name: a symlink or hard link to it,
+// or a spelling that differs only in case on a case-insensitive volume.
+// checkIdentityBrokerAuditFiles refuses the same path before the file is
+// opened.
+func checkGatewayAuditFileIsNotTheBrokers(cfg Config, broker *auditsink.File) error {
+	gateway := identityBrokerGatewayAuditFile(cfg)
+	if gateway == "" {
+		return nil
+	}
+	gatewayInfo, err := os.Stat(gateway)
+	if errors.Is(err, os.ErrNotExist) {
+		// A gateway file that does not exist yet is not the broker's.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat the identity broker gateway audit file: %w", err)
+	}
+	brokerInfo, err := broker.Stat()
+	if err != nil {
+		return fmt.Errorf("stat the identity broker audit file: %w", err)
+	}
+	if os.SameFile(gatewayInfo, brokerInfo) {
 		return errIdentityBrokerGatewayAuditFileShared
 	}
 	return nil
