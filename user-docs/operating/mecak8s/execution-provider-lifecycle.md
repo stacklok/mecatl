@@ -448,9 +448,12 @@ An empty reason means nothing blocks that environment. For `ExecutorFenced`,
 retires it and deletes its storage. For
 `TemplateRevoked`, retire it unless it's already retired, then call
 `DeleteRetiredEnvironment` yourself, because the provider keeps the storage of a
-revoked revision. For `ExecutorNotReady`, inspect the executor Pod; the provider
-retires the environment once the executor is ready. If it can't become ready,
-retire the environment yourself, and the provider deletes its storage.
+revoked revision. For `ExecutorNotReady`, inspect the executor Pod and fix what
+keeps it from becoming ready, such as an image pull failure or an unschedulable
+Pod. The provider retires the environment once the executor is ready; until
+then, the environment keeps its PVC and its capacity slot. `RetireEnvironment`
+refuses it too: retirement needs a ready or terminated executor, and the
+executor Pod restarts instead of terminating.
 `RunClaimUnusable` means an
 expired run claim belongs to an earlier execution epoch or grant generation.
 Neither the provider nor `RetireEnvironment` clears that claim, so keep the
