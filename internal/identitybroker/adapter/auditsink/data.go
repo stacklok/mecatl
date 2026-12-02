@@ -102,11 +102,27 @@ type scheduleSetupData struct {
 	ReplacedRecord string      `json:"replaced_record,omitempty"`
 	Definition     *definition `json:"definition,omitempty"`
 	Digest         *digest     `json:"digest,omitempty"`
-	Ceiling        string      `json:"ceiling,omitempty"`
-	ToolList       string      `json:"tool_list,omitempty"`
-	LeftOut        []string    `json:"left_out,omitempty"`
+	Listing        *listing    `json:"listing,omitempty"`
 	Horizon        *time.Time  `json:"horizon,omitempty"`
 	SourceJTI      string      `json:"source_jti,omitempty"`
+}
+
+// listing is what a schedule's setup took from the listing mecak8s ran and
+// reported: the schedule's ceiling, its tool list, and the servers left out,
+// so Provenance covers all three.
+type listing struct {
+	Provenance string   `json:"provenance"`
+	Ceiling    string   `json:"ceiling,omitempty"`
+	ToolList   string   `json:"tool_list,omitempty"`
+	LeftOut    []string `json:"left_out,omitempty"`
+}
+
+// listingOf returns r's listing; nil for a refusal, which has none.
+func listingOf(r *ib.ScheduleSetupRecord) *listing {
+	if r.ListingProvenance == "" {
+		return nil
+	}
+	return &listing{Provenance: string(r.ListingProvenance), Ceiling: r.Ceiling, ToolList: r.Tools, LeftOut: r.LeftOut}
 }
 
 // digest is a schedule's digest and the version it was computed under.
@@ -387,7 +403,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.ScheduleSetupRecord:
 		v = scheduleSetupData{
 			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
-			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Ceiling: r.Ceiling, ToolList: r.Tools, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
+			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
 		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup}

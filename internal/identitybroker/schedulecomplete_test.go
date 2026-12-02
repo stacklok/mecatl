@@ -21,8 +21,9 @@ func (f *scheduleFixture) setupRecords() []identitybroker.ScheduleSetupRecord {
 
 // TestScheduleSetupCompletes: completing a setup narrows the definition's
 // ceiling to the servers that listed real tools, records the setup with its
-// facts before the grant is stored, and stores the pending grant with that
-// record; the servers left out are returned.
+// facts before the grant is stored, the listing's marked as mecak8s reported
+// them, and stores the pending grant with that record; the servers left out
+// are returned.
 func TestScheduleSetupCompletes(t *testing.T) {
 	f := newScheduleFixture(t)
 	alice := f.owner(identityharness.Alice)
@@ -66,6 +67,10 @@ func TestScheduleSetupCompletes(t *testing.T) {
 		rec.Ceiling != githubOnly.String() || !slices.Equal(rec.LeftOut, []string{"calendar"}) ||
 		!rec.Horizon.Equal(setup.Horizon) || rec.SourceJTI != jti(t, token) {
 		t.Fatalf("setup record %+v, want the setup's facts", rec)
+	}
+	// mecak8s ran the listing the ceiling and tool list follow from.
+	if rec.ListingProvenance != identitybroker.ProvenanceReportedByMecak8s {
+		t.Fatalf("listing provenance %q, want reported by mecak8s", rec.ListingProvenance)
 	}
 	if p := rec.Subjects()[identitybroker.SubjectUserID].Provenance; p != identitybroker.ProvenanceVerified {
 		t.Fatalf("user provenance %q, want verified", p)
@@ -149,7 +154,7 @@ func TestScheduleSetupRecordNotAccepted(t *testing.T) {
 		recs := f.setupRecords()
 		refusal := recs[len(recs)-1]
 		if refusal.Outcome != identitybroker.OutcomeError || refusal.Reason != identitybroker.ReasonRecordNotAccepted ||
-			refusal.Supersedes == "" || refusal.SetupID != setup.SetupID || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" {
+			refusal.Supersedes == "" || refusal.SetupID != setup.SetupID || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" || refusal.ListingProvenance != "" {
 			t.Fatalf("refusal %+v, want one superseding the setup record and storing nothing", refusal)
 		}
 		if s := f.schedule(t); s.Pending != nil {
@@ -269,7 +274,7 @@ func TestScheduleSetupEndedDuringCompletion(t *testing.T) {
 			}
 			success, refusal := recs[0], recs[1]
 			if success.Outcome != identitybroker.OutcomeSuccess || refusal.Supersedes != success.AuditID ||
-				refusal.Outcome == identitybroker.OutcomeSuccess || refusal.Reason != tc.reason || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" {
+				refusal.Outcome == identitybroker.OutcomeSuccess || refusal.Reason != tc.reason || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" || refusal.ListingProvenance != "" {
 				t.Fatalf("records %+v then %+v, want the completion superseded by its refusal", success, refusal)
 			}
 		})

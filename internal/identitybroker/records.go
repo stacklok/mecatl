@@ -459,6 +459,10 @@ type ScheduleSetupRecord struct {
 	Ceiling string
 	Tools   string
 	LeftOut []string
+	// ListingProvenance marks Ceiling, Tools, and LeftOut, which follow from
+	// the setup's listing: mecak8s ran it and reported what it found, so
+	// they are ProvenanceReportedByMecak8s; empty for a refusal.
+	ListingProvenance SubjectProvenance
 	// Horizon is the horizon AS-1 granted; zero for a refusal.
 	Horizon time.Time
 	// SourceJTI is the converted access token's jti, read without

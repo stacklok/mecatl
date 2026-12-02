@@ -179,6 +179,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	}
 	refuse := func(err error) (CompletedScheduleSetup, error) {
 		rec.User, rec.Renewal, rec.ReplacedRecord, rec.Ceiling, rec.Tools, rec.LeftOut, rec.Horizon = nil, false, "", "", "", nil, time.Time{}
+		rec.ListingProvenance = ""
 		b.refuseSetup(rec, err)
 		return CompletedScheduleSetup{}, err
 	}
@@ -206,6 +207,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	}
 	user := g.user
 	rec.User, rec.Ceiling, rec.Tools, rec.LeftOut, rec.Horizon = &user, g.ceiling.String(), g.tools.String(), leftOut, g.horizon
+	rec.ListingProvenance = ProvenanceReportedByMecak8s
 	if st.grant != nil {
 		rec.Renewal, rec.ReplacedRecord = true, st.grant.record
 	}

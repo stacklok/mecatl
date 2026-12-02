@@ -103,7 +103,7 @@ func scheduleSetup() *ib.ScheduleSetupRecord {
 		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
 		Renewal: true, ReplacedRecord: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
 		Digest:  ib.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
-		Ceiling: "github", Tools: "github=create_issue,list_issues", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
+		Ceiling: "github", Tools: "github=create_issue,list_issues", LeftOut: []string{"calendar"}, ListingProvenance: ib.ProvenanceReportedByMecak8s, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
 
@@ -463,7 +463,7 @@ var dataKeys = map[string][]string{
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
-	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "ceiling", "tool_list", "left_out", "horizon", "source_jti"},
+	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
 	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "pending_setup_id"},
 }
 
@@ -620,9 +620,11 @@ func TestCallRecordsMarkTheirSchedule(t *testing.T) {
 
 // TestScheduleGrantRecordsCarryTheirFacts pins a schedule's setup or
 // renewal record, which the schedule's runs refer to: its Data holds the
-// facts the design's "Schedule setup" evidence names, writes renewal even
-// when false, and its user is the one AS-1 accepted, verified; and the
-// revocation record takes its user from the grant record it ended.
+// facts the design's "Schedule setup" evidence names, the ceiling, tool
+// list, and servers left out marked together as reported by mecak8s, which
+// ran the listing, and none for a refusal; writes renewal even when false;
+// and its user is the one AS-1 accepted, verified; and the revocation record
+// takes its user from the grant record it ended.
 func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 	setup := scheduleSetup()
 	first := scheduleSetup()
@@ -647,16 +649,30 @@ func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 				t.Errorf("%s = %v, want %v", k, data[k], want)
 			}
 		}
-		if data["schedule_id"] != "sch-nightly-7" || data["ceiling"] != "github" || data["source_jti"] != "jti-setup" ||
-			data["horizon"] == nil || data["definition"] == nil || fmt.Sprint(data["left_out"]) != "[calendar]" ||
-			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" || data["tool_list"] != "github=create_issue,list_issues" {
+		if data["schedule_id"] != "sch-nightly-7" || data["source_jti"] != "jti-setup" ||
+			data["horizon"] == nil || data["definition"] == nil ||
+			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" {
 			t.Errorf("data %v", data)
+		}
+		const listing = "map[ceiling:github left_out:[calendar] provenance:reported:mecak8s tool_list:github=create_issue,list_issues]"
+		if got := fmt.Sprint(data["listing"]); got != listing {
+			t.Errorf("listing %s, want %s", got, listing)
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "verified" || ev.Subjects[ib.SubjectUserID] != user.Subject {
 			t.Errorf("user %q marked %q, want AS-1's verified user", ev.Subjects[ib.SubjectUserID], p[ib.SubjectUserID])
 		}
 	}
-	ev, err := auditsink.Event(samples()[10], origin)
+	refusal := scheduleSetup()
+	refusal.Outcome, refusal.Code, refusal.Reason = ib.OutcomeError, ib.CodeUnavailable, ib.ReasonRecordNotAccepted
+	refusal.User, refusal.Ceiling, refusal.Tools, refusal.LeftOut, refusal.ListingProvenance = nil, "", "", nil, ""
+	ev, err := auditsink.Event(refusal, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(*ev.Data), `"listing"`) {
+		t.Errorf("refusal data %s, want no listing", *ev.Data)
+	}
+	ev, err = auditsink.Event(samples()[10], origin)
 	if err != nil {
 		t.Fatal(err)
 	}
