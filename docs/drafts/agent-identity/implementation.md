@@ -133,6 +133,9 @@ Test schedule grants:
 - Setting up a schedule converts a fresh access token, with an exchange-grant entry listing `refresh_token`, into a schedule grant; AS-1 caps its horizon at the configured maximum.
 - When the schedule fires, the broker exchanges the schedule grant for a child refresh token listing `id-jag`, whose expiry is no later than the horizon; the run's calls then pass steps (6) to (9). Revoking the schedule grant stops that child refresh token.
 - Renewing a schedule creates a new schedule grant and leaves runs started from the old one running.
+- A schedule created without an access token, such as by an agent, has no grant: its runs list no gateway tools and their gateway calls fail with `no_grant` until its owner sets it up from a client.
+- A run's root instance registers a newer revision of the schedule's definition whose ceiling is no wider than the one recorded at setup. A wider one is refused with `owner_action_required`, and a root registration naming another definition is refused.
+- A scheduled run lists the gateway's tools at its start, offering no link; a failed listing ends the run.
 - A schedule grant is refused as the subject token of an ID-JAG exchange, and a session's refresh token is refused for opening a scheduled run.
 - A scheduled run whose owner differs from the owner recorded with the schedule grant is refused.
 - A scheduled-run open retried after a lost response succeeds; a schedule grant past its horizon or revoked is refused, and the broker reports `owner_action_required` or the reason it recorded.

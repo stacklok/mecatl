@@ -829,7 +829,7 @@ A schedule usually outlives the session that created it, and `RT-A42` is revoked
 
 ### Schedule setup
 
-**Input.** When Alice sets up the schedule, her client refreshes its access token. The broker runs the [session-open](#3-session-open-and-the-broker-refresh-token) broker check 1 against the schedule's owner, and exchanges the token at AS-1 as at session open. The entry asks for a grant that can be exchanged only for refresh tokens, and sets `expires_at` to the horizon:
+**Input.** Setup is a step on a schedule that exists, taken from Alice's client. A schedule she creates from her client is set up as she creates it. A schedule created any other way, such as by an agent through its schedule tool, carries no access token, so it has no grant until Alice sets it up from her client; until then its runs open with no grant, as a session open without a token does, list no gateway tools, and their gateway calls fail with `no_grant`. When Alice sets up the schedule, her client refreshes its access token. The broker runs the [session-open](#3-session-open-and-the-broker-refresh-token) broker check 1 against the schedule's owner, and exchanges the token at AS-1 as at session open. The entry asks for a grant that can be exchanged only for refresh tokens, and sets `expires_at` to the horizon:
 
 ```text
 authorization_details=[{"type": "https://toolhive.dev/exchange_grant",
@@ -839,17 +839,17 @@ authorization_details=[{"type": "https://toolhive.dev/exchange_grant",
 
 **Checks, at AS-1:** session-open checks 1 to 5, with `refresh_token` as the listed output. AS-1 caps `expires_at` at its configured maximum for grants that issue refresh tokens, at most 30 days in ToolHive.
 
-**Output.** A schedule grant bound to `mecatl` and Alice, with the echoed `expires_at` as its horizon. The broker stores it under the schedule, with the owner and the reference (source, name, and revision) of the definition the schedule runs. Running a newer revision of that definition needs a renewal while Alice is present. A horizon that AS-1 capped is shorter than the one Alice asked for, and Alice is notified to renew before it. Presented at the refresh-token grant, the schedule grant returns `invalid_grant`, as `RT-A42` does.
+**Output.** A schedule grant bound to `mecatl` and Alice, with the echoed `expires_at` as its horizon. The broker stores it under the schedule, with the owner, the reference (source, name, and revision) of the definition the schedule runs, and that revision's ceiling. A run may use a newer revision of the same definition whose ceiling is no wider; a wider one needs a renewal while Alice is present. A built-in definition's revision is the Mecatl release, so a schedule that runs one keeps running across upgrades that do not widen its ceiling. A horizon that AS-1 capped is shorter than the one Alice asked for, and Alice is notified to renew before it. Presented at the refresh-token grant, the schedule grant returns `invalid_grant`, as `RT-A42` does.
 
 **Failures.** As session open's. A schedule recorded for another owner fails at the broker with `session_owned`.
 
 **Why.** Setup is the last moment Alice is present, so it is when Mecatl obtains her authority for runs she will not watch.
 
-**Evidence.** AS-1 records the conversion, as at session open. The broker records the schedule, its owner, its definition reference, and the source `jti`.
+**Evidence.** AS-1 records the conversion, as at session open. The broker records the schedule, its owner, its definition reference and ceiling, and the source `jti`.
 
 ### Scheduled-run session open
 
-**Input.** When the schedule fires, mecak8s calls `OpenSession` with the schedule ID in place of an access token, and the broker allocates a session ID, `A57`, for the run. The broker checks that the owner mecak8s reports for the run equals the owner it recorded with the schedule. The run's root instance registers with the definition reference recorded with the schedule; the broker refuses a root registration that names another. It then exchanges the stored schedule grant for a child grant that issues ID-JAGs:
+**Input.** When the schedule fires, mecak8s calls `OpenSession` with the schedule ID in place of an access token, and the broker allocates a session ID, `A57`, for the run. The broker checks that the owner mecak8s reports for the run equals the owner it recorded with the schedule. The run's root instance registers with the source and name recorded with the schedule, at the revision the loader records now. The broker refuses a root registration that names another definition. It also refuses, with `owner_action_required`, one whose ceiling allows a server and tool that the ceiling recorded with the schedule does not. It then exchanges the stored schedule grant for a child grant that issues ID-JAGs:
 
 ```text
 POST https://broker.example.com/as/oauth/token
@@ -890,9 +890,9 @@ client_assertion=<private_key_jwt for mecatl>
 
 When Alice sets up the schedule, every connector the schedule may use must be connected: in external mode, the gateway link; in every mode, the provider connection. Anything missing is fixed right then through the existing authorization-pending flow, while she is present.
 
-At run time nothing is interactive. Suppose something has lapsed since setup: a revoked link, a revoked provider credential, or authority past its horizon. Then the call fails closed, the run ends with a "needs owner action" outcome, and Alice is notified. The notification links into Mecatl, which starts a fresh fix flow. It does not carry a connect URL, because those can be single-use and short-lived. A provider token that merely expired but can be refreshed is not a lapse: the gateway refreshes it.
+At run time nothing is interactive. A scheduled run has no workspace enrollment: when it starts, it lists the gateway's tools itself, as [tool discovery](mcp-authorization.md#authorization-credentials-and-dispatch) describes, and offers no link. Suppose something has lapsed since setup: a revoked link, a revoked provider credential, or authority past its horizon. Then the listing or call fails closed, the run ends with a "needs owner action" outcome, and Alice is notified. The notification links into Mecatl, which starts a fresh fix flow. It does not carry a connect URL, because those can be single-use and short-lived. A provider token that merely expired but can be refreshed is not a lapse: the gateway refreshes it.
 
-Pre-authorization is renewable without recreating the schedule. Renewal sets up a new schedule grant with a fresh access token while Alice is present. The broker stores the new grant and stops using the old one, which runs out on its own; revoking it would stop runs already in progress. Renewal also reconnects anything that lapsed. Alice is notified before the horizon is reached. Deleting the schedule revokes every grant the broker holds for it.
+Pre-authorization is renewable without recreating the schedule. Renewal is the setup step taken again: it sets up a new schedule grant with a fresh access token while Alice is present. The broker stores the new grant and stops using the old one, which runs out on its own; revoking it would stop runs already in progress. Renewal also reconnects anything that lapsed. Alice is notified before the horizon is reached. Deleting the schedule revokes every grant the broker holds for it.
 
 A saved owner or an available provider connection does not authorize an MCP operation on its own. Each call still passes the broker checks, AS-2 redemption, and vMCP's credential lookup.
 
