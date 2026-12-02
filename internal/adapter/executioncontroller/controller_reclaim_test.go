@@ -28,6 +28,16 @@ func retentionProfiles(policy WorkspaceRetention) *Profiles {
 	return p
 }
 
+func absentRetentionProfiles(t *testing.T) *Profiles {
+	t.Helper()
+	p := testProfiles()
+	revision := p.defaultRevision["go"]
+	entries := map[string]TemplateRevision{revision: {Execution: p.byName["go"].Spec}}
+	loaded, _ := templateFixture(t, entries, revision)
+	p.retention = loaded.retention
+	return p
+}
+
 func retiredEnvironment() *unstructured.Unstructured {
 	env := lifecycleAdminEnvironment(3, []any{})
 	_ = unstructured.SetNestedMap(
@@ -97,6 +107,16 @@ func requireReclaimed(t *testing.T, d *dynamicfake.FakeDynamicClient, k *kubefak
 }
 
 func TestAdministratorRetiredDeleteRevisionIsReclaimed(t *testing.T) {
+	t.Run("declared", func(t *testing.T) {
+		requireAdministratorRetiredReclaimed(t, retentionProfiles(WorkspaceDelete))
+	})
+	t.Run("absent", func(t *testing.T) {
+		requireAdministratorRetiredReclaimed(t, absentRetentionProfiles(t))
+	})
+}
+
+func requireAdministratorRetiredReclaimed(t *testing.T, profiles *Profiles) {
+	t.Helper()
 	env := lifecycleAdminEnvironment(3, []any{})
 	pod, pvc := terminalExecutor(), retainedPVC()
 	pod.Name, pvc.Name = resourceName("executor", "env"), resourceName("workspace", "env")
@@ -127,11 +147,11 @@ func TestAdministratorRetiredDeleteRevisionIsReclaimed(t *testing.T) {
 		}
 		return len(obj.(*corev1.Pod).Finalizers) != 0, nil, nil
 	})
-	store := NewStore(d, "ns", retentionProfiles(WorkspaceDelete)).WithKubeClient(k)
+	store := NewStore(d, "ns", profiles).WithKubeClient(k)
 	if err := store.RetireExact(t.Context(), adminRequestFixture()); err != nil {
 		t.Fatal(err)
 	}
-	r := NewReconciler(d, k, "ns", retentionProfiles(WorkspaceDelete))
+	r := NewReconciler(d, k, "ns", profiles)
 	t.Cleanup(r.queue.ShutDown)
 	phases := reconcileUntilGone(t, d, func() *Reconciler { return r }, 12)
 	if !contains(phases, "DeletingPVC") || !contains(phases, "ReleasingSlot") {
@@ -162,8 +182,11 @@ func TestRetiredEnvironmentReclaimSkips(t *testing.T) {
 		mutate   func(*unstructured.Unstructured)
 	}{
 		"retain":     {retentionProfiles(WorkspaceRetain), nil},
-		"absent":     {testProfiles(), nil},
 		"referenced": {deleting, setStatus([]any{reference}, "references")},
+		"absent referenced": {
+			absentRetentionProfiles(t),
+			setStatus([]any{reference}, "references"),
+		},
 		"invalid refs": {deleting, func(o *unstructured.Unstructured) {
 			unstructured.RemoveNestedField(o.Object, "status", "references")
 		}},

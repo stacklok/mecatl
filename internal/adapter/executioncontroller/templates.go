@@ -46,7 +46,7 @@ const (
 )
 
 // defaultWorkspaceRetention applies when a revision omits workspaceRetention.
-const defaultWorkspaceRetention = WorkspaceRetain
+const defaultWorkspaceRetention = WorkspaceDelete
 
 func resolveWorkspaceRetention(r WorkspaceRetention) (WorkspaceRetention, error) {
 	switch r {

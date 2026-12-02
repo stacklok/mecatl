@@ -530,8 +530,8 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		t.Fatal("sole revision revocation lost retained PVC")
 	}
 	logQualificationStage(t, &stageStarted, "publish_new_revision", "cleanup")
-	// Retain the test's data by default, as the chart does; no forced cleanup or
-	// finalizer removal. The explicit test-cluster owner controls final disposal.
+	// No forced cleanup or finalizer removal: the explicit test-cluster owner
+	// controls final disposal.
 }
 
 func requireOwnedHelmFixture(t *testing.T, state, kubeconfig string) {

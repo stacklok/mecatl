@@ -229,7 +229,10 @@ changes, and `mecak8s` must come from the same release as the provider.
    [`deploy/execution-templates`](native-execution.md#author-and-validate-template-revisions-offline).
    Replace `template-values.yaml` with the generated file rather than merging
    it: no environment uses an old revision, and the generated file sets each
-   template ID's `default` to its new revision.
+   template ID's `default` to its new revision. A recipe without
+   `workspaceRetention` produces a `Delete` revision, so add
+   `workspaceRetention: Retain` to each recipe whose workspaces must outlive
+   their sessions.
 5. Stop the provider and apply the new CRD as in steps 1 and 2 of
    [Upgrade a compatible release](#upgrade-a-compatible-release). The old
    revisions leave retained history in this upgrade, which the chart allows
@@ -295,11 +298,13 @@ must remain, keep the definition instead.
 
 1. While the provider is running, finish `RetireEnvironment` and
    `DeleteRetiredEnvironment` for every allocation of the **specific revision**
-   being removed. On a `Delete` revision, the provider reclaims unreferenced
-   allocations itself unless they carry `ReclaimBlocked`. Keep unrelated
-   workspaces, including surviving revisions of the same ID. Stop client
-   traffic and scale the provider to zero as in the upgrade procedure; keep it
-   stopped through Helm apply. Lookup and apply do not form a transaction.
+   being removed. On a `Delete` revision, the default, the provider reclaims
+   unreferenced allocations itself unless they carry `ReclaimBlocked`. Unless
+   the revision is revoked, it also deletes the PVC of each allocation you
+   retire. Keep unrelated workspaces, including surviving revisions of the same
+   ID. Stop client traffic and scale the provider to zero as in the upgrade
+   procedure; keep it stopped through Helm apply. Lookup and apply do not form a
+   transaction.
 2. Verify that the existing Deployment has observed its zero-replica
    generation. For each affected template ID, inspect the retained per-ID
    `mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>` ConfigMap. Its
@@ -407,25 +412,24 @@ infrastructure-cleanup procedure here. Manual destructive cleanup is outside the
 supported lifecycle. Keep retention defaults and authority history, and never
 reset ledgers or remove finalizers to bypass a failed safety check.
 
-## Reclaim unreferenced workspaces automatically
+## Choose workspace retention
 
-By default, an environment and its workspace PVC stay after the last session
-reference is removed, until you retire and delete them. To have the provider
-reclaim them itself, set `workspaceRetention: Delete` on the template revision
-in `template-values.yaml`:
+By default, the provider reclaims an environment and its workspace PVC after
+the last session reference is removed. To keep them until you retire and delete
+them, set `workspaceRetention: Retain` on the template revision in
+`template-values.yaml`:
 
 ```yaml
 templates:
   coding:
     revisions:
       v1-<CANONICAL_EXECUTION_DIGEST>:
-        workspaceRetention: Delete
+        workspaceRetention: Retain
 ```
 
 The policy is outside the recipe hash, so the revision key stays the same.
 Validate the merged file with `-validate`, then apply it with the
-[compatible upgrade procedure](#upgrade-a-compatible-release). `Retain`, or
-omitting the field, keeps workspaces.
+[compatible upgrade procedure](#upgrade-a-compatible-release).
 
 On a `Delete` revision, the provider retires the executor of each healthy
 environment that is ready or recovered and has no references, then deletes its
@@ -551,10 +555,10 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/ReplaceExecutor
 ```
 
-To retire and then delete retained storage, call `RetireEnvironment` with the
-same identity fields and a new stable operation ID. Poll until
-`.status.conditions[?(@.type=="Retired")].status` is `True`, then call
-`DeleteRetiredEnvironment` with the retained PVC UID and another stable
+To retire and then delete storage on a `Retain` or revoked revision, call
+`RetireEnvironment` with the same identity fields and a new stable operation ID.
+Poll until `.status.conditions[?(@.type=="Retired")].status` is `True`, then
+call `DeleteRetiredEnvironment` with the retained PVC UID and another stable
 operation ID. The provider refuses either request while references, claims,
 identity proof, or UID checks are incomplete.
 
@@ -570,6 +574,16 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   -import-path contracts/proto -proto "$PROTO" \
   -d '{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"expectedPvcUid":"<PVC_UID>","operationId":"delete-<STABLE_UUID>"}' \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/DeleteRetiredEnvironment
+```
+
+On a `Delete` revision that isn't revoked, the provider deletes the PVC and the
+`ExecutionEnvironment` once retirement finishes, so the `Retired` wait can fail
+with `NotFound`. After `RetireEnvironment`, skip that wait and
+`DeleteRetiredEnvironment`, and wait for the deletion instead:
+
+```sh
+kubectl --namespace <NAMESPACE> wait executionenvironment/<ENVIRONMENT_ID> \
+  --for=delete --timeout=10m
 ```
 
 ### Revoke an environment

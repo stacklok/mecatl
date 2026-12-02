@@ -81,10 +81,10 @@ lifecycle and run ownership; file and command calls write no Kubernetes state.
 A lost claim or unprovable executor state fences the environment. Recovery and
 administrator retirement require the recorded environment, epoch, Pod UID, and
 PVC UID. Workspace PVCs remain retained until the separate delete operation
-succeeds. When a revision sets `workspaceRetention: Delete`, the provider admits
-retirement itself for an unreferenced, healthy environment that is ready or has
-exact termination proof, and then that delete operation; it marks one it cannot
-retire `ReclaimBlocked`.
+succeeds. Unless a revision sets `workspaceRetention: Retain`, the provider
+admits retirement itself for an unreferenced, healthy environment that is ready
+or has exact termination proof, and then that delete operation; it marks one it
+cannot retire `ReclaimBlocked`.
 The immutable recipe digest excludes the adjustable
 `templates.<ID>.maxEnvironments` quota. Capacity is pooled across revisions of
 one ID and persisted by CAS in its own retained ConfigMap; pending reservations

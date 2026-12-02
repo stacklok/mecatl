@@ -15,6 +15,7 @@ recipes:
     maxCommandBytes: 1048576
     maxCommandDuration: 5m
     maxEnvironments: 20
+    workspaceRetention: Retain
   incompatible-derivative:
     storageClass: standard
     storageSize: 1Gi
@@ -60,6 +61,7 @@ recipes:
     maxCommandBytes: 1048576
     maxCommandDuration: 5m
     maxEnvironments: 1
+    workspaceRetention: Retain
   quota-kube:
     storageClass: standard
     storageSize: 1Gi
@@ -75,6 +77,7 @@ recipes:
     maxCommandBytes: 1048576
     maxCommandDuration: 5m
     maxEnvironments: 4
+    workspaceRetention: Retain
   workspace-delete:
     storageClass: standard
     storageSize: 1Gi
@@ -90,4 +93,3 @@ recipes:
     maxCommandBytes: 1048576
     maxCommandDuration: 5m
     maxEnvironments: 1
-    workspaceRetention: Delete

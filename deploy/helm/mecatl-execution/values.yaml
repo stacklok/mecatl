@@ -110,8 +110,8 @@ maintenance:
 #       v1-<CANONICAL_EXECUTION_DIGEST>:
 #         deprecated: false
 #         revoked: false
-#         # Retain (default) or Delete: reclaim the workspace after its last reference.
-#         workspaceRetention: Retain
+#         # Delete (default) reclaims the workspace after its last reference; Retain keeps it.
+#         workspaceRetention: Delete
 #         execution:
 #           image: registry.example/workload@sha256:<image digest>
 #           storageClass: standard
