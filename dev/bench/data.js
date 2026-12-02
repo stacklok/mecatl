@@ -429278,6 +429278,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796221841340,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b374cd6815602cfd037eba94b711debed836848",
+          "message": "feat(executioncontroller): delete retired workspaces on Delete revisions (#3055)\n\nThe reconciler now admits `DeleteRetiredEnvironment` itself for a\n`Retired`, `ExecutorTerminated`, unreferenced, idle environment with a\nhealthy fence whose revision sets `workspaceRetention: Delete`. The\nexisting `DeletingPVC` and `ReleasingSlot` phases delete the PVC,\ncapacity slot, and custom resource. Absent, `Retain`, missing, and\nrevoked revisions keep the workspace.\n\nThe trigger replaces the early return for retired environments in\n`Reconcile` and re-checks eligibility on the stored object.\n`reconcilerOperationID` derives the operation ID from the custom\nresource UID, so retries and peer replicas converge on one operation.\n\nAdministrator `RetireExact` and `DeleteRetiredEnvironment` are\nunchanged.\n\nCloses: #3038",
+          "timestamp": "2026-12-02T14:51:35Z",
+          "tree_id": "4cf393c41c91fdf0ca878dbea6bbdaca5d0486ba",
+          "url": "https://github.com/stacklok/mecatl/commit/7b374cd6815602cfd037eba94b711debed836848"
+        },
+        "date": 1796223886855,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -618999,6 +619033,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796223881920,
+  "lastUpdate": 1796223887867,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
