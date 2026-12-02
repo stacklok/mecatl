@@ -1,0 +1,144 @@
+package conformance
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stacklok/mecatl/internal/identitybroker"
+)
+
+// scheduleID is the schedule the cases name, and runHost the host session
+// of its run.
+const (
+	scheduleID = "sch-nightly-7"
+	runHost    = "hostRun57"
+)
+
+// runRequest opens a run of schedule on runHost for owner.
+func runRequest(schedule string, owner identitybroker.Owner) identitybroker.OpenSessionRequest {
+	req := openRequest(runHost, owner)
+	req.ScheduleID = schedule
+	return req
+}
+
+// runSchedules covers the schedule contract that holds whatever the
+// implementation's authorization server: setting a schedule up needs the
+// owner's access token converted there, so a set-up schedule's cases are the
+// implementation's own.
+func runSchedules(t *testing.T, factory serviceFactory) {
+	ctx := context.Background()
+
+	find := func(t *testing.T, svc identitybroker.Service) identitybroker.ScheduleStatus {
+		t.Helper()
+		status, err := svc.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: scheduleID})
+		if err != nil {
+			t.Fatalf("FindSchedule: %v", err)
+		}
+		return status
+	}
+
+	t.Run("a run of a schedule never set up opens without a grant", func(t *testing.T) {
+		unsetScheduleRun(t, factory(t))
+	})
+
+	t.Run("a deleted schedule ends", func(t *testing.T) {
+		svc := factory(t)
+		if err := svc.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: scheduleID, Deleted: true}); err != nil {
+			t.Fatalf("RevokeSchedule: %v", err)
+		}
+		if s := find(t, svc); s.Ended != identitybroker.ReasonScheduleEnded || s.Grant != nil || s.Pending != nil {
+			t.Fatalf("schedule = %+v, want it ended", s)
+		}
+		_, err := svc.OpenSession(ctx, runRequest(scheduleID, alice))
+		wantError(t, "OpenSession of a deleted schedule's run", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
+		_, err = svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: "su_1", Owner: alice})
+		wantError(t, "CompleteScheduleSetup of a deleted schedule", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
+	})
+
+	t.Run("a revocation without a deletion leaves nothing held", func(t *testing.T) {
+		svc := factory(t)
+		if err := svc.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: scheduleID}); err != nil {
+			t.Fatalf("RevokeSchedule: %v", err)
+		}
+		if s := find(t, svc); s.Ended != "" || s.Owner != (identitybroker.Owner{}) {
+			t.Fatalf("schedule = %+v, want nothing held", s)
+		}
+		if s := mustOpen(t, svc, runRequest(scheduleID, alice)); s.HoldsRefreshToken {
+			t.Fatalf("session = %+v, want a run holding no grant", s)
+		}
+	})
+
+	t.Run("a setup that is not pending does not complete", func(t *testing.T) {
+		svc := factory(t)
+		_, err := svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{
+			ScheduleID: scheduleID, SetupID: "su_1", Owner: alice, ListedServers: []string{"github"},
+		})
+		wantError(t, "CompleteScheduleSetup", err, identitybroker.CodeFailedPrecondition, "")
+		if s := find(t, svc); s.Grant != nil {
+			t.Fatalf("schedule = %+v, want no grant", s)
+		}
+	})
+
+	t.Run("invalid schedule requests", func(t *testing.T) { invalidScheduleRequests(t, factory(t)) })
+}
+
+// invalidScheduleRequests checks that svc refuses malformed schedule
+// requests.
+func invalidScheduleRequests(t *testing.T, svc identitybroker.Service) {
+	ctx := context.Background()
+	valid := identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: "su_1", Owner: alice, ListedServers: []string{"github"}}
+	for name, mutate := range map[string]func(*identitybroker.CompleteScheduleSetupRequest){
+		"no schedule":          func(r *identitybroker.CompleteScheduleSetupRequest) { r.ScheduleID = "" },
+		"no setup":             func(r *identitybroker.CompleteScheduleSetupRequest) { r.SetupID = "" },
+		"an empty owner":       func(r *identitybroker.CompleteScheduleSetupRequest) { r.Owner = identitybroker.Owner{} },
+		"a blank server":       func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedServers = []string{""} },
+		"a spaced server name": func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedServers = []string{"git hub"} },
+	} {
+		req := valid
+		mutate(&req)
+		_, err := svc.CompleteScheduleSetup(ctx, req)
+		wantError(t, "CompleteScheduleSetup with "+name, err, identitybroker.CodeInvalidArgument, "")
+	}
+	_, err := svc.FindSchedule(ctx, identitybroker.FindScheduleRequest{})
+	wantError(t, "FindSchedule with no schedule", err, identitybroker.CodeInvalidArgument, "")
+	err = svc.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: "sch 7"})
+	wantError(t, "RevokeSchedule with a spaced schedule", err, identitybroker.CodeInvalidArgument, "")
+	_, err = svc.OpenSession(ctx, identitybroker.OpenSessionRequest{Owner: alice, ScheduleID: scheduleID, SetupID: "su_1", HostSessionID: runHost})
+	wantError(t, "OpenSession of a setup naming a host session", err, identitybroker.CodeInvalidArgument, "")
+}
+
+// unsetScheduleRun checks that a run of a schedule svc never set up opens
+// without a grant, as an ordinary session.
+func unsetScheduleRun(t *testing.T, svc identitybroker.Service) {
+	ctx := context.Background()
+	status, err := svc.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: scheduleID})
+	if err != nil {
+		t.Fatalf("FindSchedule: %v", err)
+	}
+	if status.Owner != (identitybroker.Owner{}) || status.Grant != nil || status.Pending != nil || status.Ended != "" {
+		t.Fatalf("schedule = %+v, want nothing held", status)
+	}
+	s := mustOpen(t, svc, runRequest(scheduleID, alice))
+	if s.HoldsRefreshToken || s.ScheduleID != scheduleID || s.SetupID != "" || s.Owner != alice {
+		t.Fatalf("session = %+v, want Alice's run holding no grant", s)
+	}
+	// The run is an ordinary session: its root registers, and its calls
+	// fail for want of a grant.
+	reg, err := svc.RegisterAgent(ctx, registerRequest(s))
+	if err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	call := authorizeRequest(s.ID)
+	call.Credential = reg.Credential
+	_, err = svc.AuthorizeCall(ctx, call)
+	wantError(t, "AuthorizeCall", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant)
+	if again := mustOpen(t, svc, runRequest(scheduleID, alice)); again != s {
+		t.Fatalf("repeated open = %+v, want %+v", again, s)
+	}
+	// A user's session and another schedule's run are not the run's.
+	_, err = svc.OpenSession(ctx, openRequest(runHost, alice))
+	wantError(t, "OpenSession for a user", err, identitybroker.CodeAlreadyExists, "")
+	_, err = svc.OpenSession(ctx, runRequest("sch-other", alice))
+	wantError(t, "OpenSession of another schedule", err, identitybroker.CodeAlreadyExists, "")
+	mustClose(t, svc, s.ID)
+}

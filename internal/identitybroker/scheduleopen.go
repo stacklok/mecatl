@@ -42,14 +42,16 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		rec.setSessionUser(s)
 		return s, nil, nil
 	}
-	if b.as1 == nil {
-		return nil, nil, NewError(CodeInternal, "", "the broker has no authorization server to exchange schedule grants at")
-	}
 	key := scheduleKey{workload: workload, id: req.ScheduleID}
 	st := b.schedules.load(key, t.now())
 	g, err := t.scheduleGrant(st, req)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A broker without AS-1 sets no schedule up, so it holds no grant and
+	// its runs open without one, as its other opens do.
+	if g != nil && b.as1 == nil {
+		return nil, nil, NewError(CodeInternal, "", "the broker has no authorization server to exchange schedule grants at")
 	}
 	rec.Schedule.Owner = st.owner
 	if g != nil {

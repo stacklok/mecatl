@@ -112,6 +112,7 @@ func Run(t *testing.T, factory Factory) {
 	t.Run("credentials", func(t *testing.T) { runCredentials(t, factory) })
 	t.Run("credentials for an owner", func(t *testing.T) { runOwnerCredentials(t, factory) })
 	t.Run("invalid requests", func(t *testing.T) { runInvalidRequests(t, service) })
+	t.Run("schedules", func(t *testing.T) { runSchedules(t, service) })
 	t.Run("workloads", func(t *testing.T) { runWorkloads(t, core) })
 }
 
