@@ -758,6 +758,110 @@ func TestGatewayCallURLElicitationFailsClosedWithLink(t *testing.T) {
 	}
 }
 
+// signInFixture is a gateway fixture whose test tool is a sign-in route,
+// with link as the runtime's connect link.
+func signInFixture(t *testing.T, link string) *gatewayFixture {
+	t.Helper()
+	f := newGatewayFixture(t, gatewayFixtureOptions{connectLink: link})
+	// The catalogue is replaced whole, with the test tool's route marked.
+	routes := make([]route, 0, len(f.attachment.catalogue.routes))
+	for _, r := range f.attachment.catalogue.routes {
+		r.signIn = r.spec.Name == gatewayTestTool
+		routes = append(routes, r)
+	}
+	f.attachment.catalogue = newAttachmentCatalogue(routes, attachmentTools(f.attachment, routes), nil)
+	return f
+}
+
+// TestGatewayCallOfASignInRoute: a call of a server's sign-in route goes
+// through the identity broker and the gateway like any call, and the
+// gateway's answer becomes what the user does next: the link to connect
+// with, the gateway's own on its connect origin and Mecatl's connect link
+// otherwise, or, once the gateway no longer offers the sign-in, a refresh.
+// The text asks for a refresh of the session's tools, not a retry. Any other
+// answer, such as a JSON-RPC error refusing the arguments, maps as for any
+// call.
+func TestGatewayCallOfASignInRoute(t *testing.T) {
+	const mecatlLink = "https://gateway.example/v1/mcp/broker/connect"
+	for name, c := range map[string]struct {
+		answer func(*identityharness.Gateway)
+		want   gatewayOutcome
+	}{
+		"the gateway's link": {
+			func(g *identityharness.Gateway) {
+				g.MissingConnection("github", "https://gateway.example/connect/github")
+			},
+			outcomeSignInRequired("github", "https://gateway.example/connect/github"),
+		},
+		"a link off the connect origin": {
+			func(g *identityharness.Gateway) { g.MissingConnection("github", "https://evil.example/connect/github") },
+			outcomeSignInRequired("github", mecatlLink),
+		},
+		"the gateway's tool error": {
+			func(g *identityharness.Gateway) {
+				g.ToolErrorCalls("github", `provider "github" requires upstream authorization`)
+			},
+			outcomeSignInRequired("github", mecatlLink),
+		},
+		"no longer offered": {
+			func(g *identityharness.Gateway) { g.RefuseCalls("github", "tool_not_found") },
+			outcomeAlreadyConnected("github"),
+		},
+		"another refusal": {
+			func(g *identityharness.Gateway) { g.RefuseCalls("github", "tool_mismatch") },
+			outcomeGatewayRefused,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := signInFixture(t, mecatlLink)
+			c.answer(f.g)
+			res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+			wantRow(t, res, err, c.want)
+			if n := len(f.auth.calls()); n != 1 {
+				t.Fatalf("AuthorizeCall called %d times, want 1", n)
+			}
+			if logs := f.diag.String(); !strings.Contains(logs, "code"+c.want.code) {
+				t.Fatalf("diagnostics %s, want code %s", logs, c.want.code)
+			}
+		})
+	}
+	t.Run("a JSON-RPC error", func(t *testing.T) {
+		f := signInFixture(t, mecatlLink)
+		f.g.FailCalls("github", -32602)
+		res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+		if err != nil || !res.IsError || strings.Contains(res.Content, "connection_required") || strings.Contains(res.Content, mecatlLink) {
+			t.Fatalf("result = %+v, %v; want the call's own error, not a connect link", res, err)
+		}
+	})
+}
+
+// TestSignInOutcomeRows: how the gateway's answer to a sign-in call maps,
+// for answers that carry no result; TestGatewayCallOfASignInRoute drives
+// the ones that do.
+func TestSignInOutcomeRows(t *testing.T) {
+	const mecatlLink = "https://gateway.example/v1/mcp/broker/connect"
+	for _, c := range []struct {
+		name string
+		last mcpadapter.GatewayAttempt
+		want gatewayOutcome
+		ok   bool
+	}{
+		{"elicitation with a link", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionURLElicitation, ConnectURL: "https://gateway.example/oauth/connect?provider=github"}, outcomeSignInRequired("github", "https://gateway.example/oauth/connect?provider=github"), true},
+		{"elicitation without a link", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionURLElicitation}, outcomeSignInRequired("github", mecatlLink), true},
+		{"no longer offered", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionToolNotFound}, outcomeAlreadyConnected("github"), true},
+		{"completed without a tool error", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptCompleted}, gatewayOutcome{}, false},
+		{"another refusal", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionDenied}, gatewayOutcome{}, false},
+		{"outcome unknown", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptUnknown}, gatewayOutcome{}, false},
+	} {
+		if got, ok := signInOutcome("github", c.last, mecatlLink); got != c.want || ok != c.ok {
+			t.Errorf("%s: signInOutcome = %+v, %v; want %+v, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+	if got := outcomeSignInRequired("github", "").text; strings.Contains(got, ": .") || !strings.Contains(got, "refresh the session's MCP tools") {
+		t.Errorf("sign-in without a link = %q", got)
+	}
+}
+
 // TestGatewayCallForAUserWhoNeverSignedInAtTheGateway: the identity
 // broker's subject_unknown ends the call, unsent, with connection_required
 // carrying the runtime's connect link, the same for every user, and telling
@@ -1009,6 +1113,7 @@ func TestGatewayOutcomeRows(t *testing.T) {
 		{"connection required without link", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionURLElicitation}, false, outcomeConnectionRequired("github", "")},
 		{"session not found", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionSessionNotFound}, false, outcomeSessionNotFound},
 		{"denied before it ran", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionDenied}, false, outcomeGatewayRefused},
+		{"a tool the gateway does not route", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionToolNotFound}, false, outcomeToolNotFound},
 		{"token reused", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptUnknown, Rejection: mcpadapter.GatewayRejectionTokenReused}, false, outcomeTokenReused},
 		{"token rejected twice", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionInvalidToken}, true, outcomeTokenRejected},
 		{"too large for the gateway", mcpadapter.GatewayAttempt{Outcome: mcpadapter.GatewayAttemptRefused, Rejection: mcpadapter.GatewayRejectionTooLarge}, false, outcomeRefusedArguments},

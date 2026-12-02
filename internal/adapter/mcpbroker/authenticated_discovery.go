@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -134,6 +135,18 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 	if len(listed) == 0 {
 		return AuthenticatedCapabilities{}, errGatewayListedNoTools
 	}
+	// A server whose provider the user has not connected lists only the
+	// gateway's sign-in tool. It is admitted as the server's one route, under
+	// Mecatl's own description, so the rest of the workspace is not held up;
+	// beside other tools, which such a server has none of, it fails the
+	// listing.
+	signIn := slices.ContainsFunc(listed, func(t GatewayTool) bool { return t.SignIn })
+	if signIn && len(listed) != 1 {
+		return AuthenticatedCapabilities{}, errGatewayListingFailed
+	}
+	if signIn {
+		listed = []GatewayTool{{Name: listed[0].Name, Description: fmt.Sprintf(signInDescription, backend), InputSchema: listed[0].InputSchema}}
+	}
 	candidates := make([]vmcp.Tool, len(listed))
 	for i, tool := range listed {
 		readOnly := tool.ReadOnly
@@ -144,8 +157,17 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 	if err != nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
 	}
+	if signIn {
+		capabilities.Tools[0].SignIn = true
+	}
 	return capabilities, nil
 }
+
+// signInDescription is the model-visible description of a server's sign-in
+// route, given the server's name. Mecatl writes it, not the gateway: the
+// gateway's says to list tools again, which the model cannot do.
+const signInDescription = "Connect the user's account for the %s MCP server, whose tools are not available in this session until they do. " +
+	"Call it to get the link the user opens to connect. Once they have connected, they refresh the session's MCP tools to make the server's tools available."
 
 func (d *authenticatedDiscovery) query(ctx context.Context, brokerToken, backend string, configured *vmcp.Backend) (AuthenticatedCapabilities, error) {
 	var result AuthenticatedCapabilities
@@ -156,7 +178,9 @@ func (d *authenticatedDiscovery) query(ctx context.Context, brokerToken, backend
 			return
 		}
 		capabilities, err := d.capabilities.QueryCapabilities(request.Context(), *configured)
-		if err != nil || capabilities == nil || capabilities.BackendID != backend || request.Context().Err() != nil {
+		// A backend pending its provider's connection answers with no
+		// capabilities; discovery needs them, so it fails as an error would.
+		if err != nil || capabilities == nil || capabilities.Pending != nil || capabilities.BackendID != backend || request.Context().Err() != nil {
 			queryErr = ErrAuthenticatedDiscovery
 			return
 		}

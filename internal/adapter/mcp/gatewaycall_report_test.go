@@ -69,7 +69,7 @@ func TestGatewayAttemptReport(t *testing.T) {
 // broker accepts.
 func TestGatewayRejectionsAreReportableCauses(t *testing.T) {
 	for _, r := range []GatewayRejection{
-		GatewayRejectionInvalidToken, GatewayRejectionTokenReused, GatewayRejectionDenied, GatewayRejectionSessionNotFound,
+		GatewayRejectionInvalidToken, GatewayRejectionTokenReused, GatewayRejectionDenied, GatewayRejectionToolNotFound, GatewayRejectionSessionNotFound,
 		GatewayRejectionTooLarge, GatewayRejectionURLElicitation, GatewayRejectionChanged, GatewayRejectionExpired,
 	} {
 		req := identitybroker.ReportCallRequest{SessionID: "bs_1", OperationID: "op_1", AttemptID: "att_1",

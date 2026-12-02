@@ -255,6 +255,30 @@ func TestFreezeListsGatewayRoutesThroughTheGateway(t *testing.T) {
 	}
 }
 
+// TestFreezeAdmitsASignInRoute: a server that lists only the gateway's
+// sign-in tool freezes as one sign-in route under Mecatl's description,
+// beside the other servers' tools.
+func TestFreezeAdmitsASignInRoute(t *testing.T) {
+	auth := &fakeAuthorizer{tokenPrefix: "listing-token-"}
+	attachment, _, _ := gatewayCatalogue(t, auth, func(string, identitybroker.Token) ([]GatewayTool, error) {
+		// Read-only, so the route's own read-only flag shows it is Mecatl's.
+		return []GatewayTool{{Name: gatewaySignInTool, Description: "list tools again", InputSchema: map[string]any{"type": "object", "additionalProperties": false}, ReadOnly: true, SignIn: true}}, nil
+	})
+	if err := freezeListing(t, attachment, "enrollment-token"); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	if got, want := toolNames(attachment.Tools()), []string{"mcp__anonymous__status", "mcp__first__one", "mcp__second__sign_in"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("tools = %v, want %v", got, want)
+	}
+	r, ok := attachment.lookupRoute("mcp__second__sign_in")
+	if !ok || !r.signIn || !r.broker || r.readOnly || r.backend != "second" || r.spec.Description != fmt.Sprintf(signInDescription, "second") {
+		t.Fatalf("sign-in route = %+v, %v; want a broker sign-in route with Mecatl's description", r, ok)
+	}
+	if r, _ := attachment.lookupRoute("mcp__first__one"); r.signIn {
+		t.Fatal("a real tool's route is marked as a sign-in route")
+	}
+}
+
 func TestFreezeFailsClosedOnAGatewayListing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		authErr error
@@ -267,8 +291,12 @@ func TestFreezeFailsClosedOnAGatewayListing(t *testing.T) {
 			authErr: identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, ""), want: identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, ""),
 			reason: diagnosticReasonListingNotAuthorized,
 		},
-		"listing error":  {err: mcpadapter.ErrGatewayList, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
-		"no tools":       {want: errGatewayListedNoTools, reason: diagnosticReasonNoTools},
+		"listing error": {err: mcpadapter.ErrGatewayList, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
+		"no tools":      {want: errGatewayListedNoTools, reason: diagnosticReasonNoTools},
+		"the sign-in tool beside a tool": {
+			listed: []GatewayTool{{Name: "two", InputSchema: objectSchema()}, {Name: gatewaySignInTool, InputSchema: objectSchema(), SignIn: true}},
+			want:   errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed,
+		},
 		"duplicate tool": {listed: []GatewayTool{{Name: "two", InputSchema: objectSchema()}, {Name: "two", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"private string": {listed: []GatewayTool{{Name: "two", Description: "see listing-token-1", InputSchema: objectSchema()}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
 		"private schema": {listed: []GatewayTool{{Name: "two", InputSchema: map[string]any{"type": "object", "default": "listing-token-1"}}}, want: errGatewayListingFailed, reason: diagnosticReasonDiscoveryFailed},
@@ -291,6 +319,36 @@ func TestFreezeFailsClosedOnAGatewayListing(t *testing.T) {
 				t.Fatalf("diagnostics %s, want reason %s for backend 1", diag.String(), tc.reason)
 			}
 		})
+	}
+}
+
+// TestSignInMarkNamesTheServersSignInTool: only the vMCP's sign-in key, on
+// the sign-in tool, naming the listed server, marks a sign-in tool; a mark
+// on another tool or for another server fails the listing.
+func TestSignInMarkNamesTheServersSignInTool(t *testing.T) {
+	mark := func(server any) map[string]any {
+		return map[string]any{"com.stacklok.toolhive/sign_in": map[string]any{"server": server, "provider": "github"}}
+	}
+	for name, c := range map[string]struct {
+		meta   map[string]any
+		tool   string
+		signIn bool
+		fails  bool
+	}{
+		"no meta":            {nil, gatewaySignInTool, false, false},
+		"another key":        {map[string]any{"com.example/sign_in": true}, gatewaySignInTool, false, false},
+		"the sign-in tool":   {mark("second"), gatewaySignInTool, true, false},
+		"another server":     {mark("third"), gatewaySignInTool, false, true},
+		"a server not named": {mark(nil), gatewaySignInTool, false, true},
+		"a mark that is not an object": {
+			map[string]any{"com.stacklok.toolhive/sign_in": "second"}, gatewaySignInTool, false, true,
+		},
+		"another tool": {mark("second"), "two", false, true},
+	} {
+		signIn, err := signInMark(c.meta, "second", c.tool)
+		if signIn != c.signIn || (err != nil) != c.fails || (err != nil && !errors.Is(err, mcpadapter.ErrGatewayList)) {
+			t.Errorf("%s: signInMark = %v, %v; want %v, failing %v", name, signIn, err, c.signIn, c.fails)
+		}
 	}
 }
 

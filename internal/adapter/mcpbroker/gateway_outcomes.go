@@ -1,6 +1,7 @@
 package mcpbroker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ var (
 	outcomeAlreadySent         = gatewayOutcome{code: "already_sent", text: "MCP gateway call refused: this call is already claimed or was sent; automatic replay refused (code already_sent)."}
 	outcomeSendOnceFull        = gatewayOutcome{code: "send_once_full", text: "MCP gateway call refused: too many gateway calls are held for this session; the call was not sent (code send_once_full)."}
 	outcomeUnknown             = gatewayOutcome{code: "outcome_unknown", text: "MCP gateway call outcome unknown: the call was sent but the gateway's answer does not show whether it ran; it may have run and is not retried automatically (code outcome_unknown)."}
+	outcomeToolNotFound        = gatewayOutcome{code: "tool_not_found", text: "MCP gateway call not run: the gateway does not offer this tool to the user now, for example because they have not connected the account its server needs; refreshing the session's MCP tools shows what it offers; it is not retried (code tool_not_found)."}
 )
 
 // outcomeConnectionRequired is the tools/call answered with a URL
@@ -62,6 +64,52 @@ func outcomeConnectionRequired(server, link string) gatewayOutcome {
 // Shortcut: a user who has never signed in at the gateway ends the call with this tool error carrying the connect link, not the mcp_authorization_pending outcome; removed by #2592.
 func outcomeNeverSignedIn(link string) gatewayOutcome {
 	return connectionRequired("sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link", link)
+}
+
+// signInOutcome maps the gateway's answer to a call of server's sign-in
+// route: a link to connect the server's provider, or,
+// once the gateway no longer offers the sign-in, a request to refresh the
+// session's tools. connectLink is Mecatl's connect link, which connects
+// every provider the user has not connected; it stands in when the gateway
+// sends no link of its own. ok is false for any other answer, which maps as
+// for any call.
+// Shortcut: the gateway answers a sign-in with a tool error and no link, so Mecatl's connect link stands in; removed by #2973 once Mecatl pins a ToolHive release with stacklok/toolhive#7445 and #7436 and turns on the connect entry point.
+func signInOutcome(server string, last mcpadapter.GatewayAttempt, connectLink string) (gatewayOutcome, bool) {
+	switch {
+	case last.Rejection == mcpadapter.GatewayRejectionURLElicitation:
+		return outcomeSignInRequired(server, cmp.Or(last.ConnectURL, connectLink)), true
+	case last.Rejection == mcpadapter.GatewayRejectionToolNotFound:
+		return outcomeAlreadyConnected(server), true
+	case last.ToolError():
+		// The gateway's needs-authorization answer. A JSON-RPC error, such
+		// as one refusing arguments, is not, and maps as for any call.
+		return outcomeSignInRequired(server, connectLink), true
+	}
+	return gatewayOutcome{}, false
+}
+
+// outcomeSignInRequired is a call of server's sign-in route that the gateway
+// answered with the provider still to connect; link is where the user
+// connects it, or empty. It shares connection_required with
+// outcomeConnectionRequired, but its remedy differs: the server's tools join
+// the session only when its tools are refreshed, so the text asks for a
+// refresh, not a retry. The diagnostic's tool name, the server's sign-in
+// tool, tells the two apart.
+func outcomeSignInRequired(server, link string) gatewayOutcome {
+	text := "MCP gateway call not run: the user must connect their " + server + " account at the gateway"
+	if link != "" {
+		text += ": " + link
+	}
+	return gatewayOutcome{code: "connection_required", text: text +
+		". Once connected, they refresh the session's MCP tools to use the " + server + " tools (code connection_required)."}
+}
+
+// outcomeAlreadyConnected is a call of server's sign-in route that the
+// gateway refused because it no longer offers that sign-in, as when the user
+// has connected the server's provider since the session's tools were listed.
+func outcomeAlreadyConnected(server string) gatewayOutcome {
+	return gatewayOutcome{code: "already_connected", text: "MCP gateway call not run: the gateway no longer offers a sign-in for " + server +
+		", as when the user's account is already connected; refresh the session's MCP tools to use the " + server + " tools (code already_connected)."}
 }
 
 func connectionRequired(action, link string) gatewayOutcome {
@@ -142,6 +190,10 @@ func outcomeForAttempts(server string, last mcpadapter.GatewayAttempt, retried b
 		return outcomeSessionNotFound
 	case last.Rejection == mcpadapter.GatewayRejectionInvalidToken && retried:
 		return outcomeTokenRejected
+	case last.Rejection == mcpadapter.GatewayRejectionToolNotFound:
+		// The vMCP does not route the tool for this user now (step (9),
+		// check 3), and did not spend the token.
+		return outcomeToolNotFound
 	case last.Rejection == mcpadapter.GatewayRejectionDenied:
 		// The vMCP refused the call before running it: as one its token does
 		// not cover, a broker or MCP client fault, or a tool it does not

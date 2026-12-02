@@ -102,6 +102,9 @@ type ToolDefinition struct {
 	Description string
 	Schema      json.RawMessage
 	ReadOnly    bool
+	// SignIn marks the gateway's sign-in tool for a server whose provider
+	// the user has not connected (GatewayTool.SignIn).
+	SignIn bool
 }
 
 type route struct {
@@ -114,6 +117,9 @@ type route struct {
 	// oauth route and therefore requests the aggregate ToolHive authorization;
 	// the frozen route retains broker alone.
 	broker bool
+	// signIn marks a gateway route to the server's sign-in tool: the server's
+	// provider was not connected when the catalogue froze.
+	signIn bool
 }
 
 // Catalogue is an immutable compiled broker catalogue. Specs deliberately

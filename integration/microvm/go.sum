@@ -645,7 +645,7 @@ github.com/spf13/viper v1.21.0/go.mod h1:P0lhsswPGWD/1lZJ9ny3fYnVqxiegrlNrEmgLjb
 github.com/spiffe/go-spiffe/v2 v2.10.0 h1:NtsyMvT62Gfw4ROT4hGQU8fnH4H7m8DA4MKzu6TsiA0=
 github.com/stacklok/go-microvm v0.0.41 h1:dWFQYb4hK0Lrm6LMrmbxvkQ9NGJWQ/FRHskcgK0p88U=
 github.com/stacklok/go-microvm v0.0.41/go.mod h1:MSeQCQZE65BY0LzaxQszGPqz9TIy8EyV8fnzZm+C+Vk=
-github.com/stacklok/toolhive v0.71.0 h1:8q54evFLqZlaNIAf9E8C7iqK5CK06xgVfgzUMymyGPM=
+github.com/stacklok/toolhive v0.72.0 h1:oN/pagTozIqZQTV6A+1ejMEGPL3p2ojMifIIgIADLC8=
 github.com/stacklok/toolhive-core v0.0.62 h1:gUELtmhhQHLJ1aTZ4XcHs8K1nLXStmdv7A9N/94wqtM=
 github.com/stacklok/toolhive-core v0.0.62/go.mod h1:rePqivg0a5u83YEWQwK8+DYxmDwb+8UCakHEVplHjKk=
 github.com/stacklok/toolhive-core/redisconn v0.0.62 h1:iJ2nRJPp3l3LAtTno/gAtf8+v6f/dMU9hZSAjfyv2EQ=

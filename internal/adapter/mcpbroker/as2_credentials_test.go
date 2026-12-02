@@ -77,8 +77,8 @@ type credentialSite struct {
 }
 
 // startCredentialSite starts a credentialSite whose provider's sign-in
-// access tokens last lifetime.
-func startCredentialSite(t *testing.T, as1 trustedAS1, lifetime time.Duration) *credentialSite {
+// access tokens last lifetime, with configure applied to its configuration.
+func startCredentialSite(t *testing.T, as1 trustedAS1, lifetime time.Duration, configure ...func(*ToolHiveConfig)) *credentialSite {
 	t.Helper()
 	s := &credentialSite{
 		broker: newAS2BrokerClient(t), provider: as2signin.NewTokenProvider(t, lifetime), backend: startBearerBackend(t),
@@ -87,6 +87,9 @@ func startCredentialSite(t *testing.T, as1 trustedAS1, lifetime time.Duration) *
 		profile := &c.Profiles[0]
 		useTokenProvider(profile, s.provider)
 		profile.URL = s.backend.url
+		for _, f := range configure {
+			f(c)
+		}
 	}, toolHiveProcessOptions{})
 	return s
 }
@@ -124,13 +127,27 @@ func (s *credentialSite) gatewayToken(t *testing.T, user identitybroker.Token, o
 // client is broker.
 func echoGatewayToken(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, user identitybroker.Token, op string) string {
 	t.Helper()
+	return entryGatewayToken(t, as1, broker, as2, user, callEntry(t, "private.echo", op))
+}
+
+// callEntry is the call entry of operation op's call of name on "private",
+// with echoArguments.
+func callEntry(t *testing.T, name, op string) map[string]any {
+	t.Helper()
 	sum, err := callbinding.ArgumentsSHA256(echoArguments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	details := []any{map[string]any{
-		"type": identitybroker.CallEntryType, "server": "private", "tool": "private.echo", "arguments_sha256": sum, "operation_id": op,
-	}}
+	return map[string]any{
+		"type": identitybroker.CallEntryType, "server": "private", "tool": name, "arguments_sha256": sum, "operation_id": op,
+	}
+}
+
+// entryGatewayToken redeems an ID-JAG of user carrying entry, its one call
+// entry, at as2 for a gateway token.
+func entryGatewayToken(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, user identitybroker.Token, entry map[string]any) string {
+	t.Helper()
+	details := []any{entry}
 	idJAG := as1.jwtOf(t, user, as2, as2.Issuer, idJAGType, map[string]any{"resource": as2.Resource, "act": as1.act(), "authorization_details": details})
 	status, body := postAS2Token(t, as2, url.Values{
 		"grant_type": {oauthproto.GrantTypeJWTBearer}, "assertion": {idJAG}, "resource": {as2.Resource},
@@ -152,6 +169,13 @@ func (s *credentialSite) send(t *testing.T, token, op string) mcpadapter.Gateway
 
 func sendEcho(t *testing.T, endpoint string, client *http.Client, token, op string) mcpadapter.GatewayAttempt {
 	t.Helper()
+	return sendTool(t, endpoint, client, token, op, "private.echo")
+}
+
+// sendTool makes operation op's call of the tool name, with echoArguments,
+// with token at the vMCP at endpoint.
+func sendTool(t *testing.T, endpoint string, client *http.Client, token, op, name string) mcpadapter.GatewayAttempt {
+	t.Helper()
 	sum, err := callbinding.ArgumentsSHA256(echoArguments)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +184,7 @@ func sendEcho(t *testing.T, endpoint string, client *http.Client, token, op stri
 	defer cancel()
 	return mcpadapter.SendGatewayCall(ctx, mcpadapter.GatewayCallRequest{
 		Endpoint: endpoint, HTTPClient: client, Token: identitybroker.NewToken(token),
-		OperationID: op, AttemptID: "att_" + op, RunID: "run_echo", Tool: "private.echo", Arguments: echoArguments, ArgumentsSHA256: sum,
+		OperationID: op, AttemptID: "att_" + op, RunID: "run_echo", Tool: name, Arguments: echoArguments, ArgumentsSHA256: sum,
 		SendBy: time.Now().Add(time.Minute), HashArguments: callbinding.ArgumentsSHA256,
 	})
 }
@@ -179,14 +203,23 @@ func wantRan(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
 	}
 }
 
+// wantNotConnected fails t unless attempt was refused because the caller's
+// user has not connected the backend's provider: the vMCP keeps the backend
+// in the call's session as pending, with no tools, so it refuses a call of
+// the backend's tool as one it does not route, 403 tool_not_found, before
+// sending it, and does not spend the token.
+func wantNotConnected(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
+	t.Helper()
+	if attempt.Outcome != mcpadapter.GatewayAttemptRefused || attempt.Rejection != mcpadapter.GatewayRejectionToolNotFound || attempt.HTTPStatus != http.StatusForbidden {
+		t.Fatalf("%s: attempt %+v, want the vMCP's 403 tool_not_found for a backend the user has not connected", name, attempt)
+	}
+}
+
 // wantNoCredential fails t unless attempt was never sent because the vMCP
-// found no credential for the caller: it drops the backend from the call's
-// session (#2973's shortcut), and with no backend left it ends the session,
-// so the handshake gets 404, which the MCP broker reports as
-// gateway_session_not_found. Beside a backend that answers, the call would
-// instead be refused as an unknown tool (tool_not_found).
-//
-// Shortcut: the vMCP drops a backend whose provider the user hasn't connected; removed by stacklok/toolhive#7189 (the vMCP keeps the session and lists the server's sign-in tool), when this and TestAS2GatewayCallWithoutAProviderConnection change to expect it.
+// read no credential for a caller off the delegated route: it drops the
+// backend from the call's session, and with no backend left it ends the
+// session, so the handshake gets 404, which the MCP broker reports as
+// gateway_session_not_found.
 func wantNoCredential(t *testing.T, name string, attempt mcpadapter.GatewayAttempt) {
 	t.Helper()
 	if attempt.Outcome != mcpadapter.GatewayAttemptNotSent || attempt.Rejection != mcpadapter.GatewayRejectionSessionNotFound || attempt.HTTPStatus != http.StatusNotFound {
@@ -264,9 +297,8 @@ func TestAS2GatewayCallUsesItsUsersProviderCredential(t *testing.T) {
 
 // TestAS2GatewayCallWithoutAProviderConnection: a user signed in at AS-2
 // through the company IdP only, who never connected the provider, gets no
-// credential: the vMCP drops the backend from the call's session and
-// refuses the call before it reaches the backend. See the shortcut on
-// wantNoCredential (stacklok/toolhive#7189).
+// credential: the vMCP keeps the backend pending in the call's session and
+// refuses the call before it reaches the backend (wantNotConnected).
 func TestAS2GatewayCallWithoutAProviderConnection(t *testing.T) {
 	as1 := startTrustedAS1(t)
 	s := startCredentialSite(t, as1, time.Hour)
@@ -274,13 +306,74 @@ func TestAS2GatewayCallWithoutAProviderConnection(t *testing.T) {
 	if s.userOf(t, identityharness.Alice) == "" || s.provider.LastIssued() != "" {
 		t.Fatal("Alice's company IdP sign-in recorded no user, or connected the provider")
 	}
-	wantNoCredential(t, "Alice's call", s.call(t, as1.alice, "op-1"))
+	wantNotConnected(t, "Alice's call", s.call(t, as1.alice, "op-1"))
+	// Without gateway calls the vMCP lists no sign-in tool, so it does not
+	// route one either.
+	name := toolHiveSignInToolName("private")
+	signInToken := entryGatewayToken(t, as1, s.broker, s.AS2, as1.alice, callEntry(t, name, "op-sign-in"))
+	wantNotConnected(t, "Alice's sign-in call without gateway calls",
+		sendTool(t, s.AS2.Resource, inprocesshttp.NewStreamingClient(s.mux, func(*url.URL) error { return nil }), signInToken, "op-sign-in", name))
 	// Bob connected; Alice still gets nothing of his.
 	_, bobToken := s.connect(t, identityharness.Bob)
-	wantNoCredential(t, "Alice's call after Bob connected", s.call(t, as1.alice, "op-2"))
+	wantNotConnected(t, "Alice's call after Bob connected", s.call(t, as1.alice, "op-2"))
 	wantRan(t, "Bob's call", s.call(t, as1.bob, "op-3"))
 	if got := s.backend.calls(); !slices.Equal(got, []string{"Bearer " + bobToken}) {
 		t.Fatalf("the backend ran calls with %v, want only Bob's", got)
+	}
+}
+
+// TestAS2GatewayListsTheSignInToolUntilTheUserConnects: with gateway calls,
+// the embedded gateway lists a server whose provider the user has not
+// connected with only its sign-in tool, marked as the vMCP's, and refuses
+// the server's real tools; a call of the sign-in tool reaches no backend.
+// Once the user connects, the listing has the real tools and no sign-in
+// tool, and the real call runs.
+func TestAS2GatewayListsTheSignInToolUntilTheUserConnects(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	auth := &fakeAuthorizer{}
+	s := startCredentialSite(t, as1, time.Hour, func(c *ToolHiveConfig) {
+		c.GatewayCalls = &GatewayCalls{Authorizer: auth, Reporter: auth, Credentials: &fakeCredentials{}, Servers: []string{"private"}}
+		c.EmbeddedGatewayClient = func(vmcp http.Handler, _ string) (*http.Client, error) {
+			return inprocesshttp.NewStreamingClient(vmcp, func(*url.URL) error { return nil }), nil
+		}
+	})
+	list := func(op string) []GatewayTool {
+		t.Helper()
+		token := entryGatewayToken(t, as1, s.broker, s.AS2, as1.alice, map[string]any{
+			"type": identitybroker.CallEntryType, "server": "private", "method": identitybroker.MethodToolsList,
+		})
+		tools, err := s.Gateway.ListTools(t.Context(), "private", identitybroker.NewToken(token))
+		if err != nil {
+			t.Fatalf("listing %s: %v", op, err)
+		}
+		return tools
+	}
+
+	as2signin.SignInAtCompanyIdP(t, as1.a.Harness, s.mux, s.AS2.Issuer, s.AS2.Resource, identityharness.Alice)
+	listed := list("op-list-1")
+	if len(listed) != 1 || listed[0].Name != gatewaySignInTool || !listed[0].SignIn {
+		t.Fatalf("listing before Alice connected = %+v, want only the marked sign-in tool", listed)
+	}
+	wantNotConnected(t, "Alice's call before she connected", s.call(t, as1.alice, "op-1"))
+	// Shortcut: the sign-in tool answers with the vMCP's tool error naming the provider, not a URL elicitation with the connect link; removed by #2973 once Mecatl pins a ToolHive release with stacklok/toolhive#7445 and #7436 and turns on the connect entry point.
+	signInToken := entryGatewayToken(t, as1, s.broker, s.AS2, as1.alice, callEntry(t, toolHiveSignInToolName("private"), "op-sign-in"))
+	attempt := sendTool(t, s.AS2.Resource, inprocesshttp.NewStreamingClient(s.mux, func(*url.URL) error { return nil }), signInToken, "op-sign-in", toolHiveSignInToolName("private"))
+	res := mcpadapter.GatewayToolResult("call-sign-in", "private", gatewaySignInTool, attempt)
+	if want := `provider "` + s.providerName() + `" requires upstream authorization`; attempt.Outcome != mcpadapter.GatewayAttemptCompleted || !res.IsError || res.Content != want {
+		t.Fatalf("the sign-in call = %+v with %+v, want the vMCP's tool error %q", attempt, res, want)
+	}
+	if n := len(s.backend.calls()); n != 0 {
+		t.Fatalf("the backend ran %d calls before Alice connected", n)
+	}
+
+	_, aliceToken := s.connect(t, identityharness.Alice)
+	listed = list("op-list-2")
+	if len(listed) != 1 || listed[0].Name != "echo" || listed[0].SignIn {
+		t.Fatalf("listing after Alice connected = %+v, want only the real tool", listed)
+	}
+	wantRan(t, "Alice's call after she connected", s.call(t, as1.alice, "op-2"))
+	if got := s.backend.calls(); !slices.Equal(got, []string{"Bearer " + aliceToken}) {
+		t.Fatalf("the backend ran calls with %v, want Alice's", got)
 	}
 }
 

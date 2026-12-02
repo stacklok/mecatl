@@ -582,11 +582,15 @@ provider. Canceling at the company IdP fails the sign-in. A provider the user
 cancels, or whose approval fails, is skipped, and the sign-in completes
 without it. The last page tells the user to go back and retry. A pending
 enrollment lists again when the client checks it, at most once every 15
-seconds. Enrollment fails, and calls to a server fail without reaching it,
-while a user hasn't connected that server's provider. The gateway offers the
-connect link only to users who have never signed in there, so a user who
-skipped a provider connects it by opening the same link again, which asks
-only for providers without a working connection.
+seconds. A listed server whose provider the user hasn't connected doesn't
+hold up enrollment: the session gets that server's `sign_in` tool in place of
+its tools. An agent call to `sign_in` returns the connect link, and the same
+link connects a provider the user skipped, asking only for providers without a
+working connection. Once the user has connected, refreshing the session's MCP
+tools (`/mcp-refresh` in `mecatui`) replaces `sign_in` with the server's
+tools. A call to a tool the gateway no longer offers the user fails without
+reaching the server. The gateway reserves the name `sign_in` on every listed
+server, so a server's own tool of that name isn't offered.
 
 The connect link connects whoever signs in through it, under their own company
 account. When the browser is signed in to the company IdP with another account

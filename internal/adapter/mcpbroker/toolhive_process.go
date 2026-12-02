@@ -435,7 +435,17 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return rollback(fmt.Errorf("mcpbroker: create conflict resolver: %w", err))
 	}
-	capabilityAggregator := aggregator.NewDefaultAggregator(backendClient, resolver, aggregationConfig, nil)
+	var aggregatorOptions []aggregator.Option
+	if as2 && config.GatewayCalls != nil {
+		// A server whose provider the user has not connected lists only its
+		// sign-in tool, "<server>.sign_in" under the "{workload}." prefix, so
+		// the gateway's listing tells it from a server that failed, and a
+		// call to it answers with what the user must connect. ToolHive
+		// reserves that name on every server: a backend's own tool named
+		// sign_in is not listed or routed.
+		aggregatorOptions = append(aggregatorOptions, aggregator.WithSignInTools(toolHiveSignInToolName))
+	}
+	capabilityAggregator := aggregator.NewDefaultAggregator(backendClient, resolver, aggregationConfig, nil, aggregatorOptions...)
 	serverConfig := &vmcpserver.Config{Name: "mecatl-broker", Version: "v1", EndpointPath: toolHiveMCPPath,
 		AuthMiddleware: incoming, AuthInfoHandler: authInfo, AuthServer: auth,
 		Aggregator: capabilityAggregator, SessionFactory: vmcpsession.NewSessionFactory(outgoing),
@@ -631,6 +641,32 @@ func toolHiveAggregationConfig() *vmcpconfig.AggregationConfig {
 			PrefixFormat: "{workload}.",
 		},
 	}
+}
+
+// gatewaySignInTool is the name, on its server, of the sign-in tool ToolHive's
+// vMCP lists for a server whose provider the user has not connected:
+// "<server>.sign_in" under the vMCP's "{workload}." prefix.
+const gatewaySignInTool = "sign_in"
+
+// toolHiveSignInToolName is the name the vMCP lists backend's sign-in tool
+// under: gatewaySignInTool under the "{workload}." prefix of the backend's
+// other tools.
+func toolHiveSignInToolName(backend string) string { return backend + "." + gatewaySignInTool }
+
+// signInMark reports whether a list item's _meta marks the vMCP's sign-in
+// tool for server, listed as name on it. The vMCP strips its own keys from
+// what a backend sends, so only the vMCP sets the mark. A mark that names
+// another server, or sits on another tool, fails the listing.
+func signInMark(meta map[string]any, server, name string) (bool, error) {
+	value, ok := meta[vmcp.SignInMetaKey]
+	if !ok {
+		return false, nil
+	}
+	mark, _ := value.(map[string]any)
+	if markServer, _ := mark["server"].(string); markServer != server || name != gatewaySignInTool {
+		return false, mcpadapter.ErrGatewayList
+	}
+	return true, nil
 }
 
 func toolHiveAdvertisedToolName(backend, modelVisibleName string) (string, error) {
