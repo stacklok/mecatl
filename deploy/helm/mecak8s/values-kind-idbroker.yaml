@@ -3,7 +3,7 @@
 # deploy/mecak8s-idbroker/Taskfile.yml, which creates every Secret named here
 # (mecak8s-tls, fixture-ca, identity-broker-agent-issuer, identity-broker-client,
 # as1-signing-key, dex-as1-client, dex-as2-client, gateway-signing-key,
-# calendar-oauth-client), Dex, and the gateway fixture.
+# demo-oauth-client), Dex, and the gateway fixture.
 #
 # The Service ports equal the Kind host ports, so the in-cluster names and the
 # host aliases from `task mecak8s-idbroker:hosts-add` are the same URLs.
@@ -91,10 +91,10 @@ identityBroker:
       as2Issuer: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker
       tokenEndpoint: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/token
       resource: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/mcp
-      servers: [calendar]
+      servers: [demo]
 
-# calendar is deploy/mecak8s-idbroker/gateway-fixture.yaml's MCP backend. Its
-# OAuth provider is Dex's calendar-client, so connecting it reuses the Dex
+# demo is deploy/mecak8s-idbroker/gateway-fixture.yaml's MCP backend. Its
+# OAuth provider is Dex's demo-client, so connecting it reuses the Dex
 # sign-in. Both are behind the fixture CA at private addresses. Dex issues a
 # refresh token only for offline_access.
 mcp:
@@ -104,7 +104,7 @@ mcp:
       secretName: gateway-signing-key
       key: key.pem
   servers:
-    - name: calendar
+    - name: demo
       url: https://gateway-backend.mecatl-idbroker.svc.cluster.local:8443/mcp
       auth:
         mode: oauth
@@ -117,9 +117,9 @@ mcp:
           client:
             mode: preregistered
             preregistered:
-              id: calendar-client
+              id: demo-client
               secretKeyRef:
-                name: calendar-oauth-client
+                name: demo-oauth-client
                 key: client-secret
           scopes: [openid, offline_access]
           requestRefreshToken: true

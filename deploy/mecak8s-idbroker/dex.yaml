@@ -5,17 +5,17 @@
 #
 # The static user is dev-only: its password is the literal "password"
 # (the bcrypt hash below). The client secrets are not here: kind-setup
-# generates the dex-as1-client, dex-as2-client, and calendar-oauth-client
+# generates the dex-as1-client, dex-as2-client, and demo-oauth-client
 # Secrets, which Dex reads through secretEnv and mecak8s mounts as
 # identityBroker.as1.upstream.clientSecret, identityBroker.as2.upstream.clientSecret,
-# and the calendar server's OAuth client secret.
+# and the demo server's OAuth client secret.
 #
-# Dex is also the calendar server's OAuth provider (calendar-client), as an
+# Dex is also the demo server's OAuth provider (demo-client), as an
 # internal service that trusts the company IdP would be. Sessions let a user
 # who signed in through AS-1 connect through the embedded gateway's AS-2 (the
 # connect link) without a sign-in form: Dex shares a session one hop, only from
 # the client the user signed in through first, so AS-1's client shares it with
-# AS-2's and the calendar's.
+# AS-2's and the demo server's.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -43,16 +43,16 @@ data:
         secretEnv: DEX_AS1_CLIENT_SECRET
         redirectURIs:
           - https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/as1/oauth/callback
-        ssoSharedWith: [mecak8s-as2, calendar-client]
+        ssoSharedWith: [mecak8s-as2, demo-client]
       - id: mecak8s-as2
         name: mecak8s AS-2
         secretEnv: DEX_AS2_CLIENT_SECRET
         redirectURIs:
           - https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback
       # AS-2 runs every provider leg through its own callback.
-      - id: calendar-client
-        name: Calendar
-        secretEnv: DEX_CALENDAR_CLIENT_SECRET
+      - id: demo-client
+        name: Demo
+        secretEnv: DEX_DEMO_CLIENT_SECRET
         redirectURIs:
           - https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback
     enablePasswordDB: true
@@ -105,10 +105,10 @@ spec:
                 secretKeyRef:
                   name: dex-as2-client
                   key: client-secret
-            - name: DEX_CALENDAR_CLIENT_SECRET
+            - name: DEX_DEMO_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: calendar-oauth-client
+                  name: demo-oauth-client
                   key: client-secret
           ports:
             - name: https

@@ -2,9 +2,9 @@
 # mecatl-idbroker Kind profile: e2e/k8s/fixture/gatewayfixture, which the
 # image-load task builds as ko.local/mecatl-gateway-fixture:idbroker.
 #
-# gateway-backend is the calendar MCP server: /mcp with an echo tool behind a
+# gateway-backend is the demo MCP server: /mcp with an echo tool behind a
 # bearer token, and /test/calls. Its OAuth provider is Dex, the IdP AS-1 and
-# AS-2 sign users in at, through the calendar-client in dex.yaml, so
+# AS-2 sign users in at, through the demo-client in dex.yaml, so
 # connecting it reuses the Dex sign-in instead of asking for a username.
 # Only mecak8s reaches it.
 apiVersion: apps/v1

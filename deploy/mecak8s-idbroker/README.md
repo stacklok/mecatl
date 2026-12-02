@@ -4,14 +4,14 @@ This is an **operator-run**, disposable Kind profile for developing the
 identity broker. One command creates the `mecatl-idbroker` cluster with
 `mecak8s` hosting AS-1 (the identity broker's sign-in server) and the embedded
 MCP gateway (its authorization server AS-2 and vMCP, in process), Dex as AS-1's
-and AS-2's upstream IdP and as the `calendar` MCP server's OAuth provider, the
+and AS-2's upstream IdP and as the `demo` MCP server's OAuth provider, the
 gateway fixture (`e2e/k8s/fixture/gatewayfixture`) as that server's MCP backend
 (`gateway-backend`, an `echo` tool), cert-manager with a fixture CA, and local
 Redis. It is not the production chart profile and not the `e2e/k8s/` proof.
 
-The `calendar` server stands in for an internal service that trusts the
+The `demo` server stands in for an internal service that trusts the
 company IdP, so you sign in once. The hosted AS-1 e2e journey instead gives
-the calendar its own provider with its own login form, as a third-party
+its `calendar` server its own provider with its own login form, as a third-party
 service has.
 
 It uses its own cluster, namespace (`mecatl-idbroker`), kubeconfig, state
@@ -51,9 +51,9 @@ identity in the access token's `sub_id`.
 After `login`, `up` runs `gateway-connect`, which opens the embedded gateway's
 connect link (AS-2's issuer plus `/connect`, the same for every user) in the
 default browser. Approve AS-2's consent page. Dex reuses your sign-in for AS-2
-and for the calendar, with no form, and the page ends asking you to go back.
-In `mecatui`, ask the agent to call the `calendar` server's `echo` tool: it
-returns `echoed`, called with your own Dex token for the calendar.
+and for the demo server, with no form, and the page ends asking you to go back.
+In `mecatui`, ask the agent to call the `demo` server's `echo` tool: it
+returns `echoed`, called with your own Dex token for the demo server.
 
 Without `gateway-connect`, the first call returns `connection_required` with
 the connect link instead; open it in the browser you signed in with, then ask
@@ -82,7 +82,7 @@ browser, `mecatui`, and `mecak8s` inside the cluster:
 | --- | --- | --- |
 | `mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18090` | `30090` | `mecak8s` gRPC |
 | `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091` | `30091` | `mecak8s` HTTPS; AS-1 under `/as1` |
-| `https://dex.mecatl-idbroker.svc.cluster.local:5557` | `30557` | Dex, also `calendar`'s OAuth provider |
+| `https://dex.mecatl-idbroker.svc.cluster.local:5557` | `30557` | Dex, also `demo`'s OAuth provider |
 
 The embedded gateway's AS-2 is
 `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker`.
@@ -98,7 +98,7 @@ Values: `deploy/helm/mecak8s/values-kind.yaml` plus
 `identity-broker-client`, and `gateway-signing-key` (EC P-256 keys;
 `identity-broker-client` also holds the broker client's public key set, which
 `broker-client-key-set.sh` derives) and the `dex-as1-client`, `dex-as2-client`,
-and `calendar-oauth-client` client secrets, keeping existing ones and
+and `demo-oauth-client` client secrets, keeping existing ones and
 repairing an `identity-broker-client` Secret that lacks either key;
 cert-manager issues `fixture-ca`, `mecak8s-tls`, `dex-tls`, and
 `gateway-backend-tls`.

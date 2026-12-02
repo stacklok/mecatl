@@ -14,7 +14,7 @@ nodes:
         hostPort: 18091
         listenAddress: 127.0.0.1
         protocol: TCP
-      # Dex, the IdP AS-1 and AS-2 sign in at and the calendar's OAuth provider
+      # Dex, the IdP AS-1 and AS-2 sign in at and the demo server's OAuth provider
       - containerPort: 30557
         hostPort: 5557
         listenAddress: 127.0.0.1

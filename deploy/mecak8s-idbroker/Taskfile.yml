@@ -1,7 +1,7 @@
 version: '3'
 
 # Disposable Kind profile: mecak8s with the identity broker, hosted AS-1, and
-# the embedded MCP gateway (AS-2) in front of the gateway fixture's calendar
+# the embedded MCP gateway (AS-2) in front of the gateway fixture's demo
 # server, Dex as AS-1's and AS-2's upstream IdP, ready for `mecatui login`. It
 # owns only the mecatl-idbroker cluster and its state, so it runs beside the
 # other Kind fixtures.
@@ -36,7 +36,7 @@ tasks:
   kind-setup:
     desc: >-
       Recreate the mecatl-idbroker Kind cluster with mecak8s (identity broker,
-      hosted AS-1, embedded MCP gateway), Dex, the gateway fixture's calendar
+      hosted AS-1, embedded MCP gateway), Dex, the gateway fixture's demo
       backend, and local Redis. Export OPENROUTER_API_KEY or
       ANTHROPIC_API_KEY (model MODEL=, default claude-sonnet-4-6) first for a
       real provider instead of the mock.
@@ -63,7 +63,7 @@ tasks:
           printf '  task mecak8s-idbroker:hosts-add   # once; sudo; aliases %s and %s to 127.0.0.1\n' '{{.MECAK8S_HOST}}' '{{.DEX_HOST}}'
           printf '  task build                        # builds ./bin/mecatui\n'
           printf '  task mecak8s-idbroker:login       # browser: approve AS-1 consent, then sign in to Dex as dev@example.com / password\n'
-          printf '  task mecak8s-idbroker:gateway-connect  # browser: connect the calendar, reusing the Dex sign-in\n'
+          printf '  task mecak8s-idbroker:gateway-connect  # browser: connect the demo server, reusing the Dex sign-in\n'
           printf '  task mecak8s-idbroker:connect\n\n'
           printf 'The browser does not trust the fixture CA (%s); accept its warning or trust that CA.\n' '{{.STATE}}/fixture-ca.crt'
 
@@ -71,7 +71,7 @@ tasks:
     desc: >-
       Try the gateway flow in one command: recreate the cluster (kind-setup),
       add the hosts aliases (sudo only when missing), build ./bin/mecatui, sign
-      in (login), connect the calendar at the gateway (gateway-connect), and
+      in (login), connect the demo server at the gateway (gateway-connect), and
       connect. Export OPENROUTER_API_KEY or ANTHROPIC_API_KEY
       first: the mock model calls no tools.
     cmds:
@@ -95,7 +95,7 @@ tasks:
       - task: gateway-connect
       - silent: true
         cmd: |
-          printf '\nIn mecatui, ask: "Call the calendar echo tool".\n\n'
+          printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
       - task: connect
 
   image-refresh:
@@ -126,8 +126,8 @@ tasks:
   gateway-connect:
     desc: >-
       Open the embedded gateway's connect link in the default browser, so the
-      calendar is connected before the agent calls it. Run login first: the
-      same browser reuses its Dex sign-in for AS-2 and the calendar.
+      demo server is connected before the agent calls it. Run login first: the
+      same browser reuses its Dex sign-in for AS-2 and the demo server.
     cmds:
       - task: hosts-add
       - cmd: |
@@ -428,7 +428,7 @@ tasks:
             $k delete secret identity-broker-client --ignore-not-found >/dev/null
             printf '%s\n' "$key" | $k create secret generic identity-broker-client --from-file=key.pem=/dev/stdin --from-file=jwks.json="$keyset_file" >/dev/null
           fi
-          for name in dex-as1-client dex-as2-client calendar-oauth-client; do
+          for name in dex-as1-client dex-as2-client demo-oauth-client; do
             $k get secret "$name" >/dev/null 2>&1 && continue
             value=$(openssl rand -hex 32)
             [ -n "$value" ] || { echo 'openssl generated no client secret' >&2; exit 1; }
@@ -444,7 +444,7 @@ tasks:
           else
             $k delete secret {{.ANTHROPIC_SECRET}} --ignore-not-found
           fi
-          echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client gateway-signing-key dex-as1-client dex-as2-client calendar-oauth-client (values not printed)'
+          echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client gateway-signing-key dex-as1-client dex-as2-client demo-oauth-client (values not printed)'
 
   dex-apply:
     internal: true

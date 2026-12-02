@@ -311,16 +311,16 @@ func TestPortsAndHostsAgree(t *testing.T) {
 		t.Fatalf("host names %q, %q are not the in-cluster Service names in %s", mecak8sHost, dexHost, ns)
 	}
 	if len(values.MCP.Servers) != 1 {
-		t.Fatalf("mcp.servers has %d entries, want calendar alone", len(values.MCP.Servers))
+		t.Fatalf("mcp.servers has %d entries, want demo alone", len(values.MCP.Servers))
 	}
-	calendar := values.MCP.Servers[0]
-	oauth2 := calendar.Auth.OAuth.Upstream.OAuth2
-	// Dex is the calendar's provider, so connecting it reuses the Dex sign-in.
+	demo := values.MCP.Servers[0]
+	oauth2 := demo.Auth.OAuth.Upstream.OAuth2
+	// Dex is the demo server's provider, so connecting it reuses the Dex sign-in.
 	if oauth2.AuthorizationEndpoint != dex.Issuer+"/auth" || oauth2.TokenEndpoint != dex.Issuer+"/token" {
-		t.Errorf("calendar's provider endpoints %q, %q are not Dex's at %s", oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint, dex.Issuer)
+		t.Errorf("demo's provider endpoints %q, %q are not Dex's at %s", oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint, dex.Issuer)
 	}
-	if calendar.URL != "https://"+backendHost+":8443/mcp" {
-		t.Errorf("calendar url = %q, want https://%s:8443/mcp", calendar.URL, backendHost)
+	if demo.URL != "https://"+backendHost+":8443/mcp" {
+		t.Errorf("demo url = %q, want https://%s:8443/mcp", demo.URL, backendHost)
 	}
 	resource := mustURL(t, values.OIDC.Resource)
 	if resource.Host != mecak8sHost+":18091" {
@@ -399,24 +399,24 @@ func TestIdentitiesAgree(t *testing.T) {
 	gw := values.IdentityBroker.Gateways[0]
 	as2Issuer := resource + "/v1/mcp/broker"
 	if gw.Kind != "embedded" || gw.AS2Issuer != as2Issuer || gw.TokenEndpoint != as2Issuer+"/oauth/token" || gw.Resource != as2Issuer+"/mcp" ||
-		len(gw.Servers) != 1 || gw.Servers[0] != "calendar" || len(values.MCP.Servers) != 1 || values.MCP.Servers[0].Name != "calendar" {
-		t.Errorf("gateway entry %+v does not route calendar through AS-2 at %s", gw, as2Issuer)
+		len(gw.Servers) != 1 || gw.Servers[0] != "demo" || len(values.MCP.Servers) != 1 || values.MCP.Servers[0].Name != "demo" {
+		t.Errorf("gateway entry %+v does not route demo through AS-2 at %s", gw, as2Issuer)
 	}
 
 	dex, _, dexText := dexDocs(t)
 	if len(dex.StaticClients) != 3 {
-		t.Fatalf("Dex has %d static clients, want AS-1's, AS-2's, and the calendar's", len(dex.StaticClients))
+		t.Fatalf("Dex has %d static clients, want AS-1's, AS-2's, and the demo server's", len(dex.StaticClients))
 	}
 	as2 := values.IdentityBroker.AS2.Upstream
-	calendar := values.MCP.Servers[0].Auth.OAuth
-	client := calendar.Client.Preregistered
+	demo := values.MCP.Servers[0].Auth.OAuth
+	client := demo.Client.Preregistered
 	for i, want := range []struct {
 		id, redirect string
 		secret       secretKey
 	}{
 		{as1.Upstream.ClientID, as1.Issuer + "/oauth/callback", as1.Upstream.ClientSecret},
 		{as2.ClientID, as2Issuer + "/oauth/callback", as2.ClientSecret},
-		// AS-2 runs the calendar's provider leg through its own callback.
+		// AS-2 runs the demo server's provider leg through its own callback.
 		{client.ID, as2Issuer + "/oauth/callback", secretKey{SecretName: client.SecretKeyRef.Name, Key: client.SecretKeyRef.Key}},
 	} {
 		client := dex.StaticClients[i]
@@ -433,7 +433,7 @@ func TestIdentitiesAgree(t *testing.T) {
 			t.Errorf("Dex does not read client %q's secret from Secret %s/%s", client.ID, want.secret.SecretName, want.secret.Key)
 		}
 	}
-	// AS-1's Dex session signs the user in at AS-2 and the calendar too. Dex
+	// AS-1's Dex session signs the user in at AS-2 and the demo server too. Dex
 	// shares a session one hop, so AS-1's client must name both.
 	if shared := dex.StaticClients[0].SSOSharedWith; !slices.Equal(shared, []string{as2.ClientID, client.ID}) {
 		t.Errorf("Dex client %q ssoSharedWith = %v, want [%s %s]", dex.StaticClients[0].ID, shared, as2.ClientID, client.ID)
@@ -442,8 +442,8 @@ func TestIdentitiesAgree(t *testing.T) {
 		t.Error("Dex does not turn sessions on")
 	}
 	// Dex issues a refresh token only for offline_access.
-	if !slices.Contains(calendar.Scopes, "offline_access") {
-		t.Errorf("calendar scopes %v lack offline_access", calendar.Scopes)
+	if !slices.Contains(demo.Scopes, "offline_access") {
+		t.Errorf("demo scopes %v lack offline_access", demo.Scopes)
 	}
 	secrets := taskCommands(t, tf, "secrets-apply")
 	for _, want := range []string{
@@ -677,7 +677,7 @@ func TestChartRenders(t *testing.T) {
 		`callback_url: "https://` + host + `:18091/v1/mcp/authorization/callback"`,
 		`signing_key_file: "/var/run/secrets/mcp-broker-signing-key/signing-key/key.pem"`,
 		`authorization_endpoint: "https://` + tf.Vars["DEX_HOST"] + `:5557/auth"`,
-		`ca_file: "/var/run/secrets/mcp-server-ca/calendar/tls.crt"`,
+		`ca_file: "/var/run/secrets/mcp-server-ca/demo/tls.crt"`,
 	} {
 		if !strings.Contains(mock, want) {
 			t.Errorf("rendered profile missing %q", want)
