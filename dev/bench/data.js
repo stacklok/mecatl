@@ -476208,6 +476208,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796223893463,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75db07f8f1eda19c409968468938e2681a5dfda5",
+          "message": "feat(executioncontroller): retire unreferenced Delete environments (#3056)\n\nOn a revision with `workspaceRetention: Delete`, `Reconcile` now admits\n`RetireEnvironment` itself once an environment's last reference is\ngone, if it has a healthy fence, no lifecycle operation, no live run\nclaim, and is `Ready` or carries a termination proof for its exact\nepoch, Pod UID, and PVC UID. A fenced environment therefore needs only\n`RecoverEnvironment`. The #3038 trigger then deletes the workspace.\nAdmission runs in a CAS status update with a deterministic operation\nID, so peer replicas converge on one operation.\n\nA live run claim is a wait, requeued at expiry or on release.\nEnvironments that cannot be reclaimed carry `ReclaimBlocked` with\n`TemplateRevoked`, `ExecutorFenced`, `ExecutorNotReady`, or\n`RunClaimUnusable`. `Retain`, absent, and missing revisions are\nuntouched.\n\nThe Kind qualification adds a `workspace-delete` recipe and a test that\ndeletes the last session twice on one environment of capacity. User\ndocs cover the opt-in and `ReclaimBlocked`.\n\nCloses: #3039",
+          "timestamp": "2026-12-02T17:35:50+01:00",
+          "tree_id": "637362bd9bb3b6a3e61ac2b08524f43c82af55b4",
+          "url": "https://github.com/stacklok/mecatl/commit/75db07f8f1eda19c409968468938e2681a5dfda5"
+        },
+        "date": 1796230086206,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13416.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -619544,6 +619583,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796230081759,
+  "lastUpdate": 1796230086848,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
