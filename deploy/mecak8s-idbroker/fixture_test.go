@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +97,7 @@ type chartValues struct {
 							} `json:"secretKeyRef"`
 						} `json:"preregistered"`
 					} `json:"client"`
+					Scopes []string `json:"scopes"`
 				} `json:"oauth"`
 			} `json:"auth"`
 		} `json:"servers"`
@@ -218,10 +220,13 @@ func fixtureDocs(t *testing.T) map[string]map[string]any {
 		}
 		docs[obj["kind"].(string)+"/"+obj["metadata"].(map[string]any)["name"].(string)] = obj
 	}
-	for _, want := range []string{"Deployment/gateway-provider", "Service/gateway-provider", "Deployment/gateway-backend", "Service/gateway-backend"} {
+	for _, want := range []string{"Deployment/gateway-backend", "Service/gateway-backend"} {
 		if docs[want] == nil {
 			t.Fatalf("gateway-fixture.yaml lacks %s", want)
 		}
+	}
+	if len(docs) != 2 {
+		t.Fatalf("gateway-fixture.yaml has %d objects, want the backend's Deployment and Service alone", len(docs))
 	}
 	return docs
 }
@@ -234,21 +239,6 @@ func servicePort(t *testing.T, service map[string]any) map[string]any {
 		t.Fatalf("Service %v has %d ports, want 1", service["metadata"], len(ports))
 	}
 	return ports[0].(map[string]any)
-}
-
-// containerArgs returns a Deployment's only container's args.
-func containerArgs(t *testing.T, deployment map[string]any) []string {
-	t.Helper()
-	spec := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-	containers := spec["containers"].([]any)
-	if len(containers) != 1 {
-		t.Fatalf("Deployment %v has %d containers, want 1", deployment["metadata"], len(containers))
-	}
-	var args []string
-	for _, a := range containers[0].(map[string]any)["args"].([]any) {
-		args = append(args, a.(string))
-	}
-	return args
 }
 
 func mustURL(t *testing.T, raw string) *url.URL {
@@ -285,20 +275,17 @@ func TestPortsAndHostsAgree(t *testing.T) {
 	dex, dexService, _ := dexDocs(t)
 	dexPorts := dexService["spec"].(map[string]any)["ports"].([]any)[0].(map[string]any)
 	fixture := fixtureDocs(t)
-	providerService := fixture["Service/gateway-provider"]
-	providerPorts := servicePort(t, providerService)
 
 	want := map[int]int{ // NodePort -> host port
-		values.Service.NodePorts.GRPC:            values.Service.GRPCPort,
-		values.Service.NodePorts.HTTP:            values.Service.HTTPPort,
-		int(dexPorts["nodePort"].(float64)):      int(dexPorts["port"].(float64)),
-		int(providerPorts["nodePort"].(float64)): int(providerPorts["port"].(float64)),
+		values.Service.NodePorts.GRPC:       values.Service.GRPCPort,
+		values.Service.NodePorts.HTTP:       values.Service.HTTPPort,
+		int(dexPorts["nodePort"].(float64)): int(dexPorts["port"].(float64)),
 	}
-	if values.Service.GRPCPort != 18090 || values.Service.HTTPPort != 18091 || dexPorts["port"].(float64) != 5557 || providerPorts["port"].(float64) != 18443 {
-		t.Fatalf("Service ports = %d/%d/%v/%v, want 18090/18091/5557/18443", values.Service.GRPCPort, values.Service.HTTPPort, dexPorts["port"], providerPorts["port"])
+	if values.Service.GRPCPort != 18090 || values.Service.HTTPPort != 18091 || dexPorts["port"].(float64) != 5557 {
+		t.Fatalf("Service ports = %d/%d/%v, want 18090/18091/5557", values.Service.GRPCPort, values.Service.HTTPPort, dexPorts["port"])
 	}
-	if values.Service.Type != "NodePort" || dexService["spec"].(map[string]any)["type"] != "NodePort" || providerService["spec"].(map[string]any)["type"] != "NodePort" {
-		t.Fatal("mecak8s, Dex, and gateway-provider Services must be NodePort")
+	if values.Service.Type != "NodePort" || dexService["spec"].(map[string]any)["type"] != "NodePort" {
+		t.Fatal("mecak8s and Dex Services must be NodePort")
 	}
 	// The backend has no host port: only mecak8s reaches it.
 	if backend := fixture["Service/gateway-backend"]; backend["spec"].(map[string]any)["type"] != nil || servicePort(t, backend)["port"].(float64) != 8443 {
@@ -317,19 +304,20 @@ func TestPortsAndHostsAgree(t *testing.T) {
 		t.Fatalf("Kind has %d port mappings, want %d", got, len(want))
 	}
 
-	mecak8sHost, dexHost, providerHost := tf.Vars["MECAK8S_HOST"], tf.Vars["DEX_HOST"], tf.Vars["GATEWAY_PROVIDER_HOST"]
+	mecak8sHost, dexHost := tf.Vars["MECAK8S_HOST"], tf.Vars["DEX_HOST"]
 	ns := tf.Vars["NAMESPACE"]
 	backendHost := "gateway-backend." + ns + ".svc.cluster.local"
-	if mecak8sHost != tf.Vars["RELEASE"]+"-mecak8s."+ns+".svc.cluster.local" || dexHost != "dex."+ns+".svc.cluster.local" || providerHost != "gateway-provider."+ns+".svc.cluster.local" {
-		t.Fatalf("host names %q, %q, %q are not the in-cluster Service names in %s", mecak8sHost, dexHost, providerHost, ns)
+	if mecak8sHost != tf.Vars["RELEASE"]+"-mecak8s."+ns+".svc.cluster.local" || dexHost != "dex."+ns+".svc.cluster.local" {
+		t.Fatalf("host names %q, %q are not the in-cluster Service names in %s", mecak8sHost, dexHost, ns)
 	}
 	if len(values.MCP.Servers) != 1 {
 		t.Fatalf("mcp.servers has %d entries, want calendar alone", len(values.MCP.Servers))
 	}
 	calendar := values.MCP.Servers[0]
 	oauth2 := calendar.Auth.OAuth.Upstream.OAuth2
-	if oauth2.AuthorizationEndpoint != "https://"+providerHost+":18443/authorize" || oauth2.TokenEndpoint != "https://"+providerHost+":18443/token" {
-		t.Errorf("calendar's provider endpoints %q, %q are not at https://%s:18443", oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint, providerHost)
+	// Dex is the calendar's provider, so connecting it reuses the Dex sign-in.
+	if oauth2.AuthorizationEndpoint != dex.Issuer+"/auth" || oauth2.TokenEndpoint != dex.Issuer+"/token" {
+		t.Errorf("calendar's provider endpoints %q, %q are not Dex's at %s", oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint, dex.Issuer)
 	}
 	if calendar.URL != "https://"+backendHost+":8443/mcp" {
 		t.Errorf("calendar url = %q, want https://%s:8443/mcp", calendar.URL, backendHost)
@@ -349,16 +337,17 @@ func TestPortsAndHostsAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"- " + mecak8sHost, "- " + dexHost, "- " + providerHost, "- " + backendHost} {
+	for _, name := range []string{"- " + mecak8sHost, "- " + dexHost, "- " + backendHost} {
 		if !strings.Contains(string(certs), name) {
 			t.Errorf("fixture-tls.yaml has no certificate name %q", name)
 		}
 	}
 	hosts := taskCommands(t, tf, "hosts-add") + taskCommands(t, tf, "hosts-remove")
 	for _, want := range []string{
-		"for host in " + mecak8sHost + " " + dexHost + " " + providerHost, `127.0.0.1 $host # mecatl-idbroker`, "grep -Fqx", "sudo sh -c", "sudo sed -i.mecatl-idbroker.bak",
+		"for host in " + mecak8sHost + " " + dexHost + "; do", `127.0.0.1 $host # mecatl-idbroker`, "grep -Fqx", "sudo sh -c", "sudo sed -i.mecatl-idbroker.bak",
 		`127\.0\.0\.1 mecak8s-mecak8s\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$`,
 		`127\.0\.0\.1 dex\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$`,
+		// Earlier setups added this alias; hosts-remove still clears it.
 		`127\.0\.0\.1 gateway-provider\.mecatl-idbroker\.svc\.cluster\.local # mecatl-idbroker$`,
 	} {
 		if !strings.Contains(hosts, want) {
@@ -366,16 +355,19 @@ func TestPortsAndHostsAgree(t *testing.T) {
 		}
 	}
 	ca := taskCommands(t, tf, "ca-refresh")
-	if status := taskCommands(t, tf, "hosts-status"); !strings.Contains(status, "for host in "+mecak8sHost+" "+dexHost+" "+providerHost) {
+	if status := taskCommands(t, tf, "hosts-status"); !strings.Contains(status, "for host in "+mecak8sHost+" "+dexHost+"; do") {
 		t.Errorf("hosts-status does not check every alias:\n%s", status)
 	}
-	if !strings.Contains(taskCommands(t, tf, "certificate-apply"), "for cert in fixture-ca mecak8s-tls dex-tls gateway-provider-tls gateway-backend-tls; do") {
+	if !strings.Contains(taskCommands(t, tf, "certificate-apply"), "for cert in fixture-ca mecak8s-tls dex-tls gateway-backend-tls; do") {
 		t.Error("certificate-apply does not wait for every certificate")
 	}
-	for _, want := range []string{"wait_port mecak8s-gRPC 18090", "wait_port mecak8s-HTTPS 18091", "wait_port Dex 5557", "wait_port gateway-provider 18443"} {
+	for _, want := range []string{"wait_port mecak8s-gRPC 18090", "wait_port mecak8s-HTTPS 18091", "wait_port Dex 5557"} {
 		if !strings.Contains(ca, want) {
 			t.Errorf("ca-refresh missing %q", want)
 		}
+	}
+	if strings.Contains(ca, "wait_port gateway-provider") {
+		t.Error("ca-refresh waits for the removed gateway-provider mapping")
 	}
 }
 
@@ -412,16 +404,20 @@ func TestIdentitiesAgree(t *testing.T) {
 	}
 
 	dex, _, dexText := dexDocs(t)
-	if len(dex.StaticClients) != 2 {
-		t.Fatalf("Dex has %d static clients, want AS-1's and AS-2's", len(dex.StaticClients))
+	if len(dex.StaticClients) != 3 {
+		t.Fatalf("Dex has %d static clients, want AS-1's, AS-2's, and the calendar's", len(dex.StaticClients))
 	}
 	as2 := values.IdentityBroker.AS2.Upstream
+	calendar := values.MCP.Servers[0].Auth.OAuth
+	client := calendar.Client.Preregistered
 	for i, want := range []struct {
 		id, redirect string
 		secret       secretKey
 	}{
 		{as1.Upstream.ClientID, as1.Issuer + "/oauth/callback", as1.Upstream.ClientSecret},
 		{as2.ClientID, as2Issuer + "/oauth/callback", as2.ClientSecret},
+		// AS-2 runs the calendar's provider leg through its own callback.
+		{client.ID, as2Issuer + "/oauth/callback", secretKey{SecretName: client.SecretKeyRef.Name, Key: client.SecretKeyRef.Key}},
 	} {
 		client := dex.StaticClients[i]
 		if client.ID != want.id {
@@ -437,27 +433,17 @@ func TestIdentitiesAgree(t *testing.T) {
 			t.Errorf("Dex does not read client %q's secret from Secret %s/%s", client.ID, want.secret.SecretName, want.secret.Key)
 		}
 	}
-	// AS-1's Dex session signs the user in at AS-2 too.
-	if shared := dex.StaticClients[0].SSOSharedWith; len(shared) != 1 || shared[0] != as2.ClientID {
-		t.Errorf("Dex client %q ssoSharedWith = %v, want [%s]", dex.StaticClients[0].ID, shared, as2.ClientID)
+	// AS-1's Dex session signs the user in at AS-2 and the calendar too. Dex
+	// shares a session one hop, so AS-1's client must name both.
+	if shared := dex.StaticClients[0].SSOSharedWith; !slices.Equal(shared, []string{as2.ClientID, client.ID}) {
+		t.Errorf("Dex client %q ssoSharedWith = %v, want [%s %s]", dex.StaticClients[0].ID, shared, as2.ClientID, client.ID)
 	}
 	if !strings.Contains(dexText, "name: DEX_SESSIONS_ENABLED\n              value: \"true\"") {
 		t.Error("Dex does not turn sessions on")
 	}
-
-	// The provider's one client is calendar's, with the secret mecak8s mounts.
-	fixture := fixtureDocs(t)
-	client := values.MCP.Servers[0].Auth.OAuth.Client.Preregistered
-	args := strings.Join(containerArgs(t, fixture["Deployment/gateway-provider"]), " ")
-	if !strings.Contains(args, "--client-id="+client.ID+" --client-secret-file=/etc/fixture/client-secret") {
-		t.Errorf("provider args %q do not register client %q", args, client.ID)
-	}
-	fixtureText, err := os.ReadFile("gateway-fixture.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "name: " + client.SecretKeyRef.Name + "\n                  items:\n                    - {key: " + client.SecretKeyRef.Key + ", path: client-secret}"; !strings.Contains(string(fixtureText), want) {
-		t.Errorf("provider does not read its client secret from Secret %s/%s", client.SecretKeyRef.Name, client.SecretKeyRef.Key)
+	// Dex issues a refresh token only for offline_access.
+	if !slices.Contains(calendar.Scopes, "offline_access") {
+		t.Errorf("calendar scopes %v lack offline_access", calendar.Scopes)
 	}
 	secrets := taskCommands(t, tf, "secrets-apply")
 	for _, want := range []string{
@@ -483,6 +469,21 @@ func TestIdentitiesAgree(t *testing.T) {
 	}
 	if connect := taskCommands(t, tf, "connect"); !strings.Contains(connect, "./bin/mecatui connect "+host+":18090 --tls --tls-ca "+ca) {
 		t.Errorf("connect task does not target %s:18090 with the fixture CA:\n%s", host, connect)
+	}
+	// gateway-connect opens AS-2's connect link, and up runs it after login.
+	if link := tf.Vars["GATEWAY_CONNECT"]; link != as2Issuer+"/connect" || !strings.Contains(taskCommands(t, tf, "gateway-connect"), "url='"+link+"'") {
+		t.Errorf("gateway-connect does not open %s/connect (GATEWAY_CONNECT %q)", as2Issuer, link)
+	}
+	var steps []string
+	for _, c := range tf.Tasks["up"].Cmds {
+		if m, ok := c.(map[string]any); ok {
+			if task, ok := m["task"].(string); ok {
+				steps = append(steps, task)
+			}
+		}
+	}
+	if login, gw := slices.Index(steps, "login"), slices.Index(steps, "gateway-connect"); login < 0 || gw != login+1 {
+		t.Errorf("up runs %v, want gateway-connect right after login", steps)
 	}
 }
 
@@ -675,7 +676,7 @@ func TestChartRenders(t *testing.T) {
 		`"as2_issuer": "https://` + host + `:18091/v1/mcp/broker"`,
 		`callback_url: "https://` + host + `:18091/v1/mcp/authorization/callback"`,
 		`signing_key_file: "/var/run/secrets/mcp-broker-signing-key/signing-key/key.pem"`,
-		`authorization_endpoint: "https://` + tf.Vars["GATEWAY_PROVIDER_HOST"] + `:18443/authorize"`,
+		`authorization_endpoint: "https://` + tf.Vars["DEX_HOST"] + `:5557/auth"`,
 		`ca_file: "/var/run/secrets/mcp-server-ca/calendar/tls.crt"`,
 	} {
 		if !strings.Contains(mock, want) {

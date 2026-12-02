@@ -93,9 +93,10 @@ identityBroker:
       resource: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/mcp
       servers: [calendar]
 
-# calendar is deploy/mecak8s-idbroker/gateway-fixture.yaml: its OAuth provider
-# at the host-reachable gateway-provider alias (the browser opens /authorize)
-# and its MCP backend, both behind the fixture CA at private addresses.
+# calendar is deploy/mecak8s-idbroker/gateway-fixture.yaml's MCP backend. Its
+# OAuth provider is Dex's calendar-client, so connecting it reuses the Dex
+# sign-in. Both are behind the fixture CA at private addresses. Dex issues a
+# refresh token only for offline_access.
 mcp:
   broker:
     callbackURL: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/authorization/callback
@@ -111,8 +112,8 @@ mcp:
           upstream:
             mode: oauth2
             oauth2:
-              authorizationEndpoint: https://gateway-provider.mecatl-idbroker.svc.cluster.local:18443/authorize
-              tokenEndpoint: https://gateway-provider.mecatl-idbroker.svc.cluster.local:18443/token
+              authorizationEndpoint: https://dex.mecatl-idbroker.svc.cluster.local:5557/auth
+              tokenEndpoint: https://dex.mecatl-idbroker.svc.cluster.local:5557/token
           client:
             mode: preregistered
             preregistered:
@@ -120,7 +121,7 @@ mcp:
               secretKeyRef:
                 name: calendar-oauth-client
                 key: client-secret
-          scopes: [openid]
+          scopes: [openid, offline_access]
           requestRefreshToken: true
           network:
             additionalOrigins: []

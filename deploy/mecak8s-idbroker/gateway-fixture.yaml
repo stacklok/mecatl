@@ -1,99 +1,12 @@
 # The embedded MCP gateway's protected upstream for the disposable
 # mecatl-idbroker Kind profile: e2e/k8s/fixture/gatewayfixture, which the
-# image-load task builds as ko.local/mecatl-gateway-fixture:idbroker, run twice.
+# image-load task builds as ko.local/mecatl-gateway-fixture:idbroker.
 #
-# gateway-provider is the calendar server's OAuth provider: a login form at
-# /authorize that accepts any username, /token, and /test/issued. The browser
-# opens its /authorize page, so its Service port equals its host port (18443)
-# and hosts-add aliases its Service name, as for Dex. Its one client is
-# calendar-client, whose secret kind-setup generates as the calendar-oauth-client
-# Secret, which mecak8s also mounts.
-#
-# gateway-backend is the calendar MCP server: /mcp with an echo tool behind the
-# provider's tokens, and /test/calls. Only mecak8s reaches it.
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: gateway-provider
-  labels:
-    app.kubernetes.io/name: gateway-provider
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: gateway-provider
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: gateway-provider
-    spec:
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: fixture
-          image: ko.local/mecatl-gateway-fixture:idbroker
-          imagePullPolicy: IfNotPresent
-          args:
-            - --role=provider
-            - --listen=:8443
-            - --tls-cert=/etc/fixture/tls.crt
-            - --tls-key=/etc/fixture/tls.key
-            - --client-id=calendar-client
-            - --client-secret-file=/etc/fixture/client-secret
-          ports:
-            - name: https
-              containerPort: 8443
-          volumeMounts:
-            - name: cfg
-              mountPath: /etc/fixture
-              readOnly: true
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          # Each TCP probe logs a TLS handshake EOF; probe rarely.
-          readinessProbe:
-            tcpSocket:
-              port: 8443
-            periodSeconds: 10
-      volumes:
-        - name: cfg
-          projected:
-            defaultMode: 0440
-            sources:
-              - secret:
-                  name: gateway-provider-tls
-                  items:
-                    - {key: tls.crt, path: tls.crt}
-                    - {key: tls.key, path: tls.key}
-              - secret:
-                  name: calendar-oauth-client
-                  items:
-                    - {key: client-secret, path: client-secret}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: gateway-provider
-  labels:
-    app.kubernetes.io/name: gateway-provider
-spec:
-  type: NodePort
-  selector:
-    app.kubernetes.io/name: gateway-provider
-  ports:
-    - name: https
-      port: 18443
-      targetPort: https
-      nodePort: 30443
----
+# gateway-backend is the calendar MCP server: /mcp with an echo tool behind a
+# bearer token, and /test/calls. Its OAuth provider is Dex, the IdP AS-1 and
+# AS-2 sign users in at, through the calendar-client in dex.yaml, so
+# connecting it reuses the Dex sign-in instead of asking for a username.
+# Only mecak8s reaches it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
