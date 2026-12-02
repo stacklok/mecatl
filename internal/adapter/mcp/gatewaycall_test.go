@@ -945,8 +945,17 @@ func (f refusingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // token's call entry does not name, or its policy denies: a JSON-RPC error
 // of code 403 for the call's own ID, or, from another gateway, an
 // insufficient_scope challenge (credentials-and-lifecycle.md, step (9)). Any
-// other 403 may come from after the call ran, so its outcome is unknown.
+// other 403 may come from after the call ran, so its outcome is unknown. A
+// denial whose data names tool_not_found, as ToolHive's call binding refuses
+// a tool it does not route for the caller, is told apart; any other reason,
+// or a data without one, is a plain denial.
 func TestSendGatewayCallClassifiesADenial(t *testing.T) {
+	deniedFor := func(reason string) func(json.RawMessage) string {
+		return func(id json.RawMessage) string {
+			return `{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":403,"message":"Forbidden: the access token does not permit this request (` +
+				reason + `)","data":{"reason":"` + reason + `"}}}`
+		}
+	}
 	denied := func(id json.RawMessage) string {
 		return `{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":403,"message":"Forbidden: the access token does not permit this request (tool_mismatch)"}}`
 	}
@@ -956,7 +965,16 @@ func TestSendGatewayCallClassifiesADenial(t *testing.T) {
 		outcome GatewayAttemptOutcome
 		reject  GatewayRejection
 	}{
-		"ToolHive's denial": {nil, denied, GatewayAttemptRefused, GatewayRejectionDenied},
+		"ToolHive's denial":               {nil, denied, GatewayAttemptRefused, GatewayRejectionDenied},
+		"ToolHive's denial with a reason": {nil, deniedFor("tool_mismatch"), GatewayAttemptRefused, GatewayRejectionDenied},
+		"ToolHive's tool_not_found":       {nil, deniedFor("tool_not_found"), GatewayAttemptRefused, GatewayRejectionToolNotFound},
+		"a reason that is not a string": {nil, func(id json.RawMessage) string {
+			return `{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":403,"message":"Forbidden","data":{"reason":["tool_not_found"]}}}`
+		}, GatewayAttemptRefused, GatewayRejectionDenied},
+		"data that is not an object": {nil, func(id json.RawMessage) string {
+			return `{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":403,"message":"Forbidden","data":"tool_not_found"}}`
+		}, GatewayAttemptRefused, GatewayRejectionDenied},
+		"tool_not_found for another request": {nil, func(json.RawMessage) string { return deniedFor("tool_not_found")(json.RawMessage(`"other"`)) }, GatewayAttemptUnknown, ""},
 		"an insufficient_scope challenge": {
 			http.Header{"Www-Authenticate": {`Bearer error="insufficient_scope", scope="tools"`}},
 			func(json.RawMessage) string { return "forbidden" }, GatewayAttemptRefused, GatewayRejectionDenied,

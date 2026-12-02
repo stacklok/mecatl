@@ -570,30 +570,38 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
-without the user.
+without the user. When it can't, as after the provider revoked the user's
+consent, the call fails with a link that connects that provider again; the user
+opens it and retries.
 [Enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
-lists the servers' tools with the user's sign-in at AS-1, with no sign-in at
-the gateway. A user who has never signed in at the gateway gets a connect link
+lists the servers' tools with the user's sign-in at AS-1, with no sign-in at the
+gateway. A user who has never signed in at the gateway gets a connect link
 instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
-presents it and stays pending, and an agent call to a listed server returns
-it in the tool error. Opening it first shows the gateway's own consent page,
-then signs the user in at the company IdP and asks them to approve each
-provider. Canceling at the company IdP fails the sign-in. A provider the user
-cancels, or whose approval fails, is skipped, and the sign-in completes
-without it. The last page tells the user to go back and retry. A pending
-enrollment lists again when the client checks it, at most once every 15
-seconds. Enrollment fails, and calls to a server fail without reaching it,
-while a user hasn't connected that server's provider. The gateway offers the
-connect link only to users who have never signed in there, so a user who
-skipped a provider connects it by opening the same link again, which asks
-only for providers without a working connection.
+presents it and stays pending, and an agent call to a listed server returns it
+in the tool error. Opening it first shows the gateway's own consent page, then
+signs the user in at the company IdP and asks them to approve each provider.
+Canceling at the company IdP fails the sign-in. A provider the user cancels, or
+whose approval fails, is skipped, and the sign-in completes without it. The last
+page tells the user to go back and retry. A pending enrollment lists again when
+the client checks it, at most once every 15 seconds. A listed server whose
+provider the user hasn't connected doesn't hold up enrollment: the session gets
+that server's `sign_in` tool in place of its tools. An agent call to `sign_in`
+returns a connect link for that server's provider only:
+`<AS2_ISSUER>/oauth/connect?provider=<PROVIDER>`. Opening it signs the user in
+at the company IdP, with no consent page, and asks them to approve that one
+provider; the last page says whether it connected. Once the user has connected,
+refreshing the session's MCP tools (`/mcp-refresh` in `mecatui`) replaces
+`sign_in` with the server's tools. A call to a tool the gateway no longer offers
+the user fails without reaching the server. The gateway reserves the name
+`sign_in` on every listed server, so a server's own tool of that name isn't
+offered.
 
-The connect link connects whoever signs in through it, under their own company
-account. When the browser is signed in to the company IdP with another account
-than the one the user signs in to Mecatl with, the retry asks them to connect
-again. They sign out of that account in the browser and open the new link.
-Provider accounts connected before an upgrade that enables this are not read,
-so users connect them once more.
+Both connect links connect whoever signs in through them, under their own
+company account. When the browser is signed in to the company IdP with another
+account than the one the user signs in to Mecatl with, the retry asks them to
+connect again. They sign out of that account in the browser and open the new
+link. Provider accounts connected before an upgrade that enables this are not
+read, so users connect them once more.
 
 Give each installation its own Redis database. The gateway stores provider
 tokens by user and provider under a fixed key prefix, so two installations

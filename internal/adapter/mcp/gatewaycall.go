@@ -151,6 +151,14 @@ const (
 	// authorization a call its policy denies
 	// (credentials-and-lifecycle.md, step (9), checks 3 and 4).
 	GatewayRejectionDenied GatewayRejection = "denied"
+	// GatewayRejectionToolNotFound is a denial, reported apart from
+	// GatewayRejectionDenied, whose JSON-RPC error names tool_not_found in its
+	// data's reason, as ToolHive's call
+	// binding refuses a tools/call for a tool the vMCP does not route for the
+	// caller now: one it no longer lists, such as a tool whose server's
+	// provider the user has not connected, or a sign-in tool once they have.
+	// The token is not spent.
+	GatewayRejectionToolNotFound GatewayRejection = "tool_not_found"
 	// GatewayRejectionSessionNotFound means 404 for a request naming a session.
 	GatewayRejectionSessionNotFound GatewayRejection = "session_not_found"
 	// GatewayRejectionTooLarge means 413: the gateway refused the request
@@ -666,11 +674,17 @@ func answerOf(req *http.Request, resp *http.Response) gatewayAnswer {
 }
 
 // callAnswerOf is answerOf for the tools/call with ID id, which also tells
-// a 403 that ToolHive's vMCP answered before running it (deniedBefore).
+// a 403 that ToolHive's vMCP answered before running it (deniedBefore), and
+// among those one for a tool it does not route for the caller.
 func callAnswerOf(req *http.Request, resp *http.Response, id json.RawMessage) gatewayAnswer {
 	a := answerOf(req, resp)
-	if a.rejection == "" && resp.StatusCode == http.StatusForbidden && deniedBefore(resp, id) {
-		a.rejection = GatewayRejectionDenied
+	if a.rejection == "" && resp.StatusCode == http.StatusForbidden {
+		if denied, reason := deniedBefore(resp, id); denied {
+			a.rejection = GatewayRejectionDenied
+			if reason == toolNotFoundReason {
+				a.rejection = GatewayRejectionToolNotFound
+			}
+		}
 	}
 	return a
 }
@@ -705,33 +719,49 @@ func isTokenReusedChallenge(header string) bool {
 // request it refuses before dispatch with, alongside HTTP 403.
 const jsonRPCCodeDenied = 403
 
+// toolNotFoundReason is the reason ToolHive's call binding names, in its
+// JSON-RPC error's data, for a tools/call whose tool it does not route for the
+// caller (callbinding.ReasonToolNotFound).
+const toolNotFoundReason = "tool_not_found"
+
 // maxDenialBody bounds how much of a 403 answer deniedBefore reads.
 const maxDenialBody = 64 << 10
 
 // deniedBefore reports whether resp, a 403 answering the request with ID id,
 // carries a JSON-RPC error of code jsonRPCCodeDenied for that ID: ToolHive's
-// vMCP refused the request before running it. It restores the body it
-// reads, so the caller still sees all of it.
-func deniedBefore(resp *http.Response, id json.RawMessage) bool {
+// vMCP refused the request before running it. reason is the error data's
+// reason, when it is a string, as ToolHive's call binding names its
+// refusals. It restores the body it reads, so the caller still sees all of it.
+func deniedBefore(resp *http.Response, id json.RawMessage) (denied bool, reason string) {
 	if resp.Body == nil || len(id) == 0 {
-		return false
+		return false, ""
 	}
 	head, err := io.ReadAll(io.LimitReader(resp.Body, maxDenialBody))
 	resp.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), Closer: resp.Body}
 	if err != nil {
-		return false
+		return false, ""
 	}
 	var reply struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
 		Error   *struct {
-			Code int64 `json:"code"`
+			Code int64           `json:"code"`
+			Data json.RawMessage `json:"data"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(head, &reply) != nil {
-		return false
+		return false, ""
 	}
-	return reply.JSONRPC == "2.0" && reply.Error != nil && reply.Error.Code == jsonRPCCodeDenied && sameID(reply.ID, id)
+	if reply.JSONRPC != "2.0" || reply.Error == nil || reply.Error.Code != jsonRPCCodeDenied || !sameID(reply.ID, id) {
+		return false, ""
+	}
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	// A data that is not an object, or a reason that is not a string, names
+	// no reason: the refusal is still a denial.
+	_ = json.Unmarshal(reply.Error.Data, &data)
+	return true, data.Reason
 }
 
 // readCloser reads from Reader and closes Closer.

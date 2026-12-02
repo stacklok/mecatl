@@ -207,8 +207,8 @@ func TestIdentityBrokerSessionToolCallUsesTheUsersProviderCredential(t *testing.
 // provider, but its backend no longer has the echo tool the route still
 // lists, so the vMCP accepts the call-bound token and refuses the call as
 // tool_not_found before running it. The call is not run or retried, and the
-// broker's audit records the attempt as refused (denied). Its stand-ins are
-// listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
+// broker's audit records the attempt as refused (tool_not_found). Its
+// stand-ins are listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -239,19 +239,19 @@ func TestIdentityBrokerReportsTheVMCPsRefusal(t *testing.T) {
 		t.Fatalf("gateway call diagnostics name operations %v, want the one call's", ops)
 	}
 	got := diag.call(ops[0])
-	if got["code"] != "gateway_refused" || got["outcome"] != "refused" || got["http_status"] != "403" ||
+	if got["code"] != "tool_not_found" || got["outcome"] != "refused" || got["http_status"] != "403" ||
 		got["attempts"] == "" || strings.Contains(got["attempts"], ",") {
 		t.Errorf("gateway call diagnostics %v; want one attempt the vMCP refused before running it", got)
 	}
 	if reasons := gw.refusals.reasons(ops[0]); !slices.Equal(reasons, []string{"tool_not_found"}) {
 		t.Errorf("the vMCP refused the call for %v; want only tool_not_found", reasons)
 	}
-	const refused = "MCP gateway call not run: the gateway refused it before running it; it is not retried (code gateway_refused)."
+	const refused = "MCP gateway call not run: the gateway does not offer this tool to the user now, for example because they have not connected the account its server needs; refreshing the session's MCP tools shows what it offers; it is not retried (code tool_not_found)."
 	if res := gw.toolResult(t, session.SessionID(created.ID), "call-calendar"); !res.IsError || res.Content != refused {
 		t.Errorf("the call's result = %+v, want the gateway's refusal", res)
 	}
 	if ran := calendar.backend.calls(); len(ran) != 0 {
 		t.Errorf("the calendar backend ran %d calls, want none", len(ran))
 	}
-	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeFailure, "denied")
+	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeFailure, "tool_not_found")
 }

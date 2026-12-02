@@ -358,7 +358,9 @@ const as2CompanyIdPUpstream = "mecatl-company-idp"
 // failed provider leg is skipped (WithNonFatalSecondaryLegs), so the
 // sign-in completes without that provider.
 //
-// Shortcut: nothing offers a user who skipped a provider at sign-in a way to connect it later; removed by #2973 (a provider is connected on demand through the gateway's URL elicitation).
+// A user who skipped a provider connects it later through the server's
+// sign-in tool, which answers with AS-2's connect link for that one provider
+// (WithConnectEntryPoint).
 func as2CompanyIdPRunConfig(idp AS2CompanyIdP, issuer string) authserver.UpstreamRunConfig {
 	return authserver.UpstreamRunConfig{Name: as2CompanyIdPUpstream, Type: authserver.UpstreamProviderTypeOIDC, OIDCConfig: &authserver.OIDCUpstreamRunConfig{
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,

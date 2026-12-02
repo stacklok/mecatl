@@ -27,6 +27,10 @@ type HandlerBundle struct {
 	// callback; both nil without AS-2's trust in AS-1.
 	Connect         http.Handler
 	ConnectCallback http.Handler
+	// ProviderConnect serves the embedded authorization server's connect
+	// entry point, which connects one provider for a user it already knows;
+	// nil unless gateway calls run with AS-2's trust in AS-1.
+	ProviderConnect http.Handler
 	Callback        http.Handler
 }
 
@@ -34,7 +38,7 @@ type HandlerBundle struct {
 func (h HandlerBundle) Empty() bool {
 	return h.Authorization == nil && h.Token == nil && h.UpstreamCallback == nil &&
 		h.Discovery == nil && h.JWKS == nil && h.ProtectedResource == nil &&
-		h.VMCP == nil && h.Connect == nil && h.ConnectCallback == nil && h.Callback == nil
+		h.VMCP == nil && h.Connect == nil && h.ConnectCallback == nil && h.ProviderConnect == nil && h.Callback == nil
 }
 
 type handlerRoute struct {
@@ -81,11 +85,12 @@ func (h HandlerBundle) routes(callbackPath string) ([]handlerRoute, error) {
 		{path: toolHiveMCPPath, pattern: toolHiveMCPPath, handler: h.VMCP},
 		{path: connectPath, pattern: connectPath, handler: h.Connect},
 		{path: connectCallbackPath, pattern: connectCallbackPath, handler: h.ConnectCallback},
+		{path: providerConnectPath, pattern: providerConnectPath, handler: h.ProviderConnect},
 	}
 	if err := protectedHandlersComplete(fixed[:7]); err != nil {
 		return nil, err
 	}
-	if h.VMCP != nil || h.Connect != nil || h.ConnectCallback != nil {
+	if h.VMCP != nil || h.Connect != nil || h.ConnectCallback != nil || h.ProviderConnect != nil {
 		for _, route := range fixed[:7] {
 			if route.handler == nil {
 				return nil, errors.New("mcpbroker: vMCP and connect handlers require the protected authorization bundle")

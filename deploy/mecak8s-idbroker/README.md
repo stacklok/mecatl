@@ -65,6 +65,18 @@ file's static `echo` definition until you run `/mcp-refresh`, which lists the
 gateway's tools with your sign-in at AS-1. If you have not signed in at the
 gateway yet, it opens the connect link first and lists once you have.
 
+To see a server's sign-in tool, skip the demo provider when you connect at
+the gateway. Dex connects it without a page, so stop it first: run the steps
+on their own and, before `gateway-connect`, block requests whose URL contains
+`client_id=demo-client` in the browser's developer tools. The browser stops on
+Dex's `/auth` URL; open its decoded `redirect_uri` with
+`?error=access_denied&state=<STATE>`, taking `<STATE>` from the same URL, then
+remove the block. `/mcp-refresh` still completes, with the `demo` server's
+`sign_in` tool in place of `echo`. Calling it returns `sign_in_required` with
+AS-2's link for that provider alone,
+`/v1/mcp/broker/oauth/connect?provider=demo` on AS-2's host. Open it, and run
+`/mcp-refresh` again to get `echo` back.
+
 `e2e:k8s:idbroker` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
 `login`, `gateway-connect`, and `connect`.
