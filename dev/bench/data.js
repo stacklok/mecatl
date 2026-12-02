@@ -618371,9 +618371,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796202145558,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "693b3dcf8f622866cffa588be2ca02743946a81a",
+          "message": "feat(executioncontroller): declare workspace retention on revisions (#3054)\n\nTemplate revisions accept `workspaceRetention` (`Retain` or `Delete`),\noutside `CanonicalTemplateRevision` so digests are unchanged. An\nabsent value means `Retain`. `Profiles.retainsWorkspace` fails safe:\na missing, revoked, or digest-mismatched revision retains.\n\nThe administrator admission checks move into subject-less\n`admitLifecycle` and `admitRetiredDeletion` for later reconciler use;\nadministrator behavior is unchanged and nothing triggers\nautomatically yet.\n\n`deploy/execution-templates` and the chart schema accept the field.\nThe tool, including `-validate`, rejects an explicit empty value.\n\nCloses: #3037",
+          "timestamp": "2026-12-02T15:18:06+01:00",
+          "tree_id": "3eed3c69506b1901c9a04dd822287f1b2bfc8236",
+          "url": "https://github.com/stacklok/mecatl/commit/693b3dcf8f622866cffa588be2ca02743946a81a"
+        },
+        "date": 1796221834604,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 782,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3103,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32183,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796221829359,
+  "lastUpdate": 1796221836102,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
