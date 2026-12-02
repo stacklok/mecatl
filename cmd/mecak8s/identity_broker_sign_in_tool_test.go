@@ -62,9 +62,9 @@ func TestIdentityBrokerSignInToolConnectsASkippedProvider(t *testing.T) {
 	promptApprovingAsks(t, g.api, g.alice, id, "use the calendar", nil)
 	link := g.host.URL + "/v1/mcp/broker/oauth/connect?provider=" + calendarProvider
 	want := "MCP gateway call not run: the user must connect their calendar account at the gateway: " + link +
-		". Once connected, they refresh the session's MCP tools to use the calendar tools (code connection_required)."
+		". Once connected, they refresh the session's MCP tools to use the calendar tools (code sign_in_required)."
 	if res := connectToolResult(t, g.gatewayServe, identityharness.Alice, id, "call-sign-in"); res == nil || !res.IsError || res.Content != want {
-		t.Fatalf("the sign-in call's result = %+v, want connection_required with the calendar provider's link", res)
+		t.Fatalf("the sign-in call's result = %+v, want sign_in_required with the calendar provider's link", res)
 	}
 
 	// Alice opens it: the company IdP, then the calendar provider.

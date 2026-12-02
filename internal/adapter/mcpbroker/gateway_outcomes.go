@@ -86,18 +86,16 @@ func signInOutcome(server string, last mcpadapter.GatewayAttempt, connectLink st
 
 // outcomeSignInRequired is a call of server's sign-in route that the gateway
 // answered with the provider still to connect; link is where the user
-// connects it, or empty. It shares connection_required with
-// outcomeConnectionRequired, but its remedy differs: the server's tools join
-// the session only when its tools are refreshed, so the text asks for a
-// refresh, not a retry. The diagnostic's tool name, the server's sign-in
-// tool, tells the two apart.
+// connects it, or empty. Unlike outcomeConnectionRequired, retrying the call
+// after connecting does not help: the server's tools join the session only
+// when its tools are refreshed, so it has its own code and asks for a refresh.
 func outcomeSignInRequired(server, link string) gatewayOutcome {
 	text := "MCP gateway call not run: the user must connect their " + server + " account at the gateway"
 	if link != "" {
 		text += ": " + link
 	}
-	return gatewayOutcome{code: "connection_required", text: text +
-		". Once connected, they refresh the session's MCP tools to use the " + server + " tools (code connection_required)."}
+	return gatewayOutcome{code: "sign_in_required", text: text +
+		". Once connected, they refresh the session's MCP tools to use the " + server + " tools (code sign_in_required)."}
 }
 
 // outcomeAlreadyConnected is a call of server's sign-in route that the

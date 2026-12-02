@@ -69,10 +69,10 @@ If you skip the calendar provider at that sign-in, `/mcp-refresh` still
 completes. The provider's form has no cancel button: to skip it, open the
 form's `redirect_uri` with `?error=access_denied&state=<STATE>`, taking
 `<STATE>` from the form's URL. Enrollment then completes with the `calendar`
-server's `sign_in` tool in place of `echo`. Calling it returns AS-2's link for
-that provider alone, `/v1/mcp/broker/oauth/connect?provider=calendar` on
-AS-2's host. Open it, connect, and run `/mcp-refresh` again to get `echo`
-back.
+server's `sign_in` tool in place of `echo`. Calling it returns
+`sign_in_required` with AS-2's link for that provider alone,
+`/v1/mcp/broker/oauth/connect?provider=calendar` on AS-2's host. Open it,
+connect, and run `/mcp-refresh` again to get `echo` back.
 
 `e2e:k8s:idbroker` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
