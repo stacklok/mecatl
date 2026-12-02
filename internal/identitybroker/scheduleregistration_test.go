@@ -63,6 +63,36 @@ func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
 		wantError(t, err, identitybroker.CodePermissionDenied, "")
 	})
 
+	t.Run("a root registered before the run", func(t *testing.T) {
+		// The run's host session incarnation registered its root in a user's
+		// session first, with the definition's whole ceiling; moving into
+		// the run narrows it to the schedule's.
+		f := newScheduleFixture(t)
+		alice := f.owner(identityharness.Alice)
+		user, err := f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{HostSessionID: runHost, Incarnation: runIncarnation, Owner: alice})
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		first, err := register(t, f.b, user, conformance.MainDefinition)
+		if err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+		wantCeiling(t, f.b, first, definitionCeiling)
+		if err := f.b.CloseSession(ctx, testWorkload, identitybroker.CloseSessionRequest{SessionID: user.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+			t.Fatalf("CloseSession: %v", err)
+		}
+		f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+		s, err := openRun(f.b, testSchedule, alice)
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		reg, err := register(t, f.b, s, conformance.MainDefinition)
+		if err != nil || reg.Agent != first.Agent {
+			t.Fatalf("RegisterAgent = %+v, %v; want the same root moved into the run", reg, err)
+		}
+		wantCeiling(t, f.b, reg, githubOnly)
+	})
+
 	t.Run("setup's listing", func(t *testing.T) {
 		f := newScheduleFixture(t)
 		setup := f.mustBegin(t, identityharness.Alice)

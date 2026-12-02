@@ -296,14 +296,16 @@ func TestScheduledRunOpenRetriesARecordNotAccepted(t *testing.T) {
 }
 
 // TestScheduledRunOpenMapsAS1Refusals: AS-1's refusals of the schedule grant
-// map as the design's failures table says.
+// map as the design's failures table says; grant_invalid before the horizon
+// is not the owner's to act on (scheduleExchangeError's test covers it past
+// the horizon).
 func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 	for reason, want := range map[string]struct {
 		code   identitybroker.Code
 		reason identitybroker.Reason
 	}{
 		"revoked":       {identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
-		"grant_invalid": {identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
+		"grant_invalid": {identitybroker.CodeInternal, ""},
 		"not_issuable":  {identitybroker.CodeInternal, ""},
 	} {
 		t.Run(reason, func(t *testing.T) {
@@ -317,27 +319,43 @@ func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 	}
 }
 
+// openSetup opens the listing session of testSchedule's setup id for owner.
+func (f *openFixture) openSetup(id string, owner identitybroker.Owner) (identitybroker.Session, error) {
+	return f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+		Owner: owner, ScheduleID: testSchedule, SetupID: id,
+	})
+}
+
 // TestSetupListingSessionOpensFromThePendingGrant: setup's own listing
 // session opens from the pending setup's grant, in a host session and
-// incarnation the broker allocates, and its record marks it as setup's.
+// incarnation the broker allocates, with a refresh token that ends no later
+// than the setup would lapse, and its record marks it as setup's. A
+// repeated open, as after a lost response, returns the same session without
+// exchanging again; another owner's open is refused as a setup of a
+// schedule recorded for another owner is.
 func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	f := newScheduleFixture(t)
 	alice := f.owner(identityharness.Alice)
 	setup := f.mustBegin(t, identityharness.Alice)
 	_, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
-	openSetup := func(id string, owner identitybroker.Owner) (identitybroker.Session, error) {
-		return f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
-			Owner: owner, ScheduleID: testSchedule, SetupID: id,
-		})
+
+	before := f.called()
+	_, err := f.openSetup(setup.SetupID, f.owner(identityharness.Bob))
+	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonSessionOwned)
+	if f.called() != before {
+		t.Fatalf("AS-1 saw %+v, want %+v: another owner's open reached AS-1", f.called(), before)
 	}
 
-	s, err := openSetup(setup.SetupID, alice)
+	s, err := f.openSetup(setup.SetupID, alice)
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
 	if !s.HoldsRefreshToken || s.ScheduleID != testSchedule || s.SetupID != setup.SetupID || s.Owner != alice ||
 		!strings.HasPrefix(s.HostSessionID, "setup_") || !strings.HasPrefix(s.Incarnation, "inc_") {
 		t.Fatalf("session = %+v, want setup's listing session holding a grant", s)
+	}
+	if held, _ := identitybroker.SessionGrant(f.b, s.ID); held.ExpiresAt.After(setup.ExpiresAt) {
+		t.Fatalf("setup's session grant expires %v, after the setup lapses at %v", held.ExpiresAt, setup.ExpiresAt)
 	}
 	opens := f.sink.Opens()
 	rec := opens[len(opens)-1]
@@ -351,22 +369,134 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	if _, err := f.b.RegisterAgent(context.Background(), testWorkload, mainAgent(s)); err != nil {
 		t.Fatalf("RegisterAgent: %v", err)
 	}
-	// Each open gets a session of its own.
-	other, err := openSetup(setup.SetupID, alice)
-	if err != nil || other.ID == s.ID || other.HostSessionID == s.HostSessionID {
-		t.Fatalf("second open = %+v, %v; want another session", other, err)
+	// Opening it again returns the same session.
+	exchanged := f.called().conversions
+	again, err := f.openSetup(setup.SetupID, alice)
+	if err != nil || again != s || f.called().conversions != exchanged {
+		t.Fatalf("second open = %+v, %v; want the same session %+v and no exchange", again, err, s)
 	}
+	if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {
+		t.Fatalf("repeated open record %+v, want it already open with the same facts", last[len(last)-1])
+	}
+	_, err = f.openSetup(setup.SetupID, f.owner(identityharness.Bob))
+	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonSessionOwned)
 
-	_, err = openSetup("su_unknown", alice)
+	_, err = f.openSetup("su_unknown", alice)
 	wantError(t, err, identitybroker.CodeFailedPrecondition, "")
-	_, err = openSetup(setup.SetupID, f.owner(identityharness.Bob))
-	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonOwnerMismatch)
 
 	if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{SessionID: s.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
 		t.Fatalf("CloseSession: %v", err)
 	}
 	if _, ok := identitybroker.SessionGrant(f.b, s.ID); ok {
 		t.Fatal("the closed setup session still holds its refresh token")
+	}
+}
+
+// listCall is a tools/list of github by s's root, whose credential is
+// credential.
+func listCall(s identitybroker.Session, credential identitybroker.Token) identitybroker.AuthorizeCallRequest {
+	req := ownerCall(s, credential)
+	req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = identitybroker.MethodToolsList, "", "", ""
+	return req
+}
+
+// startSetupListing begins a setup of testSchedule for Alice, opens its
+// listing session, and registers the session's root.
+func (f *scheduleFixture) startSetupListing(t *testing.T) (identitybroker.ScheduleSetup, identitybroker.Session, identitybroker.Registration) {
+	t.Helper()
+	setup := f.mustBegin(t, identityharness.Alice)
+	s, err := f.openSetup(setup.SetupID, f.owner(identityharness.Alice))
+	if err != nil || !s.HoldsRefreshToken {
+		t.Fatalf("OpenSession = %+v, %v; want setup's session holding a grant", s, err)
+	}
+	reg, err := f.b.RegisterAgent(context.Background(), testWorkload, mainAgent(s))
+	if err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	return setup, s, reg
+}
+
+// TestSetupListingSessionEndsWithItsSetup: once its setup is no longer
+// pending, a setup's listing session holds no refresh token and authorizes
+// no call, and the setup's session does not open again. Completing,
+// cancelling, replacing, and revoking the setup close the session at once; a
+// setup that lapses or is otherwise lost closes it at its next call.
+func TestSetupListingSessionEndsWithItsSetup(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		end func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup)
+		// lazily: the session is closed at its next call, not by end.
+		lazily bool
+	}{
+		"completed": {end: func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+			if _, err := f.complete(setup.SetupID, f.owner(identityharness.Alice), "github"); err != nil {
+				t.Fatalf("CompleteScheduleSetup: %v", err)
+			}
+		}},
+		"completion not recorded": {end: func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+			f.sink.refusingSuccesses(identitybroker.TypeScheduleSetup)
+			_, err := f.complete(setup.SetupID, f.owner(identityharness.Alice), "github")
+			wantError(t, err, identitybroker.CodeUnauthenticated, identitybroker.ReasonRecordNotAccepted)
+			f.sink.refusing("")
+		}},
+		"cancelled": {end: func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+			if err := f.b.CancelScheduleSetup(ctx, testWorkload, identitybroker.CancelScheduleSetupRequest{ScheduleID: testSchedule, SetupID: setup.SetupID}); err != nil {
+				t.Fatalf("CancelScheduleSetup: %v", err)
+			}
+		}},
+		"replaced": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
+			f.mustBegin(t, identityharness.Alice)
+		}},
+		"revoked": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
+			if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
+				t.Fatalf("RevokeSchedule: %v", err)
+			}
+		}},
+		"deleted": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
+			deleteSchedule(t, f)
+		}},
+		"lapsed": {end: func(_ *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+			f.clock.Set(setup.ExpiresAt)
+		}, lazily: true},
+		"lost": {end: func(_ *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
+			identitybroker.DropPendingSetup(f.b, testWorkload, testSchedule)
+		}, lazily: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			setup, s, reg := f.startSetupListing(t)
+			tc.end(t, f, setup)
+			if _, held := identitybroker.SessionGrant(f.b, s.ID); held && !tc.lazily {
+				t.Fatal("the setup's session still holds its refresh token once the setup ended")
+			}
+			_, err := f.b.AuthorizeCall(ctx, testWorkload, listCall(s, reg.Credential))
+			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSessionClosed, reg.Credential)
+			if _, held := identitybroker.SessionGrant(f.b, s.ID); held {
+				t.Fatal("the setup's session still holds its refresh token after a call once the setup ended")
+			}
+			// Refused as closed or as not pending, without calling AS-1.
+			before := f.called()
+			_, err = f.openSetup(setup.SetupID, f.owner(identityharness.Alice))
+			if e := (*identitybroker.Error)(nil); !errors.As(err, &e) || e.Code != identitybroker.CodeFailedPrecondition || f.called() != before {
+				t.Fatalf("open once the setup ended = %v, AS-1 saw %+v after %+v; want FAILED_PRECONDITION", err, f.called(), before)
+			}
+		})
+	}
+}
+
+// TestSetupListingSessionOnlyLists: a setup's listing session refuses every
+// call but a listing, and its decision records name the schedule and mark
+// the session as setup's.
+func TestSetupListingSessionOnlyLists(t *testing.T) {
+	f := newScheduleFixture(t)
+	setup, s, reg := f.startSetupListing(t)
+	_, err := f.b.AuthorizeCall(context.Background(), testWorkload, ownerCall(s, reg.Credential))
+	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, reg.Credential)
+	wantDetail(t, err, "only lists tools")
+	f.sink.wait()
+	decisions := f.sink.Decisions()
+	if d := decisions[len(decisions)-1]; d.SessionID != s.ID || d.ScheduleID != testSchedule || d.SetupID != setup.SetupID {
+		t.Fatalf("decision %+v, want it to name the schedule and the setup", d)
 	}
 }
 

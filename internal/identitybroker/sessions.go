@@ -239,7 +239,7 @@ func (b *Broker) OpenSession(ctx context.Context, workload Workload, req OpenSes
 		return Session{}, b.refuseInvalid(&SessionOpenRecord{RecordHeader: b.newHeader(TypeSessionOpen), Workload: workload}, err)
 	}
 	if req.SetupID != "" {
-		req.HostSessionID, req.Incarnation = setupHost()
+		req.HostSessionID, req.Incarnation = setupHost(req.SetupID)
 	}
 	s, err := b.openSession(ctx, workload, req)
 	var e *Error

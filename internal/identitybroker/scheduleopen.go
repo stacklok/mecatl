@@ -2,19 +2,60 @@ package identitybroker
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
 	"errors"
 	"strings"
+	"time"
 )
 
 // sessionSchedule is what a broker session opened from a schedule keeps of
-// the schedule: the facts its open recorded, which an open repeating it
-// records again.
+// the schedule, besides Session.ScheduleID and SetupID: the facts its open
+// recorded, which an open repeating it records again (consent), and which
+// its registrations are held to.
 type sessionSchedule struct {
-	consent ScheduleConsent
-	// ceiling is the schedule's ceiling, as consent.Ceiling renders it.
+	// owner is the schedule's recorded owner when the session opened; zero
+	// when the broker held nothing for the schedule.
+	owner Owner
+	// granted reports that the session was opened from a grant: the
+	// schedule's stored one for a run, or the pending setup's. The facts
+	// below are that grant's, zero for a run opened without one.
+	granted bool
+	// definition is the definition the schedule runs, as setup named it.
+	definition DefinitionRef
+	// ceiling is the schedule's ceiling; zero for a setup's session, whose
+	// schedule has none yet.
 	ceiling Ceiling
+	// horizon is when the schedule's grant ends.
+	horizon time.Time
+	// grantRecord is the AuditID of the schedule's setup or renewal record
+	// that stored the grant; empty for a setup's session.
+	grantRecord string
+}
+
+// runCeiling returns the ceiling that bounds every instance in s, the
+// schedule's, and reports whether s is a run's session opened from a
+// schedule's stored grant, the only kind it bounds.
+func (s *brokerSession) runCeiling() (Ceiling, bool) {
+	sc := s.schedule
+	if sc == nil || s.SetupID != "" || !sc.granted {
+		return Ceiling{}, false
+	}
+	return sc.ceiling, true
+}
+
+// scheduleConsent returns what s's open records of the schedule s was opened
+// from.
+func (s *brokerSession) scheduleConsent() *ScheduleConsent {
+	sc := s.schedule
+	c := &ScheduleConsent{
+		ScheduleID: s.ScheduleID, SetupID: s.SetupID, Owner: sc.owner,
+		Definition: sc.definition, Horizon: sc.horizon, GrantRecord: sc.grantRecord,
+	}
+	if ceiling, ok := s.runCeiling(); ok {
+		c.Ceiling = ceiling.String()
+	}
+	return c
 }
 
 // openSchedule runs an open naming a schedule (credentials-and-lifecycle.md,
@@ -25,8 +66,11 @@ type sessionSchedule struct {
 // checks run in the design's order, none calling AS-1 (scheduleGrant), a new
 // session is paired, and the schedule's grant is exchanged at AS-1 for the
 // session's refresh token, a child grant that issues only ID-JAGs and ends
-// no later than the schedule's horizon. A run of a schedule that holds no
-// stored grant opens with none, as a tokenless open does.
+// no later than the schedule's horizon and, for a setup's session, than the
+// setup would lapse; a setup that ended during the exchange refuses the open.
+// A run of a schedule that holds no stored grant opens with none, as a
+// tokenless open does. A setup's opens all name the same host session
+// (setupHost), so a repeated one returns its session.
 //
 // It fills rec as open does and returns the session, with the refresh token
 // to store once rec is accepted. The grant's owner is the schedule's
@@ -38,7 +82,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	t := b.sessions
 	rec.Schedule = &ScheduleConsent{ScheduleID: req.ScheduleID, SetupID: req.SetupID}
 	if s != nil {
-		rec.Kind, *rec.Schedule = OpenScheduleAlreadyOpen, s.schedule.consent
+		rec.Kind, rec.Schedule = OpenScheduleAlreadyOpen, s.scheduleConsent()
 		rec.setSessionUser(s)
 		return s, nil, nil
 	}
@@ -53,25 +97,27 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	if g != nil && b.as1 == nil {
 		return nil, nil, NewError(CodeInternal, "", "the broker has no authorization server to exchange schedule grants at")
 	}
-	rec.Schedule.Owner = st.owner
-	if g != nil {
-		rec.Schedule.Definition, rec.Schedule.Horizon, rec.Schedule.GrantRecord = g.definition, g.horizon, g.record
-		if req.SetupID == "" {
-			rec.Schedule.Ceiling = g.ceiling.String()
-		}
-	}
 	s = t.pairNewLocked(workload, req, rec)
-	s.schedule = &sessionSchedule{consent: *rec.Schedule}
+	s.schedule = &sessionSchedule{owner: st.owner}
 	if g == nil {
-		rec.Kind = OpenScheduleNoGrant
+		rec.Kind, rec.Schedule = OpenScheduleNoGrant, s.scheduleConsent()
 		return s, nil, nil
 	}
-	s.schedule.ceiling = g.ceiling
-
+	*s.schedule = sessionSchedule{owner: st.owner, granted: true, definition: g.definition, horizon: g.horizon, grantRecord: g.record}
 	sent := ExchangeGrant{Type: ExchangeGrantType, IssuableTokenTypes: []string{TokenTypeIDJAG}}
+	if req.SetupID == "" {
+		s.schedule.ceiling = g.ceiling
+	} else {
+		// A setup's session ends no later than the setup would lapse.
+		sent.ExpiresAt = st.pending.expiresAt
+	}
+	rec.Schedule = s.scheduleConsent()
+
 	res, _, err := b.exchangeUnlocked(ctx, TokenExchange{SubjectToken: g.refreshToken, SubjectTokenType: TokenTypeRefreshToken, Grant: sent})
-	// The schedule may have been deleted while AS-1 answered.
-	ended := b.schedules.load(key, t.now()).ended
+	// The schedule may have been deleted, or the setup ended, while AS-1
+	// answered.
+	after := b.schedules.load(key, t.now())
+	ended := after.ended
 	switch {
 	case errors.Is(err, ErrMalformedResponse):
 		// AS-1 may have issued a child the broker cannot read: treat it as a
@@ -79,7 +125,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		t.holdCloseLocked(s, ReasonSessionClosed, CloseMismatchedAnswer)
 		return s, nil, NewError(CodeInternal, "", "the authorization server's answer could not be decoded")
 	case err != nil:
-		return s, nil, scheduleExchangeError(err, ended)
+		return s, nil, scheduleExchangeError(err, ended, t.pastHorizon(g))
 	case s.closed != "":
 		return s, nil, ReasonError(s.closed, "the broker session closed during the open")
 	case !echoMatches(res, sent, t.now()) || res.Grants[0].ExpiresAt.After(g.horizon):
@@ -87,6 +133,8 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		return s, nil, NewError(CodeInternal, "", "the authorization server's answer does not match the requested grant")
 	case ended != "":
 		return s, nil, ReasonError(ended, "the schedule ended during the open")
+	case req.SetupID != "" && (after.pending == nil || after.pending.id != req.SetupID):
+		return s, nil, NewError(CodeFailedPrecondition, "", "the setup was completed, cancelled, replaced, or lapsed during the open")
 	}
 	rec.Kind, rec.HardExpiry = OpenSchedule, res.Grants[0].ExpiresAt
 	user := g.user
@@ -99,15 +147,20 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 
 // scheduleGrant runs the broker's checks on an open naming the schedule in
 // st, in the design's order, and returns the grant to exchange: the owner
-// mecak8s reports is the schedule's recorded owner (ReasonOwnerMismatch);
-// the schedule has not ended (its reason, ReasonScheduleEnded after a
-// deletion); for a run, the stored grant, nil when the schedule holds none,
-// or, for a setup's session, the pending setup req.SetupID; and its horizon,
-// counted one clock skew early as a session's hard expiry is, has not passed
-// (ReasonOwnerActionRequired: the owner renews it). A pending setup is never
+// mecak8s reports is the schedule's recorded owner (ReasonOwnerMismatch for
+// a run; ReasonSessionOwned for a setup's session, as for a setup of a
+// schedule recorded for another owner); the schedule has not ended (its
+// reason, ReasonScheduleEnded after a deletion); for a run, the stored
+// grant, nil when the schedule holds none, or, for a setup's session, the
+// pending setup req.SetupID; and its horizon has not passed (pastHorizon;
+// ReasonOwnerActionRequired: the owner renews it). A pending setup is never
 // used for a run.
 func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (*scheduleGrant, error) {
-	if st.owner != (Owner{}) && st.owner != req.Owner {
+	switch {
+	case st.owner == (Owner{}) || st.owner == req.Owner:
+	case req.SetupID != "":
+		return nil, ReasonError(ReasonSessionOwned, "the schedule belongs to another owner")
+	default:
 		return nil, ReasonError(ReasonOwnerMismatch, "the reported owner is not the schedule's owner")
 	}
 	if st.ended != "" {
@@ -124,10 +177,16 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 	default:
 		g = &st.pending.grant
 	}
-	if !t.now().Add(t.skew).Before(g.horizon) {
+	if t.pastHorizon(g) {
 		return nil, ReasonError(ReasonOwnerActionRequired, "the schedule's grant has reached its horizon; its owner must renew it")
 	}
 	return g, nil
+}
+
+// pastHorizon reports whether g's horizon has passed, counted one clock skew
+// early as a session's hard expiry is.
+func (t *sessionTable) pastHorizon(g *scheduleGrant) bool {
+	return !t.now().Add(t.skew).Before(g.horizon)
 }
 
 // scheduleExchangeError maps a failed exchange of a schedule's grant as the
@@ -135,29 +194,32 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 // fails with ended, the reason the broker recorded when the schedule ended,
 // or, as the broker recorded none, ReasonOwnerActionRequired, since only
 // setting the schedule up again gives it a grant; a grant AS-1 no longer
-// accepts, as past its horizon, with ReasonOwnerActionRequired; anything
-// else as exchangeError maps it, not_issuable as CodeInternal.
-func scheduleExchangeError(err error, ended Reason) error {
+// accepts once its horizon has passed (pastHorizon) with
+// ReasonOwnerActionRequired; anything else as exchangeError maps it,
+// grant_invalid before the horizon and not_issuable as CodeInternal.
+func scheduleExchangeError(err error, ended Reason, pastHorizon bool) error {
 	var r *ServerRefusal
 	switch {
 	case revoked(err) && ended != "":
 		return ReasonError(ended, "the schedule ended")
 	case revoked(err):
 		return ReasonError(ReasonOwnerActionRequired, "the authorization server revoked the schedule's grant; its owner must set the schedule up again")
-	case errors.As(err, &r) && !r.transient() && r.Reason == "grant_invalid":
+	case pastHorizon && errors.As(err, &r) && !r.transient() && r.Reason == "grant_invalid":
 		return ReasonError(ReasonOwnerActionRequired, "the authorization server no longer accepts the schedule's grant; its owner must renew it")
 	}
 	return exchangeError(err, "schedule's session open")
 }
 
-// setupHost returns a new host session ID and incarnation for a setup's
-// listing session, which belongs to no host session: unguessable, so no
-// other open names them, and in the forms registration checks.
-func setupHost() (host, incarnation string) {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
+// setupHost returns the host session ID and incarnation of setup setupID's
+// listing session, which belongs to no host session. They are derived from
+// the setup ID, so every open of the setup finds its one session, and a
+// change ending the setup closes it (closeSetupSession); as unguessable as
+// the setup ID, so no other open names them; and in the forms registration
+// checks.
+func setupHost(setupID string) (host, incarnation string) {
+	sum := sha256.Sum256([]byte(setupID))
 	// 128 bits make 26 base32 characters whose last two bits are zero, the
 	// form isIncarnation accepts.
-	incarnation = "inc_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
-	return "setup_" + strings.ToLower(rand.Text()), incarnation
+	enc := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16]))
+	return "setup_" + enc, "inc_" + enc
 }

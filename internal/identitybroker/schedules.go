@@ -88,19 +88,28 @@ type scheduleState struct {
 	// schedule holds no grant.
 	ended   Reason
 	endedAt time.Time
+	// revocations counts the schedule's revocations, and revokedAt is when
+	// the latest was made; both are zero while there was none. A setup begun
+	// before a revocation, whose exchange was under way when the schedule
+	// changed, is refused when it would store its grant. They are kept for
+	// pendingSetupLifetime after the latest revocation, longer than any
+	// begin's exchange.
+	revocations uint64
+	revokedAt   time.Time
 }
 
 // empty reports whether s holds nothing, so its entry can be forgotten.
 func (s scheduleState) empty() bool {
-	return s.grant == nil && s.pending == nil && s.ended == ""
+	return s.grant == nil && s.pending == nil && s.ended == "" && s.revokedAt.IsZero()
 }
 
 // scheduleStore holds the broker's schedules. Its methods are safe for
 // concurrent use, and each takes the time it applies, from the broker's
 // clock, which must not run back.
 type scheduleStore interface {
-	// load returns key's state at now: a pending setup past its expiry and an
-	// ended marker past scheduleEndedLifetime are dropped first.
+	// load returns key's state at now: a pending setup past its expiry, an
+	// ended marker past scheduleEndedLifetime, and a revocation count past
+	// pendingSetupLifetime are dropped first.
 	load(key scheduleKey, now time.Time) scheduleState
 	// update applies fn to key's state at now, as load returns it, as one
 	// step, and keeps the result; an error from fn keeps the state as it
@@ -108,21 +117,21 @@ type scheduleStore interface {
 	update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error
 }
 
-// memorySchedules is the in-memory scheduleStore. Expired pending setups and
-// ended markers are pruned on every call, oldest first, so a schedule no one
-// touches again is still forgotten.
+// memorySchedules is the in-memory scheduleStore. Expired pending setups,
+// ended markers, and revocation counts are pruned on every call, oldest
+// first, so a schedule no one touches again is still forgotten.
 type memorySchedules struct {
 	mu     sync.Mutex
 	states map[scheduleKey]scheduleState
-	// pendingOrder and endedOrder list when each pending setup and ended
-	// marker was made, in the order made: as the clock does not run back,
-	// that is also the order they expire in.
-	pendingOrder, endedOrder []scheduleExpiry
+	// pendingOrder, endedOrder, and revokedOrder list when each pending
+	// setup, ended marker, and revocation was made, in the order made: as
+	// the clock does not run back, that is also the order they expire in.
+	pendingOrder, endedOrder, revokedOrder []scheduleExpiry
 }
 
-// scheduleExpiry is a pending setup's or ended marker's expiry. A later setup
-// or marker of the same schedule supersedes it; prune then leaves the later
-// one alone.
+// scheduleExpiry is a pending setup's, ended marker's, or revocation's
+// expiry. A later one of the same schedule supersedes it; prune then leaves
+// the later one alone.
 type scheduleExpiry struct {
 	key scheduleKey
 	at  time.Time
@@ -150,11 +159,14 @@ func (m *memorySchedules) update(key scheduleKey, now time.Time, fn func(*schedu
 	if err := fn(&after); err != nil {
 		return err
 	}
-	if after.pending != nil && after.pending != before.pending {
+	if after.pending != nil && (before.pending == nil || after.pending.id != before.pending.id) {
 		m.pendingOrder = append(m.pendingOrder, scheduleExpiry{key: key, at: after.pending.expiresAt})
 	}
 	if after.ended != "" && !after.endedAt.Equal(before.endedAt) {
 		m.endedOrder = append(m.endedOrder, scheduleExpiry{key: key, at: after.endedAt.Add(scheduleEndedLifetime)})
+	}
+	if !after.revokedAt.IsZero() && !after.revokedAt.Equal(before.revokedAt) {
+		m.revokedOrder = append(m.revokedOrder, scheduleExpiry{key: key, at: after.revokedAt.Add(pendingSetupLifetime)})
 	}
 	m.storeLocked(key, after)
 	return nil
@@ -176,6 +188,14 @@ func (m *memorySchedules) pruneLocked(now time.Time) {
 		m.endedOrder = m.endedOrder[1:]
 		if s := m.states[e.key]; s.ended != "" && s.endedAt.Add(scheduleEndedLifetime).Equal(e.at) {
 			s.ended, s.endedAt = "", time.Time{}
+			m.storeLocked(e.key, s)
+		}
+	}
+	for len(m.revokedOrder) > 0 && !now.Before(m.revokedOrder[0].at) {
+		e := m.revokedOrder[0]
+		m.revokedOrder = m.revokedOrder[1:]
+		if s := m.states[e.key]; !s.revokedAt.IsZero() && s.revokedAt.Add(pendingSetupLifetime).Equal(e.at) {
+			s.revocations, s.revokedAt = 0, time.Time{}
 			m.storeLocked(e.key, s)
 		}
 	}

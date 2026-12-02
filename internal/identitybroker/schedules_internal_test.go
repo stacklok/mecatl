@@ -90,6 +90,32 @@ func TestMemorySchedulesKeepTheEndedMarkerForItsLifetime(t *testing.T) {
 	}
 }
 
+// TestMemorySchedulesKeepARevocationForAPendingSetupsLifetime: a revocation
+// of a schedule holding nothing is kept, so a setup begun before it sees it,
+// until pendingSetupLifetime after the latest revocation.
+func TestMemorySchedulesKeepARevocationForAPendingSetupsLifetime(t *testing.T) {
+	m := newMemorySchedules()
+	start := time.Unix(1_800_000_000, 0)
+	revoke := func(at time.Time) {
+		_ = m.update(testScheduleKey, at, func(s *scheduleState) error {
+			s.revocations, s.revokedAt = s.revocations+1, at
+			return nil
+		})
+	}
+	revoke(start)
+	later := start.Add(time.Minute)
+	revoke(later)
+	if s := m.load(testScheduleKey, start.Add(pendingSetupLifetime)); s.revocations != 2 {
+		t.Fatalf("state at the first revocation's expiry = %+v, want both revocations counted", s)
+	}
+	if s := m.load(testScheduleKey, later.Add(pendingSetupLifetime)); !s.empty() || s.revocations != 0 {
+		t.Fatalf("state at the second revocation's expiry = %+v, want nothing", s)
+	}
+	if len(m.states) != 0 || len(m.revokedOrder) != 0 {
+		t.Fatalf("the store keeps %d schedules and %d revocation expiries, want none", len(m.states), len(m.revokedOrder))
+	}
+}
+
 func TestMemorySchedulesKeepTheStateWhenAnUpdateFails(t *testing.T) {
 	m := newMemorySchedules()
 	start := time.Unix(1_800_000_000, 0)

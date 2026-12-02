@@ -67,7 +67,7 @@ func samples() []ib.Record {
 			RunOwner: owner, UserRecord: "rec_open", User: user, Owner: owner, LineageProvenance: ib.ProvenanceReportedByMecak8s,
 		},
 		&ib.IDJAGRecord{
-			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
+			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
 			RunID: "R42", DelegationID: "D42", RunOwner: owner, Owner: owner, UserRecord: "rec_open", User: user,
 			AgentInstance: "inc-2", RegistrationRecord: "rec_reg", DelegationRecord: "rec_del",
 			OperationID: "op-pr42-001", AttemptID: "att-1", IDJAG: ib.CredentialRef{Issuer: "https://as1.example.com", ID: "jag-pr42-001"},
@@ -131,7 +131,7 @@ func dispatch() *ib.DispatchRecord {
 func decision() *ib.DecisionRecord {
 	return &ib.DecisionRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_decision", Type: ib.TypeToolDecision, At: at, Outcome: ib.OutcomeSuccess},
-		SessionID:    "bs_1", Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
+		SessionID:    "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
 		Agent: agent, AgentID: "ag_7hq2x9", AgentInstance: "inc-2", RegistrationRecord: "rec_reg",
 		RunID: "R42", DelegationID: "D42", DelegationRecord: "rec_del", RunOwner: owner,
 		OperationID: "op-pr42-001", AttemptID: "att-1", Method: "tools/call", Server: "github", Tool: "pull_request_read",
@@ -457,8 +457,8 @@ var dataKeys = map[string][]string{
 	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "closing_reason", "cause", "session_record"},
 	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
-	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "id_jag", "expires_at", "lineage"},
-	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
+	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "schedule", "id_jag", "expires_at", "lineage"},
+	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "schedule", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
@@ -576,6 +576,43 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
 			t.Errorf("provenance %v, want the user from the schedule's grant record", p)
+		}
+	}
+}
+
+// TestCallRecordsMarkTheirSchedule pins a decision's and an ID-JAG's Data in
+// a session opened from a schedule: they name the schedule and mark whether
+// the session is a setup's listing, so a setup's calls do not read as a
+// run's; a session opened for a user names none.
+func TestCallRecordsMarkTheirSchedule(t *testing.T) {
+	for _, tc := range []struct {
+		scheduleID, setupID string
+		want                map[string]any
+	}{
+		{"sch-nightly-7", "su_1", map[string]any{"schedule_id": "sch-nightly-7", "setup": true, "setup_id": "su_1"}},
+		{"sch-nightly-7", "", map[string]any{"schedule_id": "sch-nightly-7", "setup": false}},
+		{"", "", nil},
+	} {
+		d := decision()
+		d.ScheduleID, d.SetupID = tc.scheduleID, tc.setupID
+		jag := &ib.IDJAGRecord{
+			RecordHeader: ib.RecordHeader{AuditID: "rec_jag", Type: ib.TypeIDJAG, At: at, Outcome: ib.OutcomeSuccess},
+			SessionID:    "bs_1", ScheduleID: tc.scheduleID, SetupID: tc.setupID, Workload: wl, RunOwner: owner, Owner: owner,
+		}
+		for _, rec := range []ib.Record{d, jag} {
+			ev, err := auditsink.Event(rec, origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data struct {
+				Schedule map[string]any `json:"schedule"`
+			}
+			if err := json.Unmarshal(*ev.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(data.Schedule, tc.want) {
+				t.Errorf("%s schedule = %v, want %v", rec.Header().Type, data.Schedule, tc.want)
+			}
 		}
 	}
 }

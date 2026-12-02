@@ -325,6 +325,91 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 	})
 }
 
+// gatedAS1 is an AuthServer that holds each exchange until release, then
+// sends it to the real AS-1, so a test can act while one is in flight.
+type gatedAS1 struct {
+	next             identitybroker.AuthServer
+	entered, release chan struct{}
+}
+
+func (a *gatedAS1) Exchange(ctx context.Context, req identitybroker.TokenExchange) (identitybroker.TokenExchangeResult, error) {
+	a.entered <- struct{}{}
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return identitybroker.TokenExchangeResult{}, ctx.Err()
+	}
+	return a.next.Exchange(ctx, req)
+}
+
+// TestScheduleSetupRefusesAScheduleChangedDuringIt: a schedule revoked
+// without a deletion, as when it changes, while AS-1 converts a setup's
+// token refuses that setup, which was begun for the schedule as it was,
+// whether or not the schedule held anything; setting it up again succeeds.
+func TestScheduleSetupRefusesAScheduleChangedDuringIt(t *testing.T) {
+	for name, setUp := range map[string]bool{"never set up": false, "set up": true} {
+		t.Run(name, func(t *testing.T) {
+			a := as1servertest.Start(t, identityharness.New(t), nil)
+			gate := &gatedAS1{next: a.Client(t), entered: make(chan struct{}, 1), release: make(chan struct{}, 1)}
+			f := &openFixture{as1: a, clock: &brokerClock{}, b: newBroker(t, identitybroker.WithAuthServer(gate))}
+			identitybroker.SetClock(f.b, f.clock.Now)
+			if setUp {
+				gate.release <- struct{}{}
+				f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+				receive(t, gate.entered)
+			}
+
+			token := f.token(t, identityharness.Alice)
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.beginWith(f.owner(identityharness.Alice), token, f.clock.Now().Add(time.Hour))
+				done <- err
+			}()
+			receive(t, gate.entered)
+			if err := f.b.RevokeSchedule(context.Background(), testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
+				t.Fatalf("RevokeSchedule: %v", err)
+			}
+			gate.release <- struct{}{}
+			wantError(t, receive(t, done), identitybroker.CodeFailedPrecondition, "", token)
+			wantNothingHeld(t, f)
+
+			gate.release <- struct{}{}
+			f.mustBegin(t, identityharness.Alice)
+		})
+	}
+}
+
+// TestScheduleSetupDoesNotRelyOnStoreIdentity: setup completes, cancels, and
+// lapses with a store that hands out copies of what it holds.
+func TestScheduleSetupDoesNotRelyOnStoreIdentity(t *testing.T) {
+	a := as1servertest.Start(t, identityharness.New(t), nil)
+	f := &openFixture{as1: a, clock: &brokerClock{}, b: newBroker(t, identitybroker.WithAuthServer(a.Client(t)))}
+	identitybroker.SetClock(f.b, f.clock.Now)
+	identitybroker.UseCopyingSchedules(f.b)
+	alice := f.owner(identityharness.Alice)
+
+	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+	if s := f.schedule(t); s.Grant == nil || s.Grant.Record != done.Record || s.Pending != nil {
+		t.Fatalf("schedule = %+v, want the setup stored", s)
+	}
+	renewal := f.mustBegin(t, identityharness.Alice)
+	if err := f.b.CancelScheduleSetup(context.Background(), testWorkload, identitybroker.CancelScheduleSetupRequest{ScheduleID: testSchedule, SetupID: renewal.SetupID}); err != nil {
+		t.Fatalf("CancelScheduleSetup: %v", err)
+	}
+	if s := f.schedule(t); s.Pending != nil {
+		t.Fatalf("schedule = %+v, want the renewal cancelled", s)
+	}
+	renewal = f.mustBegin(t, identityharness.Alice)
+	if _, err := f.complete(renewal.SetupID, alice, "github", "calendar"); err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	f.mustBegin(t, identityharness.Alice)
+	f.clock.Set(f.clock.Now().Add(identitybroker.PendingSetupLifetime))
+	if s := f.schedule(t); s.Pending != nil || s.Grant == nil {
+		t.Fatalf("schedule once the renewal lapsed = %+v, want only the stored grant", s)
+	}
+}
+
 // TestSchedulesBelongToTheirWorkload: another workload finds nothing for a
 // schedule ID one workload set up, and its revocation leaves it alone.
 func TestSchedulesBelongToTheirWorkload(t *testing.T) {

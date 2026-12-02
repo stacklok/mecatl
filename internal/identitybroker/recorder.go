@@ -67,10 +67,15 @@ func outcomeFor(code Code, reason Reason) DecisionOutcome {
 type IDJAGRecord struct {
 	RecordHeader
 	SessionID string
-	Workload  Workload
-	Agent     AgentRef
-	AgentID   string
-	RunID     string
+	// ScheduleID and SetupID are the session's (Session): the schedule it
+	// was opened from, and the setup whose listing session it is, so a
+	// setup's records do not read as a run's; empty otherwise.
+	ScheduleID string
+	SetupID    string
+	Workload   Workload
+	Agent      AgentRef
+	AgentID    string
+	RunID      string
 	// DelegationID is the delegation the run acts under; empty for a root
 	// run.
 	DelegationID string
@@ -117,7 +122,10 @@ func (*IDJAGRecord) record() {}
 type DecisionRecord struct {
 	RecordHeader
 	SessionID string
-	Workload  Workload
+	// ScheduleID and SetupID are the session's, as in IDJAGRecord.
+	ScheduleID string
+	SetupID    string
+	Workload   Workload
 	// Owner is the broker session's verified owner, or the owner mecak8s
 	// reported when the session has none; OwnerVerified says which.
 	Owner Owner

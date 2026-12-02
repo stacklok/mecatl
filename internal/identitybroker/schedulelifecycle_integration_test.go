@@ -114,6 +114,13 @@ func TestScheduleSetupThenRunAgainstAS1(t *testing.T) {
 	if _, err := f.authorize(list); err != nil {
 		t.Fatalf("setup's listing AuthorizeCall: %v", err)
 	}
+	// The listing's records name the schedule and mark it as setup's.
+	if jags := f.rec.IDJAGs(); jags[len(jags)-1].ScheduleID != testSchedule || jags[len(jags)-1].SetupID != setup.SetupID {
+		t.Fatalf("setup's ID-JAG record %+v, want it marked as setup's", jags[len(jags)-1])
+	}
+	if d := f.rec.Decisions(); d[len(d)-1].ScheduleID != testSchedule || d[len(d)-1].SetupID != setup.SetupID {
+		t.Fatalf("setup's decision record %+v, want it marked as setup's", d[len(d)-1])
+	}
 	if err := f.closeSession(listing.ID); err != nil {
 		t.Fatalf("CloseSession: %v", err)
 	}
@@ -135,8 +142,12 @@ func TestScheduleSetupThenRunAgainstAS1(t *testing.T) {
 	if err := f.runCall(s, run, "op-run"); err != nil {
 		t.Fatalf("run's AuthorizeCall: %v", err)
 	}
-	if jags := f.rec.IDJAGs(); jags[len(jags)-1].SessionID != s.ID || jags[len(jags)-1].UserRecord != done.Record {
+	if jags := f.rec.IDJAGs(); jags[len(jags)-1].SessionID != s.ID || jags[len(jags)-1].UserRecord != done.Record ||
+		jags[len(jags)-1].ScheduleID != testSchedule || jags[len(jags)-1].SetupID != "" {
 		t.Fatalf("ID-JAG record %+v, want the run's, from the setup record", jags[len(jags)-1])
+	}
+	if d := f.rec.Decisions(); d[len(d)-1].ScheduleID != testSchedule || d[len(d)-1].SetupID != "" {
+		t.Fatalf("run's decision record %+v, want it to name the schedule, not a setup", d[len(d)-1])
 	}
 	if err := f.closeSession(s.ID); err != nil {
 		t.Fatalf("CloseSession: %v", err)

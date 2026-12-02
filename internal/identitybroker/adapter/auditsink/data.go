@@ -183,9 +183,20 @@ type delegationData struct {
 	Lineage   delegationLineage `json:"lineage"`
 }
 
+// sessionSchedule returns the schedule a per-call record's session was
+// opened from, marking a setup's listing session; nil for a session opened
+// for a user.
+func sessionSchedule(scheduleID, setupID string) *scheduleJS {
+	if scheduleID == "" {
+		return nil
+	}
+	return &scheduleJS{ScheduleID: scheduleID, Setup: setupID != "", SetupID: setupID}
+}
+
 type idjagData struct {
 	common
 	SessionID string         `json:"session_id,omitempty"`
+	Schedule  *scheduleJS    `json:"schedule,omitempty"`
 	IDJAG     *credentialRef `json:"id_jag,omitempty"`
 	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
 	Lineage   callLineage    `json:"lineage"`
@@ -193,9 +204,10 @@ type idjagData struct {
 
 type decisionData struct {
 	common
-	SessionID         string `json:"session_id,omitempty"`
-	RejectedAttemptID string `json:"rejected_attempt_id,omitempty"`
-	ArgumentsSHA256   string `json:"arguments_sha256,omitempty"`
+	SessionID         string      `json:"session_id,omitempty"`
+	Schedule          *scheduleJS `json:"schedule,omitempty"`
+	RejectedAttemptID string      `json:"rejected_attempt_id,omitempty"`
+	ArgumentsSHA256   string      `json:"arguments_sha256,omitempty"`
 	// CeilingEvaluated reports that the call reached the ceiling check;
 	// Ceiling is the effective ceiling it was checked against.
 	CeilingEvaluated         bool           `json:"ceiling_evaluated"`
@@ -336,13 +348,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.IDJAGRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = idjagData{
-			common: c, SessionID: r.SessionID, IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
 			Lineage: callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
 		}
 	case *ib.DecisionRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = decisionData{
-			common: c, SessionID: r.SessionID, RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
 			CeilingEvaluated: r.Ceiling != "", Ceiling: r.Ceiling, IDJAG: credRef(r.IDJAG), GatewayToken: credRef(r.GatewayToken),
 			GatewayTokenUnreferenced: r.GatewayTokenUnreferenced, CallEntryCheck: string(r.CallEntryCheck),
 			Lineage:         callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},

@@ -8,35 +8,48 @@ import (
 // TestScheduleExchangeErrorMapsRevocation: AS-1's revocation of a schedule
 // grant reports the reason the broker recorded when the schedule ended,
 // schedule_ended for a deletion, and owner_action_required when it recorded
-// none; not_issuable stays a broker bug.
+// none; grant_invalid is the owner's to act on only once the horizon has
+// passed, and a broker or AS-1 bug before; not_issuable stays a broker bug.
 func TestScheduleExchangeErrorMapsRevocation(t *testing.T) {
 	for _, tc := range []struct {
-		reason string
-		ended  Reason
-		code   Code
-		want   Reason
+		reason      string
+		ended       Reason
+		pastHorizon bool
+		code        Code
+		want        Reason
 	}{
-		{"revoked", ReasonScheduleEnded, CodeFailedPrecondition, ReasonScheduleEnded},
-		{"parent_revoked", ReasonScheduleEnded, CodeFailedPrecondition, ReasonScheduleEnded},
-		{"revoked", "", CodeFailedPrecondition, ReasonOwnerActionRequired},
-		{"grant_invalid", "", CodeFailedPrecondition, ReasonOwnerActionRequired},
-		{"not_issuable", ReasonScheduleEnded, CodeInternal, ""},
+		{"revoked", ReasonScheduleEnded, false, CodeFailedPrecondition, ReasonScheduleEnded},
+		{"parent_revoked", ReasonScheduleEnded, false, CodeFailedPrecondition, ReasonScheduleEnded},
+		{"revoked", "", false, CodeFailedPrecondition, ReasonOwnerActionRequired},
+		{"grant_invalid", "", true, CodeFailedPrecondition, ReasonOwnerActionRequired},
+		{"grant_invalid", "", false, CodeInternal, ""},
+		{"not_issuable", ReasonScheduleEnded, true, CodeInternal, ""},
 	} {
-		err := scheduleExchangeError(&ServerRefusal{Status: 400, Code: "invalid_request", Reason: tc.reason}, tc.ended)
+		err := scheduleExchangeError(&ServerRefusal{Status: 400, Code: "invalid_request", Reason: tc.reason}, tc.ended, tc.pastHorizon)
 		var e *Error
 		if !errors.As(err, &e) || e.Code != tc.code || e.Reason != tc.want {
-			t.Errorf("%s with %q ended: %v, want %s %q", tc.reason, tc.ended, err, tc.code, tc.want)
+			t.Errorf("%s with %q ended, past horizon %v: %v, want %s %q", tc.reason, tc.ended, tc.pastHorizon, err, tc.code, tc.want)
 		}
 	}
 }
 
-// TestSetupHostIsARegistrableHost: a setup session's allocated host session
-// and incarnation pass the checks a root registration's do.
+// TestSetupHostIsARegistrableHost: a setup session's host session and
+// incarnation pass the checks a root registration's do, are the same for
+// every open of one setup, and differ between setups.
 func TestSetupHostIsARegistrableHost(t *testing.T) {
+	seen := map[string]bool{}
 	for range 64 {
-		host, incarnation := setupHost()
+		id := newSetupID()
+		host, incarnation := setupHost(id)
 		if !isIncarnation(incarnation) || requireIDs("host session", host) != nil {
-			t.Fatalf("setupHost = %q, %q", host, incarnation)
+			t.Fatalf("setupHost(%q) = %q, %q", id, host, incarnation)
 		}
+		if againHost, againIncarnation := setupHost(id); againHost != host || againIncarnation != incarnation {
+			t.Fatalf("setupHost(%q) changed between calls", id)
+		}
+		if seen[host] || seen[incarnation] {
+			t.Fatalf("setupHost(%q) = %q, %q, as another setup's", id, host, incarnation)
+		}
+		seen[host], seen[incarnation] = true, true
 	}
 }

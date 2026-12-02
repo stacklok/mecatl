@@ -192,6 +192,46 @@ func SetScheduleRevision(b *Broker, workload Workload, id, revision string) {
 	})
 }
 
+// DropPendingSetup drops workload's schedule id's pending setup without
+// closing its listing session, as when the broker loses it.
+func DropPendingSetup(b *Broker, workload Workload, id string) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		s.pending = nil
+		return nil
+	})
+}
+
+// UseCopyingSchedules has b keep its schedules in a store that hands out
+// copies of what it holds, as a store outside memory does, so a test shows
+// the broker does not rely on the identity of what the store returns. Call
+// it before b is used.
+func UseCopyingSchedules(b *Broker) { b.schedules = copyingSchedules{newMemorySchedules()} }
+
+type copyingSchedules struct{ m *memorySchedules }
+
+func copySchedule(s scheduleState) scheduleState {
+	if s.grant != nil {
+		g := *s.grant
+		s.grant = &g
+	}
+	if s.pending != nil {
+		p := *s.pending
+		s.pending = &p
+	}
+	return s
+}
+
+func (c copyingSchedules) load(key scheduleKey, now time.Time) scheduleState {
+	return copySchedule(c.m.load(key, now))
+}
+
+func (c copyingSchedules) update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error {
+	return c.m.update(key, now, func(s *scheduleState) error {
+		*s = copySchedule(*s)
+		return fn(s)
+	})
+}
+
 // AgentCeiling returns the effective ceiling of agent, a registered agent.
 func AgentCeiling(b *Broker, agent AgentRef) Ceiling {
 	t := b.sessions

@@ -42,7 +42,9 @@ import (
 //     broker loaded. In a run's session, that agent's effective ceiling is
 //     its definition's narrowed to the schedule's ceiling, so a server added
 //     after setup stays out until the schedule is renewed; in a setup's
-//     session it is the definition's own.
+//     session it is the definition's own. An agent registered before, in
+//     another session, has its effective ceiling narrowed to the schedule's
+//     when it registers in a run's session.
 //   - Registering the same incarnation again returns the same agent with a
 //     fresh credential, so a lost response or an expiring credential is
 //     handled by registering again. Registering it into a new broker session
@@ -121,7 +123,8 @@ type Service interface {
 	// for a user, fails with CodeAlreadyExists either way. The checks run in
 	// order, none calling AS-1:
 	//   - a reported owner that is not the schedule's recorded owner:
-	//     CodePermissionDenied, ReasonOwnerMismatch;
+	//     CodePermissionDenied, ReasonOwnerMismatch for a run, and
+	//     ReasonSessionOwned for a setup's session;
 	//   - a deleted schedule: CodeFailedPrecondition, ReasonScheduleEnded;
 	//   - for a run, a schedule holding no stored grant: the session opens
 	//     with none, as an open without an access token does, and its gateway
@@ -130,8 +133,13 @@ type Service interface {
 	//   - a grant past its horizon: CodeFailedPrecondition,
 	//     ReasonOwnerActionRequired.
 	// The grant is then exchanged at AS-1 for the session's refresh token,
-	// which ends no later than the horizon and is held for the schedule's
-	// recorded owner, whom a call's run owner must equal. AS-1's revocation
+	// which ends no later than the horizon, and, for a setup's session, than
+	// the setup lapses, and is held for the schedule's recorded owner, whom a
+	// call's run owner must equal. A setup has one listing session, which
+	// every open of the setup returns while it is open, and which closes once
+	// the setup is completed, cancelled, replaced, revoked, or lapses; a setup
+	// that ends during the open's exchange fails it with
+	// CodeFailedPrecondition. AS-1's revocation
 	// of the grant fails with ReasonScheduleEnded after a deletion and
 	// ReasonOwnerActionRequired otherwise, as does a grant AS-1 no longer
 	// accepts; other failures are as for an access token. A run's open whose
@@ -165,6 +173,10 @@ type Service interface {
 	//     reported: CodePermissionDenied, ReasonDenied;
 	//   - a session that holds no refresh token: CodeFailedPrecondition,
 	//     ReasonNoGrant;
+	//   - in a schedule setup's listing session, a call that is not a
+	//     listing: CodePermissionDenied, ReasonDenied; and a listing once the
+	//     setup is no longer pending: CodeFailedPrecondition,
+	//     ReasonSessionClosed, closing the session;
 	//   - a credential that does not verify for the session: as
 	//     VerifyCredential refuses it;
 	//   - a run the broker knows bound to another agent or acting under
@@ -275,8 +287,10 @@ type Service interface {
 	//     schedule: CodeUnauthenticated, ReasonTokenUsed.
 	// The exchange then fails as OpenSession's does, and an answer that does
 	// not match the request or cannot be decoded with CodeInternal; a failed
-	// setup leaves the schedule as it was. A broker that converts no access
-	// tokens fails every setup with CodeInternal.
+	// setup leaves the schedule as it was. A schedule revoked while AS-1
+	// converted the token, as when it changed, fails the setup with
+	// CodeFailedPrecondition, and the client sets it up again. A broker that
+	// converts no access tokens fails every setup with CodeInternal.
 	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
 	// CompleteScheduleSetup completes a setup or renewal begun, once its
 	// listing session has listed the definition's gateway servers. The
@@ -297,12 +311,16 @@ type Service interface {
 	//   - a record not accepted: CodeUnauthenticated,
 	//     ReasonRecordNotAccepted, and the pending setup is dropped, so the
 	//     client refreshes its access token and sets the schedule up again.
+	// Once the record is sent, the setup's listing session is closed.
 	CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
-	// CancelScheduleSetup drops a schedule's pending setup, leaving any
-	// stored grant in use. Cancelling a setup that is not pending succeeds.
+	// CancelScheduleSetup drops a schedule's pending setup and closes its
+	// listing session, leaving any stored grant in use. Cancelling a setup
+	// that is not pending succeeds.
 	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
 	// RevokeSchedule drops a schedule's stored grant and pending setup, so
-	// no new run uses them; runs already open keep their own refresh tokens.
+	// no new run uses them, closes the pending setup's listing session, and
+	// fails a setup whose exchange is under way; runs already open keep their
+	// own refresh tokens.
 	// For a deleted schedule it also marks the schedule ended, so a setup
 	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
 	// succeeds whatever the broker holds for the schedule, and is recorded

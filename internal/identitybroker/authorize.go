@@ -33,6 +33,9 @@ func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req Autho
 	if err == nil {
 		_, err = grantForCallLocked(s)
 	}
+	if err == nil && s.SetupID != "" {
+		err = b.checkSetupCallLocked(s, req.Method)
+	}
 	t.mu.Unlock()
 	if err != nil {
 		return Authorization{}, b.refuse(rec, err)
@@ -180,7 +183,7 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 		rec.IDJAG = claims.ref
 		jag := &IDJAGRecord{
 			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeIDJAG, At: t.now(), Outcome: OutcomeSuccess},
-			SessionID:    s.ID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
+			SessionID:    s.ID, ScheduleID: rec.ScheduleID, SetupID: rec.SetupID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
 			RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner, Owner: g.owner,
 			UserRecord: g.user.record, User: g.user.User, AgentInstance: rec.AgentInstance,
 			RegistrationRecord: rec.RegistrationRecord, DelegationRecord: rec.DelegationRecord,
@@ -545,6 +548,24 @@ func grantForCallLocked(s *brokerSession) (*heldGrant, error) {
 	return s.grant, nil
 }
 
+// checkSetupCallLocked refuses a call in s, a setup's listing session, that
+// is not a listing (ReasonDenied): setup only lists the schedule's servers.
+// It closes s once its setup is no longer the schedule's pending one, as
+// after it lapsed, which nothing else closes s for (closeSetupSession). The
+// caller holds t.mu.
+func (b *Broker) checkSetupCallLocked(s *brokerSession, method string) error {
+	if method != MethodToolsList {
+		return ReasonError(ReasonDenied, "a schedule setup's session only lists tools")
+	}
+	t := b.sessions
+	st := b.schedules.load(scheduleKey{workload: s.workload, id: s.ScheduleID}, t.now())
+	if st.pending == nil || st.pending.id != s.SetupID {
+		t.closeLocked(s, ReasonSessionClosed, CloseRequested)
+		return ReasonError(ReasonSessionClosed, "the schedule's setup ended")
+	}
+	return nil
+}
+
 // decisionRecord returns the record of a decision on req in s, before any
 // outcome. Its owner is the session's verified owner, or the reported one
 // when the session has none, and its user the session's verified user, until
@@ -557,7 +578,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 	userRecord, user := sessionUser(s)
 	return DecisionRecord{
 		RecordHeader: RecordHeader{Type: TypeToolDecision, At: now},
-		SessionID:    s.ID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
+		SessionID:    s.ID, ScheduleID: s.ScheduleID, SetupID: s.SetupID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
 		UserRecord: userRecord, User: user,
 		RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner,
 		OperationID: req.OperationID, RejectedAttemptID: req.RejectedAttemptID, ToolCallID: req.ToolCallID,

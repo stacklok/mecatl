@@ -182,13 +182,20 @@ func (b *Broker) admitRegistration(ctx context.Context, workload Workload, req R
 	}
 	defer t.mu.Unlock()
 	// A new instance's effective ceiling is computed once, here; one
-	// registered before keeps its own.
+	// registered before keeps its own, narrowed to the schedule's ceiling in
+	// a run's session, so an instance registered first elsewhere, or under a
+	// wider grant of the schedule, never brings a wider ceiling into the run.
 	var ceiling Ceiling
-	if _, registered := t.agents[identity.subject]; !registered {
+	_, registered := t.agents[identity.subject]
+	if !registered {
 		ceiling = b.effectiveCeilingLocked(t.byID[s.ID], req)
 	}
 	t.recordLocked(identity, s.ID, req, ceiling, credential, expiresAt)
-	t.agents[identity.subject].registrationRecord = accepted.AuditID
+	a := t.agents[identity.subject]
+	if schedule, ok := t.byID[s.ID].runCeiling(); ok && registered {
+		a.ceiling = a.ceiling.intersect(schedule)
+	}
+	a.registrationRecord = accepted.AuditID
 	return Registration{Agent: AgentRef{Subject: identity.subject}, Credential: credential, ExpiresAt: expiresAt}, false, nil
 }
 
@@ -279,8 +286,8 @@ func (rec *RegistrationRecord) describeInstanceLocked(t *sessionTable, req Regis
 func (b *Broker) effectiveCeilingLocked(s *brokerSession, req RegisterAgentRequest) Ceiling {
 	ceiling := b.definitions[req.Definition].Ceiling
 	if req.Parent.IsZero() {
-		if sc := s.schedule; sc != nil && s.SetupID == "" && sc.consent.Definition != (DefinitionRef{}) {
-			return ceiling.intersect(sc.ceiling)
+		if schedule, ok := s.runCeiling(); ok {
+			return ceiling.intersect(schedule)
 		}
 		return ceiling
 	}
@@ -399,11 +406,10 @@ func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentReq
 // setup recorded, at whatever revision the broker loaded. A session opened
 // without a grant has no recorded definition and refuses none.
 func checkScheduleRoot(s *brokerSession, def DefinitionRef) error {
-	if s.schedule == nil {
+	if s.schedule == nil || !s.schedule.granted {
 		return nil
 	}
-	want := s.schedule.consent.Definition
-	if want != (DefinitionRef{}) && (def.Source != want.Source || def.Name != want.Name) {
+	if want := s.schedule.definition; def.Source != want.Source || def.Name != want.Name {
 		return NewError(CodePermissionDenied, "", "the root of a schedule's session must run the schedule's definition")
 	}
 	return nil

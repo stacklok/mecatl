@@ -101,6 +101,24 @@ func TestScheduleGrantDerivesRunGrants(t *testing.T) {
 		})
 	}
 
+	// A schedule setup's listing session asks for a child that ends when the
+	// setup would lapse, well before the horizon.
+	t.Run("a child with an expiry", func(t *testing.T) {
+		sched := schedule(t, time.Now().Add(delegateMaxLifetime/2))
+		lapse := time.Now().Add(time.Minute).Truncate(time.Second)
+		grant := idjagGrant()
+		grant.ExpiresAt = lapse
+		res, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: sched, SubjectTokenType: identitybroker.TokenTypeRefreshToken, Grant: grant,
+		})
+		if err != nil {
+			t.Fatalf("child Exchange: %v", err)
+		}
+		if len(res.Grants) != 1 || !res.Grants[0].ExpiresAt.Equal(lapse) {
+			t.Fatalf("child = %+v, want it to expire at %v", res, lapse)
+		}
+	})
+
 	t.Run("a session's refresh token", func(t *testing.T) {
 		session, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
 			SubjectToken: identitybroker.NewToken(f.signIn(t, testAudience).AccessToken), Grant: idjagGrant(),
