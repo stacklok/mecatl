@@ -836,10 +836,15 @@ and the truncate.
 
 `--identity-broker-audit-file-max-size` rotates only the broker's file. The
 gateway's file grows until you rename it and send a `SIGHUP`, so size its
-volume for that growth or rotate it on a schedule. If the gateway cannot open
-a new file at its path, it keeps writing to the renamed file and `mecak8s`
-logs a warning. So compress or delete a renamed gateway file only once a new
-file exists at its path; with `logrotate`, set `delaycompress`.
+volume for that growth or rotate it on a schedule.
+
+If the gateway cannot open a new file at its path, `mecak8s` logs the warning
+`identity broker gateway audit file`, and the gateway keeps writing to the
+renamed file. It does not try again on its own: the renamed file stays its
+live file until you fix the cause, such as the directory's permissions, and
+send another `SIGHUP`. Until then, don't compress or delete the renamed file.
+`logrotate` doesn't check for this, so set `delaycompress`, and resolve the
+warning before the next rotation compresses or removes the file.
 
 #### Read the records
 
