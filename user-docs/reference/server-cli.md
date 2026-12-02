@@ -1067,5 +1067,7 @@ Usage: mecak8s [flags]
         Shared agent workspace root, such as a mounted PVC. Empty gives every session a
         shell-less, file-less workspace; clients cannot choose another root
 
+Lineage: mecak8s lineage --help traces a call in audit records to its agents, session, and user.
+
 Version: mecak8s --version prints the build version and exits.
 ```

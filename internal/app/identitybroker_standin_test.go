@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	brokerlineage "github.com/stacklok/mecatl/internal/identitybroker/lineage"
 )
 
 // TestAnAPITeamMemberRecordsAStandInParent is #2986's slice test through the
@@ -109,5 +112,32 @@ func TestAnAPITeamMemberRecordsAStandInParent(t *testing.T) {
 	if dl["stand_in_delegating_run"] != true || delegating["registration_record"] != mainReg.str("audit_id") ||
 		receiving["registration_record"] != memberReg.str("audit_id") || dl["delegating_run_recorded"] != true {
 		t.Fatalf("member delegation lineage = %v, want the RunTeam run of the main agent marked as a stand-in", dl)
+	}
+
+	// The lineage walk ends at the marks: the delegation chain at the user
+	// who ran the team, the creation ancestry at the member (#2844).
+	raw, err := os.ReadFile(auditFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := brokerlineage.NewIndex()
+	if err := x.Read(bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	trail, err := x.Trace(brokerlineage.Start{Record: delegations[0].str("audit_id")})
+	if err != nil {
+		t.Fatalf("Trace: %v", err)
+	}
+	d, c := trail.Delegation, trail.Creation
+	if !trail.Complete || d.End != brokerlineage.EndStandIn || d.RunOwner == nil || d.RunOwner.ID != "alice-204" ||
+		d.RunOwner.Issuer != "https://login.example.com" || len(d.Links) != 1 {
+		t.Fatalf("trail %+v, delegation chain %+v; want it to end at run owner alice-204", trail, d)
+	}
+	if c.End != brokerlineage.EndStandIn || len(c.Links) != 1 || c.Links[0].Record != memberReg.str("audit_id") || trail.Disagreements != nil {
+		t.Fatalf("creation ancestry %+v, disagreements %+v; want the member alone, ending at its mark", c, trail.Disagreements)
+	}
+	if trail.Session == nil || trail.Session.Stop != nil || trail.Session.Owner == nil || trail.Session.Owner.ID != "alice-204" ||
+		trail.Session.Owner.Issuer != "https://login.example.com" {
+		t.Fatalf("session = %+v, want alice-204's", trail.Session)
 	}
 }

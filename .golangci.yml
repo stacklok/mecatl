@@ -970,6 +970,7 @@ linters:
             - '**/internal/identitybroker/**.go'
             - '!**/internal/identitybroker/conformance/**.go'
             - '!**/internal/identitybroker/adapter/**.go'
+            - '!**/internal/identitybroker/lineage/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1005,6 +1006,31 @@ linters:
               desc: 'identity broker conformance drives the abstract Service without network access'
             - pkg: os
               desc: 'identity broker conformance drives the abstract Service without host I/O'
+        # The lineage walk reads the broker's audit records, never its live
+        # state; it lives under the broker so the broker moves as one tree.
+        internal-identitybroker-lineage:
+          list-mode: strict
+          files:
+            - '**/internal/identitybroker/lineage/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/internal/identitybroker$
+          deny:
+            - pkg: crypto/tls
+              desc: 'the lineage walk reads the records it is given; it makes no connections'
+            - pkg: log
+              desc: 'the lineage walk returns its trail and errors and has no logging surface'
+            - pkg: net
+              desc: 'the lineage walk reads the records it is given; it reaches no broker or network'
+            - pkg: os
+              desc: 'the lineage walk reads the records it is given; files and standard input belong to the command'
+            - pkg: plugin
+              desc: 'the lineage walk never loads code at runtime'
+            - pkg: syscall
+              desc: 'the lineage walk reads the records it is given; system calls belong to the command'
+            - pkg: testing
+              desc: 'the lineage walk has no test helpers'
         # The agent credential holder keeps credentials in memory for the
         # server and the MCP broker; it calls only the abstract Service.
         internal-agentcredential:

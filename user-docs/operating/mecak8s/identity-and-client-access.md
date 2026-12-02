@@ -901,9 +901,11 @@ record links it to the request that ran the team. A delegation reported
 again after a broker session reopens gets a new record, so first follow
 `data.lineage.previous_record` back to the delegation's first record. Then
 find the request among the `mecatl_api_request` records above by its owner
-(`owner_id` matches `run_owner_id`), its endpoint, and a time just before that
-first record. Every other registration and delegation record sets its mark to
-`false`.
+(`owner_id` matches `run_owner_id`), its target, and a time just before that
+first record. A team run over gRPC has `target.method`
+`/mecatl.v1.HarnessService/RunTeam`, and one over HTTP has `target.endpoint`
+`/v1/teams/<TEAM_ID>/run`. Every other registration and delegation record
+sets its mark to `false`.
 
 A tool-call decision's `data.transcript_point.tool_call_id` names the model's
 tool call the decision is for, as `mecak8s` reported it. With the host session
@@ -938,6 +940,86 @@ default while their audit records stay; see
 each subject:
 `verified`, `credential-verified`, `record:<AUDIT_ID>` (taken from an earlier
 verified record), `reported:mecak8s`, or `unavailable`.
+
+#### Trace a call to the agents and user behind it
+
+A gateway event names only the acting agent's SPIFFE ID, which is opaque.
+`mecak8s lineage` follows the lineage records from that event to the agent,
+each agent above it up to the session's main agent, the run each one
+delegated from, and the session and its owner. It only reads records: give it
+the audit files, in any order, or pipe them to it.
+
+```sh
+mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit.log
+```
+
+The `mecak8s` image runs the command too, so you can use it wherever you can
+read the records:
+
+```sh
+docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
+  lineage --record <GATEWAY_EVENT_AUDIT_ID> < audit.log
+```
+
+The walk trusts the records it reads: any line with the broker's `component`
+counts as a broker record. Run it over the file from
+`--identity-broker-audit-file` once it reaches storage that `mecak8s` cannot
+change, not over the pod's mixed standard output.
+
+From a gateway event, the walk joins the decision that issued the event's
+gateway token, and only an event that names no token by its operation ID. An
+event whose token no decision names stays unjoined, even when a decision of
+the same operation exists: that decision belongs to another attempt, so
+investigate the token. When the event names its acting agent or operation,
+the decision must name the same ones.
+
+`--record` also starts from a broker decision, dispatch, outcome, ID-JAG,
+registration, or delegation record. `--gateway-token-jti` and
+`--operation-id` start from those values instead of an event. `--agent` takes
+a SPIFFE ID, such as the gateway event's `act.sub`, and finds only the agent's
+creation ancestry: one agent has many registrations, so its SPIFFE ID names no
+single session or run, and the trail reports both as unresolved. It starts
+from the agent's latest registration, and stops at any registration of the
+agent it cannot read, because that one may be the latest.
+
+The command exits with status 0 when it writes a trail, complete or not, 1
+when it cannot read the records or start the walk, and 2 for a usage error.
+Check `complete` in the trail rather than the exit status.
+
+The command writes the trail as JSON:
+
+|Field|Holds|
+|-|-|
+|`start`|The `audit_id` given to `--record`; empty for the other starts|
+|`rolled_back_by`|The record that cancelled the start record, when one did; the trail is then never complete|
+|`start_outcome`|The outcome of a decision, ID-JAG, registration, or delegation start record the broker refused, such as `denied`; its lineage was never accepted, so the trail is never complete. A failed dispatch or outcome is not a refusal|
+|`decision`|The `audit_id` of the broker decision the walk joined|
+|`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and the start record was neither cancelled nor refused|
+|`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
+|`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
+|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
+|`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
+
+Each link merges the records written again for the same registration or
+delegation, after a reopen, a move, or a credential renewal, and lists the
+earlier ones in `previous_records`. Records that `mecatl.supersedes` cancels
+are skipped. A chain or session the walk could not finish has a `stop` naming
+the `record` it could not follow and the `reason`:
+
+- `unresolved`: no record has that `audit_id`, only a cancelled one has, or a
+  record names a parent, delegation, or session without its `audit_id`.
+  Records can be missing when standard output dropped them; see
+  [Collect `mecak8s` audit records](#collect-mecak8s-audit-records).
+- `malformed`: the record is not valid JSON or not an audit event, is of
+  another type or component, was refused, or disagrees with the record that
+  refers to it. For example, a registration is of another agent than the call
+  or child that names it, or a session open is of another session or owner
+  than the registration.
+- `truncated`: the references form a cycle, or the chain goes past eight
+  levels below the main agent.
+
+A broker restart gives every agent a new SPIFFE ID, and no record links the
+identities from before and after it, so a trail never crosses a restart.
 
 ### Rotate keys with the chart
 

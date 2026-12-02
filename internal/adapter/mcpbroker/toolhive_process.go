@@ -39,6 +39,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 const (
@@ -895,15 +896,12 @@ func vmcpAuditConfig(a ToolHiveAudit) *audit.Config {
 	}
 }
 
-// Audit subjects gatewayTokenSubjects adds to the vMCP's events.
+// Audit subjects gatewayTokenSubjects adds to the vMCP's events: the
+// accepted gateway token's jti, and the operation_id of its mcp_tool_call
+// entry. The broker names both, so the lineage walk reads the same keys.
 const (
-	// subjectGatewayTokenJTI is the accepted gateway token's jti, the
-	// broker decision's data.gateway_token.jti: one attempt of one call.
-	subjectGatewayTokenJTI = "gateway_token_jti"
-	// subjectOperationID is the operation_id of the accepted token's
-	// mcp_tool_call entry, the decision's metadata.extra
-	// "mecatl.operation_id": the call, across its attempts.
-	subjectOperationID = "operation_id"
+	subjectGatewayTokenJTI = identitybroker.SubjectGatewayTokenJTI
+	subjectOperationID     = identitybroker.SubjectOperationID
 )
 
 // gatewayTokenSubjects is the vMCP's audit subject enricher: it names the

@@ -20,7 +20,7 @@ import (
 // Recorder identity: the Component of every event this sink writes, and the
 // clock its occurrence times are read from.
 const (
-	Component = "mecatl-broker"
+	Component = identitybroker.ComponentBroker
 	// Profile names the AuditEvent profile and its version, in
 	// Metadata.Extra["mecatl.profile"].
 	Profile = identitybroker.AuditProfile

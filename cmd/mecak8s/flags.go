@@ -620,6 +620,7 @@ func parseFlags(argv []string) (config, error) {
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(fs.Output(), "Usage: mecak8s [flags]\n\n")
 		flaghelp.PrintDefaults(fs.Output(), fs)
+		_, _ = fmt.Fprintln(fs.Output(), "\nLineage: mecak8s lineage --help traces a call in audit records to its agents, session, and user.")
 		_, _ = fmt.Fprintln(fs.Output(), "\nVersion: mecak8s --version prints the build version and exits.")
 	}
 
