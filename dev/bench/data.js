@@ -477796,6 +477796,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796244471073,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1339cf7cd2faa524b0c4b25570b89b9e27fb0e1",
+          "message": "test(mecak8s): check the connect link as streamed, through the served mux (#3100)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:04:56+02:00",
+          "tree_id": "63a2588cb3956b6dcd4e2b8e5bb95fd93d97fd33",
+          "url": "https://github.com/stacklok/mecatl/commit/f1339cf7cd2faa524b0c4b25570b89b9e27fb0e1"
+        },
+        "date": 1796246260817,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13424,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12917,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -621588,6 +621627,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796246256806,
+  "lastUpdate": 1796246261870,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
