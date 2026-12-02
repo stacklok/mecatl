@@ -34,53 +34,113 @@ func (s *Store) RetireExact(ctx context.Context, q adminLifecycleRequest) error 
 	return s.startLifecycle(ctx, q, "RetireEnvironment", true)
 }
 
-func (s *Store) startLifecycle(ctx context.Context, q adminLifecycleRequest, kind string, requireNoRefs bool) error { //nolint:gocyclo // Exact admission keeps all identity and receipt checks together.
-	if q.ExpectedEpoch == 0 || q.ExpectedEpoch > math.MaxInt64 || q.ExpectedPodUID == "" || q.ExpectedPVCUID == "" || q.OperationID == "" {
-		return &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "exact lifecycle identity is required"}
+func (s *Store) startLifecycle(
+	ctx context.Context,
+	q adminLifecycleRequest,
+	kind string,
+	requireNoRefs bool,
+) error {
+	if err := exactLifecycleIdentity(q); err != nil {
+		return err
 	}
 	if err := s.persistObservedTerminalProof(ctx, q); err != nil {
 		return err
 	}
 	return s.retryAdminStatus(ctx, q, func(o *unstructured.Unstructured) error {
-		if kind == "ReplaceExecutor" && replacementReceiptMatches(o, q) {
+		return admitLifecycle(
+			o,
+			q,
+			kind,
+			requireNoRefs,
+			s.now(),
+			"administrator lifecycle operation is quiescing the executor",
+		)
+	})
+}
+
+func exactLifecycleIdentity(q adminLifecycleRequest) error {
+	if q.ExpectedEpoch == 0 || q.ExpectedEpoch > math.MaxInt64 ||
+		q.ExpectedPodUID == "" || q.ExpectedPVCUID == "" || q.OperationID == "" {
+		return &executionenv.Error{
+			Code:    executionenv.CodeInvalidArgument,
+			Message: "exact lifecycle identity is required",
+		}
+	}
+	return nil
+}
+
+func lifecycleAdmissionConflict(message string) error {
+	return &executionenv.Error{Code: executionenv.CodeConflict, Message: message}
+}
+
+// admitLifecycle is the exact-identity, healthy-and-idle gate for kind, shared by
+// administrator RPCs and reconciler callers; it authorizes no subject. On
+// admission it records the operation and marks Ready false with readyMessage;
+// replaying the recorded operation changes nothing.
+//
+//nolint:gocyclo // Exact admission keeps all identity and receipt checks together.
+func admitLifecycle(
+	o *unstructured.Unstructured,
+	q adminLifecycleRequest,
+	kind string,
+	requireNoRefs bool,
+	now time.Time,
+	readyMessage string,
+) error {
+	if err := exactLifecycleIdentity(q); err != nil {
+		return err
+	}
+	if kind == "ReplaceExecutor" && replacementReceiptMatches(o, q) {
+		return nil
+	}
+	if err := exactExecutionIdentity(o, q); err != nil {
+		return err
+	}
+	epoch := int64(q.ExpectedEpoch) //nolint:gosec // exactLifecycleIdentity bounds it.
+	if kind == "RetireEnvironment" && conditionTrue(o, "Retired") {
+		if exactTerminationProofOperationMatches(o, q) {
 			return nil
 		}
-		if err := exactAdminSubject(o, q); err != nil {
-			return err
+		return lifecycleAdmissionConflict("environment is already retired by another operation")
+	}
+	existing, found, _ := unstructured.NestedMap(o.Object, "status", "lifecycleOperation")
+	if found {
+		if text(existing, "id") == q.OperationID && text(existing, "type") == kind &&
+			text(existing, "expectedPodUID") == q.ExpectedPodUID &&
+			text(existing, "expectedPVCUID") == q.ExpectedPVCUID &&
+			intNested(existing, "expectedEpoch") == epoch {
+			return nil
 		}
-		if kind == "RetireEnvironment" && conditionTrue(o, "Retired") {
-			if exactTerminationProofOperationMatches(o, q) {
-				return nil
-			}
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment is already retired by another operation"}
-		}
-		if existing, found, _ := unstructured.NestedMap(o.Object, "status", "lifecycleOperation"); found {
-			if text(existing, "id") == q.OperationID && text(existing, "type") == kind && text(existing, "expectedPodUID") == q.ExpectedPodUID && text(existing, "expectedPVCUID") == q.ExpectedPVCUID && intNested(existing, "expectedEpoch") == int64(q.ExpectedEpoch) { //nolint:gosec // validated above.
-				return nil
-			}
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "another lifecycle operation is active"}
-		}
-		if conditionTrue(o, "Retired") {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment is already retired"}
-		}
-		expiredRun := expiredLifecycleClaimMatches(o, q, s.now())
-		if lifecycleAdmissionBlocked(o, q, expiredRun) {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment is not healthy and idle"}
-		}
-		refs, err := referenceRecords(o)
-		if err != nil {
-			return err
-		}
-		if requireNoRefs && len(refs) != 0 {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment still has references"}
-		}
-		if expiredRun {
-			unstructured.RemoveNestedField(o.Object, "status", "activeRun")
-		}
-		operation := map[string]any{"id": q.OperationID, "type": kind, "phase": "Quiescing", "expectedEpoch": int64(q.ExpectedEpoch), "expectedPodUID": q.ExpectedPodUID, "expectedPVCUID": q.ExpectedPVCUID, "createdAt": s.now().Format(time.RFC3339Nano)} //nolint:gosec // validated above.
-		setConditionObject(o, "Ready", false, "Quiescing", "administrator lifecycle operation is quiescing the executor")
-		return unstructured.SetNestedMap(o.Object, operation, "status", "lifecycleOperation")
-	})
+		return lifecycleAdmissionConflict("another lifecycle operation is active")
+	}
+	if conditionTrue(o, "Retired") {
+		return lifecycleAdmissionConflict("environment is already retired")
+	}
+	expiredRun := expiredLifecycleClaimMatches(o, q, now)
+	if lifecycleAdmissionBlocked(o, q, expiredRun) {
+		return lifecycleAdmissionConflict("environment is not healthy and idle")
+	}
+	refs, err := referenceRecords(o)
+	if err != nil {
+		return err
+	}
+	if requireNoRefs && len(refs) != 0 {
+		return lifecycleAdmissionConflict("environment still has references")
+	}
+	if expiredRun {
+		unstructured.RemoveNestedField(o.Object, "status", "activeRun")
+	}
+	operation := map[string]any{
+		"id":             q.OperationID,
+		"type":           kind,
+		"phase":          "Quiescing",
+		"expectedEpoch":  epoch,
+		"expectedPodUID": q.ExpectedPodUID,
+		"expectedPVCUID": q.ExpectedPVCUID,
+		"createdAt":      now.Format(time.RFC3339Nano),
+	}
+	setConditionObject(o, "Ready", false, "Quiescing", readyMessage)
+	return unstructured.SetNestedMap(o.Object, operation, "status", "lifecycleOperation")
 }
 
 func lifecycleAdmissionBlocked(o *unstructured.Unstructured, q adminLifecycleRequest, expiredRun bool) bool {
@@ -207,6 +267,10 @@ func exactAdminSubject(o *unstructured.Unstructured, q adminLifecycleRequest) er
 	if err := adminSubject(o, q); err != nil {
 		return err
 	}
+	return exactExecutionIdentity(o, q)
+}
+
+func exactExecutionIdentity(o *unstructured.Unstructured, q adminLifecycleRequest) error {
 	if !epochMatches(o, q.ExpectedEpoch) || textNested(o.Object, "status", "pod", "uid") != q.ExpectedPodUID || textNested(o.Object, "status", "pvc", "uid") != q.ExpectedPVCUID {
 		return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment execution identity changed"}
 	}
@@ -313,25 +377,58 @@ func allDeclaredContainersTerminated[T interface {
 
 // DeleteRetiredEnvironment starts exact deletion of an explicitly retained workspace.
 func (s *Store) DeleteRetiredEnvironment(ctx context.Context, q adminLifecycleRequest) error {
-	if q.ExpectedPVCUID == "" || q.OperationID == "" {
-		return &executionenv.Error{Code: executionenv.CodeInvalidArgument, Message: "exact retained workspace identity is required"}
+	if err := retainedWorkspaceIdentity(q); err != nil {
+		return err
 	}
 	return s.retryAdminStatus(ctx, q, func(o *unstructured.Unstructured) error {
-		if textNested(o.Object, "status", "pvc", "uid") != q.ExpectedPVCUID {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "retained workspace identity changed"}
-		}
-		if existing, found, _ := unstructured.NestedMap(o.Object, "status", "lifecycleOperation"); found {
-			if text(existing, "id") == q.OperationID && text(existing, "type") == deleteRetiredEnvironment {
-				return nil
-			}
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "another lifecycle operation is active"}
-		}
-		refs, err := referenceRecords(o)
-		if err != nil || len(refs) != 0 ||
-			textNested(o.Object, "status", "activeRun", "claimID") != "" ||
-			!conditionTrue(o, "Retired") || !conditionTrue(o, "ExecutorTerminated") {
-			return &executionenv.Error{Code: executionenv.CodeConflict, Message: "environment is not safely retained and unreferenced"}
-		}
-		return unstructured.SetNestedMap(o.Object, map[string]any{"id": q.OperationID, "type": deleteRetiredEnvironment, "phase": "DeletingPVC", "expectedPVCUID": q.ExpectedPVCUID, "createdAt": s.now().Format(time.RFC3339Nano)}, "status", "lifecycleOperation")
+		return admitRetiredDeletion(o, q, s.now())
 	})
+}
+
+func retainedWorkspaceIdentity(q adminLifecycleRequest) error {
+	if q.ExpectedPVCUID == "" || q.OperationID == "" {
+		return &executionenv.Error{
+			Code:    executionenv.CodeInvalidArgument,
+			Message: "exact retained workspace identity is required",
+		}
+	}
+	return nil
+}
+
+// admitRetiredDeletion records workspace deletion on o when it is retired,
+// terminated, idle, and unreferenced, for administrator RPCs and reconciler
+// callers alike; it authorizes no subject and is idempotent per operation.
+func admitRetiredDeletion(
+	o *unstructured.Unstructured,
+	q adminLifecycleRequest,
+	now time.Time,
+) error {
+	if err := retainedWorkspaceIdentity(q); err != nil {
+		return err
+	}
+	if textNested(o.Object, "status", "pvc", "uid") != q.ExpectedPVCUID {
+		return lifecycleAdmissionConflict("retained workspace identity changed")
+	}
+	existing, found, _ := unstructured.NestedMap(o.Object, "status", "lifecycleOperation")
+	if found {
+		if text(existing, "id") == q.OperationID &&
+			text(existing, "type") == deleteRetiredEnvironment {
+			return nil
+		}
+		return lifecycleAdmissionConflict("another lifecycle operation is active")
+	}
+	refs, err := referenceRecords(o)
+	if err != nil || len(refs) != 0 ||
+		textNested(o.Object, "status", "activeRun", "claimID") != "" ||
+		!conditionTrue(o, "Retired") || !conditionTrue(o, "ExecutorTerminated") {
+		return lifecycleAdmissionConflict("environment is not safely retained and unreferenced")
+	}
+	operation := map[string]any{
+		"id":             q.OperationID,
+		"type":           deleteRetiredEnvironment,
+		"phase":          "DeletingPVC",
+		"expectedPVCUID": q.ExpectedPVCUID,
+		"createdAt":      now.Format(time.RFC3339Nano),
+	}
+	return unstructured.SetNestedMap(o.Object, operation, "status", "lifecycleOperation")
 }

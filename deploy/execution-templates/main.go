@@ -21,8 +21,7 @@ func main() {
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 2 && args[0] == "-validate" {
-		_, err := executioncontroller.LoadTemplates(args[1])
-		return err
+		return validate(args[1])
 	}
 	if len(args) != 2 && len(args) != 5 {
 		return fmt.Errorf("usage: execution-templates RECIPE_FILE [WORKLOAD_IMAGE DERIVATIVE_IMAGE INCOMPATIBLE_IMAGE] OUTPUT_FILE; or execution-templates -validate TEMPLATES_FILE")
@@ -47,8 +46,10 @@ func run(args []string, stdout io.Writer) error {
 			return fmt.Errorf("recipe %s requires maxEnvironments", id)
 		}
 		delete(recipe, "maxEnvironments")
-		display := recipe["display"]
-		delete(recipe, "display")
+		entry, err := revisionEntry(id, recipe)
+		if err != nil {
+			return err
+		}
 		// The Kind harness supplies freshly built images for its three controls.
 		if len(args) == 5 {
 			recipe["image"] = args[1]
@@ -71,10 +72,6 @@ func run(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		entry := map[string]any{"execution": recipe}
-		if display != nil {
-			entry["display"] = display
-		}
 		definitions[id] = map[string]any{"default": revision, "maxEnvironments": quota, "revisions": map[string]any{revision: entry}}
 	}
 	output, err := yaml.Marshal(map[string]any{"templates": definitions})
@@ -89,6 +86,55 @@ func run(args []string, stdout io.Writer) error {
 		_, err = fmt.Fprintln(stdout, profiles.DefaultRevision("go"))
 	}
 	return err
+}
+
+// revisionEntry moves revision fields outside the hashed recipe into the entry.
+func revisionEntry(id string, recipe map[string]any) (map[string]any, error) {
+	if err := checkRetention(id, recipe); err != nil {
+		return nil, err
+	}
+	entry := map[string]any{"execution": recipe}
+	for _, field := range []string{"display", "workspaceRetention"} {
+		if value := recipe[field]; value != nil {
+			entry[field] = value
+		}
+		delete(recipe, field)
+	}
+	return entry, nil
+}
+
+// LoadTemplates defaults an explicit empty workspaceRetention; the chart schema rejects it.
+func checkRetention(id string, fields map[string]any) error {
+	if value, ok := fields["workspaceRetention"]; ok && (value == nil || value == "") {
+		return fmt.Errorf("template %s: set workspaceRetention to Retain or Delete, or omit it", id)
+	}
+	return nil
+}
+
+func validate(path string) error {
+	if _, err := executioncontroller.LoadTemplates(path); err != nil {
+		return err
+	}
+	input, err := os.ReadFile(path) // #nosec G703 -- operator-selected values file.
+	if err != nil {
+		return err
+	}
+	var values struct {
+		Templates map[string]struct {
+			Revisions map[string]map[string]any `yaml:"revisions"`
+		} `yaml:"templates"`
+	}
+	if err := yaml.Unmarshal(input, &values); err != nil {
+		return err
+	}
+	for id, template := range values.Templates {
+		for _, revision := range template.Revisions {
+			if err := checkRetention(id, revision); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func writeTemplates(output []byte, path string) (*executioncontroller.Profiles, error) {

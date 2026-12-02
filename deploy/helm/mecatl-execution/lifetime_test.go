@@ -143,9 +143,19 @@ func TestChartTemplateRevisionLifetime(t *testing.T) {
 	}
 	oldDefinition["display"] = map[string]any{"name": "Renamed"}
 	oldDefinition["deprecated"] = true
+	oldDefinition["workspaceRetention"] = "Delete"
 	policy := values(map[string]any{old: oldDefinition, newRevision: map[string]any{"execution": execution(spec)}}, newRevision)
-	if _, err := renderLifetimeWithFile(t, retained, policy); err != nil {
+	rendered, err := renderLifetimeWithFile(t, retained, policy)
+	if err != nil {
 		t.Fatalf("display/policy update rejected: %v", err)
+	}
+	published, _, _ := unstructured.NestedString(
+		rendered["ConfigMap/test-mecatl-execution-templates"],
+		"data",
+		"templates.yaml",
+	)
+	if !strings.Contains(published, "workspaceRetention: Delete") {
+		t.Fatal("retained revision lost its workspaceRetention update")
 	}
 	// The schema bounds namespaces, and the Helm guard bounds flattened keys.
 	metadata := map[string]any{"execution": execution(spec), "display": map[string]any{"extensions": map[string]any{"example.com/catalog": map[string]any{"schema_version": "1", strings.Repeat("x", 240): "opaque"}}}}
@@ -1278,4 +1288,33 @@ func renderLifetimeWithFile(t *testing.T, objects map[string]map[string]any, val
 		result[u.GetKind()+"/"+u.GetName()] = obj
 	}
 	return result, nil
+}
+
+func TestChartTemplateWorkspaceRetention(t *testing.T) {
+	key := "templates.go.revisions." + goFixtureRevision + ".workspaceRetention"
+	for _, value := range []string{"Retain", "Delete"} {
+		objects, err := renderLifetime(t, nil, "--set-string", key+"="+value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cm := objects["ConfigMap/test-mecatl-execution-templates"]
+		content, _, _ := unstructured.NestedString(cm, "data", "templates.yaml")
+		path := filepath.Join(t.TempDir(), "templates.yaml")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := executioncontroller.LoadTemplates(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(content, "workspaceRetention: "+value) ||
+			profiles.DefaultRevision("go") != goFixtureRevision {
+			t.Fatalf("workspaceRetention %s not published under the same revision", value)
+		}
+	}
+	for _, value := range []string{"delete", "Orphan", ""} {
+		if _, err := renderLifetime(t, nil, "--set-string", key+"="+value); err == nil {
+			t.Fatalf("invalid workspaceRetention accepted: %q", value)
+		}
+	}
 }

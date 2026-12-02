@@ -56,6 +56,7 @@ type Profiles struct {
 	// definitions no longer eligible for new bindings.
 	revisions              map[string]map[string]resolvedProfile
 	eligibility            map[string]map[string]TemplatePolicy
+	retention              map[string]map[string]WorkspaceRetention
 	capacityLimit          map[string]int
 	catalog                map[string]map[string]TemplateDisplay
 	executorServiceAccount string

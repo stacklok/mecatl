@@ -12,6 +12,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
@@ -321,4 +322,94 @@ func mustReadTemplate(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return body
+}
+
+const pinnedGoRevision = "v1-7bef3b9ba40dc209f726786d2387aad29ef9bb2524bfc485e0db8bcbb3198e83"
+
+func TestWorkspaceRetentionPolicyLeavesRevisionUnchanged(t *testing.T) {
+	spec := testProfiles().byName["go"].Spec
+	revision := fixtureRevision(t, spec)
+	if revision != pinnedGoRevision {
+		t.Fatalf("canonical revision changed: %s", revision)
+	}
+	for _, tc := range []struct {
+		declared, want WorkspaceRetention
+	}{
+		{"", WorkspaceRetain},
+		{WorkspaceRetain, WorkspaceRetain},
+		{WorkspaceDelete, WorkspaceDelete},
+	} {
+		entries := map[string]TemplateRevision{
+			revision: {Execution: spec, WorkspaceRetention: tc.declared},
+		}
+		p, _ := templateFixture(t, entries, revision)
+		if p.retention["go"][revision] != tc.want || p.DefaultRevision("go") != revision {
+			t.Fatalf("declared %q: retention=%q revision=%s",
+				tc.declared, p.retention["go"][revision], p.DefaultRevision("go"))
+		}
+	}
+}
+
+func TestWorkspaceRetentionRejectsUnknownValues(t *testing.T) {
+	spec := testProfiles().byName["go"].Spec
+	revision := fixtureRevision(t, spec)
+	path := filepath.Join(t.TempDir(), "templates.yaml")
+	for _, value := range []WorkspaceRetention{"delete", "RETAIN", "Orphan", "true"} {
+		entry := TemplateRevision{Execution: spec, WorkspaceRetention: value}
+		file := TemplatesFile{Templates: map[string]TemplateDefinition{"go": {
+			Default:         revision,
+			MaxEnvironments: 1,
+			Revisions:       map[string]TemplateRevision{revision: entry},
+		}}}
+		body, err := yaml.Marshal(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err = LoadTemplates(path)
+		if err == nil || !strings.Contains(err.Error(), "workspaceRetention") {
+			t.Fatalf("workspaceRetention %s: err=%v", value, err)
+		}
+	}
+}
+
+func TestRetainsWorkspaceFailsSafe(t *testing.T) {
+	spec := testProfiles().byName["go"].Spec
+	revision := fixtureRevision(t, spec)
+	load := func(r TemplateRevision) *Profiles {
+		r.Execution = spec
+		def := revision
+		if r.Deprecated || r.Revoked {
+			def = ""
+		}
+		p, _ := templateFixture(t, map[string]TemplateRevision{revision: r}, def)
+		return p
+	}
+	env := lifecycleAdminEnvironment(3, []any{})
+	deleting := load(TemplateRevision{WorkspaceRetention: WorkspaceDelete, Deprecated: true})
+	retaining := load(TemplateRevision{WorkspaceRetention: WorkspaceRetain})
+	revoked := load(TemplateRevision{WorkspaceRetention: WorkspaceDelete, Revoked: true})
+	mismatched := env.DeepCopy()
+	_ = unstructured.SetNestedField(mismatched.Object, "sha256:other", "spec", "templateDigest")
+	missing := env.DeepCopy()
+	_ = unstructured.SetNestedField(missing.Object, "other", "spec", "templateID")
+	for name, tc := range map[string]struct {
+		profiles *Profiles
+		env      *unstructured.Unstructured
+		want     bool
+	}{
+		"delete":           {deleting, env, false},
+		"retain":           {retaining, env, true},
+		"absent":           {load(TemplateRevision{}), env, true},
+		"revoked delete":   {revoked, env, true},
+		"digest mismatch":  {deleting, mismatched, true},
+		"missing revision": {deleting, missing, true},
+		"nil catalog":      {nil, env, true},
+	} {
+		if got := tc.profiles.retainsWorkspace(tc.env); got != tc.want {
+			t.Fatalf("%s: retainsWorkspace=%v, want %v", name, got, tc.want)
+		}
+	}
 }
