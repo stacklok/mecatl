@@ -3,14 +3,16 @@ package conformance
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
-// scheduleID is the schedule the cases name, and runHost the host session
-// of its run.
+// scheduleID is the schedule the cases name, setupID a setup of it, and
+// runHost the host session of its run.
 const (
 	scheduleID = "sch-nightly-7"
+	setupID    = "su_1"
 	runHost    = "hostRun57"
 )
 
@@ -51,7 +53,7 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 		}
 		_, err := svc.OpenSession(ctx, runRequest(scheduleID, alice))
 		wantError(t, "OpenSession of a deleted schedule's run", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
-		_, err = svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: "su_1", Owner: alice})
+		_, err = svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: setupID, Owner: alice})
 		wantError(t, "CompleteScheduleSetup of a deleted schedule", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
 	})
 
@@ -71,7 +73,7 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 	t.Run("a setup that is not pending does not complete", func(t *testing.T) {
 		svc := factory(t)
 		_, err := svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{
-			ScheduleID: scheduleID, SetupID: "su_1", Owner: alice, ListedServers: []string{"github"},
+			ScheduleID: scheduleID, SetupID: setupID, Owner: alice, ListedServers: []string{"github"},
 		})
 		wantError(t, "CompleteScheduleSetup", err, identitybroker.CodeFailedPrecondition, "")
 		if s := find(t, svc); s.Grant != nil {
@@ -86,7 +88,7 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 // requests.
 func invalidScheduleRequests(t *testing.T, svc identitybroker.Service) {
 	ctx := context.Background()
-	valid := identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: "su_1", Owner: alice, ListedServers: []string{"github"}}
+	valid := identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: setupID, Owner: alice, ListedServers: []string{"github"}}
 	for name, mutate := range map[string]func(*identitybroker.CompleteScheduleSetupRequest){
 		"no schedule":          func(r *identitybroker.CompleteScheduleSetupRequest) { r.ScheduleID = "" },
 		"no setup":             func(r *identitybroker.CompleteScheduleSetupRequest) { r.SetupID = "" },
@@ -103,8 +105,20 @@ func invalidScheduleRequests(t *testing.T, svc identitybroker.Service) {
 	wantError(t, "FindSchedule with no schedule", err, identitybroker.CodeInvalidArgument, "")
 	err = svc.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: "sch 7"})
 	wantError(t, "RevokeSchedule with a spaced schedule", err, identitybroker.CodeInvalidArgument, "")
-	_, err = svc.OpenSession(ctx, identitybroker.OpenSessionRequest{Owner: alice, ScheduleID: scheduleID, SetupID: "su_1", HostSessionID: runHost})
+	_, err = svc.OpenSession(ctx, identitybroker.OpenSessionRequest{Owner: alice, ScheduleID: scheduleID, SetupID: setupID, HostSessionID: runHost})
 	wantError(t, "OpenSession of a setup naming a host session", err, identitybroker.CodeInvalidArgument, "")
+	digest := identitybroker.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"}
+	_, err = svc.OpenSession(ctx, identitybroker.OpenSessionRequest{Owner: alice, ScheduleID: scheduleID, SetupID: setupID, Digest: digest})
+	wantError(t, "OpenSession of a setup with a digest", err, identitybroker.CodeInvalidArgument, "")
+	run := runRequest(scheduleID, alice)
+	run.Digest = identitybroker.ScheduleDigest{Value: digest.Value}
+	_, err = svc.OpenSession(ctx, run)
+	wantError(t, "OpenSession of a run with a digest without a version", err, identitybroker.CodeInvalidArgument, "")
+	_, err = svc.BeginScheduleSetup(ctx, identitybroker.BeginScheduleSetupRequest{
+		ScheduleID: scheduleID, Owner: alice, AccessToken: identitybroker.NewToken("token"),
+		Horizon: time.Now().Add(time.Hour), Definition: MainDefinition,
+	})
+	wantError(t, "BeginScheduleSetup without a digest", err, identitybroker.CodeInvalidArgument, "")
 }
 
 // unsetScheduleRun checks that a run of a schedule svc never set up opens

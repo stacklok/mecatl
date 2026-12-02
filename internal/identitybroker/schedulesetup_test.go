@@ -16,6 +16,10 @@ import (
 
 const testSchedule = "sch-nightly-7"
 
+// testDigest is testSchedule's digest as the tests set it up, and as its
+// runs carry it.
+var testDigest = identitybroker.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"}
+
 // begin begins setting testSchedule up for user, with a fresh access token
 // signed in as user and horizon.
 func (f *openFixture) begin(t *testing.T, user string, horizon time.Time) (identitybroker.ScheduleSetup, error) {
@@ -24,8 +28,12 @@ func (f *openFixture) begin(t *testing.T, user string, horizon time.Time) (ident
 }
 
 func (f *openFixture) beginWith(owner identitybroker.Owner, token identitybroker.Token, horizon time.Time) (identitybroker.ScheduleSetup, error) {
+	return f.beginDigest(owner, token, horizon, testDigest)
+}
+
+func (f *openFixture) beginDigest(owner identitybroker.Owner, token identitybroker.Token, horizon time.Time, digest identitybroker.ScheduleDigest) (identitybroker.ScheduleSetup, error) {
 	return f.b.BeginScheduleSetup(context.Background(), testWorkload, identitybroker.BeginScheduleSetupRequest{
-		ScheduleID: testSchedule, Owner: owner, AccessToken: token, Horizon: horizon, Definition: conformance.MainDefinition,
+		ScheduleID: testSchedule, Owner: owner, AccessToken: token, Horizon: horizon, Definition: conformance.MainDefinition, Digest: digest,
 	})
 }
 
@@ -163,7 +171,7 @@ func TestScheduleSetupRefusesBeforeCallingAS1(t *testing.T) {
 				definition = conformance.MainDefinition
 			}
 			_, err := f.b.BeginScheduleSetup(context.Background(), testWorkload, identitybroker.BeginScheduleSetupRequest{
-				ScheduleID: testSchedule, Owner: tc.owner, AccessToken: token, Horizon: f.clock.Now().Add(horizon), Definition: definition,
+				ScheduleID: testSchedule, Owner: tc.owner, AccessToken: token, Horizon: f.clock.Now().Add(horizon), Definition: definition, Digest: testDigest,
 			})
 			wantError(t, err, tc.code, tc.reason, token)
 			if f.called() != before {
@@ -382,14 +390,18 @@ func holding(token identitybroker.Token) func(identitybroker.TokenExchange) bool
 	return func(req identitybroker.TokenExchange) bool { return req.SubjectToken == token }
 }
 
-// TestScheduleSetupRefusesAScheduleChangedDuringIt: a schedule revoked
-// without a deletion, as when it changes, while AS-1 converts a setup's
-// token refuses that setup, which was begun for the schedule as it was,
-// whether or not the schedule held anything; setting it up again succeeds.
-func TestScheduleSetupRefusesAScheduleChangedDuringIt(t *testing.T) {
+// TestScheduleChangedDuringSetupIsRefusedAtItsFirstRun: a schedule edited
+// while AS-1 converts a setup's token is set up with the digest the setup
+// began with, so its first run, whose digest is the edited schedule's, is
+// refused with setup_required before AS-1 is called, whether or not the
+// schedule held a grant; setting it up again with the edited digest lets
+// its runs open.
+func TestScheduleChangedDuringSetupIsRefusedAtItsFirstRun(t *testing.T) {
+	edited := identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"}
 	for name, setUp := range map[string]bool{"never set up": false, "set up": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newOpenFixture(t)
+			alice := f.owner(identityharness.Alice)
 			token := f.token(t, identityharness.Alice)
 			gate := f.gate(t, holding(token))
 			if setUp {
@@ -397,17 +409,39 @@ func TestScheduleSetupRefusesAScheduleChangedDuringIt(t *testing.T) {
 			}
 
 			done := make(chan error, 1)
+			var setup identitybroker.ScheduleSetup
 			go func() {
-				_, err := f.beginWith(f.owner(identityharness.Alice), token, f.clock.Now().Add(time.Hour))
+				var err error
+				setup, err = f.beginWith(alice, token, f.clock.Now().Add(time.Hour))
 				done <- err
 			}()
 			receive(t, gate.entered)
-			f.revoke(t, false)
+			// mecak8s edits the schedule: the broker sees nothing of it.
 			gate.release <- struct{}{}
-			wantError(t, receive(t, done), identitybroker.CodeFailedPrecondition, "", token)
-			wantNothingHeld(t, f)
+			if err := receive(t, done); err != nil {
+				t.Fatalf("BeginScheduleSetup: %v", err)
+			}
+			if _, err := f.complete(setup.SetupID, alice, "github"); err != nil {
+				t.Fatalf("CompleteScheduleSetup: %v", err)
+			}
 
-			f.mustBegin(t, identityharness.Alice)
+			before := f.called()
+			_, err := openRunDigest(f.b, testSchedule, alice, edited)
+			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+			if f.called() != before {
+				t.Fatalf("AS-1 saw %+v, want %+v", f.called(), before)
+			}
+
+			again, err := f.beginDigest(alice, f.token(t, identityharness.Alice), f.clock.Now().Add(time.Hour), edited)
+			if err != nil {
+				t.Fatalf("BeginScheduleSetup: %v", err)
+			}
+			if _, err := f.complete(again.SetupID, alice, "github"); err != nil {
+				t.Fatalf("CompleteScheduleSetup: %v", err)
+			}
+			if s, err := openRunDigest(f.b, testSchedule, alice, edited); err != nil || !s.HoldsRefreshToken {
+				t.Fatalf("OpenSession = %+v, %v; want the run of the schedule set up again", s, err)
+			}
 		})
 	}
 }
@@ -511,7 +545,7 @@ func TestScheduleSetupNeedsAnAuthServer(t *testing.T) {
 	b := newBroker(t)
 	_, err := b.BeginScheduleSetup(context.Background(), testWorkload, identitybroker.BeginScheduleSetupRequest{
 		ScheduleID: testSchedule, Owner: testOwner, AccessToken: identitybroker.NewToken("token"),
-		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition,
+		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition, Digest: testDigest,
 	})
 	wantError(t, err, identitybroker.CodeInternal, "")
 }

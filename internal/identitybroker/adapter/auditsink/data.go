@@ -100,10 +100,24 @@ type scheduleSetupData struct {
 	Renewal        bool        `json:"renewal"`
 	ReplacedRecord string      `json:"replaced_record,omitempty"`
 	Definition     *definition `json:"definition,omitempty"`
+	Digest         *digest     `json:"digest,omitempty"`
 	Ceiling        string      `json:"ceiling,omitempty"`
 	LeftOut        []string    `json:"left_out,omitempty"`
 	Horizon        *time.Time  `json:"horizon,omitempty"`
 	SourceJTI      string      `json:"source_jti,omitempty"`
+}
+
+// digest is a schedule's digest and the version it was computed under.
+type digest struct {
+	Version string `json:"version"`
+	Value   string `json:"value"`
+}
+
+func digestRef(d ib.ScheduleDigest) *digest {
+	if d == (ib.ScheduleDigest{}) {
+		return nil
+	}
+	return &digest{Version: d.Version, Value: d.Value}
 }
 
 type scheduleRevokedData struct {
@@ -371,7 +385,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.ScheduleSetupRecord:
 		v = scheduleSetupData{
 			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
-			Definition: definitionRef(r.Definition), Ceiling: r.Ceiling, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
+			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Ceiling: r.Ceiling, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
 		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup}

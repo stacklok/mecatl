@@ -102,6 +102,7 @@ func scheduleSetup() *ib.ScheduleSetupRecord {
 		RecordHeader: ib.RecordHeader{AuditID: "rec_renewal", Type: ib.TypeScheduleSetup, At: at, Outcome: ib.OutcomeSuccess},
 		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
 		Renewal: true, ReplacedRecord: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+		Digest:  ib.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
 		Ceiling: "github", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
@@ -462,7 +463,7 @@ var dataKeys = map[string][]string{
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
-	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "ceiling", "left_out", "horizon", "source_jti"},
+	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "ceiling", "left_out", "horizon", "source_jti"},
 	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "pending_setup_id"},
 }
 
@@ -647,7 +648,8 @@ func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 			}
 		}
 		if data["schedule_id"] != "sch-nightly-7" || data["ceiling"] != "github" || data["source_jti"] != "jti-setup" ||
-			data["horizon"] == nil || data["definition"] == nil || fmt.Sprint(data["left_out"]) != "[calendar]" {
+			data["horizon"] == nil || data["definition"] == nil || fmt.Sprint(data["left_out"]) != "[calendar]" ||
+			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" {
 			t.Errorf("data %v", data)
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "verified" || ev.Subjects[ib.SubjectUserID] != user.Subject {

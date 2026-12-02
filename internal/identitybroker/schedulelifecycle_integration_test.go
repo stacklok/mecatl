@@ -21,7 +21,7 @@ func (f *harnessFixture) beginSetup(t *testing.T, user string) identitybroker.Sc
 	t.Helper()
 	setup, err := f.b.BeginScheduleSetup(context.Background(), testWorkload, identitybroker.BeginScheduleSetupRequest{
 		ScheduleID: testSchedule, Owner: f.owner(user), AccessToken: identitybroker.NewToken(f.accessToken(user)),
-		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition,
+		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition, Digest: testDigest,
 	})
 	if err != nil {
 		t.Fatalf("BeginScheduleSetup: %v", err)
@@ -47,7 +47,7 @@ func (f *harnessFixture) completeSetup(t *testing.T, setup identitybroker.Schedu
 func (f *harnessFixture) startRun(t *testing.T, host string) (identitybroker.Session, identitybroker.Registration) {
 	t.Helper()
 	s, err := f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
-		HostSessionID: host, Incarnation: incarnationOf(host), Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule,
+		HostSessionID: host, Incarnation: incarnationOf(host), Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule, Digest: testDigest,
 	})
 	if err != nil || !s.HoldsRefreshToken {
 		t.Fatalf("OpenSession(%s) = %+v, %v; want a run holding a grant", host, s, err)
@@ -200,8 +200,8 @@ func TestScheduleRenewalAgainstAS1(t *testing.T) {
 
 // TestScheduleEndsAgainstAS1: a deleted schedule's next run fails with
 // schedule_ended before AS-1 is called while a run already open keeps
-// working; a changed schedule's runs open without a grant and their calls
-// fail with no_grant; and a grant AS-1 revoked fails the next run with
+// working; a schedule revoked without a deletion opens its runs without a
+// grant and their calls fail with no_grant; and a grant AS-1 revoked fails the next run with
 // setup_required.
 func TestScheduleEndsAgainstAS1(t *testing.T) {
 	ctx := context.Background()
@@ -213,7 +213,7 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 	}
 	openNext := func(f *harnessFixture) (identitybroker.Session, error) {
 		return f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{
-			HostSessionID: "hostRun60", Incarnation: incarnationOf("hostRun60"), Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule,
+			HostSessionID: "hostRun60", Incarnation: incarnationOf("hostRun60"), Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule, Digest: testDigest,
 		})
 	}
 
@@ -233,7 +233,7 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 			t.Fatalf("the run already open: AuthorizeCall = %v", err)
 		}
 	})
-	t.Run("changed", func(t *testing.T) {
+	t.Run("revoked", func(t *testing.T) {
 		f := setUp(t)
 		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
 			t.Fatalf("RevokeSchedule: %v", err)

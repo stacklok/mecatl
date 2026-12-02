@@ -447,6 +447,9 @@ type ScheduleSetupRecord struct {
 	ReplacedRecord string
 	// Definition is the definition the schedule runs.
 	Definition DefinitionRef
+	// Digest is the schedule's digest the setup stores, with its version,
+	// which a run's open must carry.
+	Digest ScheduleDigest
 	// Ceiling is the schedule's ceiling in Ceiling.String's form, and LeftOut
 	// the servers of the definition's ceiling that listed no real tools at
 	// setup, sorted; both empty for a refusal.

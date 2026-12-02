@@ -884,6 +884,7 @@ func TestHostedAS1CapsScheduleGrantsAtTheConfiguredMaximum(t *testing.T) {
 	setup, err := g.built.IdentityBroker.BeginScheduleSetup(t.Context(), identitybroker.BeginScheduleSetupRequest{
 		ScheduleID: "sch-nightly-7", Owner: g.owner(), AccessToken: g.access,
 		Horizon: before.Add(24 * time.Hour), Definition: builtinMainRef(),
+		Digest: identitybroker.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
 	})
 	after := time.Now()
 	if err != nil {

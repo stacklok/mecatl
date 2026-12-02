@@ -14,10 +14,11 @@ import (
 // calling AS-1, so the token is not spent; it then converts the token at AS-1
 // as session open does, for a grant that issues only refresh tokens and
 // expires at req.Horizon or AS-1's cap, and checks the echo the same way.
-// Its result is held as the schedule's pending setup, which replaces an
-// earlier one, closing that one's listing session, and leaves a stored grant
-// in use; a schedule revoked while AS-1 converted the token, as when it
-// changed, is refused with CodeFailedPrecondition.
+// Its result is held, with req.Digest, as the schedule's pending setup, which
+// replaces an earlier one, closing that one's listing session, and leaves a
+// stored grant in use. A schedule that changed while AS-1 converted the token
+// needs no check here: its digest differs from req.Digest, so its runs are
+// refused once the setup completes.
 //
 // A refusal is recorded, not waited for; a begun setup is recorded when it
 // completes.
@@ -31,7 +32,7 @@ func (b *Broker) BeginScheduleSetup(ctx context.Context, workload Workload, req 
 	if err != nil {
 		rec := &ScheduleSetupRecord{
 			RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload,
-			ScheduleID: req.ScheduleID, ReportedOwner: req.Owner, Definition: req.Definition,
+			ScheduleID: req.ScheduleID, ReportedOwner: req.Owner, Definition: req.Definition, Digest: req.Digest,
 		}
 		if claims, ok := readAccessToken(req.AccessToken); ok {
 			rec.SourceJTI = claims.jti
@@ -104,7 +105,7 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		grant: scheduleGrant{
 			refreshToken: res.RefreshToken, horizon: res.Grants[0].ExpiresAt, sourceJTI: claims.jti,
 			user:       User{Owner: claims.owner, Issuer: claims.iss, Subject: claims.sub, ClientID: claims.clientID},
-			definition: req.Definition,
+			definition: req.Definition, digest: req.Digest,
 		},
 		expiresAt: now.Add(pendingSetupLifetime),
 	}
@@ -115,10 +116,6 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		// while AS-1 converted the token.
 		if err := checkScheduleOwner(*s, req.Owner); err != nil {
 			return err
-		}
-		// Or changed: the owner set it up for what it was before.
-		if s.revocations != loaded.revocations {
-			return NewError(CodeFailedPrecondition, "", "the schedule changed during the setup; set it up again")
 		}
 		if s.pending != nil {
 			replaced = s.pending.id
@@ -193,7 +190,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		return refuse(NewError(CodeFailedPrecondition, "", "the schedule has no pending setup with this ID"))
 	}
 	g := p.grant
-	rec.Definition, rec.SourceJTI = g.definition, g.sourceJTI
+	rec.Definition, rec.Digest, rec.SourceJTI = g.definition, g.digest, g.sourceJTI
 	def, ok := b.definitions[g.definition]
 	if !ok {
 		return refuse(NewError(CodePermissionDenied, "", "the definition is not one the broker loaded"))
@@ -279,9 +276,8 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 
 // RevokeSchedule implements Core: it drops the schedule's stored grant and
 // pending setup, closing the pending setup's listing session, and, for a
-// deleted schedule, marks it ended. A setup begun before the revocation is
-// refused when it would store its grant. Runs already open keep the refresh
-// tokens they hold. Revoking a schedule the broker holds nothing for
+// deleted schedule, marks it ended. Runs already open keep the refresh tokens
+// they hold. Revoking a schedule the broker holds nothing for
 // succeeds, and a deletion marks it ended all the same.
 // The revocation is recorded and, as a close, takes effect whether or not
 // its record is accepted.
@@ -305,7 +301,6 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 			rec.PendingSetup = s.pending.id
 		}
 		s.grant, s.pending = nil, nil
-		s.revocations, s.revokedAt = s.revocations+1, now
 		if req.Deleted && s.ended == "" {
 			s.ended, s.endedAt = ReasonScheduleEnded, now
 		}

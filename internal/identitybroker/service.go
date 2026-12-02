@@ -130,6 +130,10 @@ type Service interface {
 	//     with none, as an open without an access token does, and its gateway
 	//     calls fail with ReasonNoGrant; for a setup's session, a setup that
 	//     is not pending: CodeFailedPrecondition;
+	//   - for a run, a digest (OpenSessionRequest.Digest) other than the one
+	//     the schedule's setup stored, its version included:
+	//     CodeFailedPrecondition, ReasonSetupRequired; so is a repeated open
+	//     of a run's session with another digest than the one it opened with;
 	//   - a grant past its horizon: CodeFailedPrecondition,
 	//     ReasonSetupRequired.
 	// The grant is then exchanged at AS-1 for the session's refresh token,
@@ -287,10 +291,12 @@ type Service interface {
 	//     schedule: CodeUnauthenticated, ReasonTokenUsed.
 	// The exchange then fails as OpenSession's does, and an answer that does
 	// not match the request or cannot be decoded with CodeInternal; a failed
-	// setup leaves the schedule as it was. A schedule revoked while AS-1
-	// converted the token, as when it changed, fails the setup with
-	// CodeFailedPrecondition, and the client sets it up again. A broker that
-	// converts no access tokens fails every setup with CodeInternal.
+	// setup leaves the schedule as it was. A schedule deleted, or set up by
+	// another owner, while AS-1 converted the token fails the setup as the
+	// checks above would. One changed meanwhile is set up with the digest
+	// req carries, so its runs, whose digest differs, are refused with
+	// ReasonSetupRequired. A broker that converts no access tokens fails
+	// every setup with CodeInternal.
 	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
 	// CompleteScheduleSetup completes a setup or renewal begun, once its
 	// listing session has listed the definition's gateway servers. The
@@ -318,9 +324,8 @@ type Service interface {
 	// that is not pending succeeds.
 	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
 	// RevokeSchedule drops a schedule's stored grant and pending setup, so
-	// no new run uses them, closes the pending setup's listing session, and
-	// fails a setup whose exchange is under way; runs already open keep their
-	// own refresh tokens.
+	// no new run uses them, and closes the pending setup's listing session;
+	// runs already open keep their own refresh tokens.
 	// For a deleted schedule it also marks the schedule ended, so a setup
 	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
 	// succeeds whatever the broker holds for the schedule, and is recorded
@@ -397,6 +402,39 @@ type OpenSessionRequest struct {
 	// incarnation, and the broker allocates both, which Session returns for
 	// the root instance to register with.
 	SetupID string
+	// Digest is a run's digest of its schedule as it stands, computed under
+	// the version the schedule's setup recorded. When the schedule holds a
+	// stored grant, it must equal the digest that setup stored, or the run is
+	// refused with ReasonSetupRequired; a schedule holding none opens without
+	// one whatever the digest. It is zero for a setup's session, whose setup
+	// carries its own.
+	Digest ScheduleDigest
+}
+
+// ScheduleDigest is mecak8s's digest of the schedule fields that decide what
+// a run does (credentials-and-lifecycle.md, "Schedule setup"). The broker
+// treats it as opaque and only compares it: mecak8s owns its fields and
+// encoding, and Version names them, so a schedule is compared under the
+// version it was set up with.
+type ScheduleDigest struct {
+	Version string
+	Value   string
+}
+
+// maxScheduleDigestBytes bounds a ScheduleDigest's version and value each,
+// so a digest the broker records stays small.
+const maxScheduleDigestBytes = 256
+
+// validate reports whether d is a digest the broker accepts: a version and a
+// value, each non-empty printable text without spaces of at most
+// maxScheduleDigestBytes.
+func (d ScheduleDigest) validate() error {
+	for _, s := range []string{d.Version, d.Value} {
+		if !isToken(s) || len(s) > maxScheduleDigestBytes {
+			return invalid(fmt.Sprintf("a schedule digest's version and value must be non-empty printable text without spaces, at most %d bytes each", maxScheduleDigestBytes))
+		}
+	}
+	return nil
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
@@ -408,6 +446,14 @@ func (r OpenSessionRequest) Validate() error {
 		}
 		if !r.AccessToken.IsZero() {
 			return invalid("an open names a schedule or carries an access token, not both")
+		}
+	}
+	if r.Digest != (ScheduleDigest{}) {
+		if r.ScheduleID == "" || r.SetupID != "" {
+			return invalid("only a scheduled run's open carries a schedule digest")
+		}
+		if err := r.Digest.validate(); err != nil {
+			return err
 		}
 	}
 	if r.SetupID != "" {
@@ -938,6 +984,11 @@ type BeginScheduleSetupRequest struct {
 	// Definition is the definition the schedule runs, exactly one the broker
 	// loaded, such as the built-in system/main at its loaded revision.
 	Definition DefinitionRef
+	// Digest is the schedule's digest as the owner sets it up. Completing
+	// the setup stores it with the grant, and each run's open must carry it
+	// (OpenSessionRequest.Digest), so a schedule changed since, during this
+	// setup included, needs setup again.
+	Digest ScheduleDigest
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
@@ -958,7 +1009,7 @@ func (r BeginScheduleSetupRequest) Validate() error {
 	if err := r.Definition.validate(); err != nil {
 		return invalid("definition " + err.Error())
 	}
-	return nil
+	return r.Digest.validate()
 }
 
 // ScheduleSetup is a setup or renewal begun and not yet completed. Its grant
@@ -1039,9 +1090,10 @@ type RevokeScheduleRequest struct {
 	ScheduleID string
 	// Deleted reports that the schedule was deleted. The broker then marks
 	// it ended, so a setup or run open already under way fails with
-	// ReasonScheduleEnded. Otherwise, as when the schedule's prompt, trigger,
-	// mode, or whether its runs may change things changes, the schedule
-	// holds no grant until it is set up again.
+	// ReasonScheduleEnded. Otherwise, as when its owner revokes it, the
+	// schedule holds no grant until it is set up again. A schedule that
+	// changes need not be revoked: its digest changes, so its runs are
+	// refused until it is set up again.
 	Deleted bool
 }
 

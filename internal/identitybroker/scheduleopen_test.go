@@ -53,10 +53,14 @@ func (f *openFixture) setUp(t *testing.T, user string, horizon time.Time) identi
 	return done
 }
 
-// openRun opens a run of schedule for owner on runHost.
+// openRun opens a run of schedule for owner on runHost, carrying testDigest.
 func openRun(b *identitybroker.Broker, schedule string, owner identitybroker.Owner) (identitybroker.Session, error) {
+	return openRunDigest(b, schedule, owner, testDigest)
+}
+
+func openRunDigest(b *identitybroker.Broker, schedule string, owner identitybroker.Owner, digest identitybroker.ScheduleDigest) (identitybroker.Session, error) {
 	return b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
-		HostSessionID: runHost, Incarnation: runIncarnation, Owner: owner, ScheduleID: schedule,
+		HostSessionID: runHost, Incarnation: runIncarnation, Owner: owner, ScheduleID: schedule, Digest: digest,
 	})
 }
 
@@ -130,6 +134,13 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {
 				t.Fatalf("repeated open record %+v, want it already open with the same facts", last[len(last)-1])
 			}
+			// One repeated after the schedule changed is refused, and leaves
+			// the run's session as it was.
+			_, err = openRunDigest(f.b, testSchedule, alice, identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"})
+			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+			if again, err := openRun(f.b, testSchedule, alice); err != nil || again != s {
+				t.Fatalf("open after the refused one = %+v, %v; want the run's session", again, err)
+			}
 			// Neither a user's open nor another schedule's opens the run's
 			// session.
 			_, err = f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
@@ -156,10 +167,29 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(t *testing.T, f *scheduleFixture)
 		owner   string
+		digest  *identitybroker.ScheduleDigest // testDigest when nil
 		code    identitybroker.Code
 		reason  identitybroker.Reason
 	}{
 		"another owner": {owner: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
+		"another owner and another digest": {
+			owner: identityharness.Bob, digest: &identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"},
+			code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch,
+		},
+		// The schedule changed since setup.
+		"another digest value": {
+			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"},
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+		},
+		// The run's digest was computed under another version than setup's.
+		"another digest version": {
+			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{Version: "2", Value: testDigest.Value},
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+		},
+		"no digest": {
+			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{},
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+		},
 		"another owner of a deleted schedule": {
 			prepare: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, owner: identityharness.Bob,
 			code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch,
@@ -184,7 +214,11 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 				tc.prepare(t, f)
 			}
 			before := f.called()
-			_, err := openRun(f.b, testSchedule, f.owner(tc.owner))
+			digest := testDigest
+			if tc.digest != nil {
+				digest = *tc.digest
+			}
+			_, err := openRunDigest(f.b, testSchedule, f.owner(tc.owner), digest)
 			wantError(t, err, tc.code, tc.reason)
 			if f.called() != before {
 				t.Fatalf("AS-1 saw %+v, want %+v", f.called(), before)
@@ -201,13 +235,14 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 
 // TestScheduledRunWithoutAGrantOpensWithoutOne: a run of a schedule that
 // holds no stored grant, as one never set up or with only a setup pending,
-// opens as a tokenless open does, without calling AS-1, and says so.
+// opens as a tokenless open does, without calling AS-1 and whatever digest
+// it carries, and says so.
 func TestScheduledRunWithoutAGrantOpensWithoutOne(t *testing.T) {
 	f := newScheduleFixture(t)
 	alice := f.owner(identityharness.Alice)
 	f.mustBegin(t, identityharness.Alice) // a pending setup is never used for runs
 	before := f.called()
-	s, err := openRun(f.b, testSchedule, alice)
+	s, err := openRunDigest(f.b, testSchedule, alice, identitybroker.ScheduleDigest{})
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
@@ -612,16 +647,25 @@ func TestSetupListingSessionOnlyLists(t *testing.T) {
 }
 
 // TestOpenSessionScheduleRequestValidation: an open names a schedule or
-// carries an access token, and a setup's open names no host session.
+// carries an access token, a setup's open names no host session, and only a
+// run's open carries a digest, whole and bounded.
 func TestOpenSessionScheduleRequestValidation(t *testing.T) {
-	valid := identitybroker.OpenSessionRequest{HostSessionID: runHost, Incarnation: runIncarnation, Owner: testOwner, ScheduleID: testSchedule}
+	valid := identitybroker.OpenSessionRequest{HostSessionID: runHost, Incarnation: runIncarnation, Owner: testOwner, ScheduleID: testSchedule, Digest: testDigest}
 	for name, edit := range map[string]func(*identitybroker.OpenSessionRequest){
 		"a schedule and an access token": func(r *identitybroker.OpenSessionRequest) { r.AccessToken = identitybroker.NewToken("t") },
 		"a setup without a schedule": func(r *identitybroker.OpenSessionRequest) {
-			r.ScheduleID, r.HostSessionID, r.Incarnation, r.SetupID = "", "", "", "su_1"
+			r.ScheduleID, r.HostSessionID, r.Incarnation, r.SetupID, r.Digest = "", "", "", "su_1", identitybroker.ScheduleDigest{}
 		},
 		"a setup naming a host session": func(r *identitybroker.OpenSessionRequest) { r.SetupID = "su_1" },
 		"a blank schedule ID":           func(r *identitybroker.OpenSessionRequest) { r.ScheduleID = " " },
+		"a digest without a schedule":   func(r *identitybroker.OpenSessionRequest) { r.ScheduleID = "" },
+		"a setup with a digest": func(r *identitybroker.OpenSessionRequest) {
+			r.HostSessionID, r.Incarnation, r.SetupID = "", "", "su_1"
+		},
+		"a digest without a version": func(r *identitybroker.OpenSessionRequest) { r.Digest.Version = "" },
+		"a digest without a value":   func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = "" },
+		"a spaced digest":            func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = "sha256 abc" },
+		"an overlong digest":         func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = strings.Repeat("a", 257) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := valid
@@ -638,5 +682,10 @@ func TestOpenSessionScheduleRequestValidation(t *testing.T) {
 	}
 	if err := setup.Validate(); err != nil {
 		t.Fatalf("Validate(setup) = %v", err)
+	}
+	// A run of a schedule mecak8s holds no digest for carries none.
+	valid.Digest = identitybroker.ScheduleDigest{}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("Validate(run without a digest) = %v", err)
 	}
 }

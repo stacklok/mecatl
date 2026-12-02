@@ -23,6 +23,9 @@ type sessionSchedule struct {
 	granted bool
 	// definition is the definition the schedule runs, as setup named it.
 	definition DefinitionRef
+	// digest is the schedule's digest the run opened with; zero for a
+	// setup's session.
+	digest ScheduleDigest
 	// ceiling is the schedule's ceiling; zero for a setup's session, whose
 	// schedule has none yet.
 	ceiling Ceiling
@@ -62,7 +65,9 @@ func (s *brokerSession) scheduleConsent() *ScheduleConsent {
 // "Scheduled-run session open"), for one of its runs or for its setup's own
 // listing, after checkOpenLocked returned s, the host session's open
 // session, which currentSessionLocked returns only when the same schedule
-// opened it. Such a session is returned as it is. Otherwise the broker's
+// opened it. Such a session is returned as it is, unless it is a run's opened
+// from a grant and req carries another digest than it opened with
+// (ReasonSetupRequired). Otherwise the broker's
 // checks run in the design's order, none calling AS-1 (scheduleGrant), a new
 // session is paired, and the schedule's grant is exchanged at AS-1 for the
 // session's refresh token, a child grant that issues only ID-JAGs and ends
@@ -82,6 +87,11 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	t := b.sessions
 	rec.Schedule = &ScheduleConsent{ScheduleID: req.ScheduleID, SetupID: req.SetupID}
 	if s != nil {
+		// A run repeating its open after the schedule changed would run the
+		// changed schedule on the grant set up for the old one.
+		if sc := s.schedule; sc.granted && s.SetupID == "" && sc.digest != req.Digest {
+			return s, nil, ReasonError(ReasonSetupRequired, "the schedule changed since the run's session opened; its owner must set it up again")
+		}
 		rec.Kind, rec.Schedule = OpenScheduleAlreadyOpen, s.scheduleConsent()
 		rec.setSessionUser(s)
 		return s, nil, nil
@@ -106,7 +116,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	*s.schedule = sessionSchedule{owner: st.owner, granted: true, definition: g.definition, horizon: g.horizon, grantRecord: g.record}
 	sent := ExchangeGrant{Type: ExchangeGrantType, IssuableTokenTypes: []string{TokenTypeIDJAG}}
 	if req.SetupID == "" {
-		s.schedule.ceiling = g.ceiling
+		s.schedule.ceiling, s.schedule.digest = g.ceiling, g.digest
 	} else {
 		// A setup's session ends no later than the setup would lapse.
 		sent.ExpiresAt = st.pending.expiresAt
@@ -152,9 +162,10 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 // schedule recorded for another owner); the schedule has not ended (its
 // reason, ReasonScheduleEnded after a deletion); for a run, the stored
 // grant, nil when the schedule holds none, or, for a setup's session, the
-// pending setup req.SetupID; and its horizon has not passed (pastHorizon;
-// ReasonSetupRequired: the owner renews it). A pending setup is never used
-// for a run.
+// pending setup req.SetupID; for a run, req.Digest is the digest stored with
+// the grant (ReasonSetupRequired: the schedule changed since setup); and the
+// grant's horizon has not passed (pastHorizon; ReasonSetupRequired: the owner
+// renews it). A pending setup is never used for a run.
 func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (*scheduleGrant, error) {
 	switch {
 	case st.owner == (Owner{}) || st.owner == req.Owner:
@@ -170,6 +181,8 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 	switch {
 	case req.SetupID == "" && st.grant == nil:
 		return nil, nil
+	case req.SetupID == "" && st.grant.digest != req.Digest:
+		return nil, ReasonError(ReasonSetupRequired, "the schedule changed since setup; its owner must set it up again")
 	case req.SetupID == "":
 		g = st.grant
 	case st.pending == nil || st.pending.id != req.SetupID:

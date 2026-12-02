@@ -62,7 +62,7 @@ func TestScheduleSetupCompletes(t *testing.T) {
 	rec := recs[0]
 	if rec.AuditID != done.Record || rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule ||
 		rec.SetupID != setup.SetupID || rec.Renewal || rec.ReplacedRecord != "" || rec.ReportedOwner != alice ||
-		rec.User == nil || *rec.User != pending.User || rec.Definition != conformance.MainDefinition ||
+		rec.User == nil || *rec.User != pending.User || rec.Definition != conformance.MainDefinition || rec.Digest != testDigest ||
 		rec.Ceiling != githubOnly.String() || !slices.Equal(rec.LeftOut, []string{"calendar"}) ||
 		!rec.Horizon.Equal(setup.Horizon) || rec.SourceJTI != jti(t, token) {
 		t.Fatalf("setup record %+v, want the setup's facts", rec)
