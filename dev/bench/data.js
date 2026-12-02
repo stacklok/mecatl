@@ -478987,6 +478987,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796252177608,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "109f0561ef989e77c6b3c1069771c16039541a4b",
+          "message": "feat(identitybroker): rotate the audit file by size and reopen it on SIGHUP (#3096)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T17:55:10-05:00",
+          "tree_id": "7b0ff323ab222f900f5233354b92168fbde6b132",
+          "url": "https://github.com/stacklok/mecatl/commit/109f0561ef989e77c6b3c1069771c16039541a4b"
+        },
+        "date": 1796252904318,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13402.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -623121,6 +623160,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796252900673,
+  "lastUpdate": 1796252905014,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
