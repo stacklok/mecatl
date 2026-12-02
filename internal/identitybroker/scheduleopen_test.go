@@ -139,7 +139,7 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			}
 			// One repeated after the schedule changed is refused, and leaves
 			// the run's session as it was.
-			_, err = openRunDigest(f.b, testSchedule, alice, identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"})
+			_, err = openRunDigest(f.b, testSchedule, alice, editedDigest)
 			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
 			if again, err := openRun(f.b, testSchedule, alice); err != nil || again != s {
 				t.Fatalf("open after the refused one = %+v, %v; want the run's session", again, err)
@@ -176,12 +176,12 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 	}{
 		"another owner": {owner: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
 		"another owner and another digest": {
-			owner: identityharness.Bob, digest: &identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"},
+			owner: identityharness.Bob, digest: &editedDigest,
 			code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch,
 		},
 		// The schedule changed since setup.
 		"another digest value": {
-			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"},
+			owner: identityharness.Alice, digest: &editedDigest,
 			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
 		},
 		// The run's digest was computed under another version than setup's.
@@ -346,6 +346,27 @@ func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 			wantNoSession(t, f.openFixture, runHost)
 		})
 	}
+}
+
+// TestScheduledRunOpenNeedsSetupWhenTheGrantLapsesDuringIt: a run's open
+// whose schedule's horizon passes while AS-1 exchanges the grant, which AS-1
+// then refuses with grant_invalid, needs setup again.
+func TestScheduledRunOpenNeedsSetupWhenTheGrantLapsesDuringIt(t *testing.T) {
+	f := newScheduleFixture(t)
+	gate := f.gate(t, childExchange)
+	f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	done := make(chan error, 1)
+	go func() {
+		_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		done <- err
+	}()
+	receive(t, gate.entered)
+	f.clock.Set(stored.Horizon)
+	f.as1.Faults.FailNextExchange(as1servertest.Fault{Error: "invalid_request", Reason: "grant_invalid"})
+	gate.release <- struct{}{}
+	wantError(t, receive(t, done), identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+	wantNoSession(t, f.openFixture, runHost)
 }
 
 // childExchange holds a gatedAS1's exchanges of a schedule's grant for a

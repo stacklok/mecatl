@@ -20,6 +20,10 @@ const testSchedule = "sch-nightly-7"
 // runs carry it.
 var testDigest = identitybroker.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"}
 
+// editedDigest is testSchedule's digest once edited since setup, under the
+// same version.
+var editedDigest = identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"}
+
 // begin begins setting testSchedule up for user, with a fresh access token
 // signed in as user and horizon.
 func (f *openFixture) begin(t *testing.T, user string, horizon time.Time) (identitybroker.ScheduleSetup, error) {
@@ -416,7 +420,6 @@ func holding(token identitybroker.Token) func(identitybroker.TokenExchange) bool
 // schedule held a grant; setting it up again with the edited digest lets
 // its runs open.
 func TestScheduleChangedDuringSetupIsRefusedAtItsFirstRun(t *testing.T) {
-	edited := identitybroker.ScheduleDigest{Version: testDigest.Version, Value: "sha256-edited"}
 	for name, setUp := range map[string]bool{"never set up": false, "set up": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newOpenFixture(t)
@@ -445,20 +448,20 @@ func TestScheduleChangedDuringSetupIsRefusedAtItsFirstRun(t *testing.T) {
 			}
 
 			before := f.called()
-			_, err := openRunDigest(f.b, testSchedule, alice, edited)
+			_, err := openRunDigest(f.b, testSchedule, alice, editedDigest)
 			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
 			if f.called() != before {
 				t.Fatalf("AS-1 saw %+v, want %+v", f.called(), before)
 			}
 
-			again, err := f.beginDigest(alice, f.token(t, identityharness.Alice), f.clock.Now().Add(time.Hour), edited)
+			again, err := f.beginDigest(alice, f.token(t, identityharness.Alice), f.clock.Now().Add(time.Hour), editedDigest)
 			if err != nil {
 				t.Fatalf("BeginScheduleSetup: %v", err)
 			}
 			if _, err := f.complete(again.SetupID, alice, "github"); err != nil {
 				t.Fatalf("CompleteScheduleSetup: %v", err)
 			}
-			if s, err := openRunDigest(f.b, testSchedule, alice, edited); err != nil || !s.HoldsRefreshToken {
+			if s, err := openRunDigest(f.b, testSchedule, alice, editedDigest); err != nil || !s.HoldsRefreshToken {
 				t.Fatalf("OpenSession = %+v, %v; want the run of the schedule set up again", s, err)
 			}
 		})
