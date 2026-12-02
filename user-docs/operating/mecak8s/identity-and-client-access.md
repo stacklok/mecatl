@@ -1038,21 +1038,22 @@ delegated from, and the session and its owner. It only reads records: give it
 the audit files, in any order, or pipe them to it.
 
 ```sh
-mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit.log
+mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit-*.jsonl audit.jsonl
 ```
 
 The `mecak8s` image runs the command too, so you can use it wherever you can
 read the records:
 
 ```sh
-docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
-  lineage --record <GATEWAY_EVENT_AUDIT_ID> < audit.log
+cat audit-*.jsonl audit.jsonl | docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
+  lineage --record <GATEWAY_EVENT_AUDIT_ID>
 ```
 
 The walk trusts the records it reads: any line with the broker's `component`
-counts as a broker record. Run it over the file from
-`--identity-broker-audit-file` once it reaches storage that `mecak8s` cannot
-change, not over the pod's mixed standard output.
+counts as a broker record. Run it over the files from
+`--identity-broker-audit-file`, its rotated files and the gateway's file, as
+[Read the records](#read-the-records) names them, once they reach storage
+that `mecak8s` cannot change, not over the pod's mixed standard output.
 
 From a gateway event, the walk joins the decision that issued the event's
 gateway token, and only an event that names no token by its operation ID. An
