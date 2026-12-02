@@ -619393,9 +619393,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796223880896,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75db07f8f1eda19c409968468938e2681a5dfda5",
+          "message": "feat(executioncontroller): retire unreferenced Delete environments (#3056)\n\nOn a revision with `workspaceRetention: Delete`, `Reconcile` now admits\n`RetireEnvironment` itself once an environment's last reference is\ngone, if it has a healthy fence, no lifecycle operation, no live run\nclaim, and is `Ready` or carries a termination proof for its exact\nepoch, Pod UID, and PVC UID. A fenced environment therefore needs only\n`RecoverEnvironment`. The #3038 trigger then deletes the workspace.\nAdmission runs in a CAS status update with a deterministic operation\nID, so peer replicas converge on one operation.\n\nA live run claim is a wait, requeued at expiry or on release.\nEnvironments that cannot be reclaimed carry `ReclaimBlocked` with\n`TemplateRevoked`, `ExecutorFenced`, `ExecutorNotReady`, or\n`RunClaimUnusable`. `Retain`, absent, and missing revisions are\nuntouched.\n\nThe Kind qualification adds a `workspace-delete` recipe and a test that\ndeletes the last session twice on one environment of capacity. User\ndocs cover the opt-in and `ReclaimBlocked`.\n\nCloses: #3039",
+          "timestamp": "2026-12-02T17:35:50+01:00",
+          "tree_id": "637362bd9bb3b6a3e61ac2b08524f43c82af55b4",
+          "url": "https://github.com/stacklok/mecatl/commit/75db07f8f1eda19c409968468938e2681a5dfda5"
+        },
+        "date": 1796230074044,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 776.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3105,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32198,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796230063691,
+  "lastUpdate": 1796230074937,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
