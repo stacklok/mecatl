@@ -428562,6 +428562,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796140200906,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66ffce4fdb198a275eb61e6fe29366e090e4487c",
+          "message": "feat(identitybroker): trace a call to its agents, session, and owner (#3074)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T03:49:44-05:00",
+          "tree_id": "35423cd5bb441feb6c10cf07cf7b365758a718da",
+          "url": "https://github.com/stacklok/mecatl/commit/66ffce4fdb198a275eb61e6fe29366e090e4487c"
+        },
+        "date": 1796202150575,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -617977,6 +618011,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796202146676,
+  "lastUpdate": 1796202151649,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
