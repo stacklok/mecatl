@@ -774,13 +774,19 @@ volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
 A write cut short by a full disk or a crash can leave part of a line in the
-file. The broker never rewrites it, and the next record, even after a restart,
-starts on a new line. Skip lines that are not JSON when you read the file, for
-example with `jq -cR 'fromjson?' <AUDIT_FILE>`.
+file. The broker never rewrites it. The next broker or `mecak8s` record, even
+after a restart, starts on a new line. The embedded MCP gateway opens the file
+itself, so a gateway event written first after a restart, such as one for a
+refused request, can join that partial line. The file can also gain empty
+lines: one per restart when `mecak8s` can append to the file but not read it,
+and one after a failed write that still wrote its whole line. Skip lines that
+are not JSON when you read the file: the examples below start with
+`jq -cR 'fromjson?' audit.log`, which keeps only the complete events.
+`mecak8s lineage` handles such lines itself.
 
 #### Read the records
 
-Each line is one event, and records are never edited. A record whose
+Each complete line is one event, and records are never edited. A record whose
 `metadata.extra["mecatl.supersedes"]` names another record's
 `audit_id` cancels it: the earlier event did not take effect. For
 example, the broker withheld a gateway token because it could not confirm the
@@ -788,8 +794,9 @@ call's decision was written. Leave cancelled records out when you count or
 alert on successes:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
-       | map(select(.audit_id as $id | $cancelled | index($id) | not))' audit.log
+       | map(select(.audit_id as $id | $cancelled | index($id) | not))'
 ```
 
 Records about the same call attempt share `metadata.extra["mecatl.attempt_id"]`.
@@ -820,12 +827,13 @@ its gateway event by operation ID. To pair each gateway event with its
 decision by token ID:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
                    and .data.gateway_token.jti))
         | INDEX(.data.gateway_token.jti)) as $decision
        | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
        | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
-              type, outcome, operation: .subjects.operation_id})' audit.log
+              type, outcome, operation: .subjects.operation_id})'
 ```
 
 The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
@@ -838,8 +846,9 @@ sent, and `failure` when it never was. An outcome is `success`, `failure`,
 example after the run was cancelled. To list each decision's reported result:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s 'map(select(.type == "mecatl_tool_outcome" and (.data.mismatch // "") == ""))
-       | map({decision: .data.decision_record, outcome, cause: .data.cause})' audit.log
+       | map({decision: .data.decision_record, outcome, cause: .data.cause})'
 ```
 
 These records are what `mecak8s` reported, marked `data.provenance`
@@ -882,10 +891,11 @@ token carry that `source_jti` too, so match only the converting open. One
 token covers many requests, so many requests can match one session open:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
                    and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
        | map(select(.type == "mecatl_api_request" and .outcome == "success"))
-       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
+       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})'
 ```
 
 A `mecatl_session_ownership_check` records whether the caller of the request
@@ -899,10 +909,11 @@ from one owner across many sessions is worth investigating. To list which
 owner reached each session, and with which request:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
        | map({session: .target.name, owner: .subjects.owner_id,
-              request: $req[.data.api_request].target})' audit.log
+              request: $req[.data.api_request].target})'
 ```
 
 A `mecatl_instance_registered` record names the agent's creating parent, and
