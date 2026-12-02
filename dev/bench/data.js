@@ -478193,6 +478193,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796246260817,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6d309e53014ea7299cd34e6eb5dbfea9f321b3af",
+          "message": "feat(mcpbroker): connect a missing provider through the gateway's sign-in tool (#3103)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:12:32+02:00",
+          "tree_id": "219c4dca286a458675afc64e3c4facdc5d7b835a",
+          "url": "https://github.com/stacklok/mecatl/commit/6d309e53014ea7299cd34e6eb5dbfea9f321b3af"
+        },
+        "date": 1796247127022,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13408.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12902,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -622099,6 +622138,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796247119905,
+  "lastUpdate": 1796247128164,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
