@@ -58,7 +58,14 @@ type connectGateway struct {
 // script.
 func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	t.Helper()
-	calendar := newConnectedCalendar(t)
+	return serveConnectGatewayWith(t, script, newConnectedCalendar(t), nil)
+}
+
+// serveConnectGatewayWith is serveConnectGateway with the calendar route
+// served by calendar, and the protected routes in routes beside it
+// (gatewayHost.routes).
+func serveConnectGatewayWith(t *testing.T, script string, calendar *connectedCalendar, routes map[string]*connectedCalendar) *connectGateway {
+	t.Helper()
 	g := &connectGateway{diag: &gatewayCallDiagnostics{}, provider: calendar.provider}
 
 	// The gateway's host serves the MCP broker's handlers once mecak8s is
@@ -83,7 +90,7 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL}, "", []string{"--mock-script", scriptFile},
+	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL, routes: routes}, "", []string{"--mock-script", scriptFile},
 		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, calendar)
 	mux := http.NewServeMux()
 	if err := g.built.MountMCPBrokerHandlers(mux); err != nil {

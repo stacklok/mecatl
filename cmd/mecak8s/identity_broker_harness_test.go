@@ -313,7 +313,9 @@ const (
 // gatewaySettings declares the protected calendar route the gateway routes,
 // in broker mode, the way an operator configures mecak8s's MCP servers, with
 // the embedded gateway's signing key at gatewaySigningKeyPlaceholder. The
-// upstream is never dialled: the vMCP holds no upstream token for it.
+// upstream is never dialled: the vMCP holds no upstream token for it. The
+// calendar entry stays last: gatewayRouteSettings copies it, to the end, for
+// each further route.
 const gatewaySettings = `mcp:
   mode: broker
   broker:
@@ -861,9 +863,19 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 
 // gatewayHost is the gateway's host when a test serves it itself, on
 // loopback TLS: origin is its https origin. The MCP broker never reaches it:
-// the connect link's callback redeems nothing.
+// the connect link's callback redeems nothing. routes are protected routes
+// beside calendar, by name, declared after it as calendar is and served by
+// their own provider and backend; the gateway entry routes them too.
 type gatewayHost struct {
 	origin string
+	routes map[string]*connectedCalendar
+}
+
+// gatewayRouteSettings is the settings of a protected route named name,
+// declared as gatewaySettings declares calendar, to follow it in the list.
+func gatewayRouteSettings(name string) string {
+	calendar := gatewaySettings[strings.Index(gatewaySettings, "    - name: calendar\n"):]
+	return strings.ReplaceAll(calendar, "calendar", name)
 }
 
 // serveGatewayIdentityBrokerAt is serveGatewayIdentityBrokerWith with the
@@ -875,9 +887,17 @@ type gatewayHost struct {
 func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
 	t.Helper()
 	as2Issuer, resource, callbackURL, subjectClaim := gatewayAS2Issuer, gatewayResource, gatewayCallbackURL, ""
+	servers, routeSettings, served := []string{"calendar"}, "", map[string]*connectedCalendar{}
+	if calendar != nil {
+		served["calendar"] = calendar
+	}
 	if host != nil {
+		maps.Copy(served, host.routes)
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
 		resource, subjectClaim = as2Issuer+"/mcp", "oid"
+		for _, name := range slices.Sorted(maps.Keys(host.routes)) {
+			servers, routeSettings = append(servers, name), routeSettings+gatewayRouteSettings(name)
+		}
 	}
 	h := identityharness.New(t)
 	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, as2Issuer, resource)
@@ -903,7 +923,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	settings := filepath.Join(t.TempDir(), "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(t.TempDir(), "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
 	gatewayed := strings.Replace(strings.Replace(gatewaySettings, gatewaySigningKeyPlaceholder, signingKey, 1), gatewayCallbackURL, callbackURL, 1)
-	if err := os.WriteFile(settings, []byte(gatewayed+extraSettings), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(gatewayed+routeSettings+extraSettings), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	caFile := h.WriteCACert(t, t.TempDir())
@@ -917,13 +937,13 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
-		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, "calendar")},
+		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, servers...)},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
 			cfg.IdentityBrokerAuditFile = gw.auditFile
 			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
-			if calendar != nil {
-				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, calendar: calendar}
+			if len(served) != 0 {
+				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, routes: served}
 			}
 			if edit != nil {
 				edit(cfg)

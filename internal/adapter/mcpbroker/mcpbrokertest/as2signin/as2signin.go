@@ -75,16 +75,22 @@ func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
 // TokenProvider is a fake OAuth provider on loopback, like Provider's, that
 // issues each sign-in an access token and a refresh token of its own, which
 // a test reads with LastIssued after the sign-in, and answers a refresh
-// token grant for a refresh token it issued with a new access token.
+// token grant for a refresh token it issued with a new access token. After
+// Deny it answers each authorization with access_denied, as when the user
+// cancels consent; after RevokeRefreshTokens it refuses the refresh tokens
+// it issued.
 type TokenProvider struct {
 	// AuthorizationEndpoint and TokenEndpoint are the provider's endpoints.
 	AuthorizationEndpoint, TokenEndpoint string
 
-	mu            sync.Mutex
-	lifetime      int
-	issued        []string
-	refreshTokens map[string]bool
-	refreshed     []string
+	mu             sync.Mutex
+	lifetime       int
+	denying        bool
+	authorizations int
+	refused        int
+	issued         []string
+	refreshTokens  map[string]bool
+	refreshed      []string
 }
 
 // NewTokenProvider starts a TokenProvider whose access tokens from a sign-in
@@ -103,6 +109,12 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 	case "/authorize":
 		q := r.URL.Query()
 		back := url.Values{"code": {rand.Text()}, "state": {q.Get("state")}}
+		p.mu.Lock()
+		p.authorizations++
+		if p.denying {
+			back = url.Values{"error": {"access_denied"}, "state": {q.Get("state")}}
+		}
+		p.mu.Unlock()
 		//nolint:gosec // G710: a loopback test provider, redirecting back to the AS-2 under test as any OAuth provider does.
 		http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
 	case "/token":
@@ -122,6 +134,7 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 		case oauthproto.GrantTypeRefreshToken:
 			refresh := r.PostForm.Get("refresh_token")
 			if !p.refreshTokens[refresh] {
+				p.refused++
 				p.mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
@@ -142,6 +155,39 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Deny makes the provider answer every authorization from now on with
+// error=access_denied, as when the user cancels its consent. It issues no
+// code, so the sign-in gets no token from it.
+func (p *TokenProvider) Deny() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.denying = true
+}
+
+// RevokeRefreshTokens makes the provider refuse every refresh token it has
+// issued with invalid_grant, so a stored credential of it cannot be
+// refreshed once its access token expires.
+func (p *TokenProvider) RevokeRefreshTokens() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.refreshTokens)
+}
+
+// Authorizations is how many authorizations the provider was asked for,
+// denied ones included.
+func (p *TokenProvider) Authorizations() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.authorizations
+}
+
+// RefusedRefreshes is how many refresh token grants the provider refused.
+func (p *TokenProvider) RefusedRefreshes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.refused
 }
 
 // LastIssued is the access token the latest sign-in got, empty before any.
@@ -196,6 +242,22 @@ func SignIn(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, 
 		t.Fatalf("as2signin: code exchange: status %d, error %q, decode %v", token.StatusCode, body.Error, err)
 	}
 	return body.AccessToken
+}
+
+// Authorize plays SignIn's browser for user until AS-2 redirects to
+// RedirectURI, and returns that redirect's query, with a code or an error,
+// without redeeming a code. It fails t on a redirect anywhere else or with
+// another state.
+func Authorize(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, resource, user string) url.Values {
+	t.Helper()
+	_, _, state, location := browse(t, h, as2, issuer, resource, user, func(u *url.URL) bool {
+		return strings.HasPrefix(u.String(), RedirectURI+"?")
+	})
+	back := location.Query()
+	if !strings.HasPrefix(location.String(), RedirectURI+"?") || back.Get("state") != state {
+		t.Fatalf("as2signin: authorize %s at AS-2: redirect to %s, want one to %s with the state sent", user, location.Redacted(), RedirectURI)
+	}
+	return back
 }
 
 // SignInAtCompanyIdP is SignIn through the company IdP only: it stops where

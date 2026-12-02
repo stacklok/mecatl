@@ -106,7 +106,8 @@ func (r *Runtime) startConnect() (string, error) {
 
 // connectCallbackHandler answers the connect client's redirect URI with a
 // static page: with a code, asking the user to retry the call; with an
-// error, such as a cancelled provider, saying the sign-in did not complete.
+// error, such as a cancelled company IdP sign-in, saying the sign-in did not
+// complete. A cancelled provider is skipped and still returns a code.
 // It exchanges no code and reads nothing but the query's shape, so the page
 // changes only a message; anything else gets the invalid-callback page.
 func (r *Runtime) connectCallbackHandler() http.Handler {

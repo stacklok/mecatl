@@ -578,11 +578,15 @@ instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
 presents it and stays pending, and an agent call to a listed server returns
 it in the tool error. Opening it first shows the gateway's own consent page,
 then signs the user in at the company IdP and asks them to approve each
-provider; canceling any provider fails the whole sign-in. The last page tells
-the user to go back and retry. A pending enrollment lists again when the
-client checks it, at most once every 15 seconds. Enrollment fails, and calls
-to a server fail without reaching it, while a user hasn't connected that
-server's provider.
+provider. Canceling at the company IdP fails the sign-in. A provider the user
+cancels, or whose approval fails, is skipped, and the sign-in completes
+without it. The last page tells the user to go back and retry. A pending
+enrollment lists again when the client checks it, at most once every 15
+seconds. Enrollment fails, and calls to a server fail without reaching it,
+while a user hasn't connected that server's provider. The gateway offers the
+connect link only to users who have never signed in there, so a user who
+skipped a provider connects it by opening the same link again, which asks
+only for providers without a working connection.
 
 The connect link connects whoever signs in through it, under their own company
 account. When the browser is signed in to the company IdP with another account
