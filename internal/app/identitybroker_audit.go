@@ -54,7 +54,8 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the identity broker audit file: %w", err)
 	}
-	// An *os.File syncs each record before the sink accepts it.
+	// A File syncs each record before the sink accepts it, and tells it
+	// whether the file ended in a partial line.
 	return auditsink.New(file, origin), func() { _ = file.Close() }, nil
 }
 

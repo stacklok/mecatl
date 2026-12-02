@@ -27,8 +27,8 @@ type File struct {
 // with a newline, as it does after a torn write of its own: the newline goes
 // in the same write and sync as that record, so a disk still full fails only
 // the record, and the partial line itself stays as it is. A non-empty file
-// it cannot read is taken to end in a partial line, so at worst it gains one
-// empty line.
+// it cannot read is taken to end in a partial line, so at worst it gains an
+// empty line each time it is opened.
 func OpenFile(path string) (*File, error) {
 	// Checked before opening too, since opening a FIFO blocks until the
 	// other end opens it.
