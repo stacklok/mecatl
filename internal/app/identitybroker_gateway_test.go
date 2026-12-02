@@ -874,6 +874,26 @@ func TestHostedAS1CapsSessionsAtTheConfiguredMaximum(t *testing.T) {
 	}
 }
 
+// TestHostedAS1CapsScheduleGrantsAtTheConfiguredMaximum: the hosted AS-1
+// caps a schedule's horizon at schedule_grant_max_lifetime, apart from
+// id_jag_max_lifetime, so a setup asking for more gets that maximum.
+func TestHostedAS1CapsScheduleGrantsAtTheConfiguredMaximum(t *testing.T) {
+	hb := buildWithHostedAS1Durations(t, nil, map[string]string{"id_jag_max_lifetime": "1h", "schedule_grant_max_lifetime": "3h"}, nil)
+	g := hb.signIn(t)
+	before := time.Now()
+	setup, err := g.built.IdentityBroker.BeginScheduleSetup(t.Context(), identitybroker.BeginScheduleSetupRequest{
+		ScheduleID: "sch-nightly-7", Owner: g.owner(), AccessToken: g.access,
+		Horizon: before.Add(24 * time.Hour), Definition: builtinMainRef(),
+	})
+	after := time.Now()
+	if err != nil {
+		t.Fatalf("BeginScheduleSetup: %v", err)
+	}
+	if earliest, latest := before.Add(3*time.Hour).Truncate(time.Second), after.Add(3*time.Hour); setup.Horizon.Before(earliest) || setup.Horizon.After(latest) {
+		t.Fatalf("horizon %v, want the configured 3h maximum after setup", setup.Horizon)
+	}
+}
+
 // hostedBuild is a Built hosting AS-1 at issuer, served on a loopback TLS
 // listener so users can sign in there, with as2 in front of the identity
 // broker's transport to AS-2.

@@ -218,6 +218,46 @@ type Service interface {
 	//     result for an attempt whose outcome was not reported unknown:
 	//     recorded as a mismatch and accepted.
 	ReportCall(ctx context.Context, req ReportCallRequest) error
+	// BeginScheduleSetup begins setting up, or renewing, a schedule's grant
+	// while its owner is present (design "Schedule setup"), converting the
+	// owner's access token at AS-1 into a grant that issues only refresh
+	// tokens, until req.Horizon or AS-1's cap, whichever is earlier. The
+	// grant is held as the schedule's pending setup and is never used for
+	// runs: a new setup replaces an earlier pending one, and a schedule's
+	// stored grant stays in use until a renewal completes. A pending setup
+	// lapses after a few minutes.
+	//
+	// The checks run in order, each failing as shown, none of them calling
+	// AS-1, so the token is not spent:
+	//   - an invalid request, or a horizon not in the future:
+	//     CodeInvalidArgument;
+	//   - an access token whose sub_id, read without verification, is
+	//     missing or not of format iss_sub: CodeUnauthenticated,
+	//     ReasonSubjectInvalid; or not req.Owner: CodePermissionDenied,
+	//     ReasonOwnerMismatch;
+	//   - a schedule recorded for another owner: CodePermissionDenied,
+	//     ReasonSessionOwned; a deleted schedule: CodeFailedPrecondition,
+	//     ReasonScheduleEnded;
+	//   - a definition the broker did not load: CodePermissionDenied;
+	//   - a token AS-1 may already have converted, for any session or
+	//     schedule: CodeUnauthenticated, ReasonTokenUsed.
+	// The exchange then fails as OpenSession's does, and an answer that does
+	// not match the request or cannot be decoded with CodeInternal; a failed
+	// setup leaves the schedule as it was. A broker that converts no access
+	// tokens fails every setup with CodeInternal.
+	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
+	// CancelScheduleSetup drops a schedule's pending setup, leaving any
+	// stored grant in use. Cancelling a setup that is not pending succeeds.
+	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
+	// RevokeSchedule drops a schedule's stored grant and pending setup, so
+	// no new run uses them; runs already open keep their own refresh tokens.
+	// For a deleted schedule it also marks the schedule ended, so a setup
+	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
+	// succeeds whatever the broker holds for the schedule.
+	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
+	// FindSchedule returns what the broker holds for a schedule: its
+	// recorded owner, stored grant, pending setup, and whether it ended.
+	FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error)
 }
 
 // Owner is a session owner: the user's company identity, such as issuer

@@ -148,3 +148,46 @@ func IssueReportedAttempt(b *Broker, id, attemptID, op, decision string) {
 	defer t.mu.Unlock()
 	t.reports.issueLocked(id, &DecisionRecord{RecordHeader: RecordHeader{AuditID: decision}, OperationID: op, AttemptID: attemptID})
 }
+
+// ScheduleGrant is what the broker keeps about a schedule grant.
+type ScheduleGrant struct {
+	RefreshToken Token
+	Horizon      time.Time
+	SourceJTI    string
+	User         User
+}
+
+// ScheduleGrants returns the stored and pending grants workload's schedule
+// id holds; a zero ScheduleGrant for none.
+func ScheduleGrants(b *Broker, workload Workload, id string) (stored, pending ScheduleGrant) {
+	s := b.schedules.load(scheduleKey{workload: workload, id: id}, b.sessions.now())
+	view := func(g *scheduleGrant) ScheduleGrant {
+		if g == nil {
+			return ScheduleGrant{}
+		}
+		return ScheduleGrant{RefreshToken: g.refreshToken, Horizon: g.horizon, SourceJTI: g.sourceJTI, User: g.user}
+	}
+	stored = view(s.grant)
+	if s.pending != nil {
+		pending = view(&s.pending.grant)
+	}
+	return stored, pending
+}
+
+// StorePendingSetup stores workload's schedule id's pending setup as its
+// grant, with record as its setup record, as completing the setup will.
+func StorePendingSetup(b *Broker, workload Workload, id, record string) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		g := s.pending.grant
+		g.record = record
+		s.grant, s.pending = &g, nil
+		return nil
+	})
+}
+
+// ScheduleEndedLifetime is how long a deleted schedule's ended marker is
+// kept, and PendingSetupLifetime how long a begun setup waits to complete.
+const (
+	ScheduleEndedLifetime = scheduleEndedLifetime
+	PendingSetupLifetime  = pendingSetupLifetime
+)

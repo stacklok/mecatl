@@ -277,7 +277,7 @@ func (b *Broker) convert(ctx context.Context, s *brokerSession, claims accessTok
 		return nil, NewError(CodeInternal, "", "the authorization server's answer could not be decoded")
 	}
 	if err != nil {
-		return nil, exchangeError(err)
+		return nil, exchangeError(err, "session open")
 	}
 	// Only a close can have changed s meanwhile: opens of its host session
 	// wait for the open lock this call holds.
@@ -359,13 +359,14 @@ func resendable(err error) bool {
 // subject_token_invalid, which a fresh access token can pass, and INTERNAL
 // for any other refusal that is not transient, token_used, or a revocation,
 // including an invalid_request with no reason. Its detail is a
-// ServerRefusal's text, which holds only known codes, or fixed text.
-func exchangeError(err error) error {
+// ServerRefusal's text, which holds only known codes, or fixed text. op
+// names the operation that exchanged the token, such as "session open".
+func exchangeError(err error, op string) error {
 	var r *ServerRefusal
 	isRefusal := errors.As(err, &r)
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return NewError(CodeUnavailable, "", "the session open was cancelled")
+		return NewError(CodeUnavailable, "", "the "+op+" was cancelled")
 	case IsUnavailable(err):
 		if isRefusal {
 			return NewError(CodeUnavailable, "", r.Error())

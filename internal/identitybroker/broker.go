@@ -84,6 +84,8 @@ type Broker struct {
 	deliveryFailures func(DeliveryFailure)
 
 	sessions *sessionTable
+	// schedules holds the schedules' grants.
+	schedules scheduleStore
 }
 
 // New validates its inputs and returns a ready Broker, or an error wrapping one
@@ -121,6 +123,7 @@ func New(config Config, definitions []DefinitionRecord, signer crypto.Signer, op
 		definitions: snapshot,
 		issuer:      issuer,
 		sessions:    newSessionTable(config.ClockSkew),
+		schedules:   newMemorySchedules(),
 	}
 	for _, opt := range opts {
 		opt(b)
