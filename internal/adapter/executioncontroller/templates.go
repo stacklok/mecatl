@@ -46,7 +46,7 @@ const (
 )
 
 // defaultWorkspaceRetention applies when a revision omits workspaceRetention.
-const defaultWorkspaceRetention = WorkspaceRetain
+const defaultWorkspaceRetention = WorkspaceDelete
 
 func resolveWorkspaceRetention(r WorkspaceRetention) (WorkspaceRetention, error) {
 	switch r {
@@ -244,6 +244,12 @@ func (p *Profiles) retainsWorkspace(env *unstructured.Unstructured) bool {
 	}
 	id := textNested(env.Object, "spec", "templateID")
 	return p.retention[id][textNested(env.Object, "spec", "templateRevision")] != WorkspaceDelete
+}
+
+// declaresWorkspaceDelete reads the revision policy even when it is revoked.
+func (p *Profiles) declaresWorkspaceDelete(env *unstructured.Unstructured) bool {
+	id := textNested(env.Object, "spec", "templateID")
+	return p.retention[id][textNested(env.Object, "spec", "templateRevision")] == WorkspaceDelete
 }
 
 func (p *Profiles) capacity(id string) int {

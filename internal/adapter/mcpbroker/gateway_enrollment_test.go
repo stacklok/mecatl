@@ -26,6 +26,9 @@ type gatewayEnrollment struct {
 	listings   int
 	// bearers are the tokens each listing was sent with, by server, in order.
 	bearers map[string][]string
+	// tools, when set, is what the gateway lists for server at the nth
+	// listing, from 1; otherwise every server lists the tool "two".
+	tools func(server string, n int) []GatewayTool
 }
 
 func newGatewayEnrollment(t *testing.T, auth *fakeAuthorizer, servers ...string) *gatewayEnrollment {
@@ -46,7 +49,11 @@ func newGatewayEnrollment(t *testing.T, auth *fakeAuthorizer, servers ...string)
 			f.mu.Lock()
 			f.listings++
 			f.bearers[server] = append(f.bearers[server], token.Value())
+			n, tools := f.listings, f.tools
 			f.mu.Unlock()
+			if tools != nil {
+				return tools(server, n), nil
+			}
 			return []GatewayTool{{Name: "two", InputSchema: objectSchema()}}, nil
 		}},
 		GatewayCalls{Authorizer: auth, Reporter: auth, Credentials: gatewayListingCredentials(), Servers: servers, ListingInterval: 15 * time.Second})(runtime)
@@ -140,6 +147,58 @@ func TestGatewayEnrollmentListsWithTheIdentityBroker(t *testing.T) {
 	if calls[0].OperationID == calls[1].OperationID {
 		t.Fatalf("both listings named operation %q, want one each", calls[0].OperationID)
 	}
+}
+
+// TestGatewayEnrollmentFreezesWithASignInRoute: a server whose provider the
+// user has not connected lists only the gateway's sign-in tool, and the
+// enrollment completes at once with that server's sign-in route beside the
+// other server's tools. Once the provider is connected, enrolling again
+// replaces the whole catalogue: the sign-in route gives way to the server's
+// real tools.
+func TestGatewayEnrollmentFreezesWithASignInRoute(t *testing.T) {
+	f := newGatewayEnrollment(t, &fakeAuthorizer{tokenPrefix: "listing-token-"}, "second", "third")
+	f.tools = func(server string, n int) []GatewayTool {
+		// Third's provider is connected only after the first enrollment's
+		// listings, 1 and 2.
+		if server == "third" && n < 3 {
+			return []GatewayTool{{Name: gatewaySignInTool, InputSchema: objectSchema(), SignIn: true}}
+		}
+		return []GatewayTool{{Name: "two", InputSchema: objectSchema()}}
+	}
+	got := f.observe(t, f.begin(t).Ref)
+	if got.Status != contract.WorkspaceEnrollmentConnected || got.Catalogue == nil {
+		t.Fatalf("observe with third not connected = %+v, want connected with a catalogue", got)
+	}
+	if names, want := got.Catalogue.ToolNames(), []string{"mcp__second__two", "mcp__third__sign_in"}; !containsAll(names, want) || slices.Contains(names, "mcp__third__two") {
+		t.Fatalf("catalogue = %v, want %v and not third's real tool", names, want)
+	}
+	if r, ok := f.attachment.lookupRoute("mcp__third__sign_in"); !ok || !r.signIn {
+		t.Fatalf("third's route = %+v, %v; want its sign-in route", r, ok)
+	}
+
+	if err := f.attachment.ResetWorkspaceEnrollment(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got = f.observe(t, f.begin(t).Ref)
+	if got.Status != contract.WorkspaceEnrollmentConnected || got.Catalogue == nil {
+		t.Fatalf("enrolling again = %+v, want connected", got)
+	}
+	if names := got.Catalogue.ToolNames(); !containsAll(names, []string{"mcp__second__two", "mcp__third__two"}) || slices.Contains(names, "mcp__third__sign_in") {
+		t.Fatalf("catalogue after third connected = %v, want both servers' real tools and no sign-in route", names)
+	}
+	if _, ok := f.attachment.lookupRoute("mcp__third__sign_in"); ok {
+		t.Fatal("the sign-in route survived the new catalogue")
+	}
+}
+
+// containsAll reports whether names holds every name in want.
+func containsAll(names, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(names, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // TestGatewayEnrollmentFailsOnOtherRefusals: a refusal other than an

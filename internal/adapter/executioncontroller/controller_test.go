@@ -847,6 +847,9 @@ func testProfiles() *Profiles {
 		capacityLimit:          map[string]int{"go": 100},
 		executorServiceAccount: "test-mecatl-execution-executor",
 		executorTrust:          testExecutorTrust(),
+		retention: map[string]map[string]WorkspaceRetention{
+			"go": {revision: WorkspaceRetain},
+		},
 	}
 }
 

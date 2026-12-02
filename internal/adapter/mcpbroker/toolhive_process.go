@@ -196,6 +196,8 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		return nil, err
 	}
 	var connectClient *oauthRoute
+	// providerConnect is whether AS-2 serves its connect entry point.
+	providerConnect := false
 	if trust != nil {
 		if connectClient, err = newToolHiveConnectClient(issuer, resource); err != nil {
 			return nil, err
@@ -351,6 +353,45 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
+			if config.GatewayCalls != nil {
+				// The company IdP is the first leg, and ToolHive keeps every
+				// failure on it fatal, so a leg skipped here is always a
+				// provider's: a cancelled or failed provider leg ends the
+				// sign-in with a code and no credential for that provider.
+				// A credential an earlier sign-in stored for a skipped
+				// provider is kept even if it can no longer be refreshed.
+				// ToolHive's token validator answers 401 for such a
+				// credential (pkg/auth/token.go:1887-1890 at v0.71.0) only after
+				// loading the user's credentials, which it does only for a
+				// token from an interactive sign-in (loadUpstreamTokens,
+				// token.go:1670-1694): a gateway token carries the
+				// delegated-access marker and no tsid (classifyRoute,
+				// token.go:1788), so it loads none. Only with gateway calls
+				// is every protected backend a gateway route (checkGateway,
+				// and errOAuthRouteOutsideGateway in internal/app), so no
+				// interactive token reaches the vMCP: the connect callback
+				// redeems no code. Without them, protected calls
+				// use the MCP broker's own sign-in at AS-2, whose token a
+				// dead kept credential would make unusable for every call,
+				// so a failed leg stays fatal there. The inject strategy
+				// reads only the called backend's provider, so a dead kept
+				// credential fails only that backend's calls, as it would
+				// without a skip. ToolHive requires every replica sharing
+				// the storage to run with the option before it is enabled;
+				// AS-2 runs as one replica with a Recreate rollout.
+				authOptions = append(authOptions, runner.WithNonFatalSecondaryLegs())
+				// The connect entry point, <issuer>/oauth/connect?provider=,
+				// connects one provider for a user AS-2 already knows. The
+				// vMCP answers a sign-in tool's call, and a call whose
+				// provider credential is missing or dead, with that link
+				// (its default connect answerer, from AuthServer); only with
+				// gateway calls does a model reach those calls. It never
+				// creates a user: one AS-2 has never seen still gets
+				// Mecatl's connect link (connectPath).
+				// Shortcut: the entry point's link is unbound: whoever signs in through it connects the provider under their own user; removed by #3049 (binding the connect link to the user who asked), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+				authOptions = append(authOptions, runner.WithConnectEntryPoint())
+				providerConnect = true
+			}
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
@@ -407,7 +448,17 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if err != nil {
 		return rollback(fmt.Errorf("mcpbroker: create conflict resolver: %w", err))
 	}
-	capabilityAggregator := aggregator.NewDefaultAggregator(backendClient, resolver, aggregationConfig, nil)
+	var aggregatorOptions []aggregator.Option
+	if as2 && config.GatewayCalls != nil {
+		// A server whose provider the user has not connected lists only its
+		// sign-in tool, "<server>.sign_in" under the "{workload}." prefix, so
+		// the gateway's listing tells it from a server that failed, and a
+		// call to it answers with what the user must connect. ToolHive
+		// reserves that name on every server: a backend's own tool named
+		// sign_in is not listed or routed.
+		aggregatorOptions = append(aggregatorOptions, aggregator.WithSignInTools(toolHiveSignInToolName))
+	}
+	capabilityAggregator := aggregator.NewDefaultAggregator(backendClient, resolver, aggregationConfig, nil, aggregatorOptions...)
 	serverConfig := &vmcpserver.Config{Name: "mecatl-broker", Version: "v1", EndpointPath: toolHiveMCPPath,
 		AuthMiddleware: incoming, AuthInfoHandler: authInfo, AuthServer: auth,
 		Aggregator: capabilityAggregator, SessionFactory: vmcpsession.NewSessionFactory(outgoing),
@@ -469,6 +520,9 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		process.Handlers.Discovery = embedded
 		process.Handlers.JWKS = embedded
 		process.Handlers.ProtectedResource = authInfo
+		if providerConnect {
+			process.Handlers.ProviderConnect = embedded
+		}
 		if as2 {
 			loaded, err := auth.KeyProvider().PublicKeys(processCtx)
 			if err != nil {
@@ -603,6 +657,32 @@ func toolHiveAggregationConfig() *vmcpconfig.AggregationConfig {
 			PrefixFormat: "{workload}.",
 		},
 	}
+}
+
+// gatewaySignInTool is the name, on its server, of the sign-in tool ToolHive's
+// vMCP lists for a server whose provider the user has not connected:
+// "<server>.sign_in" under the vMCP's "{workload}." prefix.
+const gatewaySignInTool = "sign_in"
+
+// toolHiveSignInToolName is the name the vMCP lists backend's sign-in tool
+// under: gatewaySignInTool under the "{workload}." prefix of the backend's
+// other tools.
+func toolHiveSignInToolName(backend string) string { return backend + "." + gatewaySignInTool }
+
+// signInMark reports whether a list item's _meta marks the vMCP's sign-in
+// tool for server, listed as name on it. The vMCP strips its own keys from
+// what a backend sends, so only the vMCP sets the mark. A mark that names
+// another server, or sits on another tool, fails the listing.
+func signInMark(meta map[string]any, server, name string) (bool, error) {
+	value, ok := meta[vmcp.SignInMetaKey]
+	if !ok {
+		return false, nil
+	}
+	mark, _ := value.(map[string]any)
+	if markServer, _ := mark["server"].(string); markServer != server || name != gatewaySignInTool {
+		return false, mcpadapter.ErrGatewayList
+	}
+	return true, nil
 }
 
 func toolHiveAdvertisedToolName(backend, modelVisibleName string) (string, error) {

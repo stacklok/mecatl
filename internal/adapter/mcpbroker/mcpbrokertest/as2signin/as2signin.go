@@ -15,7 +15,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"slices"
@@ -75,16 +77,22 @@ func Provider(t testing.TB) (authorizationEndpoint, tokenEndpoint string) {
 // TokenProvider is a fake OAuth provider on loopback, like Provider's, that
 // issues each sign-in an access token and a refresh token of its own, which
 // a test reads with LastIssued after the sign-in, and answers a refresh
-// token grant for a refresh token it issued with a new access token.
+// token grant for a refresh token it issued with a new access token. After
+// Deny it answers each authorization with access_denied, as when the user
+// cancels consent; after RevokeRefreshTokens it refuses the refresh tokens
+// it issued.
 type TokenProvider struct {
 	// AuthorizationEndpoint and TokenEndpoint are the provider's endpoints.
 	AuthorizationEndpoint, TokenEndpoint string
 
-	mu            sync.Mutex
-	lifetime      int
-	issued        []string
-	refreshTokens map[string]bool
-	refreshed     []string
+	mu             sync.Mutex
+	lifetime       int
+	denying        bool
+	authorizations int
+	refused        int
+	issued         []string
+	refreshTokens  map[string]bool
+	refreshed      []string
 }
 
 // NewTokenProvider starts a TokenProvider whose access tokens from a sign-in
@@ -103,6 +111,12 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 	case "/authorize":
 		q := r.URL.Query()
 		back := url.Values{"code": {rand.Text()}, "state": {q.Get("state")}}
+		p.mu.Lock()
+		p.authorizations++
+		if p.denying {
+			back = url.Values{"error": {"access_denied"}, "state": {q.Get("state")}}
+		}
+		p.mu.Unlock()
 		//nolint:gosec // G710: a loopback test provider, redirecting back to the AS-2 under test as any OAuth provider does.
 		http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
 	case "/token":
@@ -122,6 +136,7 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 		case oauthproto.GrantTypeRefreshToken:
 			refresh := r.PostForm.Get("refresh_token")
 			if !p.refreshTokens[refresh] {
+				p.refused++
 				p.mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
@@ -142,6 +157,46 @@ func (p *TokenProvider) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Deny makes the provider answer every authorization from now on with
+// error=access_denied, as when the user cancels its consent. It issues no
+// code, so the sign-in gets no token from it.
+func (p *TokenProvider) Deny() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.denying = true
+}
+
+// Allow undoes Deny: the provider answers authorizations with a code again.
+func (p *TokenProvider) Allow() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.denying = false
+}
+
+// RevokeRefreshTokens makes the provider refuse every refresh token it has
+// issued with invalid_grant, so a stored credential of it cannot be
+// refreshed once its access token expires.
+func (p *TokenProvider) RevokeRefreshTokens() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.refreshTokens)
+}
+
+// Authorizations is how many authorizations the provider was asked for,
+// denied ones included.
+func (p *TokenProvider) Authorizations() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.authorizations
+}
+
+// RefusedRefreshes is how many refresh token grants the provider refused.
+func (p *TokenProvider) RefusedRefreshes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.refused
 }
 
 // LastIssued is the access token the latest sign-in got, empty before any.
@@ -198,6 +253,22 @@ func SignIn(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, 
 	return body.AccessToken
 }
 
+// Authorize plays SignIn's browser for user until AS-2 redirects to
+// RedirectURI, and returns that redirect's query, with a code or an error,
+// without redeeming a code. It fails t on a redirect anywhere else or with
+// another state.
+func Authorize(t testing.TB, h *identityharness.Harness, as2 http.Handler, issuer, resource, user string) url.Values {
+	t.Helper()
+	_, _, state, location := browse(t, h, as2, issuer, resource, user, func(u *url.URL) bool {
+		return strings.HasPrefix(u.String(), RedirectURI+"?")
+	})
+	back := location.Query()
+	if !strings.HasPrefix(location.String(), RedirectURI+"?") || back.Get("state") != state {
+		t.Fatalf("as2signin: authorize %s at AS-2: redirect to %s, want one to %s with the state sent", user, location.Redacted(), RedirectURI)
+	}
+	return back
+}
+
 // SignInAtCompanyIdP is SignIn through the company IdP only: it stops where
 // AS-2 sends the browser on to the first provider upstream, leaving the
 // sign-in unfinished. AS-2 records the user at the company IdP's leg, so it
@@ -219,6 +290,54 @@ func SignInAtCompanyIdP(t testing.TB, h *identityharness.Harness, as2 http.Handl
 	if location.Host == base.Host || location.Host == idp.Host || strings.HasPrefix(location.String(), RedirectURI+"?") {
 		t.Fatalf("as2signin: sign %s in at AS-2's company IdP: redirect to %s, want one to a provider upstream", user, location.Redacted())
 	}
+}
+
+// Connect opens link, the connect link for one provider that the gateway
+// answers a sign-in tool's call with, as user's browser would: through the
+// company IdP, where AS-2 finds the user it already knows, and the provider,
+// back to AS-2's callback. It returns AS-2's closing page, which says whether
+// the provider was connected. as2 serves AS-2's routes at link's host; see
+// SignIn. It must not run concurrently with another sign-in at h's IdP.
+func Connect(t testing.TB, h *identityharness.Harness, as2 http.Handler, link, user string) (status int, page string) {
+	t.Helper()
+	base, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("as2signin: connect link: %v", err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := h.HTTPClient().Transport
+	browser := &http.Client{
+		Timeout: 10 * time.Second,
+		Jar:     jar,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == base.Host {
+				return serve(as2, r), nil
+			}
+			return network.RoundTrip(r)
+		}),
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.IdP.SignInNextAs(user)
+	defer h.IdP.ClearSignInNextAs()
+	response, err := browser.Do(request)
+	if err != nil {
+		t.Fatalf("as2signin: connect %s through %s: %v", user, base.Redacted(), err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("as2signin: connect %s: read the closing page: %v", user, err)
+	}
+	if response.Request.URL.Host != base.Host {
+		t.Fatalf("as2signin: connect %s: ended at %s, want AS-2's closing page", user, response.Request.URL.Redacted())
+	}
+	return response.StatusCode, string(body)
 }
 
 // browse plays the browser for user from AS-2's authorization endpoint, at

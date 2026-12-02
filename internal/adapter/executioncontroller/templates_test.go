@@ -335,7 +335,7 @@ func TestWorkspaceRetentionPolicyLeavesRevisionUnchanged(t *testing.T) {
 	for _, tc := range []struct {
 		declared, want WorkspaceRetention
 	}{
-		{"", WorkspaceRetain},
+		{"", WorkspaceDelete},
 		{WorkspaceRetain, WorkspaceRetain},
 		{WorkspaceDelete, WorkspaceDelete},
 	} {
@@ -391,6 +391,7 @@ func TestRetainsWorkspaceFailsSafe(t *testing.T) {
 	deleting := load(TemplateRevision{WorkspaceRetention: WorkspaceDelete, Deprecated: true})
 	retaining := load(TemplateRevision{WorkspaceRetention: WorkspaceRetain})
 	revoked := load(TemplateRevision{WorkspaceRetention: WorkspaceDelete, Revoked: true})
+	absent := load(TemplateRevision{})
 	mismatched := env.DeepCopy()
 	_ = unstructured.SetNestedField(mismatched.Object, "sha256:other", "spec", "templateDigest")
 	missing := env.DeepCopy()
@@ -402,10 +403,13 @@ func TestRetainsWorkspaceFailsSafe(t *testing.T) {
 	}{
 		"delete":           {deleting, env, false},
 		"retain":           {retaining, env, true},
-		"absent":           {load(TemplateRevision{}), env, true},
+		"absent":           {absent, env, false},
 		"revoked delete":   {revoked, env, true},
+		"revoked absent":   {load(TemplateRevision{Revoked: true}), env, true},
 		"digest mismatch":  {deleting, mismatched, true},
+		"absent mismatch":  {absent, mismatched, true},
 		"missing revision": {deleting, missing, true},
+		"absent missing":   {absent, missing, true},
 		"nil catalog":      {nil, env, true},
 	} {
 		if got := tc.profiles.retainsWorkspace(tc.env); got != tc.want {

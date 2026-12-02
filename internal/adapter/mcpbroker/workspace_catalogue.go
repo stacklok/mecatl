@@ -521,7 +521,7 @@ func validateAuthenticatedRoute(backend string, definition ToolDefinition, seen 
 	if _, collision := seen[definition.Name]; collision {
 		return route{}, ErrInvalidCatalogue
 	}
-	return route{backend: backend, spec: tool.ToolSpec{Name: definition.Name, Description: definition.Description, Schema: append(json.RawMessage(nil), definition.Schema...)}, readOnly: definition.ReadOnly}, nil
+	return route{backend: backend, spec: tool.ToolSpec{Name: definition.Name, Description: definition.Description, Schema: append(json.RawMessage(nil), definition.Schema...)}, readOnly: definition.ReadOnly, signIn: definition.SignIn}, nil
 }
 
 // lookupRoute is the execution-side route identity lookup. It never scans

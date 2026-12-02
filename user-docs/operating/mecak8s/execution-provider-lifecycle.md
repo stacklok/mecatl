@@ -229,7 +229,10 @@ changes, and `mecak8s` must come from the same release as the provider.
    [`deploy/execution-templates`](native-execution.md#author-and-validate-template-revisions-offline).
    Replace `template-values.yaml` with the generated file rather than merging
    it: no environment uses an old revision, and the generated file sets each
-   template ID's `default` to its new revision.
+   template ID's `default` to its new revision. A recipe without
+   `workspaceRetention` produces a `Delete` revision, so add
+   `workspaceRetention: Retain` to each recipe whose workspaces must outlive
+   their sessions.
 5. Stop the provider and apply the new CRD as in steps 1 and 2 of
    [Upgrade a compatible release](#upgrade-a-compatible-release). The old
    revisions leave retained history in this upgrade, which the chart allows
@@ -295,10 +298,13 @@ must remain, keep the definition instead.
 
 1. While the provider is running, finish `RetireEnvironment` and
    `DeleteRetiredEnvironment` for every allocation of the **specific revision**
-   being removed. Keep unrelated workspaces, including surviving revisions of
-   the same ID. Stop client traffic and scale the provider to zero as in the
-   upgrade procedure; keep it stopped through Helm apply. Lookup and apply do
-   not form a transaction.
+   being removed. On a `Delete` revision, the default, the provider reclaims
+   unreferenced allocations itself unless they carry `ReclaimBlocked`. Unless
+   the revision is revoked, it also deletes the PVC of each allocation you
+   retire. Keep unrelated workspaces, including surviving revisions of the same
+   ID. Stop client traffic and scale the provider to zero as in the upgrade
+   procedure; keep it stopped through Helm apply. Lookup and apply do not form a
+   transaction.
 2. Verify that the existing Deployment has observed its zero-replica
    generation. For each affected template ID, inspect the retained per-ID
    `mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>` ConfigMap. Its
@@ -406,6 +412,50 @@ infrastructure-cleanup procedure here. Manual destructive cleanup is outside the
 supported lifecycle. Keep retention defaults and authority history, and never
 reset ledgers or remove finalizers to bypass a failed safety check.
 
+## Choose workspace retention
+
+By default, the provider reclaims an environment and its workspace PVC after
+the last session reference is removed. To keep them until you retire and delete
+them, set `workspaceRetention: Retain` on the template revision in
+`template-values.yaml`:
+
+```yaml
+templates:
+  coding:
+    revisions:
+      v1-<CANONICAL_EXECUTION_DIGEST>:
+        workspaceRetention: Retain
+```
+
+The policy is outside the recipe hash, so the revision key stays the same.
+Validate the merged file with `-validate`, then apply it with the
+[compatible upgrade procedure](#upgrade-a-compatible-release).
+
+On a `Delete` revision, the provider retires the executor of each healthy
+environment that is ready or recovered and has no references, then deletes its
+PVC, releases its capacity slot, and deletes the `ExecutionEnvironment`. When a run still holds the
+environment, the provider waits until the run ends or its claim expires. It
+also deletes the PVC after an administrator retires an unreferenced
+environment. List the environments it can't reclaim:
+
+```sh
+kubectl --namespace <NAMESPACE> get executionenvironments \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.conditions[?(@.type=="ReclaimBlocked")].reason}{"\n"}{end}'
+```
+
+An empty reason means nothing blocks that environment. For `ExecutorFenced`,
+[recover the environment](#recover-a-fenced-environment); the provider then
+retires it and deletes its storage. For
+`TemplateRevoked`, retire it unless it's already retired, then call
+`DeleteRetiredEnvironment` yourself, because the provider keeps the storage of a
+revoked revision. For `ExecutorNotReady`, inspect the executor Pod; the provider
+retires the environment once the executor is ready. If it can't become ready,
+retire the environment yourself, and the provider deletes its storage.
+`RunClaimUnusable` means an
+expired run claim belongs to an earlier execution epoch or grant generation.
+Neither the provider nor `RetireEnvironment` clears that claim, so keep the
+environment and its workspace.
+
 ## Run an administrative lifecycle operation
 
 Administrative RPCs require `administrator: true`. For a distinct operations
@@ -505,10 +555,10 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/ReplaceExecutor
 ```
 
-To retire and then delete retained storage, call `RetireEnvironment` with the
-same identity fields and a new stable operation ID. Poll until
-`.status.conditions[?(@.type=="Retired")].status` is `True`, then call
-`DeleteRetiredEnvironment` with the retained PVC UID and another stable
+To retire and then delete storage on a `Retain` or revoked revision, call
+`RetireEnvironment` with the same identity fields and a new stable operation ID.
+Poll until `.status.conditions[?(@.type=="Retired")].status` is `True`, then
+call `DeleteRetiredEnvironment` with the retained PVC UID and another stable
 operation ID. The provider refuses either request while references, claims,
 identity proof, or UID checks are incomplete.
 
@@ -524,6 +574,16 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   -import-path contracts/proto -proto "$PROTO" \
   -d '{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"expectedPvcUid":"<PVC_UID>","operationId":"delete-<STABLE_UUID>"}' \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/DeleteRetiredEnvironment
+```
+
+On a `Delete` revision that isn't revoked, the provider deletes the PVC and the
+`ExecutionEnvironment` once retirement finishes, so the `Retired` wait can fail
+with `NotFound`. After `RetireEnvironment`, skip that wait and
+`DeleteRetiredEnvironment`, and wait for the deletion instead:
+
+```sh
+kubectl --namespace <NAMESPACE> wait executionenvironment/<ENVIRONMENT_ID> \
+  --for=delete --timeout=10m
 ```
 
 ### Revoke an environment

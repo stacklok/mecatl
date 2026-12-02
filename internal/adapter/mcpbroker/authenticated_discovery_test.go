@@ -136,6 +136,24 @@ func TestQueryAuthenticatedCapabilitiesSanitizesPrivateFailures(t *testing.T) {
 	}
 }
 
+// TestQueryAuthenticatedCapabilitiesRefusesAPendingBackend: a backend
+// ToolHive keeps pending its provider's connection answers with no
+// capabilities, and discovery fails rather than admitting it empty.
+func TestQueryAuthenticatedCapabilitiesRefusesAPendingBackend(t *testing.T) {
+	const secret = "opaque-broker-secret"
+	pending := validDiscoveryResponse()
+	pending.Tools = nil
+	pending.Pending = types.NewDelegatedAuthRequiredError("provider-private", nil)
+	queries := &discoveryQueries{response: pending}
+	process := discoveryProcess(queries, identityMiddleware(secret, "provider-private", "upstream-private"), "provider-private")
+	if _, err := process.QueryAuthenticatedCapabilities(t.Context(), staticTokenSource(secret), "private"); !errors.Is(err, ErrAuthenticatedDiscovery) {
+		t.Fatalf("discovery of a pending backend = %v, want ErrAuthenticatedDiscovery", err)
+	}
+	if queries.calls != 1 {
+		t.Fatalf("queries = %d, want the one query that answered pending", queries.calls)
+	}
+}
+
 func TestProcessCloseCancelsInFlightAuthenticatedDiscovery(t *testing.T) {
 	queries := &blockingDiscoveryQueries{started: make(chan struct{})}
 	process := discoveryProcess(queries, identityMiddleware("opaque-broker", "provider-private", "upstream-private"), "provider-private")

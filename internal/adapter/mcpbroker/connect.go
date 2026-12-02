@@ -29,6 +29,10 @@ const (
 	connectPath = toolHiveBasePath + "/connect"
 	// connectCallbackPath is the connect client's only redirect URI's path.
 	connectCallbackPath = connectPath + "/callback"
+	// providerConnectPath is the embedded authorization server's connect
+	// entry point, under AS-2's issuer: the link in the vMCP's URL
+	// elicitation for one provider.
+	providerConnectPath = toolHiveBasePath + "/oauth/connect"
 	// connectScope is the only scope the connect link's sign-in asks for.
 	connectScope = scopeOpenID
 )
@@ -106,7 +110,8 @@ func (r *Runtime) startConnect() (string, error) {
 
 // connectCallbackHandler answers the connect client's redirect URI with a
 // static page: with a code, asking the user to retry the call; with an
-// error, such as a cancelled provider, saying the sign-in did not complete.
+// error, such as a cancelled company IdP sign-in, saying the sign-in did not
+// complete. A cancelled provider is skipped and still returns a code.
 // It exchanges no code and reads nothing but the query's shape, so the page
 // changes only a message; anything else gets the invalid-callback page.
 func (r *Runtime) connectCallbackHandler() http.Handler {

@@ -199,18 +199,26 @@ to free capacity.
 
 ### Workspace retention and administrator recovery
 
-Workspace PVCs are retained by default. Removing the last session reference,
-deleting a session, uninstalling the chart, or deleting the provider does not
-delete a workspace PVC. Executor replacement and retirement are private,
-mutually authenticated administrator operations. They require exact environment,
-execution-epoch, Pod-UID, and PVC-UID values. The provider waits for a kubelet
-terminal Pod phase and terminated state for every container before removing its
-Pod finalizer. A missing Pod or unreachable kubelet is not termination proof and
-leaves the environment fenced.
+A template revision's `workspaceRetention` policy decides what happens to an
+environment after its last session reference is removed. With `Delete`, the
+default, the provider retires the executor of a healthy environment that is
+ready or recovered and deletes its PVC and `ExecutionEnvironment`. `Retain` keeps
+the environment and its workspace PVC. An environment the provider can't reclaim
+gets a `ReclaimBlocked` condition; see
+[Choose workspace retention](/operating/mecak8s/execution-provider-lifecycle.md#choose-workspace-retention).
+Uninstalling the chart or deleting the provider doesn't delete a workspace PVC.
 
-Retirement stops the executor but retains the PVC. PVC deletion requires the
-separate `DeleteRetiredEnvironment` administrator RPC with the exact retained
-PVC UID and no references or claims. Deleting the custom resource outside this
+Executor replacement and retirement are private, mutually authenticated
+administrator operations. They require exact environment, execution-epoch,
+Pod-UID, and PVC-UID values. The provider waits for a kubelet terminal Pod phase
+and terminated state for every container before removing its Pod finalizer. A
+missing Pod or unreachable kubelet is not termination proof and leaves the
+environment fenced.
+
+Retirement stops the executor. On a `Retain` revision, PVC deletion then
+requires the separate `DeleteRetiredEnvironment` administrator RPC with the
+exact retained PVC UID and no references or claims; on a `Delete` revision, the
+provider deletes the PVC itself. Deleting the custom resource outside this
 provider workflow is unsupported. Do not remove the retention or executor
 finalizers manually; follow the operator's external-fencing runbook when the
 provider cannot independently observe terminal compute.
