@@ -3,6 +3,7 @@ package identitybroker_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -306,6 +307,128 @@ func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 			wantError(t, err, want.code, want.reason)
 			wantNoSession(t, f.openFixture, runHost)
 		})
+	}
+}
+
+// childExchange holds a gatedAS1's exchanges of a schedule's grant for a
+// session's child.
+func childExchange(req identitybroker.TokenExchange) bool {
+	return req.SubjectTokenType == identitybroker.TokenTypeRefreshToken
+}
+
+// TestScheduledRunOpenAsksForAChildWithoutAnExpiry: a run's open presents
+// the stored schedule grant as a refresh token and asks for a child that
+// issues only ID-JAGs, with no expires_at, so AS-1 ends it at the schedule's
+// horizon or its ID-JAG maximum.
+func TestScheduledRunOpenAsksForAChildWithoutAnExpiry(t *testing.T) {
+	f := newScheduleFixture(t)
+	gate := f.gate(t, func(identitybroker.TokenExchange) bool { return false })
+	f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	if _, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice)); err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	sent := gate.exchanges()
+	req := sent[len(sent)-1]
+	if req.SubjectToken != stored.RefreshToken || req.SubjectTokenType != identitybroker.TokenTypeRefreshToken ||
+		req.Grant.Type != identitybroker.ExchangeGrantType || !slices.Equal(req.Grant.IssuableTokenTypes, []string{identitybroker.TokenTypeIDJAG}) ||
+		!req.Grant.ExpiresAt.IsZero() {
+		t.Fatalf("the run's exchange asked for %+v of type %q, want a child of the schedule grant issuing ID-JAGs with no expiry", req.Grant, req.SubjectTokenType)
+	}
+}
+
+// TestScheduledRunOpenRacingItsSchedule: a run's open whose schedule is
+// deleted, or whose host session is closed, while AS-1 exchanges the
+// schedule's grant is refused, never recorded as opened, and does not hold
+// the child AS-1 issued.
+func TestScheduledRunOpenRacingItsSchedule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during func(t *testing.T, f *scheduleFixture)
+		reason identitybroker.Reason
+	}{
+		"deleted": {during: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, reason: identitybroker.ReasonScheduleEnded},
+		"closed": {during: func(t *testing.T, f *scheduleFixture) {
+			if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{
+				RootHostSessionID: runHost, RootHostIncarnation: runIncarnation, Reason: identitybroker.ReasonSessionClosed,
+			}); err != nil {
+				t.Fatalf("CloseSession: %v", err)
+			}
+		}, reason: identitybroker.ReasonSessionClosed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			gate := f.gate(t, childExchange)
+			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			before := f.called()
+			done := make(chan error, 1)
+			go func() {
+				_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+				done <- err
+			}()
+			receive(t, gate.entered)
+			tc.during(t, f)
+			gate.release <- struct{}{}
+			wantError(t, receive(t, done), identitybroker.CodeFailedPrecondition, tc.reason)
+			if got := f.called().conversions - before.conversions; got != 1 {
+				t.Fatalf("AS-1 granted %d children, want the one the open discarded", got)
+			}
+			wantNoSession(t, f.openFixture, runHost)
+			for _, rec := range f.sink.Opens() {
+				if rec.HostSessionID == runHost && rec.Outcome == identitybroker.OutcomeSuccess {
+					t.Fatalf("open record %+v, want the run's open recorded only as refused", rec)
+				}
+			}
+		})
+	}
+}
+
+// TestScheduledRunOpenRefusesAMismatchedAnswer: AS-1 exchanges the schedule
+// grant, and the child it echoes is not the one asked for, so the broker
+// holds nothing, closes the session as for a mismatched answer, and leaves
+// the schedule's stored grant as it was.
+func TestScheduledRunOpenRefusesAMismatchedAnswer(t *testing.T) {
+	for name, echo := range map[string]func(horizon time.Time) []as1servertest.ExchangeGrant{
+		"a child outliving the horizon": func(horizon time.Time) []as1servertest.ExchangeGrant {
+			return []as1servertest.ExchangeGrant{idjagEcho(horizon.Add(time.Hour))}
+		},
+		"a child issuing refresh tokens": func(horizon time.Time) []as1servertest.ExchangeGrant {
+			g := idjagEcho(horizon)
+			g.IssuableTokenTypes = []string{identitybroker.TokenTypeRefreshToken}
+			return []as1servertest.ExchangeGrant{g}
+		},
+		"no echo": func(time.Time) []as1servertest.ExchangeGrant { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+			f.as1.Faults.ReplaceNextExchangeEcho(echo(stored.Horizon)...)
+			_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+			wantError(t, err, identitybroker.CodeInternal, "")
+			wantNoSession(t, f.openFixture, runHost)
+			if again, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule); again != stored {
+				t.Fatal("the refused open changed the schedule's stored grant")
+			}
+			closes := f.sink.Closes()
+			if c := closes[len(closes)-1]; c.HostSessionID != runHost || c.Cause != identitybroker.CloseMismatchedAnswer {
+				t.Fatalf("close record %+v, want the run's session closed for a mismatched answer", c)
+			}
+		})
+	}
+}
+
+// TestSetupListingOpenNotRecordedIsNotRetried: a setup's listing open whose
+// record is not accepted fails at once, without exchanging the pending grant
+// again as a run's open would: the client opens it again.
+func TestSetupListingOpenNotRecordedIsNotRetried(t *testing.T) {
+	f := newScheduleFixture(t)
+	setup := f.mustBegin(t, identityharness.Alice)
+	f.sink.refusingSuccesses(identitybroker.TypeSessionOpen)
+	before := f.called()
+	_, err := f.openSetup(setup.SetupID, f.owner(identityharness.Alice))
+	wantError(t, err, identitybroker.CodeUnavailable, identitybroker.ReasonRecordNotAccepted)
+	if got := f.called().conversions - before.conversions; got != 1 {
+		t.Fatalf("AS-1 granted %d children, want 1", got)
 	}
 }
 

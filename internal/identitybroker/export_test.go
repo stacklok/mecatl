@@ -192,6 +192,18 @@ func SetScheduleRevision(b *Broker, workload Workload, id, revision string) {
 	})
 }
 
+// SetScheduleCeiling sets the ceiling workload's schedule id stored at setup,
+// as when the revision the loader has loaded since dropped a server the
+// schedule's ceiling holds.
+func SetScheduleCeiling(b *Broker, workload Workload, id string, ceiling Ceiling) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		g := *s.grant
+		g.ceiling = ceiling
+		s.grant = &g
+		return nil
+	})
+}
+
 // DropPendingSetup drops workload's schedule id's pending setup without
 // closing its listing session, as when the broker loses it.
 func DropPendingSetup(b *Broker, workload Workload, id string) {

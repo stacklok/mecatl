@@ -63,6 +63,26 @@ func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
 		wantError(t, err, identitybroker.CodePermissionDenied, "")
 	})
 
+	t.Run("a revision narrower than the schedule", func(t *testing.T) {
+		// The revision loaded now dropped drive, which the schedule's ceiling
+		// held at setup: the root gets neither more than the revision grants
+		// nor more than the schedule's.
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+		identitybroker.SetScheduleCeiling(f.b, testWorkload, testSchedule, identitybroker.NewCeiling(
+			identitybroker.CeilingServer{Server: "github"}, identitybroker.CeilingServer{Server: "calendar"}, identitybroker.CeilingServer{Server: "drive"},
+		))
+		s, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		if err != nil {
+			t.Fatalf("OpenSession: %v", err)
+		}
+		reg, err := register(t, f.b, s, conformance.MainDefinition)
+		if err != nil {
+			t.Fatalf("RegisterAgent: %v", err)
+		}
+		wantCeiling(t, f.b, reg, definitionCeiling)
+	})
+
 	t.Run("a root registered before the run", func(t *testing.T) {
 		// The run's host session incarnation registered its root in a user's
 		// session first, with the definition's whole ceiling; moving into

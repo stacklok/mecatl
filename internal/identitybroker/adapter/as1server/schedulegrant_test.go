@@ -2,6 +2,8 @@ package as1server
 
 import (
 	"errors"
+	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -16,7 +18,8 @@ import (
 // at the schedule's horizon or AS-1's ID-JAG maximum, whichever is earlier,
 // and that child issues ID-JAGs. A session's refresh token or a child is
 // never a child's subject, and a schedule grant never an ID-JAG's, each
-// refused with not_issuable. Revoking the schedule grant stops new children
+// refused with not_issuable, and a schedule grant is refused at the
+// refresh-token grant. Revoking the schedule grant stops new children
 // (revoked) and the ones it has (parent_revoked).
 func TestScheduleGrantDerivesRunGrants(t *testing.T) {
 	h := identityharness.New(t)
@@ -116,6 +119,34 @@ func TestScheduleGrantDerivesRunGrants(t *testing.T) {
 		}
 		if len(res.Grants) != 1 || !res.Grants[0].ExpiresAt.Equal(lapse) {
 			t.Fatalf("child = %+v, want it to expire at %v", res, lapse)
+		}
+	})
+
+	// A schedule grant is only ever exchanged for children: presented at the
+	// refresh-token grant by the sign-in client, it is refused with
+	// invalid_grant; the broker's own client may not use that grant at all,
+	// and is refused with unauthorized_client before the grant is read.
+	// Neither refusal revokes it.
+	t.Run("at the refresh-token grant", func(t *testing.T) {
+		sched := schedule(t, time.Now().Add(delegateMaxLifetime/2))
+		if res := f.refresh(t, sched.Value(), testAudience); res.status != http.StatusBadRequest || res.Error != "invalid_grant" {
+			t.Fatalf("the sign-in client's refresh: status %d, %q; want 400 invalid_grant", res.status, res.Error)
+		}
+		assertion, err := signer.ClientAssertion(f.server.Issuer(), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, code, description := postTokenDescribed(t, f.server, url.Values{
+			"grant_type":            {"refresh_token"},
+			"refresh_token":         {sched.Value()},
+			"client_assertion_type": {clientAssertionType},
+			"client_assertion":      {assertion.Value()},
+		})
+		if status != http.StatusBadRequest || code != "unauthorized_client" {
+			t.Fatalf("the broker's refresh: status %d, %q (%s); want 400 unauthorized_client", status, code, description)
+		}
+		if _, err := child(sched); err != nil {
+			t.Fatalf("child Exchange after the refused refreshes: %v", err)
 		}
 	})
 

@@ -2,6 +2,7 @@ package identitybroker_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -295,6 +296,7 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 		f := newOpenFixture(t)
 		setUp(t, f)
 		f.revoke(t, true)
+		deletedAt := f.clock.Now()
 		if s := f.schedule(t); s.Ended != identitybroker.ReasonScheduleEnded || s.Owner != f.owner(identityharness.Alice) || s.Grant != nil || s.Pending != nil {
 			t.Fatalf("schedule = %+v, want Alice's schedule ended, holding nothing", s)
 		}
@@ -308,9 +310,11 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 		if f.called() != before {
 			t.Fatalf("AS-1 saw %+v, want %+v", f.called(), before)
 		}
-		// Deleting it again keeps the first marker.
+		// Deleting it again later keeps the first marker, which lapses an
+		// ended lifetime after the first deletion.
+		f.clock.Set(deletedAt.Add(identitybroker.ScheduleEndedLifetime / 2))
 		f.revoke(t, true)
-		f.clock.Set(f.clock.Now().Add(identitybroker.ScheduleEndedLifetime))
+		f.clock.Set(deletedAt.Add(identitybroker.ScheduleEndedLifetime))
 		wantNothingHeld(t, f)
 	})
 	t.Run("not deleted", func(t *testing.T) {
@@ -366,6 +370,13 @@ func (a *gatedAS1) Exchange(ctx context.Context, req identitybroker.TokenExchang
 	return a.next.Exchange(ctx, req)
 }
 
+// exchanges returns the exchanges a was sent, oldest first.
+func (a *gatedAS1) exchanges() []identitybroker.TokenExchange {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.sent)
+}
+
 // holding returns a hold for a gatedAS1 that holds the exchanges of token.
 func holding(token identitybroker.Token) func(identitybroker.TokenExchange) bool {
 	return func(req identitybroker.TokenExchange) bool { return req.SubjectToken == token }
@@ -399,6 +410,52 @@ func TestScheduleSetupRefusesAScheduleChangedDuringIt(t *testing.T) {
 			f.mustBegin(t, identityharness.Alice)
 		})
 	}
+}
+
+// TestScheduleSetupRecheckedAfterAS1: a schedule deleted, or set up by
+// another owner, while AS-1 converts a setup's token refuses that setup as
+// the broker's own checks would have before calling AS-1, and leaves the
+// schedule as the change made it.
+func TestScheduleSetupRecheckedAfterAS1(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, f *openFixture)
+		code   identitybroker.Code
+		reason identitybroker.Reason
+	}{
+		"deleted": {
+			change: func(t *testing.T, f *openFixture) { f.revoke(t, true) },
+			code:   identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonScheduleEnded,
+		},
+		"set up by another owner": {
+			change: func(t *testing.T, f *openFixture) { f.mustBegin(t, identityharness.Bob) },
+			code:   identitybroker.CodePermissionDenied, reason: identitybroker.ReasonSessionOwned,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOpenFixture(t)
+			token := f.token(t, identityharness.Alice)
+			gate := f.gate(t, holding(token))
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.beginWith(f.owner(identityharness.Alice), token, f.clock.Now().Add(time.Hour))
+				done <- err
+			}()
+			receive(t, gate.entered)
+			tc.change(t, f)
+			before := f.schedule(t)
+			gate.release <- struct{}{}
+			wantError(t, receive(t, done), tc.code, tc.reason, token)
+			if s := f.schedule(t); s.Owner != before.Owner || s.Ended != before.Ended || s.Grant != nil || !samePending(s.Pending, before.Pending) {
+				t.Fatalf("schedule = %+v, want it as the change left it, %+v", s, before)
+			}
+		})
+	}
+}
+
+// samePending reports whether a and b are the same pending setup, or both
+// none.
+func samePending(a, b *identitybroker.ScheduleSetup) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // TestScheduleSetupDoesNotRelyOnStoreIdentity: setup completes, cancels, and

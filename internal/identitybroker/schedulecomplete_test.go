@@ -3,6 +3,7 @@ package identitybroker_test
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,6 +197,53 @@ func TestScheduleSetupCompletionRefusals(t *testing.T) {
 			recs := f.setupRecords()
 			if len(recs) != 1 || recs[0].Code != tc.code || recs[0].Reason != tc.reason || recs[0].ScheduleID != testSchedule || recs[0].User != nil {
 				t.Fatalf("setup records %+v, want the refusal", recs)
+			}
+		})
+	}
+}
+
+// TestScheduleSetupEndedDuringCompletion: a setup cancelled, or a schedule
+// deleted, while the setup's record is sent stores nothing, and the
+// completion is refused with a refusal superseding that record.
+func TestScheduleSetupEndedDuringCompletion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end    func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup)
+		reason identitybroker.Reason
+	}{
+		"cancelled": {end: func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+			if err := f.b.CancelScheduleSetup(context.Background(), testWorkload, identitybroker.CancelScheduleSetupRequest{ScheduleID: testSchedule, SetupID: setup.SetupID}); err != nil {
+				t.Fatalf("CancelScheduleSetup: %v", err)
+			}
+		}},
+		"deleted": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) { f.revoke(t, true) }, reason: identitybroker.ReasonScheduleEnded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			setup := f.mustBegin(t, identityharness.Alice)
+			var ended sync.Once
+			f.sink.mu.Lock()
+			f.sink.refuse = func(rec identitybroker.Record) bool {
+				if h := rec.Header(); h.Type == identitybroker.TypeScheduleSetup && h.Outcome == identitybroker.OutcomeSuccess {
+					// The completion is sending its record.
+					ended.Do(func() { tc.end(t, f, setup) })
+				}
+				return false
+			}
+			f.sink.mu.Unlock()
+
+			_, err := f.complete(setup.SetupID, f.owner(identityharness.Alice), "github")
+			wantError(t, err, identitybroker.CodeFailedPrecondition, tc.reason)
+			if s := f.schedule(t); s.Grant != nil || s.Pending != nil {
+				t.Fatalf("schedule = %+v, want nothing stored", s)
+			}
+			recs := f.setupRecords()
+			if len(recs) != 2 {
+				t.Fatalf("%d setup records, want the completion and its refusal", len(recs))
+			}
+			success, refusal := recs[0], recs[1]
+			if success.Outcome != identitybroker.OutcomeSuccess || refusal.Supersedes != success.AuditID ||
+				refusal.Outcome == identitybroker.OutcomeSuccess || refusal.Reason != tc.reason || refusal.User != nil || refusal.Ceiling != "" {
+				t.Fatalf("records %+v then %+v, want the completion superseded by its refusal", success, refusal)
 			}
 		})
 	}
