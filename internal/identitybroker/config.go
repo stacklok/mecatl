@@ -88,11 +88,12 @@ const (
 	// MaxAS2RequestTimeout bounds Limits.AS2RequestTimeout, and so how long a
 	// gateway call waits for AS-2.
 	MaxAS2RequestTimeout = time.Minute
-	// skewsPerIDJAGMaxLifetime is how many clock skews the ID-JAG grant
-	// maximum must hold at least: the broker ends each session one skew
-	// before its hard expiry, so a skew near the maximum would leave sessions
+	// skewsPerGrantMaxLifetime is how many clock skews the ID-JAG and
+	// schedule grant maximums must each hold at least: the broker ends each
+	// session one skew before its hard expiry, and each schedule's grant one
+	// skew before its horizon, so a skew near a maximum would leave them
 	// little or no time.
-	skewsPerIDJAGMaxLifetime = 10
+	skewsPerGrantMaxLifetime = 10
 )
 
 // Limits are the broker's operator-set lifetimes and timeouts that its host
@@ -111,9 +112,9 @@ type Limits struct {
 	// grants that issue refresh tokens (ToolHive's refresh_token_max_lifetime
 	// on the BrokerClientID delegate client), and so the longest horizon a
 	// schedule's setup can get: whole seconds from 1s to
-	// MaxScheduleGrantMaxLifetime. It is set apart from IDJAGMaxLifetime,
-	// never derived from it. It is required with a hosted AS-1 and refused
-	// without one.
+	// MaxScheduleGrantMaxLifetime, and at least ten clock skews. It is set
+	// apart from IDJAGMaxLifetime, never derived from it. It is required with
+	// a hosted AS-1 and refused without one.
 	ScheduleGrantMaxLifetime time.Duration
 	// IDJAGLifetime is the lifetime of each ID-JAG a hosted AS-1 issues for a
 	// gateway entry, which also bounds the gateway token's, as AS-2 caps it at
@@ -167,9 +168,13 @@ func (l Limits) Validate(config Config, host Host) error {
 			return fmt.Errorf("%w: the %s %s must be whole seconds", ErrInvalidConfig, b.name, b.value)
 		}
 	}
-	if host.AS1 && config.ClockSkew*skewsPerIDJAGMaxLifetime > l.IDJAGMaxLifetime {
+	if host.AS1 && config.ClockSkew*skewsPerGrantMaxLifetime > l.IDJAGMaxLifetime {
 		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the ID-JAG grant maximum lifetime %s: the broker ends every session one skew before its hard expiry",
 			ErrInvalidConfig, config.ClockSkew, l.IDJAGMaxLifetime)
+	}
+	if host.AS1 && config.ClockSkew*skewsPerGrantMaxLifetime > l.ScheduleGrantMaxLifetime {
+		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the schedule grant maximum lifetime %s: the broker ends every schedule's grant one skew before its horizon",
+			ErrInvalidConfig, config.ClockSkew, l.ScheduleGrantMaxLifetime)
 	}
 	return nil
 }

@@ -29,7 +29,7 @@ func TestLimitsValidateAcceptsTheBounds(t *testing.T) {
 			AS1RequestTimeout:        identitybroker.MaxAS1RequestTimeout, AS2RequestTimeout: identitybroker.MaxAS2RequestTimeout,
 		},
 		"the minimums with ten skews": {
-			IDJAGMaxLifetime: 10 * identitybroker.MaxClockSkew, ScheduleGrantMaxLifetime: time.Second, IDJAGLifetime: time.Second,
+			IDJAGMaxLifetime: 10 * identitybroker.MaxClockSkew, ScheduleGrantMaxLifetime: 10 * identitybroker.MaxClockSkew, IDJAGLifetime: time.Second,
 			ClientAssertionLifetime: time.Second, AS1RequestTimeout: time.Second, AS2RequestTimeout: time.Second,
 		},
 	} {
@@ -91,6 +91,11 @@ func TestLimitsValidateRefuses(t *testing.T) {
 			edit: func(l *identitybroker.Limits, c *identitybroker.Config) {
 				l.IDJAGMaxLifetime, c.ClockSkew = 5*time.Minute, 31*time.Second
 			}, as1: true, want: "clock skew 31s must be at most a tenth of the ID-JAG grant maximum lifetime 5m0s",
+		},
+		"a skew above a tenth of the schedule grant maximum": {
+			edit: func(l *identitybroker.Limits, c *identitybroker.Config) {
+				l.ScheduleGrantMaxLifetime, c.ClockSkew = 5*time.Minute, 31*time.Second
+			}, as1: true, want: "clock skew 31s must be at most a tenth of the schedule grant maximum lifetime 5m0s",
 		},
 	}
 	for name, tc := range tests {
