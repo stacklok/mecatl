@@ -68,6 +68,7 @@ type Core interface {
 	ReportDelegation(ctx context.Context, workload Workload, req ReportDelegationRequest) error
 	ReportCall(ctx context.Context, workload Workload, req ReportCallRequest) error
 	BeginScheduleSetup(ctx context.Context, workload Workload, req BeginScheduleSetupRequest) (ScheduleSetup, error)
+	CompleteScheduleSetup(ctx context.Context, workload Workload, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
 	CancelScheduleSetup(ctx context.Context, workload Workload, req CancelScheduleSetupRequest) error
 	RevokeSchedule(ctx context.Context, workload Workload, req RevokeScheduleRequest) error
 	FindSchedule(ctx context.Context, workload Workload, req FindScheduleRequest) (ScheduleStatus, error)
@@ -211,6 +212,14 @@ func (p inProcess) BeginScheduleSetup(ctx context.Context, req BeginScheduleSetu
 		return ScheduleSetup{}, err
 	}
 	return p.core.BeginScheduleSetup(ctx, workload, req)
+}
+
+func (p inProcess) CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error) {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return CompletedScheduleSetup{}, err
+	}
+	return p.core.CompleteScheduleSetup(ctx, workload, req)
 }
 
 func (p inProcess) CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error {

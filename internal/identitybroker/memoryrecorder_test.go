@@ -24,6 +24,8 @@ type MemoryRecorder struct {
 	dispatches    []DispatchRecord
 	outcomes      []OutcomeRecord
 	rejected      []ReportRejectedRecord
+	setups        []ScheduleSetupRecord
+	revocations   []ScheduleRevokedRecord
 }
 
 // NewMemoryRecorder returns an empty MemoryRecorder.
@@ -52,6 +54,16 @@ func (r *MemoryRecorder) Record(_ context.Context, rec Record) error {
 		r.outcomes = appendBounded(r.outcomes, rec.clone())
 	case *ReportRejectedRecord:
 		r.rejected = appendBounded(r.rejected, rec.clone())
+	case *ScheduleSetupRecord:
+		c := *rec
+		if c.User != nil {
+			u := *c.User
+			c.User = &u
+		}
+		c.LeftOut = slices.Clone(c.LeftOut)
+		r.setups = appendBounded(r.setups, c)
+	case *ScheduleRevokedRecord:
+		r.revocations = appendBounded(r.revocations, *rec)
 	}
 	return nil
 }
@@ -113,6 +125,19 @@ func (r *MemoryRecorder) Outcomes() []OutcomeRecord { return cloneLocked(&r.mu, 
 // oldest first.
 func (r *MemoryRecorder) ReportRejections() []ReportRejectedRecord {
 	return cloneLocked(&r.mu, &r.rejected)
+}
+
+// ScheduleSetups returns a copy of the schedule setup and renewal records,
+// oldest first. A record's User and LeftOut are shared with the recorder,
+// which never changes them.
+func (r *MemoryRecorder) ScheduleSetups() []ScheduleSetupRecord {
+	return cloneLocked(&r.mu, &r.setups)
+}
+
+// ScheduleRevocations returns a copy of the schedule revocation records,
+// oldest first.
+func (r *MemoryRecorder) ScheduleRevocations() []ScheduleRevokedRecord {
+	return cloneLocked(&r.mu, &r.revocations)
 }
 
 // cloneLocked returns a copy of *list, read under mu. It takes a pointer so

@@ -71,6 +71,49 @@ type ScheduleSetup struct {
 	Renewal bool
 }
 
+// CompleteScheduleSetupRequest completes a setup or renewal begun, once its
+// listing session has listed the definition's gateway servers
+// (credentials-and-lifecycle.md, "Schedule setup", "Connections").
+type CompleteScheduleSetupRequest struct {
+	ScheduleID string
+	SetupID    string
+	// Owner is the schedule's owner, as the caller verified the request's
+	// user; it must be the owner the broker recorded for the schedule.
+	Owner Owner
+	// ListedServers are the gateway servers that listed real tools in the
+	// setup's listing session. A server that listed only its sign-in tool, or
+	// whose listing AS-2 refused with subject_unknown or consent_required,
+	// is not among them, and is left out of the schedule's ceiling.
+	ListedServers []string
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r CompleteScheduleSetupRequest) Validate() error {
+	if err := requireIDs("schedule", r.ScheduleID, "setup", r.SetupID); err != nil {
+		return err
+	}
+	for _, server := range r.ListedServers {
+		if !isToken(server) {
+			return invalid("listed server names must be non-empty printable text without spaces")
+		}
+	}
+	return r.Owner.validate()
+}
+
+// CompletedScheduleSetup is a setup or renewal completed: the grant runs now
+// use, and the servers left out of its ceiling, which the owner is shown and
+// can connect before renewing.
+type CompletedScheduleSetup struct {
+	ScheduleID string
+	ScheduleGrantView
+	// LeftOut are the servers of the definition's ceiling that listed no
+	// real tools at setup, sorted.
+	LeftOut []string
+	// Renewal reports that the grant replaced one the schedule held.
+	Renewal bool
+}
+
 // CancelScheduleSetupRequest cancels a setup begun and not completed.
 type CancelScheduleSetupRequest struct {
 	ScheduleID string
@@ -151,11 +194,36 @@ type ScheduleGrantView struct {
 // Its result is held as the schedule's pending setup, which replaces an
 // earlier one and leaves a stored grant in use.
 //
+// A refusal is recorded, not waited for; a begun setup is recorded when it
+// completes.
+//
 // Shortcut: a schedule grant the broker discards, from a mismatched echo, a setup that is replaced or cancelled, or one that lapses, is not revoked at AS-1; removed by #2568 (refresh-token revocation).
 func (b *Broker) BeginScheduleSetup(ctx context.Context, workload Workload, req BeginScheduleSetupRequest) (ScheduleSetup, error) {
 	if err := checkCall(workload, req); err != nil {
-		return ScheduleSetup{}, err
+		return ScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
 	}
+	setup, err := b.beginScheduleSetup(ctx, workload, req)
+	if err != nil {
+		rec := &ScheduleSetupRecord{
+			RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload,
+			ScheduleID: req.ScheduleID, ReportedOwner: req.Owner, Definition: req.Definition,
+		}
+		if claims, ok := readAccessToken(req.AccessToken); ok {
+			rec.SourceJTI = claims.jti
+		}
+		b.refuseSetup(rec, err)
+	}
+	return setup, err
+}
+
+// refuseSetup records rec as a setup's refusal with err, not waiting for it.
+func (b *Broker) refuseSetup(rec *ScheduleSetupRecord, err error) {
+	rec.refused(err)
+	b.recordAnyway(rec)
+}
+
+// beginScheduleSetup is BeginScheduleSetup of a checked request.
+func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req BeginScheduleSetupRequest) (ScheduleSetup, error) {
 	if b.as1 == nil {
 		return ScheduleSetup{}, NewError(CodeInternal, "", "the broker has no authorization server to set schedules up at")
 	}
@@ -243,6 +311,110 @@ func checkScheduleOwner(s scheduleState, owner Owner) error {
 	return nil
 }
 
+// CompleteScheduleSetup implements Core. It refuses, without changing the
+// schedule, an owner other than the schedule's recorded one
+// (ReasonSessionOwned), an ended schedule (its reason), and a setup that is
+// not pending; then it narrows the definition's ceiling to the servers that
+// listed real tools and records the setup, or a renewal when the schedule
+// holds a stored grant, waiting for the record to be accepted before storing
+// anything (audit.md, "Delivery protection and reconciliation").
+//
+// A record not accepted drops the pending setup, whose grant converted the
+// owner's access token, and leaves a stored grant in use; it fails with
+// CodeUnauthenticated and ReasonRecordNotAccepted, as a session open that
+// converted its token does, so the client refreshes the token before setting
+// up again. A setup replaced, cancelled, or ended while its record was sent
+// is refused too, superseding the record. Otherwise the pending grant becomes
+// the schedule's stored grant, replacing any earlier one: runs already open
+// keep their own refresh tokens, and new runs use the new grant. The grant
+// a renewal replaces is not revoked, as that would stop the runs it started
+// (credentials-and-lifecycle.md, "Scheduled-run session open"); it runs out
+// at its horizon.
+//
+// Shortcut: a schedule grant the broker discards because its setup record was not accepted is not revoked at AS-1; removed by #2568 (refresh-token revocation).
+func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error) {
+	if err := checkCall(workload, req); err != nil {
+		return CompletedScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
+	}
+	key := scheduleKey{workload: workload, id: req.ScheduleID}
+	rec := &ScheduleSetupRecord{
+		RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload,
+		ScheduleID: req.ScheduleID, SetupID: req.SetupID, ReportedOwner: req.Owner,
+	}
+	refuse := func(err error) (CompletedScheduleSetup, error) {
+		rec.User, rec.Renewal, rec.Replaced, rec.Ceiling, rec.LeftOut, rec.Horizon = nil, false, "", "", nil, time.Time{}
+		b.refuseSetup(rec, err)
+		return CompletedScheduleSetup{}, err
+	}
+	st := b.schedules.load(key, b.sessions.now())
+	if err := checkScheduleOwner(st, req.Owner); err != nil {
+		return refuse(err)
+	}
+	p := st.pending
+	if p == nil || p.id != req.SetupID {
+		return refuse(NewError(CodeFailedPrecondition, "", "the schedule has no pending setup with this ID"))
+	}
+	g := p.grant
+	rec.Definition, rec.SourceJTI = g.definition, g.sourceJTI
+	def, ok := b.definitions[g.definition]
+	if !ok {
+		return refuse(NewError(CodePermissionDenied, "", "the definition is not one the broker loaded"))
+	}
+	listed := make([]CeilingServer, len(req.ListedServers))
+	for i, server := range req.ListedServers {
+		listed[i] = CeilingServer{Server: server}
+	}
+	g.ceiling = def.Ceiling.intersect(NewCeiling(listed...))
+	g.record = rec.AuditID
+	var leftOut []string
+	for _, s := range def.Ceiling.Servers() {
+		if !g.ceiling.allowsServer(s.Server) {
+			leftOut = append(leftOut, s.Server)
+		}
+	}
+	user := g.user
+	rec.User, rec.Ceiling, rec.LeftOut, rec.Horizon = &user, g.ceiling.String(), leftOut, g.horizon
+	if st.grant != nil {
+		rec.Renewal, rec.Replaced = true, st.grant.record
+	}
+	rec.Outcome = OutcomeSuccess
+
+	if err := b.record(ctx, rec); err != nil {
+		// Nothing is stored, and the pending grant, which spent the owner's
+		// token, is dropped; a stored grant stays in use. The sink may have
+		// kept the record without confirming it, so the refusal names it.
+		_ = b.schedules.update(key, b.sessions.now(), func(s *scheduleState) error {
+			if s.pending == p {
+				s.pending = nil
+			}
+			return nil
+		})
+		rec.RecordHeader = rec.supersede()
+		return refuse(NewError(CodeUnauthenticated, ReasonRecordNotAccepted, "the schedule setup could not be recorded; refresh the access token and set the schedule up again"))
+	}
+	err := b.schedules.update(key, b.sessions.now(), func(s *scheduleState) error {
+		// The setup may have been replaced, cancelled, or ended while its
+		// record was sent.
+		if s.ended != "" {
+			return ReasonError(s.ended, "the schedule ended during the setup")
+		}
+		if s.pending != p {
+			return NewError(CodeFailedPrecondition, "", "the setup was replaced, cancelled, or lapsed during its completion")
+		}
+		s.grant, s.pending = &g, nil
+		return nil
+	})
+	if err != nil {
+		rec.RecordHeader = rec.supersede()
+		return refuse(err)
+	}
+	return CompletedScheduleSetup{
+		ScheduleID:        req.ScheduleID,
+		ScheduleGrantView: ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Horizon: g.horizon, Record: g.record},
+		LeftOut:           leftOut, Renewal: rec.Renewal,
+	}, nil
+}
+
 // CancelScheduleSetup implements Core: it drops the schedule's pending setup
 // when it is req.SetupID, and leaves the schedule as it is otherwise, its
 // stored grant included. Cancelling a setup that is not pending succeeds.
@@ -262,6 +434,8 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 // pending setup and, for a deleted schedule, marks it ended. Runs already
 // open keep the refresh tokens they hold. Revoking a schedule the broker
 // holds nothing for succeeds, and a deletion marks it ended all the same.
+// The revocation is recorded and, as a close, takes effect whether or not
+// its record is accepted.
 //
 // Shortcut: deleting or revoking a schedule drops its grants at the broker but does not revoke them at AS-1, and signing out everywhere does not end them; removed by #2568.
 func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req RevokeScheduleRequest) error {
@@ -269,13 +443,29 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 		return err
 	}
 	now := b.sessions.now()
-	return b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, now, func(s *scheduleState) error {
+	rec := &ScheduleRevokedRecord{
+		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: now, Outcome: OutcomeSuccess},
+		Workload:     workload, ScheduleID: req.ScheduleID, Deleted: req.Deleted,
+	}
+	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, now, func(s *scheduleState) error {
+		rec.Owner = s.owner
+		if g := s.grant; g != nil {
+			rec.GrantRecord, rec.User = g.record, g.user
+		}
+		if s.pending != nil {
+			rec.PendingSetup = s.pending.id
+		}
 		s.grant, s.pending = nil, nil
 		if req.Deleted && s.ended == "" {
 			s.ended, s.endedAt = ReasonScheduleEnded, now
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	b.recordAnyway(rec)
+	return nil
 }
 
 // FindSchedule implements Core.

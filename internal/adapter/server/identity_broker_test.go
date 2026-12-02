@@ -225,6 +225,10 @@ func (b *recordingBroker) BeginScheduleSetup(ctx context.Context, req identitybr
 	return b.inner.BeginScheduleSetup(ctx, req)
 }
 
+func (b *recordingBroker) CompleteScheduleSetup(ctx context.Context, req identitybroker.CompleteScheduleSetupRequest) (identitybroker.CompletedScheduleSetup, error) {
+	return b.inner.CompleteScheduleSetup(ctx, req)
+}
+
 func (b *recordingBroker) CancelScheduleSetup(ctx context.Context, req identitybroker.CancelScheduleSetupRequest) error {
 	return b.inner.CancelScheduleSetup(ctx, req)
 }

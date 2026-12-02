@@ -88,6 +88,21 @@ func samples() []ib.Record {
 				Mismatch: ib.MismatchOutcomeNotInSet, ReportProvenance: ib.ProvenanceReportedByMecak8s,
 			},
 		},
+		scheduleSetup(),
+		&ib.ScheduleRevokedRecord{
+			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true,
+			Owner: owner, GrantRecord: "rec_renewal", User: user, PendingSetup: "su_2",
+		},
+	}
+}
+
+// scheduleSetup returns a renewal record of a schedule, every field set.
+func scheduleSetup() *ib.ScheduleSetupRecord {
+	return &ib.ScheduleSetupRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_renewal", Type: ib.TypeScheduleSetup, At: at, Outcome: ib.OutcomeSuccess},
+		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
+		Renewal: true, Replaced: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+		Ceiling: "github", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
 
@@ -384,6 +399,7 @@ func TestOutcomesOutsideTheTypesSetAreRejected(t *testing.T) {
 		ib.TypeToolDispatch:       {ib.OutcomeSuccess, ib.OutcomeFailure},
 		ib.TypeToolOutcome:        {ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown},
 		ib.TypeToolReportRejected: {ib.OutcomeDenied},
+		ib.TypeScheduleRevoked:    {ib.OutcomeSuccess},
 	}
 	for _, rec := range samples() {
 		allowed, ok := sets[rec.Header().Type]
@@ -428,6 +444,10 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 		r.Outcome = o
 	case *ib.ReportRejectedRecord:
 		r.Outcome = o
+	case *ib.ScheduleSetupRecord:
+		r.Outcome = o
+	case *ib.ScheduleRevokedRecord:
+		r.Outcome = o
 	}
 }
 
@@ -442,6 +462,8 @@ var dataKeys = map[string][]string{
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
+	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "ceiling", "left_out", "horizon", "source_jti"},
+	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "pending_setup_id"},
 }
 
 // targetTypes are the types whose events may carry a Target.
@@ -458,6 +480,7 @@ var (
 		ib.TypeSessionOpen: userKeys, ib.TypeSessionClose: userKeys, ib.TypeInstanceRegistered: agentKeys,
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
 		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
+		ib.TypeScheduleSetup: userKeys, ib.TypeScheduleRevoked: userKeys,
 	}
 	lineageKeys = map[string][]string{
 		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "stand_in_parent", "previous_record"},
@@ -554,6 +577,52 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
 			t.Errorf("provenance %v, want the user from the schedule's grant record", p)
 		}
+	}
+}
+
+// TestScheduleGrantRecordsCarryTheirFacts pins a schedule's setup or
+// renewal record, which the schedule's runs refer to: its Data holds the
+// facts the design's "Schedule setup" evidence names, writes renewal even
+// when false, and its user is the one AS-1 accepted, verified; and the
+// revocation record takes its user from the grant record it ended.
+func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
+	setup := scheduleSetup()
+	first := scheduleSetup()
+	first.Renewal, first.Replaced = false, ""
+	for _, c := range []struct {
+		rec  *ib.ScheduleSetupRecord
+		want map[string]any
+	}{
+		{setup, map[string]any{"renewal": true, "replaced_record": "rec_setup"}},
+		{first, map[string]any{"renewal": false, "replaced_record": nil}},
+	} {
+		ev, err := auditsink.Event(c.rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		for k, want := range c.want {
+			if data[k] != want {
+				t.Errorf("%s = %v, want %v", k, data[k], want)
+			}
+		}
+		if data["schedule_id"] != "sch-nightly-7" || data["ceiling"] != "github" || data["source_jti"] != "jti-setup" ||
+			data["horizon"] == nil || data["definition"] == nil || fmt.Sprint(data["left_out"]) != "[calendar]" {
+			t.Errorf("data %v", data)
+		}
+		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "verified" || ev.Subjects[ib.SubjectUserID] != user.Subject {
+			t.Errorf("user %q marked %q, want AS-1's verified user", ev.Subjects[ib.SubjectUserID], p[ib.SubjectUserID])
+		}
+	}
+	ev, err := auditsink.Event(samples()[10], origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectOwnerID] != "record:rec_renewal" {
+		t.Errorf("revocation owner marked %q, want the grant record", p[ib.SubjectOwnerID])
 	}
 }
 

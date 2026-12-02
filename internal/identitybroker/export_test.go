@@ -174,18 +174,6 @@ func ScheduleGrants(b *Broker, workload Workload, id string) (stored, pending Sc
 	return stored, pending
 }
 
-// StorePendingSetup stores workload's schedule id's pending setup as its
-// grant, with record as its setup record and ceiling as the schedule's
-// ceiling, as completing the setup will.
-func StorePendingSetup(b *Broker, workload Workload, id, record string, ceiling Ceiling) {
-	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
-		g := s.pending.grant
-		g.record, g.ceiling = record, ceiling
-		s.grant, s.pending = &g, nil
-		return nil
-	})
-}
-
 // ScheduleEndedLifetime is how long a deleted schedule's ended marker is
 // kept, and PendingSetupLifetime how long a begun setup waits to complete.
 const (

@@ -27,6 +27,14 @@ func (f *openFixture) beginWith(owner identitybroker.Owner, token identitybroker
 	})
 }
 
+// complete completes testSchedule's setup setupID for owner, with servers as
+// the servers that listed real tools.
+func (f *openFixture) complete(setupID string, owner identitybroker.Owner, servers ...string) (identitybroker.CompletedScheduleSetup, error) {
+	return f.b.CompleteScheduleSetup(context.Background(), testWorkload, identitybroker.CompleteScheduleSetupRequest{
+		ScheduleID: testSchedule, SetupID: setupID, Owner: owner, ListedServers: servers,
+	})
+}
+
 func (f *openFixture) mustBegin(t *testing.T, user string) identitybroker.ScheduleSetup {
 	t.Helper()
 	setup, err := f.begin(t, user, f.clock.Now().Add(time.Hour))
@@ -205,8 +213,7 @@ func TestScheduleSetupRefusesAMismatchedEcho(t *testing.T) {
 // until the renewal completes, or after it is cancelled or lapses.
 func TestScheduleRenewalKeepsTheStoredGrant(t *testing.T) {
 	f := newOpenFixture(t)
-	f.mustBegin(t, identityharness.Alice)
-	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup", identitybroker.Ceiling{})
+	setupRecord := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour)).Record
 	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
 
 	renewal := f.mustBegin(t, identityharness.Alice)
@@ -218,7 +225,7 @@ func TestScheduleRenewalKeepsTheStoredGrant(t *testing.T) {
 		t.Fatalf("stored grant %+v and pending %+v, want the first grant still stored beside a new one", again, pending)
 	}
 	status := f.schedule(t)
-	if status.Grant == nil || status.Grant.Record != "rec_setup" || !status.Grant.Horizon.Equal(stored.Horizon) || status.Pending == nil || *status.Pending != renewal {
+	if status.Grant == nil || status.Grant.Record != setupRecord || !status.Grant.Horizon.Equal(stored.Horizon) || status.Pending == nil || *status.Pending != renewal {
 		t.Fatalf("schedule = %+v, want the stored grant and the renewal pending", status)
 	}
 
@@ -276,8 +283,7 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 	}
 	setUp := func(t *testing.T, f *openFixture) {
 		t.Helper()
-		f.mustBegin(t, identityharness.Alice)
-		identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup", identitybroker.Ceiling{})
+		f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
 		f.mustBegin(t, identityharness.Alice)
 	}
 

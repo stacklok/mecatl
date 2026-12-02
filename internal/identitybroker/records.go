@@ -26,6 +26,8 @@ const (
 	TypeToolDispatch       = "mecatl_tool_dispatch"
 	TypeToolOutcome        = "mecatl_tool_outcome"
 	TypeToolReportRejected = "mecatl_tool_report_rejected"
+	TypeScheduleSetup      = "mecatl_schedule_setup"
+	TypeScheduleRevoked    = "mecatl_schedule_revoked"
 )
 
 // The AuditEvent profile every Mecatl producer records in (audit.md,
@@ -58,7 +60,8 @@ const ComponentBroker = "mecatl-broker"
 
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
-// *DecisionRecord, *DispatchRecord, *OutcomeRecord, or *ReportRejectedRecord.
+// *DecisionRecord, *DispatchRecord, *OutcomeRecord, *ReportRejectedRecord,
+// *ScheduleSetupRecord, or *ScheduleRevokedRecord.
 type Record interface {
 	// Header returns what every record carries.
 	Header() RecordHeader
@@ -419,6 +422,102 @@ func (r *SessionCloseRecord) Subjects() Subjects {
 }
 
 func (*SessionCloseRecord) record() {}
+
+// ScheduleSetupRecord records a schedule's setup or renewal
+// (credentials-and-lifecycle.md, "Schedule setup", "Evidence"): a completed
+// one, accepted before its grant is stored, which a scheduled run's records
+// refer to as the schedule's grant record, or a refused one with its reason.
+// One type covers both, marked by Renewal, so the trail keeps every grant
+// record of a schedule in one stream.
+type ScheduleSetupRecord struct {
+	RecordHeader
+	Workload   Workload
+	ScheduleID string
+	// SetupID is the setup the record completes or refuses; empty for a
+	// refused begin, which made none.
+	SetupID string
+	// ReportedOwner is the owner the caller reported.
+	ReportedOwner Owner
+	// User is the user AS-1 accepted when it converted the setup's access
+	// token, the schedule's owner among them; nil for a refusal.
+	User *User
+	// Renewal reports that the setup replaced the schedule's stored grant,
+	// whose setup or renewal record is Replaced.
+	Renewal  bool
+	Replaced string
+	// Definition is the definition the schedule runs.
+	Definition DefinitionRef
+	// Ceiling is the schedule's ceiling in Ceiling.String's form, and LeftOut
+	// the servers of the definition's ceiling that listed no real tools at
+	// setup, sorted; both empty for a refusal.
+	Ceiling string
+	LeftOut []string
+	// Horizon is the horizon AS-1 granted; zero for a refusal.
+	Horizon time.Time
+	// SourceJTI is the converted access token's jti, read without
+	// verification; empty when it had none or could not be read.
+	SourceJTI string
+}
+
+// Header implements Record.
+func (r *ScheduleSetupRecord) Header() RecordHeader { return r.header(TypeScheduleSetup) }
+
+// Subjects implements Record.
+func (r *ScheduleSetupRecord) Subjects() Subjects {
+	s := Subjects{}
+	var u User
+	if r.User != nil {
+		u = *r.User
+	}
+	s.addUser(r.User != nil, u, ProvenanceVerified, r.ReportedOwner)
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleSetupRecord) record() {}
+
+// ScheduleRevokedRecord records the broker dropping a schedule's grants, as
+// when the schedule is deleted or changed. It is recorded once the grants are
+// dropped and is not waited for, as a close is not.
+type ScheduleRevokedRecord struct {
+	RecordHeader
+	Workload   Workload
+	ScheduleID string
+	// Deleted reports that the schedule was deleted, so it is marked ended.
+	Deleted bool
+	// Owner is the schedule's recorded owner; zero when the broker held
+	// nothing for it.
+	Owner Owner
+	// GrantRecord is the setup or renewal record of the stored grant
+	// dropped, and User that grant's user; empty when none was stored.
+	GrantRecord string
+	User        User
+	// PendingSetup is the setup ID of a pending setup dropped; empty when
+	// none was pending.
+	PendingSetup string
+}
+
+// Header implements Record.
+func (r *ScheduleRevokedRecord) Header() RecordHeader { return r.header(TypeScheduleRevoked) }
+
+// Subjects implements Record. The owner is the one the broker recorded with
+// the schedule's grants: taken from the grant record when a grant was
+// stored, and otherwise as AS-1 accepted it for the pending setup.
+func (r *ScheduleRevokedRecord) Subjects() Subjects {
+	s := Subjects{}
+	switch {
+	case r.GrantRecord != "":
+		s.addUser(true, r.User, ProvenanceFromRecord(r.GrantRecord), Owner{})
+	case r.Owner != (Owner{}):
+		s.addUser(true, User{Owner: r.Owner}, ProvenanceVerified, Owner{})
+	default:
+		s.addUser(false, User{}, "", Owner{})
+	}
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleRevokedRecord) record() {}
 
 // RegistrationRecord records a RegisterAgent call as a registration lineage
 // event, or a refused registration with its reason (audit.md, "Lineage";

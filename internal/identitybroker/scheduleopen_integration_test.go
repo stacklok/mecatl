@@ -23,13 +23,20 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 	f := newHarnessFixtureWith(t, harnessOptions{servers: []string{"calendar"}})
 	alice := f.owner(identityharness.Alice)
 	ctx := context.Background()
-	if _, err := f.b.BeginScheduleSetup(ctx, testWorkload, identitybroker.BeginScheduleSetupRequest{
+	setup, err := f.b.BeginScheduleSetup(ctx, testWorkload, identitybroker.BeginScheduleSetupRequest{
 		ScheduleID: testSchedule, Owner: alice, AccessToken: identitybroker.NewToken(f.accessToken(identityharness.Alice)),
 		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("BeginScheduleSetup: %v", err)
 	}
-	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, setupRecord, githubOnly)
+	done, err := f.b.CompleteScheduleSetup(ctx, testWorkload, identitybroker.CompleteScheduleSetupRequest{
+		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: alice, ListedServers: []string{"github"},
+	})
+	if err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	setupRecord := done.Record
 
 	s, err := openRun(f.b, testSchedule, alice)
 	if err != nil || !s.HoldsRefreshToken {
@@ -49,6 +56,9 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 	jags := f.rec.IDJAGs()
 	if jag := jags[len(jags)-1]; jag.SessionID != s.ID || jag.Owner != alice || jag.UserRecord != setupRecord {
 		t.Fatalf("ID-JAG record %+v, want Alice's from the schedule's setup record", jag)
+	}
+	if d := f.rec.Decisions(); d[len(d)-1].UserRecord != setupRecord {
+		t.Fatalf("decision record %+v, want Alice's from the schedule's setup record %s", d[len(d)-1], setupRecord)
 	}
 
 	calendar := ownerCall(s, reg.Credential)

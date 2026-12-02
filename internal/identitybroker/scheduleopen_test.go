@@ -17,8 +17,6 @@ const (
 	// runHost and runIncarnation are a scheduled run's host session.
 	runHost        = "hostRun57"
 	runIncarnation = "inc_cbcdefghijklmnopqrstuvwxya"
-	// setupRecord is the setup record StorePendingSetup gives the grant.
-	setupRecord = "rec_setup"
 )
 
 // githubOnly is the schedule ceiling the tests store: the definition's
@@ -42,14 +40,19 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 	return &scheduleFixture{openFixture: &openFixture{as1: a, clock: clock, b: b}, sink: sk}
 }
 
-// setUp sets testSchedule up for user with horizon and stores the grant
-// with githubOnly as its ceiling, as completing the setup will.
-func (f *openFixture) setUp(t *testing.T, user string, horizon time.Time) {
+// setUp sets testSchedule up for user with horizon, completing the setup as
+// if only github listed real tools, so the schedule's ceiling is githubOnly.
+func (f *openFixture) setUp(t *testing.T, user string, horizon time.Time) identitybroker.CompletedScheduleSetup {
 	t.Helper()
-	if _, err := f.begin(t, user, horizon); err != nil {
+	setup, err := f.begin(t, user, horizon)
+	if err != nil {
 		t.Fatalf("BeginScheduleSetup: %v", err)
 	}
-	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, setupRecord, githubOnly)
+	done, err := f.complete(setup.SetupID, f.owner(user), "github")
+	if err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	return done
 }
 
 // openRun opens a run of schedule for owner on runHost.
@@ -75,7 +78,7 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newScheduleFixture(t)
 			alice := f.owner(identityharness.Alice)
-			f.setUp(t, identityharness.Alice, time.Now().Add(tc.horizon))
+			setupRecord := f.setUp(t, identityharness.Alice, time.Now().Add(tc.horizon)).Record
 			stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
 			before := f.called()
 			start := time.Now()

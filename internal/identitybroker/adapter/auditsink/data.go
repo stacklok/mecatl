@@ -91,6 +91,29 @@ type scheduleJS struct {
 	GrantRecord string      `json:"grant_record,omitempty"`
 }
 
+// scheduleSetupData is a schedule's setup or renewal record. Renewal is
+// always written, so a reader never mistakes a renewal for a first setup.
+type scheduleSetupData struct {
+	common
+	ScheduleID     string      `json:"schedule_id,omitempty"`
+	SetupID        string      `json:"setup_id,omitempty"`
+	Renewal        bool        `json:"renewal"`
+	ReplacedRecord string      `json:"replaced_record,omitempty"`
+	Definition     *definition `json:"definition,omitempty"`
+	Ceiling        string      `json:"ceiling,omitempty"`
+	LeftOut        []string    `json:"left_out,omitempty"`
+	Horizon        *time.Time  `json:"horizon,omitempty"`
+	SourceJTI      string      `json:"source_jti,omitempty"`
+}
+
+type scheduleRevokedData struct {
+	common
+	ScheduleID   string `json:"schedule_id"`
+	Deleted      bool   `json:"deleted"`
+	GrantRecord  string `json:"grant_record,omitempty"`
+	PendingSetup string `json:"pending_setup_id,omitempty"`
+}
+
 type replacedGrantJS struct {
 	OpenRecord string `json:"open_record"`
 	SourceJTI  string `json:"source_jti,omitempty"`
@@ -333,6 +356,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.ReportRejectedRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = rejectedReportData{common: c, SessionID: r.SessionID, Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
+	case *ib.ScheduleSetupRecord:
+		v = scheduleSetupData{
+			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.Replaced,
+			Definition: definitionRef(r.Definition), Ceiling: r.Ceiling, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
+		}
+	case *ib.ScheduleRevokedRecord:
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}

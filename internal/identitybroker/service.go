@@ -278,6 +278,26 @@ type Service interface {
 	// setup leaves the schedule as it was. A broker that converts no access
 	// tokens fails every setup with CodeInternal.
 	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
+	// CompleteScheduleSetup completes a setup or renewal begun, once its
+	// listing session has listed the definition's gateway servers. The
+	// schedule's ceiling is the definition's ceiling narrowed to
+	// req.ListedServers; the servers it leaves out are returned. The setup
+	// is recorded, as a renewal when the schedule holds a stored grant, and
+	// only once its record is accepted does the pending grant replace the
+	// stored one: runs already open keep their own refresh tokens, and new
+	// runs use the new grant, whose records refer to this record.
+	//
+	// It fails as shown, leaving a stored grant in use:
+	//   - an invalid request: CodeInvalidArgument;
+	//   - a schedule recorded for another owner: CodePermissionDenied,
+	//     ReasonSessionOwned; a deleted schedule: CodeFailedPrecondition,
+	//     ReasonScheduleEnded;
+	//   - a setup that is not pending, or that is replaced, cancelled, or
+	//     lapses before it is stored: CodeFailedPrecondition;
+	//   - a record not accepted: CodeUnauthenticated,
+	//     ReasonRecordNotAccepted, and the pending setup is dropped, so the
+	//     client refreshes its access token and sets the schedule up again.
+	CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
 	// CancelScheduleSetup drops a schedule's pending setup, leaving any
 	// stored grant in use. Cancelling a setup that is not pending succeeds.
 	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
@@ -285,7 +305,8 @@ type Service interface {
 	// no new run uses them; runs already open keep their own refresh tokens.
 	// For a deleted schedule it also marks the schedule ended, so a setup
 	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
-	// succeeds whatever the broker holds for the schedule.
+	// succeeds whatever the broker holds for the schedule, and is recorded
+	// without waiting for the record.
 	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
 	// FindSchedule returns what the broker holds for a schedule: its
 	// recorded owner, stored grant, pending setup, and whether it ended.
