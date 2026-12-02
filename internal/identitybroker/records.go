@@ -230,7 +230,7 @@ func sessionUser(s *brokerSession) (string, User) {
 	if s.user == nil {
 		return "", User{}
 	}
-	return s.user.openRecord, s.user.User
+	return s.user.record, s.user.User
 }
 
 // OpenKind is how a successful session open treated the request's access
@@ -247,7 +247,42 @@ const (
 	// OpenTokenless means the request carried no access token, or the broker
 	// converts none, so the session was only paired with the reported owner.
 	OpenTokenless OpenKind = "tokenless"
+	// OpenSchedule means AS-1 exchanged the schedule's grant, its stored one
+	// for a run or a pending one for its setup, for the session's refresh
+	// token, a child of that grant.
+	OpenSchedule OpenKind = "schedule"
+	// OpenScheduleNoGrant means the schedule held no stored grant, so the
+	// run's session opened without one, as a tokenless open does.
+	OpenScheduleNoGrant OpenKind = "schedule_no_grant"
+	// OpenScheduleAlreadyOpen means the host session's broker session,
+	// opened from the same schedule, was open, and was returned as it was.
+	OpenScheduleAlreadyOpen OpenKind = "schedule_already_open"
 )
+
+// ScheduleConsent is what a session opened from a schedule records of the
+// schedule (credentials-and-lifecycle.md, "Scheduled-run session open",
+// "Evidence"): the consent facts its run relies on, so an investigator reads
+// who authorized the run, and until when, from its open record alone.
+type ScheduleConsent struct {
+	ScheduleID string
+	// SetupID marks the session as the setup's own listing session, not a
+	// run's; empty for a run.
+	SetupID string
+	// Owner is the schedule's recorded owner; zero when the broker holds
+	// nothing for the schedule.
+	Owner Owner
+	// Definition is the definition the schedule runs, as setup named it.
+	Definition DefinitionRef
+	// Ceiling is the schedule's ceiling in Ceiling.String's form; empty for
+	// a setup's session, whose schedule has none yet.
+	Ceiling string
+	// Horizon is when the schedule's grant ends.
+	Horizon time.Time
+	// GrantRecord is the AuditID of the schedule's current setup or renewal
+	// record, which verified Owner; empty for a setup's session, or while
+	// the schedule has none.
+	GrantRecord string
+}
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
 // by the open record that stored it and that open's source token jti.
@@ -283,7 +318,8 @@ type SessionOpenRecord struct {
 	SourceJTI string
 	// User is the session's user: the one AS-1 accepted, for OpenConverted,
 	// or else the one an earlier open verified, whose AuditID is UserRecord.
-	// Nil when no open verified one.
+	// In a session opened from a schedule it is the schedule's user and
+	// UserRecord the schedule's grant record. Nil when no open verified one.
 	User       *User
 	UserRecord string
 	// HardExpiry is the session's hard expiry AS-1 granted, for
@@ -292,6 +328,10 @@ type SessionOpenRecord struct {
 	// Replaced is the refresh token a converting open replaced; nil when the
 	// session held none.
 	Replaced *ReplacedGrant
+	// Schedule is the schedule an open naming one opened the session from;
+	// nil for any other open. Facts the broker did not have, such as those
+	// of a schedule that holds no grant, are zero.
+	Schedule *ScheduleConsent
 }
 
 // Header implements Record.
@@ -301,6 +341,14 @@ func (r *SessionOpenRecord) Header() RecordHeader { return r.header(TypeSessionO
 func (r *SessionOpenRecord) Subjects() Subjects {
 	s := Subjects{}
 	switch {
+	case r.Schedule != nil:
+		// A schedule's session never verifies its user itself: the user is
+		// the schedule's, as its grant record verified them, or as reported.
+		var u User
+		if r.User != nil {
+			u = *r.User
+		}
+		s.addUser(r.User != nil && r.UserRecord != "", u, ProvenanceFromRecord(r.UserRecord), r.ReportedOwner)
 	case r.User != nil && r.UserRecord == "":
 		s.addUser(true, *r.User, ProvenanceVerified, Owner{})
 	case r.User != nil:

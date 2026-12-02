@@ -1,0 +1,128 @@
+package as1server
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+)
+
+// TestScheduleGrantDerivesRunGrants pins what the broker's scheduled runs
+// rely on in ToolHive's child grants: a schedule grant, presented as a
+// refresh token, is exchanged for a child that issues only ID-JAGs and ends
+// at the schedule's horizon or AS-1's ID-JAG maximum, whichever is earlier,
+// and that child issues ID-JAGs. A session's refresh token or a child is
+// never a child's subject, and a schedule grant never an ID-JAG's, each
+// refused with not_issuable. Revoking the schedule grant stops new children
+// (revoked) and the ones it has (parent_revoked).
+func TestScheduleGrantDerivesRunGrants(t *testing.T) {
+	h := identityharness.New(t)
+	f, signer, _ := startDelegateAS1(t, h, func(c *Config, d *DelegateClient) {
+		withIDJAG(c, d)
+		d.ScheduleGrantMaxLifetime = 3 * delegateMaxLifetime
+	})
+	c := delegateClient(t, f, signer)
+	if err := f.server.UseCredentialVerifier(allowing(time.Now().Add(time.Hour))); err != nil {
+		t.Fatalf("UseCredentialVerifier: %v", err)
+	}
+
+	schedule := func(t *testing.T, horizon time.Time) identitybroker.Token {
+		t.Helper()
+		res, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: identitybroker.NewToken(f.signIn(t, testAudience).AccessToken),
+			Grant: identitybroker.ExchangeGrant{
+				Type: identitybroker.ExchangeGrantType, IssuableTokenTypes: []string{identitybroker.TokenTypeRefreshToken}, ExpiresAt: horizon,
+			},
+		})
+		if err != nil {
+			t.Fatalf("schedule grant Exchange: %v", err)
+		}
+		return res.RefreshToken
+	}
+	child := func(subject identitybroker.Token) (identitybroker.TokenExchangeResult, error) {
+		return c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: subject, SubjectTokenType: identitybroker.TokenTypeRefreshToken, Grant: idjagGrant(),
+		})
+	}
+	issue := func(subject identitybroker.Token) error {
+		_, err := c.IssueIDJAG(t.Context(), identitybroker.IDJAGRequest{
+			SubjectToken: subject, ActorToken: identitybroker.NewToken(actorToken(t)), Audience: testTargetIssuer, Resource: testTargetResource,
+		})
+		return err
+	}
+
+	for name, tc := range map[string]struct {
+		horizon time.Duration
+		capped  bool
+	}{
+		"ending at the horizon":        {horizon: delegateMaxLifetime / 2},
+		"ending at the ID-JAG maximum": {horizon: 2 * delegateMaxLifetime, capped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			horizon := time.Now().Add(tc.horizon).Truncate(time.Second)
+			sched := schedule(t, horizon)
+			start := time.Now()
+			res, err := child(sched)
+			end := time.Now()
+			if err != nil {
+				t.Fatalf("child Exchange: %v", err)
+			}
+			if res.RefreshToken.IsZero() || res.IssuedTokenType != identitybroker.TokenTypeRefreshToken || len(res.Grants) != 1 ||
+				!slices.Equal(res.Grants[0].IssuableTokenTypes, []string{identitybroker.TokenTypeIDJAG}) {
+				t.Fatalf("child = %+v, want a refresh token issuing only ID-JAGs", res)
+			}
+			exp := res.Grants[0].ExpiresAt
+			if tc.capped {
+				if exp.Before(start.Add(delegateMaxLifetime).Truncate(time.Second)) || exp.After(end.Add(delegateMaxLifetime+time.Second)) {
+					t.Fatalf("child expires %v, want AS-1's ID-JAG maximum from now", exp)
+				}
+			} else if !exp.Equal(horizon) {
+				t.Fatalf("child expires %v, want the horizon %v", exp, horizon)
+			}
+			if err := issue(res.RefreshToken); err != nil {
+				t.Fatalf("IssueIDJAG with the child: %v", err)
+			}
+
+			// A child is not a schedule grant, nor is a schedule grant a
+			// grant that issues ID-JAGs.
+			_, err = child(res.RefreshToken)
+			wantNotIssuable(t, err)
+			wantNotIssuable(t, issue(sched))
+
+			if err := f.server.RevokeGrant(t.Context(), sched.Value()); err != nil {
+				t.Fatalf("RevokeGrant: %v", err)
+			}
+			_, err = child(sched)
+			wantRefusalReason(t, err, "revoked")
+			wantRefusalReason(t, issue(res.RefreshToken), "parent_revoked")
+		})
+	}
+
+	t.Run("a session's refresh token", func(t *testing.T) {
+		session, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: identitybroker.NewToken(f.signIn(t, testAudience).AccessToken), Grant: idjagGrant(),
+		})
+		if err != nil {
+			t.Fatalf("session-open Exchange: %v", err)
+		}
+		_, err = child(session.RefreshToken)
+		wantNotIssuable(t, err)
+	})
+}
+
+func wantNotIssuable(t *testing.T, err error) {
+	t.Helper()
+	wantRefusalReason(t, err, "not_issuable")
+}
+
+// wantRefusalReason fails t unless err is AS-1's invalid_request with reason.
+func wantRefusalReason(t *testing.T, err error, reason string) {
+	t.Helper()
+	var refusal *identitybroker.ServerRefusal
+	if !errors.As(err, &refusal) || refusal.Code != "invalid_request" || refusal.Reason != reason {
+		t.Fatalf("error = %v, want invalid_request with %s", err, reason)
+	}
+}

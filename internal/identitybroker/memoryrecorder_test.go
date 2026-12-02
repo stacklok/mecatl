@@ -78,6 +78,10 @@ func (r *SessionOpenRecord) clone() SessionOpenRecord {
 		g := *c.Replaced
 		c.Replaced = &g
 	}
+	if c.Schedule != nil {
+		s := *c.Schedule
+		c.Schedule = &s
+	}
 	return c
 }
 

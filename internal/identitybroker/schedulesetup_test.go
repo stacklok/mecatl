@@ -206,7 +206,7 @@ func TestScheduleSetupRefusesAMismatchedEcho(t *testing.T) {
 func TestScheduleRenewalKeepsTheStoredGrant(t *testing.T) {
 	f := newOpenFixture(t)
 	f.mustBegin(t, identityharness.Alice)
-	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup")
+	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup", identitybroker.Ceiling{})
 	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
 
 	renewal := f.mustBegin(t, identityharness.Alice)
@@ -277,7 +277,7 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 	setUp := func(t *testing.T, f *openFixture) {
 		t.Helper()
 		f.mustBegin(t, identityharness.Alice)
-		identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup")
+		identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, "rec_setup", identitybroker.Ceiling{})
 		f.mustBegin(t, identityharness.Alice)
 	}
 

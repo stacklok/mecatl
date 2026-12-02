@@ -105,6 +105,31 @@ import (
 type Service interface {
 	// OpenSession opens the broker session for a root host session, or returns
 	// the one already open for it.
+	//
+	// An open naming a schedule (OpenSessionRequest.ScheduleID) opens it from
+	// the schedule's grant instead of an access token: its stored grant for
+	// a run, or the pending setup's for the setup's own listing session. The
+	// host session's open broker session is returned as it is only when the
+	// same schedule opened it; a session opened from another schedule, or
+	// for a user, fails with CodeAlreadyExists either way. The checks run in
+	// order, none calling AS-1:
+	//   - a reported owner that is not the schedule's recorded owner:
+	//     CodePermissionDenied, ReasonOwnerMismatch;
+	//   - a deleted schedule: CodeFailedPrecondition, ReasonScheduleEnded;
+	//   - for a run, a schedule holding no stored grant: the session opens
+	//     with none, as an open without an access token does, and its gateway
+	//     calls fail with ReasonNoGrant; for a setup's session, a setup that
+	//     is not pending: CodeFailedPrecondition;
+	//   - a grant past its horizon: CodeFailedPrecondition,
+	//     ReasonOwnerActionRequired.
+	// The grant is then exchanged at AS-1 for the session's refresh token,
+	// which ends no later than the horizon and is held for the schedule's
+	// recorded owner, whom a call's run owner must equal. AS-1's revocation
+	// of the grant fails with ReasonScheduleEnded after a deletion and
+	// ReasonOwnerActionRequired otherwise, as does a grant AS-1 no longer
+	// accepts; other failures are as for an access token. A run's open whose
+	// record is not accepted is tried once more, then fails with
+	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)
 	// FindSession returns the open broker session for a root host session, and
 	// whether one is open. While an open of the host session is creating a
@@ -288,6 +313,14 @@ type Session struct {
 	// already have converted, for any session, to AS-1 again. The refresh
 	// token never leaves the broker.
 	HoldsRefreshToken bool
+	// ScheduleID is the schedule the session was opened from; empty for a
+	// session opened for a user. A run's session that holds no refresh token
+	// opened without a grant, as the schedule held none, and its gateway
+	// calls fail with ReasonNoGrant.
+	ScheduleID string
+	// SetupID is the setup whose listing session this is, not a run's; empty
+	// otherwise.
+	SetupID string
 }
 
 // OpenSessionRequest opens the broker session for a root host session.
@@ -307,11 +340,42 @@ type OpenSessionRequest struct {
 	// token not converted before replaces the session's refresh token. Other
 	// brokers ignore it.
 	AccessToken Token
+	// ScheduleID opens the session from the schedule's grant instead of an
+	// access token, which the request then carries none of: for one of the
+	// schedule's runs or, with SetupID, for its setup's listing (design
+	// "Scheduled-run session open" and "Schedule setup", "Connections").
+	ScheduleID string
+	// SetupID names the schedule's pending setup whose grant the setup's own
+	// listing session is opened from. That session belongs to the setup, not
+	// to a host session or a run: the request names no host session or
+	// incarnation, and the broker allocates both, which Session returns for
+	// the root instance to register with.
+	SetupID string
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
 // CodeInvalidArgument.
 func (r OpenSessionRequest) Validate() error {
+	if r.ScheduleID != "" {
+		if err := requireIDs("schedule", r.ScheduleID); err != nil {
+			return err
+		}
+		if !r.AccessToken.IsZero() {
+			return invalid("an open names a schedule or carries an access token, not both")
+		}
+	}
+	if r.SetupID != "" {
+		switch {
+		case r.ScheduleID == "":
+			return invalid("a setup ID requires a schedule")
+		case r.HostSessionID != "" || r.Incarnation != "":
+			return invalid("a setup's session names no host session or incarnation; the broker allocates them")
+		}
+		if err := requireIDs("setup", r.SetupID); err != nil {
+			return err
+		}
+		return r.Owner.validate()
+	}
 	if err := requireIDs("host session", r.HostSessionID); err != nil {
 		return err
 	}

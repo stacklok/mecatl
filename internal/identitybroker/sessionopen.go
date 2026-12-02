@@ -39,10 +39,16 @@ type AuthServer interface {
 	Exchange(ctx context.Context, req TokenExchange) (TokenExchangeResult, error)
 }
 
-// TokenExchange is a session-open exchange request.
+// TokenExchange is an exchange request for a refresh token: a session
+// open's or a schedule setup's, whose subject is the user's access token, or
+// a schedule's session open, whose subject is the schedule grant.
 type TokenExchange struct {
-	// SubjectToken is the user's AS-1 access token.
+	// SubjectToken is the user's AS-1 access token, or a schedule grant.
 	SubjectToken Token
+	// SubjectTokenType is SubjectToken's RFC 8693 type: empty for an access
+	// token, TokenTypeRefreshToken for a schedule grant, which AS-1 exchanges
+	// for a child grant.
+	SubjectTokenType string
 	// Grant is the one authorization_details entry the request carries. A
 	// zero ExpiresAt leaves expires_at out, and AS-1 applies its maximum.
 	Grant ExchangeGrant
@@ -95,12 +101,13 @@ type heldGrant struct {
 	sourceJTI string
 	// owner is the user the grant is held for, the company identity AS-1
 	// verified (docs/drafts/agent-identity/run-owner.md, item 3: grants keyed by session and user, one
-	// per session for now). A call's run owner must equal it.
+	// per session for now). A call's run owner must equal it. For a grant
+	// exchanged from a schedule's, it is the schedule's recorded owner.
 	owner Owner
-	// user is the user AS-1 accepted the converted token for, owner among
-	// them, and openRecord the AuditID of the open that stored the grant.
-	user       User
-	openRecord string
+	// user is the user AS-1 accepted, owner among them, and the record that
+	// verified them: the open that converted their access token, or the
+	// schedule's setup or renewal record (verifiedUser).
+	user verifiedUser
 }
 
 // accessTokenClaims are the claims the broker reads from an access token
@@ -295,11 +302,11 @@ func (b *Broker) convert(ctx context.Context, s *brokerSession, claims accessTok
 	user := User{Owner: claims.owner, Issuer: claims.iss, Subject: claims.sub, ClientID: claims.clientID}
 	rec.Kind, rec.User, rec.HardExpiry = OpenConverted, &user, res.Grants[0].ExpiresAt
 	if s.grant != nil {
-		rec.Replaced = &ReplacedGrant{OpenRecord: s.grant.openRecord, SourceJTI: s.grant.sourceJTI}
+		rec.Replaced = &ReplacedGrant{OpenRecord: s.grant.user.record, SourceJTI: s.grant.sourceJTI}
 	}
 	return &heldGrant{
 		refreshToken: res.RefreshToken, expiresAt: res.Grants[0].ExpiresAt, sourceJTI: claims.jti,
-		owner: claims.owner, user: user, openRecord: rec.AuditID,
+		owner: claims.owner, user: verifiedUser{User: user, record: rec.AuditID},
 	}, nil
 }
 

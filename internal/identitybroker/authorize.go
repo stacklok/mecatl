@@ -182,7 +182,7 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeIDJAG, At: t.now(), Outcome: OutcomeSuccess},
 			SessionID:    s.ID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
 			RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner, Owner: g.owner,
-			UserRecord: g.openRecord, User: g.user, AgentInstance: rec.AgentInstance,
+			UserRecord: g.user.record, User: g.user.User, AgentInstance: rec.AgentInstance,
 			RegistrationRecord: rec.RegistrationRecord, DelegationRecord: rec.DelegationRecord,
 			OperationID: req.OperationID, AttemptID: attemptID,
 			IDJAG: claims.ref, ExpiresAt: claims.exp,
@@ -569,7 +569,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 // names the grant its ID-JAG was exchanged from, a retry's newer grant
 // included, rather than the session's user when the call began.
 func (r *DecisionRecord) useGrant(g *heldGrant) {
-	r.UserRecord, r.User = g.openRecord, g.user
+	r.UserRecord, r.User = g.user.record, g.user.User
 }
 
 // refuseIDJAG queues err as the refusal of the ID-JAG jag records, whose

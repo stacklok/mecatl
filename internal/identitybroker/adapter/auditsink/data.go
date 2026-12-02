@@ -73,6 +73,22 @@ type sessionOpenData struct {
 	SourceJTI      string           `json:"source_jti,omitempty"`
 	HardExpiry     *time.Time       `json:"hard_expiry,omitempty"`
 	Replaced       *replacedGrantJS `json:"replaced,omitempty"`
+	Schedule       *scheduleJS      `json:"schedule,omitempty"`
+}
+
+// scheduleJS is the schedule a session was opened from, with the consent
+// facts its run relies on. Setup is always written, so a reader never
+// mistakes a setup's listing session for a run.
+type scheduleJS struct {
+	ScheduleID  string      `json:"schedule_id"`
+	Setup       bool        `json:"setup"`
+	SetupID     string      `json:"setup_id,omitempty"`
+	OwnerIssuer string      `json:"owner_iss,omitempty"`
+	OwnerID     string      `json:"owner_id,omitempty"`
+	Definition  *definition `json:"definition,omitempty"`
+	Ceiling     string      `json:"ceiling,omitempty"`
+	Horizon     *time.Time  `json:"horizon,omitempty"`
+	GrantRecord string      `json:"grant_record,omitempty"`
 }
 
 type replacedGrantJS struct {
@@ -255,6 +271,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		}
 		if r.Replaced != nil {
 			od.Replaced = &replacedGrantJS{OpenRecord: r.Replaced.OpenRecord, SourceJTI: r.Replaced.SourceJTI}
+		}
+		if sc := r.Schedule; sc != nil {
+			od.Schedule = &scheduleJS{
+				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
+				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
+				Ceiling: sc.Ceiling, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
+			}
 		}
 		v = od
 	case *ib.SessionCloseRecord:

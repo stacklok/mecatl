@@ -433,7 +433,7 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 
 // dataKeys are the keys each type's Data may hold, and Target's keys.
 var dataKeys = map[string][]string{
-	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced"},
+	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced", "schedule"},
 	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "closing_reason", "cause", "session_record"},
 	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
@@ -510,6 +510,49 @@ func TestDataIsVersionedAndAllowlisted(t *testing.T) {
 		}
 		if ev.Metadata.Extra[auditsink.ExtraProfile] != auditsink.Profile {
 			t.Errorf("%s profile %v", typ, ev.Metadata.Extra[auditsink.ExtraProfile])
+		}
+	}
+}
+
+// TestScheduledOpenCarriesItsConsentFacts pins the open record of a session
+// opened from a schedule: its Data names the schedule and the consent facts
+// the run relies on, marks whether the session is the setup's, and its user
+// is the schedule's, taken from the schedule's grant record, never verified
+// by the open itself.
+func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
+	for _, setupID := range []string{"", "su_1"} {
+		rec := &ib.SessionOpenRecord{
+			RecordHeader: ib.RecordHeader{AuditID: "rec_run", Type: ib.TypeSessionOpen, At: at, Outcome: ib.OutcomeSuccess},
+			Workload:     wl, HostSessionID: "A57", Incarnation: "inc-1", ReportedOwner: owner, SessionID: "bs_57", NewSession: true,
+			Kind: ib.OpenSchedule, User: &user, UserRecord: "rec_setup", HardExpiry: at.Add(time.Hour),
+			Schedule: &ib.ScheduleConsent{
+				ScheduleID: "sch-nightly-7", SetupID: setupID, Owner: owner,
+				Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+				Ceiling:    "github", Horizon: at.Add(48 * time.Hour), GrantRecord: "rec_setup",
+			},
+		}
+		ev, err := auditsink.Event(rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Schedule map[string]any `json:"schedule"`
+		}
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "horizon", "grant_record"}
+		if setupID != "" {
+			want = append(want, "setup_id")
+		}
+		if got := slices.Sorted(maps.Keys(data.Schedule)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Errorf("schedule keys %v, want %v", got, want)
+		}
+		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["ceiling"] != "github" {
+			t.Errorf("schedule %v", data.Schedule)
+		}
+		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
+			t.Errorf("provenance %v, want the user from the schedule's grant record", p)
 		}
 	}
 }

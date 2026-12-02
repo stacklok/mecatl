@@ -1,0 +1,398 @@
+package identitybroker_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
+	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+)
+
+const (
+	// runHost and runIncarnation are a scheduled run's host session.
+	runHost        = "hostRun57"
+	runIncarnation = "inc_cbcdefghijklmnopqrstuvwxya"
+	// setupRecord is the setup record StorePendingSetup gives the grant.
+	setupRecord = "rec_setup"
+)
+
+// githubOnly is the schedule ceiling the tests store: the definition's
+// ceiling narrowed to github, as if calendar listed no real tools at setup.
+var githubOnly = identitybroker.NewCeiling(identitybroker.CeilingServer{Server: "github"})
+
+// scheduleFixture is an openFixture recording to a sink.
+type scheduleFixture struct {
+	*openFixture
+	sink *sink
+}
+
+func newScheduleFixture(t *testing.T) *scheduleFixture {
+	t.Helper()
+	a := as1servertest.Start(t, identityharness.New(t), nil)
+	clock := &brokerClock{}
+	sk := newSink()
+	b := newBroker(t, append([]identitybroker.Option{identitybroker.WithAuthServer(a.Client(t))}, sk.options()...)...)
+	identitybroker.SetClock(b, clock.Now)
+	sk.queued = func() { identitybroker.WaitRecords(b) }
+	return &scheduleFixture{openFixture: &openFixture{as1: a, clock: clock, b: b}, sink: sk}
+}
+
+// setUp sets testSchedule up for user with horizon and stores the grant
+// with githubOnly as its ceiling, as completing the setup will.
+func (f *openFixture) setUp(t *testing.T, user string, horizon time.Time) {
+	t.Helper()
+	if _, err := f.begin(t, user, horizon); err != nil {
+		t.Fatalf("BeginScheduleSetup: %v", err)
+	}
+	identitybroker.StorePendingSetup(f.b, testWorkload, testSchedule, setupRecord, githubOnly)
+}
+
+// openRun opens a run of schedule for owner on runHost.
+func openRun(b *identitybroker.Broker, schedule string, owner identitybroker.Owner) (identitybroker.Session, error) {
+	return b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+		HostSessionID: runHost, Incarnation: runIncarnation, Owner: owner, ScheduleID: schedule,
+	})
+}
+
+// TestScheduledRunOpensFromTheScheduleGrant: a run's open exchanges the
+// stored schedule grant at the real AS-1 for a child that issues ID-JAGs and
+// ends no later than the schedule's horizon, held for the schedule's owner;
+// its record carries the consent facts and takes the user from the
+// schedule's grant record, not from a sign-in.
+func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
+	for name, tc := range map[string]struct {
+		horizon time.Duration
+		capped  bool // by AS-1's ID-JAG maximum rather than the horizon
+	}{
+		"ending at the horizon":       {horizon: as1servertest.IDJAGMaxLifetime / 2},
+		"ending at AS-1's ID-JAG cap": {horizon: as1servertest.ScheduleGrantMaxLifetime, capped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			alice := f.owner(identityharness.Alice)
+			f.setUp(t, identityharness.Alice, time.Now().Add(tc.horizon))
+			stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+			before := f.called()
+			start := time.Now()
+			s, err := openRun(f.b, testSchedule, alice)
+			end := time.Now()
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			if !s.HoldsRefreshToken || s.Owner != alice || s.ScheduleID != testSchedule || s.SetupID != "" {
+				t.Fatalf("session = %+v, want Alice's run of the schedule holding a refresh token", s)
+			}
+			if got := f.called(); got.requests != before.requests+1 || got.conversions != before.conversions+1 || got.refusals != before.refusals {
+				t.Fatalf("AS-1 saw %+v after %+v, want one exchange it granted", got, before)
+			}
+			held, _ := identitybroker.SessionGrant(f.b, s.ID)
+			if held.RefreshToken.IsZero() || held.RefreshToken == stored.RefreshToken || held.VerifiedOwner != alice {
+				t.Fatalf("held grant %+v, want a new refresh token for Alice", held)
+			}
+			if tc.capped {
+				earliest, latest := start.Add(as1servertest.IDJAGMaxLifetime).Truncate(time.Second), end.Add(as1servertest.IDJAGMaxLifetime+time.Second)
+				if held.ExpiresAt.Before(earliest) || held.ExpiresAt.After(latest) {
+					t.Fatalf("child expires %v, want AS-1's ID-JAG cap, between %v and %v", held.ExpiresAt, earliest, latest)
+				}
+			} else if !held.ExpiresAt.Equal(stored.Horizon) {
+				t.Fatalf("child expires %v, want the schedule's horizon %v", held.ExpiresAt, stored.Horizon)
+			}
+			if again, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule); again != stored {
+				t.Fatal("the run's open changed the schedule's stored grant")
+			}
+
+			opens := f.sink.Opens()
+			rec := opens[len(opens)-1]
+			want := identitybroker.ScheduleConsent{
+				ScheduleID: testSchedule, Owner: alice, Definition: conformance.MainDefinition,
+				Ceiling: githubOnly.String(), Horizon: stored.Horizon, GrantRecord: setupRecord,
+			}
+			if rec.Outcome != identitybroker.OutcomeSuccess || rec.Kind != identitybroker.OpenSchedule || rec.TokenPresented ||
+				rec.Schedule == nil || *rec.Schedule != want || !rec.HardExpiry.Equal(held.ExpiresAt) ||
+				rec.User == nil || *rec.User != stored.User || rec.UserRecord != setupRecord {
+				t.Fatalf("open record %+v (schedule %+v), want the run's consent facts %+v", rec, rec.Schedule, want)
+			}
+			if p := rec.Subjects()[identitybroker.SubjectUserID].Provenance; p != identitybroker.ProvenanceFromRecord(setupRecord) {
+				t.Fatalf("user provenance %q, want the schedule's setup record", p)
+			}
+
+			// A repeated open returns the run's session as it is.
+			again, err := openRun(f.b, testSchedule, alice)
+			if err != nil || again != s || f.called().conversions != before.conversions+1 {
+				t.Fatalf("repeated open = %+v, %v; want the same session and no exchange", again, err)
+			}
+			if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {
+				t.Fatalf("repeated open record %+v, want it already open with the same facts", last[len(last)-1])
+			}
+			// Neither a user's open nor another schedule's opens the run's
+			// session.
+			_, err = f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+				HostSessionID: runHost, Incarnation: runIncarnation, Owner: alice,
+			})
+			wantError(t, err, identitybroker.CodeAlreadyExists, "")
+			_, err = openRun(f.b, "sch-other", alice)
+			wantError(t, err, identitybroker.CodeAlreadyExists, "")
+
+			if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{SessionID: s.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+				t.Fatalf("CloseSession: %v", err)
+			}
+			if _, ok := identitybroker.SessionGrant(f.b, s.ID); ok {
+				t.Fatal("the closed run's session still holds its refresh token")
+			}
+		})
+	}
+}
+
+// TestScheduledRunOpenRefusals: the broker's checks refuse a run's open in
+// the design's order without calling AS-1, and the refusal is recorded
+// naming the schedule.
+func TestScheduledRunOpenRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(t *testing.T, f *scheduleFixture)
+		owner   string
+		code    identitybroker.Code
+		reason  identitybroker.Reason
+	}{
+		"another owner": {owner: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
+		"another owner of a deleted schedule": {
+			prepare: deleteSchedule, owner: identityharness.Bob,
+			code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch,
+		},
+		"a deleted schedule": {
+			prepare: deleteSchedule, owner: identityharness.Alice,
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonScheduleEnded,
+		},
+		"a grant past its horizon": {
+			prepare: func(_ *testing.T, f *scheduleFixture) {
+				stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+				// The horizon is counted one clock skew early.
+				f.clock.Set(stored.Horizon.Add(-identitybroker.ClockSkew))
+			},
+			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonOwnerActionRequired,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			if tc.prepare != nil {
+				tc.prepare(t, f)
+			}
+			before := f.called()
+			_, err := openRun(f.b, testSchedule, f.owner(tc.owner))
+			wantError(t, err, tc.code, tc.reason)
+			if f.called() != before {
+				t.Fatalf("AS-1 saw %+v, want %+v", f.called(), before)
+			}
+			wantNoSession(t, f.openFixture, runHost)
+			opens := f.sink.Opens()
+			rec := opens[len(opens)-1]
+			if rec.Reason != tc.reason || rec.Schedule == nil || *rec.Schedule != (identitybroker.ScheduleConsent{ScheduleID: testSchedule}) || rec.User != nil {
+				t.Fatalf("refusal record %+v, want the refusal naming only the schedule", rec)
+			}
+		})
+	}
+}
+
+func deleteSchedule(t *testing.T, f *scheduleFixture) {
+	t.Helper()
+	if err := f.b.RevokeSchedule(context.Background(), testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule, Deleted: true}); err != nil {
+		t.Fatalf("RevokeSchedule: %v", err)
+	}
+}
+
+// TestScheduledRunWithoutAGrantOpensWithoutOne: a run of a schedule that
+// holds no stored grant, as one never set up or with only a setup pending,
+// opens as a tokenless open does, without calling AS-1, and says so.
+func TestScheduledRunWithoutAGrantOpensWithoutOne(t *testing.T) {
+	f := newScheduleFixture(t)
+	alice := f.owner(identityharness.Alice)
+	f.mustBegin(t, identityharness.Alice) // a pending setup is never used for runs
+	before := f.called()
+	s, err := openRun(f.b, testSchedule, alice)
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	if s.HoldsRefreshToken || s.ScheduleID != testSchedule || f.called() != before {
+		t.Fatalf("session = %+v, AS-1 saw %+v; want the run's session holding no grant and no exchange", s, f.called())
+	}
+	opens := f.sink.Opens()
+	rec := opens[len(opens)-1]
+	if rec.Kind != identitybroker.OpenScheduleNoGrant || rec.Schedule == nil ||
+		*rec.Schedule != (identitybroker.ScheduleConsent{ScheduleID: testSchedule, Owner: alice}) || rec.User != nil {
+		t.Fatalf("open record %+v, want a run opened without a grant", rec)
+	}
+	if p := rec.Subjects()[identitybroker.SubjectOwnerID].Provenance; p != identitybroker.ProvenanceReportedByMecak8s {
+		t.Fatalf("owner provenance %q, want the reported owner", p)
+	}
+}
+
+// TestScheduledRunOpenResendsALostExchange: a lost exchange response is
+// resent once with a new client assertion; the first child is orphaned.
+func TestScheduledRunOpenResendsALostExchange(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+	before := f.called()
+	f.as1.Faults.LoseNextExchangeResponse()
+	s, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+	if err != nil || !s.HoldsRefreshToken {
+		t.Fatalf("OpenSession = %+v, %v; want the resent exchange's grant held", s, err)
+	}
+	reqs := f.as1.Faults.Requests()[before.requests:]
+	if len(reqs) != 2 || reqs[0].Fault != as1servertest.FaultLost || !reqs[1].Converted() ||
+		reqs[0].ClientAssertion == reqs[1].ClientAssertion {
+		t.Fatalf("AS-1 saw %+v, want the lost exchange and its resend with a new assertion", reqs)
+	}
+}
+
+// TestScheduledRunOpenRetriesARecordNotAccepted: a run's open whose record
+// is not accepted discards the child and is tried once more with a new one;
+// when that record is not accepted either, the run does not start.
+func TestScheduledRunOpenRetriesARecordNotAccepted(t *testing.T) {
+	refuseOpens := func(f *scheduleFixture, n int) {
+		f.sink.wait()
+		f.sink.mu.Lock()
+		defer f.sink.mu.Unlock()
+		f.sink.refuse = func(rec identitybroker.Record) bool {
+			if rec.Header().Type != identitybroker.TypeSessionOpen || rec.Header().Outcome != identitybroker.OutcomeSuccess || n == 0 {
+				return false
+			}
+			n--
+			return true
+		}
+	}
+	t.Run("accepted the second time", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+		before := f.called()
+		refuseOpens(f, 1)
+		s, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		if err != nil || !s.HoldsRefreshToken {
+			t.Fatalf("OpenSession = %+v, %v; want the retried open's session", s, err)
+		}
+		if got := f.called().conversions - before.conversions; got != 2 {
+			t.Fatalf("AS-1 granted %d children, want 2", got)
+		}
+	})
+	t.Run("refused both times", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+		before := f.called()
+		refuseOpens(f, 2)
+		_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		wantError(t, err, identitybroker.CodeUnavailable, identitybroker.ReasonRecordNotAccepted)
+		if got := f.called().conversions - before.conversions; got != 2 {
+			t.Fatalf("AS-1 granted %d children, want 2", got)
+		}
+		wantNoSession(t, f.openFixture, runHost)
+	})
+}
+
+// TestScheduledRunOpenMapsAS1Refusals: AS-1's refusals of the schedule grant
+// map as the design's failures table says.
+func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
+	for reason, want := range map[string]struct {
+		code   identitybroker.Code
+		reason identitybroker.Reason
+	}{
+		"revoked":       {identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
+		"grant_invalid": {identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
+		"not_issuable":  {identitybroker.CodeInternal, ""},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			f.as1.Faults.FailNextExchange(as1servertest.Fault{Error: "invalid_request", Reason: reason})
+			_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+			wantError(t, err, want.code, want.reason)
+			wantNoSession(t, f.openFixture, runHost)
+		})
+	}
+}
+
+// TestSetupListingSessionOpensFromThePendingGrant: setup's own listing
+// session opens from the pending setup's grant, in a host session and
+// incarnation the broker allocates, and its record marks it as setup's.
+func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
+	f := newScheduleFixture(t)
+	alice := f.owner(identityharness.Alice)
+	setup := f.mustBegin(t, identityharness.Alice)
+	_, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	openSetup := func(id string, owner identitybroker.Owner) (identitybroker.Session, error) {
+		return f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+			Owner: owner, ScheduleID: testSchedule, SetupID: id,
+		})
+	}
+
+	s, err := openSetup(setup.SetupID, alice)
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	if !s.HoldsRefreshToken || s.ScheduleID != testSchedule || s.SetupID != setup.SetupID || s.Owner != alice ||
+		!strings.HasPrefix(s.HostSessionID, "setup_") || !strings.HasPrefix(s.Incarnation, "inc_") {
+		t.Fatalf("session = %+v, want setup's listing session holding a grant", s)
+	}
+	opens := f.sink.Opens()
+	rec := opens[len(opens)-1]
+	want := identitybroker.ScheduleConsent{
+		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: alice, Definition: conformance.MainDefinition, Horizon: pending.Horizon,
+	}
+	if rec.Kind != identitybroker.OpenSchedule || rec.Schedule == nil || *rec.Schedule != want || rec.HostSessionID != s.HostSessionID {
+		t.Fatalf("open record %+v (schedule %+v), want setup's session with %+v", rec, rec.Schedule, want)
+	}
+	// Its root registers with the allocated host session and incarnation.
+	if _, err := f.b.RegisterAgent(context.Background(), testWorkload, mainAgent(s)); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	// Each open gets a session of its own.
+	other, err := openSetup(setup.SetupID, alice)
+	if err != nil || other.ID == s.ID || other.HostSessionID == s.HostSessionID {
+		t.Fatalf("second open = %+v, %v; want another session", other, err)
+	}
+
+	_, err = openSetup("su_unknown", alice)
+	wantError(t, err, identitybroker.CodeFailedPrecondition, "")
+	_, err = openSetup(setup.SetupID, f.owner(identityharness.Bob))
+	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonOwnerMismatch)
+
+	if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{SessionID: s.ID, Reason: identitybroker.ReasonSessionClosed}); err != nil {
+		t.Fatalf("CloseSession: %v", err)
+	}
+	if _, ok := identitybroker.SessionGrant(f.b, s.ID); ok {
+		t.Fatal("the closed setup session still holds its refresh token")
+	}
+}
+
+// TestOpenSessionScheduleRequestValidation: an open names a schedule or
+// carries an access token, and a setup's open names no host session.
+func TestOpenSessionScheduleRequestValidation(t *testing.T) {
+	valid := identitybroker.OpenSessionRequest{HostSessionID: runHost, Incarnation: runIncarnation, Owner: testOwner, ScheduleID: testSchedule}
+	for name, edit := range map[string]func(*identitybroker.OpenSessionRequest){
+		"a schedule and an access token": func(r *identitybroker.OpenSessionRequest) { r.AccessToken = identitybroker.NewToken("t") },
+		"a setup without a schedule": func(r *identitybroker.OpenSessionRequest) {
+			r.ScheduleID, r.HostSessionID, r.Incarnation, r.SetupID = "", "", "", "su_1"
+		},
+		"a setup naming a host session": func(r *identitybroker.OpenSessionRequest) { r.SetupID = "su_1" },
+		"a blank schedule ID":           func(r *identitybroker.OpenSessionRequest) { r.ScheduleID = " " },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := valid
+			edit(&r)
+			var e *identitybroker.Error
+			if err := r.Validate(); !errors.As(err, &e) || e.Code != identitybroker.CodeInvalidArgument {
+				t.Fatalf("Validate = %v, want INVALID_ARGUMENT", err)
+			}
+		})
+	}
+	setup := identitybroker.OpenSessionRequest{Owner: testOwner, ScheduleID: testSchedule, SetupID: "su_1"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("Validate(run) = %v", err)
+	}
+	if err := setup.Validate(); err != nil {
+		t.Fatalf("Validate(setup) = %v", err)
+	}
+}
