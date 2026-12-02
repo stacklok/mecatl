@@ -174,9 +174,11 @@ func (d *destination) Write(p []byte) (int, error) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		// A write that reached the destination at all may have left a
-		// partial line; one that wrote nothing leaves the line as it was.
-		d.torn = d.torn || n > 0
+		// A write that reached the destination past the newline may have
+		// left a partial line; one that wrote just the newline ended the
+		// partial line, and one that wrote nothing left it as it was.
+		prefix := len(buf) - len(p)
+		d.torn = n > prefix || (n < prefix && d.torn)
 		if d.err == nil {
 			d.err = err
 		}

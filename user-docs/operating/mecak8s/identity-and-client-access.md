@@ -773,6 +773,11 @@ shipped it, and nothing detects a rewrite. Ship the file promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
+A write cut short by a full disk or a crash can leave part of a line in the
+file. The broker never rewrites it, and the next record, even after a restart,
+starts on a new line. Skip lines that are not JSON when you read the file, for
+example with `jq -cR 'fromjson?' <AUDIT_FILE>`.
+
 #### Read the records
 
 Each line is one event, and records are never edited. A record whose

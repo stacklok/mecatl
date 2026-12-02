@@ -103,3 +103,46 @@ func TestARecordAfterATornWriteStartsANewLine(t *testing.T) {
 		t.Fatalf("a record after a whole one = %v, output %q, want no empty line", err, w.String())
 	}
 }
+
+// newlineOnlyWriter fails its first write after writing only its first
+// byte, then accepts every write.
+type newlineOnlyWriter struct {
+	bytes.Buffer
+	failed bool
+}
+
+func (w *newlineOnlyWriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		n, _ := w.Buffer.Write(p[:1])
+		return n, errors.New("disk full")
+	}
+	return w.Buffer.Write(p)
+}
+
+// TestAWriteThatEndsOnlyTheTornLineAddsNoBlankLine pins that a write after
+// a torn one that fails having written only its leading newline leaves the
+// partial line ended, so the next record follows with no empty line.
+func TestAWriteThatEndsOnlyTheTornLineAddsNoBlankLine(t *testing.T) {
+	w := &newlineOnlyWriter{}
+	d := &destination{w: w, torn: true}
+	if _, err := w.WriteString(`{"partial`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.Write([]byte("{}\n")); n != 0 || err == nil || d.torn {
+		t.Fatalf("Write = %d, %v, torn %v; want 0, an error, and the line ended", n, err, d.torn)
+	}
+	if _, err := d.Write([]byte("{}\n")); err != nil || w.String() != "{\"partial\n{}\n" {
+		t.Fatalf("next Write = %v, destination %q; want the record on the line after the partial one", err, w.String())
+	}
+	// A write that writes nothing leaves the line torn.
+	d = &destination{w: emptyFailingWriter{}, torn: true}
+	if _, err := d.Write([]byte("{}\n")); err == nil || !d.torn {
+		t.Fatalf("Write that wrote nothing = %v, torn %v; want an error and the line still torn", err, d.torn)
+	}
+}
+
+// emptyFailingWriter fails every write having written nothing.
+type emptyFailingWriter struct{}
+
+func (emptyFailingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
