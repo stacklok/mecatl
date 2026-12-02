@@ -8,183 +8,6 @@ import (
 	"time"
 )
 
-// BeginScheduleSetupRequest begins setting up, or renewing, a schedule's
-// grant while its owner is present (credentials-and-lifecycle.md, "Schedule
-// setup").
-type BeginScheduleSetupRequest struct {
-	// ScheduleID is the schedule, which exists already: setup is a step on a
-	// schedule, apart from creating it.
-	ScheduleID string
-	// Owner is the schedule's owner, as the caller verified the request's
-	// user. The access token's sub_id must equal it, and so must the owner
-	// the broker recorded for the schedule, if any.
-	Owner Owner
-	// AccessToken is the owner's freshly refreshed AS-1 access token, which
-	// the broker converts into the schedule grant. AS-1 converts each token
-	// once, so it is spent whether or not the setup completes.
-	AccessToken Token
-	// Horizon is when the owner asks the grant to end. AS-1 may cap it at its
-	// maximum for schedule grants; ScheduleSetup.Horizon is the horizon
-	// granted.
-	Horizon time.Time
-	// Definition is the definition the schedule runs, exactly one the broker
-	// loaded, such as the built-in system/main at its loaded revision.
-	Definition DefinitionRef
-}
-
-// Validate reports whether r is well formed. The error is an *Error with
-// CodeInvalidArgument.
-func (r BeginScheduleSetupRequest) Validate() error {
-	if err := requireIDs("schedule", r.ScheduleID); err != nil {
-		return err
-	}
-	if err := r.Owner.validate(); err != nil {
-		return err
-	}
-	if r.AccessToken.IsZero() {
-		return invalid("an access token is required")
-	}
-	if r.Horizon.IsZero() {
-		return invalid("a horizon is required")
-	}
-	if err := r.Definition.validate(); err != nil {
-		return invalid("definition " + err.Error())
-	}
-	return nil
-}
-
-// ScheduleSetup is a setup or renewal begun and not yet completed. Its grant
-// is never used for runs; it lapses at ExpiresAt unless completed first.
-type ScheduleSetup struct {
-	ScheduleID string
-	// SetupID names this setup to complete or cancel it. It is unguessable,
-	// and a later setup of the schedule gets a new one.
-	SetupID    string
-	Definition DefinitionRef
-	// Horizon is the horizon AS-1 granted: no later than the one requested,
-	// and earlier when AS-1 capped it at its maximum.
-	Horizon time.Time
-	// ExpiresAt is when the broker drops the setup unless it completes.
-	ExpiresAt time.Time
-	// Renewal reports that the schedule held a grant when the setup began:
-	// runs keep using that grant until the renewal completes.
-	Renewal bool
-}
-
-// CompleteScheduleSetupRequest completes a setup or renewal begun, once its
-// listing session has listed the definition's gateway servers
-// (credentials-and-lifecycle.md, "Schedule setup", "Connections").
-type CompleteScheduleSetupRequest struct {
-	ScheduleID string
-	SetupID    string
-	// Owner is the schedule's owner, as the caller verified the request's
-	// user; it must be the owner the broker recorded for the schedule.
-	Owner Owner
-	// ListedServers are the gateway servers that listed real tools in the
-	// setup's listing session. A server that listed only its sign-in tool, or
-	// whose listing AS-2 refused with subject_unknown or consent_required,
-	// is not among them, and is left out of the schedule's ceiling.
-	ListedServers []string
-}
-
-// Validate reports whether r is well formed. The error is an *Error with
-// CodeInvalidArgument.
-func (r CompleteScheduleSetupRequest) Validate() error {
-	if err := requireIDs("schedule", r.ScheduleID, "setup", r.SetupID); err != nil {
-		return err
-	}
-	for _, server := range r.ListedServers {
-		if !isToken(server) {
-			return invalid("listed server names must be non-empty printable text without spaces")
-		}
-	}
-	return r.Owner.validate()
-}
-
-// CompletedScheduleSetup is a setup or renewal completed: the grant runs now
-// use, and the servers left out of its ceiling, which the owner is shown and
-// can connect before renewing.
-type CompletedScheduleSetup struct {
-	ScheduleID string
-	ScheduleGrantView
-	// LeftOut are the servers of the definition's ceiling that listed no
-	// real tools at setup, sorted.
-	LeftOut []string
-	// Renewal reports that the grant replaced one the schedule held.
-	Renewal bool
-}
-
-// CancelScheduleSetupRequest cancels a setup begun and not completed.
-type CancelScheduleSetupRequest struct {
-	ScheduleID string
-	SetupID    string
-}
-
-// Validate reports whether r is well formed. The error is an *Error with
-// CodeInvalidArgument.
-func (r CancelScheduleSetupRequest) Validate() error {
-	return requireIDs("schedule", r.ScheduleID, "setup", r.SetupID)
-}
-
-// RevokeScheduleRequest ends a schedule's grants at the broker.
-type RevokeScheduleRequest struct {
-	ScheduleID string
-	// Deleted reports that the schedule was deleted. The broker then marks
-	// it ended, so a setup or run open already under way fails with
-	// ReasonScheduleEnded. Otherwise, as when the schedule's prompt, trigger,
-	// mode, or whether its runs may change things changes, the schedule
-	// holds no grant until it is set up again.
-	Deleted bool
-}
-
-// Validate reports whether r is well formed. The error is an *Error with
-// CodeInvalidArgument.
-func (r RevokeScheduleRequest) Validate() error {
-	return requireIDs("schedule", r.ScheduleID)
-}
-
-// FindScheduleRequest finds what the broker holds for a schedule.
-type FindScheduleRequest struct {
-	ScheduleID string
-}
-
-// Validate reports whether r is well formed. The error is an *Error with
-// CodeInvalidArgument.
-func (r FindScheduleRequest) Validate() error {
-	return requireIDs("schedule", r.ScheduleID)
-}
-
-// ScheduleStatus is what the broker holds for a schedule. With no Grant,
-// Pending, or Ended, the broker holds nothing for it: it was never set up,
-// or its grants ended without a deletion.
-type ScheduleStatus struct {
-	ScheduleID string
-	// Owner is the schedule's recorded owner, the verified owner of its
-	// grants; zero when it holds none and was not deleted.
-	Owner Owner
-	// Ended is the reason the schedule ended, ReasonScheduleEnded after a
-	// deletion; empty otherwise. An ended schedule holds no grant.
-	Ended Reason
-	// Grant is the grant runs use; nil when none. Its horizon may have
-	// passed: the owner then needs to renew it.
-	Grant *ScheduleGrantView
-	// Pending is a setup or renewal in progress; nil when none.
-	Pending *ScheduleSetup
-}
-
-// ScheduleGrantView is a schedule's stored grant, without the grant itself,
-// which never leaves the broker.
-type ScheduleGrantView struct {
-	Definition DefinitionRef
-	// Ceiling is the schedule's ceiling: the definition's ceiling narrowed to
-	// the servers that listed real tools at setup.
-	Ceiling Ceiling
-	Horizon time.Time
-	// Record is the AuditID of the setup or renewal record that stored the
-	// grant.
-	Record string
-}
-
 // BeginScheduleSetup implements Core. It runs session open's broker check 1
 // against req.Owner, refuses a schedule recorded for another owner and an
 // ended one, and refuses a definition the broker did not load, all without
@@ -357,7 +180,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		ScheduleID: req.ScheduleID, SetupID: req.SetupID, ReportedOwner: req.Owner,
 	}
 	refuse := func(err error) (CompletedScheduleSetup, error) {
-		rec.User, rec.Renewal, rec.Replaced, rec.Ceiling, rec.LeftOut, rec.Horizon = nil, false, "", "", nil, time.Time{}
+		rec.User, rec.Renewal, rec.ReplacedRecord, rec.Ceiling, rec.LeftOut, rec.Horizon = nil, false, "", "", nil, time.Time{}
 		b.refuseSetup(rec, err)
 		return CompletedScheduleSetup{}, err
 	}
@@ -390,7 +213,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	user := g.user
 	rec.User, rec.Ceiling, rec.LeftOut, rec.Horizon = &user, g.ceiling.String(), leftOut, g.horizon
 	if st.grant != nil {
-		rec.Renewal, rec.Replaced = true, st.grant.record
+		rec.Renewal, rec.ReplacedRecord = true, st.grant.record
 	}
 	rec.Outcome = OutcomeSuccess
 

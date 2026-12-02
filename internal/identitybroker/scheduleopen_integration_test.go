@@ -3,10 +3,8 @@ package identitybroker_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
@@ -23,20 +21,7 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 	f := newHarnessFixtureWith(t, harnessOptions{servers: []string{"calendar"}})
 	alice := f.owner(identityharness.Alice)
 	ctx := context.Background()
-	setup, err := f.b.BeginScheduleSetup(ctx, testWorkload, identitybroker.BeginScheduleSetupRequest{
-		ScheduleID: testSchedule, Owner: alice, AccessToken: identitybroker.NewToken(f.accessToken(identityharness.Alice)),
-		Horizon: time.Now().Add(time.Hour), Definition: conformance.MainDefinition,
-	})
-	if err != nil {
-		t.Fatalf("BeginScheduleSetup: %v", err)
-	}
-	done, err := f.b.CompleteScheduleSetup(ctx, testWorkload, identitybroker.CompleteScheduleSetupRequest{
-		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: alice, ListedServers: []string{"github"},
-	})
-	if err != nil {
-		t.Fatalf("CompleteScheduleSetup: %v", err)
-	}
-	setupRecord := done.Record
+	setupRecord := f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github").Record
 
 	s, err := openRun(f.b, testSchedule, alice)
 	if err != nil || !s.HoldsRefreshToken {
@@ -77,7 +62,7 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 
 	// A schedule never set up: its run opens with no grant.
 	unset, err := f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{
-		HostSessionID: "hostRun58", Incarnation: "inc_dbcdefghijklmnopqrstuvwxya", Owner: alice, ScheduleID: "sch-unset",
+		HostSessionID: "hostRun58", Incarnation: incarnationOf("hostRun58"), Owner: alice, ScheduleID: "sch-unset",
 	})
 	if err != nil || unset.HoldsRefreshToken {
 		t.Fatalf("OpenSession = %+v, %v; want the run's session holding no grant", unset, err)

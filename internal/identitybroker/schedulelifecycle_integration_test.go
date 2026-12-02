@@ -172,7 +172,7 @@ func TestScheduleRenewalAgainstAS1(t *testing.T) {
 	if !renewed.Renewal || len(renewed.LeftOut) != 0 || renewed.Ceiling.String() != definitionCeiling.String() {
 		t.Fatalf("renewal = %+v, want calendar taken in", renewed)
 	}
-	if recs := f.rec.ScheduleSetups(); recs[len(recs)-1].Replaced != first.Record {
+	if recs := f.rec.ScheduleSetups(); recs[len(recs)-1].ReplacedRecord != first.Record {
 		t.Fatalf("renewal record %+v, want it to name %s", recs[len(recs)-1], first.Record)
 	}
 	if err := f.runCall(oldRun, oldReg, "op-old-1"); err != nil {

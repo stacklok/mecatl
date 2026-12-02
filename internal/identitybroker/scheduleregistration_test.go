@@ -96,9 +96,7 @@ func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
 	t.Run("setup's listing", func(t *testing.T) {
 		f := newScheduleFixture(t)
 		setup := f.mustBegin(t, identityharness.Alice)
-		s, err := f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{
-			Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule, SetupID: setup.SetupID,
-		})
+		s, err := f.openSetup(setup.SetupID, f.owner(identityharness.Alice))
 		if err != nil {
 			t.Fatalf("OpenSession: %v", err)
 		}

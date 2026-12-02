@@ -101,7 +101,7 @@ func scheduleSetup() *ib.ScheduleSetupRecord {
 	return &ib.ScheduleSetupRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_renewal", Type: ib.TypeScheduleSetup, At: at, Outcome: ib.OutcomeSuccess},
 		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
-		Renewal: true, Replaced: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+		Renewal: true, ReplacedRecord: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
 		Ceiling: "github", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
@@ -625,7 +625,7 @@ func TestCallRecordsMarkTheirSchedule(t *testing.T) {
 func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 	setup := scheduleSetup()
 	first := scheduleSetup()
-	first.Renewal, first.Replaced = false, ""
+	first.Renewal, first.ReplacedRecord = false, ""
 	for _, c := range []struct {
 		rec  *ib.ScheduleSetupRecord
 		want map[string]any

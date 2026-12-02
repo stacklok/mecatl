@@ -370,7 +370,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		v = rejectedReportData{common: c, SessionID: r.SessionID, Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
 	case *ib.ScheduleSetupRecord:
 		v = scheduleSetupData{
-			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.Replaced,
+			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
 			Definition: definitionRef(r.Definition), Ceiling: r.Ceiling, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:

@@ -1,6 +1,7 @@
 package authserverclient
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,14 +44,10 @@ func (c *Client) Exchange(ctx context.Context, req identitybroker.TokenExchange)
 	if err != nil {
 		return identitybroker.TokenExchangeResult{}, fmt.Errorf("authserverclient: encode authorization_details: %w", err)
 	}
-	subjectType := tokenTypeAccessToken
-	if req.SubjectTokenType != "" {
-		subjectType = req.SubjectTokenType
-	}
 	form := url.Values{
 		"grant_type":            {grantTypeTokenExchange},
 		"subject_token":         {req.SubjectToken.Value()},
-		"subject_token_type":    {subjectType},
+		"subject_token_type":    {cmp.Or(req.SubjectTokenType, tokenTypeAccessToken)},
 		"requested_token_type":  {identitybroker.TokenTypeRefreshToken},
 		"authorization_details": {string(details)},
 	}

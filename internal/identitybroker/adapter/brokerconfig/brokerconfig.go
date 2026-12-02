@@ -252,13 +252,10 @@ func load(raw []byte, host Host) (File, error) {
 // broker beside host. AS-1's ID-JAG and schedule grant values are refused
 // without a hosted AS-1 and left zero.
 func resolveDurations(doc document, host Host, file *File) error {
-	switch {
-	case !host.AS1 && doc.IDJAGMaxLifetime != nil:
-		return errors.New("id_jag_max_lifetime requires a hosted AS-1, which this process does not run")
-	case !host.AS1 && doc.ScheduleGrantMaxLifetime != nil:
-		return errors.New("schedule_grant_max_lifetime requires a hosted AS-1, which this process does not run")
-	case !host.AS1 && doc.IDJAGLifetime != nil:
-		return errors.New("id_jag_lifetime requires a hosted AS-1, which this process does not run")
+	hostedAS1 := []durationField{
+		{"id_jag_max_lifetime", doc.IDJAGMaxLifetime, defaultIDJAGMaxLifetime, &file.Limits.IDJAGMaxLifetime},
+		{"schedule_grant_max_lifetime", doc.ScheduleGrantMaxLifetime, defaultScheduleGrantMaxLifetime, &file.Limits.ScheduleGrantMaxLifetime},
+		{"id_jag_lifetime", doc.IDJAGLifetime, defaultIDJAGLifetime, &file.Limits.IDJAGLifetime},
 	}
 	durations := []durationField{
 		{"credential_lifetime", doc.CredentialLifetime, defaultCredentialLifetime, &file.Config.CredentialLifetime},
@@ -268,10 +265,13 @@ func resolveDurations(doc document, host Host, file *File) error {
 		{"as2_request_timeout", doc.AS2RequestTimeout, defaultAS2RequestTimeout, &file.Limits.AS2RequestTimeout},
 	}
 	if host.AS1 {
-		durations = append(durations,
-			durationField{"id_jag_max_lifetime", doc.IDJAGMaxLifetime, defaultIDJAGMaxLifetime, &file.Limits.IDJAGMaxLifetime},
-			durationField{"schedule_grant_max_lifetime", doc.ScheduleGrantMaxLifetime, defaultScheduleGrantMaxLifetime, &file.Limits.ScheduleGrantMaxLifetime},
-			durationField{"id_jag_lifetime", doc.IDJAGLifetime, defaultIDJAGLifetime, &file.Limits.IDJAGLifetime})
+		durations = append(durations, hostedAS1...)
+	} else {
+		for _, d := range hostedAS1 {
+			if d.raw != nil {
+				return errors.New(d.field + " requires a hosted AS-1, which this process does not run")
+			}
+		}
 	}
 	for _, d := range durations {
 		if err := d.resolve(); err != nil {

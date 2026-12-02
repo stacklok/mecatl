@@ -60,7 +60,7 @@ func TestScheduleSetupCompletes(t *testing.T) {
 	}
 	rec := recs[0]
 	if rec.AuditID != done.Record || rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule ||
-		rec.SetupID != setup.SetupID || rec.Renewal || rec.Replaced != "" || rec.ReportedOwner != alice ||
+		rec.SetupID != setup.SetupID || rec.Renewal || rec.ReplacedRecord != "" || rec.ReportedOwner != alice ||
 		rec.User == nil || *rec.User != pending.User || rec.Definition != conformance.MainDefinition ||
 		rec.Ceiling != githubOnly.String() || !slices.Equal(rec.LeftOut, []string{"calendar"}) ||
 		!rec.Horizon.Equal(setup.Horizon) || rec.SourceJTI != jti(t, token) {
@@ -99,7 +99,7 @@ func TestScheduleRenewalReplacesTheStoredGrant(t *testing.T) {
 		t.Fatalf("completed = %+v, want a renewal taking calendar in", done)
 	}
 	recs := f.setupRecords()
-	if rec := recs[len(recs)-1]; !rec.Renewal || rec.Replaced != first.Record || rec.AuditID != done.Record {
+	if rec := recs[len(recs)-1]; !rec.Renewal || rec.ReplacedRecord != first.Record || rec.AuditID != done.Record {
 		t.Fatalf("renewal record %+v, want it to name the replaced record %s", rec, first.Record)
 	}
 	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
@@ -174,7 +174,7 @@ func TestScheduleSetupCompletionRefusals(t *testing.T) {
 			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition,
 		},
 		"a deleted schedule": {
-			prepare: deleteSchedule, owner: identityharness.Alice,
+			prepare: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, owner: identityharness.Alice,
 			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonScheduleEnded,
 		},
 	} {
@@ -221,7 +221,7 @@ func TestRevokeScheduleIsRecorded(t *testing.T) {
 	f := newScheduleFixture(t)
 	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
 	renewal := f.mustBegin(t, identityharness.Alice)
-	deleteSchedule(t, f)
+	f.revoke(t, true)
 	f.sink.wait()
 	revs := f.sink.ScheduleRevocations()
 	if len(revs) != 1 {
@@ -245,7 +245,7 @@ func TestRevokeScheduleIsRecorded(t *testing.T) {
 func TestRevokeScheduleWithoutAGrantRecord(t *testing.T) {
 	f := newScheduleFixture(t)
 	f.mustBegin(t, identityharness.Alice)
-	deleteSchedule(t, f)
+	f.revoke(t, true)
 	f.sink.wait()
 	revs := f.sink.ScheduleRevocations()
 	subjects := revs[len(revs)-1].Subjects()

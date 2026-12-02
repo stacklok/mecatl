@@ -237,7 +237,7 @@ func sessionUser(s *brokerSession) (string, User) {
 }
 
 // OpenKind is how a successful session open treated the request's access
-// token.
+// token or, for an open naming a schedule, the schedule's grant.
 type OpenKind string
 
 const (
@@ -311,8 +311,8 @@ type SessionOpenRecord struct {
 	// SessionRecord is the AuditID of the open that created the session;
 	// empty when this open did.
 	SessionRecord string
-	// Kind is how a successful open treated the access token; empty for a
-	// refusal.
+	// Kind is how a successful open treated the access token or the
+	// schedule's grant; empty for a refusal.
 	Kind OpenKind
 	// TokenPresented reports that the request carried an access token.
 	TokenPresented bool
@@ -326,7 +326,7 @@ type SessionOpenRecord struct {
 	User       *User
 	UserRecord string
 	// HardExpiry is the session's hard expiry AS-1 granted, for
-	// OpenConverted.
+	// OpenConverted and OpenSchedule.
 	HardExpiry time.Time
 	// Replaced is the refresh token a converting open replaced; nil when the
 	// session held none.
@@ -442,9 +442,9 @@ type ScheduleSetupRecord struct {
 	// token, the schedule's owner among them; nil for a refusal.
 	User *User
 	// Renewal reports that the setup replaced the schedule's stored grant,
-	// whose setup or renewal record is Replaced.
-	Renewal  bool
-	Replaced string
+	// whose setup or renewal record is ReplacedRecord.
+	Renewal        bool
+	ReplacedRecord string
 	// Definition is the definition the schedule runs.
 	Definition DefinitionRef
 	// Ceiling is the schedule's ceiling in Ceiling.String's form, and LeftOut

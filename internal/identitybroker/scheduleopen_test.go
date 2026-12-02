@@ -31,13 +31,10 @@ type scheduleFixture struct {
 
 func newScheduleFixture(t *testing.T) *scheduleFixture {
 	t.Helper()
-	a := as1servertest.Start(t, identityharness.New(t), nil)
-	clock := &brokerClock{}
 	sk := newSink()
-	b := newBroker(t, append([]identitybroker.Option{identitybroker.WithAuthServer(a.Client(t))}, sk.options()...)...)
-	identitybroker.SetClock(b, clock.Now)
-	sk.queued = func() { identitybroker.WaitRecords(b) }
-	return &scheduleFixture{openFixture: &openFixture{as1: a, clock: clock, b: b}, sink: sk}
+	f := startOpenFixture(t, nil, identitybroker.ClockSkew, sk.options()...)
+	sk.queued = func() { identitybroker.WaitRecords(f.b) }
+	return &scheduleFixture{openFixture: f, sink: sk}
 }
 
 // setUp sets testSchedule up for user with horizon, completing the setup as
@@ -163,11 +160,11 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 	}{
 		"another owner": {owner: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
 		"another owner of a deleted schedule": {
-			prepare: deleteSchedule, owner: identityharness.Bob,
+			prepare: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, owner: identityharness.Bob,
 			code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch,
 		},
 		"a deleted schedule": {
-			prepare: deleteSchedule, owner: identityharness.Alice,
+			prepare: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, owner: identityharness.Alice,
 			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonScheduleEnded,
 		},
 		"a grant past its horizon": {
@@ -198,13 +195,6 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 				t.Fatalf("refusal record %+v, want the refusal naming only the schedule", rec)
 			}
 		})
-	}
-}
-
-func deleteSchedule(t *testing.T, f *scheduleFixture) {
-	t.Helper()
-	if err := f.b.RevokeSchedule(context.Background(), testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule, Deleted: true}); err != nil {
-		t.Fatalf("RevokeSchedule: %v", err)
 	}
 }
 
@@ -448,12 +438,10 @@ func TestSetupListingSessionEndsWithItsSetup(t *testing.T) {
 			f.mustBegin(t, identityharness.Alice)
 		}},
 		"revoked": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
-			if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
-				t.Fatalf("RevokeSchedule: %v", err)
-			}
+			f.revoke(t, false)
 		}},
 		"deleted": {end: func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
-			deleteSchedule(t, f)
+			f.revoke(t, true)
 		}},
 		"lapsed": {end: func(_ *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
 			f.clock.Set(setup.ExpiresAt)

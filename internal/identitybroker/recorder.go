@@ -83,8 +83,9 @@ type IDJAGRecord struct {
 	RunOwner Owner
 	// Owner is the company identity of the grant the ID-JAG was exchanged
 	// from, User its verified user (AS-1's subject and client), and
-	// UserRecord the AuditID of the open that stored the grant and verified
-	// the user, as in the other records.
+	// UserRecord the AuditID of the record that verified the user: the open
+	// that stored the grant, or, in a session opened from a schedule, the
+	// schedule's setup or renewal record, as in the other records.
 	Owner      Owner
 	UserRecord string
 	User       User
@@ -133,10 +134,11 @@ type DecisionRecord struct {
 	// session open, and false when it is only what mecak8s reported
 	// (audit.md, "verified" or "reported:<component>").
 	OwnerVerified bool
-	// UserRecord is the AuditID of the open that verified the session's
-	// user, and User that user; empty when none did. The broker sets both
-	// with OwnerVerified, and Subjects marks the owner by UserRecord: taken
-	// from that open's record.
+	// UserRecord is the AuditID of the record that verified the session's
+	// user, an open or, in a session opened from a schedule, the schedule's
+	// setup or renewal record, and User that user; empty when none did. The
+	// broker sets both with OwnerVerified, and Subjects marks the owner by
+	// UserRecord: taken from that record.
 	UserRecord string
 	User       User
 	// Agent and AgentID are zero when the credential did not verify.

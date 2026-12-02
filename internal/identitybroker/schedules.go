@@ -5,14 +5,6 @@ import (
 	"time"
 )
 
-// A schedule's grant from its owner (credentials-and-lifecycle.md, "Scheduled
-// runs"): a refresh token AS-1 issued that can be exchanged only for refresh
-// tokens, each run's, until the schedule's horizon. The broker keeps it under
-// the schedule, with the owner and the consent facts runs rely on, and never
-// lets it leave the broker.
-//
-// Shortcut: schedule grants are held in memory, so a restart drops every grant and each schedule needs setup again; removed by #2563.
-
 // pendingSetupLifetime is how long a begun setup's grant waits for the setup
 // to complete before the broker drops it. Setup lists the schedule's gateway
 // servers in a broker session of its own between the two steps: a handful of
@@ -41,6 +33,11 @@ type scheduleKey struct {
 
 // scheduleGrant is a schedule grant and what the broker keeps about it
 // (implementation.md, "Broker grant record"). It never changes once made.
+// The grant is the schedule's owner's (credentials-and-lifecycle.md,
+// "Scheduled runs"): a refresh token AS-1 issued that can be exchanged only
+// for refresh tokens, each run's, until the schedule's horizon. The broker
+// keeps it under the schedule, with the owner and the consent facts runs rely
+// on, and never lets it leave the broker.
 type scheduleGrant struct {
 	// refreshToken is the schedule grant itself; it never leaves the broker.
 	refreshToken Token
@@ -120,6 +117,8 @@ type scheduleStore interface {
 // memorySchedules is the in-memory scheduleStore. Expired pending setups,
 // ended markers, and revocation counts are pruned on every call, oldest
 // first, so a schedule no one touches again is still forgotten.
+//
+// Shortcut: schedule grants are held in memory, so a restart drops every grant and each schedule needs setup again; removed by #2563.
 type memorySchedules struct {
 	mu     sync.Mutex
 	states map[scheduleKey]scheduleState
