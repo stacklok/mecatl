@@ -354,7 +354,11 @@ const as2CompanyIdPUpstream = "mecatl-company-idp"
 // AS-2's first upstream, at AS-2's issuer. It forces no prompt, so the step
 // is silent while the user's session at the IdP is live.
 //
-// Shortcut: the protected routes' providers follow the company IdP in one chain, so a cancelled or failed provider leg fails the user's whole first sign-in at AS-2, as ToolHive's embedded runner cannot yet make secondary legs non-fatal (stacklok/toolhive#7370); removed by #2973 (a provider is connected on demand through the gateway's URL elicitation).
+// The protected routes' providers follow it in one chain. A cancelled or
+// failed provider leg is skipped (WithNonFatalSecondaryLegs), so the
+// sign-in completes without that provider.
+//
+// Shortcut: nothing offers a user who skipped a provider at sign-in a way to connect it later; removed by #2973 (a provider is connected on demand through the gateway's URL elicitation).
 func as2CompanyIdPRunConfig(idp AS2CompanyIdP, issuer string) authserver.UpstreamRunConfig {
 	return authserver.UpstreamRunConfig{Name: as2CompanyIdPUpstream, Type: authserver.UpstreamProviderTypeOIDC, OIDCConfig: &authserver.OIDCUpstreamRunConfig{
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,

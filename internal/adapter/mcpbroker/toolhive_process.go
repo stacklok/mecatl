@@ -351,6 +351,34 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			// ToolHive refuses storage that is already user-keyed.
 			// Shortcut: provider credentials are unencrypted at rest and never deleted, as there is no disconnect, no user deletion, and no clean-up of a removed upstream's rows; removed by #2870 (provider tokens encrypted and deleted) and #2570 (sign-out and user deletion).
 			authOptions = append(authOptions, runner.WithUserKeyedUpstreamStorage())
+			if config.GatewayCalls != nil {
+				// The company IdP is the first leg, and ToolHive keeps every
+				// failure on it fatal, so a leg skipped here is always a
+				// provider's: a cancelled or failed provider leg ends the
+				// sign-in with a code and no credential for that provider.
+				// A credential an earlier sign-in stored for a skipped
+				// provider is kept even if it can no longer be refreshed.
+				// ToolHive's token validator answers 401 for such a
+				// credential (pkg/auth/token.go:1887-1890 at v0.71.0) only after
+				// loading the user's credentials, which it does only for a
+				// token from an interactive sign-in (loadUpstreamTokens,
+				// token.go:1670-1694): a gateway token carries the
+				// delegated-access marker and no tsid (classifyRoute,
+				// token.go:1788), so it loads none. Only with gateway calls
+				// is every protected backend a gateway route (checkGateway,
+				// and errOAuthRouteOutsideGateway in internal/app), so no
+				// interactive token reaches the vMCP: the connect callback
+				// redeems no code. Without them, protected calls
+				// use the MCP broker's own sign-in at AS-2, whose token a
+				// dead kept credential would make unusable for every call,
+				// so a failed leg stays fatal there. The inject strategy
+				// reads only the called backend's provider, so a dead kept
+				// credential fails only that backend's calls, as it would
+				// without a skip. ToolHive requires every replica sharing
+				// the storage to run with the option before it is enabled;
+				// AS-2 runs as one replica with a Recreate rollout.
+				authOptions = append(authOptions, runner.WithNonFatalSecondaryLegs())
+			}
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {

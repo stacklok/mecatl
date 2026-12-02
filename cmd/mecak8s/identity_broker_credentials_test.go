@@ -23,8 +23,8 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
-// connectedCalendar is the calendar route served for real: its MCP server
-// backend, behind provider.
+// connectedCalendar is a protected route served for real, calendar unless a
+// test names another: its MCP server backend, behind provider.
 type connectedCalendar struct {
 	backend  *calendarBackend
 	provider *as2signin.TokenProvider
@@ -37,7 +37,7 @@ func newConnectedCalendar(t *testing.T) *connectedCalendar {
 	return &connectedCalendar{backend: startCalendarBackend(t, true), provider: as2signin.NewTokenProvider(t, time.Hour)}
 }
 
-// calendarResult is the result of every call the calendar backend runs.
+// calendarResult is the result of every call a calendarBackend runs.
 const calendarResult = "echoed"
 
 // calendarBackend is the calendar route's MCP server on loopback: its echo
@@ -122,15 +122,15 @@ func (gw *gatewayServe) wantCalendarResult(t *testing.T, id session.SessionID, c
 }
 
 // calendarAuthorityLoader loads the operator's MCP authority with inner and
-// points the calendar route at calendar. settings.yaml takes only https
-// provider endpoints, and the embedded gateway trusts only the system's
-// certificates for them, so a test's provider on loopback cannot be
-// configured there.
+// points each route in routes, by name, at its provider and backend.
+// settings.yaml takes only https provider endpoints, and the embedded
+// gateway trusts only the system's certificates for them, so a test's
+// provider on loopback cannot be configured there.
 type calendarAuthorityLoader struct {
 	inner interface {
 		LoadAuthority(*permconfig.MCPSection, mcpauthority.Mode, bool) (*mcpauthority.Result, error)
 	}
-	calendar *connectedCalendar
+	routes map[string]*connectedCalendar
 }
 
 func (l calendarAuthorityLoader) LoadAuthority(section *permconfig.MCPSection, mode mcpauthority.Mode, brokerSupported bool) (*mcpauthority.Result, error) {
@@ -143,13 +143,14 @@ func (l calendarAuthorityLoader) LoadAuthority(section *permconfig.MCPSection, m
 		return authority, nil
 	}
 	for i, route := range declaration.Routes {
-		if route.Name != "calendar" {
+		served := l.routes[route.Name]
+		if served == nil {
 			continue
 		}
 		o, upstream, oauth2 := *route.Auth.OAuth, *route.Auth.OAuth.Upstream, *route.Auth.OAuth.Upstream.OAuth2
-		oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint = l.calendar.provider.AuthorizationEndpoint, l.calendar.provider.TokenEndpoint
+		oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint = served.provider.AuthorizationEndpoint, served.provider.TokenEndpoint
 		upstream.OAuth2, o.Upstream = &oauth2, &upstream
-		declaration.Routes[i].Auth.OAuth, declaration.Routes[i].URL = &o, l.calendar.backend.url
+		declaration.Routes[i].Auth.OAuth, declaration.Routes[i].URL = &o, served.backend.url
 	}
 	return mcpauthority.NewBroker(declaration), nil
 }

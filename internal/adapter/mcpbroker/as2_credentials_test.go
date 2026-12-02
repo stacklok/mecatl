@@ -85,9 +85,8 @@ func startCredentialSite(t *testing.T, as1 trustedAS1, lifetime time.Duration) *
 	}
 	s.as2Site = startAS2Site(t, as1, s.broker.config, func(c *ToolHiveConfig) {
 		profile := &c.Profiles[0]
-		oauth := *profile.OAuth
-		oauth.AuthorizationEndpoint, oauth.TokenEndpoint = s.provider.AuthorizationEndpoint, s.provider.TokenEndpoint
-		profile.URL, profile.OAuth = s.backend.url, &oauth
+		useTokenProvider(profile, s.provider)
+		profile.URL = s.backend.url
 	}, toolHiveProcessOptions{})
 	return s
 }

@@ -571,7 +571,7 @@ func connectRuntime(t *testing.T, token *httptest.Server) *Runtime {
 
 // TestConnectCallbackShowsAStaticPage: the connect callback answers a code
 // with the page asking the user to retry, telling them what being asked
-// again means, and an error, such as a cancelled provider, with a page
+// again means, and an error, such as a cancelled company IdP sign-in, with a page
 // saying the sign-in did not complete; anything else, a non-GET, a body, an
 // oversized query, duplicate or unknown parameters, neither or both of code
 // and error, or no state, gets the invalid-callback page. Every page carries
