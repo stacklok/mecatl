@@ -431068,6 +431068,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796244466881,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1339cf7cd2faa524b0c4b25570b89b9e27fb0e1",
+          "message": "test(mecak8s): check the connect link as streamed, through the served mux (#3100)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T23:04:56+02:00",
+          "tree_id": "63a2588cb3956b6dcd4e2b8e5bb95fd93d97fd33",
+          "url": "https://github.com/stacklok/mecatl/commit/f1339cf7cd2faa524b0c4b25570b89b9e27fb0e1"
+        },
+        "date": 1796246255775,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -621554,6 +621588,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796246251976,
+  "lastUpdate": 1796246256806,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
