@@ -76,6 +76,9 @@ const (
 	// MaxIDJAGMaxLifetime bounds Limits.IDJAGMaxLifetime: ToolHive's largest
 	// id_jag_max_lifetime.
 	MaxIDJAGMaxLifetime = 720 * time.Hour
+	// MaxScheduleGrantMaxLifetime bounds Limits.ScheduleGrantMaxLifetime:
+	// ToolHive's largest refresh_token_max_lifetime.
+	MaxScheduleGrantMaxLifetime = 720 * time.Hour
 	// MaxIDJAGLifetime bounds Limits.IDJAGLifetime: ToolHive's largest ID-JAG
 	// lifetime.
 	MaxIDJAGLifetime = 5 * time.Minute
@@ -93,7 +96,7 @@ const (
 )
 
 // Limits are the broker's operator-set lifetimes and timeouts that its host
-// applies around the core: AS-1's ID-JAG settings, the client-assertion
+// applies around the core: AS-1's ID-JAG and schedule grant settings, the client-assertion
 // signer's lifetime, and the request timeouts of the broker's calls to AS-1
 // and AS-2. The configuration loader resolves their defaults; Validate checks
 // them. Config holds the lifetimes and skew New applies itself.
@@ -104,6 +107,14 @@ type Limits struct {
 	// whole seconds from 1s to MaxIDJAGMaxLifetime, and at least ten clock
 	// skews. It is required with a hosted AS-1 and refused without one.
 	IDJAGMaxLifetime time.Duration
+	// ScheduleGrantMaxLifetime is a hosted AS-1's maximum lifetime for the
+	// grants that issue refresh tokens (ToolHive's refresh_token_max_lifetime
+	// on the BrokerClientID delegate client), and so the longest horizon a
+	// schedule's setup can get: whole seconds from 1s to
+	// MaxScheduleGrantMaxLifetime. It is set apart from IDJAGMaxLifetime,
+	// never derived from it. It is required with a hosted AS-1 and refused
+	// without one.
+	ScheduleGrantMaxLifetime time.Duration
 	// IDJAGLifetime is the lifetime of each ID-JAG a hosted AS-1 issues for a
 	// gateway entry, which also bounds the gateway token's, as AS-2 caps it at
 	// the ID-JAG's remaining validity: whole seconds from 1s to
@@ -142,6 +153,7 @@ func (l Limits) Validate(config Config, host Host) error {
 		{"AS-1 request timeout", l.AS1RequestTimeout, MaxAS1RequestTimeout, false, true},
 		{"AS-2 request timeout", l.AS2RequestTimeout, MaxAS2RequestTimeout, false, true},
 		{"ID-JAG grant maximum lifetime", l.IDJAGMaxLifetime, MaxIDJAGMaxLifetime, true, host.AS1},
+		{"schedule grant maximum lifetime", l.ScheduleGrantMaxLifetime, MaxScheduleGrantMaxLifetime, true, host.AS1},
 		{"ID-JAG lifetime", l.IDJAGLifetime, MaxIDJAGLifetime, true, host.AS1},
 	}
 	for _, b := range bounds {

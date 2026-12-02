@@ -573,8 +573,9 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 		KeySetFile:           file.BrokerClientKeySetFile,
 		AllowedSourceClients: sources,
 		// Every session's hard expiry. Never derived from, nor the source of,
-		// a schedule's horizon (#2569).
-		IDJAGMaxLifetime: file.Limits.IDJAGMaxLifetime,
+		// a schedule's horizon, which ScheduleGrantMaxLifetime caps apart.
+		IDJAGMaxLifetime:         file.Limits.IDJAGMaxLifetime,
+		ScheduleGrantMaxLifetime: file.Limits.ScheduleGrantMaxLifetime,
 	}
 	actorIssuer := identitybroker.ActorIssuer(identityBrokerConfig(cfg, file).TrustDomain)
 	if entry != nil && len(entry.Servers) != 0 {

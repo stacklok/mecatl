@@ -397,6 +397,7 @@ Without the chart, add the fields to the file:
 
 ```json
 "id_jag_max_lifetime": "12h",
+"schedule_grant_max_lifetime": "168h",
 "id_jag_lifetime": "60s",
 "credential_lifetime": "1h",
 "client_assertion_lifetime": "60s",
@@ -408,6 +409,7 @@ Without the chart, add the fields to the file:
 |Field|Chart value|Default|Allowed values|What it bounds|
 |-|-|-|-|-|
 |`id_jag_max_lifetime`|`identityBroker.settings.idJAGMaxLifetime`|`12h`|`1s` to `720h` in whole seconds, and at least ten times `clock_skew`|Every broker session's hard expiry: AS-1 grants the broker access for each session for this long after the session opens, and does not extend it. It caps how long agents act for a user without a fresh sign-in. A session whose agents keep running past it loses gateway access until the user's next request reopens it. Requires `--identity-broker-as1-issuer`.|
+|`schedule_grant_max_lifetime`|None; the chart keeps the default|`168h`|`1s` to `720h` in whole seconds|The longest horizon a schedule's grant can have: AS-1 caps the expiry a schedule's setup asks for at this long after setup, and a schedule whose horizon passes stops acting for its owner until they renew it. It is separate from `id_jag_max_lifetime` and never derived from it. Requires `--identity-broker-as1-issuer`.|
 |`id_jag_lifetime`|`identityBroker.settings.idJAGLifetime`|`60s`|`1s` to `300s` in whole seconds|How long each grant AS-1 issues for a gateway call (an ID-JAG) stays valid, and so the longest the gateway token issued for it lasts. It applies to the servers a gateway entry routes. Requires `--identity-broker-as1-issuer`.|
 |`credential_lifetime`|`identityBroker.settings.credentialLifetime`|`1h`|More than `0s`, up to `1h`|How long an agent credential, and so a stolen one, stays usable.|
 |`client_assertion_lifetime`|`identityBroker.settings.clientAssertionLifetime`|`60s`|`1s` to `60s` in whole seconds|How long each client assertion the broker signs to authenticate at AS-1 and the gateway's authorization server stays valid. Each is accepted once.|
@@ -417,8 +419,9 @@ Without the chart, add the fields to the file:
 
 `mecak8s` refuses to start when a value is not a duration or is outside its
 allowed values, when `clock_skew` is more than a tenth of
-`id_jag_max_lifetime`, or when the file sets `id_jag_max_lifetime` or
-`id_jag_lifetime` without `--identity-broker-as1-issuer`. The chart refuses
+`id_jag_max_lifetime`, or when the file sets `id_jag_max_lifetime`,
+`schedule_grant_max_lifetime`, or `id_jag_lifetime` without
+`--identity-broker-as1-issuer`. The chart refuses
 to render a value that is not a Go duration, any setting with the broker
 off, and `idJAGMaxLifetime` or `idJAGLifetime` without
 `identityBroker.as1.issuer`. It leaves the allowed values to `mecak8s`, so a

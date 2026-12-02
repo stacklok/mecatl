@@ -339,8 +339,8 @@ func TestLoadRefuses(t *testing.T) {
 func TestLoadAppliesTheDefaultDurations(t *testing.T) {
 	t.Parallel()
 	want := identitybroker.Limits{
-		IDJAGMaxLifetime: 12 * time.Hour, IDJAGLifetime: time.Minute, ClientAssertionLifetime: time.Minute,
-		AS1RequestTimeout: 10 * time.Second, AS2RequestTimeout: 10 * time.Second,
+		IDJAGMaxLifetime: 12 * time.Hour, ScheduleGrantMaxLifetime: 168 * time.Hour, IDJAGLifetime: time.Minute,
+		ClientAssertionLifetime: time.Minute, AS1RequestTimeout: 10 * time.Second, AS2RequestTimeout: 10 * time.Second,
 	}
 	for _, hosted := range []bool{true, false} {
 		files := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: hosted})
@@ -350,7 +350,7 @@ func TestLoadAppliesTheDefaultDurations(t *testing.T) {
 		}
 		w := want
 		if !hosted {
-			w.IDJAGMaxLifetime, w.IDJAGLifetime = 0, 0
+			w.IDJAGMaxLifetime, w.ScheduleGrantMaxLifetime, w.IDJAGLifetime = 0, 0, 0
 		}
 		if got.Limits != w || got.Config.CredentialLifetime != time.Hour || got.Config.ClockSkew != 30*time.Second {
 			t.Errorf("hosted AS-1 %v: Limits = %+v, Config = %+v; want %+v, a 1h credential lifetime, and a 30s skew", hosted, got.Limits, got.Config, w)
@@ -361,7 +361,7 @@ func TestLoadAppliesTheDefaultDurations(t *testing.T) {
 func TestLoadReadsTheDurations(t *testing.T) {
 	t.Parallel()
 	files := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: true, Durations: map[string]string{
-		"id_jag_max_lifetime": "720h", "id_jag_lifetime": "300s", "credential_lifetime": "15m",
+		"id_jag_max_lifetime": "720h", "schedule_grant_max_lifetime": "24h", "id_jag_lifetime": "300s", "credential_lifetime": "15m",
 		"client_assertion_lifetime": "20s", "clock_skew": "0s", "as1_request_timeout": "30s", "as2_request_timeout": "1m",
 	}})
 	got, err := brokerconfig.Load(files.Path, brokerconfig.Host{AS1: true})
@@ -369,8 +369,8 @@ func TestLoadReadsTheDurations(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := identitybroker.Limits{
-		IDJAGMaxLifetime: 720 * time.Hour, IDJAGLifetime: 5 * time.Minute, ClientAssertionLifetime: 20 * time.Second,
-		AS1RequestTimeout: 30 * time.Second, AS2RequestTimeout: time.Minute,
+		IDJAGMaxLifetime: 720 * time.Hour, ScheduleGrantMaxLifetime: 24 * time.Hour, IDJAGLifetime: 5 * time.Minute,
+		ClientAssertionLifetime: 20 * time.Second, AS1RequestTimeout: 30 * time.Second, AS2RequestTimeout: time.Minute,
 	}
 	if got.Limits != want || got.Config.CredentialLifetime != 15*time.Minute || got.Config.ClockSkew != 0 {
 		t.Errorf("Limits = %+v, Config = %+v; want %+v, a 15m credential lifetime, and no skew", got.Limits, got.Config, want)
@@ -402,8 +402,11 @@ func TestLoadRefusesADuration(t *testing.T) {
 			durations: map[string]any{"id_jag_max_lifetime": "5m", "clock_skew": "31s"}, hosted: true,
 			want: "clock skew 31s must be at most a tenth of the ID-JAG grant maximum lifetime 5m0s",
 		},
-		"an ID-JAG grant maximum without a hosted AS-1": {durations: map[string]any{"id_jag_max_lifetime": "12h"}, want: "id_jag_max_lifetime requires a hosted AS-1"},
-		"an ID-JAG lifetime without a hosted AS-1":      {durations: map[string]any{"id_jag_lifetime": "60s"}, want: "id_jag_lifetime requires a hosted AS-1"},
+		"an ID-JAG grant maximum without a hosted AS-1":  {durations: map[string]any{"id_jag_max_lifetime": "12h"}, want: "id_jag_max_lifetime requires a hosted AS-1"},
+		"an ID-JAG lifetime without a hosted AS-1":       {durations: map[string]any{"id_jag_lifetime": "60s"}, want: "id_jag_lifetime requires a hosted AS-1"},
+		"a schedule grant maximum above 720h":            {durations: map[string]any{"schedule_grant_max_lifetime": "721h"}, hosted: true, want: "schedule grant maximum lifetime 721h0m0s must be between 1s and 720h0m0s"},
+		"a fractional schedule grant maximum":            {durations: map[string]any{"schedule_grant_max_lifetime": "1.5s"}, hosted: true, want: "schedule grant maximum lifetime 1.5s must be whole seconds"},
+		"a schedule grant maximum without a hosted AS-1": {durations: map[string]any{"schedule_grant_max_lifetime": "168h"}, want: "schedule_grant_max_lifetime requires a hosted AS-1"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
