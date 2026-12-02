@@ -151,8 +151,9 @@ const (
 	// authorization a call its policy denies
 	// (credentials-and-lifecycle.md, step (9), checks 3 and 4).
 	GatewayRejectionDenied GatewayRejection = "denied"
-	// GatewayRejectionToolNotFound is a GatewayRejectionDenied whose JSON-RPC
-	// error names tool_not_found in its data's reason, as ToolHive's call
+	// GatewayRejectionToolNotFound is a denial, reported apart from
+	// GatewayRejectionDenied, whose JSON-RPC error names tool_not_found in its
+	// data's reason, as ToolHive's call
 	// binding refuses a tools/call for a tool the vMCP does not route for the
 	// caller now: one it no longer lists, such as a tool whose server's
 	// provider the user has not connected, or a sign-in tool once they have.
@@ -226,13 +227,6 @@ func (a GatewayAttempt) Report() (dispatch identitybroker.DispatchOutcome, outco
 	default:
 		return identitybroker.DispatchSuccess, identitybroker.ObservedUnknown, cause
 	}
-}
-
-// ToolError reports whether a completed with the gateway's tool result, and
-// that result is a tool error, as opposed to a JSON-RPC error answering the
-// request or a result that is not an error.
-func (a GatewayAttempt) ToolError() bool {
-	return a.Outcome == GatewayAttemptCompleted && a.rpcErr == nil && a.result != nil && a.result.IsError
 }
 
 // SendGatewayCall sends req's tools/call at most once, over a vMCP session

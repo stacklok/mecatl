@@ -148,3 +148,16 @@ func TestVMCPHandlerRejectedWithoutProtectedBundle(t *testing.T) {
 		t.Errorf("vMCP route %q was registered despite the missing protected bundle", toolHiveMCPPath)
 	}
 }
+
+func TestProviderConnectHandlerRejectedWithoutProtectedBundle(t *testing.T) {
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	bundle := HandlerBundle{ProviderConnect: handler}
+	mux := http.NewServeMux()
+	if err := bundle.Mount(mux, ""); err == nil {
+		t.Fatal("mounted the connect entry point with no protected authorization bundle")
+	}
+	request := httptest.NewRequest(http.MethodGet, "http://broker.example"+providerConnectPath, nil)
+	if _, pattern := mux.Handler(request); pattern != "" {
+		t.Errorf("connect entry point %q was registered despite the missing protected bundle", providerConnectPath)
+	}
+}

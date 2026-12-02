@@ -779,8 +779,8 @@ func signInFixture(t *testing.T, link string) *gatewayFixture {
 // with, the gateway's own on its connect origin and Mecatl's connect link
 // otherwise, or, once the gateway no longer offers the sign-in, a refresh.
 // The text asks for a refresh of the session's tools, not a retry. Any other
-// answer, such as a JSON-RPC error refusing the arguments, maps as for any
-// call.
+// answer, such as a tool error or a JSON-RPC error refusing the arguments,
+// maps as for any call: Mecatl's link answers only a URL elicitation.
 func TestGatewayCallOfASignInRoute(t *testing.T) {
 	const mecatlLink = "https://gateway.example/v1/mcp/broker/connect"
 	for name, c := range map[string]struct {
@@ -795,12 +795,6 @@ func TestGatewayCallOfASignInRoute(t *testing.T) {
 		},
 		"a link off the connect origin": {
 			func(g *identityharness.Gateway) { g.MissingConnection("github", "https://evil.example/connect/github") },
-			outcomeSignInRequired("github", mecatlLink),
-		},
-		"the gateway's tool error": {
-			func(g *identityharness.Gateway) {
-				g.ToolErrorCalls("github", `provider "github" requires upstream authorization`)
-			},
 			outcomeSignInRequired("github", mecatlLink),
 		},
 		"no longer offered": {
@@ -825,6 +819,15 @@ func TestGatewayCallOfASignInRoute(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a tool error", func(t *testing.T) {
+		const text = `provider "github" requires upstream authorization`
+		f := signInFixture(t, mecatlLink)
+		f.g.ToolErrorCalls("github", text)
+		res, err := f.execute(mainAgent(t), t, "call-1", gatewayTestArgs)
+		if err != nil || !res.IsError || res.Content != text {
+			t.Fatalf("result = %+v, %v; want the gateway's tool error, not a connect link", res, err)
+		}
+	})
 	t.Run("a JSON-RPC error", func(t *testing.T) {
 		f := signInFixture(t, mecatlLink)
 		f.g.FailCalls("github", -32602)

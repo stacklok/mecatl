@@ -103,7 +103,8 @@ type ToolDefinition struct {
 	Schema      json.RawMessage
 	ReadOnly    bool
 	// SignIn marks the gateway's sign-in tool for a server whose provider
-	// the user has not connected (GatewayTool.SignIn).
+	// the user has not connected (GatewayTool.SignIn). Only workspace
+	// enrollment honours it; Compile ignores it.
 	SignIn bool
 }
 

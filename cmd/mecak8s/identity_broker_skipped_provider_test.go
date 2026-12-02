@@ -145,24 +145,29 @@ const skippedWithDeadCredentialScript = `{"turns":[
 // enough to wait out.
 const calendarLifetime = 3 * time.Second
 
-// wantCalendarNeedsAuthorization fails t unless the calendar call whose
+// calendarProvider is AS-2's name for the calendar route's provider.
+const calendarProvider = "calendar"
+
+// wantCalendarConnectionRequired fails t unless the calendar call whose
 // diagnostics are got, call in Alice's session id, failed the way a call
-// fails today for a dead provider credential of a backend the vMCP already
-// listed in the session: the vMCP admits the gateway token, cannot refresh
-// the credential, and answers the call with its tool error before reaching
-// the backend, which has still run only ran calls. The gateway token is
-// never answered with 401.
-func (g *skippedProviderGateway) wantCalendarNeedsAuthorization(t *testing.T, id string, call session.ToolCallID, got map[string]string, ran int) {
+// fails for a dead provider credential of a backend the vMCP already listed
+// in the session: the vMCP admits the gateway token, cannot refresh the
+// credential, and answers the call with a URL elicitation carrying AS-2's
+// connect link for the calendar provider alone, before reaching the backend,
+// which has still run only ran calls. The gateway token is never answered
+// with 401.
+func (g *skippedProviderGateway) wantCalendarConnectionRequired(t *testing.T, id string, call session.ToolCallID, got map[string]string, ran int) {
 	t.Helper()
-	if got["code"] != "completed" || got["outcome"] != "completed" || got["http_status"] != "200" {
-		t.Fatalf("calendar call %s diagnostics %v; want one attempt the vMCP answered", call, got)
+	if got["code"] != "connection_required" || got["outcome"] != "refused" || got["http_status"] != "200" {
+		t.Fatalf("calendar call %s diagnostics %v; want one attempt the vMCP answered with a URL elicitation", call, got)
 	}
 	if reasons := g.refusals.reasons(got["operation"]); len(reasons) != 0 {
 		t.Fatalf("the vMCP refused calendar call %s for %v; want it admitted", call, reasons)
 	}
-	const needsAuthorization = `provider "calendar" requires upstream authorization`
-	if res := connectToolResult(t, g.gatewayServe, identityharness.Alice, id, call); res == nil || !res.IsError || res.Content != needsAuthorization {
-		t.Fatalf("the result of %s = %+v, want the vMCP's tool error for the dead credential", call, res)
+	link := g.host.URL + "/v1/mcp/broker/oauth/connect?provider=" + calendarProvider
+	want := "MCP gateway call not run: connect your calendar account at the gateway, then retry: " + link + " (code connection_required)."
+	if res := connectToolResult(t, g.gatewayServe, identityharness.Alice, id, call); res == nil || !res.IsError || res.Content != want {
+		t.Fatalf("the result of %s = %+v, want connection_required with the calendar provider's connect link", call, res)
 	}
 	if n := len(g.calendar.backend.calls()); n != ran {
 		t.Fatalf("the calendar backend ran %d calls, want %d", n, ran)
@@ -172,7 +177,8 @@ func (g *skippedProviderGateway) wantCalendarNeedsAuthorization(t *testing.T, id
 // TestIdentityBrokerConnectSkipsAProviderWithADeadCredential: Alice
 // connected calendar and tasks at her first sign-in, and her calendar call
 // runs. Her calendar token then expires and its refresh is refused, so her
-// next calendar call fails (wantCalendarNeedsAuthorization). She signs in
+// next calendar call fails with the calendar provider's connect link
+// (wantCalendarConnectionRequired). She signs in
 // again through the connect link, where AS-2 asks the calendar provider
 // again for the dead credential, and she cancels it: AS-2 skips the leg and
 // keeps the dead credential. Her tasks call still runs, and her calendar
@@ -206,7 +212,7 @@ func TestIdentityBrokerConnectSkipsAProviderWithADeadCredential(t *testing.T) {
 	// is refused.
 	g.calendar.provider.RevokeRefreshTokens()
 	time.Sleep(time.Until(signedIn.Add(calendarLifetime + 200*time.Millisecond)))
-	g.wantCalendarNeedsAuthorization(t, id, "call-calendar-dead", g.call(t, id, "call the calendar again"), 1)
+	g.wantCalendarConnectionRequired(t, id, "call-calendar-dead", g.call(t, id, "call the calendar again"), 1)
 	if g.calendar.provider.RefusedRefreshes() == 0 {
 		t.Fatal("the calendar call after the token expired did not try to refresh it: the credential is missing, not dead")
 	}
@@ -222,5 +228,5 @@ func TestIdentityBrokerConnectSkipsAProviderWithADeadCredential(t *testing.T) {
 	}
 
 	g.wantRan(t, g.tasks, id, "call-tasks", g.call(t, id, "call tasks"), 1)
-	g.wantCalendarNeedsAuthorization(t, id, "call-calendar-skipped", g.call(t, id, "call the calendar a third time"), 1)
+	g.wantCalendarConnectionRequired(t, id, "call-calendar-skipped", g.call(t, id, "call the calendar a third time"), 1)
 }

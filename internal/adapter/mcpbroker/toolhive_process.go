@@ -196,6 +196,8 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		return nil, err
 	}
 	var connectClient *oauthRoute
+	// providerConnect is whether AS-2 serves its connect entry point.
+	providerConnect := false
 	if trust != nil {
 		if connectClient, err = newToolHiveConnectClient(issuer, resource); err != nil {
 			return nil, err
@@ -378,6 +380,17 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 				// the storage to run with the option before it is enabled;
 				// AS-2 runs as one replica with a Recreate rollout.
 				authOptions = append(authOptions, runner.WithNonFatalSecondaryLegs())
+				// The connect entry point, <issuer>/oauth/connect?provider=,
+				// connects one provider for a user AS-2 already knows. The
+				// vMCP answers a sign-in tool's call, and a call whose
+				// provider credential is missing or dead, with that link
+				// (its default connect answerer, from AuthServer); only with
+				// gateway calls does a model reach those calls. It never
+				// creates a user: one AS-2 has never seen still gets
+				// Mecatl's connect link (connectPath).
+				// Shortcut: the entry point's link is unbound: whoever signs in through it connects the provider under their own user; removed by #3049 (binding the connect link to the user who asked), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+				authOptions = append(authOptions, runner.WithConnectEntryPoint())
+				providerConnect = true
 			}
 		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
@@ -507,6 +520,9 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 		process.Handlers.Discovery = embedded
 		process.Handlers.JWKS = embedded
 		process.Handlers.ProtectedResource = authInfo
+		if providerConnect {
+			process.Handlers.ProviderConnect = embedded
+		}
 		if as2 {
 			loaded, err := auth.KeyProvider().PublicKeys(processCtx)
 			if err != nil {

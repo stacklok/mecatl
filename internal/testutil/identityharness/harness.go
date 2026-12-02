@@ -13,8 +13,8 @@
 //     ID-JAG and redemption requests on the caller's side of any
 //     authorization server (faulttransport.go);
 //   - a gateway stand-in, a minimal MCP server that needs a bearer token and
-//     can reject it or ask the user to connect a server, until #2973 (the
-//     embedded gateway asks for a provider connection) and #2812 (gateway.go);
+//     can reject it or ask the user to connect a server, until #2812
+//     (gateway.go);
 //   - the loopback TLS certificate, CA, signing-key, and upstream-client
 //     helpers a real AS-1 needs to run against the IdP (harness.go).
 //

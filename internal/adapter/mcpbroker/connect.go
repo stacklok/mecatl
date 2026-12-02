@@ -29,6 +29,10 @@ const (
 	connectPath = toolHiveBasePath + "/connect"
 	// connectCallbackPath is the connect client's only redirect URI's path.
 	connectCallbackPath = connectPath + "/callback"
+	// providerConnectPath is the embedded authorization server's connect
+	// entry point, under AS-2's issuer: the link in the vMCP's URL
+	// elicitation for one provider.
+	providerConnectPath = toolHiveBasePath + "/oauth/connect"
 	// connectScope is the only scope the connect link's sign-in asks for.
 	connectScope = scopeOpenID
 )

@@ -359,9 +359,8 @@ const as2CompanyIdPUpstream = "mecatl-company-idp"
 // sign-in completes without that provider.
 //
 // A user who skipped a provider connects it later through the server's
-// sign-in tool, which answers with a connect link.
-//
-// Shortcut: that link is Mecatl's connect link, which runs the whole sign-in again, not the gateway's link for the one provider; removed by #2973 once Mecatl pins a ToolHive release with stacklok/toolhive#7445 and #7436 and turns on the connect entry point.
+// sign-in tool, which answers with AS-2's connect link for that one provider
+// (WithConnectEntryPoint).
 func as2CompanyIdPRunConfig(idp AS2CompanyIdP, issuer string) authserver.UpstreamRunConfig {
 	return authserver.UpstreamRunConfig{Name: as2CompanyIdPUpstream, Type: authserver.UpstreamProviderTypeOIDC, OIDCConfig: &authserver.OIDCUpstreamRunConfig{
 		IssuerURL: idp.Issuer, ClientID: idp.ClientID, ClientSecretFile: idp.ClientSecretFile,

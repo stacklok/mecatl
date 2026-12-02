@@ -166,6 +166,7 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 // signInDescription is the model-visible description of a server's sign-in
 // route, given the server's name. Mecatl writes it, not the gateway: the
 // gateway's says to list tools again, which the model cannot do.
+// Shortcut: a connected server's tools join the session only when the user refreshes its MCP tools; removed by #3101 (the session lists a newly connected server again without a manual refresh).
 const signInDescription = "Connect the user's account for the %s MCP server, whose tools are not available in this session until they do. " +
 	"Call it to get the link the user opens to connect. Once they have connected, they refresh the session's MCP tools to make the server's tools available."
 

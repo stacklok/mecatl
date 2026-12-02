@@ -51,7 +51,7 @@ var (
 
 // outcomeConnectionRequired is the tools/call answered with a URL
 // elicitation; link is the validated connect link, or empty.
-// Shortcut: a missing provider connection (URL elicitation) fails the call closed with its link; removed by #2973 (connecting a provider on demand through the gateway's URL elicitation) and #2592 (mcp_authorization_pending).
+// Shortcut: a missing provider connection (URL elicitation) fails the call closed with its link; removed by #2592 (mcp_authorization_pending).
 // Shortcut: requests the gateway sends during a call are declined; removed by #2821 (asking the user through multi round-trip requests).
 func outcomeConnectionRequired(server, link string) gatewayOutcome {
 	return connectionRequired("connect your "+server+" account at the gateway", link)
@@ -67,23 +67,19 @@ func outcomeNeverSignedIn(link string) gatewayOutcome {
 }
 
 // signInOutcome maps the gateway's answer to a call of server's sign-in
-// route: a link to connect the server's provider, or,
-// once the gateway no longer offers the sign-in, a request to refresh the
-// session's tools. connectLink is Mecatl's connect link, which connects
-// every provider the user has not connected; it stands in when the gateway
-// sends no link of its own. ok is false for any other answer, which maps as
-// for any call.
-// Shortcut: the gateway answers a sign-in with a tool error and no link, so Mecatl's connect link stands in; removed by #2973 once Mecatl pins a ToolHive release with stacklok/toolhive#7445 and #7436 and turns on the connect entry point.
+// route: a link to connect the server's provider, or, once the gateway no
+// longer offers the sign-in, a request to refresh the session's tools. The
+// gateway's link, at its connect entry point, connects that one provider.
+// connectLink is Mecatl's connect link, which connects every provider the
+// user has not connected; it stands in when the gateway's link is off its
+// connect origin, which the call drops. ok is false for any other answer,
+// such as a tool error or a JSON-RPC error, which maps as for any call.
 func signInOutcome(server string, last mcpadapter.GatewayAttempt, connectLink string) (gatewayOutcome, bool) {
-	switch {
-	case last.Rejection == mcpadapter.GatewayRejectionURLElicitation:
+	switch last.Rejection {
+	case mcpadapter.GatewayRejectionURLElicitation:
 		return outcomeSignInRequired(server, cmp.Or(last.ConnectURL, connectLink)), true
-	case last.Rejection == mcpadapter.GatewayRejectionToolNotFound:
+	case mcpadapter.GatewayRejectionToolNotFound:
 		return outcomeAlreadyConnected(server), true
-	case last.ToolError():
-		// The gateway's needs-authorization answer. A JSON-RPC error, such
-		// as one refusing arguments, is not, and maps as for any call.
-		return outcomeSignInRequired(server, connectLink), true
 	}
 	return gatewayOutcome{}, false
 }
@@ -196,9 +192,8 @@ func outcomeForAttempts(server string, last mcpadapter.GatewayAttempt, retried b
 		return outcomeToolNotFound
 	case last.Rejection == mcpadapter.GatewayRejectionDenied:
 		// The vMCP refused the call before running it: as one its token does
-		// not cover, a broker or MCP client fault, or a tool it does not
-		// route for this user (step (9), check 3), or by its own policy
-		// (check 4). Not retried.
+		// not cover, a broker or MCP client fault (step (9), check 3), or by
+		// its own policy (check 4). Not retried.
 		return outcomeGatewayRefused
 	case last.Rejection == mcpadapter.GatewayRejectionTooLarge && last.Outcome == mcpadapter.GatewayAttemptRefused:
 		// A tools/call body the cap on the arguments let through, as with a

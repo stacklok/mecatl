@@ -15,7 +15,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"slices"
@@ -166,6 +168,13 @@ func (p *TokenProvider) Deny() {
 	p.denying = true
 }
 
+// Allow undoes Deny: the provider answers authorizations with a code again.
+func (p *TokenProvider) Allow() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.denying = false
+}
+
 // RevokeRefreshTokens makes the provider refuse every refresh token it has
 // issued with invalid_grant, so a stored credential of it cannot be
 // refreshed once its access token expires.
@@ -281,6 +290,54 @@ func SignInAtCompanyIdP(t testing.TB, h *identityharness.Harness, as2 http.Handl
 	if location.Host == base.Host || location.Host == idp.Host || strings.HasPrefix(location.String(), RedirectURI+"?") {
 		t.Fatalf("as2signin: sign %s in at AS-2's company IdP: redirect to %s, want one to a provider upstream", user, location.Redacted())
 	}
+}
+
+// Connect opens link, the connect link for one provider that the gateway
+// answers a sign-in tool's call with, as user's browser would: through the
+// company IdP, where AS-2 finds the user it already knows, and the provider,
+// back to AS-2's callback. It returns AS-2's closing page, which says whether
+// the provider was connected. as2 serves AS-2's routes at link's host; see
+// SignIn. It must not run concurrently with another sign-in at h's IdP.
+func Connect(t testing.TB, h *identityharness.Harness, as2 http.Handler, link, user string) (status int, page string) {
+	t.Helper()
+	base, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("as2signin: connect link: %v", err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := h.HTTPClient().Transport
+	browser := &http.Client{
+		Timeout: 10 * time.Second,
+		Jar:     jar,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == base.Host {
+				return serve(as2, r), nil
+			}
+			return network.RoundTrip(r)
+		}),
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.IdP.SignInNextAs(user)
+	defer h.IdP.ClearSignInNextAs()
+	response, err := browser.Do(request)
+	if err != nil {
+		t.Fatalf("as2signin: connect %s through %s: %v", user, base.Redacted(), err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("as2signin: connect %s: read the closing page: %v", user, err)
+	}
+	if response.Request.URL.Host != base.Host {
+		t.Fatalf("as2signin: connect %s: ended at %s, want AS-2's closing page", user, response.Request.URL.Redacted())
+	}
+	return response.StatusCode, string(body)
 }
 
 // browse plays the browser for user from AS-2's authorization endpoint, at
