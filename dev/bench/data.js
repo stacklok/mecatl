@@ -477399,6 +477399,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796238965633,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "650480184c46a27ce7fa1c251411ad82c828cdfc",
+          "message": "feat(mcpbroker): skip a failed provider leg at the gateway's sign-in (#3095)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T22:35:03+02:00",
+          "tree_id": "d28787efe4aa288483b010e2bb9ce8148e43e821",
+          "url": "https://github.com/stacklok/mecatl/commit/650480184c46a27ce7fa1c251411ad82c828cdfc"
+        },
+        "date": 1796244471073,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -621077,6 +621116,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796244467647,
+  "lastUpdate": 1796244471841,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
