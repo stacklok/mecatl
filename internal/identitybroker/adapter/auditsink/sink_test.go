@@ -103,7 +103,7 @@ func scheduleSetup() *ib.ScheduleSetupRecord {
 		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
 		Renewal: true, ReplacedRecord: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
 		Digest:  ib.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
-		Ceiling: "github", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
+		Ceiling: "github", Tools: "github=create_issue,list_issues", LeftOut: []string{"calendar"}, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
 
@@ -463,7 +463,7 @@ var dataKeys = map[string][]string{
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
-	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "ceiling", "left_out", "horizon", "source_jti"},
+	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "ceiling", "tool_list", "left_out", "horizon", "source_jti"},
 	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "pending_setup_id"},
 }
 
@@ -552,7 +552,7 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 			Schedule: &ib.ScheduleConsent{
 				ScheduleID: "sch-nightly-7", SetupID: setupID, Owner: owner,
 				Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
-				Ceiling:    "github", Horizon: at.Add(48 * time.Hour), GrantRecord: "rec_setup",
+				Ceiling:    "github", Tools: "github=create_issue", Horizon: at.Add(48 * time.Hour), GrantRecord: "rec_setup",
 			},
 		}
 		ev, err := auditsink.Event(rec, origin)
@@ -565,14 +565,14 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 		if err := json.Unmarshal(*ev.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "horizon", "grant_record"}
+		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "tool_list", "horizon", "grant_record"}
 		if setupID != "" {
 			want = append(want, "setup_id")
 		}
 		if got := slices.Sorted(maps.Keys(data.Schedule)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("schedule keys %v, want %v", got, want)
 		}
-		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["ceiling"] != "github" {
+		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["ceiling"] != "github" || data.Schedule["tool_list"] != "github=create_issue" {
 			t.Errorf("schedule %v", data.Schedule)
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
@@ -649,7 +649,7 @@ func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 		}
 		if data["schedule_id"] != "sch-nightly-7" || data["ceiling"] != "github" || data["source_jti"] != "jti-setup" ||
 			data["horizon"] == nil || data["definition"] == nil || fmt.Sprint(data["left_out"]) != "[calendar]" ||
-			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" {
+			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" || data["tool_list"] != "github=create_issue,list_issues" {
 			t.Errorf("data %v", data)
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "verified" || ev.Subjects[ib.SubjectUserID] != user.Subject {

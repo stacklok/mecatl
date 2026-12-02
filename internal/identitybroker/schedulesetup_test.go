@@ -37,11 +37,30 @@ func (f *openFixture) beginDigest(owner identitybroker.Owner, token identitybrok
 	})
 }
 
+// listedTool is the tool the tests' setups list on each server, the one
+// their calls name.
+const listedTool = "pull_request_read"
+
+// listedTools returns servers each listing listedTool.
+func listedTools(servers ...string) map[string][]string {
+	listed := map[string][]string{}
+	for _, server := range servers {
+		listed[server] = []string{listedTool}
+	}
+	return listed
+}
+
 // complete completes testSchedule's setup setupID for owner, with servers as
-// the servers that listed real tools.
+// the servers that listed real tools, each listing listedTool.
 func (f *openFixture) complete(setupID string, owner identitybroker.Owner, servers ...string) (identitybroker.CompletedScheduleSetup, error) {
+	return f.completeTools(setupID, owner, listedTools(servers...))
+}
+
+// completeTools completes testSchedule's setup setupID for owner, with listed
+// as the tools each server listed.
+func (f *openFixture) completeTools(setupID string, owner identitybroker.Owner, listed map[string][]string) (identitybroker.CompletedScheduleSetup, error) {
 	return f.b.CompleteScheduleSetup(context.Background(), testWorkload, identitybroker.CompleteScheduleSetupRequest{
-		ScheduleID: testSchedule, SetupID: setupID, Owner: owner, ListedServers: servers,
+		ScheduleID: testSchedule, SetupID: setupID, Owner: owner, ListedTools: listed,
 	})
 }
 

@@ -26,9 +26,10 @@ type sessionSchedule struct {
 	// digest is the schedule's digest the run opened with; zero for a
 	// setup's session.
 	digest ScheduleDigest
-	// ceiling is the schedule's ceiling; zero for a setup's session, whose
-	// schedule has none yet.
+	// ceiling is the schedule's ceiling, and tools its tool list; zero for a
+	// setup's session, whose schedule has neither yet.
 	ceiling Ceiling
+	tools   ToolList
 	// horizon is when the schedule's grant ends.
 	horizon time.Time
 	// grantRecord is the AuditID of the schedule's setup or renewal record
@@ -47,6 +48,17 @@ func (s *brokerSession) runCeiling() (Ceiling, bool) {
 	return sc.ceiling, true
 }
 
+// checkRunTool refuses a tools/call of tool, by its name on server, in s, a
+// run's session opened from a schedule's stored grant, when the schedule's
+// tool list does not list it (ReasonDenied), whichever instance calls it.
+// Listings, and calls in any other session, pass.
+func (s *brokerSession) checkRunTool(method, server, tool string) error {
+	if _, ok := s.runCeiling(); !ok || method != MethodToolsCall || s.schedule.tools.Allows(server, tool) {
+		return nil
+	}
+	return deniedError("the schedule's tool list does not include the tool")
+}
+
 // scheduleConsent returns what s's open records of the schedule s was opened
 // from.
 func (s *brokerSession) scheduleConsent() *ScheduleConsent {
@@ -56,7 +68,7 @@ func (s *brokerSession) scheduleConsent() *ScheduleConsent {
 		Definition: sc.definition, Horizon: sc.horizon, GrantRecord: sc.grantRecord,
 	}
 	if ceiling, ok := s.runCeiling(); ok {
-		c.Ceiling = ceiling.String()
+		c.Ceiling, c.Tools = ceiling.String(), sc.tools.String()
 	}
 	return c
 }
@@ -116,7 +128,9 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	*s.schedule = sessionSchedule{owner: st.owner, granted: true, definition: g.definition, horizon: g.horizon, grantRecord: g.record}
 	sent := ExchangeGrant{Type: ExchangeGrantType, IssuableTokenTypes: []string{TokenTypeIDJAG}}
 	if req.SetupID == "" {
-		s.schedule.ceiling, s.schedule.digest = g.ceiling, g.digest
+		s.schedule.ceiling, s.schedule.tools, s.schedule.digest = g.ceiling, g.tools, g.digest
+		tools := g.tools
+		s.Tools = &tools
 	} else {
 		// A setup's session ends no later than the setup would lapse.
 		sent.ExpiresAt = st.pending.expiresAt

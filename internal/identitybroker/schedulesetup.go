@@ -148,8 +148,9 @@ func checkScheduleOwner(s scheduleState, owner Owner) error {
 // CompleteScheduleSetup implements Core. It refuses, without changing the
 // schedule, an owner other than the schedule's recorded one
 // (ReasonSessionOwned), an ended schedule (its reason), and a setup that is
-// not pending; then it narrows the definition's ceiling to the servers that
-// listed real tools and records the setup, or a renewal when the schedule
+// not pending; then it takes the schedule's ceiling and tool list from the
+// definition's ceiling and the tools listed (scheduleTools) and records the
+// setup, or a renewal when the schedule
 // holds a stored grant, waiting for the record to be accepted before storing
 // anything (audit.md, "Delivery protection and reconciliation").
 //
@@ -177,7 +178,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		ScheduleID: req.ScheduleID, SetupID: req.SetupID, ReportedOwner: req.Owner,
 	}
 	refuse := func(err error) (CompletedScheduleSetup, error) {
-		rec.User, rec.Renewal, rec.ReplacedRecord, rec.Ceiling, rec.LeftOut, rec.Horizon = nil, false, "", "", nil, time.Time{}
+		rec.User, rec.Renewal, rec.ReplacedRecord, rec.Ceiling, rec.Tools, rec.LeftOut, rec.Horizon = nil, false, "", "", "", nil, time.Time{}
 		b.refuseSetup(rec, err)
 		return CompletedScheduleSetup{}, err
 	}
@@ -195,11 +196,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	if !ok {
 		return refuse(NewError(CodePermissionDenied, "", "the definition is not one the broker loaded"))
 	}
-	listed := make([]CeilingServer, len(req.ListedServers))
-	for i, server := range req.ListedServers {
-		listed[i] = CeilingServer{Server: server}
-	}
-	g.ceiling = def.Ceiling.intersect(NewCeiling(listed...))
+	g.ceiling, g.tools = scheduleTools(def.Ceiling, req.ListedTools)
 	g.record = rec.AuditID
 	var leftOut []string
 	for _, s := range def.Ceiling.Servers() {
@@ -208,7 +205,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		}
 	}
 	user := g.user
-	rec.User, rec.Ceiling, rec.LeftOut, rec.Horizon = &user, g.ceiling.String(), leftOut, g.horizon
+	rec.User, rec.Ceiling, rec.Tools, rec.LeftOut, rec.Horizon = &user, g.ceiling.String(), g.tools.String(), leftOut, g.horizon
 	if st.grant != nil {
 		rec.Renewal, rec.ReplacedRecord = true, st.grant.record
 	}
@@ -248,7 +245,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	}
 	return CompletedScheduleSetup{
 		ScheduleID:        req.ScheduleID,
-		ScheduleGrantView: ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Horizon: g.horizon, Record: g.record},
+		ScheduleGrantView: ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Tools: g.tools, Horizon: g.horizon, Record: g.record},
 		LeftOut:           leftOut, Renewal: rec.Renewal,
 	}, nil
 }
@@ -342,7 +339,7 @@ func (b *Broker) FindSchedule(_ context.Context, workload Workload, req FindSche
 	s := b.schedules.load(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now())
 	status := ScheduleStatus{ScheduleID: req.ScheduleID, Owner: s.owner, Ended: s.ended}
 	if g := s.grant; g != nil {
-		status.Grant = &ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Horizon: g.horizon, Record: g.record}
+		status.Grant = &ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Tools: g.tools, Horizon: g.horizon, Record: g.record}
 	}
 	if s.pending != nil {
 		view := pendingView(req.ScheduleID, s.pending, s.grant != nil)

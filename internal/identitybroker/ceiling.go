@@ -156,6 +156,84 @@ func recordToolName(tool string) string {
 	return tool
 }
 
+// ToolList is a schedule's tool list (credentials-and-lifecycle.md,
+// "Schedule setup"): for each server of the schedule's ceiling, the tools on
+// it, by their name on the server, that setup listed and the ceiling allows.
+// Consent is per tool: in the schedule's runs, every instance, helpers
+// included, may call only these, whatever its ceiling, so a tool a server
+// adds after setup stays out until the owner renews. It is apart from the
+// ceiling, which keeps granting servers whole.
+//
+// A ToolList is immutable once made. The zero ToolList allows no call.
+type ToolList struct {
+	// servers maps each server to its listed tools.
+	servers map[string]map[string]struct{}
+}
+
+// ToolListServer is one server of a tool list with its tools.
+type ToolListServer struct {
+	Server string
+	Tools  []string
+}
+
+// scheduleTools returns a schedule's ceiling and tool list from the
+// definition's ceiling and the tools each server listed at setup, by their
+// name on the server: the tool list keeps the listed tools the ceiling
+// allows, and the ceiling is narrowed to the servers left with at least one.
+func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
+	l := ToolList{servers: map[string]map[string]struct{}{}}
+	var kept []CeilingServer
+	for server, tools := range listed {
+		for _, tool := range tools {
+			if !ceiling.Allows(server, tool) {
+				continue
+			}
+			if l.servers[server] == nil {
+				l.servers[server] = map[string]struct{}{}
+				kept = append(kept, CeilingServer{Server: server})
+			}
+			l.servers[server][tool] = struct{}{}
+		}
+	}
+	return ceiling.intersect(NewCeiling(kept...)), l
+}
+
+// Servers returns l's servers, sorted, each with its tools sorted.
+func (l ToolList) Servers() []ToolListServer {
+	out := make([]ToolListServer, 0, len(l.servers))
+	for _, name := range slices.Sorted(maps.Keys(l.servers)) {
+		out = append(out, ToolListServer{Server: name, Tools: slices.Sorted(maps.Keys(l.servers[name]))})
+	}
+	return out
+}
+
+// Allows reports whether l lists tool, by its name on server.
+func (l ToolList) Allows(server, tool string) bool {
+	_, ok := l.servers[server][tool]
+	return ok
+}
+
+// String is l in a canonical form for records: one entry per server, sorted
+// and separated as Ceiling.String separates them, each naming its tools,
+// sorted and written as Ceiling.String writes them, as in
+// "github=create_issue,list_issues; jira=get_issue". It is "none" for a
+// list holding no tool.
+func (l ToolList) String() string {
+	servers := l.Servers()
+	if len(servers) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(servers))
+	for i, s := range servers {
+		names := make([]string, len(s.Tools))
+		for j, tool := range s.Tools {
+			names[j] = recordToolName(tool)
+		}
+		parts[i] = s.Server + "=" + strings.Join(names, ",")
+	}
+	return strings.Join(parts, "; ")
+}
+
 // checkCeiling is design step (6) check 7: the acting agent's stored
 // effective ceiling allows the call's exact server and tool, by its name on
 // the server, or, for a listing, the server. Its refusal does not name the

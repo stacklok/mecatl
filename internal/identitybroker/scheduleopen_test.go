@@ -115,7 +115,10 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			rec := opens[len(opens)-1]
 			want := identitybroker.ScheduleConsent{
 				ScheduleID: testSchedule, Owner: alice, Definition: conformance.MainDefinition,
-				Ceiling: githubOnly.String(), Horizon: stored.Horizon, GrantRecord: setupRecord,
+				Ceiling: githubOnly.String(), Tools: "github=" + listedTool, Horizon: stored.Horizon, GrantRecord: setupRecord,
+			}
+			if s.Tools == nil || s.Tools.String() != want.Tools {
+				t.Fatalf("session tools %v, want the schedule's tool list %s", s.Tools, want.Tools)
 			}
 			if rec.Outcome != identitybroker.OutcomeSuccess || rec.Kind != identitybroker.OpenSchedule || rec.TokenPresented ||
 				rec.Schedule == nil || *rec.Schedule != want || !rec.HardExpiry.Equal(held.ExpiresAt) ||
@@ -246,7 +249,7 @@ func TestScheduledRunWithoutAGrantOpensWithoutOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
-	if s.HoldsRefreshToken || s.ScheduleID != testSchedule || f.called() != before {
+	if s.HoldsRefreshToken || s.ScheduleID != testSchedule || s.Tools != nil || f.called() != before {
 		t.Fatalf("session = %+v, AS-1 saw %+v; want the run's session holding no grant and no exchange", s, f.called())
 	}
 	opens := f.sink.Opens()

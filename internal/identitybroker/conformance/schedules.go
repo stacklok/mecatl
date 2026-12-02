@@ -73,7 +73,7 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 	t.Run("a setup that is not pending does not complete", func(t *testing.T) {
 		svc := factory(t)
 		_, err := svc.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{
-			ScheduleID: scheduleID, SetupID: setupID, Owner: alice, ListedServers: []string{"github"},
+			ScheduleID: scheduleID, SetupID: setupID, Owner: alice, ListedTools: listedTools(),
 		})
 		wantError(t, "CompleteScheduleSetup", err, identitybroker.CodeFailedPrecondition, "")
 		if s := find(t, svc); s.Grant != nil {
@@ -84,19 +84,32 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 	t.Run("invalid schedule requests", func(t *testing.T) { invalidScheduleRequests(t, factory(t)) })
 }
 
+// listedTools returns the tools a setup's listing found, as the cases
+// complete a setup with.
+func listedTools() map[string][]string {
+	return map[string][]string{"github": {"list_issues"}}
+}
+
 // invalidScheduleRequests checks that svc refuses malformed schedule
 // requests.
 func invalidScheduleRequests(t *testing.T, svc identitybroker.Service) {
 	ctx := context.Background()
-	valid := identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: setupID, Owner: alice, ListedServers: []string{"github"}}
+	valid := identitybroker.CompleteScheduleSetupRequest{ScheduleID: scheduleID, SetupID: setupID, Owner: alice}
 	for name, mutate := range map[string]func(*identitybroker.CompleteScheduleSetupRequest){
-		"no schedule":          func(r *identitybroker.CompleteScheduleSetupRequest) { r.ScheduleID = "" },
-		"no setup":             func(r *identitybroker.CompleteScheduleSetupRequest) { r.SetupID = "" },
-		"an empty owner":       func(r *identitybroker.CompleteScheduleSetupRequest) { r.Owner = identitybroker.Owner{} },
-		"a blank server":       func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedServers = []string{""} },
-		"a spaced server name": func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedServers = []string{"git hub"} },
+		"no schedule":    func(r *identitybroker.CompleteScheduleSetupRequest) { r.ScheduleID = "" },
+		"no setup":       func(r *identitybroker.CompleteScheduleSetupRequest) { r.SetupID = "" },
+		"an empty owner": func(r *identitybroker.CompleteScheduleSetupRequest) { r.Owner = identitybroker.Owner{} },
+		"a blank server": func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedTools[""] = []string{"list_issues"} },
+		"a spaced server name": func(r *identitybroker.CompleteScheduleSetupRequest) {
+			r.ListedTools["git hub"] = []string{"list_issues"}
+		},
+		"a blank tool": func(r *identitybroker.CompleteScheduleSetupRequest) { r.ListedTools["calendar"] = []string{""} },
+		"a spaced tool name": func(r *identitybroker.CompleteScheduleSetupRequest) {
+			r.ListedTools["calendar"] = []string{"list events"}
+		},
 	} {
 		req := valid
+		req.ListedTools = listedTools()
 		mutate(&req)
 		_, err := svc.CompleteScheduleSetup(ctx, req)
 		wantError(t, "CompleteScheduleSetup with "+name, err, identitybroker.CodeInvalidArgument, "")

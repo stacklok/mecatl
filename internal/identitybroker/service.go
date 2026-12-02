@@ -3,6 +3,7 @@ package identitybroker
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -193,7 +194,10 @@ type Service interface {
 	//     definition's ceiling, narrowed by its parent's when it registered):
 	//     a tool the ceiling excludes or on a server it does not grant, or a
 	//     listing of a server it does not grant: CodePermissionDenied,
-	//     ReasonDenied, recorded with the ceiling checked.
+	//     ReasonDenied, recorded with the ceiling checked;
+	//   - in a scheduled run's session, a tools/call of a tool not on the
+	//     schedule's tool list (Session.Tools), from any instance in the run:
+	//     CodePermissionDenied, ReasonDenied.
 	//
 	// A call that passes the run checks records a run the broker had not
 	// seen: as a root run of the acting agent with the reported owner, or, for
@@ -300,8 +304,10 @@ type Service interface {
 	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
 	// CompleteScheduleSetup completes a setup or renewal begun, once its
 	// listing session has listed the definition's gateway servers. The
-	// schedule's ceiling is the definition's ceiling narrowed to
-	// req.ListedServers; the servers it leaves out are returned. The setup
+	// schedule's tool list is the tools in req.ListedTools that the
+	// definition's ceiling allows, and its ceiling is the definition's
+	// narrowed to the servers with at least one; the servers it leaves out
+	// are returned. The setup
 	// is recorded, as a renewal when the schedule holds a stored grant, and
 	// only once its record is accepted does the pending grant replace the
 	// stored one: runs already open keep their own refresh tokens, and new
@@ -372,6 +378,10 @@ type Session struct {
 	// SetupID is the setup whose listing session this is, not a run's; empty
 	// otherwise.
 	SetupID string
+	// Tools is the tool list of a run's session opened from its schedule's
+	// stored grant, the only tools any instance in the run may call
+	// (ScheduleGrantView.Tools); nil for any other session.
+	Tools *ToolList
 }
 
 // OpenSessionRequest opens the broker session for a root host session.
@@ -1039,11 +1049,13 @@ type CompleteScheduleSetupRequest struct {
 	// Owner is the schedule's owner, as the caller verified the request's
 	// user; it must be the owner the broker recorded for the schedule.
 	Owner Owner
-	// ListedServers are the gateway servers that listed real tools in the
-	// setup's listing session. A server that listed only its sign-in tool, or
-	// whose listing AS-2 refused with subject_unknown or consent_required,
-	// is not among them, and is left out of the schedule's ceiling.
-	ListedServers []string
+	// ListedTools are the real tools each gateway server listed in the
+	// setup's listing session, by server, each by its name on the server,
+	// as a ceiling's exclusions name tools. A server that listed only its
+	// sign-in tool, or whose listing AS-2 refused with subject_unknown or
+	// consent_required, lists none, and is left out of the schedule's
+	// ceiling.
+	ListedTools map[string][]string
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
@@ -1052,9 +1064,9 @@ func (r CompleteScheduleSetupRequest) Validate() error {
 	if err := requireIDs("schedule", r.ScheduleID, "setup", r.SetupID); err != nil {
 		return err
 	}
-	for _, server := range r.ListedServers {
-		if !isToken(server) {
-			return invalid("listed server names must be non-empty printable text without spaces")
+	for server, tools := range r.ListedTools {
+		if !isToken(server) || slices.ContainsFunc(tools, func(tool string) bool { return !isToken(tool) }) {
+			return invalid("listed server and tool names must be non-empty printable text without spaces")
 		}
 	}
 	return r.Owner.validate()
@@ -1139,6 +1151,9 @@ type ScheduleGrantView struct {
 	// Ceiling is the schedule's ceiling: the definition's ceiling narrowed to
 	// the servers that listed real tools at setup.
 	Ceiling Ceiling
+	// Tools is the schedule's tool list: the tools those servers listed that
+	// the ceiling allows, the only tools its runs may call.
+	Tools   ToolList
 	Horizon time.Time
 	// Record is the AuditID of the setup or renewal record that stored the
 	// grant.

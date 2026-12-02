@@ -30,11 +30,11 @@ func (f *harnessFixture) beginSetup(t *testing.T, user string) identitybroker.Sc
 }
 
 // completeSetup completes setup for user with listed as the servers that
-// listed real tools.
+// listed real tools, each listing listedTool.
 func (f *harnessFixture) completeSetup(t *testing.T, setup identitybroker.ScheduleSetup, user string, listed ...string) identitybroker.CompletedScheduleSetup {
 	t.Helper()
 	done, err := f.b.CompleteScheduleSetup(context.Background(), testWorkload, identitybroker.CompleteScheduleSetupRequest{
-		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: f.owner(user), ListedServers: listed,
+		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: f.owner(user), ListedTools: listedTools(listed...),
 	})
 	if err != nil {
 		t.Fatalf("CompleteScheduleSetup: %v", err)

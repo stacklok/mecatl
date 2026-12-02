@@ -82,6 +82,33 @@ func TestScheduleSetupCompletes(t *testing.T) {
 	wantError(t, err, identitybroker.CodeFailedPrecondition, "")
 }
 
+// TestScheduleSetupKeepsTheListedTools: completing a setup stores, records,
+// and returns the schedule's tool list, the tools each server listed that
+// the definition's ceiling allows; a server that listed no tools is left out
+// of the ceiling and the list, and one the definition does not grant is
+// dropped.
+func TestScheduleSetupKeepsTheListedTools(t *testing.T) {
+	f := newScheduleFixture(t)
+	alice := f.owner(identityharness.Alice)
+	setup := f.mustBegin(t, identityharness.Alice)
+	done, err := f.completeTools(setup.SetupID, alice, map[string][]string{
+		"github": {listedTool, "issue_write"}, "calendar": {}, "unrouted": {"read"},
+	})
+	if err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	const want = "github=issue_write," + listedTool
+	if done.Tools.String() != want || done.Ceiling.String() != githubOnly.String() || !slices.Equal(done.LeftOut, []string{"calendar"}) {
+		t.Fatalf("completed = %+v, want github's two tools only, calendar left out", done)
+	}
+	if recs := f.setupRecords(); recs[len(recs)-1].Tools != want {
+		t.Fatalf("setup record tool list %q, want %q", recs[len(recs)-1].Tools, want)
+	}
+	if s := f.schedule(t); s.Grant == nil || s.Grant.Tools.String() != want {
+		t.Fatalf("schedule = %+v, want the tool list stored", s)
+	}
+}
+
 // TestScheduleRenewalReplacesTheStoredGrant: a renewal's record names the
 // grant record it replaces, and its grant, with the servers connected since,
 // replaces the stored one.
@@ -122,7 +149,7 @@ func TestScheduleSetupRecordNotAccepted(t *testing.T) {
 		recs := f.setupRecords()
 		refusal := recs[len(recs)-1]
 		if refusal.Outcome != identitybroker.OutcomeError || refusal.Reason != identitybroker.ReasonRecordNotAccepted ||
-			refusal.Supersedes == "" || refusal.SetupID != setup.SetupID || refusal.User != nil || refusal.Ceiling != "" {
+			refusal.Supersedes == "" || refusal.SetupID != setup.SetupID || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" {
 			t.Fatalf("refusal %+v, want one superseding the setup record and storing nothing", refusal)
 		}
 		if s := f.schedule(t); s.Pending != nil {
@@ -242,7 +269,7 @@ func TestScheduleSetupEndedDuringCompletion(t *testing.T) {
 			}
 			success, refusal := recs[0], recs[1]
 			if success.Outcome != identitybroker.OutcomeSuccess || refusal.Supersedes != success.AuditID ||
-				refusal.Outcome == identitybroker.OutcomeSuccess || refusal.Reason != tc.reason || refusal.User != nil || refusal.Ceiling != "" {
+				refusal.Outcome == identitybroker.OutcomeSuccess || refusal.Reason != tc.reason || refusal.User != nil || refusal.Ceiling != "" || refusal.Tools != "" {
 				t.Fatalf("records %+v then %+v, want the completion superseded by its refusal", success, refusal)
 			}
 		})

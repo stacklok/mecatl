@@ -55,9 +55,11 @@ type scheduleGrant struct {
 	// must carry.
 	digest ScheduleDigest
 	// ceiling is the schedule's ceiling: the definition's ceiling narrowed
-	// to the servers that listed real tools at setup. Set when setup
-	// completes; zero for a pending setup's grant.
+	// to the servers that listed real tools at setup; tools is the
+	// schedule's tool list, those tools. Set when setup completes; zero for
+	// a pending setup's grant.
 	ceiling Ceiling
+	tools   ToolList
 	// record is the AuditID of the setup or renewal record that stored the
 	// grant, which a run's records refer to; empty for a pending setup's.
 	record string

@@ -77,7 +77,13 @@ func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req Autho
 	t.mu.Unlock()
 	rec.Ceiling = ceiling.String()
 	// Validate checked that a call's tool is named for its server.
-	if err := checkCeiling(ceiling, req.Method, req.Server, strings.TrimPrefix(req.Tool, req.Server+".")); err != nil {
+	tool := strings.TrimPrefix(req.Tool, req.Server+".")
+	if err := checkCeiling(ceiling, req.Method, req.Server, tool); err != nil {
+		return Authorization{}, b.refuse(rec, err)
+	}
+	// In a scheduled run, the tool is on the schedule's tool list. A
+	// session's schedule does not change once it is open.
+	if err := s.checkRunTool(req.Method, req.Server, tool); err != nil {
 		return Authorization{}, b.refuse(rec, err)
 	}
 

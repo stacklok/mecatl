@@ -137,3 +137,46 @@ func TestCeilingIntersectionIsWithinBoth(t *testing.T) {
 		}
 	}
 }
+
+// TestScheduleToolsKeepWhatTheCeilingAllows: a schedule's tool list keeps
+// the listed tools the definition's ceiling allows, dropping an excluded
+// tool and a server the ceiling does not grant, and its ceiling keeps only
+// the servers left with a tool, so a server that listed none, or only
+// excluded ones, is left out. The tool list prints one entry per server.
+func TestScheduleToolsKeepWhatTheCeilingAllows(t *testing.T) {
+	def := NewCeiling(
+		CeilingServer{Server: "github", ExceptTools: []string{"merge_pr"}},
+		CeilingServer{Server: "calendar"}, CeilingServer{Server: "jira"}, CeilingServer{Server: "slack", ExceptTools: []string{"post"}},
+	)
+	ceiling, tools := scheduleTools(def, map[string][]string{
+		"github":   {"list_issues", "merge_pr", "create_issue"},
+		"jira":     {"get,issue"},
+		"calendar": {},
+		"slack":    {"post"},
+		"unrouted": {"read"},
+	})
+	if got := ceiling.String(); got != "github except merge_pr; jira" {
+		t.Fatalf("ceiling = %q, want github, still excluding merge_pr, and jira", got)
+	}
+	if got := tools.String(); got != `github=create_issue,list_issues; jira="get,issue"` {
+		t.Fatalf("tool list = %q", got)
+	}
+	for _, tc := range []struct {
+		server, tool string
+		want         bool
+	}{
+		{"github", "list_issues", true},
+		{"github", "merge_pr", false},    // excluded by the ceiling
+		{"github", "delete_repo", false}, // allowed by the ceiling, not listed
+		{"jira", "get,issue", true},
+		{"slack", "post", false},
+		{"unrouted", "read", false},
+	} {
+		if got := tools.Allows(tc.server, tc.tool); got != tc.want {
+			t.Errorf("Allows(%q, %q) = %v, want %v", tc.server, tc.tool, got, tc.want)
+		}
+	}
+	if got := (ToolList{}).String(); got != "none" || (ToolList{}).Allows("github", "list_issues") {
+		t.Fatalf("the zero tool list prints %q or allows a call", got)
+	}
+}

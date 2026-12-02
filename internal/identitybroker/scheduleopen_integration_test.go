@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
@@ -73,4 +74,83 @@ func TestScheduledRunCallsTheGatewayForTheScheduleOwner(t *testing.T) {
 	}
 	_, err = f.authorize(ownerCall(unset, unsetReg.Credential))
 	wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant, unsetReg.Credential)
+}
+
+// TestScheduledRunCallsOnlyTheToolList: in a run, every instance, the root
+// and a helper alike, may call only the tools on the schedule's tool list. A
+// call of a tool its ceiling allows but setup did not list, as one a server
+// added after setup, is refused before AS-1 is called, with the refusal
+// recorded; listings stay allowed. A renewal listing the tool takes it in for
+// the runs that follow.
+func TestScheduledRunCallsOnlyTheToolList(t *testing.T) {
+	f := newHarnessFixture(t)
+	ctx := context.Background()
+	alice := f.owner(identityharness.Alice)
+	f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
+	s, root := f.startRun(t, "hostRun57")
+
+	helper, err := f.b.RegisterAgent(ctx, testWorkload, identitybroker.RegisterAgentRequest{
+		SessionID: s.ID, HostSessionID: "hostRun57-reviewer", Owner: alice, Incarnation: "inc_hbcdefghijklmnopqrstuvwxya",
+		Definition: conformance.ReviewerDefinition, Parent: root.Agent, ParentHostSessionID: s.HostSessionID,
+	})
+	if err != nil {
+		t.Fatalf("RegisterAgent helper: %v", err)
+	}
+	if err := f.b.ReportDelegation(ctx, testWorkload, identitybroker.ReportDelegationRequest{
+		SessionID: s.ID, Owner: alice, DelegationID: "D1",
+		DelegatingRun: "R42", DelegatingAgent: root.Agent, ReceivingRun: "R43", ReceivingAgent: helper.Agent,
+	}); err != nil {
+		t.Fatalf("ReportDelegation: %v", err)
+	}
+	call := func(reg identitybroker.Registration, run, delegation, method, tool string) identitybroker.AuthorizeCallRequest {
+		req := ownerCall(s, reg.Credential)
+		req.RunID, req.DelegationID, req.OperationID = run, delegation, "op-"+run+"-"+method+"-"+tool
+		if method == identitybroker.MethodToolsList {
+			req.Method, req.Tool, req.ArgumentsSHA256, req.ToolCallID = method, "", "", ""
+		} else {
+			req.Tool = "github." + tool
+		}
+		return req
+	}
+
+	for name, tc := range map[string]struct {
+		reg             identitybroker.Registration
+		run, delegation string
+	}{
+		"the root": {root, "R42", ""}, "a helper": {helper, "R43", "D1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := f.authorize(call(tc.reg, tc.run, tc.delegation, identitybroker.MethodToolsCall, listedTool)); err != nil {
+				t.Fatalf("AuthorizeCall of a listed tool: %v", err)
+			}
+			if _, err := f.authorize(call(tc.reg, tc.run, tc.delegation, identitybroker.MethodToolsList, "")); err != nil {
+				t.Fatalf("AuthorizeCall of a listing: %v", err)
+			}
+			before := f.as1.Count(identityharness.KindExchange)
+			req := call(tc.reg, tc.run, tc.delegation, identitybroker.MethodToolsCall, "issue_write")
+			_, err := f.authorize(req)
+			wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, root.Credential, helper.Credential)
+			wantDetail(t, err, "tool list")
+			if f.as1.Count(identityharness.KindExchange) != before {
+				t.Fatal("a tool off the tool list reached AS-1")
+			}
+			if d := f.rec.Decisions(); d[len(d)-1].Reason != identitybroker.ReasonDenied || d[len(d)-1].Tool != req.Tool || d[len(d)-1].SessionID != s.ID {
+				t.Fatalf("decision %+v, want the refusal of %s recorded", d[len(d)-1], req.Tool)
+			}
+		})
+	}
+
+	renewal := f.beginSetup(t, identityharness.Alice)
+	if _, err := f.b.CompleteScheduleSetup(ctx, testWorkload, identitybroker.CompleteScheduleSetupRequest{
+		ScheduleID: testSchedule, SetupID: renewal.SetupID, Owner: alice,
+		ListedTools: map[string][]string{"github": {listedTool, "issue_write"}},
+	}); err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	next, nextRoot := f.startRun(t, "hostRun58")
+	req := ownerCall(next, nextRoot.Credential)
+	req.Tool, req.OperationID = "github.issue_write", "op-renewed"
+	if _, err := f.authorize(req); err != nil {
+		t.Fatalf("AuthorizeCall of a tool the renewal listed: %v", err)
+	}
 }

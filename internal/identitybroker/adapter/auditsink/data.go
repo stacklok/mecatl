@@ -87,6 +87,7 @@ type scheduleJS struct {
 	OwnerID     string      `json:"owner_id,omitempty"`
 	Definition  *definition `json:"definition,omitempty"`
 	Ceiling     string      `json:"ceiling,omitempty"`
+	ToolList    string      `json:"tool_list,omitempty"`
 	Horizon     *time.Time  `json:"horizon,omitempty"`
 	GrantRecord string      `json:"grant_record,omitempty"`
 }
@@ -102,6 +103,7 @@ type scheduleSetupData struct {
 	Definition     *definition `json:"definition,omitempty"`
 	Digest         *digest     `json:"digest,omitempty"`
 	Ceiling        string      `json:"ceiling,omitempty"`
+	ToolList       string      `json:"tool_list,omitempty"`
 	LeftOut        []string    `json:"left_out,omitempty"`
 	Horizon        *time.Time  `json:"horizon,omitempty"`
 	SourceJTI      string      `json:"source_jti,omitempty"`
@@ -325,7 +327,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			od.Schedule = &scheduleJS{
 				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
 				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
-				Ceiling: sc.Ceiling, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
+				Ceiling: sc.Ceiling, ToolList: sc.Tools, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
 			}
 		}
 		v = od
@@ -385,7 +387,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.ScheduleSetupRecord:
 		v = scheduleSetupData{
 			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
-			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Ceiling: r.Ceiling, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
+			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Ceiling: r.Ceiling, ToolList: r.Tools, LeftOut: r.LeftOut, Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
 		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup}

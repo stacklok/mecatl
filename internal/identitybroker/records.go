@@ -276,9 +276,11 @@ type ScheduleConsent struct {
 	Owner Owner
 	// Definition is the definition the schedule runs, as setup named it.
 	Definition DefinitionRef
-	// Ceiling is the schedule's ceiling in Ceiling.String's form; empty for
-	// a setup's session, whose schedule has none yet.
+	// Ceiling is the schedule's ceiling in Ceiling.String's form, and Tools
+	// its tool list in ToolList.String's; both empty for a setup's session,
+	// whose schedule has neither yet.
 	Ceiling string
+	Tools   string
 	// Horizon is when the schedule's grant ends.
 	Horizon time.Time
 	// GrantRecord is the AuditID of the schedule's current setup or renewal
@@ -450,10 +452,12 @@ type ScheduleSetupRecord struct {
 	// Digest is the schedule's digest the setup stores, with its version,
 	// which a run's open must carry.
 	Digest ScheduleDigest
-	// Ceiling is the schedule's ceiling in Ceiling.String's form, and LeftOut
-	// the servers of the definition's ceiling that listed no real tools at
-	// setup, sorted; both empty for a refusal.
+	// Ceiling is the schedule's ceiling in Ceiling.String's form, Tools its
+	// tool list in ToolList.String's, and LeftOut the servers of the
+	// definition's ceiling that listed no real tools at setup, sorted; all
+	// empty for a refusal.
 	Ceiling string
+	Tools   string
 	LeftOut []string
 	// Horizon is the horizon AS-1 granted; zero for a refusal.
 	Horizon time.Time
