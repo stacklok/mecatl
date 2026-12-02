@@ -79,6 +79,17 @@ func gatewayAuditFile(path string) string {
 	return filepath.Join(filepath.Dir(path), "audit-gateway.jsonl")
 }
 
+// gatewayToolCalls counts the gateway's tool-call events in events.
+func gatewayToolCalls(events []auditLine) int {
+	n := 0
+	for _, ev := range events {
+		if ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" {
+			n++
+		}
+	}
+	return n
+}
+
 // readAuditFile returns the events in the audit file path, oldest first. It
 // leaves out a last line still being written, so it can be read while
 // records are queued.

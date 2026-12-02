@@ -51,7 +51,8 @@ var errIdentityBrokerGatewayAuditFileWithoutBroker = errors.New("an identity bro
 var errIdentityBrokerGatewayAuditFileNotAbsolute = errors.New("the identity broker gateway audit file (--identity-broker-gateway-audit-file) must be an absolute path")
 
 // errIdentityBrokerGatewayAuditFileShared refuses a gateway audit file that
-// is the broker's own: the gateway cannot follow its rotation or reopen.
+// is the broker's own: the broker's rotation would rename the file under the
+// gateway, which only reopens it on SIGHUP.
 var errIdentityBrokerGatewayAuditFileShared = errors.New("the identity broker gateway audit file (--identity-broker-gateway-audit-file) must not be the identity broker audit file (--identity-broker-audit-file)")
 
 // identityBrokerAudit is the identity broker's audit destination.
@@ -107,6 +108,22 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (identity
 	}
 	// A File syncs each record before the sink accepts it.
 	return identityBrokerAudit{sink: auditsink.New(file, origin), close: func() { _ = file.Close() }, reopen: file.Reopen}, nil
+}
+
+// reopenIdentityBrokerAudit returns Built.ReopenIdentityBrokerAudit: it
+// asks the broker's audit file to be reopened before its next record, then
+// reopens the embedded gateway's audit file, reporting to diag a gateway
+// file that cannot be reopened. gateway is nil without a bundled MCP broker.
+func reopenIdentityBrokerAudit(broker func(), gateway func() error, diag port.Diagnostics) func() {
+	return func() {
+		broker()
+		if gateway == nil {
+			return
+		}
+		if err := gateway(); err != nil {
+			diag.Log(context.Background(), port.LevelWarn, "identity broker gateway audit file", "err", err.Error())
+		}
+	}
 }
 
 // checkIdentityBrokerAuditFiles checks the audit file paths and rotation

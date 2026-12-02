@@ -801,7 +801,7 @@ the examples below start with `jq -cR 'fromjson?'`, which keeps only the
 complete events.
 `mecak8s lineage` handles such lines itself.
 
-#### Rotate the audit file
+#### Rotate the audit files
 
 Set `--identity-broker-audit-file-max-size=<MIB>` to rotate the broker's audit
 file by size. Before a record would take the file past that size, the broker
@@ -826,16 +826,25 @@ follows only the name misses the records written just before each rotation.
 Ship rotated files, like the file itself, to
 [storage `mecak8s` cannot change](#deliver-the-records-to-storage-mecak8s-cannot-change).
 
-To rotate the file with an external tool instead, rename the file and send
-`mecak8s` a `SIGHUP`: the broker opens the file at its path again before the
-next record. Don't rotate with `copytruncate`, which loses any record written
-between the copy and the truncate.
+To rotate the files with an external tool instead, rename them and send
+`mecak8s` a `SIGHUP`. The broker opens its file at its path again before the
+next record, and the embedded MCP gateway opens its own file again at once.
+Events written before a file is reopened stay in the renamed file, later ones
+go to a new file at the path, and no event is split between the two. Don't
+rotate with `copytruncate`, which loses any record written between the copy
+and the truncate.
 
-The gateway's own file is never rotated or reopened, because the gateway
-cannot reopen its file, and a rename leaves it writing to the renamed file.
-Size its volume for that growth, and move the file aside only while `mecak8s`
-is stopped. Reopening the gateway's file is tracked in
-[stacklok/toolhive#7448](https://github.com/stacklok/toolhive/issues/7448).
+`--identity-broker-audit-file-max-size` rotates only the broker's file. The
+gateway's file grows until you rename it and send a `SIGHUP`, so size its
+volume for that growth or rotate it on a schedule.
+
+If the gateway cannot open a new file at its path, `mecak8s` logs the warning
+`identity broker gateway audit file`, and the gateway keeps writing to the
+renamed file. It does not try again on its own: the renamed file stays its
+live file until you fix the cause, such as the directory's permissions, and
+send another `SIGHUP`. Until then, don't compress or delete the renamed file.
+`logrotate` doesn't check for this, so set `delaycompress`, and resolve the
+warning before the next rotation compresses or removes the file.
 
 #### Read the records
 

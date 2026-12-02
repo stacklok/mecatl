@@ -1010,7 +1010,8 @@ type Config struct {
 	// embedded gateway's audit events are appended to. Empty is the
 	// IdentityBrokerAuditFile sibling named <stem>-gateway<ext> when that is
 	// set, and standard output when it is not. The gateway's file is never
-	// rotated or reopened. Only allowed with IdentityBroker.
+	// rotated; Built.ReopenIdentityBrokerAudit reopens it. Only allowed with
+	// IdentityBroker.
 	IdentityBrokerGatewayAuditFile string
 	// identityBrokerAuditWriter replaces the identity broker's audit
 	// destination in tests, so they can make it fail or stall; the embedded
@@ -1620,9 +1621,12 @@ type Built struct {
 	// session ownership check, to the identity broker's audit destination;
 	// nil when the broker is not enabled. Close releases it.
 	APIAudit *apiaudit.Recorder
-	// ReopenIdentityBrokerAudit asks the identity broker's audit file to be
-	// reopened at its path before the next record, as after an external tool
-	// renamed it; a no-op without one. It does not wait.
+	// ReopenIdentityBrokerAudit reopens the identity broker's audit files at
+	// their paths, as after an external tool renamed them: the broker's own
+	// file before its next record, without waiting for it, and the embedded
+	// gateway's file before it returns. A file that is not configured is
+	// skipped, and an error reopening the gateway's file is reported as a
+	// warning.
 	ReopenIdentityBrokerAudit func()
 	// identityBrokerClient signs the identity broker's client assertions at
 	// AS-1 and AS-2; nil without a real identity broker.
@@ -3200,7 +3204,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		diag.Log(ctx, port.LevelWarn, "durable automatic reservation reconciliation unavailable")
 	})
 	attempts = startAttemptRecovery(ctx, cfg, reg, store, eventLog, assets.attemptRepository, assets.reflectionRepository, assets, placementProvider, placementScope)
-	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, ReopenIdentityBrokerAudit: ib.reopenAuditFunc(), identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
+	return &Built{Service: svc, MCPBroker: broker.service, MCPBrokerHandlers: broker.handlers, MCPBrokerCallbackPath: broker.callbackPath, IdentityBroker: ib.service, IdentityBrokerHostedAS1: ib.hosted, APIAudit: ib.apiAudit, ReopenIdentityBrokerAudit: reopenIdentityBrokerAudit(ib.reopenAuditFunc(), broker.reopenAudit, diag), identityBrokerClient: ib.client, identityBrokerCore: ib.core, identityBrokerHostedAS1Server: ib.hostedServer, identityBrokerAS2: broker.as2, mcpBrokerGatewayServers: broker.gatewayServers, GuardrailsAdvisory: guardrailConfigured && guardrailsDemoted(cfg), Close: closeAll}, nil
 }
 
 // resolveAgentSeam resolves the agent-definition registry from cfg: the

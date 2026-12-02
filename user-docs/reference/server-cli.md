@@ -782,10 +782,11 @@ Usage: mecak8s [flags]
         identity-broker
   --identity-broker-gateway-audit-file string
         Absolute path of the file the embedded MCP gateway's audit events are appended
-        to. The gateway never rotates or reopens it. Empty is the --identity-broker-
-        audit-file path with -gateway before its extension (audit.jsonl gives audit-
-        gateway.jsonl), or standard output when that flag is empty. Only allowed with -
-        -enable-identity-broker
+        to. SIGHUP reopens it at this path, for a tool that rotates it by renaming it;
+        --identity-broker-audit-file-max-size does not rotate it. Empty is the --
+        identity-broker-audit-file path with -gateway before its extension (audit.jsonl
+        gives audit-gateway.jsonl), or standard output when that flag is empty. Only
+        allowed with --enable-identity-broker
   --identity-broker-subject-claim string
         Upstream identity provider ID-token claim that names the company identity, the
         same for a user in every application: oid for Entra ID, whose sub differs per

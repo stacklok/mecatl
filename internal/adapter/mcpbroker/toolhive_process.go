@@ -69,6 +69,9 @@ type Process struct {
 	// installed it.
 	Gateway Gateway
 
+	// auditLogFile is the file the vMCP appends its audit events to; empty
+	// when it records none or writes them to standard output.
+	auditLogFile       string
 	ctx                context.Context
 	cancel             context.CancelFunc
 	lifecycleMu        sync.Mutex
@@ -467,6 +470,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	if as2 && config.Audit != nil {
 		serverConfig.AuditConfig = vmcpAuditConfig(*config.Audit)
 		serverConfig.AuditSubjectEnricher = gatewayTokenSubjects
+		process.auditLogFile = config.Audit.LogFile
 	}
 	backendRegistry := vmcp.NewImmutableRegistry(construction.backends)
 	server, err := vmcpserver.New(processCtx, serverConfig, router.NewSessionRouter(&vmcp.RoutingTable{}), backendClient, backendRegistry, nil)
@@ -955,6 +959,36 @@ func (p *Process) Close() error {
 		p.closeErr = errors.Join(p.closeErr, p.closeResources())
 	})
 	return p.closeErr
+}
+
+// ReopenAuditLogFile reopens the vMCP's audit log file at its path, so the
+// next audit event goes to the file there now, as after an external tool
+// renamed it. Every event written before the call stays in the renamed
+// file, and each event lands whole in one of the two. Every vMCP auditor
+// writing to the file follows the reopen. If the file at the path cannot be
+// opened, the vMCP keeps writing to the file it had open and the error is
+// returned; if it opens but closing the renamed file fails, later events
+// already go to the new file and that error is returned. Without an audit
+// log file it does nothing, as it does once Close has closed the file.
+func (p *Process) ReopenAuditLogFile() error {
+	if p == nil || p.auditLogFile == "" {
+		return nil
+	}
+	err := audit.ReopenLogFile(p.auditLogFile)
+	if errors.Is(err, audit.ErrLogFileNotOpen) {
+		// The vMCP opens its auditors while it is built and closes them only
+		// in Close, so the file is open until Close begins.
+		p.lifecycleMu.Lock()
+		closed := p.closed
+		p.lifecycleMu.Unlock()
+		if closed {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("mcpbroker: reopen the vMCP's audit log file: %w", err)
+	}
+	return nil
 }
 
 // vmcpAuditConfig is the vMCP's audit configuration for a: no request or
