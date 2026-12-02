@@ -128,7 +128,7 @@ Correctly shaped records are not enough if they can be lost, rewritten, or never
 | Component | Event families |
 | --- | --- |
 | mecak8s | API requests and session ownership checks; host session deletions with their cause; dispatch attempts and observed outcomes, which it also reports to the broker |
-| Broker | Definition load, instance registration, delegation, session open and close, sign-out everywhere, each scheduled-run end with its reason (`signed_out`, `upstream_revoked`, `owner_action_required`, `horizon_reached`, `revoked`, or `deleted`) and the `AuditID` of the grant it ended, the decision for each tool call and each gateway tool listing, and the dispatch and outcome mecak8s reports for tool calls, marked as reported |
+| Broker | Definition load, instance registration, delegation, session open and close, sign-out everywhere, each scheduled-run end with its reason (`signed_out`, `upstream_revoked`, `owner_action_required`, `setup_required`, `revoked`, or `schedule_ended`) and the `AuditID` of the grant it ended, the decision for each tool call and each gateway tool listing, and the dispatch and outcome mecak8s reports for tool calls, marked as reported |
 | AS-1 | Sign-in, including the company IdP session and authentication time; access-token issuance; the session-open conversion; ID-JAG issuance and denial; refresh-token revocation; upstream re-check failures; schedule grant issuance at setup and renewal, with its horizon; the child-grant exchange at each scheduled-run open; revocation of schedule grants |
 | AS-2 | Redemption and denial; consent-link creation and revocation |
 | vMCP | Tool calls |
