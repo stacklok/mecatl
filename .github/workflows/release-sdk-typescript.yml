@@ -41,7 +41,7 @@ jobs:
           version: 12.23.0
           run_install: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
           cache: pnpm
@@ -245,7 +245,7 @@ jobs:
       # pin fixes both publishing tool versions without an install step. Do not
       # set registry-url: a generated user npmrc with a blank token disables
       # trusted publishing.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
 
