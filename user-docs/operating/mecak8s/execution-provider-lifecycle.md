@@ -295,10 +295,11 @@ must remain, keep the definition instead.
 
 1. While the provider is running, finish `RetireEnvironment` and
    `DeleteRetiredEnvironment` for every allocation of the **specific revision**
-   being removed. Keep unrelated workspaces, including surviving revisions of
-   the same ID. Stop client traffic and scale the provider to zero as in the
-   upgrade procedure; keep it stopped through Helm apply. Lookup and apply do
-   not form a transaction.
+   being removed. On a `Delete` revision, the provider reclaims unreferenced
+   allocations itself unless they carry `ReclaimBlocked`. Keep unrelated
+   workspaces, including surviving revisions of the same ID. Stop client
+   traffic and scale the provider to zero as in the upgrade procedure; keep it
+   stopped through Helm apply. Lookup and apply do not form a transaction.
 2. Verify that the existing Deployment has observed its zero-replica
    generation. For each affected template ID, inspect the retained per-ID
    `mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>` ConfigMap. Its
@@ -405,6 +406,51 @@ NetworkPolicies, configuration, ledgers, or CRD. There is no supported final
 infrastructure-cleanup procedure here. Manual destructive cleanup is outside the
 supported lifecycle. Keep retention defaults and authority history, and never
 reset ledgers or remove finalizers to bypass a failed safety check.
+
+## Reclaim unreferenced workspaces automatically
+
+By default, an environment and its workspace PVC stay after the last session
+reference is removed, until you retire and delete them. To have the provider
+reclaim them itself, set `workspaceRetention: Delete` on the template revision
+in `template-values.yaml`:
+
+```yaml
+templates:
+  coding:
+    revisions:
+      v1-<CANONICAL_EXECUTION_DIGEST>:
+        workspaceRetention: Delete
+```
+
+The policy is outside the recipe hash, so the revision key stays the same.
+Validate the merged file with `-validate`, then apply it with the
+[compatible upgrade procedure](#upgrade-a-compatible-release). `Retain`, or
+omitting the field, keeps workspaces.
+
+On a `Delete` revision, the provider retires the executor of each healthy
+environment that is ready or recovered and has no references, then deletes its
+PVC, releases its capacity slot, and deletes the `ExecutionEnvironment`. When a run still holds the
+environment, the provider waits until the run ends or its claim expires. It
+also deletes the PVC after an administrator retires an unreferenced
+environment. List the environments it can't reclaim:
+
+```sh
+kubectl --namespace <NAMESPACE> get executionenvironments \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.conditions[?(@.type=="ReclaimBlocked")].reason}{"\n"}{end}'
+```
+
+An empty reason means nothing blocks that environment. For `ExecutorFenced`,
+[recover the environment](#recover-a-fenced-environment); the provider then
+retires it and deletes its storage. For
+`TemplateRevoked`, retire it unless it's already retired, then call
+`DeleteRetiredEnvironment` yourself, because the provider keeps the storage of a
+revoked revision. For `ExecutorNotReady`, inspect the executor Pod; the provider
+retires the environment once the executor is ready. If it can't become ready,
+retire the environment yourself, and the provider deletes its storage.
+`RunClaimUnusable` means an
+expired run claim belongs to an earlier execution epoch or grant generation.
+Neither the provider nor `RetireEnvironment` clears that claim, so keep the
+environment and its workspace.
 
 ## Run an administrative lifecycle operation
 

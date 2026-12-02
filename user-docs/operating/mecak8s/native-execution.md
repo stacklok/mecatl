@@ -200,11 +200,12 @@ templates:
 ```
 
 `maxEnvironments` is a required positive integer at the template-ID level.
-Quota, display, `deprecated`, and `revoked` are adjustable policy or metadata;
-they are outside the immutable execution recipe hash. Keep the emitted revision
-identity rather than hashing YAML yourself. A default must name a selectable
-revision. Omit `default` only when all of that ID's retained revisions are
-deprecated or revoked.
+Quota, display, `deprecated`, `revoked`, and
+[`workspaceRetention`](execution-provider-lifecycle.md#reclaim-unreferenced-workspaces-automatically)
+are adjustable policy or metadata; they are outside the immutable execution
+recipe hash. Keep the emitted revision identity rather than hashing YAML
+yourself. A default must name a selectable revision. Omit `default` only when
+all of that ID's retained revisions are deprecated or revoked.
 
 For an update, generate to a fresh filename, then merge the new revision into
 your retained `template-values.yaml` and choose its `default`. Preserve every
@@ -613,7 +614,7 @@ network access.
 This smoke test checks file operations, the added utility, approvals, and
 same-session reattachment. It is not production qualification, a fencing proof,
 or a test of node-loss recovery. Keep the test workspace until its evidence is
-reviewed; session deletion does not dispose of the retained PVC. Use the
+reviewed; on a `Retain` revision, session deletion keeps the PVC. Use the
 [lifecycle procedure](execution-provider-lifecycle.md#replace-or-retire-an-executor)
 for deliberate retirement and storage deletion.
 
@@ -714,10 +715,10 @@ requested capability.
 
 ## Preserve workspace state during recovery
 
-The provider retains one PVC per logical environment. Session deletion and chart
-uninstall preserve committed workspace data. Retirement requires no live
-references and a terminal executor, and retains the PVC until an explicit
-storage-deletion operation succeeds.
+The provider retains one PVC per logical environment. Chart uninstall preserves
+committed workspace data. Retirement requires no live references and a terminal
+executor. On a `Retain` revision, session deletion and retirement keep the PVC
+until an explicit storage-deletion operation succeeds.
 
 The provider moves an environment to `FenceUnknown` when its executor
 disappears, its workspace PVC is reported `Lost`, or a command's outcome is

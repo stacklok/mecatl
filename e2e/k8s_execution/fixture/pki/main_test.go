@@ -30,8 +30,17 @@ func TestQualificationTemplateGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
+	templates := []string{
+		"go",
+		"incompatible-derivative",
+		"operator-utility",
+		"quota-cas",
+		"quota-kube",
+		"workspace-delete",
+	}
 	for _, client := range manifest.Clients {
-		if client.URI == "spiffe://mecatl.test/client/mecak8s" && !slices.Equal(client.ExecutionTemplates, []string{"go", "incompatible-derivative", "operator-utility", "quota-cas", "quota-kube"}) {
+		if client.URI == "spiffe://mecatl.test/client/mecak8s" &&
+			!slices.Equal(client.ExecutionTemplates, templates) {
 			t.Fatal("mecak8s must be authorized for every synthetic qualification template")
 		}
 		if client.URI == "spiffe://mecatl.test/client/qualification" {
