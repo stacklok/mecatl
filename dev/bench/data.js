@@ -475017,6 +475017,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796140206846,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66ffce4fdb198a275eb61e6fe29366e090e4487c",
+          "message": "feat(identitybroker): trace a call to its agents, session, and owner (#3074)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T03:49:44-05:00",
+          "tree_id": "35423cd5bb441feb6c10cf07cf7b365758a718da",
+          "url": "https://github.com/stacklok/mecatl/commit/66ffce4fdb198a275eb61e6fe29366e090e4487c"
+        },
+        "date": 1796202155347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13408,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12901,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -618011,6 +618050,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796202151649,
+  "lastUpdate": 1796202156355,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
