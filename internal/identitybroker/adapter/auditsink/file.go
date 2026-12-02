@@ -11,14 +11,25 @@ import (
 // record would fail.
 var ErrNotRegularFile = errors.New("the audit file is not a regular file")
 
+// File is an audit file opened for a Sink: the *os.File, and whether the
+// file ended in a partial line when it was opened.
+type File struct {
+	*os.File
+	// midLine reports that the file ended in a partial line, so the Sink
+	// writing to it starts its first write on a new line.
+	midLine bool
+}
+
 // OpenFile opens the audit file at path for appending, creating it with
-// mode 0600 if it does not exist, for a Sink to write to. When the file
-// ends in a partial line, as when an earlier process stopped part way
-// through a record, OpenFile ends that line with a newline, so the next
-// record, whoever writes it, does not join it; the partial line itself stays
-// as it is. A non-empty file it cannot read is taken to end in a partial
-// line, so at worst it gains one empty line.
-func OpenFile(path string) (*os.File, error) {
+// mode 0600 if it does not exist, for a Sink to write to. It writes nothing.
+// When the file ends in a partial line, as when an earlier process stopped
+// part way through a record, the Sink given the File starts its first write
+// with a newline, as it does after a torn write of its own: the newline goes
+// in the same write and sync as that record, so a disk still full fails only
+// the record, and the partial line itself stays as it is. A non-empty file
+// it cannot read is taken to end in a partial line, so at worst it gains one
+// empty line.
+func OpenFile(path string) (*File, error) {
 	// Checked before opening too, since opening a FIFO blocks until the
 	// other end opens it.
 	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
@@ -44,13 +55,7 @@ func OpenFile(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, ErrNotRegularFile
 	}
-	if endsMidLine(f, info.Size(), readable) {
-		if _, err := f.Write([]byte{'\n'}); err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("end the partial last line of the audit file: %w", err)
-		}
-	}
-	return f, nil
+	return &File{File: f, midLine: endsMidLine(f, info.Size(), readable)}, nil
 }
 
 // endsMidLine reports whether f, size bytes long, ends in a partial line.

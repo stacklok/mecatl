@@ -56,7 +56,8 @@ type Sink struct {
 }
 
 // New returns a Sink writing to w. When w is a Syncer, each record is synced
-// before it is accepted.
+// before it is accepted. When w is a File that ended in a partial line, the
+// first write starts on a new line.
 func New(w io.Writer, origin Origin) *Sink {
 	if w == nil {
 		panic("auditsink: nil destination")
@@ -64,6 +65,9 @@ func New(w io.Writer, origin Origin) *Sink {
 	dest := &destination{w: w}
 	if s, ok := w.(Syncer); ok {
 		dest.sync = s
+	}
+	if f, ok := w.(*File); ok {
+		dest.torn = f.midLine
 	}
 	return &Sink{origin: origin, dest: dest, logger: audit.NewAuditLogger(dest), turn: make(chan struct{}, 1)}
 }
@@ -134,9 +138,10 @@ type destination struct {
 	err error
 	// wrote reports that the logger wrote the record in progress.
 	wrote bool
-	// torn reports that a failed or short write may have left part of a
-	// line at the destination, so the next write starts a new line: the
-	// refusal that supersedes the failed record must not be lost with it.
+	// torn reports that a failed or short write, of this sink or of an
+	// earlier process writing the same File, may have left part of a line at
+	// the destination, so the next write starts a new line: the refusal that
+	// supersedes the failed record must not be lost with it.
 	torn bool
 }
 

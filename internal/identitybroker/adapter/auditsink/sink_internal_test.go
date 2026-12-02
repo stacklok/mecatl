@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -139,6 +141,40 @@ func TestAWriteThatEndsOnlyTheTornLineAddsNoBlankLine(t *testing.T) {
 	d = &destination{w: emptyFailingWriter{}, torn: true}
 	if _, err := d.Write([]byte("{}\n")); err == nil || !d.torn {
 		t.Fatalf("Write that wrote nothing = %v, torn %v; want an error and the line still torn", err, d.torn)
+	}
+}
+
+// TestAFullDiskAtRestartFailsOnlyTheFirstRecord pins that a file an earlier
+// process left in the middle of a line opens even when the disk is still
+// full: the first record fails having written nothing, and the next one,
+// once there is space, ends the partial line and stays whole.
+func TestAFullDiskAtRestartFailsOnlyTheFirstRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const fragment = `{"audit_id":"rec_torn"`
+	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	s := New(f, Origin{})
+	s.dest.w = emptyFailingWriter{}
+	if err := s.Record(t.Context(), decisionForTest()); !errors.Is(err, ErrNotWritten) {
+		t.Fatalf("record on a full disk = %v, want ErrNotWritten", err)
+	}
+	s.dest.w = f
+	if err := s.Record(t.Context(), decisionForTest()); err != nil {
+		t.Fatalf("record once there is space: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != 2 || lines[0] != fragment || !json.Valid([]byte(lines[1])) {
+		t.Fatalf("audit file = %q, want the fragment as it was and the record on its own line", b)
 	}
 }
 

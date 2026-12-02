@@ -91,6 +91,21 @@ func TestARestartAfterATornWriteStartsANewLine(t *testing.T) {
 	}
 }
 
+// TestOpeningAnAuditFileWritesNothing pins that opening a file an earlier
+// process left in the middle of a line leaves it as it is until a record is
+// written: the newline that ends the partial line comes with that record.
+func TestOpeningAnAuditFileWritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const fragment = `{"audit_id":"rec_torn"`
+	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openAndRecord(t, path)
+	if b, err := os.ReadFile(path); err != nil || string(b) != fragment {
+		t.Fatalf("audit file = %q, %v; want the fragment unchanged", b, err)
+	}
+}
+
 // TestARestartAfterAWholeRecordAddsNoBlankLine pins that reopening a file
 // that ends in a newline, or is empty, adds no blank line.
 func TestARestartAfterAWholeRecordAddsNoBlankLine(t *testing.T) {
