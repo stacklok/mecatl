@@ -28,6 +28,8 @@ func TestNewServerRefusalKeepsOnlyKnownCodes(t *testing.T) {
 		{"invalid_request", "sub_id_missing", ServerRefusal{400, "invalid_request", "sub_id_missing"}},
 		{"invalid_request", "dpop_not_supported", ServerRefusal{400, "invalid_request", "dpop_not_supported"}},
 		{"invalid_grant", "bound_elapsed", ServerRefusal{400, "invalid_grant", "bound_elapsed"}},
+		{"invalid_request", "schedule_ended", ServerRefusal{400, "invalid_request", "schedule_ended"}},
+		{"invalid_request", "setup_required", ServerRefusal{400, "invalid_request", "setup_required"}},
 		{"invalid_request", "the token eyJhbGciOi.x.y was refused", ServerRefusal{400, "invalid_request", "unknown"}},
 		{"eyJhbGciOi.x.y", "Session_Closed", ServerRefusal{400, "unknown", "unknown"}},
 		{"access_denied", "", ServerRefusal{400, "access_denied", ""}},

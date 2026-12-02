@@ -176,26 +176,48 @@ type ToolListServer struct {
 	Tools  []string
 }
 
+// NewToolList returns the tool list of servers, each with its tools, so a
+// list from Servers can be rebuilt outside the package: NewToolList(
+// l.Servers()...) lists what l does. A server listed twice gets the union
+// of its tools. As in NewCeiling, server names are trimmed and a blank one
+// is ignored, and tool names are kept exactly, an empty one ignored; a
+// server left with no tool is not on the list.
+func NewToolList(servers ...ToolListServer) ToolList {
+	l := ToolList{servers: map[string]map[string]struct{}{}}
+	for _, s := range servers {
+		name := strings.TrimSpace(s.Server)
+		if name == "" {
+			continue
+		}
+		for _, tool := range s.Tools {
+			if tool == "" {
+				continue
+			}
+			if l.servers[name] == nil {
+				l.servers[name] = map[string]struct{}{}
+			}
+			l.servers[name][tool] = struct{}{}
+		}
+	}
+	return l
+}
+
 // scheduleTools returns a schedule's ceiling and tool list from the
 // definition's ceiling and the tools each server listed at setup, by their
 // name on the server: the tool list keeps the listed tools the ceiling
 // allows, and the ceiling is narrowed to the servers left with at least one.
 func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
-	l := ToolList{servers: map[string]map[string]struct{}{}}
-	var kept []CeilingServer
+	var kept []ToolListServer
+	var keptServers []CeilingServer
 	for server, tools := range listed {
-		for _, tool := range tools {
-			if !ceiling.Allows(server, tool) {
-				continue
-			}
-			if l.servers[server] == nil {
-				l.servers[server] = map[string]struct{}{}
-				kept = append(kept, CeilingServer{Server: server})
-			}
-			l.servers[server][tool] = struct{}{}
+		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !ceiling.Allows(server, tool) })
+		if len(allowed) == 0 {
+			continue
 		}
+		kept = append(kept, ToolListServer{Server: server, Tools: allowed})
+		keptServers = append(keptServers, CeilingServer{Server: server})
 	}
-	return ceiling.intersect(NewCeiling(kept...)), l
+	return ceiling.intersect(NewCeiling(keptServers...)), NewToolList(kept...)
 }
 
 // Servers returns l's servers, sorted, each with its tools sorted.

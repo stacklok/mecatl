@@ -179,4 +179,27 @@ func TestScheduleToolsKeepWhatTheCeilingAllows(t *testing.T) {
 	if got := (ToolList{}).String(); got != "none" || (ToolList{}).Allows("github", "list_issues") {
 		t.Fatalf("the zero tool list prints %q or allows a call", got)
 	}
+
+	// A tool is listed for its server only, not for another that lists
+	// other tools.
+	_, perServer := scheduleTools(NewCeiling(CeilingServer{Server: "github"}, CeilingServer{Server: "calendar"}), map[string][]string{
+		"github": {"pull_request_read"}, "calendar": {"list_events"},
+	})
+	if perServer.Allows("calendar", "pull_request_read") || perServer.Allows("github", "list_events") ||
+		!perServer.Allows("github", "pull_request_read") || !perServer.Allows("calendar", "list_events") {
+		t.Fatalf("tool list %s allows a tool on a server that did not list it", perServer)
+	}
+}
+
+// TestNewToolListNormalizes: NewToolList merges a server listed twice and
+// ignores blank names and servers left with no tool. Its round trip through
+// Servers is TestScheduleSetupKeepsTheListedTools'.
+func TestNewToolListNormalizes(t *testing.T) {
+	got := NewToolList(
+		ToolListServer{Server: " github ", Tools: []string{"list_issues"}}, ToolListServer{Server: "github", Tools: []string{"create_issue", ""}},
+		ToolListServer{Server: "", Tools: []string{"read"}}, ToolListServer{Server: "calendar"},
+	)
+	if got.String() != "github=create_issue,list_issues" {
+		t.Fatalf("NewToolList = %s, want github's two tools only", got)
+	}
 }

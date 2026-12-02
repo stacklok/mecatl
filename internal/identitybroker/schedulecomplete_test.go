@@ -2,6 +2,7 @@ package identitybroker_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -111,6 +112,10 @@ func TestScheduleSetupKeepsTheListedTools(t *testing.T) {
 	}
 	if s := f.schedule(t); s.Grant == nil || s.Grant.Tools.String() != want {
 		t.Fatalf("schedule = %+v, want the tool list stored", s)
+	}
+	// A client outside the package rebuilds the tool list it was returned.
+	if rebuilt := identitybroker.NewToolList(done.Tools.Servers()...); !reflect.DeepEqual(rebuilt, done.Tools) {
+		t.Fatalf("NewToolList(%s.Servers()...) = %s, want the same list", done.Tools, rebuilt)
 	}
 }
 

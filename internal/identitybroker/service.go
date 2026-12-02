@@ -331,7 +331,10 @@ type Service interface {
 	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
 	// RevokeSchedule drops a schedule's stored grant and pending setup, so
 	// no new run uses them, and closes the pending setup's listing session;
-	// runs already open keep their own refresh tokens.
+	// runs already open keep their own refresh tokens. A revocation without
+	// a deletion does not stop a setup whose AS-1 exchange began before it:
+	// that setup can still complete and store its grant, the owner's last
+	// action winning.
 	// For a deleted schedule it also marks the schedule ended, so a setup
 	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
 	// succeeds whatever the broker holds for the schedule, and is recorded
@@ -1058,15 +1061,32 @@ type CompleteScheduleSetupRequest struct {
 	ListedTools map[string][]string
 }
 
+// MaxListedServers, MaxListedToolsPerServer, and MaxListedToolNameBytes bound
+// a CompleteScheduleSetupRequest's ListedTools, which come from upstream MCP
+// servers and are held for the schedule and recorded at each of its runs'
+// opens, so a record stays small. A request over a bound is refused, never
+// truncated, since a truncated list would narrow what the owner consented to.
+const (
+	MaxListedServers        = 64
+	MaxListedToolsPerServer = 512
+	MaxListedToolNameBytes  = 128
+)
+
 // Validate reports whether r is well formed. The error is an *Error with
 // CodeInvalidArgument.
 func (r CompleteScheduleSetupRequest) Validate() error {
 	if err := requireIDs("schedule", r.ScheduleID, "setup", r.SetupID); err != nil {
 		return err
 	}
+	if len(r.ListedTools) > MaxListedServers {
+		return invalid(fmt.Sprintf("at most %d servers can be listed", MaxListedServers))
+	}
 	for server, tools := range r.ListedTools {
 		if !isToken(server) || slices.ContainsFunc(tools, func(tool string) bool { return !isToken(tool) }) {
 			return invalid("listed server and tool names must be non-empty printable text without spaces")
+		}
+		if len(tools) > MaxListedToolsPerServer || slices.ContainsFunc(tools, func(tool string) bool { return len(tool) > MaxListedToolNameBytes }) {
+			return invalid(fmt.Sprintf("a server can list at most %d tools, each named in at most %d bytes", MaxListedToolsPerServer, MaxListedToolNameBytes))
 		}
 	}
 	return r.Owner.validate()
