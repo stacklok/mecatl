@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
@@ -49,12 +48,7 @@ func TestSIGHUPReopensTheAuditFile(t *testing.T) {
 	if err := os.Rename(path, moved); err != nil {
 		t.Fatal(err)
 	}
-	hangup()
-	select {
-	case <-reopened:
-	case <-time.After(10 * time.Second):
-		t.Fatal("SIGHUP did not reopen the audit file")
-	}
+	hangupAndWait(t, reopened)
 	if _, err := f.Write([]byte("{\"n\":2}\n")); err != nil {
 		t.Fatal(err)
 	}

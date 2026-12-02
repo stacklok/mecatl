@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
@@ -204,5 +205,33 @@ func TestAGatewayAuditFileLinkedToTheBrokersIsRefused(t *testing.T) {
 		if err == nil {
 			audit.close()
 		}
+	}
+}
+
+// TestReopenIdentityBrokerAuditReportsTheGateway pins that the reopen asks
+// the broker's file to reopen, then reopens the gateway's, reporting a
+// gateway file that cannot be reopened as a warning, and that without a
+// bundled MCP broker it reopens the broker's file alone.
+func TestReopenIdentityBrokerAuditReportsTheGateway(t *testing.T) {
+	var order []string
+	broker := func() { order = append(order, "broker") }
+	gatewayErr := errors.New("open audit-gateway.jsonl: permission denied")
+	diag := &lockedDiag{}
+	reopenIdentityBrokerAudit(broker, func() error {
+		order = append(order, "gateway")
+		return gatewayErr
+	}, diag)()
+	if !slices.Equal(order, []string{"broker", "gateway"}) {
+		t.Fatalf("reopened %v, want the broker's file then the gateway's", order)
+	}
+	warnings := diag.find("identity broker gateway audit file")
+	if len(warnings) != 1 || diagArg(warnings[0], "err") != gatewayErr.Error() || diag.entries[0].level != port.LevelWarn {
+		t.Fatalf("diagnostics %+v, want one warning naming the gateway's error", diag.entries)
+	}
+
+	order = nil
+	reopenIdentityBrokerAudit(broker, nil, diag)()
+	if !slices.Equal(order, []string{"broker"}) {
+		t.Fatalf("reopened %v without a bundled MCP broker, want the broker's file alone", order)
 	}
 }

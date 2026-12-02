@@ -412,12 +412,7 @@ func TestTheGatewayAuditFileIsUnaffectedByBrokerRotation(t *testing.T) {
 			}
 		}
 	}
-	gatewayCalls := 0
-	for _, ev := range readAuditFile(t, gatewayAuditFile(d.auditFile)) {
-		if ev.Component == "vmcp-server" && ev.Type == "mcp_tool_call" {
-			gatewayCalls++
-		}
-	}
+	gatewayCalls := gatewayToolCalls(readAuditFile(t, gatewayAuditFile(d.auditFile)))
 	if decisions != 2 || gatewayCalls != 2 {
 		t.Fatalf("%d decisions in the broker's files and %d gateway tool-call events in the gateway's, want two of each", decisions, gatewayCalls)
 	}
