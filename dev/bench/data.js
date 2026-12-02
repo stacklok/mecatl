@@ -430352,6 +430352,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796231749368,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3aabb75bee0ef5e7d34e0bb7431d6a3e0ccfa94e",
+          "message": "feat(deploy): sign in once in the idbroker Kind profile (#3107)\n\nCo-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T19:02:56Z",
+          "tree_id": "251aeddf9ddc8b7b405d6fa37d5b9623d76968d5",
+          "url": "https://github.com/stacklok/mecatl/commit/3aabb75bee0ef5e7d34e0bb7431d6a3e0ccfa94e"
+        },
+        "date": 1796238959087,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -620532,6 +620566,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796238954169,
+  "lastUpdate": 1796238961328,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
