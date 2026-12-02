@@ -428920,6 +428920,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796202150575,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "693b3dcf8f622866cffa588be2ca02743946a81a",
+          "message": "feat(executioncontroller): declare workspace retention on revisions (#3054)\n\nTemplate revisions accept `workspaceRetention` (`Retain` or `Delete`),\noutside `CanonicalTemplateRevision` so digests are unchanged. An\nabsent value means `Retain`. `Profiles.retainsWorkspace` fails safe:\na missing, revoked, or digest-mismatched revision retains.\n\nThe administrator admission checks move into subject-less\n`admitLifecycle` and `admitRetiredDeletion` for later reconciler use;\nadministrator behavior is unchanged and nothing triggers\nautomatically yet.\n\n`deploy/execution-templates` and the chart schema accept the field.\nThe tool, including `-validate`, rejects an explicit empty value.\n\nCloses: #3037",
+          "timestamp": "2026-12-02T15:18:06+01:00",
+          "tree_id": "3eed3c69506b1901c9a04dd822287f1b2bfc8236",
+          "url": "https://github.com/stacklok/mecatl/commit/693b3dcf8f622866cffa588be2ca02743946a81a"
+        },
+        "date": 1796221841340,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -618488,6 +618522,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796221836102,
+  "lastUpdate": 1796221842172,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
