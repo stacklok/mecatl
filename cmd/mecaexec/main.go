@@ -1,5 +1,5 @@
 // Command mecaexec drives an executor's Files and Commands services through
-// executorclient, for manual testing.
+// internal/executor/client, for manual testing.
 package main
 
 import (
@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/executorrpc/executorclient"
+	"github.com/stacklok/mecatl/internal/executor/client"
 )
 
 const usage = `usage: mecaexec [flags] <op> [args]
@@ -110,27 +110,27 @@ func run(ctx context.Context, cfg config, args []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	conn, err := executorclient.NewClient(cfg.addr, creds)
+	conn, err := client.NewClient(cfg.addr, creds)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = conn.Close() }()
-	opts := []executorclient.Option{
-		executorclient.WithMaxFileBytes(cfg.maxFileBytes),
-		executorclient.WithMaxOutputBytes(cfg.maxOutputBytes),
-		executorclient.WithFileCallTimeout(cfg.fileTimeout),
+	opts := []client.Option{
+		client.WithMaxFileBytes(cfg.maxFileBytes),
+		client.WithMaxOutputBytes(cfg.maxOutputBytes),
+		client.WithFileCallTimeout(cfg.fileTimeout),
 	}
 	if args[0] == "run" {
 		if len(args) != 2 {
 			return 2, errors.New("run takes one COMMAND argument")
 		}
-		return runCommand(ctx, executorclient.NewRunner(conn, cfg.root, nil, opts...), args[1])
+		return runCommand(ctx, client.NewRunner(conn, cfg.root, nil, opts...), args[1])
 	}
-	ws := executorclient.NewWorkspace(conn, cfg.root, nil, opts...)
+	ws := client.NewWorkspace(conn, cfg.root, nil, opts...)
 	return 0, fileOp(ctx, ws, args[0], args[1:])
 }
 
-func runCommand(ctx context.Context, r *executorclient.Runner, command string) (int, error) {
+func runCommand(ctx context.Context, r *client.Runner, command string) (int, error) {
 	res, err := r.Run(ctx, command)
 	_, _ = io.WriteString(os.Stdout, res.Stdout)
 	_, _ = io.WriteString(os.Stderr, res.Stderr)
@@ -141,7 +141,7 @@ func runCommand(ctx context.Context, r *executorclient.Runner, command string) (
 	return res.ExitCode, nil
 }
 
-func fileOp(ctx context.Context, ws *executorclient.Workspace, op string, args []string) error {
+func fileOp(ctx context.Context, ws *client.Workspace, op string, args []string) error {
 	arity := map[string][]int{
 		"stat": {1}, "read": {1}, "ls": {0, 1}, "create": {1}, "replace": {1},
 		"replace-stale": {1}, "glob": {1}, "grep": {1, 2}, "rm": {1}, "mv": {2}, "cp": {2},
@@ -174,7 +174,7 @@ func fileOp(ctx context.Context, ws *executorclient.Workspace, op string, args [
 	return query(ctx, ws, op, args)
 }
 
-func query(ctx context.Context, ws *executorclient.Workspace, op string, args []string) error {
+func query(ctx context.Context, ws *client.Workspace, op string, args []string) error {
 	switch op {
 	case "stat":
 		info, err := ws.Stat(ctx, args[0])
@@ -226,7 +226,7 @@ func query(ctx context.Context, ws *executorclient.Workspace, op string, args []
 
 // replace with stale first replaces the file once, then retries with the
 // version read before it, which the executor must refuse.
-func replace(ctx context.Context, ws *executorclient.Workspace, path string, stale bool) error {
+func replace(ctx context.Context, ws *client.Workspace, path string, stale bool) error {
 	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -255,11 +255,11 @@ func printInfo(info tool.FileInfo) {
 func classify(err error) string {
 	var mismatch *tool.VersionMismatchError
 	switch {
-	case errors.Is(err, executorclient.ErrOutcomeUnknown):
+	case errors.Is(err, client.ErrOutcomeUnknown):
 		return "outcome-unknown"
-	case errors.Is(err, executorclient.ErrLimitExceeded):
+	case errors.Is(err, client.ErrLimitExceeded):
 		return "limit-exceeded"
-	case errors.Is(err, executorclient.ErrStorageTimeout):
+	case errors.Is(err, client.ErrStorageTimeout):
 		return "storage-timeout"
 	case errors.Is(err, tool.ErrNoShell):
 		return "no-shell"

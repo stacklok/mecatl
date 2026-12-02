@@ -1727,6 +1727,158 @@ func TestAS2AsksTheCompanyIdPForASilentSignIn(t *testing.T) {
 	}
 }
 
+// useTokenProvider points profile's OAuth endpoints at p.
+func useTokenProvider(profile *ToolHiveProfile, p *as2signin.TokenProvider) {
+	oauth := *profile.OAuth
+	oauth.AuthorizationEndpoint, oauth.TokenEndpoint = p.AuthorizationEndpoint, p.TokenEndpoint
+	profile.OAuth = &oauth
+}
+
+// twoProviderAS2 is how startTwoProviderAS2Site sets AS-2 up.
+type twoProviderAS2 struct {
+	// gatewayCalls makes the gateway carry both backends' calls.
+	gatewayCalls bool
+	// untrusted drops AS-2's trust in AS-1, and with it the company IdP's
+	// leg.
+	untrusted bool
+}
+
+// startTwoProviderAS2Site starts an AS-2 site, trusting as1 unless
+// setup.untrusted, whose sign-in chain is the company IdP, then first's
+// provider ("private"), then second's ("second").
+func startTwoProviderAS2Site(t *testing.T, as1 trustedAS1, first, second *as2signin.TokenProvider, setup twoProviderAS2) *as2Site {
+	t.Helper()
+	site := startAS2Site(t, as1, newAS2BrokerClient(t).config, func(c *ToolHiveConfig) {
+		profile := staticProtectedProfile("second")
+		useTokenProvider(&c.Profiles[0], first)
+		useTokenProvider(&profile, second)
+		c.Profiles = append(c.Profiles, profile)
+		if setup.gatewayCalls {
+			auth := &fakeAuthorizer{}
+			c.GatewayCalls = &GatewayCalls{Authorizer: auth, Reporter: auth, Credentials: &fakeCredentials{}, Servers: []string{"private", "second"}}
+			c.EmbeddedGatewayClient = func(http.Handler, string) (*http.Client, error) { return &http.Client{}, nil }
+		}
+		if setup.untrusted {
+			c.AS1Trust = nil
+		}
+	}, toolHiveProcessOptions{})
+	want := []string{as2CompanyIdPUpstream, "private", "second"}
+	if setup.untrusted {
+		want = want[1:]
+	}
+	if got := upstreamNames(site.Process); !slices.Equal(got, want) {
+		t.Fatalf("AS-2's upstreams = %v, want %v", got, want)
+	}
+	return site
+}
+
+// TestAS2SkipsAFailedProviderLegAtSignIn: with AS-2's trust in AS-1 and the
+// gateway carrying the protected calls, the company IdP leads the sign-in's
+// chain and two providers follow it. When the user cancels the first
+// provider's consent (access_denied), AS-2 skips that leg, goes on to the
+// second provider, and completes the sign-in with a code: it stores the
+// second provider's credential and none for the cancelled one. A failure
+// on the company IdP's leg still fails the sign-in, before any provider is
+// reached.
+func TestAS2SkipsAFailedProviderLegAtSignIn(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	cancelled, connected := as2signin.NewTokenProvider(t, time.Hour), as2signin.NewTokenProvider(t, time.Hour)
+	site := startTwoProviderAS2Site(t, as1, cancelled, connected, twoProviderAS2{gatewayCalls: true})
+
+	// The company IdP refuses a user it does not know: the sign-in fails,
+	// and no provider is reached.
+	if back := as2signin.Authorize(t, as1.a.Harness, site.mux, site.AS2.Issuer, site.AS2.Resource, "mallory"); back.Get("error") != "access_denied" || back.Has("code") {
+		t.Fatalf("sign-in refused at the company IdP returned %v, want access_denied and no code", back)
+	}
+	if cancelled.Authorizations() != 0 || connected.Authorizations() != 0 {
+		t.Fatal("a sign-in refused at the company IdP reached a provider")
+	}
+
+	cancelled.Deny()
+	site.signIn(t, identityharness.Alice)
+	if n := cancelled.Authorizations(); n != 1 || cancelled.LastIssued() != "" {
+		t.Fatalf("the sign-in asked the cancelled provider %d times, got token %q; want one cancelled authorization", n, cancelled.LastIssued())
+	}
+	alice := site.userOf(t, identityharness.Alice)
+	providers := site.construction.providerByBackend
+	if _, err := site.store.GetUpstreamTokens(t.Context(), userRow(alice), providers["private"]); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("the cancelled provider's credential: %v; want none stored", err)
+	}
+	row, err := site.store.GetUpstreamTokens(t.Context(), userRow(alice), providers["second"])
+	if err != nil || row.AccessToken == "" || row.AccessToken != connected.LastIssued() {
+		t.Fatalf("the second provider's credential = %+v, %v; want the token it issued at the sign-in", row, err)
+	}
+}
+
+// TestAS2KeepsTheDeadCredentialOfASkippedProvider: Alice connected both
+// providers; the first one's token then expires and its refresh token is
+// refused, so her next sign-in asks that provider again. She cancels it:
+// AS-2 skips the leg, completes the sign-in, and keeps the dead credential
+// as it was, which is what the gateway's calls to that backend then read.
+func TestAS2KeepsTheDeadCredentialOfASkippedProvider(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	dying, live := as2signin.NewTokenProvider(t, time.Second), as2signin.NewTokenProvider(t, time.Hour)
+	site := startTwoProviderAS2Site(t, as1, dying, live, twoProviderAS2{gatewayCalls: true})
+	site.signIn(t, identityharness.Alice)
+	alice, provider := site.userOf(t, identityharness.Alice), site.construction.providerByBackend["private"]
+	before, err := site.store.GetUpstreamTokens(t.Context(), userRow(alice), provider)
+	if err != nil || before.AccessToken != dying.LastIssued() {
+		t.Fatalf("the first provider's credential after the first sign-in = %+v, %v; want the token it issued", before, err)
+	}
+	dying.RevokeRefreshTokens()
+	time.Sleep(time.Until(before.ExpiresAt) + 100*time.Millisecond)
+
+	dying.Deny()
+	site.signIn(t, identityharness.Alice)
+	if dying.Authorizations() != 2 || dying.RefusedRefreshes() == 0 || live.Authorizations() != 1 {
+		t.Fatalf("the second sign-in: the dead provider was asked %d times with %d refused refreshes, the live one %d times; want it asked again after a refused refresh, and the live one not asked again",
+			dying.Authorizations(), dying.RefusedRefreshes(), live.Authorizations())
+	}
+	// The store returns an expired row with ErrExpired.
+	after, err := site.store.GetUpstreamTokens(t.Context(), userRow(alice), provider)
+	if !errors.Is(err, storage.ErrExpired) || after == nil || after.AccessToken != before.AccessToken || after.RefreshToken != before.RefreshToken {
+		t.Fatalf("the skipped provider's credential after the second sign-in = %+v, %v; want the dead one kept, expired", after, err)
+	}
+}
+
+// TestAS2KeepsAFailedProviderLegFatalWithoutAS1Trust: without AS-2's trust
+// in AS-1 there is no company IdP leg, so the first provider is the leg
+// that signs the user in, and a cancelled provider after it still fails
+// the sign-in.
+func TestAS2KeepsAFailedProviderLegFatalWithoutAS1Trust(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	first, cancelled := as2signin.NewTokenProvider(t, time.Hour), as2signin.NewTokenProvider(t, time.Hour)
+	site := startTwoProviderAS2Site(t, as1, first, cancelled, twoProviderAS2{gatewayCalls: true, untrusted: true})
+	cancelled.Deny()
+	back := as2signin.Authorize(t, as1.a.Harness, site.mux, site.AS2.Issuer, site.AS2.Resource, identityharness.Alice)
+	as1.a.Harness.IdP.ClearSignInNextAs() // no company IdP leg took the selection
+	if back.Get("error") != "access_denied" || back.Has("code") {
+		t.Fatalf("sign-in with a cancelled second provider returned %v, want access_denied and no code", back)
+	}
+	if first.Authorizations() != 1 || cancelled.Authorizations() != 1 {
+		t.Fatalf("the sign-in asked the providers %d and %d times, want once each", first.Authorizations(), cancelled.Authorizations())
+	}
+}
+
+// TestAS2KeepsAFailedProviderLegFatalWithoutGatewayCalls: with AS-2's trust
+// in AS-1 but no gateway carrying the protected calls, they run with the MCP
+// broker's own sign-in at AS-2, whose token a provider credential that can
+// no longer be refreshed would make unusable for every call. So a cancelled
+// provider still fails the sign-in there, and the provider after it is
+// never reached.
+func TestAS2KeepsAFailedProviderLegFatalWithoutGatewayCalls(t *testing.T) {
+	as1 := startTrustedAS1(t)
+	cancelled, connected := as2signin.NewTokenProvider(t, time.Hour), as2signin.NewTokenProvider(t, time.Hour)
+	site := startTwoProviderAS2Site(t, as1, cancelled, connected, twoProviderAS2{})
+	cancelled.Deny()
+	if back := as2signin.Authorize(t, as1.a.Harness, site.mux, site.AS2.Issuer, site.AS2.Resource, identityharness.Alice); back.Get("error") != "access_denied" || back.Has("code") {
+		t.Fatalf("sign-in with a cancelled provider returned %v, want access_denied and no code", back)
+	}
+	if cancelled.Authorizations() != 1 || connected.Authorizations() != 0 {
+		t.Fatalf("the sign-in asked the cancelled provider %d times and the next %d times; want once, then never", cancelled.Authorizations(), connected.Authorizations())
+	}
+}
+
 // TestAS2PassesTheCompanyIdPConfigurationToToolHive: the trust's company IdP
 // reaches ToolHive's upstream configuration as it is, a non-default subject
 // claim included, with no forced prompt or max_age and ToolHive's default

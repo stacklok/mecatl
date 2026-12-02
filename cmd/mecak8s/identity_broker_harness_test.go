@@ -313,7 +313,9 @@ const (
 // gatewaySettings declares the protected calendar route the gateway routes,
 // in broker mode, the way an operator configures mecak8s's MCP servers, with
 // the embedded gateway's signing key at gatewaySigningKeyPlaceholder. The
-// upstream is never dialled: the vMCP holds no upstream token for it.
+// upstream is never dialled: the vMCP holds no upstream token for it. The
+// calendar entry stays last: gatewayRouteSettings copies it, to the end, for
+// each further route.
 const gatewaySettings = `mcp:
   mode: broker
   broker:
@@ -861,9 +863,19 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 
 // gatewayHost is the gateway's host when a test serves it itself, on
 // loopback TLS: origin is its https origin. The MCP broker never reaches it:
-// the connect link's callback redeems nothing.
+// the connect link's callback redeems nothing. routes are protected routes
+// beside calendar, by name, declared after it as calendar is and served by
+// their own provider and backend; the gateway entry routes them too.
 type gatewayHost struct {
 	origin string
+	routes map[string]*connectedCalendar
+}
+
+// gatewayRouteSettings is the settings of a protected route named name,
+// declared as gatewaySettings declares calendar, to follow it in the list.
+func gatewayRouteSettings(name string) string {
+	calendar := gatewaySettings[strings.Index(gatewaySettings, "    - name: calendar\n"):]
+	return strings.ReplaceAll(calendar, "calendar", name)
 }
 
 // serveGatewayIdentityBrokerAt is serveGatewayIdentityBrokerWith with the
@@ -875,9 +887,17 @@ type gatewayHost struct {
 func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings string, extraArgs []string, edit func(*app.Config), calendar *connectedCalendar) *gatewayServe {
 	t.Helper()
 	as2Issuer, resource, callbackURL, subjectClaim := gatewayAS2Issuer, gatewayResource, gatewayCallbackURL, ""
+	servers, routeSettings, served := []string{"calendar"}, "", map[string]*connectedCalendar{}
+	if calendar != nil {
+		served["calendar"] = calendar
+	}
 	if host != nil {
+		maps.Copy(served, host.routes)
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
 		resource, subjectClaim = as2Issuer+"/mcp", "oid"
+		for _, name := range slices.Sorted(maps.Keys(host.routes)) {
+			servers, routeSettings = append(servers, name), routeSettings+gatewayRouteSettings(name)
+		}
 	}
 	h := identityharness.New(t)
 	issueIDJAGs := as1servertest.IssueIDJAGs(brokerTrustDomain, as2Issuer, resource)
@@ -903,7 +923,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	settings := filepath.Join(t.TempDir(), "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(t.TempDir(), "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
 	gatewayed := strings.Replace(strings.Replace(gatewaySettings, gatewaySigningKeyPlaceholder, signingKey, 1), gatewayCallbackURL, callbackURL, 1)
-	if err := os.WriteFile(settings, []byte(gatewayed+extraSettings), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(gatewayed+routeSettings+extraSettings), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	caFile := h.WriteCACert(t, t.TempDir())
@@ -917,13 +937,13 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
-		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, "calendar")},
+		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, servers...)},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
 			cfg.IdentityBrokerAuditFile = gw.auditFile
 			cfg.MCPBrokerTestSeam = mcpbrokertest.SignInSeam()
-			if calendar != nil {
-				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, calendar: calendar}
+			if len(served) != 0 {
+				cfg.MCPAuthorityLoader = calendarAuthorityLoader{inner: cfg.MCPAuthorityLoader, routes: served}
 			}
 			if edit != nil {
 				edit(cfg)
@@ -933,17 +953,17 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	// AS-2 resolves only users signed in at it. Without calendar, Alice
 	// signs in through the company IdP only, so AS-2 holds no calendar
 	// credential for her and the calendar's provider is never contacted.
-	mux := http.NewServeMux()
-	if err := built.MountMCPBrokerHandlers(mux); err != nil {
-		t.Fatalf("MountMCPBrokerHandlers: %v", err)
-	}
-	switch {
-	case host != nil:
-		// Alice has never signed in at AS-2.
-	case calendar != nil:
-		as2signin.SignIn(t, h, mux, as2Issuer, resource, identityharness.Alice)
-	default:
-		as2signin.SignInAtCompanyIdP(t, h, mux, as2Issuer, resource, identityharness.Alice)
+	// With host, Alice has never signed in at AS-2.
+	if host == nil {
+		mux := http.NewServeMux()
+		if err := built.MountMCPBrokerHandlers(mux); err != nil {
+			t.Fatalf("MountMCPBrokerHandlers: %v", err)
+		}
+		if calendar != nil {
+			as2signin.SignIn(t, h, mux, as2Issuer, resource, identityharness.Alice)
+		} else {
+			as2signin.SignInAtCompanyIdP(t, h, mux, as2Issuer, resource, identityharness.Alice)
+		}
 	}
 	gw.api, gw.built, gw.as1, gw.alice = api, built, faults, alice.Value()
 	return gw
@@ -1309,10 +1329,26 @@ func TestIdentityBrokerSessionToolCallThroughGateway(t *testing.T) {
 	}
 }
 
-// promptApprovingAsks prompts the session over the streaming prompt endpoint
-// with token and allows each permission ask once, after beforeApprove when
-// set, until the run ends. It returns the number of asks.
+// promptApprovingAsks is promptStreamingResults without the tool results.
 func promptApprovingAsks(t *testing.T, api, token, id, text string, beforeApprove func()) int {
+	t.Helper()
+	asks, _ := promptStreamingResults(t, api, token, id, text, beforeApprove)
+	return asks
+}
+
+// streamedToolResult is a tool result as the streaming prompt endpoint sends
+// it to the client, in a tool.result event.
+type streamedToolResult struct {
+	CallID  session.ToolCallID `json:"call_id"`
+	Content string             `json:"content"`
+	IsError bool               `json:"is_error"`
+}
+
+// promptStreamingResults prompts the session over the streaming prompt
+// endpoint with token and allows each permission ask once, after
+// beforeApprove when set, until the run ends. It returns the number of asks
+// and the tool results the prompt's stream carried, by call id.
+func promptStreamingResults(t *testing.T, api, token, id, text string, beforeApprove func()) (int, map[session.ToolCallID]streamedToolResult) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -1331,7 +1367,7 @@ func promptApprovingAsks(t *testing.T, api, token, id, text string, beforeApprov
 		raw, _ := io.ReadAll(resp.Body)
 		t.Fatalf("prompt: status %d: %s", resp.StatusCode, raw)
 	}
-	asks := 0
+	asks, results := 0, map[session.ToolCallID]streamedToolResult{}
 	scanner := bufio.NewScanner(resp.Body)
 	// An event carries a tool call's arguments, up to a few MiB for a
 	// gateway call at the MCP broker's cap.
@@ -1347,8 +1383,16 @@ func promptApprovingAsks(t *testing.T, api, token, id, text string, beforeApprov
 			Ask   struct {
 				AskID string `json:"ask_id"`
 			} `json:"ask"`
+			ToolResult *streamedToolResult `json:"tool_result"`
 		}
-		if json.Unmarshal([]byte(data), &ev) != nil || ev.Type != string(session.EvPermissionAsk) {
+		if json.Unmarshal([]byte(data), &ev) != nil {
+			continue
+		}
+		if ev.Type == string(session.EvToolResult) && ev.ToolResult != nil {
+			results[ev.ToolResult.CallID] = *ev.ToolResult
+			continue
+		}
+		if ev.Type != string(session.EvPermissionAsk) {
 			continue
 		}
 		asks++
@@ -1366,7 +1410,7 @@ func promptApprovingAsks(t *testing.T, api, token, id, text string, beforeApprov
 	if err := scanner.Err(); err != nil {
 		t.Fatalf("read the prompt's events: %v", err)
 	}
-	return asks
+	return asks, results
 }
 
 // gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics.

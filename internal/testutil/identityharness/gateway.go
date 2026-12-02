@@ -59,6 +59,8 @@ type Gateway struct {
 	drop        map[string]bool   // servers whose calls drop the connection
 	pad         map[string]int    // bytes added to the result text of calls by server
 	fail        map[string]int    // JSON-RPC error code answering calls by server
+	toolError   map[string]string // tool error text answering calls by server
+	refuse      map[string]string // call-binding refusal reason answering calls by server
 	sessions    map[string]bool
 	waiting     map[string]chan struct{} // by the ID of an open elicitation request
 	elicitCount int
@@ -94,13 +96,15 @@ type GatewayCall struct {
 func (*Harness) StartGateway(t testing.TB) *Gateway {
 	t.Helper()
 	g := &Gateway{
-		missing:  make(map[string]string),
-		elicit:   make(map[string]bool),
-		drop:     make(map[string]bool),
-		pad:      make(map[string]int),
-		fail:     make(map[string]int),
-		sessions: make(map[string]bool),
-		waiting:  make(map[string]chan struct{}),
+		missing:   make(map[string]string),
+		elicit:    make(map[string]bool),
+		drop:      make(map[string]bool),
+		pad:       make(map[string]int),
+		fail:      make(map[string]int),
+		toolError: make(map[string]string),
+		refuse:    make(map[string]string),
+		sessions:  make(map[string]bool),
+		waiting:   make(map[string]chan struct{}),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+GatewayMCPPath, g.serve)
@@ -165,6 +169,23 @@ func (g *Gateway) FailCalls(server string, code int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.fail[server] = code
+}
+
+// ToolErrorCalls answers each tools/call on server with a tool error result
+// whose text is text, as the vMCP answers a call it ran and failed.
+func (g *Gateway) ToolErrorCalls(server, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.toolError[server] = text
+}
+
+// RefuseCalls answers each tools/call on server with 403 and a JSON-RPC error
+// of code 403 naming reason in its data, as ToolHive's call binding refuses a
+// call before running it.
+func (g *Gateway) RefuseCalls(server, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuse[server] = reason
 }
 
 // ForgetSessions ends every open session, so the next request on one gets 404.
@@ -238,6 +259,8 @@ func (g *Gateway) answerRequest(w http.ResponseWriter, r *http.Request, call Gat
 	connectURL, missing := g.missing[server]
 	elicit, drop, pad := g.elicit[server], g.drop[server], g.pad[server]
 	failCode, fail := g.fail[server]
+	toolErrorText, toolError := g.toolError[server]
+	refuseReason, refuse := g.refuse[server]
 	g.mu.Unlock()
 	reply := map[string]any{"jsonrpc": "2.0", "id": id}
 	switch {
@@ -267,6 +290,12 @@ func (g *Gateway) answerRequest(w http.ResponseWriter, r *http.Request, call Gat
 		}
 	case call.Method == toolsCall && fail:
 		reply["error"] = rpcError{Code: failCode, Message: "call failed"}
+	case call.Method == toolsCall && refuse:
+		reply["error"] = rpcError{Code: http.StatusForbidden, Message: "Forbidden (" + refuseReason + ")", Data: map[string]any{"reason": refuseReason}}
+		g.answer(w, call, http.StatusForbidden, reply)
+		return
+	case call.Method == toolsCall && toolError:
+		reply["result"] = map[string]any{"content": []any{map[string]any{"type": "text", "text": toolErrorText}}, "isError": true}
 	case call.Method == toolsCall && elicit:
 		g.elicitDuringCall(w, r, call, id)
 		return

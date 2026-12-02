@@ -212,6 +212,11 @@ func (g *gatewayCall) run(ctx context.Context) (session.ToolResult, string, erro
 	default:
 		res = mcpadapter.GatewayToolResult(g.call.ID, g.server, g.call.Name, last)
 	}
+	if g.t.route.signIn {
+		if o, ok := signInOutcome(g.server, last, g.r.connectLink()); ok {
+			res, code = o.result(g.call.ID), o.code
+		}
+	}
 	if last.DeclinedRequests > 0 {
 		res = withDeclinedNote(res)
 	}

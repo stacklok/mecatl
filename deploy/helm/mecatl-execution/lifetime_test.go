@@ -22,8 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 const goFixtureRevision = "v1-3ec82c4f18bd7756f1247626978221e5543b03967d4a5cd3364386ce288aee8d"
@@ -83,9 +83,9 @@ func TestChartPolicyIncreasePreservesRecipesAndLedgers(t *testing.T) {
 }
 
 func TestChartTemplateRevisionLifetime(t *testing.T) {
-	spec := executioncontroller.ProfileSpec{Image: "example.invalid/workload@sha256:" + strings.Repeat("a", 64), StorageClass: "standard", StorageSize: "1Gi", CPURequest: "50m", MemoryRequest: "64Mi", CPULimit: "1", MemoryLimit: "512Mi", EphemeralStorageRequest: "64Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "256Mi", RuntimeClassName: "runc", MaxFileBytes: 1024, MaxCommandBytes: 1024, MaxCommandDuration: 5 * time.Minute}
+	spec := provider.ProfileSpec{Image: "example.invalid/workload@sha256:" + strings.Repeat("a", 64), StorageClass: "standard", StorageSize: "1Gi", CPURequest: "50m", MemoryRequest: "64Mi", CPULimit: "1", MemoryLimit: "512Mi", EphemeralStorageRequest: "64Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "256Mi", RuntimeClassName: "runc", MaxFileBytes: 1024, MaxCommandBytes: 1024, MaxCommandDuration: 5 * time.Minute}
 	spec.Capabilities = []string{"filesystem", "foreground-command"}
-	revisionOf := func(s executioncontroller.ProfileSpec) string {
+	revisionOf := func(s provider.ProfileSpec) string {
 		t.Helper()
 		body, err := json.Marshal(s)
 		if err != nil {
@@ -94,7 +94,7 @@ func TestChartTemplateRevisionLifetime(t *testing.T) {
 		sum := sha256.Sum256(append([]byte("mecatl/execution-template/v1\x00"), body...))
 		return "v1-" + hex.EncodeToString(sum[:])
 	}
-	execution := func(s executioncontroller.ProfileSpec) map[string]any {
+	execution := func(s provider.ProfileSpec) map[string]any {
 		return map[string]any{"image": s.Image, "storageClass": s.StorageClass, "storageSize": s.StorageSize, "cpuRequest": s.CPURequest, "memoryRequest": s.MemoryRequest, "cpuLimit": s.CPULimit, "memoryLimit": s.MemoryLimit, "ephemeralStorageRequest": s.EphemeralStorageRequest, "ephemeralStorageLimit": s.EphemeralStorageLimit, "tmpSizeLimit": s.TmpSizeLimit, "runtimeClassName": s.RuntimeClassName, "maxFileBytes": s.MaxFileBytes, "maxCommandBytes": s.MaxCommandBytes, "maxCommandDuration": "5m"}
 	}
 	old := revisionOf(spec)
@@ -218,7 +218,7 @@ func TestChartTemplateRevisionLifetime(t *testing.T) {
 }
 
 func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
-	spec := executioncontroller.ProfileSpec{Image: "example.invalid/workload@sha256:" + strings.Repeat("a", 64), StorageClass: "standard", StorageSize: "1Gi", CPURequest: "50m", MemoryRequest: "64Mi", CPULimit: "1", MemoryLimit: "512Mi", EphemeralStorageRequest: "64Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "256Mi", RuntimeClassName: "runc", MaxFileBytes: 1024, MaxCommandBytes: 1024, MaxCommandDuration: 5 * time.Minute}
+	spec := provider.ProfileSpec{Image: "example.invalid/workload@sha256:" + strings.Repeat("a", 64), StorageClass: "standard", StorageSize: "1Gi", CPURequest: "50m", MemoryRequest: "64Mi", CPULimit: "1", MemoryLimit: "512Mi", EphemeralStorageRequest: "64Mi", EphemeralStorageLimit: "1Gi", TmpSizeLimit: "256Mi", RuntimeClassName: "runc", MaxFileBytes: 1024, MaxCommandBytes: 1024, MaxCommandDuration: 5 * time.Minute}
 	spec.Capabilities = []string{"filesystem", "foreground-command"}
 	revisions := map[string]any{}
 	var first, last, next string
@@ -890,7 +890,7 @@ func TestChartTemplateCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Order does not change the revision, so the published key stays valid.
-	if _, err := executioncontroller.LoadTemplates(path); err != nil {
+	if _, err := provider.LoadTemplates(path); err != nil {
 		t.Fatal(err)
 	}
 	invalid := []string{
@@ -992,7 +992,7 @@ func TestChartExecutorClientCertificateAndTrust(t *testing.T) {
 	spec, _, _ := unstructured.NestedMap(deployment, "spec", "template", "spec")
 	container := spec["containers"].([]any)[0].(map[string]any)
 	args := toStrings(container["args"].([]any))
-	keepalive := executionenv.DefaultExecutorKeepalive()
+	keepalive := kubernetes.DefaultExecutorKeepalive()
 	for _, want := range []string{
 		"--executor-client-tls-directory=/etc/mecatl-execution/executor-client",
 		"--executor-client-uri=spiffe://mecatl.test/provider/executor-client",
@@ -1096,7 +1096,7 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 }
 
 func TestChartExecutorKeepaliveMatchesTheProviderBounds(t *testing.T) {
-	lo, hi := executionenv.MinExecutorKeepalive, executionenv.MaxExecutorKeepalive
+	lo, hi := kubernetes.MinExecutorKeepalive, kubernetes.MaxExecutorKeepalive
 	secs := func(d time.Duration) string { return fmt.Sprintf("%ds", d/time.Second) }
 	mins := func(d time.Duration) string { return fmt.Sprintf("%dm", d/time.Minute) }
 	for value, ok := range map[string]bool{
@@ -1303,7 +1303,7 @@ func TestChartTemplateWorkspaceRetention(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		profiles, err := executioncontroller.LoadTemplates(path)
+		profiles, err := provider.LoadTemplates(path)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 const reviewedRecipe = `recipes:
@@ -68,7 +68,7 @@ func TestOfflineRecipeAuthoring(t *testing.T) {
 			if err := run([]string{"-validate", output}, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			profiles, err := executioncontroller.LoadTemplates(output)
+			profiles, err := provider.LoadTemplates(output)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +162,7 @@ func TestValidateRejectsEmptyRetention(t *testing.T) {
 		if err := os.WriteFile(output, []byte(edited), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := executioncontroller.LoadTemplates(output); err != nil {
+		if _, err := provider.LoadTemplates(output); err != nil {
 			t.Fatalf("%s: loader rejected default: %v", empty, err)
 		}
 		err := run([]string{"-validate", output}, io.Discard)

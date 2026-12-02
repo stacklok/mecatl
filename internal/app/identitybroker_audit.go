@@ -47,21 +47,15 @@ func openIdentityBrokerAudit(cfg Config, config identitybroker.Config) (*auditsi
 	if !filepath.IsAbs(cfg.IdentityBrokerAuditFile) {
 		return nil, nil, errIdentityBrokerAuditFileNotAbsolute
 	}
-	path := filepath.Clean(cfg.IdentityBrokerAuditFile)
-	// Checked before opening too, since opening a FIFO for writing blocks
-	// until something reads it.
-	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
-		return nil, nil, errIdentityBrokerAuditFileNotRegular
+	file, err := auditsink.OpenFile(filepath.Clean(cfg.IdentityBrokerAuditFile))
+	if errors.Is(err, auditsink.ErrNotRegularFile) {
+		return nil, nil, fmt.Errorf("%w: %w", errIdentityBrokerAuditFileNotRegular, err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the identity broker audit file: %w", err)
 	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, nil, errIdentityBrokerAuditFileNotRegular
-	}
-	// An *os.File syncs each record before the sink accepts it.
+	// A File syncs each record before the sink accepts it, and tells it
+	// whether the file ended in a partial line.
 	return auditsink.New(file, origin), func() { _ = file.Close() }, nil
 }
 

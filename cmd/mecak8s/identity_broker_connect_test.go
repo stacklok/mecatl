@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,18 +37,20 @@ const connectCallScript = `{"turns":[
 ]}`
 
 // connectGateway is mecak8s with the real AS-1 and the real embedded AS-2,
-// its gateway's host a loopback TLS server the test serves the MCP broker's
-// handlers on for the browser. The company IdP gives AS-2's registration
-// subs of its own, as Entra ID does (serveGatewayIdentityBrokerAt), so only
-// the identifying claim names a user the same at AS-1 and AS-2. Its calendar route points at a loopback
+// its gateway's host a loopback TLS server in front of mecak8s's HTTP
+// listener, as an ingress terminating TLS is, so the browser reaches the MCP
+// broker's routes through the mux mecak8s serves. The company IdP gives
+// AS-2's registration subs of its own, as Entra ID does
+// (serveGatewayIdentityBrokerAt), so only the identifying claim names a user
+// the same at AS-1 and AS-2. Its calendar route points at a loopback
 // provider and backend (calendarAuthorityLoader); its other stand-ins are
 // listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
 type connectGateway struct {
 	*gatewayServe
 	diag     *gatewayCallDiagnostics
 	provider *as2signin.TokenProvider
-	// host is the gateway's host; browserRoots verify it and the company
-	// IdP.
+	// host is the gateway's host, forwarding to mecak8s's HTTP listener;
+	// browserRoots verify it and the company IdP.
 	host         *httptest.Server
 	browserRoots *x509.CertPool
 	// tokenRequests counts the requests to AS-2's token endpoint the
@@ -58,18 +62,25 @@ type connectGateway struct {
 // script.
 func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	t.Helper()
-	calendar := newConnectedCalendar(t)
+	return serveConnectGatewayWith(t, script, newConnectedCalendar(t), nil)
+}
+
+// serveConnectGatewayWith is serveConnectGateway with the calendar route
+// served by calendar, and the protected routes in routes beside it
+// (gatewayHost.routes).
+func serveConnectGatewayWith(t *testing.T, script string, calendar *connectedCalendar, routes map[string]*connectedCalendar) *connectGateway {
+	t.Helper()
 	g := &connectGateway{diag: &gatewayCallDiagnostics{}, provider: calendar.provider}
 
-	// The gateway's host serves the MCP broker's handlers once mecak8s is
-	// built.
-	var handlers atomic.Pointer[http.ServeMux]
+	// The gateway's host forwards to mecak8s's HTTP listener once mecak8s
+	// serves, keeping the request's Host as an ingress does.
+	var forward atomic.Pointer[httputil.ReverseProxy]
 	g.host = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/mcp/broker/oauth/token" {
 			g.tokenRequests.Add(1)
 		}
-		if mux := handlers.Load(); mux != nil {
-			mux.ServeHTTP(w, r)
+		if proxy := forward.Load(); proxy != nil {
+			proxy.ServeHTTP(w, r)
 			return
 		}
 		http.NotFound(w, r)
@@ -83,13 +94,26 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL}, "", []string{"--mock-script", scriptFile},
+	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL, routes: routes}, "", []string{"--mock-script", scriptFile},
 		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, calendar)
-	mux := http.NewServeMux()
-	if err := g.built.MountMCPBrokerHandlers(mux); err != nil {
-		t.Fatalf("MountMCPBrokerHandlers: %v", err)
+	listener, err := url.Parse(g.api)
+	if err != nil {
+		t.Fatal(err)
 	}
-	handlers.Store(mux)
+	forward.Store(&httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(listener)
+			r.Out.Host = r.In.Host
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// A browser that gave up on the request is not a forwarding
+			// failure.
+			if r.Context().Err() == nil {
+				t.Errorf("the gateway's host could not forward %s %s to mecak8s: %v", r.Method, r.URL.Path, err)
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	})
 	g.browserRoots = roots.Clone()
 	if !g.browserRoots.AppendCertsFromPEM(readFileBytes(t, g.h.WriteCACert(t, t.TempDir()))) {
 		t.Fatal("the harness CA certificate does not parse")
@@ -110,20 +134,43 @@ func (g *connectGateway) createSession(t *testing.T, token string) string {
 	return created.ID
 }
 
-// wantConnectLink fails unless call callID in user's session id ended with
+// connectLink is the connect link on the gateway's host, the same for every
+// user, and the result of a call that needs its user to open it:
 // connection_required, worded for signing in at the gateway and for being
-// asked again, and carrying the connect link on the gateway's host, the same
-// for every user, which it returns.
+// asked again.
+func (g *connectGateway) connectLink() (link, result string) {
+	link = g.host.URL + "/v1/mcp/broker/connect"
+	return link, "MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: " +
+		link + " (code connection_required)."
+}
+
+// wantConnectLink fails unless call callID in user's session id ended with
+// the connect link in the session's history (connectLink), which it returns.
 func (g *connectGateway) wantConnectLink(t *testing.T, user, id string, callID session.ToolCallID) string {
 	t.Helper()
 	got := connectToolResult(t, g.gatewayServe, user, id, callID)
-	link := g.host.URL + "/v1/mcp/broker/connect"
-	want := "MCP gateway call not run: sign in at the gateway to connect your accounts; if you're asked again, you signed in with a different company account: sign out of it and open the new link, then retry: " +
-		link + " (code connection_required)."
+	link, want := g.connectLink()
 	if got == nil || !got.IsError || got.Content != want {
 		t.Fatalf("the call's result = %+v, want connection_required with the connect link", got)
 	}
 	return link
+}
+
+// promptForConnectLink prompts user's session id with text, as token, and
+// fails unless the run asked nothing and call callID ended with the connect
+// link in the result the prompt's stream sent, as a client sees it first,
+// and in the session's history. It returns the link.
+func (g *connectGateway) promptForConnectLink(t *testing.T, token, user, id, text string, callID session.ToolCallID) string {
+	t.Helper()
+	asks, streamed := promptStreamingResults(t, g.api, token, id, text, nil)
+	if asks != 0 {
+		t.Fatalf("the run asked %d times, want none", asks)
+	}
+	_, want := g.connectLink()
+	if got, ok := streamed[callID]; !ok || !got.IsError || got.Content != want {
+		t.Fatalf("the streamed result of call %s = %+v (streamed: %t), want connection_required with the connect link", callID, got, ok)
+	}
+	return g.wantConnectLink(t, user, id, callID)
 }
 
 // open opens link in a new browser where user signs in at the company IdP,
@@ -183,11 +230,8 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	id := g.createSession(t, g.alice)
 
 	// Before Alice signed in at the gateway: connection_required with the
-	// connect link, and the call is not sent.
-	if asks := promptApprovingAsks(t, g.api, g.alice, id, "call the calendar", nil); asks != 0 {
-		t.Fatalf("the run asked %d times, want none", asks)
-	}
-	link := g.wantConnectLink(t, identityharness.Alice, id, "call-before")
+	// connect link, streamed and stored, and the call is not sent.
+	link := g.promptForConnectLink(t, g.alice, identityharness.Alice, id, "call the calendar", "call-before")
 	ops := g.diag.operations(id)
 	if len(ops) != 1 {
 		t.Fatalf("gateway call diagnostics name operations %v, want the one call's", ops)
@@ -248,10 +292,7 @@ const connectOtherUserScript = `{"turns":[
 func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 	g := serveConnectGateway(t, connectOtherUserScript)
 	alices := g.createSession(t, g.alice)
-	if asks := promptApprovingAsks(t, g.api, g.alice, alices, "call the calendar", nil); asks != 0 {
-		t.Fatalf("the run asked %d times, want none", asks)
-	}
-	link := g.wantConnectLink(t, identityharness.Alice, alices, "call-alice")
+	link := g.promptForConnectLink(t, g.alice, identityharness.Alice, alices, "call the calendar", "call-alice")
 
 	status, page, _ := g.open(t, link, identityharness.Bob)
 	wantRetryPage(t, status, page)
@@ -260,10 +301,7 @@ func TestIdentityBrokerConnectLinkOpenedByAnotherUser(t *testing.T) {
 		t.Fatal("Bob's sign-in did not reach the calendar's provider")
 	}
 
-	if asks := promptApprovingAsks(t, g.api, g.alice, alices, "try again", nil); asks != 0 {
-		t.Fatalf("Alice's retry asked %d times, want none", asks)
-	}
-	g.wantConnectLink(t, identityharness.Alice, alices, "call-alice-retry")
+	g.promptForConnectLink(t, g.alice, identityharness.Alice, alices, "try again", "call-alice-retry")
 	if ran := g.calendar.backend.calls(); len(ran) != 0 {
 		t.Fatalf("the calendar backend ran %d calls before anyone's call could, want none", len(ran))
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -310,6 +311,41 @@ func TestIdentityBrokerAuditDestinations(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("audit file mode = %v, %v; want 0600", info.Mode().Perm(), err)
+	}
+
+	// A restart after a write cut short: the next process's first record
+	// starts on a line of its own, and the partial line stays as it was.
+	const fragment = `{"audit_id":"rec_torn"`
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(fragment); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sink, closeAudit, err = openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: path}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Record(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	closeAudit()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(got) != 3 || got[1] != fragment {
+		t.Fatalf("audit file has %d lines, want the first record, the fragment as it was, and the record after the restart", len(got))
+	}
+	for _, i := range []int{0, 2} {
+		if !json.Valid([]byte(got[i])) {
+			t.Fatalf("audit line %d %.80q is not one JSON record", i, got[i])
+		}
 	}
 
 	if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: "audit.jsonl"}, config); !errors.Is(err, errIdentityBrokerAuditFileNotAbsolute) {

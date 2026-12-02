@@ -1,11 +1,11 @@
 ---
 name: executor-smoke
-description: Smoke-test the mecatl executor workload image locally with `task executor:smoke`, diagnose its failures, and drive manual Files and Commands scenarios against a kept container through `mecaexec` (unknown outcome, cancellation, limits, no shell, path escape). Use when changing the executor image, `mecatl-executor serve`, the executor services, or `executorclient`, or when asked to try the executor by hand. NOT for Kind or Kubernetes deployments (use mecak8s-kind-manual-verify) or for the in-process conformance suites (`task test`).
+description: Smoke-test the mecatl executor workload image locally with `task executor:smoke`, diagnose its failures, and drive manual Files and Commands scenarios against a kept container through `mecaexec` (unknown outcome, cancellation, limits, no shell, path escape). Use when changing the executor image, `mecatl-executor serve`, the executor services, or `executor/client`, or when asked to try the executor by hand. NOT for Kind or Kubernetes deployments (use mecak8s-kind-manual-verify) or for the in-process conformance suites (`task test`).
 ---
 
 # Executor smoke test
 
-The in-process suites (`fileconformance`, `commandconformance`, `serve_test.go`)
+The in-process suites (`conformance/files`, `conformance/commands`, `serve_test.go`)
 cover the executor services' semantics. This skill covers what only the real
 image shows: its entrypoint, user, certificate mounts, and command helper.
 
@@ -28,12 +28,12 @@ prints the container logs when a check fails.
 
 | Failure | Look at first |
 |---|---|
-| Executor did not become ready | Container logs: a missing mount, unreadable `tls.key`, or a bad `client-uri` stops `serve` at startup (`executionexecutor.ServerTLSConfig`). A changed `ENTRYPOINT` in the Dockerfile. |
+| Executor did not become ready | Container logs: a missing mount, unreadable `tls.key`, or a bad `client-uri` stops `serve` at startup (`supervisor.ServerTLSConfig`). A changed `ENTRYPOINT` in the Dockerfile. |
 | File round trip | `cmd/mecatl-executor/serve.go` `newFileServer`; `/workspace` ownership in the Dockerfile. |
 | Commands run as the image user | `USER` in the Dockerfile. |
-| Command output or exit status | The `supervise-command` helper (`/proc/self/exe`) and `executionexecutor` supervisor; the base image's `/bin/sh`. |
-| Server certificate refused as a client | `executionexecutor/servertls.go`: the server must require a client certificate (`RequireAndVerifyClientCert`) valid for client authentication from the trusted CA. |
-| Client certificate with another URI refused | `executionexecutor/servertls.go` `VerifyConnection`: the client certificate's single URI SAN must equal `client-uri`. |
+| Command output or exit status | The `supervise-command` helper (`/proc/self/exe`) and `executor/supervisor`; the base image's `/bin/sh`. |
+| Server certificate refused as a client | `executor/supervisor/servertls.go`: the server must require a client certificate (`RequireAndVerifyClientCert`) valid for client authentication from the trusted CA. |
+| Client certificate with another URI refused | `executor/supervisor/servertls.go` `VerifyConnection`: the client certificate's single URI SAN must equal `client-uri`. |
 
 Reproduce by hand with Step 3 before changing code.
 

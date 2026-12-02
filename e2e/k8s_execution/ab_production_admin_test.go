@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 func TestKindExecutionProductionScopedAdministrator(t *testing.T) {
@@ -22,9 +22,9 @@ func qualifyDistinctAdministrator(t *testing.T, ctx context.Context, state, kube
 	t.Helper()
 	creator, forward := productionClient(t, ctx, state, kubeconfig)
 	owner, binding, attached := createProductionEnvironment(t, ctx, creator, "admin-"+phase)
-	clients := map[string]*executionclient.Client{}
+	clients := map[string]*kubeclient.Client{}
 	for _, name := range []string{"operations", "wrong-scope", "intruder"} {
-		client, err := executionclient.New(forward.addr, loadTLS(t, filepath.Join(state, "pki"), name, "mecatl-execution.execution-qualification.svc.cluster.local"))
+		client, err := kubeclient.New(forward.addr, loadTLS(t, filepath.Join(state, "pki"), name, "mecatl-execution.execution-qualification.svc.cluster.local"))
 		if err != nil {
 			t.Fatal("create synthetic admin client")
 		}
@@ -37,21 +37,21 @@ func qualifyDistinctAdministrator(t *testing.T, ctx context.Context, state, kube
 		t.Fatal("creator data-plane positive:", remoteErrorCode(err))
 	}
 	admin := clients["operations"]
-	if _, err := admin.Attach(ctx, executionenv.AttachEnvironmentRequest{Context: executionenv.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: executionenv.PurposeSession}); !isRemoteCode(err, executionenv.CodeNotFound) {
+	if _, err := admin.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession}); !isRemoteCode(err, kubernetes.CodeNotFound) {
 		t.Fatal("scoped administrator acquired creator attach privilege:", remoteErrorCode(err))
 	}
 	_, err = admin.Workspace(rc).Read(ctx, "admin-sentinel")
-	if !isRemoteCode(err, executionenv.CodeNotFound) {
+	if !isRemoteCode(err, kubernetes.CodeNotFound) {
 		t.Fatal("scoped administrator used creator's run:", remoteErrorCode(err))
 	}
 	_, err = runCommand(ctx, admin, rc, "true", 30*time.Second)
-	if !isRemoteCode(err, executionenv.CodeNotFound) {
+	if !isRemoteCode(err, kubernetes.CodeNotFound) {
 		t.Fatal("scoped administrator used creator's command authority:", remoteErrorCode(err))
 	}
 	release()
 	before := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
-	request := executionenv.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: before.Epoch, ExpectedPodUID: before.PodUID, ExpectedPVCUID: before.PVCUID, OperationID: "admin-replace-" + phase}
-	for name, code := range map[string]executionenv.ErrorCode{"wrong-scope": executionenv.CodeNotFound, "intruder": executionenv.CodePermissionDenied} {
+	request := kubernetes.RetireEnvironmentRequest{Environment: attached.Environment, Owner: owner, ExpectedEpoch: before.Epoch, ExpectedPodUID: before.PodUID, ExpectedPVCUID: before.PVCUID, OperationID: "admin-replace-" + phase}
+	for name, code := range map[string]kubernetes.ErrorCode{"wrong-scope": kubernetes.CodeNotFound, "intruder": kubernetes.CodePermissionDenied} {
 		if err := clients[name].ReplaceExecutor(ctx, request); !isRemoteCode(err, code) {
 			t.Fatalf("%s admin refusal: %s", name, remoteErrorCode(err))
 		}

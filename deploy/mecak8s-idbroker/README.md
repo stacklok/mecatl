@@ -4,11 +4,15 @@ This is an **operator-run**, disposable Kind profile for developing the
 identity broker. One command creates the `mecatl-idbroker` cluster with
 `mecak8s` hosting AS-1 (the identity broker's sign-in server) and the embedded
 MCP gateway (its authorization server AS-2 and vMCP, in process), Dex as AS-1's
-and AS-2's upstream IdP, the gateway fixture (`e2e/k8s/fixture/gatewayfixture`)
-as the `calendar` MCP server's OAuth provider (`gateway-provider`) and MCP
-backend (`gateway-backend`, an `echo` tool), cert-manager with a fixture CA,
-and local Redis. It is not the production chart profile and not the `e2e/k8s/`
-proof; the hosted AS-1 e2e journey uses the same Dex and gateway shape.
+and AS-2's upstream IdP and as the `demo` MCP server's OAuth provider, the
+gateway fixture (`e2e/k8s/fixture/gatewayfixture`) as that server's MCP backend
+(`gateway-backend`, an `echo` tool), cert-manager with a fixture CA, and local
+Redis. It is not the production chart profile and not the `e2e/k8s/` proof.
+
+The `demo` server stands in for an internal service that trusts the
+company IdP, so you sign in once. The hosted AS-1 e2e journey instead gives
+its `calendar` server its own provider with its own login form, as a third-party
+service has.
 
 It uses its own cluster, namespace (`mecatl-idbroker`), kubeconfig, state
 (`.scratch/kind/mecatl-idbroker`), image tags (`ko.local/mecak8s:idbroker`,
@@ -19,13 +23,13 @@ kubeconfig is never modified.
 
 `kind`, `kubectl`, `helm`, `ko`, `openssl`, `nc`, and Docker (or Podman with
 `KIND_EXPERIMENTAL_PROVIDER=podman`). Host ports `127.0.0.1:18090`, `18091`,
-`5557`, and `18443` must be free. Setup pulls cert-manager and Dex images.
+and `5557` must be free. Setup pulls cert-manager and Dex images.
 
 ## Use it
 
 ```sh
 export ANTHROPIC_API_KEY=...       # or OPENROUTER_API_KEY; not both
-task mecak8s-idbroker:up           # recreate the cluster, hosts-add, task build, login, connect
+task mecak8s-idbroker:up           # recreate the cluster, hosts-add, task build, login, gateway-connect, connect
 task e2e:k8s:idbroker              # the identity broker Kind e2e specs, in their own cluster
 ```
 
@@ -44,30 +48,44 @@ accept the warning or trust that file. Sign in as the dev-only Dex user
 `dev@example.com` with password `password`. Sessions are owned by the Dex
 identity in the access token's `sub_id`.
 
-In `mecatui`, ask the agent to call the `calendar` server's `echo` tool:
+After `login`, `up` runs `gateway-connect`, which opens the embedded gateway's
+connect link (AS-2's issuer plus `/connect`, the same for every user) in the
+default browser. Approve AS-2's consent page. Dex reuses your sign-in for AS-2
+and for the demo server, with no form, and the page ends asking you to go back.
+In `mecatui`, ask the agent to call the `demo` server's `echo` tool: it
+returns `echoed`, called with your own Dex token for the demo server.
 
-1. The first call returns `connection_required` with the connect link,
-   AS-2's issuer plus `/connect`, the same for every user.
-2. Open the link in the browser you signed in with and approve AS-2's consent
-   page. Dex reuses that sign-in, then the provider's form asks for a
-   username: any value works. The sign-in ends on a page asking you to go back
-   and retry the call.
-3. Ask again: the tool returns `echoed`, called with your own provider token.
-
-Whoever opens the link connects their own account; if the retry returns the
-link again, you signed in as someone else. Tool listing shows the values
+Without `gateway-connect`, the first call returns `connection_required` with
+the connect link instead; open it in the browser you signed in with, then ask
+again. Whoever opens the link connects their own account; if the call returns
+the link again, you signed in as someone else. Dex asks for the password again
+only when its session has lapsed (after an hour unused) or in another
+browser. Tool listing shows the values
 file's static `echo` definition until you run `/mcp-refresh`, which lists the
 gateway's tools with your sign-in at AS-1. If you have not signed in at the
 gateway yet, it opens the connect link first and lists once you have.
 
+To see a server's sign-in tool, skip the demo provider when you connect at
+the gateway. Dex connects it without a page, so stop it first: run the steps
+on their own and, before `gateway-connect`, block requests whose URL contains
+`client_id=demo-client` in the browser's developer tools. The browser stops on
+Dex's `/auth` URL; open its decoded `redirect_uri` with
+`?error=access_denied&state=<STATE>`, taking `<STATE>` from the same URL, then
+remove the block. `/mcp-refresh` still completes, with the `demo` server's
+`sign_in` tool in place of `echo`. Calling it returns `sign_in_required` with
+AS-2's link for that provider alone,
+`/v1/mcp/broker/oauth/connect?provider=demo` on AS-2's host. Open it, and run
+`/mcp-refresh` again to get `echo` back.
+
 `e2e:k8s:idbroker` needs kind v0.33.0 or newer and uses the mock model.
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
-`login`, and `connect`.
+`login`, `gateway-connect`, and `connect`.
 
 ## Names and ports
 
-`hosts-add` aliases three names to `127.0.0.1`, marked `# mecatl-idbroker`;
-`hosts-remove` deletes only those lines (backup `/etc/hosts.mecatl-idbroker.bak`) and
+`hosts-add` aliases two names to `127.0.0.1`, marked `# mecatl-idbroker`;
+`hosts-remove` deletes only those lines, and the `gateway-provider` alias
+earlier setups added (backup `/etc/hosts.mecatl-idbroker.bak`), and
 `hosts-status` shows them. The names are the in-cluster Service names, and each
 Service port equals its host port, so the issuer URLs are the same for the
 browser, `mecatui`, and `mecak8s` inside the cluster:
@@ -76,8 +94,7 @@ browser, `mecatui`, and `mecak8s` inside the cluster:
 | --- | --- | --- |
 | `mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18090` | `30090` | `mecak8s` gRPC |
 | `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091` | `30091` | `mecak8s` HTTPS; AS-1 under `/as1` |
-| `https://dex.mecatl-idbroker.svc.cluster.local:5557` | `30557` | Dex |
-| `https://gateway-provider.mecatl-idbroker.svc.cluster.local:18443` | `30443` | `calendar`'s OAuth provider |
+| `https://dex.mecatl-idbroker.svc.cluster.local:5557` | `30557` | Dex, also `demo`'s OAuth provider |
 
 The embedded gateway's AS-2 is
 `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker`.
@@ -93,10 +110,10 @@ Values: `deploy/helm/mecak8s/values-kind.yaml` plus
 `identity-broker-client`, and `gateway-signing-key` (EC P-256 keys;
 `identity-broker-client` also holds the broker client's public key set, which
 `broker-client-key-set.sh` derives) and the `dex-as1-client`, `dex-as2-client`,
-and `calendar-oauth-client` client secrets, keeping existing ones and
+and `demo-oauth-client` client secrets, keeping existing ones and
 repairing an `identity-broker-client` Secret that lacks either key;
-cert-manager issues `fixture-ca`, `mecak8s-tls`, `dex-tls`,
-`gateway-provider-tls`, and `gateway-backend-tls`.
+cert-manager issues `fixture-ca`, `mecak8s-tls`, `dex-tls`, and
+`gateway-backend-tls`.
 Sessions are file-less: the identity broker refuses a workspace beside its key
 files.
 
@@ -112,8 +129,6 @@ curl --resolve $h:18091:127.0.0.1 --cacert $ca https://$h:18091/as1/.well-known/
 d=dex.mecatl-idbroker.svc.cluster.local
 curl --resolve $h:18091:127.0.0.1 --cacert $ca https://$h:18091/v1/mcp/broker/.well-known/openid-configuration
 curl --resolve $d:5557:127.0.0.1 --cacert $ca https://$d:5557/.well-known/openid-configuration
-p=gateway-provider.mecatl-idbroker.svc.cluster.local
-curl --resolve $p:18443:127.0.0.1 --cacert $ca https://$p:18443/test/issued  # tokens the provider issued
 k='kubectl --kubeconfig=.scratch/kind/mecatl-idbroker/kconfig.yaml --context=kind-mecatl-idbroker -n mecatl-idbroker'
 $k get --raw /api/v1/namespaces/mecatl-idbroker/services/https:gateway-backend:https/proxy/test/calls  # calls the backend received
 $k logs deployment/mecak8s-mecak8s

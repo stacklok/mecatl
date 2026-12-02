@@ -60,6 +60,11 @@ type GatewayTool struct {
 	// it as the input schema is checked.
 	OutputSchema map[string]any
 	ReadOnly     bool
+	// SignIn marks the gateway's own sign-in tool for a server whose
+	// provider the user has not connected: the only tool it lists for that
+	// server. The gateway marks it on the list item, and a backend cannot set
+	// the mark.
+	SignIn bool
 }
 
 // embeddedGateway is the bundled ToolHive process's vMCP, reached in process.
@@ -107,8 +112,12 @@ func (g embeddedGateway) ListTools(ctx context.Context, server string, token ide
 		// left nil for the catalogue to refuse.
 		schema, _ := t.InputSchema.(map[string]any)
 		outputSchema, _ := t.OutputSchema.(map[string]any)
+		signIn, err := signInMark(t.Meta, server, name)
+		if err != nil {
+			return nil, err
+		}
 		tools = append(tools, GatewayTool{Name: name, Description: t.Description, InputSchema: schema,
-			OutputSchema: outputSchema, ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint})
+			OutputSchema: outputSchema, ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint, SignIn: signIn})
 	}
 	return tools, nil
 }

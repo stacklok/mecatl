@@ -570,26 +570,38 @@ starts, but AS-2 refuses to fetch AS-1's keys, so every gateway call fails.
 
 Agent calls to the listed servers run with the provider accounts each user
 connected at the gateway, and the gateway refreshes an expired provider token
-without the user.
+without the user. When it can't, as after the provider revoked the user's
+consent, the call fails with a link that connects that provider again; the user
+opens it and retries.
 [Enrollment](/features/security-and-execution/mcp-oauth-and-credentials.md)
-lists the servers' tools with the user's sign-in at AS-1, with no sign-in at
-the gateway. A user who has never signed in at the gateway gets a connect link
+lists the servers' tools with the user's sign-in at AS-1, with no sign-in at the
+gateway. A user who has never signed in at the gateway gets a connect link
 instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
-presents it and stays pending, and an agent call to a listed server returns
-it in the tool error. Opening it first shows the gateway's own consent page,
-then signs the user in at the company IdP and asks them to approve each
-provider; canceling any provider fails the whole sign-in. The last page tells
-the user to go back and retry. A pending enrollment lists again when the
-client checks it, at most once every 15 seconds. Enrollment fails, and calls
-to a server fail without reaching it, while a user hasn't connected that
-server's provider.
+presents it and stays pending, and an agent call to a listed server returns it
+in the tool error. Opening it first shows the gateway's own consent page, then
+signs the user in at the company IdP and asks them to approve each provider.
+Canceling at the company IdP fails the sign-in. A provider the user cancels, or
+whose approval fails, is skipped, and the sign-in completes without it. The last
+page tells the user to go back and retry. A pending enrollment lists again when
+the client checks it, at most once every 15 seconds. A listed server whose
+provider the user hasn't connected doesn't hold up enrollment: the session gets
+that server's `sign_in` tool in place of its tools. An agent call to `sign_in`
+returns a connect link for that server's provider only:
+`<AS2_ISSUER>/oauth/connect?provider=<PROVIDER>`. Opening it signs the user in
+at the company IdP, with no consent page, and asks them to approve that one
+provider; the last page says whether it connected. Once the user has connected,
+refreshing the session's MCP tools (`/mcp-refresh` in `mecatui`) replaces
+`sign_in` with the server's tools. A call to a tool the gateway no longer offers
+the user fails without reaching the server. The gateway reserves the name
+`sign_in` on every listed server, so a server's own tool of that name isn't
+offered.
 
-The connect link connects whoever signs in through it, under their own company
-account. When the browser is signed in to the company IdP with another account
-than the one the user signs in to Mecatl with, the retry asks them to connect
-again. They sign out of that account in the browser and open the new link.
-Provider accounts connected before an upgrade that enables this are not read,
-so users connect them once more.
+Both connect links connect whoever signs in through them, under their own
+company account. When the browser is signed in to the company IdP with another
+account than the one the user signs in to Mecatl with, the retry asks them to
+connect again. They sign out of that account in the browser and open the new
+link. Provider accounts connected before an upgrade that enables this are not
+read, so users connect them once more.
 
 Give each installation its own Redis database. The gateway stores provider
 tokens by user and provider under a fixed key prefix, so two installations
@@ -761,9 +773,20 @@ shipped it, and nothing detects a rewrite. Ship the file promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
+A write cut short by a full disk or a crash can leave part of a line in the
+file. The broker never rewrites it. The next broker or `mecak8s` record, even
+after a restart, starts on a new line. The embedded MCP gateway opens the file
+itself, so a gateway event written first after a restart, such as one for a
+refused request, can join that partial line. The file can also gain empty
+lines: one per restart when `mecak8s` can append to the file but not read it,
+and one after a failed write that still wrote its whole line. Skip lines that
+are not JSON when you read the file: the examples below start with
+`jq -cR 'fromjson?' audit.log`, which keeps only the complete events.
+`mecak8s lineage` handles such lines itself.
+
 #### Read the records
 
-Each line is one event, and records are never edited. A record whose
+Each complete line is one event, and records are never edited. A record whose
 `metadata.extra["mecatl.supersedes"]` names another record's
 `audit_id` cancels it: the earlier event did not take effect. For
 example, the broker withheld a gateway token because it could not confirm the
@@ -771,8 +794,9 @@ call's decision was written. Leave cancelled records out when you count or
 alert on successes:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
-       | map(select(.audit_id as $id | $cancelled | index($id) | not))' audit.log
+       | map(select(.audit_id as $id | $cancelled | index($id) | not))'
 ```
 
 Records about the same call attempt share `metadata.extra["mecatl.attempt_id"]`.
@@ -803,12 +827,13 @@ its gateway event by operation ID. To pair each gateway event with its
 decision by token ID:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
                    and .data.gateway_token.jti))
         | INDEX(.data.gateway_token.jti)) as $decision
        | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
        | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
-              type, outcome, operation: .subjects.operation_id})' audit.log
+              type, outcome, operation: .subjects.operation_id})'
 ```
 
 The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
@@ -821,8 +846,9 @@ sent, and `failure` when it never was. An outcome is `success`, `failure`,
 example after the run was cancelled. To list each decision's reported result:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s 'map(select(.type == "mecatl_tool_outcome" and (.data.mismatch // "") == ""))
-       | map({decision: .data.decision_record, outcome, cause: .data.cause})' audit.log
+       | map({decision: .data.decision_record, outcome, cause: .data.cause})'
 ```
 
 These records are what `mecak8s` reported, marked `data.provenance`
@@ -865,10 +891,11 @@ token carry that `source_jti` too, so match only the converting open. One
 token covers many requests, so many requests can match one session open:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
                    and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
        | map(select(.type == "mecatl_api_request" and .outcome == "success"))
-       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
+       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})'
 ```
 
 A `mecatl_session_ownership_check` records whether the caller of the request
@@ -882,10 +909,11 @@ from one owner across many sessions is worth investigating. To list which
 owner reached each session, and with which request:
 
 ```sh
+jq -cR 'fromjson?' audit.log |
 jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
        | map({session: .target.name, owner: .subjects.owner_id,
-              request: $req[.data.api_request].target})' audit.log
+              request: $req[.data.api_request].target})'
 ```
 
 A `mecatl_instance_registered` record names the agent's creating parent, and

@@ -31,8 +31,8 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 const (
@@ -236,13 +236,13 @@ func TestKindExecutionLiveQualification(t *testing.T) {
 	providerForward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	stopProviderForward := cleanupOnce(providerForward.stop)
 	defer stopProviderForward()
-	client, err := executionclient.New(providerForward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
+	client, err := kubeclient.New(providerForward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
 	if err != nil {
 		t.Fatal("typed execution client setup failed")
 	}
 	closeClient := cleanupOnce(client.Close)
 	defer closeClient()
-	owner := executionenv.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
+	owner := protocol.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
 	lookup := environmentForBinding(t, ctx, kubeconfig, created.SessionId)
 	beforeStatus := readExecutionStatus(t, ctx, kubeconfig, lookup.ID)
 	if beforeStatus.PVCUID == "" || beforeStatus.PodUID == "" {
@@ -296,7 +296,7 @@ func TestKindExecutionLiveQualification(t *testing.T) {
 	}
 	freshProviderForward := portForward(t, ctx, kubeconfig, "service/mecatl-execution", 8443)
 	defer freshProviderForward.stop()
-	freshClient, err := executionclient.New(freshProviderForward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
+	freshClient, err := kubeclient.New(freshProviderForward.addr, loadTLS(t, filepath.Join(state, "pki"), "mecak8s", "mecatl-execution.execution-qualification.svc.cluster.local"))
 	if err != nil {
 		t.Fatal("post-restart typed execution client setup failed")
 	}
@@ -445,7 +445,7 @@ func (f qualificationArtifactFailure) Error() string {
 	return fmt.Sprintf("phase=%s path=%s outcome=%s error_class=%s retryable=%t byte_count=%d expected_byte_count=%d attempts=%d", f.Phase, f.Path, f.Outcome, f.ErrorClass, f.Retryable, f.ByteCount, f.ExpectedByteCount, f.Attempts)
 }
 
-func readQualificationArtifacts(ctx context.Context, t *testing.T, state string, client *executionclient.Client, rc executionenv.RequestContext, nonce, phase string) map[string][]byte {
+func readQualificationArtifacts(ctx context.Context, t *testing.T, state string, client *kubeclient.Client, rc protocol.RequestContext, nonce, phase string) map[string][]byte {
 	t.Helper()
 	artifacts := make(map[string][]byte, len(qualificationArtifactPaths))
 	for _, path := range qualificationArtifactPaths {
@@ -520,7 +520,7 @@ func readQualificationArtifactWithRetry(
 		}
 
 		remote := remoteError(err)
-		retryable := remote != nil && remote.Code == executionenv.CodeNotReady && remote.Retryable
+		retryable := remote != nil && remote.Code == protocol.CodeNotReady && remote.Retryable
 		failure := &qualificationArtifactFailure{
 			Phase:      phase,
 			Path:       path,
@@ -573,7 +573,7 @@ func containsExactLine(content []byte, want string) bool {
 	return false
 }
 
-func installQualificationHelper(ctx context.Context, t *testing.T, client *executionclient.Client, rc executionenv.RequestContext) {
+func installQualificationHelper(ctx context.Context, t *testing.T, client *kubeclient.Client, rc protocol.RequestContext) {
 	t.Helper()
 	file, err := client.Workspace(rc).Read(ctx, qualificationHelperPath)
 	if err == nil {
@@ -593,7 +593,7 @@ func installQualificationHelper(ctx context.Context, t *testing.T, client *execu
 	assertQualificationHelper(ctx, t, client, rc)
 }
 
-func assertQualificationHelper(ctx context.Context, t *testing.T, client *executionclient.Client, rc executionenv.RequestContext) {
+func assertQualificationHelper(ctx context.Context, t *testing.T, client *kubeclient.Client, rc protocol.RequestContext) {
 	t.Helper()
 	file, err := client.Workspace(rc).Read(ctx, qualificationHelperPath)
 	if err != nil || !bytes.Equal(file, []byte(qualificationHelperFile)) {
@@ -604,8 +604,8 @@ func assertQualificationHelper(ctx context.Context, t *testing.T, client *execut
 func runQualificationTests(
 	ctx context.Context,
 	t *testing.T,
-	client *executionclient.Client,
-	rc executionenv.RequestContext,
+	client *kubeclient.Client,
+	rc protocol.RequestContext,
 ) tool.CommandResult {
 	t.Helper()
 	command, err := runCommand(ctx, client, rc, "go test ./...", 2*time.Minute)
@@ -615,9 +615,9 @@ func runQualificationTests(
 	return command
 }
 
-func assertRunReleased(ctx context.Context, t *testing.T, client *executionclient.Client, rc executionenv.RequestContext) {
+func assertRunReleased(ctx context.Context, t *testing.T, client *kubeclient.Client, rc protocol.RequestContext) {
 	t.Helper()
-	_, err := client.RenewRun(ctx, executionenv.RunClaimRequest{
+	_, err := client.RenewRun(ctx, protocol.RunClaimRequest{
 		Environment:     rc.Environment,
 		Owner:           rc.Owner,
 		BindingID:       rc.BindingID,
@@ -628,7 +628,7 @@ func assertRunReleased(ctx context.Context, t *testing.T, client *executionclien
 		OperationID:     "verify-released-" + rc.RunID,
 		TTL:             time.Minute,
 	})
-	if !isRemoteCode(err, executionenv.CodeConflict) {
+	if !isRemoteCode(err, protocol.CodeConflict) {
 		t.Fatalf("released verifier claim remained renewable: code=%s", remoteErrorCode(err))
 	}
 }
@@ -707,7 +707,7 @@ func writeLiveSummary(state string, summary liveSummary) error {
 	return os.WriteFile(filepath.Join(state, "live-summary.json"), append(blob, '\n'), 0o600)
 }
 
-func writeLiveQualificationFailureSummary(t *testing.T, state string, rc executionenv.RequestContext, failure qualificationArtifactFailure) {
+func writeLiveQualificationFailureSummary(t *testing.T, state string, rc protocol.RequestContext, failure qualificationArtifactFailure) {
 	t.Helper()
 	if err := writeLiveSummary(state, liveSummary{
 		EnvironmentID:             rc.Environment.ID,

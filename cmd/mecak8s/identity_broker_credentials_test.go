@@ -23,8 +23,8 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
-// connectedCalendar is the calendar route served for real: its MCP server
-// backend, behind provider.
+// connectedCalendar is a protected route served for real, calendar unless a
+// test names another: its MCP server backend, behind provider.
 type connectedCalendar struct {
 	backend  *calendarBackend
 	provider *as2signin.TokenProvider
@@ -37,7 +37,7 @@ func newConnectedCalendar(t *testing.T) *connectedCalendar {
 	return &connectedCalendar{backend: startCalendarBackend(t, true), provider: as2signin.NewTokenProvider(t, time.Hour)}
 }
 
-// calendarResult is the result of every call the calendar backend runs.
+// calendarResult is the result of every call a calendarBackend runs.
 const calendarResult = "echoed"
 
 // calendarBackend is the calendar route's MCP server on loopback: its echo
@@ -122,15 +122,15 @@ func (gw *gatewayServe) wantCalendarResult(t *testing.T, id session.SessionID, c
 }
 
 // calendarAuthorityLoader loads the operator's MCP authority with inner and
-// points the calendar route at calendar. settings.yaml takes only https
-// provider endpoints, and the embedded gateway trusts only the system's
-// certificates for them, so a test's provider on loopback cannot be
-// configured there.
+// points each route in routes, by name, at its provider and backend.
+// settings.yaml takes only https provider endpoints, and the embedded
+// gateway trusts only the system's certificates for them, so a test's
+// provider on loopback cannot be configured there.
 type calendarAuthorityLoader struct {
 	inner interface {
 		LoadAuthority(*permconfig.MCPSection, mcpauthority.Mode, bool) (*mcpauthority.Result, error)
 	}
-	calendar *connectedCalendar
+	routes map[string]*connectedCalendar
 }
 
 func (l calendarAuthorityLoader) LoadAuthority(section *permconfig.MCPSection, mode mcpauthority.Mode, brokerSupported bool) (*mcpauthority.Result, error) {
@@ -143,13 +143,14 @@ func (l calendarAuthorityLoader) LoadAuthority(section *permconfig.MCPSection, m
 		return authority, nil
 	}
 	for i, route := range declaration.Routes {
-		if route.Name != "calendar" {
+		served := l.routes[route.Name]
+		if served == nil {
 			continue
 		}
 		o, upstream, oauth2 := *route.Auth.OAuth, *route.Auth.OAuth.Upstream, *route.Auth.OAuth.Upstream.OAuth2
-		oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint = l.calendar.provider.AuthorizationEndpoint, l.calendar.provider.TokenEndpoint
+		oauth2.AuthorizationEndpoint, oauth2.TokenEndpoint = served.provider.AuthorizationEndpoint, served.provider.TokenEndpoint
 		upstream.OAuth2, o.Upstream = &oauth2, &upstream
-		declaration.Routes[i].Auth.OAuth, declaration.Routes[i].URL = &o, l.calendar.backend.url
+		declaration.Routes[i].Auth.OAuth, declaration.Routes[i].URL = &o, served.backend.url
 	}
 	return mcpauthority.NewBroker(declaration), nil
 }
@@ -206,8 +207,8 @@ func TestIdentityBrokerSessionToolCallUsesTheUsersProviderCredential(t *testing.
 // provider, but its backend no longer has the echo tool the route still
 // lists, so the vMCP accepts the call-bound token and refuses the call as
 // tool_not_found before running it. The call is not run or retried, and the
-// broker's audit records the attempt as refused (denied). Its stand-ins are
-// listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
+// broker's audit records the attempt as refused (tool_not_found). Its
+// stand-ins are listed on TestIdentityBrokerGatewayCallAgainstRealAS1.
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -238,19 +239,19 @@ func TestIdentityBrokerReportsTheVMCPsRefusal(t *testing.T) {
 		t.Fatalf("gateway call diagnostics name operations %v, want the one call's", ops)
 	}
 	got := diag.call(ops[0])
-	if got["code"] != "gateway_refused" || got["outcome"] != "refused" || got["http_status"] != "403" ||
+	if got["code"] != "tool_not_found" || got["outcome"] != "refused" || got["http_status"] != "403" ||
 		got["attempts"] == "" || strings.Contains(got["attempts"], ",") {
 		t.Errorf("gateway call diagnostics %v; want one attempt the vMCP refused before running it", got)
 	}
 	if reasons := gw.refusals.reasons(ops[0]); !slices.Equal(reasons, []string{"tool_not_found"}) {
 		t.Errorf("the vMCP refused the call for %v; want only tool_not_found", reasons)
 	}
-	const refused = "MCP gateway call not run: the gateway refused it before running it; it is not retried (code gateway_refused)."
+	const refused = "MCP gateway call not run: the gateway does not offer this tool to the user now, for example because they have not connected the account its server needs; refreshing the session's MCP tools shows what it offers; it is not retried (code tool_not_found)."
 	if res := gw.toolResult(t, session.SessionID(created.ID), "call-calendar"); !res.IsError || res.Content != refused {
 		t.Errorf("the call's result = %+v, want the gateway's refusal", res)
 	}
 	if ran := calendar.backend.calls(); len(ran) != 0 {
 		t.Errorf("the calendar backend ran %d calls, want none", len(ran))
 	}
-	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeFailure, "denied")
+	wantReportedAttempt(t, gw.auditFile, ops[0], identitybroker.OutcomeFailure, "tool_not_found")
 }

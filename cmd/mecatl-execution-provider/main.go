@@ -24,9 +24,9 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
-	"github.com/stacklok/mecatl/internal/executionenv"
 )
 
 func main() {
@@ -40,7 +40,7 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	var executorClientDirectory, executorClientURI string
 	var executorCASecret, executorCAKey, executorTrustConfigMap string
 	var reloadInterval, recheckInterval time.Duration
-	executorKeepalive := executionenv.DefaultExecutorKeepalive()
+	executorKeepalive := protocol.DefaultExecutorKeepalive()
 	var maxConcurrentStreams, maxConcurrentRPCs, maxConcurrentRPCsPerClient int
 	flag.StringVar(&addr, "listen", ":8443", "gRPC listen address")
 	flag.StringVar(&namespace, "namespace", "", "managed Kubernetes namespace")
@@ -52,7 +52,7 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	flag.StringVar(&authorityConfigMap, "security-authority-configmap", "", "provider-owned security generation high-water ConfigMap")
 	flag.DurationVar(&reloadInterval, "security-reload-interval", 2*time.Second, "security material reload interval")
 	flag.DurationVar(&recheckInterval, "policy-recheck-interval",
-		executioncontroller.DefaultPolicyRecheckInterval,
+		provider.DefaultPolicyRecheckInterval,
 		"how often each forwarded executor call is reauthorized, from 1s to 1m")
 	flag.IntVar(&maxConcurrentStreams, "max-concurrent-streams", 64, "maximum concurrent HTTP/2 streams per connection")
 	flag.IntVar(&maxConcurrentRPCs, "max-concurrent-rpcs", 128, "maximum active provider RPCs")
@@ -102,12 +102,12 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if recheckInterval < time.Second || recheckInterval > time.Minute {
 		return errors.New("--policy-recheck-interval must be between 1s and 1m")
 	}
-	templates, err := executioncontroller.LoadTemplates(templatesPath)
+	templates, err := provider.LoadTemplates(templatesPath)
 	if err != nil {
 		return err
 	}
 	templates.WithExecutorServiceAccount(executorServiceAccount).
-		WithExecutorTrust(executioncontroller.ExecutorTrust{
+		WithExecutorTrust(provider.ExecutorTrust{
 			CASecret:        executorCASecret,
 			CAKey:           executorCAKey,
 			ClientConfigMap: executorTrustConfigMap,
@@ -127,11 +127,11 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err != nil {
 		return err
 	}
-	security := executioncontroller.NewSecurityManager(manifestPath, keyDirectory, namespace, authorityConfigMap, kube)
+	security := provider.NewSecurityManager(manifestPath, keyDirectory, namespace, authorityConfigMap, kube)
 	if err := security.Reload(context.Background()); err != nil {
 		return fmt.Errorf("load security material: %w", err)
 	}
-	dialer := executioncontroller.NewExecutorDialer(
+	dialer := provider.NewExecutorDialer(
 		kube,
 		namespace,
 		executorClientDirectory,
@@ -141,12 +141,12 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		return fmt.Errorf("load executor client certificate: %w", err)
 	}
 	diagnostics := slogdiag.New(os.Stderr, true, port.LevelInfo)
-	store := executioncontroller.NewStore(dyn, namespace, templates).
+	store := provider.NewStore(dyn, namespace, templates).
 		WithKubeClient(kube).
 		WithSecurityManager(security)
-	reconciler := executioncontroller.NewReconciler(dyn, kube, namespace, templates).
+	reconciler := provider.NewReconciler(dyn, kube, namespace, templates).
 		WithDiagnostics(diagnostics)
-	handler := executioncontroller.NewHandler(executioncontroller.HandlerConfig{
+	handler := provider.NewHandler(provider.HandlerConfig{
 		Security:              security,
 		Ready:                 func() bool { return reconciler.Ready() && security.Ready() },
 		Diagnostics:           diagnostics,
@@ -164,7 +164,7 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err != nil {
 		return err
 	}
-	limiter, err := executioncontroller.NewRPCLimiter(security, maxConcurrentRPCs, maxConcurrentRPCsPerClient)
+	limiter, err := provider.NewRPCLimiter(security, maxConcurrentRPCs, maxConcurrentRPCsPerClient)
 	if err != nil {
 		return err
 	}
@@ -172,14 +172,14 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		grpc.Creds(credentials.NewTLS(security.TLSConfig())),
 		grpc.ChainUnaryInterceptor(limiter.UnaryInterceptor),
 		grpc.ChainStreamInterceptor(limiter.StreamInterceptor),
-		grpc.MaxRecvMsgSize(executionenv.MaxMessageBytes),
-		grpc.MaxSendMsgSize(executionenv.MaxMessageBytes),
+		grpc.MaxRecvMsgSize(protocol.MaxMessageBytes),
+		grpc.MaxSendMsgSize(protocol.MaxMessageBytes),
 		grpc.MaxConcurrentStreams(uint32(maxConcurrentStreams)), //nolint:gosec // validated to 1..1024 above.
 		grpc.KeepaliveParams(serverKeepalive()),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 30 * time.Second, PermitWithoutStream: false}),
 	)
 	executionv1.RegisterExecutionProviderServiceServer(server, handler)
-	executioncontroller.RegisterExecutorServices(server, handler, dialer.Connect)
+	provider.RegisterExecutorServices(server, handler, dialer.Connect)
 	var healthServer *http.Server
 	if healthAddr != "" {
 		mux := http.NewServeMux()
@@ -240,15 +240,15 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 }
 
 const (
-	executorKeepaliveIntervalFlag = "executor-" + executionenv.KeepaliveIntervalFlag
-	executorKeepaliveTimeoutFlag  = "executor-" + executionenv.KeepaliveTimeoutFlag
+	executorKeepaliveIntervalFlag = "executor-" + protocol.KeepaliveIntervalFlag
+	executorKeepaliveTimeoutFlag  = "executor-" + protocol.KeepaliveTimeoutFlag
 )
 
 func serverKeepalive() keepalive.ServerParameters {
 	return keepalive.ServerParameters{
 		MaxConnectionAge: 30 * time.Minute,
 		// A command started just before the age limit may still run to its template maximum.
-		MaxConnectionAgeGrace: executioncontroller.MaxCommandDuration + 2*time.Minute,
+		MaxConnectionAgeGrace: provider.MaxCommandDuration + 2*time.Minute,
 		Time:                  2 * time.Minute,
 		Timeout:               20 * time.Second,
 	}
