@@ -476605,6 +476605,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796230086206,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53d8d3651fb232f0a6f69bf9179d49d13524e541",
+          "message": "feat(executioncontroller)!: make Delete the default workspace retention (#3057)\n\nA template revision without `workspaceRetention` now resolves to\n`Delete`: once an environment's last reference is removed, the\nprovider retires its executor and deletes its workspace PVC, capacity\nslot, and `ExecutionEnvironment`. `Retain` is the opt-out. Missing,\nrevoked, and digest-mismatched revisions still retain, and revision\ndigests are unchanged.\n\nThe Kind `go`, `quota-cas`, and `quota-kube` recipes pin `Retain`\nbecause their tests retire by hand; `workspace-delete` omits the\nfield, so its Kind test qualifies the default.\n\nUser docs, the chart values example, and the architecture claim\ndescribe `Delete` as the default. The lifecycle page notes that\nregenerated recipes produce `Delete` revisions and that, on a `Delete`\nrevision, the provider deletes the PVC after retirement. There is no\nproto or wire change.\n\nCloses: #3040",
+          "timestamp": "2026-12-02T17:02:16Z",
+          "tree_id": "25e603daba9ac70713135b80c97298b609c13997",
+          "url": "https://github.com/stacklok/mecatl/commit/53d8d3651fb232f0a6f69bf9179d49d13524e541"
+        },
+        "date": 1796231753480,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13417,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -620055,6 +620094,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796231750047,
+  "lastUpdate": 1796231754235,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
