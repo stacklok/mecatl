@@ -151,8 +151,9 @@ Every schedule read carries a `setup` status:
 Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
 `RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through
 the API or the agent's `Schedule` tool, also ends its grant at the identity
-broker. While the broker is unreachable the delete is refused with an error and
-can be retried safely.
+broker where schedule setup is available. There, while the broker is unreachable,
+the delete is refused with an error and can be retried safely. Elsewhere, delete
+does not involve the broker.
 
 The horizon is the identity broker's
 [`schedule_grant_max_lifetime`](/operating/mecak8s/identity-and-client-access.md#lifetimes-clock-skew-and-timeouts):

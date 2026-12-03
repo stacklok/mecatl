@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -188,6 +189,13 @@ type setupFixture struct {
 // none of calendar's.
 func newSetupFixture(t *testing.T) *setupFixture {
 	t.Helper()
+	return newSetupFixtureWith(t, true)
+}
+
+// newSetupFixtureWith is newSetupFixture with schedule grants turned on or off
+// (ScheduleSetupConfig.Enabled), the broker being present either way.
+func newSetupFixtureWith(t *testing.T, grantsEnabled bool) *setupFixture {
+	t.Helper()
 	store, err := jsonlstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +212,7 @@ func newSetupFixture(t *testing.T) *setupFixture {
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		OwnershipEnforced: true,
 		IdentityBroker:    f.broker, IdentityDefinitions: conformance.DefinitionRefs(),
-		ScheduleSetup: ScheduleSetupConfig{Enabled: true, Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
+		ScheduleSetup: ScheduleSetupConfig{Enabled: grantsEnabled, Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
 		Now:           func() time.Time { return f.now },
 	})
 	if err != nil {
@@ -653,6 +661,71 @@ func TestDeleteOfAScheduleNeverSetUpStillTellsTheBroker(t *testing.T) {
 	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil || len(f.broker.revokes) != 0 {
 		t.Fatalf("second delete: err %v, revokes %+v; want none", err, f.broker.revokes)
 	}
+}
+
+// TestDeleteLeavesTheBrokerAloneWhereGrantsAreOff: with a broker but schedule
+// grants turned off, deleting a schedule is what it was without a broker. It
+// succeeds even though the broker would refuse a revoke, and tells it nothing.
+// Revoking a grant is refused as unavailable, also without a broker call.
+func TestDeleteLeavesTheBrokerAloneWhereGrantsAreOff(t *testing.T) {
+	f := newSetupFixtureWith(t, false)
+	f.broker.revokeErr = errors.New("broker down")
+	f.create(t, "nightly")
+	if err := f.svc.RevokeScheduleGrant(as(t, setupAlice, ""), "nightly"); !errors.Is(err, ErrScheduleSetupUnavailable) {
+		t.Fatalf("RevokeScheduleGrant = %v, want ErrScheduleSetupUnavailable", err)
+	}
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.create(t, "weekly")
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "weekly"); err != nil {
+		t.Fatalf("manager DeleteSchedule: %v", err)
+	}
+	if len(f.broker.revokes) != 0 || len(f.broker.begins) != 0 {
+		t.Fatalf("broker calls = revokes %+v, begins %+v; want none", f.broker.revokes, f.broker.begins)
+	}
+}
+
+// nanPriorityStore loads every record with a part whose priority is NaN, which
+// JSON cannot encode, so the record has no digest. The wire accepts such a
+// priority and a store that does not encode records keeps it.
+type nanPriorityStore struct{ port.ScheduleStore }
+
+func (s nanPriorityStore) Load(ctx context.Context, name string) (port.Schedule, error) {
+	sched, err := s.ScheduleStore.Load(ctx, name)
+	sched.Spec.Parts = []session.Content{{BlockKind: session.BlockResourceLink, Priority: math.NaN()}}
+	return sched, err
+}
+
+// TestDeleteStillEndsTheGrantOfAScheduleWithNoDigest: the grant's ID needs no
+// digest, so a stored schedule whose digest cannot be computed is still
+// revoked at the broker when it is deleted, and by RevokeScheduleGrant.
+func TestDeleteStillEndsTheGrantOfAScheduleWithNoDigest(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	stored, err := f.storedRecord(t, "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := storedScheduleGrantID(stored)
+	if _, _, err := ScheduleGrantRef(stored, ""); err != nil {
+		t.Fatalf("control: the plain record has a digest: %v", err)
+	}
+	if _, err := scheduleDigest(port.ScheduleSpec{Parts: []session.Content{{Priority: math.NaN()}}}, "1"); err == nil {
+		t.Fatal("control: a NaN priority has a digest")
+	}
+	f.svc.schedMgr.schedStore = nanPriorityStore{f.svc.schedMgr.schedStore}
+	// Recording the revocation saves the NaN record, which this store refuses;
+	// what matters is that the broker was told.
+	_ = f.svc.RevokeScheduleGrant(as(t, setupAlice, ""), "nightly")
+	if want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}}; !slices.Equal(f.broker.revokes, want) {
+		t.Fatalf("revocations after revoke = %+v, want %+v", f.broker.revokes, want)
+	}
+	f.broker.revokes = nil
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
 }
 
 // TestScheduleSetupWithoutTheIdentityBroker: setup is unavailable and reads

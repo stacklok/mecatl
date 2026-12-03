@@ -280,15 +280,15 @@ func (s *Service) RevokeScheduleGrant(ctx context.Context, name string) error {
 	if broker == nil {
 		return fmt.Errorf("%w: no identity broker", ErrScheduleSetupUnavailable)
 	}
+	if !s.cfg.ScheduleSetup.Enabled {
+		return fmt.Errorf("%w: schedule grants are turned off", ErrScheduleSetupUnavailable)
+	}
 	sched, err := s.GetSchedule(ctx, name)
 	if err != nil {
 		return err
 	}
 	stored := mgr.storedForm(ctx, sched)
-	id, _, err := ScheduleGrantRef(stored, "")
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInternal, err)
-	}
+	id := storedScheduleGrantID(stored)
 	physical := stored.Spec.Name
 	if err := broker.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: id}); err != nil {
 		return s.identityBrokerFailure(ctx, "revoke schedule", id, "", err)
@@ -337,11 +337,7 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 	if broker == nil || mgr == nil || !s.cfg.ScheduleSetup.Enabled {
 		return nil
 	}
-	id, _, err := ScheduleGrantRef(mgr.storedForm(ctx, sched), "")
-	if err != nil {
-		_ = s.identityBrokerFailure(ctx, "find schedule", "", "", err)
-		return nil
-	}
+	id := storedScheduleGrantID(mgr.storedForm(ctx, sched))
 	var held *identitybroker.ScheduleStatus
 	if found, err := broker.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: id}); err != nil {
 		_ = s.identityBrokerFailure(ctx, "find schedule", id, "", err)

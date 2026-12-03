@@ -2006,7 +2006,9 @@ func (s *Service) wireScheduleManager(cfg Config) {
 	// creates and reauthorizes an invoking session's exact ref.
 	s.schedMgr.setPlacementForCreate(s.resolveSchedulePlacement)
 	s.schedMgr.setPlacementDeleter(s.deleteSchedulePlacement)
-	if s.cfg.IdentityBroker != nil {
+	// Deleting a schedule calls the broker only where schedule grants can be
+	// issued; elsewhere delete is as it was without a broker.
+	if cfg.IdentityBroker != nil && cfg.ScheduleSetup.Enabled {
 		s.schedMgr.setGrantRevoker(s.revokeScheduleForDelete)
 	}
 }

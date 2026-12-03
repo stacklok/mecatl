@@ -987,10 +987,7 @@ func (m *scheduleManager) revokeBeforeDelete(ctx context.Context, record port.Sc
 	if m.revokeGrant == nil {
 		return "", nil
 	}
-	id, _, err := ScheduleGrantRef(record, "")
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInternal, err)
-	}
+	id := storedScheduleGrantID(record)
 	ctx, cancel := context.WithTimeout(ctx, engineCloseTimeout)
 	defer cancel()
 	if err := m.revokeGrant(ctx, id, false); err != nil {

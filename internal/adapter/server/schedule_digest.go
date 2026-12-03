@@ -148,7 +148,15 @@ func ScheduleGrantRef(stored port.Schedule, digestVersion string) (id string, di
 	if err != nil {
 		return "", identitybroker.ScheduleDigest{}, err
 	}
-	return scheduleGrantID(stored.Spec.Name, stored.Spec.CreatedAt), digest, nil
+	return storedScheduleGrantID(stored), digest, nil
+}
+
+// storedScheduleGrantID is the ID of the grants of stored, a record as the
+// store holds it (see ScheduleGrantRef). It needs no digest, so it works for a
+// schedule whose run-defining fields cannot be encoded, which deleting,
+// revoking and the status read must still handle.
+func storedScheduleGrantID(stored port.Schedule) string {
+	return scheduleGrantID(stored.Spec.Name, stored.Spec.CreatedAt)
 }
 
 // scheduleGrantID is the ID the identity broker knows a schedule by: a digest

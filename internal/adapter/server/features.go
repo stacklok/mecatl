@@ -141,8 +141,9 @@ type FeatureScope struct {
 	// SessionActivityInventory reports whether ListSessions reads an atomic,
 	// activity-projecting metadata pager.
 	SessionActivityInventory bool
-	// ScheduleSetup reports whether this deployment runs the identity broker
-	// and stores schedules, which schedule setup needs.
+	// ScheduleSetup reports whether this deployment runs the identity broker,
+	// stores schedules and can issue schedule grants, which schedule setup
+	// needs.
 	ScheduleSetup bool
 }
 
