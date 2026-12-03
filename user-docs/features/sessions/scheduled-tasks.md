@@ -110,7 +110,8 @@ Set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
 converts that token into the grant, so the token is spent whether or not setup
 succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
 fails, refresh your token and set the schedule up again; you don't need to
-create it again.
+create it again. If setup returns a server error, read the schedule's status
+and run setup again.
 
 Setup also names the version of the schedule its owner reviewed. Reading a
 schedule returns `setup.digest`, an opaque string that clients must not parse.
@@ -142,11 +143,17 @@ Every schedule read carries a `setup` status:
 
 |State|Meaning|
 |-|-|
-|`needs_setup`|Never set up, or changed since setup in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Also shown when the identity broker no longer holds the grant, for example after `mecak8s` restarted.|
+|`not_set_up`|The schedule was never set up. Set it up.|
+|`changed_since_setup`|The schedule was set up, then changed in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Review the schedule and set it up again.|
+|`grant_lost`|The schedule was set up, but the identity broker no longer holds its grant, for example after `mecak8s` restarted. Set it up again.|
 |`set_up`|Set up until `horizon`, with the servers in `left_out` excluded.|
 |`expired`|The horizon has passed; set the schedule up again.|
 |`revoked`|You revoked the grant.|
 |`ended`|The identity broker ended the grant because the schedule was deleted.|
+
+A client that does not recognise a state treats the schedule as not set up for
+its owner: it offers setup and shows the state as it is, and never assumes the
+schedule is set up.
 
 Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
 `RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through
@@ -174,8 +181,8 @@ allows them. Each fire record's `authority` says what the run acted on:
 |Authority|Meaning|
 |-|-|
 |`schedule_grant`|The run acted on the schedule's grant.|
-|`no_grant`|The schedule was never set up. The run ran, but its MCP gateway calls failed.|
-|`needs_owner_action`|The run did not start because the schedule needs setup again: it changed since setup, its horizon passed, its grant was revoked (revoking your sign-in revokes it too), or the identity broker no longer holds the grant. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
+|`no_grant`|The schedule is `not_set_up`. The run ran, but its MCP gateway calls failed.|
+|`needs_owner_action`|The run did not start because the schedule needs setup again: it is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too). `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
 |`schedule_ended`|The run did not start because the schedule was deleted.|
 
 A run that does not start fails its fire. A manual fire of it returns `412` for

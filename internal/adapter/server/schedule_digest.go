@@ -20,7 +20,7 @@ import (
 // the trigger, time zone, misfire policy, fire count, singleton, one-shot
 // retries, fire timeout, origin, owner, or creation time. Setup records the
 // digest with the grant, and a run's open carries the digest of the schedule
-// as it stands, so a schedule changed since setup needs setup again.
+// as it stands, so a schedule changed since setup reads as changed_since_setup.
 //
 // Each version fixes its fields and encoding. A schedule is compared under
 // the version it was set up with, so a later version that adds a field or

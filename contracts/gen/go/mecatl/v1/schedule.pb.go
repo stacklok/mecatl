@@ -637,9 +637,9 @@ type Schedule struct {
 	Spec *ScheduleSpec `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
 	// state is the durable firing state.
 	State *ScheduleState `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// setup is whether the schedule is set up to act for its owner; absent
-	// where schedule setup is unavailable: no identity broker, or schedule
-	// grants turned off. Feature schedule_setup.
+	// setup is whether the schedule is set up, and why not if it is not;
+	// absent where schedule setup is unavailable: no identity broker, or
+	// schedule grants turned off. Feature schedule_setup.
 	Setup         *ScheduleSetupStatus `protobuf:"bytes,3,opt,name=setup,proto3" json:"setup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -696,16 +696,18 @@ func (x *Schedule) GetSetup() *ScheduleSetupStatus {
 	return nil
 }
 
-// ScheduleSetupStatus is whether a schedule's runs act for its owner: the
-// grant its owner set up, until its horizon.
+// ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+// grant for its runs, held until its horizon. When it is not, state says why.
 type ScheduleSetupStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// state is an open string; a client treats an unknown value as
-	// needs_setup:
-	//   - "needs_setup": never set up, changed since setup in a field that
-	//     decides what a run does (its trigger is not one), or set up but the
-	//     identity broker no longer holds its grant. Its runs do not act for
-	//     the owner until it is set up again.
+	// state is an open string. A client that does not recognise a value
+	// treats the schedule as not set up for its owner: it offers setup and
+	// shows the value as-is, and never assumes the schedule is set up.
+	//   - "not_set_up": never set up.
+	//   - "changed_since_setup": set up, then a field that decides what a run
+	//     does (not its trigger) changed; set it up again.
+	//   - "grant_lost": set up, but the identity broker no longer holds its
+	//     grant, for example after a restart; set it up again.
 	//   - "set_up": set up, until horizon.
 	//   - "expired": set up, but its horizon has passed; set it up again.
 	//   - "revoked": its owner revoked the grant; set it up again.
@@ -1837,8 +1839,8 @@ func (x *ListFiresResponse) GetFires() []*ScheduleFire {
 	return nil
 }
 
-// SetUpScheduleRequest names the schedule to set up or renew. The grant is
-// converted from the request's own access token, never from a field.
+// SetUpScheduleRequest names the schedule to set up or renew. The server
+// converts the request's own access token into the grant, never a field.
 type SetUpScheduleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// name is the schedule to set up.

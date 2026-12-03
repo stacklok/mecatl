@@ -297,8 +297,8 @@ func (f *setupFixture) stored(t *testing.T, name string) port.ScheduleSetup {
 func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
 	f := newSetupFixture(t)
 	sched := f.create(t, "nightly")
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status before setup = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+		t.Fatalf("status before setup = %+v, want not_set_up", got)
 	}
 	if !slices.Contains(serverFeatures(f.svc.featureScope()), FeatureScheduleSetup) {
 		t.Fatal("schedule_setup not advertised with the identity broker and a schedule store")
@@ -416,7 +416,7 @@ func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
 	if rec := f.stored(t, "nightly"); rec.Digest != "" || rec.Revoked {
 		t.Fatalf("stored setup after a failed listing = %+v, want none", rec)
 	}
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
 		t.Fatalf("status after a failed listing = %+v", got)
 	}
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
@@ -478,7 +478,7 @@ func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
 }
 
 // TestScheduleSetupStatusFollowsTheSchedule: a trigger edit keeps the setup,
-// an edit to what a run does needs setup again but keeps the record, a lost grant needs setup, a
+// an edit to what a run does is changed_since_setup but keeps the record, a lost grant is grant_lost, a
 // passed horizon is expired, and revoking and deleting end the grant at the
 // broker under the schedule's ID.
 func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
@@ -505,11 +505,31 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	grant := f.broker.status.Grant
 	f.broker.status.Grant = nil
 	f.broker.mu.Unlock()
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status when the broker lost the grant = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupGrantLost {
+		t.Fatalf("status when the broker lost the grant = %+v, want grant_lost", got)
 	}
 	f.broker.mu.Lock()
 	f.broker.status.Grant = grant
+	f.broker.mu.Unlock()
+
+	// The broker holds the schedule revoked while the record does not, as after
+	// a delete that failed once the plain revoke had gone through; and ended.
+	f.broker.mu.Lock()
+	held := f.broker.status
+	f.broker.status.Revoked = true
+	f.broker.mu.Unlock()
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupRevoked || rec.Revoked {
+		t.Fatalf("status of a broker-revoked schedule = %+v with record %+v, want revoked and the record not revoked", got, rec)
+	}
+	f.broker.mu.Lock()
+	f.broker.status = held
+	f.broker.status.Ended = identitybroker.ReasonScheduleEnded
+	f.broker.mu.Unlock()
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupEnded {
+		t.Fatalf("status of an ended schedule = %+v, want ended", got)
+	}
+	f.broker.mu.Lock()
+	f.broker.status = held
 	f.broker.mu.Unlock()
 
 	f.now = f.broker.horizon
@@ -520,8 +540,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 
 	before := f.stored(t, "nightly")
 	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues" })
-	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != before.Digest || rec.DigestVersion != before.DigestVersion {
-		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record kept as %+v", got, rec, before)
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupChangedSinceSetup || rec.Digest != before.Digest || rec.DigestVersion != before.DigestVersion {
+		t.Fatalf("after a prompt edit, status %+v and record %+v; want changed_since_setup and the record kept as %+v", got, rec, before)
 	}
 
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
@@ -550,8 +570,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	}
 	// A schedule created again under the name is another schedule.
 	f.create(t, "nightly")
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status of a schedule created again = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+		t.Fatalf("status of a schedule created again = %+v, want not_set_up", got)
 	}
 }
 
@@ -865,8 +885,8 @@ func TestScheduleSetupStatusCarriesTheDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantString := scheduleDigestString(want)
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup || got.Digest != wantString {
-		t.Fatalf("needs_setup status = %+v, want digest %q", got, wantString)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp || got.Digest != wantString {
+		t.Fatalf("not_set_up status = %+v, want digest %q", got, wantString)
 	}
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", wantString); err != nil {
 		t.Fatal(err)
@@ -923,4 +943,121 @@ func TestScheduleSetupOverHTTPRequiresTheDigest(t *testing.T) {
 	if code, _ := post(`{"expected_digest": "` + f.digest(t, "nightly") + `"}`); code != http.StatusOK {
 		t.Fatalf("current digest: status %d, want 200", code)
 	}
+}
+
+// failingSaveStore fails every Save while failSave is set. Creates and loads
+// pass through, so a schedule can be created and read while saves fail.
+type failingSaveStore struct {
+	port.ScheduleStore
+	mu       sync.Mutex
+	failSave bool
+}
+
+func (s *failingSaveStore) setFailSave(v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failSave = v
+}
+
+func (s *failingSaveStore) Save(ctx context.Context, sched port.Schedule) error {
+	s.mu.Lock()
+	fail := s.failSave
+	s.mu.Unlock()
+	if fail {
+		return errors.New("schedule store unavailable")
+	}
+	return s.ScheduleStore.Save(ctx, sched)
+}
+
+func (s *failingSaveStore) Create(ctx context.Context, sched port.Schedule) error {
+	return s.ScheduleStore.(port.ScheduleCreator).Create(ctx, sched)
+}
+
+// TestScheduleSetupStoreWriteFailureLeavesTheGrantLive pins an accepted gap:
+// setup completes at the broker, which holds the grant, and only then writes
+// the setup record to the schedule store. When that write fails, setup
+// returns an error and the grant stays live. Status reads the store first, so
+// it lags the grant: a first setup reads not_set_up, a renewal keeps the old
+// record's horizon. Setting the schedule up again writes the record and heals
+// it. The grant is not revoked on a failed save because that would stop a
+// working renewal. This stays until broker state is durable (#2563), when
+// status can come from the grant itself; a change to this behaviour must
+// update this test on purpose.
+func TestScheduleSetupStoreWriteFailureLeavesTheGrantLive(t *testing.T) {
+	newFixture := func(t *testing.T) (*setupFixture, *failingSaveStore) {
+		f := newSetupFixture(t)
+		store := &failingSaveStore{ScheduleStore: f.svc.schedMgr.schedStore}
+		f.svc.schedMgr.schedStore = store
+		return f, store
+	}
+	// grantHeld is the grant the broker holds for the schedule its last
+	// completed setup was for.
+	grantHeld := func(t *testing.T, f *setupFixture) *identitybroker.ScheduleGrantView {
+		t.Helper()
+		if len(f.broker.completes) == 0 {
+			t.Fatal("the broker completed no setup")
+		}
+		id := f.broker.completes[len(f.broker.completes)-1].ScheduleID
+		st, err := f.broker.FindSchedule(t.Context(), identitybroker.FindScheduleRequest{ScheduleID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Grant
+	}
+
+	t.Run("first setup", func(t *testing.T) {
+		f, store := newFixture(t)
+		f.create(t, "nightly")
+		digest := f.digest(t, "nightly")
+
+		store.setFailSave(true)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-1"), "nightly", digest); err == nil {
+			t.Fatal("SetUpSchedule succeeded although the setup record could not be written")
+		}
+		if len(f.broker.completes) != 1 || grantHeld(t, f) == nil {
+			t.Fatalf("broker completes = %d; want one, with the grant held", len(f.broker.completes))
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+			t.Fatalf("status after the failed save = %+v, want not_set_up", got)
+		}
+
+		store.setFailSave(false)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-2"), "nightly", digest); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp {
+			t.Fatalf("status after the retry = %+v, want set_up", got)
+		}
+	})
+
+	t.Run("renewal", func(t *testing.T) {
+		f, store := newFixture(t)
+		f.create(t, "nightly")
+		digest := f.digest(t, "nightly")
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-1"), "nightly", digest); err != nil {
+			t.Fatalf("first setup: %v", err)
+		}
+		oldHorizon := f.broker.horizon
+
+		newHorizon := oldHorizon.Add(time.Hour)
+		f.broker.horizon = newHorizon
+		store.setFailSave(true)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-2"), "nightly", digest); err == nil {
+			t.Fatal("renewal succeeded although the setup record could not be written")
+		}
+		if g := grantHeld(t, f); g == nil || !g.Horizon.Equal(newHorizon) {
+			t.Fatalf("broker grant = %+v, want the new horizon", g)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || !got.Horizon.Equal(oldHorizon) {
+			t.Fatalf("status after the failed save = %+v, want set_up with the old horizon", got)
+		}
+
+		store.setFailSave(false)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-3"), "nightly", digest); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || !got.Horizon.Equal(newHorizon) {
+			t.Fatalf("status after the retry = %+v, want set_up with the new horizon", got)
+		}
+	})
 }

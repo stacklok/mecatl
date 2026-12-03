@@ -205,8 +205,8 @@ func TestScheduleUpdateWaitsForSetupRecordWrite(t *testing.T) {
 	if got.Spec.Setup.Digest != setup.Digest {
 		t.Fatalf("stored setup digest = %q, want the one recorded %q", got.Spec.Setup.Digest, setup.Digest)
 	}
-	if st := f.status(t, "nightly"); st.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status after the edit = %+v, want needs_setup", st)
+	if st := f.status(t, "nightly"); st.State != ScheduleSetupChangedSinceSetup {
+		t.Fatalf("status after the edit = %+v, want changed_since_setup", st)
 	}
 }
 

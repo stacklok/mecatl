@@ -139,8 +139,8 @@ path).
 | **RPC:** `ResumeSchedule`<br />**Request:** `ResumeScheduleRequest`<br />**Response:** `ResumeScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ResumeSchedule">ResumeSchedule re-enables a paused schedule (Enabled=true). It does NOT recompute NextFireAt — a schedule paused past its next fire resumes via the misfire policy on the next tick.</GrpcDescription> |
 | **RPC:** `GetFire`<br />**Request:** `GetFireRequest`<br />**Response:** `GetFireResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="GetFire">GetFire returns the fire record stored under fire_id (the pull-only result-delivery read path for v1).</GrpcDescription> |
 | **RPC:** `ListFires`<br />**Request:** `ListFiresRequest`<br />**Response:** `ListFiresResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ListFires">ListFires returns the fire records for a schedule, in no guaranteed order.</GrpcDescription> |
-| **RPC:** `SetUpSchedule`<br />**Request:** `SetUpScheduleRequest`<br />**Response:** `SetUpScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetUpSchedule">SetUpSchedule sets up the grant the schedule&#39;s unattended runs act on, from its owner&#39;s client, with the request&#39;s own access token: the client refreshes the token first, and the server converts it, so it is spent whether or not setup succeeds. Setup is a step on a schedule that exists, apart from creating it: a failed setup leaves the schedule without a grant, and the client retries the setup, not the create. It lists the gateway servers the schedule&#39;s agent may use while the owner is present; a server whose provider the owner has not connected is left out, and the owner can connect it and set the schedule up again. Setting up a schedule set up before renews its grant. Needs the identity broker; a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup. The request names the digest of the schedule as its owner reviewed it, and setup is refused, before the access token is converted, when the schedule has changed since.</GrpcDescription> |
-| **RPC:** `RevokeScheduleGrant`<br />**Request:** `RevokeScheduleGrantRequest`<br />**Response:** `RevokeScheduleGrantResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="RevokeScheduleGrant">RevokeScheduleGrant revokes the grant of a schedule set up before, so its runs no longer act for its owner until it is set up again. Deleting a schedule revokes its grant too. Feature schedule_setup.</GrpcDescription> |
+| **RPC:** `SetUpSchedule`<br />**Request:** `SetUpScheduleRequest`<br />**Response:** `SetUpScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetUpSchedule">SetUpSchedule sets up the grant for the schedule&#39;s runs, from its owner&#39;s client, with the request&#39;s own access token: the client refreshes the token first, and the server converts it, so it is spent whether or not setup succeeds. Setup is a step on a schedule that exists, apart from creating it: a failed setup leaves the schedule without a grant, and the client retries the setup, not the create. It lists the gateway servers the schedule&#39;s agent may use while the owner is present; a server whose provider the owner has not connected is left out, and the owner can connect it and set the schedule up again. Setting up a schedule set up before renews its grant. Needs the identity broker; a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup. The request names the digest of the schedule as its owner reviewed it, and setup is refused, before the access token is converted, when the schedule has changed since.</GrpcDescription> |
+| **RPC:** `RevokeScheduleGrant`<br />**Request:** `RevokeScheduleGrantRequest`<br />**Response:** `RevokeScheduleGrantResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="RevokeScheduleGrant">RevokeScheduleGrant revokes the grant set up for a schedule, which stays revoked until the schedule is set up again. Deleting a schedule revokes its grant too. Like SetUpSchedule, it needs the identity broker: a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup.</GrpcDescription> |
 
 </div>
 
@@ -4428,7 +4428,7 @@ State. Mirrors port.Schedule. Load/List return this.
 |---|---|---|---|---|
 | `spec` | `ScheduleSpec` |  |  | spec is the immutable definition. |
 | `state` | `ScheduleState` |  |  | state is the durable firing state. |
-| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up to act for its owner; absent where schedule setup is unavailable: no identity broker, or schedule grants turned off. Feature schedule_setup. |
+| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up, and why not if it is not; absent where schedule setup is unavailable: no identity broker, or schedule grants turned off. Feature schedule_setup. |
 
 
 
@@ -4474,12 +4474,12 @@ with no selector).
 
 #### `mecatl.v1.ScheduleSetupStatus`
 
-ScheduleSetupStatus is whether a schedule&#39;s runs act for its owner: the
-grant its owner set up, until its horizon.
+ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+grant for its runs, held until its horizon. When it is not, state says why.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
-| `state` | `string` |  |  | state is an open string; a client treats an unknown value as needs_setup: - &#34;needs_setup&#34;: never set up, changed since setup in a field that decides what a run does (its trigger is not one), or set up but the identity broker no longer holds its grant. Its runs do not act for the owner until it is set up again. - &#34;set_up&#34;: set up, until horizon. - &#34;expired&#34;: set up, but its horizon has passed; set it up again. - &#34;revoked&#34;: its owner revoked the grant; set it up again. - &#34;ended&#34;: the identity broker ended its grant because the schedule was deleted. |
+| `state` | `string` |  |  | state is an open string. A client that does not recognise a value treats the schedule as not set up for its owner: it offers setup and shows the value as-is, and never assumes the schedule is set up. - &#34;not_set_up&#34;: never set up. - &#34;changed_since_setup&#34;: set up, then a field that decides what a run does (not its trigger) changed; set it up again. - &#34;grant_lost&#34;: set up, but the identity broker no longer holds its grant, for example after a restart; set it up again. - &#34;set_up&#34;: set up, until horizon. - &#34;expired&#34;: set up, but its horizon has passed; set it up again. - &#34;revoked&#34;: its owner revoked the grant; set it up again. - &#34;ended&#34;: the identity broker ended its grant because the schedule was deleted. |
 | `horizon` | `google.protobuf.Timestamp` |  |  | horizon is when the grant ends; set for set_up and expired. |
 | `left_out` | `string` | repeated |  | left_out are the gateway servers setup left out, sorted: those that listed no tools, or only their sign-in tool, while the owner was present, usually because the owner had not connected their provider. Set for set_up and expired. |
 | `digest` | `string` |  |  | digest is an opaque string naming the schedule&#39;s current run-defining fields, set in every state. Send it back as expected_digest when setting the schedule up; clients must not parse it. |
@@ -4543,8 +4543,8 @@ post-fire outcome).
 
 #### `mecatl.v1.SetUpScheduleRequest`
 
-SetUpScheduleRequest names the schedule to set up or renew. The grant is
-converted from the request&#39;s own access token, never from a field.
+SetUpScheduleRequest names the schedule to set up or renew. The server
+converts the request&#39;s own access token into the grant, never a field.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|

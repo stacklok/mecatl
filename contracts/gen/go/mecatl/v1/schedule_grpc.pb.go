@@ -112,8 +112,8 @@ type ScheduleServiceClient interface {
 	GetFire(ctx context.Context, in *GetFireRequest, opts ...grpc.CallOption) (*GetFireResponse, error)
 	// ListFires returns the fire records for a schedule, in no guaranteed order.
 	ListFires(ctx context.Context, in *ListFiresRequest, opts ...grpc.CallOption) (*ListFiresResponse, error)
-	// SetUpSchedule sets up the grant the schedule's unattended runs act on,
-	// from its owner's client, with the request's own access token: the
+	// SetUpSchedule sets up the grant for the schedule's runs, from its
+	// owner's client, with the request's own access token: the
 	// client refreshes the token first, and the server converts it, so it is
 	// spent whether or not setup succeeds. Setup is a step on a schedule that
 	// exists, apart from creating it: a failed setup leaves the schedule
@@ -128,9 +128,12 @@ type ScheduleServiceClient interface {
 	// owner reviewed it, and setup is refused, before the access token is
 	// converted, when the schedule has changed since.
 	SetUpSchedule(ctx context.Context, in *SetUpScheduleRequest, opts ...grpc.CallOption) (*SetUpScheduleResponse, error)
-	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
-	// runs no longer act for its owner until it is set up again. Deleting a
-	// schedule revokes its grant too. Feature schedule_setup.
+	// RevokeScheduleGrant revokes the grant set up for a schedule, which stays
+	// revoked until the schedule is set up again. Deleting a schedule revokes
+	// its grant too. Like SetUpSchedule, it needs the identity broker: a server
+	// that lacks it, or issues no schedule grants, refuses with
+	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+	// schedule_setup.
 	RevokeScheduleGrant(ctx context.Context, in *RevokeScheduleGrantRequest, opts ...grpc.CallOption) (*RevokeScheduleGrantResponse, error)
 }
 
@@ -311,8 +314,8 @@ type ScheduleServiceServer interface {
 	GetFire(context.Context, *GetFireRequest) (*GetFireResponse, error)
 	// ListFires returns the fire records for a schedule, in no guaranteed order.
 	ListFires(context.Context, *ListFiresRequest) (*ListFiresResponse, error)
-	// SetUpSchedule sets up the grant the schedule's unattended runs act on,
-	// from its owner's client, with the request's own access token: the
+	// SetUpSchedule sets up the grant for the schedule's runs, from its
+	// owner's client, with the request's own access token: the
 	// client refreshes the token first, and the server converts it, so it is
 	// spent whether or not setup succeeds. Setup is a step on a schedule that
 	// exists, apart from creating it: a failed setup leaves the schedule
@@ -327,9 +330,12 @@ type ScheduleServiceServer interface {
 	// owner reviewed it, and setup is refused, before the access token is
 	// converted, when the schedule has changed since.
 	SetUpSchedule(context.Context, *SetUpScheduleRequest) (*SetUpScheduleResponse, error)
-	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
-	// runs no longer act for its owner until it is set up again. Deleting a
-	// schedule revokes its grant too. Feature schedule_setup.
+	// RevokeScheduleGrant revokes the grant set up for a schedule, which stays
+	// revoked until the schedule is set up again. Deleting a schedule revokes
+	// its grant too. Like SetUpSchedule, it needs the identity broker: a server
+	// that lacks it, or issues no schedule grants, refuses with
+	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+	// schedule_setup.
 	RevokeScheduleGrant(context.Context, *RevokeScheduleGrantRequest) (*RevokeScheduleGrantResponse, error)
 	mustEmbedUnimplementedScheduleServiceServer()
 }

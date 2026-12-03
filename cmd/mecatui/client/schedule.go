@@ -85,16 +85,17 @@ type ScheduleState struct {
 type Schedule struct {
 	Spec  ScheduleSpec
 	State ScheduleState
-	// Setup is whether the schedule is set up to act for its owner; nil when
+	// Setup is whether the schedule is set up for its owner; nil when
 	// the server reports none (no identity broker, or an older server).
 	Setup *ScheduleSetup
 }
 
-// ScheduleSetup is whether a schedule's runs act for its owner. Mirrors
+// ScheduleSetup is whether a schedule is set up for its owner. Mirrors
 // mecatlv1.ScheduleSetupStatus.
 type ScheduleSetup struct {
-	// State is "needs_setup", "set_up", "expired", "revoked", or "ended"; an
-	// unknown value reads as needing setup.
+	// State is "not_set_up", "changed_since_setup", "grant_lost", "set_up", "expired", "revoked", or "ended". A
+	// client that does not recognise a state treats the schedule as not set up for its owner: it offers setup and
+	// shows the state as it is, and never assumes the schedule is set up.
 	State string
 	// Horizon is when the grant ends; zero unless set up or expired.
 	Horizon time.Time
