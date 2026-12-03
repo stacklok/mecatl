@@ -275,13 +275,15 @@ type Service interface {
 	// owner's access token at AS-1 into a grant that issues only refresh
 	// tokens, until req.Horizon or AS-1's cap, whichever is earlier. The
 	// grant is held as the schedule's pending setup and is never used for
-	// runs: a new setup replaces an earlier pending one, and a schedule's
-	// stored grant stays in use until a renewal completes. A pending setup
-	// lapses after a few minutes.
+	// runs: a new setup replaces an earlier pending one, recording that
+	// one's drop as CancelScheduleSetup does, and a schedule's stored grant
+	// stays in use until a renewal completes. A pending setup lapses after a
+	// few minutes; a lapse is not recorded.
 	//
 	// The checks run in order, each failing as shown, none of them calling
 	// AS-1, so the token is not spent:
-	//   - an invalid request, or a horizon not in the future:
+	//   - an invalid request, or a horizon not later than the clock skew
+	//     from now, which every run's open would count as passed:
 	//     CodeInvalidArgument;
 	//   - an access token whose sub_id, read without verification, is
 	//     missing or not of format iss_sub: CodeUnauthenticated,
@@ -291,8 +293,8 @@ type Service interface {
 	//     ReasonSessionOwned; a deleted schedule: CodeFailedPrecondition,
 	//     ReasonScheduleEnded;
 	//   - a definition the broker did not load: CodePermissionDenied;
-	//   - a token AS-1 may already have converted, for any session or
-	//     schedule: CodeUnauthenticated, ReasonTokenUsed.
+	//   - a token AS-1 may already have converted, or is converting, for any
+	//     session or schedule: CodeUnauthenticated, ReasonTokenUsed.
 	// The exchange then fails as OpenSession's does, and an answer that does
 	// not match the request or cannot be decoded with CodeInternal; a failed
 	// setup leaves the schedule as it was. A schedule deleted, or set up by
@@ -327,7 +329,14 @@ type Service interface {
 	CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
 	// CancelScheduleSetup drops a schedule's pending setup and closes its
 	// listing session, leaving any stored grant in use. Cancelling a setup
-	// that is not pending succeeds.
+	// that is not pending succeeds. The drop is recorded, naming the setup
+	// and the access token its begin converted, without waiting for the
+	// record.
+	//
+	// It takes no owner and checks none: the broker trusts the workload,
+	// which authorizes its caller against the schedule first, to name it. An
+	// owner check would let a mis-reported owner keep a grant the workload
+	// meant to drop, failing open.
 	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
 	// RevokeSchedule drops a schedule's stored grant and pending setup, so
 	// no new run uses them, and closes the pending setup's listing session;
@@ -339,6 +348,11 @@ type Service interface {
 	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
 	// succeeds whatever the broker holds for the schedule, and is recorded
 	// without waiting for the record.
+	//
+	// Like CancelScheduleSetup, it takes no owner and checks none: the
+	// workload authorizes its caller against the schedule first, and an
+	// owner check would let a mis-reported owner keep a deleted schedule's
+	// grant alive, failing open.
 	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
 	// FindSchedule returns what the broker holds for a schedule: its
 	// recorded owner, stored grant, pending setup, and whether it ended.
@@ -1122,8 +1136,9 @@ type RevokeScheduleRequest struct {
 	ScheduleID string
 	// Deleted reports that the schedule was deleted. The broker then marks
 	// it ended, so a setup or run open already under way fails with
-	// ReasonScheduleEnded. Otherwise, as when its owner revokes it, the
-	// schedule holds no grant until it is set up again. A schedule that
+	// ReasonScheduleEnded. Otherwise, as when the workload revokes it for
+	// its owner, the schedule holds no grant until it is set up again. The
+	// broker checks no owner (Service.RevokeSchedule). A schedule that
 	// changes need not be revoked: its digest changes, so its runs are
 	// refused until it is set up again.
 	Deleted bool

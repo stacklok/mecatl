@@ -144,6 +144,7 @@ type scheduleRevokedData struct {
 	Deleted      bool   `json:"deleted"`
 	GrantRecord  string `json:"grant_record,omitempty"`
 	PendingSetup string `json:"pending_setup_id,omitempty"`
+	PendingJTI   string `json:"pending_source_jti,omitempty"`
 }
 
 type replacedGrantJS struct {
@@ -406,7 +407,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
-		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup}
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}

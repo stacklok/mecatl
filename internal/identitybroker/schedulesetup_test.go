@@ -177,6 +177,8 @@ func TestScheduleSetupRefusesBeforeCallingAS1(t *testing.T) {
 		// The schedule is recorded for Alice.
 		"another owner's schedule":    {owner: bob, user: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonSessionOwned},
 		"a horizon not in the future": {owner: alice, user: identityharness.Alice, horizon: -time.Second, code: identitybroker.CodeInvalidArgument},
+		// Every run's open would count it as passed (pastHorizon).
+		"a horizon within the clock skew": {owner: alice, user: identityharness.Alice, horizon: identitybroker.ClockSkew, code: identitybroker.CodeInvalidArgument},
 		"a definition not loaded": {
 			owner: alice, user: identityharness.Alice, code: identitybroker.CodePermissionDenied,
 			definition: identitybroker.DefinitionRef{Source: identitybroker.SourceSystem, Name: identitybroker.BuiltinMain, Revision: "v0"},
@@ -205,6 +207,70 @@ func TestScheduleSetupRefusesBeforeCallingAS1(t *testing.T) {
 	if s := f.schedule(t); s.Owner != alice || s.Pending == nil {
 		t.Fatalf("schedule = %+v, want Alice's setup left pending", s)
 	}
+	// Just past the clock skew, the setup reaches AS-1.
+	if _, err := f.begin(t, identityharness.Alice, f.clock.Now().Add(identitybroker.ClockSkew+2*time.Second)); err != nil {
+		t.Fatalf("BeginScheduleSetup with a horizon past the clock skew: %v", err)
+	}
+}
+
+// TestScheduleSetupMapsAS1TokenUsed: AS-1's token_used refusal tells the
+// client to set the schedule up again, as the broker's own refusal does.
+func TestScheduleSetupMapsAS1TokenUsed(t *testing.T) {
+	f := newOpenFixture(t)
+	token := f.token(t, identityharness.Alice)
+	f.as1.Faults.FailNextExchange(as1servertest.Fault{Error: "invalid_request", Reason: "token_used"})
+	_, err := f.beginWith(f.owner(identityharness.Alice), token, f.clock.Now().Add(time.Hour))
+	wantError(t, err, identitybroker.CodeUnauthenticated, identitybroker.ReasonTokenUsed, token)
+	wantDetail(t, err, "set the schedule up again")
+}
+
+// TestScheduleSetupPresentsATokenOnce: while AS-1 converts a setup's token,
+// a concurrent setup with it, of the same schedule or another, is refused
+// with token_used without reaching AS-1; a token AS-1 refused without
+// converting it can be presented again.
+func TestScheduleSetupPresentsATokenOnce(t *testing.T) {
+	t.Run("concurrent", func(t *testing.T) {
+		for name, schedule := range map[string]string{"the same schedule": testSchedule, "another schedule": "sch-other"} {
+			t.Run(name, func(t *testing.T) {
+				f := newOpenFixture(t)
+				alice := f.owner(identityharness.Alice)
+				token := f.token(t, identityharness.Alice)
+				gate := f.gate(t, holding(token))
+				done := make(chan error, 1)
+				go func() {
+					_, err := f.beginWith(alice, token, f.clock.Now().Add(time.Hour))
+					done <- err
+				}()
+				receive(t, gate.entered)
+				// Bounded, so a second exchange the gate holds fails the
+				// test rather than hanging it.
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_, err := f.b.BeginScheduleSetup(ctx, testWorkload, identitybroker.BeginScheduleSetupRequest{
+					ScheduleID: schedule, Owner: alice, AccessToken: token, Horizon: f.clock.Now().Add(time.Hour), Definition: conformance.MainDefinition, Digest: testDigest,
+				})
+				wantError(t, err, identitybroker.CodeUnauthenticated, identitybroker.ReasonTokenUsed, token)
+				gate.release <- struct{}{}
+				if err := receive(t, done); err != nil {
+					t.Fatalf("BeginScheduleSetup: %v", err)
+				}
+				if n := len(gate.exchanges()); n != 1 {
+					t.Fatalf("AS-1 was sent %d exchanges, want 1", n)
+				}
+			})
+		}
+	})
+	t.Run("refused without converting", func(t *testing.T) {
+		f := newOpenFixture(t)
+		alice := f.owner(identityharness.Alice)
+		token := f.token(t, identityharness.Alice)
+		f.as1.Faults.FailNextExchange(as1servertest.Fault{Status: 503})
+		_, err := f.beginWith(alice, token, f.clock.Now().Add(time.Hour))
+		wantError(t, err, identitybroker.CodeUnavailable, "", token)
+		if _, err := f.beginWith(alice, token, f.clock.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("BeginScheduleSetup again: %v", err)
+		}
+	})
 }
 
 // TestScheduleSetupNeverPresentsAConvertedTokenAgain: a token already

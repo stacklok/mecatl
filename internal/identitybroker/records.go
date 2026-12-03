@@ -488,8 +488,10 @@ func (r *ScheduleSetupRecord) Subjects() Subjects {
 func (*ScheduleSetupRecord) record() {}
 
 // ScheduleRevokedRecord records the broker dropping a schedule's grants, as
-// when the schedule is deleted or changed. It is recorded once the grants are
-// dropped and is not waited for, as a close is not.
+// when the schedule is deleted or revoked, or only its pending setup's, when
+// that setup is cancelled or replaced by a new one. It is recorded once the
+// grants are dropped and is not waited for, as a close is not. A pending
+// setup that lapses is not recorded.
 type ScheduleRevokedRecord struct {
 	RecordHeader
 	Workload   Workload
@@ -500,12 +502,15 @@ type ScheduleRevokedRecord struct {
 	// nothing for it.
 	Owner Owner
 	// GrantRecord is the setup or renewal record of the stored grant
-	// dropped, and User that grant's user; empty when none was stored.
+	// dropped, and User that grant's user; empty when none was dropped.
 	GrantRecord string
 	User        User
-	// PendingSetup is the setup ID of a pending setup dropped; empty when
-	// none was pending.
-	PendingSetup string
+	// PendingSetup is the setup ID of a pending setup dropped, and
+	// PendingSourceJTI the jti of the access token its begin converted,
+	// which joins the drop to AS-1's conversion record; empty when none was
+	// pending.
+	PendingSetup     string
+	PendingSourceJTI string
 }
 
 // Header implements Record.

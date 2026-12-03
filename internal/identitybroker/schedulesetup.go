@@ -15,8 +15,8 @@ import (
 // as session open does, for a grant that issues only refresh tokens and
 // expires at req.Horizon or AS-1's cap, and checks the echo the same way.
 // Its result is held, with req.Digest, as the schedule's pending setup, which
-// replaces an earlier one, closing that one's listing session, and leaves a
-// stored grant in use. A schedule that changed while AS-1 converted the token
+// replaces an earlier one, recording that one's drop (dropSetup) and closing
+// its listing session, and leaves a stored grant in use. A schedule that changed while AS-1 converted the token
 // needs no check here: its digest differs from req.Digest, so its runs are
 // refused once the setup completes.
 //
@@ -55,8 +55,10 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 	}
 	t := b.sessions
 	key := scheduleKey{workload: workload, id: req.ScheduleID}
-	if !t.now().Before(req.Horizon) {
-		return ScheduleSetup{}, invalid("the horizon must be in the future")
+	// A horizon within the clock skew has passed for every run's open
+	// (pastHorizon), so setting it up would only spend the token.
+	if !t.now().Add(t.skew).Before(req.Horizon) {
+		return ScheduleSetup{}, invalid("the horizon must be later than the clock skew from now")
 	}
 	// Session open's check 1: the token's company identity is the owner
 	// the caller reports.
@@ -75,26 +77,36 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		return ScheduleSetup{}, NewError(CodePermissionDenied, "", "the definition is not one the broker loaded")
 	}
 	// A token AS-1 may already have converted, for any session or schedule,
-	// is never presented again (see convert).
+	// is never presented again (see convert). It is remembered as converted
+	// before AS-1 is called, so a concurrent setup or open with it is
+	// refused meanwhile, and forgotten again if AS-1 converted nothing.
+	const tokenUsed = "the access token was already converted; refresh it and set the schedule up again"
 	t.mu.Lock()
 	used := t.wasConvertedLocked(claims.jti)
+	if !used {
+		t.recordConvertedLocked(claims)
+	}
 	t.mu.Unlock()
 	if used {
-		return ScheduleSetup{}, ReasonError(ReasonTokenUsed, "the access token was already converted; refresh it and set the schedule up again")
+		return ScheduleSetup{}, ReasonError(ReasonTokenUsed, tokenUsed)
 	}
 
 	sent := ExchangeGrant{Type: ExchangeGrantType, IssuableTokenTypes: []string{TokenTypeRefreshToken}, ExpiresAt: req.Horizon}
 	res, resent, err := b.exchange(ctx, TokenExchange{SubjectToken: req.AccessToken, Grant: sent})
-	if mayHaveConverted(err, resent) {
+	if !mayHaveConverted(err, resent) {
 		t.mu.Lock()
-		t.recordConvertedLocked(claims)
+		delete(t.converted, claims.jti)
 		t.mu.Unlock()
 	}
 	switch {
 	case errors.Is(err, ErrMalformedResponse):
 		return ScheduleSetup{}, NewError(CodeInternal, "", "the authorization server's answer could not be decoded")
 	case err != nil:
-		return ScheduleSetup{}, exchangeError(err, "schedule setup")
+		mapped := exchangeError(err, "schedule setup")
+		if errors.Is(mapped, ReasonError(ReasonTokenUsed, "")) {
+			return ScheduleSetup{}, ReasonError(ReasonTokenUsed, tokenUsed)
+		}
+		return ScheduleSetup{}, mapped
 	case !echoMatches(res, sent, t.now()):
 		return ScheduleSetup{}, NewError(CodeInternal, "", "the authorization server's answer does not match the requested grant")
 	}
@@ -110,24 +122,22 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		expiresAt: now.Add(pendingSetupLifetime),
 	}
 	var renewal bool
-	var replaced string
+	var replaced *pendingSetup
 	err = b.schedules.update(key, now, func(s *scheduleState) error {
 		// The schedule may have been deleted, or set up for another owner,
 		// while AS-1 converted the token.
 		if err := checkScheduleOwner(*s, req.Owner); err != nil {
 			return err
 		}
-		if s.pending != nil {
-			replaced = s.pending.id
-		}
+		replaced = s.pending
 		s.owner, s.pending, renewal = req.Owner, pending, s.grant != nil
 		return nil
 	})
 	if err != nil {
 		return ScheduleSetup{}, err
 	}
-	if replaced != "" {
-		b.closeSetupSession(workload, replaced)
+	if replaced != nil {
+		b.dropSetup(workload, req.ScheduleID, req.Owner, replaced)
 	}
 	return pendingView(req.ScheduleID, pending, renewal), nil
 }
@@ -253,24 +263,37 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 }
 
 // CancelScheduleSetup implements Core: it drops the schedule's pending setup
-// when it is req.SetupID, closing its listing session, and leaves the
-// schedule as it is otherwise, its
-// stored grant included. Cancelling a setup that is not pending succeeds.
+// when it is req.SetupID, recording the drop, not waiting for the record,
+// and closing its listing session, and leaves the schedule as it is
+// otherwise, its stored grant included. Cancelling a setup that is not
+// pending succeeds.
 func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req CancelScheduleSetupRequest) error {
 	if err := checkCall(workload, req); err != nil {
 		return err
 	}
-	var cancelled bool
+	var cancelled *pendingSetup
+	var owner Owner
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now(), func(s *scheduleState) error {
 		if s.pending != nil && s.pending.id == req.SetupID {
-			s.pending, cancelled = nil, true
+			cancelled, owner, s.pending = s.pending, s.owner, nil
 		}
 		return nil
 	})
-	if cancelled {
-		b.closeSetupSession(workload, req.SetupID)
+	if cancelled != nil {
+		b.dropSetup(workload, req.ScheduleID, owner, cancelled)
 	}
 	return err
+}
+
+// dropSetup records the drop of p, workload's schedule id's pending setup,
+// cancelled or replaced, whose begin converted owner's access token at AS-1,
+// not waiting for the record, and closes p's listing session.
+func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pendingSetup) {
+	b.recordAnyway(&ScheduleRevokedRecord{
+		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: b.sessions.now(), Outcome: OutcomeSuccess},
+		Workload:     workload, ScheduleID: id, Owner: owner, PendingSetup: p.id, PendingSourceJTI: p.grant.sourceJTI,
+	})
+	b.closeSetupSession(workload, p.id)
 }
 
 // RevokeSchedule implements Core: it drops the schedule's stored grant and
@@ -297,7 +320,7 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 			rec.GrantRecord, rec.User = g.record, g.user
 		}
 		if s.pending != nil {
-			rec.PendingSetup = s.pending.id
+			rec.PendingSetup, rec.PendingSourceJTI = s.pending.id, s.pending.grant.sourceJTI
 		}
 		s.grant, s.pending = nil, nil
 		if req.Deleted && s.ended == "" {
