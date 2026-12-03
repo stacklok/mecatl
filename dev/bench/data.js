@@ -482163,6 +482163,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796297650448,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d210cc9006217d5408075179eef7638bbd17c1f9",
+          "message": "feat(deploy): GitHub in the idbroker Kind profile, and an audit trail demo (#3111)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-03T11:37:14Z",
+          "tree_id": "4c54628037a9b63be76ba216cada107011d4fc07",
+          "url": "https://github.com/stacklok/mecatl/commit/d210cc9006217d5408075179eef7638bbd17c1f9"
+        },
+        "date": 1796298563551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13400,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -627209,6 +627248,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796298556833,
+  "lastUpdate": 1796298564340,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
