@@ -4,7 +4,7 @@
 # that family's runners. It answers ONE question per category: could any changed
 # path affect this category of job?
 #
-# Usage:  ... | bash relevant-changes.sh <go|sdk|site|studio|microvm>
+# Usage:  ... | bash relevant-changes.sh <go|sdk|site|studio|microvm|execution_shim>
 #
 #   go   — the Go build/test matrix (build, test-race-*, analysis/lint, vuln,
 #          fuzz-smoke, api-compat).
@@ -40,6 +40,7 @@
 #          hypervisor jobs. It runs for that runtime's direct root integration
 #          closure and the exact workflow/scripts that execute those jobs. Other
 #          known component trees skip; unknown paths run fail-closed.
+#   execution_shim — the shim's import closure, checked by execution-consumer.sh.
 #
 # The classification is fail-closed. Any malformed, empty, or unterminated input
 # prints "true" (RUN the family) regardless of category, and an unknown category
@@ -123,6 +124,16 @@ irrelevant() {
           return 0 ;;
       esac
       return 1
+      ;;
+    execution_shim)
+      case "$1" in
+        execution/*|internal/adapter/kubernetes/*|internal/executor/client/*|\
+        contracts/gen/go/mecatl/execution/*|contracts/gen/go/mecatl/executor/*|\
+        go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
+        .github/scripts/execution-consumer.sh|.github/scripts/relevant-changes.sh)
+          return 1 ;;
+      esac
+      return 0
       ;;
     *)
       # Unknown category: nothing is provably irrelevant, so fail closed to RUN.

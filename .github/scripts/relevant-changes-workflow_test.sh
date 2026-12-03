@@ -96,6 +96,18 @@ require 'echo "site_relevant=$site_relevant"' 'site_relevant must be written to 
 require 'echo "studio_relevant=$studio_relevant"' 'studio_relevant must be written to GITHUB_OUTPUT'
 require 'echo "microvm_relevant=$microvm_relevant"' 'microvm_relevant must be written to GITHUB_OUTPUT'
 
+require 'execution_shim_relevant=true' \
+  'execution_shim_relevant must start fail-closed to RUN'
+require 'execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}' \
+  'execution_shim_relevant must be a changes-job output'
+require 'execution_shim_relevant="$(git diff --name-only --no-renames -z \' \
+  'execution_shim relevance must use no-renames NUL paths'
+require '"$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \' \
+  'execution_shim relevance must diff merge-base to head with the trusted classifier'
+require '|| execution_shim_relevant=true' 'execution_shim relevance must fail closed to RUN'
+require 'echo "execution_shim_relevant=$execution_shim_relevant"' \
+  'execution_shim_relevant must be written to GITHUB_OUTPUT'
+
 # The candidate checkout's classifier must never run (a PR could tamper with it).
 if grep -Fq 'bash .github/scripts/relevant-changes.sh' "$workflow" \
   || grep -Fq 'bash "$GITHUB_WORKSPACE/.github/scripts/relevant-changes.sh"' "$workflow"; then
@@ -120,6 +132,10 @@ done
 build_block="$(job_block build)"
 grep -Fq "if: needs.changes.outputs.module_publication_relevant == 'true'" <<<"$build_block" \
   || fail 'Build must gate the publication step on module_publication_relevant'
+grep -Fq "if: needs.changes.outputs.execution_shim_relevant == 'true'" <<<"$build_block" \
+  || fail 'Build must gate the execution shim host build on execution_shim_relevant'
+grep -Fq 'task test:execution-consumer' <<<"$build_block" \
+  || fail 'Build must run the execution shim host build'
 grep -Fq 'sh .github/scripts/check-module-publication.sh' <<<"$build_block" \
   || fail 'Build must run the publication checker'
 grep -Fq 'sh .github/scripts/check-module-publication_test.sh' <<<"$build_block" \

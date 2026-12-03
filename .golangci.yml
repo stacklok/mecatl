@@ -1206,6 +1206,26 @@ linters:
           deny:
             - pkg: github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture
               desc: 'test fixture; production code never imports it'
+        # The unstable host shim (#3046) imports only what it re-exports.
+        execution-shim:
+          list-mode: strict
+          files:
+            - '**/execution/*.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/tool$
+            - github.com/stacklok/mecatl/internal/adapter/kubernetes$
+            - github.com/stacklok/mecatl/internal/adapter/kubernetes/client$
+            - github.com/stacklok/mecatl/internal/executor/client$
+        execution-shim-importers:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/execution/*.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/execution$
+              desc: 'the shim is for outside hosts; use the internal packages'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
         internal-identitybroker-adapter-importers:

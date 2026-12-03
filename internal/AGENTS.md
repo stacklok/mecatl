@@ -20,3 +20,6 @@
 - Operator `command_runner.environment.inherit` grants reach built-in main runners and
   direct-write children, not hardened children or internal Git. Reserved harness
   credential names stay scrubbed even when listed.
+- The root `execution/` package re-exports `adapter/kubernetes/client` for Stacklok
+  hosts, which build it against the published `engine`. Code it reaches must not use
+  unreleased `engine` APIs; `task test:execution-consumer` checks this.
