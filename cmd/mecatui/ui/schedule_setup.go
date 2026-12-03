@@ -34,6 +34,7 @@ type scheduleSetupView struct {
 	phase   scheduleSetupPhase
 	reason  string // why the review opened, such as after create or edit
 	notice  string // the schedule changed since the owner reviewed it
+	refused string // the precondition refusal a re-read is checking
 	err     string // the last attempt's failure
 	result  client.ScheduleSetup
 	renewal bool
@@ -123,18 +124,19 @@ func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, b
 		}
 	} else {
 		var failure string
+		reason := client.ScheduleSetupErrorText(result.Err)
 		switch client.ClassifyScheduleSetupError(result.Err) {
 		case client.ScheduleSetupStale:
 			if viewing {
-				s.setup.notice = "The server refused the setup (" + result.Err.Error() + "). This is the version it holds now; review it before you set it up."
+				s.setup.refused = reason
 				cmds = append(cmds, s.refreshSetupCmd())
 				break
 			}
-			failure = "setup of " + r.name + " was refused (" + result.Err.Error() + "); press s to review the version the server holds"
+			failure = "setup of " + r.name + " was refused (" + reason + "); press s to review the version the server holds"
 		case client.ScheduleSetupUnavailable:
-			failure = "schedule setup is not available on this server: " + result.Err.Error()
+			failure = "schedule setup is not available on this server: " + reason
 		default:
-			failure = "setup failed: " + result.Err.Error() + " — the schedule exists; set it up again to retry"
+			failure = "setup failed: " + reason + " — the schedule exists; set it up again to retry"
 		}
 		if viewing && failure != "" {
 			s.setup.phase, s.setup.err = setupReviewing, failure
@@ -165,14 +167,29 @@ func (s *scheduleState) handleSetupRefresh(r scheduleResultMsg) {
 		return
 	}
 	s.setup.phase = setupReviewing
+	refused := s.setup.refused
+	s.setup.refused = ""
 	if result.Err != nil {
-		s.setup.err = "the schedule changed since you reviewed it and could not be read again: " + result.Err.Error()
+		s.setup.err = "the server refused the setup (" + refused + ") and the schedule could not be read again: " + client.ScheduleSetupErrorText(result.Err)
 		return
+	}
+	reviewed := ""
+	if s.setup.sched.Setup != nil {
+		reviewed = s.setup.sched.Setup.Digest
 	}
 	s.setup.sched = result.Schedule
 	s.setup.detail.Reset()
-	if setup := result.Schedule.Setup; setup == nil || setup.Digest == "" {
+	setup := result.Schedule.Setup
+	switch {
+	case setup == nil || setup.Digest == "":
 		s.setup.err = "the server no longer reports a setup status for this schedule"
+	case setup.Digest == reviewed:
+		// The same precondition reason covers refusals that are not about
+		// content, such as a pending deletion; an unchanged digest means the
+		// owner already reviewed this version, so say so rather than loop.
+		s.setup.err = "the server refused the setup: " + refused + ". The schedule has not changed since you reviewed it."
+	default:
+		s.setup.notice = "The server refused the setup (" + refused + "). This is the version it holds now; review it before you set it up."
 	}
 }
 
@@ -266,6 +283,12 @@ func (s *scheduleState) setupBody() string {
 	}
 	b.WriteString("permission mode: " + terminaltext.Sanitize(mode) + "\n")
 	b.WriteString("runs may change things: " + yesNo(spec.Mutating) + "\n")
+	if spec.Selector.ProviderID != "" || spec.Selector.ModelID != "" {
+		b.WriteString("model: " + terminaltext.Sanitize(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
+	}
+	if spec.Profile != "" {
+		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")
+	}
 	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
 	if setup := s.setup.sched.Setup; setup != nil {
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")

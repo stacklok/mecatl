@@ -424,7 +424,7 @@ func TestScheduleSetupSanitizesServerText(t *testing.T) {
 	name := "night\x1b[31mly"
 	fs := &fakeScheduleLister{
 		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:created"},
-		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:created"},
+		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:created", LeftOut: []string{"cal\x1b[2Jendar"}},
 	}
 	m, s := openedSetupSchedule(t, fs, setupCaps())
 	m = scheduleRune(t, m, "c")
@@ -471,4 +471,67 @@ func TestScheduleEndedOffersNoSetup(t *testing.T) {
 	if text := scheduleSetupDetailText(setupRow("nightly", client.ScheduleSetupEnded, "1:abc"), true); strings.Contains(text, "press s") {
 		t.Fatalf("ended details offer setup: %q", text)
 	}
+}
+
+// TestScheduleSetupRefusalWithoutChange: the server gives refusals that are
+// not about content, such as a pending deletion, the same reason as a changed
+// schedule. When the re-read finds the reviewed version unchanged, the review
+// shows the refusal instead of claiming a new version.
+func TestScheduleSetupRefusalWithoutChange(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:same")},
+	}
+	st, err := status.New(codes.FailedPrecondition, "schedule deletion is pending").WithDetails(&errdetails.ErrorInfo{Domain: "mecatl.stacklok.com", Reason: "failed_precondition"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.setUpErrs = []error{st.Err()}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	m = scheduleKey(t, m, enter())
+	if s.setup.phase != setupReviewing || s.setup.notice != "" || !strings.Contains(s.setup.err, "has not changed") {
+		t.Fatalf("phase=%v notice=%q err=%q", s.setup.phase, s.setup.notice, s.setup.err)
+	}
+	body := scheduleBody(t, s, 160, 40)
+	wantBody(t, body, "schedule deletion is pending", "has not changed since you reviewed it")
+	if strings.Contains(stripANSIstr(body), "rpc error") || strings.Contains(stripANSIstr(body), "holds now") {
+		t.Fatalf("review shows transport framing or a new version:\n%s", stripANSIstr(body))
+	}
+	_ = m
+}
+
+// TestScheduleSetUpDetailsShowHorizonAndLeftOut: after the one-time result,
+// the details view is where the owner sees the horizon and the servers left
+// out again, with the keys to renew or revoke.
+func TestScheduleSetUpDetailsShowHorizonAndLeftOut(t *testing.T) {
+	row := setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")
+	row.Setup.LeftOut = []string{"calendar", "tasks"}
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = inspectSchedule(t, m)
+	m = scheduleRune(t, m, s.detailsKey())
+	if s.view != scheduleDetails {
+		t.Fatalf("view = %v", s.view)
+	}
+	wantBody(t, scheduleBody(t, s, 160, 60), "set up until 2027-01-31", "Left out: calendar, tasks", "press s to renew or x to revoke")
+	_ = m
+}
+
+// TestScheduleEditTogglesReadOnly: toggling Read-only in an edit saves the
+// new mode, so a schedule never changes things the owner made read-only.
+func TestScheduleEditTogglesReadOnly(t *testing.T) {
+	row := sampleSchedule("nightly")
+	row.Spec.Mode, row.Spec.Mutating = "auto", true
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, scheduleCaps())
+	m = scheduleRune(t, m, "e")
+	m = scheduleFocus(t, m, s, scheduleReadOnly)
+	m = scheduleKey(t, m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	wantBody(t, scheduleBody(t, s, 100, 40), "[x] Read-only", "permission mode: plan")
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if fs.updateCalls != 1 || fs.updated.Mutating || fs.updated.Mode != "plan" {
+		t.Fatalf("read-only edit: calls=%d mode=%q mutating=%v", fs.updateCalls, fs.updated.Mode, fs.updated.Mutating)
+	}
+	_ = m
 }

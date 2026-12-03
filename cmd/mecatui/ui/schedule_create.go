@@ -101,7 +101,7 @@ func (s *scheduleState) openEdit(row client.Schedule) {
 	trigger := row.Spec.Trigger.Cron
 	f.trigger.Value(&trigger)
 	if !row.Spec.Trigger.OneShot.IsZero() {
-		f.trigger.Placeholder("unchanged: " + triggerSummary(row.Spec))
+		f.trigger.Placeholder("unchanged: " + terminaltext.SanitizeSingleLine(triggerSummary(row.Spec)))
 	}
 	if row.Spec.Timezone != "" {
 		f.timezone.SetValue(row.Spec.Timezone)
@@ -273,9 +273,7 @@ func (s *scheduleState) submitCreate() tea.Cmd {
 		spec.Prompt = f.prompt.GetValue().(string)
 		spec.Trigger = client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}
 		spec.Timezone = preview.Timezone
-		if f.mutating != spec.Mutating {
-			spec.Mode, spec.Mutating = f.permissionMode(), f.mutating
-		}
+		spec.Mode, spec.Mutating = f.permissionMode(), f.mutating
 		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec), "edit", spec.Name)
 	}
 	spec := client.ScheduleSpec{Name: f.name.GetValue().(string), Prompt: f.prompt.GetValue().(string), Trigger: client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}, Timezone: preview.Timezone, Mode: f.permissionMode(), Mutating: f.mutating, Singleton: true}
@@ -430,9 +428,6 @@ func (s *scheduleState) createFields(width, height, suggestionRows int) (fields 
 		checked = "[ ]"
 	}
 	mode := f.permissionMode()
-	if f.editing != nil && f.mutating == f.editing.Spec.Mutating {
-		mode = f.editing.Spec.Mode // an untoggled edit keeps the stored mode
-	}
 	if mode == "" {
 		mode = "server default"
 	}

@@ -19,10 +19,13 @@ func TestScheduleFillPlacementRetainsRootChrome(t *testing.T) {
 	m, s := openedSchedule(t, &fakeScheduleLister{schedules: scheduleRows(1), fires: scheduleFires("schedule-00", 1)})
 	m.prompt.Rewrite("retained draft")
 	m = inspectSchedule(t, m)
-	for _, view := range []scheduleView{schedulePanel, scheduleInspect, scheduleDetails, scheduleCreate, scheduleConfirm} {
+	for _, view := range []scheduleView{schedulePanel, scheduleInspect, scheduleDetails, scheduleCreate, scheduleConfirm, scheduleSetup} {
 		s.view = view
 		if view == scheduleCreate {
 			s.openCreate()
+		}
+		if view == scheduleSetup {
+			s.setup = scheduleSetupView{sched: s.schedules[0], back: schedulePanel}
 		}
 		s.confirm = s.schedules[0]
 		body, _ := s.Render(m.width, m.vp.Height())
@@ -247,7 +250,7 @@ func TestScheduleWheelOwnsOnlyActiveWindow(t *testing.T) {
 }
 
 func TestScheduleCompactDisablesEveryHiddenAction(t *testing.T) {
-	for _, view := range []scheduleView{schedulePanel, scheduleInspect, scheduleDetails, scheduleCreate, scheduleConfirm} {
+	for _, view := range []scheduleView{schedulePanel, scheduleInspect, scheduleDetails, scheduleCreate, scheduleConfirm, scheduleSetup} {
 		for _, size := range [][2]int{{5, 2}, {100, 1}, {0, 0}} {
 			t.Run(fmt.Sprintf("%d/%v", view, size), func(t *testing.T) {
 				fs := &fakeScheduleLister{schedules: scheduleRows(2), fires: scheduleFires("schedule-00", 1)}
@@ -263,8 +266,13 @@ func TestScheduleCompactDisablesEveryHiddenAction(t *testing.T) {
 					s.form.trigger.Value(new("0 9 * * *"))
 					s.form.focusIdx = scheduleSubmit
 				}
+				if view == scheduleSetup {
+					row := fs.schedules[0]
+					row.Setup = &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:abc"}
+					s.setup = scheduleSetupView{sched: row, back: schedulePanel}
+				}
 				scheduleBody(t, s, size[0], size[1])
-				for _, msg := range []tea.KeyPressMsg{navigationTestKey("c"), navigationTestKey("p"), navigationTestKey("r"), navigationTestKey("f"), navigationTestKey("d"), navigationTestKey("t"), {Code: tea.KeyEnter}, {Code: tea.KeyDown}} {
+				for _, msg := range []tea.KeyPressMsg{navigationTestKey("c"), navigationTestKey("p"), navigationTestKey("r"), navigationTestKey("f"), navigationTestKey("d"), navigationTestKey("t"), navigationTestKey("e"), navigationTestKey("s"), navigationTestKey("x"), {Code: tea.KeyEnter}, {Code: tea.KeyDown}} {
 					cmd, handled, closed := s.HandleKey(msg)
 					if cmd != nil || !handled || closed || s.view != view || s.intent != nil {
 						t.Fatal("compact activated invisible action")

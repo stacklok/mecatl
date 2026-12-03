@@ -48,7 +48,7 @@ type scheduleState struct {
 	list, runs           bounded.List
 	details              bounded.Viewport
 	confirm, inspect     client.Schedule
-	confirmAction        string // "deleted" or scheduleActionRevoked
+	confirmAction        string // "deleted" or client.ScheduleActionRevoked
 	setup                scheduleSetupView
 	fires                []client.ScheduleFire
 	firesLoading         bool
@@ -71,9 +71,6 @@ type scheduleState struct {
 	rowBudgets [scheduleInspect + 1]int  // view cache: capacity before bounded overflow indicators
 	detailRows int                       // view cache: physical detail content rows
 }
-
-// scheduleActionRevoked names the revoke mutation and its confirmation.
-const scheduleActionRevoked = "revoked"
 
 type scheduleForm struct {
 	name, trigger *huh.Input
@@ -98,7 +95,12 @@ const (
 	scheduleControlCount
 )
 
+// permissionMode is the mode the form saves: an edit that leaves Read-only
+// untouched keeps the stored mode.
 func (f scheduleForm) permissionMode() string {
+	if f.editing != nil && f.mutating == f.editing.Spec.Mutating {
+		return f.editing.Spec.Mode
+	}
 	if f.mutating {
 		return ""
 	}
@@ -341,7 +343,7 @@ func (s *scheduleState) mutationResultError(r scheduleResultMsg) (bool, error) {
 		if result.Err == nil && result.FireID != "" {
 			s.notice = "fired " + result.Name + " — fire id: " + result.FireID
 		}
-		if result.Err == nil && result.Action == scheduleActionRevoked {
+		if result.Err == nil && result.Action == client.ScheduleActionRevoked {
 			s.notice = "revoked the grant of " + result.Name + " — its runs can no longer act for you; press s to set it up again"
 		}
 		return true, result.Err
@@ -454,8 +456,8 @@ func (s *scheduleState) confirmKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 	case key.Matches(msg, s.deps.keys.Choose) && s.pendingAction == "":
 		s.view = schedulePanel
 		name := s.confirm.Spec.Name
-		if s.confirmAction == scheduleActionRevoked {
-			return s.mutate(client.RevokeScheduleGrantCmd(s.deps.ctx, s.lister, name), scheduleActionRevoked, name), true, false
+		if s.confirmAction == client.ScheduleActionRevoked {
+			return s.mutate(client.RevokeScheduleGrantCmd(s.deps.ctx, s.lister, name), client.ScheduleActionRevoked, name), true, false
 		}
 		return s.mutate(client.DeleteScheduleCmd(s.deps.ctx, s.lister, name), "deleted", name), true, false
 	}
@@ -585,7 +587,7 @@ func (s *scheduleState) openRevoke(row client.Schedule) {
 	case row.Setup == nil || !row.Setup.HeldGrant():
 		s.actionErr, s.notice = "", row.Spec.Name+" holds no grant to revoke"
 	default:
-		s.confirm, s.confirmAction, s.view = row, scheduleActionRevoked, scheduleConfirm
+		s.confirm, s.confirmAction, s.view = row, client.ScheduleActionRevoked, scheduleConfirm
 	}
 }
 
@@ -933,7 +935,7 @@ func filterSchedules(scheds []client.Schedule, q string) []client.Schedule {
 }
 func renderScheduleConfirm(th theme.Theme, st scheduleState, hk helpKeys, _, _ int) string {
 	name := terminaltext.Sanitize(st.confirm.Spec.Name)
-	if st.confirmAction == scheduleActionRevoked {
+	if st.confirmAction == client.ScheduleActionRevoked {
 		return th.Style("title").Render("revoke schedule grant") + "\n\nrevoke the grant of " + name + "? Its runs can no longer act for you until you set it up again.\n\n" + hk.choose + ": revoke  " + hk.closeOnly + ": back"
 	}
 	return th.Style("title").Render("delete schedule") + "\n\ndelete " + name + "? This cannot be undone.\n\n" + hk.choose + ": delete  " + hk.closeOnly + ": back"

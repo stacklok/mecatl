@@ -5,6 +5,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -38,9 +39,10 @@ type ScheduleSelector struct {
 }
 
 // ScheduleSpec is the immutable definition of a schedule — the "what to run and
-// when" half. Mirrors mecatlv1.ScheduleSpec. Parts (the OPTIONAL multimodal
-// extension) is OMITTED for v1: the /schedule overlay does not author multimodal
-// prompts, and a future phase that does will add the field here then.
+// when" half. Mirrors the mecatlv1.ScheduleSpec fields the /schedule overlay
+// shows or authors; it does not model parts, limits, carry_context or one-shot
+// retries. A spec read from the server keeps the server's full spec, so an
+// update changes only the fields modelled here and keeps the rest.
 type ScheduleSpec struct {
 	Name      string
 	Prompt    string
@@ -58,6 +60,8 @@ type ScheduleSpec struct {
 	// "use the deployment default" (which may itself be zero for "no explicit
 	// deadline"). Mirrors mecatlv1.ScheduleSpec.fire_timeout.
 	FireTimeout time.Duration
+	// wire is the spec as the server sent it; nil for a spec built locally.
+	wire *mecatlv1.ScheduleSpec
 }
 
 // ScheduleState is the durable FIRING state of a schedule — the mutable half that
@@ -157,8 +161,8 @@ type SchedulesMsg struct {
 	Err       error
 }
 
-// ScheduleMsg carries a Get/Create result for the /schedule overlay. Err is set
-// on failure.
+// ScheduleMsg carries a Get/Create/Update result for the /schedule overlay. Err
+// is set on failure.
 type ScheduleMsg struct {
 	Schedule Schedule
 	Err      error
@@ -180,6 +184,9 @@ type ScheduleSetupMsg struct {
 	Renewal bool
 	Err     error
 }
+
+// ScheduleActionRevoked is the ScheduleActionMsg action of a revoked grant.
+const ScheduleActionRevoked = "revoked"
 
 // ScheduleActionMsg carries the outcome of a pause/resume/delete/fire-now/revoke
 // action. Action is "paused"/"resumed"/"deleted"/"fired"/"revoked"; FireID is set only for "fired"
@@ -387,7 +394,7 @@ func SetUpScheduleCmd(ctx context.Context, c ScheduleLister, name, expectedDiges
 func RevokeScheduleGrantCmd(ctx context.Context, c ScheduleLister, name string) tea.Cmd {
 	return func() tea.Msg {
 		err := c.RevokeScheduleGrant(ctx, name)
-		return ScheduleActionMsg{Name: name, Action: "revoked", Err: err}
+		return ScheduleActionMsg{Name: name, Action: ScheduleActionRevoked, Err: err}
 	}
 }
 
@@ -484,6 +491,7 @@ func mapScheduleSpec(in *mecatlv1.ScheduleSpec) ScheduleSpec {
 		Misfire:   misfireStringFromProto(in.GetMisfire()),
 		Singleton: in.GetSingleton(),
 		Timezone:  in.GetTimezone(),
+		wire:      in,
 	}
 	if t := in.GetTrigger(); t != nil {
 		out.Trigger = ScheduleTrigger{Cron: t.GetCron()}
@@ -571,20 +579,21 @@ func mapFires(in []*mecatlv1.ScheduleFire) []ScheduleFire {
 // scheduleSpecToProto maps the plain ScheduleSpec to its proto projection — the
 // ONE proto-build point for Create. Trigger is set when either Cron or OneShot is
 // non-zero; Selector when either id is non-empty; CreatedAt when non-zero (the
-// create-seam stamps it itself, so a caller need not set it). Parts are omitted
-// for v1 (see ScheduleSpec doc-comment).
+// create-seam stamps it itself, so a caller need not set it). A spec read from
+// the server keeps its unmodelled fields (see the ScheduleSpec doc comment).
 func scheduleSpecToProto(in ScheduleSpec) *mecatlv1.ScheduleSpec {
-	out := &mecatlv1.ScheduleSpec{
-		Name:      in.Name,
-		Prompt:    in.Prompt,
-		Profile:   in.Profile,
-		Mode:      modeToProtoFromString(in.Mode),
-		Mutating:  in.Mutating,
-		MaxFires:  in.MaxFires,
-		Misfire:   misfireToProtoFromString(in.Misfire),
-		Singleton: in.Singleton,
-		Timezone:  in.Timezone,
+	out := &mecatlv1.ScheduleSpec{}
+	if in.wire != nil {
+		// Start from the server's spec so the fields not modelled here survive
+		// an update; every modelled field is overwritten below.
+		out, _ = proto.Clone(in.wire).(*mecatlv1.ScheduleSpec)
+		out.Trigger, out.Selector, out.CreatedAt, out.FireTimeout = nil, nil, nil, nil
+		out.Owner = nil // the server keeps the owner; the client never authors it
 	}
+	out.Name, out.Prompt, out.Profile = in.Name, in.Prompt, in.Profile
+	out.Mode, out.Mutating = modeToProtoFromString(in.Mode), in.Mutating
+	out.MaxFires, out.Misfire = in.MaxFires, misfireToProtoFromString(in.Misfire)
+	out.Singleton, out.Timezone = in.Singleton, in.Timezone
 	if in.Trigger.Cron != "" || !in.Trigger.OneShot.IsZero() {
 		out.Trigger = &mecatlv1.TriggerSpec{Cron: in.Trigger.Cron}
 		if !in.Trigger.OneShot.IsZero() {

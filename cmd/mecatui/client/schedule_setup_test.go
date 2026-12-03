@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
@@ -157,13 +158,15 @@ func (f *updateScheduleClient) UpdateSchedule(_ context.Context, in *mecatlv1.Up
 // only the ones the form authors, and maps the setup status it returns.
 func TestUpdateScheduleSendsTheWholeSpec(t *testing.T) {
 	fake := &updateScheduleClient{}
-	spec := ScheduleSpec{Name: "nightly", Prompt: "new", Trigger: ScheduleTrigger{Cron: "0 9 * * *"}, Profile: "no-fs", MaxFires: 3, Misfire: "skip", Singleton: true, FireTimeout: time.Minute}
+	spec := ScheduleSpec{Name: "nightly", Prompt: "new", Trigger: ScheduleTrigger{Cron: "0 9 * * *"}, Timezone: "Europe/Sofia", Mode: "plan", Mutating: true, Profile: "no-fs", MaxFires: 3, Misfire: "skip", Singleton: true, FireTimeout: time.Minute}
 	got, err := (&Client{scheduleSvc: fake}).UpdateSchedule(t.Context(), spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sent := fake.last.GetSpec()
-	if sent.GetName() != "nightly" || sent.GetPrompt() != "new" || sent.GetProfile() != "no-fs" || sent.GetMaxFires() != 3 || sent.GetMisfire() != mecatlv1.MisfirePolicy_MISFIRE_SKIP || !sent.GetSingleton() || sent.GetFireTimeout().AsDuration() != time.Minute {
+	if sent.GetName() != "nightly" || sent.GetPrompt() != "new" || sent.GetTrigger().GetCron() != "0 9 * * *" || sent.GetTimezone() != "Europe/Sofia" ||
+		sent.GetMode() != mecatlv1.PermissionMode_PERMISSION_MODE_PLAN || !sent.GetMutating() ||
+		sent.GetProfile() != "no-fs" || sent.GetMaxFires() != 3 || sent.GetMisfire() != mecatlv1.MisfirePolicy_MISFIRE_SKIP || !sent.GetSingleton() || sent.GetFireTimeout().AsDuration() != time.Minute {
 		t.Fatalf("sent spec = %+v", sent)
 	}
 	if got.Setup == nil || got.Setup.State != ScheduleSetupChangedSinceSetup || got.Setup.Digest != "1:new" {
@@ -171,12 +174,33 @@ func TestUpdateScheduleSendsTheWholeSpec(t *testing.T) {
 	}
 }
 
-func scheduleStatusErr(code codes.Code, reason string) error {
-	st, err := status.New(code, "refused").WithDetails(&errdetails.ErrorInfo{Domain: "mecatl.stacklok.com", Reason: reason})
-	if err != nil {
-		panic(err)
+// TestUpdateScheduleKeepsUnmodelledFields: editing a schedule read from the
+// server changes only the fields the client models. Limits, content parts,
+// carried context and one-shot retries are part of what setup binds, so an
+// edit must not reset them behind the setup review.
+func TestUpdateScheduleKeepsUnmodelledFields(t *testing.T) {
+	read := mapScheduleSpec(&mecatlv1.ScheduleSpec{
+		Name: "nightly", Prompt: "old", Trigger: &mecatlv1.TriggerSpec{OneShot: timestamppb.New(time.Unix(1_900_000_000, 0))},
+		Parts:  []*mecatlv1.Content{{Kind: mecatlv1.Content_KIND_IMAGE, MimeType: "image/png", Url: "https://example.com/a.png"}},
+		Limits: &mecatlv1.Limits{MaxTurns: 3, MaxToolCalls: 7}, CarryContext: true, OneShotRetry: true, OneShotMaxRetries: 2,
+		Owner: &mecatlv1.Principal{Subject: "alice"}, FireTimeout: durationpb.New(time.Hour),
+	})
+	read.Prompt, read.Trigger, read.FireTimeout = "new", ScheduleTrigger{Cron: "0 9 * * *"}, 0
+	fake := &updateScheduleClient{}
+	if _, err := (&Client{scheduleSvc: fake}).UpdateSchedule(t.Context(), read); err != nil {
+		t.Fatal(err)
 	}
-	return st.Err()
+	sent := fake.last.GetSpec()
+	if sent.GetPrompt() != "new" || sent.GetTrigger().GetCron() != "0 9 * * *" || sent.GetTrigger().GetOneShot() != nil || sent.GetFireTimeout() != nil {
+		t.Fatalf("modelled fields not applied: %+v", sent)
+	}
+	if len(sent.GetParts()) != 1 || sent.GetLimits().GetMaxTurns() != 3 || sent.GetLimits().GetMaxToolCalls() != 7 ||
+		!sent.GetCarryContext() || !sent.GetOneShotRetry() || sent.GetOneShotMaxRetries() != 2 {
+		t.Fatalf("unmodelled fields lost: %+v", sent)
+	}
+	if sent.GetOwner() != nil {
+		t.Fatalf("the client sent an owner: %+v", sent.GetOwner())
+	}
 }
 
 // TestClassifyScheduleSetupError trusts the server's reason, not the code
@@ -187,14 +211,14 @@ func TestClassifyScheduleSetupError(t *testing.T) {
 		err  error
 		want ScheduleSetupErrorKind
 	}{
-		{"unavailable", scheduleStatusErr(codes.FailedPrecondition, "schedule_setup_unavailable"), ScheduleSetupUnavailable},
-		{"changed since read", scheduleStatusErr(codes.FailedPrecondition, "failed_precondition"), ScheduleSetupStale},
+		{"unavailable", serverStatus(t, codes.FailedPrecondition, "schedule_setup_unavailable"), ScheduleSetupUnavailable},
+		{"changed since read", serverStatus(t, codes.FailedPrecondition, "failed_precondition"), ScheduleSetupStale},
 		{"untagged precondition", status.Error(codes.FailedPrecondition, "changed"), ScheduleSetupFailed},
 		{"foreign domain", func() error {
 			st, _ := status.New(codes.FailedPrecondition, "x").WithDetails(&errdetails.ErrorInfo{Domain: "example.com", Reason: "failed_precondition"})
 			return st.Err()
 		}(), ScheduleSetupFailed},
-		{"broker unavailable", scheduleStatusErr(codes.Unavailable, "identity_broker_unavailable"), ScheduleSetupFailed},
+		{"broker unavailable", serverStatus(t, codes.Unavailable, "identity_broker_unavailable"), ScheduleSetupFailed},
 		{"plain error", errors.New("boom"), ScheduleSetupFailed},
 	} {
 		if got := ClassifyScheduleSetupError(tc.err); got != tc.want {

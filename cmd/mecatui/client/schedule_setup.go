@@ -2,8 +2,8 @@ package client
 
 import "google.golang.org/grpc/codes"
 
-// ScheduleSetupErrorKind classifies a SetUpSchedule or RevokeScheduleGrant
-// failure for the /schedule overlay.
+// ScheduleSetupErrorKind classifies a SetUpSchedule failure for the /schedule
+// overlay.
 type ScheduleSetupErrorKind uint8
 
 const (
@@ -31,4 +31,10 @@ func ClassifyScheduleSetupError(err error) ScheduleSetupErrorKind {
 	default:
 		return ScheduleSetupFailed
 	}
+}
+
+// ScheduleSetupErrorText is the server's reason for a failed setup, without
+// the transport framing.
+func ScheduleSetupErrorText(err error) string {
+	return ModeErrorText(err)
 }
