@@ -895,6 +895,22 @@ func TestHostedAS1CapsScheduleGrantsAtTheConfiguredMaximum(t *testing.T) {
 	}
 }
 
+// TestHostedAS1WithoutAScheduleGrantMaximumRefusesSetup: a hosted AS-1
+// without schedule_grant_max_lifetime, the default, issues no schedule
+// grants, and the broker refuses a setup before calling it.
+func TestHostedAS1WithoutAScheduleGrantMaximumRefusesSetup(t *testing.T) {
+	hb := buildWithHostedAS1(t, nil)
+	g := hb.signIn(t)
+	_, err := g.built.IdentityBroker.BeginScheduleSetup(t.Context(), identitybroker.BeginScheduleSetupRequest{
+		ScheduleID: "sch-nightly-7", Owner: g.owner(), AccessToken: g.access,
+		Horizon: time.Now().Add(24 * time.Hour), Definition: builtinMainRef(),
+		Digest: identitybroker.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
+	})
+	wantBrokerError(t, err, identitybroker.CodeFailedPrecondition, "")
+	// The token was not spent: it still opens a session holding a grant.
+	g.open(t)
+}
+
 // hostedBuild is a Built hosting AS-1 at issuer, served on a loopback TLS
 // listener so users can sign in there, with as2 in front of the identity
 // broker's transport to AS-2.

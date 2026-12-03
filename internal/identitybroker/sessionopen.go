@@ -82,6 +82,13 @@ func WithAuthServer(as1 AuthServer) Option {
 	return func(b *Broker) { b.as1 = as1 }
 }
 
+// WithoutScheduleGrants has BeginScheduleSetup refuse every setup with
+// CodeFailedPrecondition, without calling AS-1, for an AS-1 that issues no
+// schedule grants, such as a hosted one with no Limits.ScheduleGrantMaxLifetime.
+func WithoutScheduleGrants() Option {
+	return func(b *Broker) { b.noScheduleGrants = true }
+}
+
 // WithClock replaces the broker's clock, which times session hard expiry,
 // converted-token memory, and agent credentials, so a test can move past a
 // session's hard expiry. Without it the broker uses time.Now.

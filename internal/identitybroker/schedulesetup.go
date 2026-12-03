@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// BeginScheduleSetup implements Core. It runs session open's broker check 1
+// BeginScheduleSetup implements Core. With WithoutScheduleGrants it refuses
+// every setup with CodeFailedPrecondition. Otherwise it runs session open's broker check 1
 // against req.Owner, refuses a schedule recorded for another owner and an
 // ended one, and refuses a definition the broker did not load, all without
 // calling AS-1, so the token is not spent; it then converts the token at AS-1
@@ -52,6 +53,9 @@ func (b *Broker) refuseSetup(rec *ScheduleSetupRecord, err error) {
 func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req BeginScheduleSetupRequest) (ScheduleSetup, error) {
 	if b.as1 == nil {
 		return ScheduleSetup{}, NewError(CodeInternal, "", "the broker has no authorization server to set schedules up at")
+	}
+	if b.noScheduleGrants {
+		return ScheduleSetup{}, NewError(CodeFailedPrecondition, "", "schedule grants are turned off: the authorization server is configured to issue none")
 	}
 	t := b.sessions
 	key := scheduleKey{workload: workload, id: req.ScheduleID}

@@ -25,7 +25,6 @@
 //	    "servers": ["calendar"]
 //	  }],
 //	  "id_jag_max_lifetime": "12h",
-//	  "schedule_grant_max_lifetime": "168h",
 //	  "id_jag_lifetime": "60s",
 //	  "credential_lifetime": "1h",
 //	  "client_assertion_lifetime": "60s",
@@ -37,7 +36,9 @@
 // The lifetimes, skew, and timeouts are optional Go duration strings, each
 // defaulting to the value shown (the Default constants); the broker core
 // checks their bounds (identitybroker.Config.Validate and
-// identitybroker.Limits.Validate). id_jag_max_lifetime,
+// identitybroker.Limits.Validate). schedule_grant_max_lifetime, a duration
+// too, has no default: unset or zero, AS-1 issues no schedule grants, and
+// the broker refuses every schedule setup. id_jag_max_lifetime,
 // schedule_grant_max_lifetime, and id_jag_lifetime configure a hosted AS-1 and
 // are refused without one.
 //
@@ -86,10 +87,6 @@ const (
 	// working day's session while bounding how long agents act without the
 	// user.
 	defaultIDJAGMaxLifetime = 12 * time.Hour
-	// defaultScheduleGrantMaxLifetime is schedule_grant_max_lifetime's: a
-	// week lets a schedule set up on one working day run until the same day
-	// next week, while bounding how long scheduled runs act without the user.
-	defaultScheduleGrantMaxLifetime = 7 * 24 * time.Hour
 	// defaultIDJAGLifetime is id_jag_lifetime's, ToolHive's own default.
 	defaultIDJAGLifetime = time.Minute
 	// defaultCredentialLifetime is credential_lifetime's.
@@ -254,7 +251,7 @@ func load(raw []byte, host Host) (File, error) {
 func resolveDurations(doc document, host Host, file *File) error {
 	hostedAS1 := []durationField{
 		{"id_jag_max_lifetime", doc.IDJAGMaxLifetime, defaultIDJAGMaxLifetime, &file.Limits.IDJAGMaxLifetime},
-		{"schedule_grant_max_lifetime", doc.ScheduleGrantMaxLifetime, defaultScheduleGrantMaxLifetime, &file.Limits.ScheduleGrantMaxLifetime},
+		{"schedule_grant_max_lifetime", doc.ScheduleGrantMaxLifetime, 0, &file.Limits.ScheduleGrantMaxLifetime},
 		{"id_jag_lifetime", doc.IDJAGLifetime, defaultIDJAGLifetime, &file.Limits.IDJAGLifetime},
 	}
 	durations := []durationField{

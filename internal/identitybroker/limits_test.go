@@ -21,7 +21,7 @@ func TestLimitsValidateAcceptsTheBounds(t *testing.T) {
 	t.Parallel()
 	config := identitybroker.Config{ClockSkew: identitybroker.MaxClockSkew}
 	for name, l := range map[string]identitybroker.Limits{
-		"the defaults": validLimits(),
+		"typical values": validLimits(),
 		"the maximums": {
 			IDJAGMaxLifetime: identitybroker.MaxIDJAGMaxLifetime, IDJAGLifetime: identitybroker.MaxIDJAGLifetime,
 			ScheduleGrantMaxLifetime: identitybroker.MaxScheduleGrantMaxLifetime,
@@ -36,6 +36,12 @@ func TestLimitsValidateAcceptsTheBounds(t *testing.T) {
 		if err := l.Validate(config, identitybroker.Host{AS1: true}); err != nil {
 			t.Errorf("%s: Validate = %v, want nil", name, err)
 		}
+	}
+	// No schedule grant maximum turns schedule grants off, whatever the skew.
+	off := validLimits()
+	off.ScheduleGrantMaxLifetime = 0
+	if err := off.Validate(config, identitybroker.Host{AS1: true}); err != nil {
+		t.Errorf("no schedule grant maximum: Validate = %v, want nil", err)
 	}
 	without := validLimits()
 	without.IDJAGMaxLifetime, without.ScheduleGrantMaxLifetime, without.IDJAGLifetime = 0, 0, 0
@@ -78,9 +84,9 @@ func TestLimitsValidateRefuses(t *testing.T) {
 		"a schedule grant maximum above 720h": {edit: func(l *identitybroker.Limits, _ *identitybroker.Config) {
 			l.ScheduleGrantMaxLifetime = 721 * time.Hour
 		}, as1: true, want: "schedule grant maximum lifetime 721h0m0s must be between 1s and 720h0m0s"},
-		"no schedule grant maximum with a hosted AS-1": {edit: func(l *identitybroker.Limits, _ *identitybroker.Config) {
-			l.ScheduleGrantMaxLifetime = 0
-		}, as1: true, want: "schedule grant maximum lifetime 0s"},
+		"a negative schedule grant maximum": {edit: func(l *identitybroker.Limits, _ *identitybroker.Config) {
+			l.ScheduleGrantMaxLifetime = -time.Hour
+		}, as1: true, want: "schedule grant maximum lifetime -1h0m0s must be between 1s and 720h0m0s"},
 		"a fractional schedule grant maximum": {edit: func(l *identitybroker.Limits, _ *identitybroker.Config) {
 			l.ScheduleGrantMaxLifetime = time.Hour + time.Millisecond
 		}, as1: true, want: "schedule grant maximum lifetime 1h0m0.001s must be whole seconds"},

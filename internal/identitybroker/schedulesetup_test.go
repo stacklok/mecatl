@@ -637,3 +637,18 @@ func TestScheduleSetupNeedsAnAuthServer(t *testing.T) {
 	})
 	wantError(t, err, identitybroker.CodeInternal, "")
 }
+
+// TestScheduleSetupRefusedWithoutScheduleGrants: a broker whose AS-1 issues
+// no schedule grants refuses every setup with FailedPrecondition before AS-1
+// is called, so the token is not spent.
+func TestScheduleSetupRefusedWithoutScheduleGrants(t *testing.T) {
+	f := startOpenFixture(t, nil, identitybroker.ClockSkew, identitybroker.WithoutScheduleGrants())
+	token := f.token(t, identityharness.Alice)
+	before := f.called()
+	_, err := f.beginWith(f.owner(identityharness.Alice), token, f.clock.Now().Add(time.Hour))
+	wantError(t, err, identitybroker.CodeFailedPrecondition, "", token)
+	if f.called() != before {
+		t.Fatalf("AS-1 saw %+v, want %+v: the setup reached AS-1", f.called(), before)
+	}
+	wantNothingHeld(t, f)
+}

@@ -216,7 +216,7 @@ func TestMecak8sHelmChart_IdentityBrokerSettingsAndFallbacksLoad(t *testing.T) {
 		t.Fatalf("brokerconfig.Load of the rendered file: %v\n%s", err, raw)
 	}
 	wantLimits := identitybroker.Limits{
-		IDJAGMaxLifetime: 8 * time.Hour, ScheduleGrantMaxLifetime: 7 * 24 * time.Hour, IDJAGLifetime: 2 * time.Minute, ClientAssertionLifetime: 45 * time.Second,
+		IDJAGMaxLifetime: 8 * time.Hour, IDJAGLifetime: 2 * time.Minute, ClientAssertionLifetime: 45 * time.Second,
 		AS1RequestTimeout: 5 * time.Second, AS2RequestTimeout: 20 * time.Second,
 	}
 	if loaded.Limits != wantLimits {

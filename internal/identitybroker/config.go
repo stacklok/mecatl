@@ -113,8 +113,9 @@ type Limits struct {
 	// on the BrokerClientID delegate client), and so the longest horizon a
 	// schedule's setup can get: whole seconds from 1s to
 	// MaxScheduleGrantMaxLifetime, and at least ten clock skews. It is set
-	// apart from IDJAGMaxLifetime, never derived from it. It is required with
-	// a hosted AS-1 and refused without one.
+	// apart from IDJAGMaxLifetime, never derived from it. It is optional with
+	// a hosted AS-1, where zero issues no schedule grants, and refused without
+	// one.
 	ScheduleGrantMaxLifetime time.Duration
 	// IDJAGLifetime is the lifetime of each ID-JAG a hosted AS-1 issues for a
 	// gateway entry, which also bounds the gateway token's, as AS-2 caps it at
@@ -148,20 +149,22 @@ func (l Limits) Validate(config Config, host Host) error {
 		max      time.Duration
 		whole    bool
 		required bool
+		// optional lets a required value be zero, which turns it off.
+		optional bool
 	}
 	bounds := []bound{
-		{"client assertion lifetime", l.ClientAssertionLifetime, MaxClientAssertionLifetime, true, true},
-		{"AS-1 request timeout", l.AS1RequestTimeout, MaxAS1RequestTimeout, false, true},
-		{"AS-2 request timeout", l.AS2RequestTimeout, MaxAS2RequestTimeout, false, true},
-		{"ID-JAG grant maximum lifetime", l.IDJAGMaxLifetime, MaxIDJAGMaxLifetime, true, host.AS1},
-		{"schedule grant maximum lifetime", l.ScheduleGrantMaxLifetime, MaxScheduleGrantMaxLifetime, true, host.AS1},
-		{"ID-JAG lifetime", l.IDJAGLifetime, MaxIDJAGLifetime, true, host.AS1},
+		{"client assertion lifetime", l.ClientAssertionLifetime, MaxClientAssertionLifetime, true, true, false},
+		{"AS-1 request timeout", l.AS1RequestTimeout, MaxAS1RequestTimeout, false, true, false},
+		{"AS-2 request timeout", l.AS2RequestTimeout, MaxAS2RequestTimeout, false, true, false},
+		{"ID-JAG grant maximum lifetime", l.IDJAGMaxLifetime, MaxIDJAGMaxLifetime, true, host.AS1, false},
+		{"schedule grant maximum lifetime", l.ScheduleGrantMaxLifetime, MaxScheduleGrantMaxLifetime, true, host.AS1, true},
+		{"ID-JAG lifetime", l.IDJAGLifetime, MaxIDJAGLifetime, true, host.AS1, false},
 	}
 	for _, b := range bounds {
 		switch {
 		case !b.required && b.value != 0:
 			return fmt.Errorf("%w: the %s requires a hosted AS-1, which this process does not run", ErrInvalidConfig, b.name)
-		case !b.required:
+		case !b.required, b.optional && b.value == 0:
 		case b.value < MinLimit || b.value > b.max:
 			return fmt.Errorf("%w: the %s %s must be between %s and %s", ErrInvalidConfig, b.name, b.value, MinLimit, b.max)
 		case b.whole && b.value%time.Second != 0:
@@ -172,7 +175,7 @@ func (l Limits) Validate(config Config, host Host) error {
 		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the ID-JAG grant maximum lifetime %s: the broker ends every session one skew before its hard expiry",
 			ErrInvalidConfig, config.ClockSkew, l.IDJAGMaxLifetime)
 	}
-	if host.AS1 && config.ClockSkew*skewsPerGrantMaxLifetime > l.ScheduleGrantMaxLifetime {
+	if host.AS1 && l.ScheduleGrantMaxLifetime != 0 && config.ClockSkew*skewsPerGrantMaxLifetime > l.ScheduleGrantMaxLifetime {
 		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the schedule grant maximum lifetime %s: the broker ends every schedule's grant one skew before its horizon",
 			ErrInvalidConfig, config.ClockSkew, l.ScheduleGrantMaxLifetime)
 	}

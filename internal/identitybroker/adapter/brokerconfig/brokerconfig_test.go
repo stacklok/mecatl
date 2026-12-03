@@ -335,12 +335,17 @@ func TestLoadRefuses(t *testing.T) {
 
 // TestLoadAppliesTheDefaultDurations: a file without the optional durations
 // loads with today's values, and AS-1's ID-JAG values only beside a hosted
-// AS-1.
+// AS-1; schedule_grant_max_lifetime stays zero, so AS-1 issues no schedule
+// grants, as it does when the file sets it to zero.
 func TestLoadAppliesTheDefaultDurations(t *testing.T) {
 	t.Parallel()
 	want := identitybroker.Limits{
-		IDJAGMaxLifetime: 12 * time.Hour, ScheduleGrantMaxLifetime: 168 * time.Hour, IDJAGLifetime: time.Minute,
+		IDJAGMaxLifetime: 12 * time.Hour, IDJAGLifetime: time.Minute,
 		ClientAssertionLifetime: time.Minute, AS1RequestTimeout: 10 * time.Second, AS2RequestTimeout: 10 * time.Second,
+	}
+	zero := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: true, Durations: map[string]string{"schedule_grant_max_lifetime": "0s"}})
+	if got, err := brokerconfig.Load(zero.Path, brokerconfig.Host{AS1: true}); err != nil || got.Limits != want {
+		t.Errorf("a zero schedule grant maximum: Load = %+v, %v; want %+v", got.Limits, err, want)
 	}
 	for _, hosted := range []bool{true, false} {
 		files := brokerconfigtest.Write(t, brokerconfigtest.Options{HostedAS1: hosted})
@@ -350,7 +355,7 @@ func TestLoadAppliesTheDefaultDurations(t *testing.T) {
 		}
 		w := want
 		if !hosted {
-			w.IDJAGMaxLifetime, w.ScheduleGrantMaxLifetime, w.IDJAGLifetime = 0, 0, 0
+			w.IDJAGMaxLifetime, w.IDJAGLifetime = 0, 0
 		}
 		if got.Limits != w || got.Config.CredentialLifetime != time.Hour || got.Config.ClockSkew != 30*time.Second {
 			t.Errorf("hosted AS-1 %v: Limits = %+v, Config = %+v; want %+v, a 1h credential lifetime, and a 30s skew", hosted, got.Limits, got.Config, w)
