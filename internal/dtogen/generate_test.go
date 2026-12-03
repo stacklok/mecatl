@@ -229,13 +229,30 @@ func executableFixture(t *testing.T, source string) LoadConfig {
 			writeFixture(t, filepath.Join(module, "kernel", pkg, entry.Name()), string(data))
 		}
 	}
-	writeFixture(t, filepath.Join(module, "go.mod"), "module github.com/stacklok/mecatl/engine\n\ngo 1.27.3\n\nrequire github.com/jcalabro/atmos v0.8.0\n")
+	writeFixture(t, filepath.Join(module, "go.mod"), "module github.com/stacklok/mecatl/engine\n\ngo 1.27.3\n\nrequire github.com/jcalabro/atmos "+engineRequireVersion(t, "github.com/jcalabro/atmos")+"\n")
 	sum, err := os.ReadFile("../../engine/go.sum")
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(module, "go.sum"), string(sum))
 	return cfg
+}
+
+// engineRequireVersion returns the version engine/go.mod requires for module,
+// so the pinned fixture tracks dependency bumps alongside the copied go.sum.
+func engineRequireVersion(t *testing.T, module string) string {
+	t.Helper()
+	data, err := os.ReadFile("../../engine/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == module {
+			return fields[1]
+		}
+	}
+	t.Fatalf("engine/go.mod does not require %s", module)
+	return ""
 }
 
 func registerFixtureOwner(t *testing.T, cfg LoadConfig, pkg string, names ...string) LoadConfig {
