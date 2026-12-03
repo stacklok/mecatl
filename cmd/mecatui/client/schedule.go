@@ -213,13 +213,15 @@ func (c *Client) ResumeSchedule(ctx context.Context, name string) error {
 }
 
 // SetUpSchedule sets up, or renews, the schedule's grant with this client's
-// access token, which the server converts and so spends: refresh it first.
+// access token, which the server converts and so spends. A client whose token
+// source can refresh does so itself before the call, so the call never sends a
+// token an earlier call spent.
 // renewal reports that the setup replaced a grant the schedule held.
 // expectedDigest is the Digest of the schedule's Setup as its owner reviewed
 // it; the server refuses with FAILED_PRECONDITION, without spending the
 // token, when the schedule has changed since.
 func (c *Client) SetUpSchedule(ctx context.Context, name, expectedDigest string) (setup ScheduleSetup, renewal bool, err error) {
-	resp, err := c.scheduleSvc.SetUpSchedule(ctx, &mecatlv1.SetUpScheduleRequest{Name: name, ExpectedDigest: expectedDigest})
+	resp, err := c.scheduleSvc.SetUpSchedule(withFreshToken(ctx), &mecatlv1.SetUpScheduleRequest{Name: name, ExpectedDigest: expectedDigest})
 	if err != nil {
 		return ScheduleSetup{}, false, err
 	}
