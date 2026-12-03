@@ -98,6 +98,8 @@ type ScheduleManagerConfig struct {
 // --no-scheduler deployment still manages schedules manually through this
 // seam).
 type scheduleManager struct {
+	// writeMu serializes writes to one schedule's record; see lockSchedule.
+	writeMu keyedMutex
 	// store is the port.SessionStore the schedule's origin validation reads
 	// (validateScheduleOrigin: a non-empty OriginSessionID must name an existing
 	// session the fire's terminal result will be delivered to). It is the SAME
@@ -850,6 +852,21 @@ func (m *scheduleManager) ListSchedules(ctx context.Context) ([]port.Schedule, e
 	return out, nil
 }
 
+// lockSchedule serializes writes to the record stored under physicalName: an
+// update, a delete, a setup and a revoke of one schedule run one after the
+// other within a process, so none of them saves a copy of the record that
+// another has already changed or removed. It returns the unlock func. Across
+// replicas the last writer still wins, as it already did for updates; mecak8s
+// runs one replica whenever the identity broker is on (the chart enforces it in
+// deploy/helm/mecak8s/values.schema.json), which is when setup exists.
+//
+// keyedMutex is keyed by session ID; it is reused here because a schedule's
+// physical name is only a string key to it, and a second lock type would add
+// nothing.
+func (m *scheduleManager) lockSchedule(physicalName string) func() {
+	return m.writeMu.lock(session.SessionID(physicalName))
+}
+
 // UpdateSchedule re-validates the spec (the same create-seam validation) and
 // overwrites the Spec half while PRESERVING the State half (firing progress). It
 // Loads the existing schedule, validates the new spec, and Saves with the
@@ -861,6 +878,7 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 	now := m.now()
 	literalName := spec.Name
 	physicalName := m.physicalScheduleName(ctx, literalName)
+	defer m.lockSchedule(physicalName)()
 	existing, err := m.schedStore.Load(ctx, physicalName)
 	if err != nil {
 		return port.Schedule{}, scheduleNotFoundErr(err, literalName)
@@ -922,8 +940,10 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 // recordScheduleSetup records setup on the schedule stored under
 // physicalName, if it is still the one created at createdAt: a schedule
 // deleted, or created again under its name, while it was set up gets no
-// record. It fails while a deletion is pending.
+// record. It fails while a deletion is pending, and, for a setup rather than a
+// revocation, when the schedule's digest is no longer the one set up.
 func (m *scheduleManager) recordScheduleSetup(ctx context.Context, physicalName string, createdAt time.Time, setup port.ScheduleSetup) error {
+	defer m.lockSchedule(physicalName)()
 	sched, err := m.schedStore.Load(ctx, physicalName)
 	if err != nil {
 		return err
@@ -933,6 +953,15 @@ func (m *scheduleManager) recordScheduleSetup(ctx context.Context, physicalName 
 	}
 	if sched.State.DeletionID != "" {
 		return fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
+	}
+	// A setup carries the digest of the schedule the owner reviewed. If an
+	// edit landed since, recording it would present the new fields as set up.
+	// A revocation has no digest and always records.
+	if setup.Digest != "" {
+		current, err := scheduleDigest(sched.Spec, setup.DigestVersion)
+		if err != nil || current.Value != setup.Digest {
+			return fmt.Errorf("%w: the schedule changed during its setup; set it up again", ErrFailedPrecondition)
+		}
 	}
 	sched.Spec.Setup = setup
 	return m.schedStore.Save(ctx, sched)
@@ -947,36 +976,12 @@ func (m *scheduleManager) DeleteSchedule(ctx context.Context, name string) error
 		return nil
 	}
 	physicalName := m.physicalScheduleName(ctx, name)
-	sched, err := m.schedStore.Load(ctx, physicalName)
-	if errors.Is(err, port.ErrScheduleNotFound) {
-		return nil
+	deleting, deletions, err := m.beginScheduleDelete(ctx, physicalName, name)
+	if err != nil || deletions == nil {
+		return err
 	}
-	if err != nil {
-		return scheduleNotFoundErr(err, name)
-	}
-	// Use the idempotent direct-delete path for every borrowed,
-	// host-local, no-FS, and legacy-ambiguous record.
-	if !sched.Spec.PlacementOwned {
-		return m.schedStore.Delete(ctx, physicalName)
-	}
-	deletions, ok := m.schedStore.(port.ScheduleDeletionStore)
-	if !ok {
-		return fmt.Errorf("%w: schedule store lacks atomic owned-placement deletion", ErrFailedPrecondition)
-	}
-	deletionID, err := newScheduleDeletionID()
-	if err != nil {
-		return fmt.Errorf("begin schedule deletion: %w", err)
-	}
-	deleting, err := deletions.BeginDelete(ctx, physicalName, deletionID)
-	if errors.Is(err, port.ErrScheduleActiveFire) {
-		return fmt.Errorf("%w: schedule has an active fire; retry after recovery settles it", ErrFailedPrecondition)
-	}
-	if err != nil {
-		return scheduleNotFoundErr(err, name)
-	}
-	if deleting.State.DeletionID == "" {
-		return fmt.Errorf("%w: schedule store returned an unmarked deletion", ErrFailedPrecondition)
-	}
+	// The placement cleanup calls out to a placement provider and can be slow,
+	// so it runs after the schedule's lock is released.
 	// FireCount is incremented atomically by Claim/ClaimNow before a fire can
 	// publish its session. Once any claim succeeded, the placement belongs to the
 	// historical (and potentially resumable) fire-session lineage and schedule
@@ -994,6 +999,45 @@ func (m *scheduleManager) DeleteSchedule(ctx context.Context, name string) error
 		return fmt.Errorf("schedule placement was cleaned but deletion completion is pending; retry delete: %w", err)
 	}
 	return nil
+}
+
+// beginScheduleDelete is the part of DeleteSchedule that holds the schedule's
+// lock. A record without an owned placement is deleted directly, or is
+// already absent, and it returns a nil deletion store. An owned placement is
+// marked deleting and returned with the store that completes the deletion.
+func (m *scheduleManager) beginScheduleDelete(ctx context.Context, physicalName, name string) (port.Schedule, port.ScheduleDeletionStore, error) {
+	defer m.lockSchedule(physicalName)()
+	sched, err := m.schedStore.Load(ctx, physicalName)
+	if errors.Is(err, port.ErrScheduleNotFound) {
+		return port.Schedule{}, nil, nil
+	}
+	if err != nil {
+		return port.Schedule{}, nil, scheduleNotFoundErr(err, name)
+	}
+	// Use the idempotent direct-delete path for every borrowed,
+	// host-local, no-FS, and legacy-ambiguous record.
+	if !sched.Spec.PlacementOwned {
+		return port.Schedule{}, nil, m.schedStore.Delete(ctx, physicalName)
+	}
+	deletions, ok := m.schedStore.(port.ScheduleDeletionStore)
+	if !ok {
+		return port.Schedule{}, nil, fmt.Errorf("%w: schedule store lacks atomic owned-placement deletion", ErrFailedPrecondition)
+	}
+	deletionID, err := newScheduleDeletionID()
+	if err != nil {
+		return port.Schedule{}, nil, fmt.Errorf("begin schedule deletion: %w", err)
+	}
+	deleting, err := deletions.BeginDelete(ctx, physicalName, deletionID)
+	if errors.Is(err, port.ErrScheduleActiveFire) {
+		return port.Schedule{}, nil, fmt.Errorf("%w: schedule has an active fire; retry after recovery settles it", ErrFailedPrecondition)
+	}
+	if err != nil {
+		return port.Schedule{}, nil, scheduleNotFoundErr(err, name)
+	}
+	if deleting.State.DeletionID == "" {
+		return port.Schedule{}, nil, fmt.Errorf("%w: schedule store returned an unmarked deletion", ErrFailedPrecondition)
+	}
+	return deleting, deletions, nil
 }
 
 func newScheduleDeletionID() (string, error) {
