@@ -433574,6 +433574,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796258624013,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fad8b8352e3e4131358508a8e865cd647bd7c834",
+          "message": "feat(execution): re-export the provider client for Stacklok hosts (#3091)\n\nAdd the root-module `execution` package (unstable, no new module or tag)\nwrapping `internal/adapter/kubernetes/client` for external Stacklok\nhosts such as Atrium. `Client` exposes mTLS connect/reload, nil-safe\n`Close`, `CheckExecutorServices`, `EnsureTemplate`, `CommitReference`,\n`AbortReference`, `Attach`, run claims, and per-call\n`Workspace`/`Commands` (admin and delete stay hidden). Protocol types\nare aliases, sentinels keep their identity, and there is no wire change.\n\nDepguard limits `execution` to its re-exported imports (without gRPC)\nand forbids other in-repo imports of it. Tests cover the host lifecycle\nagainst a fake backend and the real `provider.Store` on a fake dynamic\nclient, plus file and command conformance through the shim.\n\n`task test:execution-consumer` builds `execution/testdata/consumer`\noutside `go.work`, replacing only the root module, to verify the shim\ncompiles against the `engine` version required by root `go.mod` and\nstays within the new `execution_shim` CI classifier.\n\nCloses: #3046",
+          "timestamp": "2026-12-03T02:03:21+01:00",
+          "tree_id": "342538fe934668688f134055a1dbee72e6fe0edd",
+          "url": "https://github.com/stacklok/mecatl/commit/fad8b8352e3e4131358508a8e865cd647bd7c834"
+        },
+        "date": 1796260578012,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -625131,6 +625165,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796260574225,
+  "lastUpdate": 1796260579047,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
