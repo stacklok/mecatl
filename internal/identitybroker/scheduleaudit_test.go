@@ -181,6 +181,18 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 	if _, err := f.b.RegisterAgent(ctx, testWorkload, refusedRegistration); err == nil {
 		t.Fatal("a registration for another owner passed")
 	}
+	// So are refusals of requests that fail validation, which name nothing
+	// else of the request.
+	invalidRegistration := mainAgent(s)
+	invalidRegistration.Incarnation = "not-an-incarnation"
+	if _, err := f.b.RegisterAgent(ctx, testWorkload, invalidRegistration); err == nil {
+		t.Fatal("an invalid registration passed")
+	}
+	invalidDelegation := delegation
+	invalidDelegation.DelegationID = ""
+	if err := f.b.ReportDelegation(ctx, testWorkload, invalidDelegation); err == nil {
+		t.Fatal("an invalid delegation report passed")
+	}
 	auth, err := f.authorize(ownerCall(s, root.Credential))
 	if err != nil {
 		t.Fatalf("AuthorizeCall: %v", err)
@@ -200,6 +212,10 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 	setupMark := identitybroker.ScheduleMark{ScheduleID: testSchedule, SetupID: setup.SetupID}
 	marks := map[string]map[identitybroker.ScheduleMark]int{}
 	note := func(typ, session string, m identitybroker.ScheduleMark, outcome identitybroker.DecisionOutcome) {
+		// A validation refusal names no session, only the run's mark.
+		if session == "" && m == run {
+			session = s.ID
+		}
 		// The fixture's own user session records too; it is not a run's.
 		if session != s.ID && session != listing.ID {
 			if m != (identitybroker.ScheduleMark{}) {
@@ -242,8 +258,8 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 	// Each kind of record was made, accepted and refused, so none passes
 	// for want of a record.
 	for typ, want := range map[string]map[identitybroker.ScheduleMark]int{
-		identitybroker.TypeInstanceRegistered: {setupMark: 1, run: 3},
-		identitybroker.TypeDelegation:         {run: 2},
+		identitybroker.TypeInstanceRegistered: {setupMark: 1, run: 4},
+		identitybroker.TypeDelegation:         {run: 3},
 		identitybroker.TypeToolDecision:       {run: 1},
 		identitybroker.TypeIDJAG:              {run: 1},
 		identitybroker.TypeToolDispatch:       {run: 1},

@@ -299,10 +299,11 @@ type ScheduleConsent struct {
 }
 
 // ScheduleEndCause is what ended a schedule's authority, or a pending setup's
-// grant (audit.md, "Producers": each scheduled-run end with its reason). The
-// broker's reason tells the caller what to do next and is the same for
-// several ends, ReasonSetupRequired among them; the cause tells an
-// investigator which end it was.
+// grant (audit.md, "Delivery, protection, and reconciliation": the broker
+// records each scheduled-run end with its reason). The broker's reason tells
+// the caller what to do next and is the same for several ends,
+// ReasonSetupRequired among them; the cause tells an investigator which end
+// it was.
 type ScheduleEndCause string
 
 const (
@@ -364,6 +365,20 @@ func (s *brokerSession) scheduleMark() ScheduleMark {
 		m.GrantRecord = s.schedule.grantRecord
 	}
 	return m
+}
+
+// sessionMark returns the mark of workload's session id, for the refusal
+// of a request naming it that failed validation: zero unless id is a
+// session of workload the broker knows. The mark is the broker's own, not
+// the request's, so it is recorded although the request was not validated.
+func (b *Broker) sessionMark(workload Workload, id string) ScheduleMark {
+	t := b.sessions
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s, ok := t.byID[id]; ok && s.workload == workload {
+		return s.scheduleMark()
+	}
+	return ScheduleMark{}
 }
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
@@ -624,11 +639,12 @@ func (*ScheduleRevokedRecord) record() {}
 // ScheduleExpiredRecord records a schedule's stored grant reaching its
 // horizon, counted one clock skew early as a run's open counts it, so the
 // end of the schedule's authority is recorded whether or not a run comes to
-// find it (audit.md, "Producers"). The broker runs no timer: it records the
-// end at the first of its calls after the horizon that sweeps for it (an
-// open of any session, or a call on any schedule), once per grant, and not
-// for a grant a renewal replaced, a revocation dropped, or a deletion ended
-// first. It is not waited for, as a close is not.
+// find it (audit.md, "Delivery, protection, and reconciliation"). The broker
+// runs no timer: it records the end at the first of its calls after the
+// horizon that sweeps for it (an open of any session, or a call on any
+// schedule), once per grant, and not for a grant a renewal replaced, a
+// revocation dropped, or a deletion ended first. It is not waited for, as a
+// close is not.
 type ScheduleExpiredRecord struct {
 	RecordHeader
 	Workload   Workload
@@ -895,9 +911,11 @@ type invalidRecord interface {
 }
 
 // refuseInvalid records err as the refusal of a request that failed
-// validation and returns err. rec names only the calling workload: the
-// request's fields were not validated, so none is recorded (design steps (3)
-// and (4) and "Delegation report", "Evidence": every refusal is recorded).
+// validation and returns err. rec names only the calling workload, and the
+// schedule mark of a session the request names that the broker knows
+// (sessionMark): the request's fields were not validated, so none is
+// recorded (design steps (3) and (4) and "Delegation report", "Evidence":
+// every refusal is recorded).
 func (b *Broker) refuseInvalid(rec invalidRecord, err error) error {
 	rec.refused(err)
 	b.recordAnyway(rec)

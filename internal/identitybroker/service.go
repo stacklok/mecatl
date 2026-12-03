@@ -370,6 +370,10 @@ type Service interface {
 	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
 	// FindSchedule returns what the broker holds for a schedule: its
 	// recorded owner, stored grant, pending setup, and whether it ended.
+	// Like every session open and schedule call, it first records each
+	// schedule grant that reached its horizon since the last such call
+	// (mecatl_schedule_expired), so a caller that wants that record at the
+	// horizon itself calls it then.
 	FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error)
 }
 

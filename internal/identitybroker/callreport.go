@@ -429,15 +429,9 @@ func (b *Broker) refuseReport(workload Workload, req ReportCallRequest, err erro
 	}
 	if requireIDs("broker session", req.SessionID, "operation", req.OperationID, "attempt", req.AttemptID) == nil {
 		rec.SessionID, rec.OperationID, rec.AttemptID = req.SessionID, req.OperationID, req.AttemptID
-		// A session of the calling workload the broker still knows marks
-		// the refusal with its schedule, as its other reports are.
-		t := b.sessions
-		t.mu.Lock()
-		if s, ok := t.byID[req.SessionID]; ok && s.workload == workload {
-			rec.ScheduleMark = s.scheduleMark()
-		}
-		t.mu.Unlock()
 	}
+	// The session's schedule marks the refusal, as its other reports are.
+	rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
 	// The workload is checked first, so only a valid workload's refusal
 	// names the request's values as its cause.
 	if workload.Validate() == nil && !req.inSets() {

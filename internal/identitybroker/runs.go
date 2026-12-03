@@ -182,7 +182,10 @@ func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req Re
 	if err := checkCall(workload, req); err != nil {
 		// As for a registration, the refusal records the stand-in mark the
 		// request carried.
-		return b.refuseInvalid(&DelegationRecord{RecordHeader: b.newHeader(TypeDelegation), Workload: workload, StandInDelegatingRun: req.StandInDelegatingRun}, err)
+		return b.refuseInvalid(&DelegationRecord{
+			RecordHeader: b.newHeader(TypeDelegation), Workload: workload, StandInDelegatingRun: req.StandInDelegatingRun,
+			ScheduleMark: b.sessionMark(workload, req.SessionID),
+		}, err)
 	}
 	t := b.sessions
 	rec := DelegationRecord{

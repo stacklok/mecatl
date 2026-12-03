@@ -104,7 +104,10 @@ func (b *Broker) RegisterAgent(ctx context.Context, workload Workload, req Regis
 	if err := checkCall(workload, req); err != nil {
 		// The stand-in mark is a boolean, safe to record from any request,
 		// so the refusal records the mark the request carried.
-		return Registration{}, b.refuseInvalid(&RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent}, err)
+		return Registration{}, b.refuseInvalid(&RegistrationRecord{
+			RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent,
+			ScheduleMark: b.sessionMark(workload, req.SessionID),
+		}, err)
 	}
 	t := b.sessions
 	rec := RegistrationRecord{
