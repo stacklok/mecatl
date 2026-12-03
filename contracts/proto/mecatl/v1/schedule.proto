@@ -101,7 +101,9 @@ service ScheduleService {
   // up a schedule set up before renews its grant. Needs the identity broker;
   // a server that lacks it, or issues no schedule grants, refuses with
   // FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
-  // schedule_setup.
+  // schedule_setup. The request names the digest of the schedule as its
+  // owner reviewed it, and setup is refused, before the access token is
+  // converted, when the schedule has changed since.
   rpc SetUpSchedule(SetUpScheduleRequest) returns (SetUpScheduleResponse);
 
   // RevokeScheduleGrant revokes the grant of a schedule set up before, so its
@@ -315,6 +317,10 @@ message ScheduleSetupStatus {
   // present, usually because the owner had not connected their provider.
   // Set for set_up and expired.
   repeated string left_out = 3;
+  // digest is an opaque string naming the schedule's current run-defining
+  // fields, set in every state. Send it back as expected_digest when setting
+  // the schedule up; clients must not parse it.
+  string digest = 4;
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -476,6 +482,10 @@ message ListFiresResponse {
 message SetUpScheduleRequest {
   // name is the schedule to set up.
   string name = 1 [(buf.validate.field).string.min_len = 1];
+  // expected_digest is the digest of the schedule as its owner reviewed it,
+  // from Schedule.setup.digest. Setup is refused with FAILED_PRECONDITION,
+  // without converting the access token, when the schedule has changed since.
+  string expected_digest = 2 [(buf.validate.field).string.min_len = 1];
 }
 
 // SetUpScheduleResponse reports the setup.

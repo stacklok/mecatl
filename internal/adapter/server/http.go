@@ -1990,9 +1990,25 @@ func (h *HTTPHandler) resumeSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 // setUpSchedule handles POST /v1/schedules/{name}/setup with the request's
-// own access token (Service.SetUpSchedule).
+// own access token (Service.SetUpSchedule). The JSON body is a
+// SetUpScheduleRequest whose expected_digest is required; the name comes
+// from the path.
 func (h *HTTPHandler) setUpSchedule(w http.ResponseWriter, r *http.Request) {
-	res, err := h.svc.SetUpSchedule(r.Context(), r.PathValue("name"))
+	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	body := &mecatlv1.SetUpScheduleRequest{}
+	if err := (protojson.UnmarshalOptions{}).Unmarshal(data, body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if body.GetExpectedDigest() == "" {
+		writeError(w, http.StatusBadRequest, "expected_digest is required")
+		return
+	}
+	res, err := h.svc.SetUpSchedule(r.Context(), r.PathValue("name"), body.GetExpectedDigest())
 	if err != nil {
 		writeServiceError(w, err)
 		return

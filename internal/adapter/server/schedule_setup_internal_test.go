@@ -6,7 +6,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -245,6 +248,27 @@ func (f *setupFixture) status(t *testing.T, name string) ScheduleSetupStatus {
 	return *got
 }
 
+// digestFor is the digest of owner's schedule name, as the owner reads it.
+func (f *setupFixture) digestFor(t *testing.T, owner *session.Principal, name string) string {
+	t.Helper()
+	ctx := as(t, owner, "")
+	sched, err := f.svc.GetSchedule(ctx, name)
+	if err != nil {
+		t.Fatalf("GetSchedule: %v", err)
+	}
+	got := f.svc.scheduleSetupStatus(ctx, sched)
+	if got == nil || got.Digest == "" {
+		t.Fatalf("no digest on the read of %q: %+v", name, got)
+	}
+	return got.Digest
+}
+
+// digest is the digest of alice's schedule name, as she reads it.
+func (f *setupFixture) digest(t *testing.T, name string) string {
+	t.Helper()
+	return f.digestFor(t, setupAlice, name)
+}
+
 // stored is the setup record the store holds for alice's schedule name.
 func (f *setupFixture) stored(t *testing.T, name string) port.ScheduleSetup {
 	t.Helper()
@@ -273,7 +297,7 @@ func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
 	}
 
 	ctx := as(t, setupAlice, "fresh-token-1")
-	res, err := f.svc.SetUpSchedule(ctx, "nightly")
+	res, err := f.svc.SetUpSchedule(ctx, "nightly", f.digest(t, "nightly"))
 	if err != nil {
 		t.Fatalf("SetUpSchedule: %v", err)
 	}
@@ -308,12 +332,12 @@ func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
 		t.Fatalf("status after setup = %+v", got)
 	}
 
-	if _, err := f.svc.SetUpSchedule(ctx, "nightly"); !errors.Is(err, ErrScheduleSetupUnavailable) || len(f.broker.begins) != 1 {
+	if _, err := f.svc.SetUpSchedule(ctx, "nightly", f.digest(t, "nightly")); !errors.Is(err, ErrScheduleSetupUnavailable) || len(f.broker.begins) != 1 {
 		t.Fatalf("a second setup in the same request = %v, want no token to convert", err)
 	}
 	// Renewal: a fresh token sets it up again.
 	f.lister.listed = map[string][]string{"github": {"list_issues"}, "calendar": {"list_events"}}
-	res, err = f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly")
+	res, err = f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly"))
 	if err != nil || !res.Renewal || len(res.Status.LeftOut) != 0 {
 		t.Fatalf("renewal = %+v, %v; want a renewal leaving nothing out", res, err)
 	}
@@ -325,7 +349,7 @@ func TestScheduleSetupOfAnotherOwnersScheduleIsNotFound(t *testing.T) {
 	f := newSetupFixture(t)
 	f.create(t, "nightly")
 	bob := &session.Principal{Issuer: setupAlice.Issuer, Subject: "bob-7", GrantType: session.GrantTypeUser}
-	if _, err := f.svc.SetUpSchedule(as(t, bob, "bobs-token"), "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+	if _, err := f.svc.SetUpSchedule(as(t, bob, "bobs-token"), "nightly", f.digest(t, "nightly")); !errors.Is(err, port.ErrScheduleNotFound) {
 		t.Fatalf("bob's setup of alice's schedule = %v, want not found", err)
 	}
 	if err := f.svc.RevokeScheduleGrant(as(t, bob, ""), "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
@@ -343,7 +367,7 @@ func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
 	f := newSetupFixture(t)
 	f.create(t, "nightly")
 	f.lister.err = errors.New("the gateway did not answer")
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); !errors.Is(err, ErrIdentityBrokerUnavailable) {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); !errors.Is(err, ErrIdentityBrokerUnavailable) {
 		t.Fatalf("setup with a failed listing = %v, want the broker unavailable", err)
 	}
 	if len(f.broker.completes) != 0 || len(f.broker.cancels) != 1 || f.broker.cancels[0].SetupID != f.broker.listings[0].SetupID {
@@ -355,7 +379,7 @@ func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
 	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
 		t.Fatalf("status after a failed listing = %+v", got)
 	}
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatalf("setup again: %v", err)
 	}
 	if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp {
@@ -372,7 +396,7 @@ func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
 	f.create(t, "nightly")
 	setUp := func(beginErr, completeErr error) error {
 		f.broker.beginErr, f.broker.completeErr = beginErr, completeErr
-		_, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly")
+		_, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", f.digest(t, "nightly"))
 		return err
 	}
 	tests := []struct {
@@ -420,7 +444,7 @@ func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
 func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	f := newSetupFixture(t)
 	sched := f.create(t, "nightly")
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatal(err)
 	}
 	id := f.broker.begins[0].ScheduleID
@@ -460,7 +484,7 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record kept as %+v", got, rec, before)
 	}
 
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatal(err)
 	}
 	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupSetUp || rec.Digest == "" || rec.Digest == before.Digest {
@@ -514,7 +538,7 @@ func (f *setupFixture) wantDeleteRevokes(t *testing.T, id string) {
 func TestDeleteThroughTheManagerEndsTheGrant(t *testing.T) {
 	f := newSetupFixture(t)
 	f.create(t, "nightly")
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatal(err)
 	}
 	id := f.broker.begins[0].ScheduleID
@@ -531,7 +555,7 @@ func TestDeleteThroughTheManagerEndsTheGrant(t *testing.T) {
 func TestDeleteThroughTheServiceEndsTheGrant(t *testing.T) {
 	f := newSetupFixture(t)
 	f.create(t, "nightly")
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatal(err)
 	}
 	id := f.broker.begins[0].ScheduleID
@@ -550,7 +574,7 @@ func TestDeleteThroughTheServiceEndsTheGrant(t *testing.T) {
 func TestDeleteKeepsTheRecordWhenTheBrokerRefusesTheRevoke(t *testing.T) {
 	f := newSetupFixture(t)
 	f.create(t, "nightly")
-	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
 		t.Fatal(err)
 	}
 	id := f.broker.begins[0].ScheduleID
@@ -615,7 +639,7 @@ func TestScheduleSetupWithoutTheIdentityBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetUpSchedule(t.Context(), "nightly"); !errors.Is(err, ErrScheduleSetupUnavailable) {
+	if _, err := svc.SetUpSchedule(t.Context(), "nightly", "1:x"); !errors.Is(err, ErrScheduleSetupUnavailable) {
 		t.Fatalf("setup without the identity broker = %v", err)
 	}
 	if got := svc.scheduleProto(t.Context(), sched); got.GetSetup() != nil {
@@ -642,7 +666,7 @@ func TestScheduleGrantRefMatchesWhatSetupSentTheBroker(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("CreateSchedule for %s: %v", owner.Subject, err)
 		}
-		if _, err := f.svc.SetUpSchedule(as(t, owner, "token-"+owner.Subject), "nightly"); err != nil {
+		if _, err := f.svc.SetUpSchedule(as(t, owner, "token-"+owner.Subject), "nightly", f.digestFor(t, owner, "nightly")); err != nil {
 			t.Fatalf("SetUpSchedule for %s: %v", owner.Subject, err)
 		}
 		stored, err := f.store.Load(ctx, f.svc.schedMgr.physicalScheduleName(ctx, "nightly"))
@@ -670,5 +694,128 @@ func TestScheduleGrantRefMatchesWhatSetupSentTheBroker(t *testing.T) {
 	}
 	if len(ids) != 2 {
 		t.Fatalf("the two owners' schedules share a grant ID: %v", ids)
+	}
+}
+
+// TestScheduleSetupRefusesAScheduleChangedSinceItWasRead: setup names the
+// digest its owner reviewed. A different or empty one is refused before the
+// access token is taken, so the token is still there and the broker was not
+// called; a matching one succeeds and reports the digest read.
+func TestScheduleSetupRefusesAScheduleChangedSinceItWasRead(t *testing.T) {
+	f := newSetupFixture(t)
+	sched := f.create(t, "nightly")
+	read := f.digest(t, "nightly")
+
+	// A prompt edit after the read changes the digest: refused, token kept.
+	spec := sched.Spec
+	spec.Prompt = "close every issue"
+	if _, err := f.svc.UpdateSchedule(as(t, setupAlice, ""), spec); err != nil {
+		t.Fatal(err)
+	}
+	ctx := as(t, setupAlice, "fresh-token-1")
+	if _, err := f.svc.SetUpSchedule(ctx, "nightly", read); !errors.Is(err, ErrFailedPrecondition) {
+		t.Fatalf("setup of a schedule whose prompt changed since the read = %v, want ErrFailedPrecondition", err)
+	}
+	if len(f.broker.begins) != 0 {
+		t.Fatalf("the broker saw %d begins for a refused setup", len(f.broker.begins))
+	}
+	if _, err := f.svc.SetUpSchedule(ctx, "nightly", ""); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("setup with an empty digest = %v, want ErrInvalidArgument", err)
+	}
+	if token := takeRequestAccessToken(ctx); token.IsZero() {
+		t.Fatal("a refused setup spent the request's access token")
+	}
+
+	// The digest read again matches, and the status returned carries it.
+	read = f.digest(t, "nightly")
+	res, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", read)
+	if err != nil || res.Status.Digest != read {
+		t.Fatalf("setup with the digest read = %+v, %v; want success with digest %q", res, err, read)
+	}
+}
+
+// TestScheduleSetupDigestIgnoresTheTrigger: a trigger-only edit between the
+// read and the setup leaves the digest alone, so setup succeeds.
+func TestScheduleSetupDigestIgnoresTheTrigger(t *testing.T) {
+	f := newSetupFixture(t)
+	sched := f.create(t, "nightly")
+	read := f.digest(t, "nightly")
+	spec := sched.Spec
+	spec.Trigger = port.TriggerSpec{Cron: "0 4 * * *"}
+	if _, err := f.svc.UpdateSchedule(as(t, setupAlice, ""), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", read); err != nil {
+		t.Fatalf("setup after a trigger-only edit = %v, want success", err)
+	}
+}
+
+// TestScheduleSetupStatusCarriesTheDigest: the status read shows the
+// schedule's current digest in every state.
+func TestScheduleSetupStatusCarriesTheDigest(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	want, err := scheduleDigest(f.storedSpec(t, "nightly"), ScheduleDigestVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantString := scheduleDigestString(want)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup || got.Digest != wantString {
+		t.Fatalf("needs_setup status = %+v, want digest %q", got, wantString)
+	}
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", wantString); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || got.Digest != wantString {
+		t.Fatalf("set_up status = %+v, want digest %q", got, wantString)
+	}
+	f.now = f.broker.horizon
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupExpired || got.Digest != wantString {
+		t.Fatalf("expired status = %+v, want digest %q", got, wantString)
+	}
+	f.now = time.Now()
+	if err := f.svc.RevokeScheduleGrant(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupRevoked || got.Digest != wantString {
+		t.Fatalf("revoked status = %+v, want digest %q", got, wantString)
+	}
+}
+
+// storedSpec is the stored spec of alice's schedule name.
+func (f *setupFixture) storedSpec(t *testing.T, name string) port.ScheduleSpec {
+	t.Helper()
+	ctx := as(t, setupAlice, "")
+	sched, err := f.store.Load(ctx, f.svc.schedMgr.physicalScheduleName(ctx, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched.Spec
+}
+
+// TestScheduleSetupOverHTTPRequiresTheDigest: POST /setup with no body or no
+// expected_digest is a 400, a stale digest is a 412, and neither spends the
+// request's access token.
+func TestScheduleSetupOverHTTPRequiresTheDigest(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	handler := NewHTTPHandler(f.svc)
+	post := func(body string) (int, context.Context) {
+		ctx := as(t, setupAlice, "fresh-token")
+		req := httptest.NewRequest(http.MethodPost, "/v1/schedules/nightly/setup", strings.NewReader(body)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, ctx
+	}
+	for name, body := range map[string]string{"no body": "", "empty digest": `{"expected_digest": ""}`, "no digest": `{}`} {
+		if code, ctx := post(body); code != http.StatusBadRequest || takeRequestAccessToken(ctx).IsZero() {
+			t.Fatalf("%s: status %d, want 400 with the token kept", name, code)
+		}
+	}
+	if code, ctx := post(`{"expected_digest": "1:stale"}`); code != http.StatusPreconditionFailed || takeRequestAccessToken(ctx).IsZero() {
+		t.Fatalf("stale digest: status %d, want 412 with the token kept", code)
+	}
+	if code, _ := post(`{"expected_digest": "` + f.digest(t, "nightly") + `"}`); code != http.StatusOK {
+		t.Fatalf("current digest: status %d, want 200", code)
 	}
 }

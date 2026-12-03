@@ -128,6 +128,12 @@ func scheduleDigest(spec port.ScheduleSpec, version string) (identitybroker.Sche
 	return identitybroker.ScheduleDigest{Version: version, Value: hex.EncodeToString(sum[:])}, nil
 }
 
+// scheduleDigestString is d as the opaque string a client carries: the read
+// returns it and setup names it back. Clients do not parse it.
+func scheduleDigestString(d identitybroker.ScheduleDigest) string {
+	return d.Version + ":" + d.Value
+}
+
 // ScheduleGrantRef is what the identity broker knows a stored schedule by: the
 // ID of its grants and its digest under digestVersion, where "" means the
 // current ScheduleDigestVersion. stored is a record as the schedule store holds

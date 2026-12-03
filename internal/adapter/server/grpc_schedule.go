@@ -189,7 +189,7 @@ func (h *ScheduleServer) SetUpSchedule(ctx context.Context, req *mecatlv1.SetUpS
 	if req.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "name is required")
 	}
-	res, err := h.svc.SetUpSchedule(ctx, req.GetName())
+	res, err := h.svc.SetUpSchedule(ctx, req.GetName(), req.GetExpectedDigest())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -302,7 +302,7 @@ func (s *Service) scheduleProto(ctx context.Context, sched port.Schedule) *mecat
 
 // scheduleSetupStatusToProto maps a ScheduleSetupStatus to its proto.
 func scheduleSetupStatusToProto(in ScheduleSetupStatus) *mecatlv1.ScheduleSetupStatus {
-	out := &mecatlv1.ScheduleSetupStatus{State: in.State, LeftOut: in.LeftOut}
+	out := &mecatlv1.ScheduleSetupStatus{State: in.State, LeftOut: in.LeftOut, Digest: in.Digest}
 	if !in.Horizon.IsZero() {
 		out.Horizon = timestamppb.New(in.Horizon)
 	}

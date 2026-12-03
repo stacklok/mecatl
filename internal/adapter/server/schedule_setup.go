@@ -65,6 +65,10 @@ type ScheduleSetupStatus struct {
 	// LeftOut are the gateway servers setup left out, sorted; set for set_up
 	// and expired.
 	LeftOut []string
+	// Digest names the schedule's current run-defining fields, set in every
+	// state (scheduleDigestString). A client sends it back as the digest of
+	// the version its owner reviewed when it sets the schedule up.
+	Digest string
 }
 
 // ScheduleSetupResult is a completed setup.
@@ -80,6 +84,11 @@ type ScheduleSetupResult struct {
 //   - no identity broker, schedule grants turned off, or no access token on
 //     the request: ErrScheduleSetupUnavailable;
 //   - a schedule without an owner, or being deleted: ErrFailedPrecondition;
+//   - an empty expectedDigest: ErrInvalidArgument; one that is not the
+//     schedule's current digest, because the schedule changed since its
+//     owner read it: ErrFailedPrecondition. Both are refused before the
+//     access token is taken, so the token is not spent. The check is a
+//     precondition against a concurrent writer, not an authenticator;
 //   - a refused or spent token (token_used, subject_invalid), or a setup
 //     record the broker's audit sink did not accept: ErrBearerRejected, so
 //     the client refreshes its token and sets the schedule up again; a
@@ -90,7 +99,7 @@ type ScheduleSetupResult struct {
 //   - a listing that fails other than by leaving a server out: the broker's
 //     unavailability or ErrInternal. The pending grant is cancelled, and
 //     nothing is recorded.
-func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetupResult, error) {
+func (s *Service) SetUpSchedule(ctx context.Context, name, expectedDigest string) (ScheduleSetupResult, error) {
 	mgr, broker := s.schedMgr, s.cfg.IdentityBroker
 	if mgr == nil {
 		return ScheduleSetupResult{}, ErrNoScheduleStore
@@ -109,14 +118,20 @@ func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetup
 	if sched.State.DeletionID != "" {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
 	}
-	token := takeRequestAccessToken(ctx)
-	if token.IsZero() {
-		return ScheduleSetupResult{}, fmt.Errorf("%w: the request carries no access token", ErrScheduleSetupUnavailable)
-	}
 	stored := mgr.storedForm(ctx, sched)
 	id, digest, err := ScheduleGrantRef(stored, "")
 	if err != nil {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	if expectedDigest == "" {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: expected_digest is required", ErrInvalidArgument)
+	}
+	if scheduleDigestString(digest) != expectedDigest {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: the schedule changed since it was read; read it again and show its owner the new version", ErrFailedPrecondition)
+	}
+	token := takeRequestAccessToken(ctx)
+	if token.IsZero() {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: the request carries no access token", ErrScheduleSetupUnavailable)
 	}
 	definition, loaded := loadedDefinitionRef(s.cfg.IdentityDefinitions, "", identitybroker.BuiltinMain)
 	if !loaded {
@@ -160,7 +175,7 @@ func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetup
 		return ScheduleSetupResult{}, scheduleNotFoundErr(err, name)
 	}
 	return ScheduleSetupResult{
-		Status:  ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: done.Horizon, LeftOut: done.LeftOut},
+		Status:  ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: done.Horizon, LeftOut: done.LeftOut, Digest: scheduleDigestString(digest)},
 		Renewal: done.Renewal,
 	}, nil
 }
@@ -334,6 +349,18 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 // grant for it, as after the broker restarted: its runs would act without
 // the owner's grant.
 func scheduleSetupStatusOf(spec port.ScheduleSpec, held *identitybroker.ScheduleStatus, now time.Time) ScheduleSetupStatus {
+	var digest string
+	if current, err := scheduleDigest(spec, ScheduleDigestVersion); err == nil {
+		digest = scheduleDigestString(current)
+	}
+	status := scheduleSetupStatusUndigested(spec, held, now)
+	status.Digest = digest
+	return status
+}
+
+// scheduleSetupStatusUndigested is the state, horizon and left-out servers of
+// scheduleSetupStatusOf, without the digest.
+func scheduleSetupStatusUndigested(spec port.ScheduleSpec, held *identitybroker.ScheduleStatus, now time.Time) ScheduleSetupStatus {
 	setup := spec.Setup
 	switch {
 	case held != nil && held.Ended != "":

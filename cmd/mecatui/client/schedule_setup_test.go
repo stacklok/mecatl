@@ -15,13 +15,15 @@ import (
 // setupScheduleClient scripts the setup RPCs.
 type setupScheduleClient struct {
 	mecatlv1.ScheduleServiceClient
-	setUp      *mecatlv1.SetUpScheduleResponse
-	setUpName  string
-	revokeName string
+	setUp       *mecatlv1.SetUpScheduleResponse
+	setUpName   string
+	setUpDigest string
+	revokeName  string
 }
 
 func (f *setupScheduleClient) SetUpSchedule(_ context.Context, in *mecatlv1.SetUpScheduleRequest, _ ...grpc.CallOption) (*mecatlv1.SetUpScheduleResponse, error) {
 	f.setUpName = in.GetName()
+	f.setUpDigest = in.GetExpectedDigest()
 	return f.setUp, nil
 }
 
@@ -36,12 +38,12 @@ func (f *setupScheduleClient) RevokeScheduleGrant(_ context.Context, in *mecatlv
 func TestScheduleSetupWrappers(t *testing.T) {
 	horizon := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	fake := &setupScheduleClient{setUp: &mecatlv1.SetUpScheduleResponse{
-		Setup:   &mecatlv1.ScheduleSetupStatus{State: "set_up", Horizon: timestamppb.New(horizon), LeftOut: []string{"jira"}},
+		Setup:   &mecatlv1.ScheduleSetupStatus{State: "set_up", Horizon: timestamppb.New(horizon), LeftOut: []string{"jira"}, Digest: "1:abc"},
 		Renewal: true,
 	}}
 	c := &Client{scheduleSvc: fake}
-	setup, renewal, err := c.SetUpSchedule(context.Background(), "nightly")
-	if err != nil || fake.setUpName != "nightly" || !renewal || setup.State != "set_up" || !setup.Horizon.Equal(horizon) || !slices.Equal(setup.LeftOut, []string{"jira"}) {
+	setup, renewal, err := c.SetUpSchedule(context.Background(), "nightly", "1:abc")
+	if err != nil || fake.setUpName != "nightly" || !renewal || setup.State != "set_up" || !setup.Horizon.Equal(horizon) || !slices.Equal(setup.LeftOut, []string{"jira"}) || setup.Digest != "1:abc" || fake.setUpDigest != "1:abc" {
 		t.Fatalf("SetUpSchedule = %+v, %v, %v (sent %q)", setup, renewal, err, fake.setUpName)
 	}
 	if err := c.RevokeScheduleGrant(context.Background(), "nightly"); err != nil || fake.revokeName != "nightly" {

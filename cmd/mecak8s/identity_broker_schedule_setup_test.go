@@ -27,6 +27,7 @@ type scheduleSetupStatus struct {
 		Seconds int64 `json:"seconds"`
 	} `json:"horizon"`
 	LeftOut []string `json:"left_out"`
+	Digest  string   `json:"digest"`
 }
 
 // TestIdentityBrokerScheduleSetupThroughTheAPI runs schedule setup end to
@@ -64,7 +65,11 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 
 	setUp := func(token string) (int, scheduleSetupStatus, bool, string) {
 		t.Helper()
-		status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", token, "")
+		digest := readScheduleSetup(t, g, "nightly").Digest
+		if digest == "" {
+			t.Fatal("the schedule's setup carries no digest")
+		}
+		status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", token, `{"expected_digest":"`+digest+`"}`)
 		var res struct {
 			Setup   scheduleSetupStatus `json:"setup"`
 			Renewal bool                `json:"renewal"`

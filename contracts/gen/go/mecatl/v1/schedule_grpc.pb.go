@@ -121,7 +121,9 @@ type ScheduleServiceClient interface {
 	// up a schedule set up before renews its grant. Needs the identity broker;
 	// a server that lacks it, or issues no schedule grants, refuses with
 	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
-	// schedule_setup.
+	// schedule_setup. The request names the digest of the schedule as its
+	// owner reviewed it, and setup is refused, before the access token is
+	// converted, when the schedule has changed since.
 	SetUpSchedule(ctx context.Context, in *SetUpScheduleRequest, opts ...grpc.CallOption) (*SetUpScheduleResponse, error)
 	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
 	// runs no longer act for its owner until it is set up again. Deleting a
@@ -315,7 +317,9 @@ type ScheduleServiceServer interface {
 	// up a schedule set up before renews its grant. Needs the identity broker;
 	// a server that lacks it, or issues no schedule grants, refuses with
 	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
-	// schedule_setup.
+	// schedule_setup. The request names the digest of the schedule as its
+	// owner reviewed it, and setup is refused, before the access token is
+	// converted, when the schedule has changed since.
 	SetUpSchedule(context.Context, *SetUpScheduleRequest) (*SetUpScheduleResponse, error)
 	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
 	// runs no longer act for its owner until it is set up again. Deleting a
