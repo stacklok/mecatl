@@ -96,6 +96,59 @@ for exact request and response fields.
 The `mecatui` overlay is available when the connected server advertises a
 reachable schedule store.
 
+## Set up a schedule to act for you
+
+On a `mecak8s` deployment with the
+[identity broker](/operating/mecak8s/identity-and-client-access.md), a schedule
+needs its owner's grant before its runs can act for them at the MCP gateway.
+Setting up a schedule obtains that grant while you are present, separately from
+creating it. A schedule created any other way, such as by an agent through the
+`Schedule` tool, has no grant until you set it up from your client.
+
+Set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
+`SetUpSchedule`, authenticated with a freshly refreshed access token. Setup
+converts that token into the grant, so the token is spent whether or not setup
+succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
+fails, refresh your token and set the schedule up again; you don't need to
+create it again.
+
+```sh
+curl -X POST https://<MECAK8S_HOST>/v1/schedules/nightly-report/setup \
+  -H "authorization: Bearer <FRESH_ACCESS_TOKEN>"
+```
+
+The response reports the schedule as `set_up`, the grant's `horizon`, and
+`left_out`: the gateway servers that listed no tools, or only their sign-in
+tool, while you were present, usually because you had not connected your
+account with that provider. Connect those accounts at the gateway, then set
+the schedule up again to bring them in. Setting up a schedule that is already
+set up renews its grant; the response marks it as a `renewal`.
+
+Every schedule read carries a `setup` status:
+
+|State|Meaning|
+|-|-|
+|`needs_setup`|Never set up, or changed since setup in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Also shown when the identity broker no longer holds the grant, for example after `mecak8s` restarted.|
+|`set_up`|Set up until `horizon`, with the servers in `left_out` excluded.|
+|`expired`|The horizon has passed; set the schedule up again.|
+|`revoked`|You revoked the grant.|
+|`ended`|The identity broker ended the grant because the schedule was deleted.|
+
+Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
+`RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule also
+ends its grant.
+
+The horizon is the identity broker's
+[`schedule_grant_max_lifetime`](/operating/mecak8s/identity-and-client-access.md#lifetimes-clock-skew-and-timeouts):
+the longest a schedule set up once can run unattended before you set it up
+again. Setup always asks for that maximum. Without it, which is the default,
+setup fails with `schedule_setup_unavailable`. Clients can check for the
+`schedule_setup` feature in the server's compatibility information before
+offering setup.
+
+Scheduled runs do not use the grant yet: their MCP gateway calls fail as they
+do for a schedule that was never set up.
+
 ## Manage schedules in Studio
 
 [Studio](/operating/studio.md) lists every schedule you can see, with a detail
