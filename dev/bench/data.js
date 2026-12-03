@@ -625014,9 +625014,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796258618310,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fad8b8352e3e4131358508a8e865cd647bd7c834",
+          "message": "feat(execution): re-export the provider client for Stacklok hosts (#3091)\n\nAdd the root-module `execution` package (unstable, no new module or tag)\nwrapping `internal/adapter/kubernetes/client` for external Stacklok\nhosts such as Atrium. `Client` exposes mTLS connect/reload, nil-safe\n`Close`, `CheckExecutorServices`, `EnsureTemplate`, `CommitReference`,\n`AbortReference`, `Attach`, run claims, and per-call\n`Workspace`/`Commands` (admin and delete stay hidden). Protocol types\nare aliases, sentinels keep their identity, and there is no wire change.\n\nDepguard limits `execution` to its re-exported imports (without gRPC)\nand forbids other in-repo imports of it. Tests cover the host lifecycle\nagainst a fake backend and the real `provider.Store` on a fake dynamic\nclient, plus file and command conformance through the shim.\n\n`task test:execution-consumer` builds `execution/testdata/consumer`\noutside `go.work`, replacing only the root module, to verify the shim\ncompiles against the `engine` version required by root `go.mod` and\nstays within the new `execution_shim` CI classifier.\n\nCloses: #3046",
+          "timestamp": "2026-12-03T02:03:21+01:00",
+          "tree_id": "342538fe934668688f134055a1dbee72e6fe0edd",
+          "url": "https://github.com/stacklok/mecatl/commit/fad8b8352e3e4131358508a8e865cd647bd7c834"
+        },
+        "date": 1796260573022,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 774.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3104,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32189,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796260567952,
+  "lastUpdate": 1796260574225,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
