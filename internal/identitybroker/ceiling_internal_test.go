@@ -189,6 +189,19 @@ func TestScheduleToolsKeepWhatTheCeilingAllows(t *testing.T) {
 		!perServer.Allows("github", "pull_request_read") || !perServer.Allows("calendar", "list_events") {
 		t.Fatalf("tool list %s allows a tool on a server that did not list it", perServer)
 	}
+
+	// The gateway's sign-in tool, which the ceiling allows, is never on the
+	// list: a server that listed only it is left out, and beside real tools
+	// it is dropped.
+	signInCeiling, signIn := scheduleTools(NewCeiling(CeilingServer{Server: "github"}, CeilingServer{Server: "calendar"}), map[string][]string{
+		"github": {GatewaySignInTool}, "calendar": {"list_events", GatewaySignInTool},
+	})
+	if got := signInCeiling.String(); got != "calendar" {
+		t.Fatalf("ceiling = %q, want calendar only", got)
+	}
+	if got := signIn.String(); got != "calendar=list_events" {
+		t.Fatalf("tool list = %q, want calendar's list_events only", got)
+	}
 }
 
 // TestNewToolListNormalizes: NewToolList merges a server listed twice and

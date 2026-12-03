@@ -62,6 +62,12 @@ func NewCeiling(servers ...CeilingServer) Ceiling {
 	return c
 }
 
+// GatewaySignInTool is the name, on each gateway server, of the tool the
+// gateway lists in place of the server's tools while the user has not
+// connected the server's provider. The gateway reserves the name on every
+// server: a server's own tool of that name is not listed or routed.
+const GatewaySignInTool = "sign_in"
+
 // Servers returns the servers c grants, sorted, each with its excluded tools
 // sorted.
 func (c Ceiling) Servers() []CeilingServer {
@@ -205,12 +211,16 @@ func NewToolList(servers ...ToolListServer) ToolList {
 // scheduleTools returns a schedule's ceiling and tool list from the
 // definition's ceiling and the tools each server listed at setup, by their
 // name on the server: the tool list keeps the listed tools the ceiling
-// allows, and the ceiling is narrowed to the servers left with at least one.
+// allows, other than GatewaySignInTool, which a run never offers, and the
+// ceiling is narrowed to the servers left with at least one, so a server that
+// listed only its sign-in tool is left out.
 func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
 	var kept []ToolListServer
 	var keptServers []CeilingServer
 	for server, tools := range listed {
-		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !ceiling.Allows(server, tool) })
+		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool {
+			return tool == GatewaySignInTool || !ceiling.Allows(server, tool)
+		})
 		if len(allowed) == 0 {
 			continue
 		}

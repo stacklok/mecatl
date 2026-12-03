@@ -90,15 +90,16 @@ func TestScheduleSetupCompletes(t *testing.T) {
 
 // TestScheduleSetupKeepsTheListedTools: completing a setup stores, records,
 // and returns the schedule's tool list, the tools each server listed that
-// the definition's ceiling allows; a server that listed no tools is left out
-// of the ceiling and the list, and one the definition does not grant is
-// dropped.
+// the definition's ceiling allows, other than the gateway's sign-in tool; a
+// server that listed only its sign-in tool is left out of the ceiling and the
+// list, and one the definition does not grant is dropped.
 func TestScheduleSetupKeepsTheListedTools(t *testing.T) {
 	f := newScheduleFixture(t)
 	alice := f.owner(identityharness.Alice)
 	setup := f.mustBegin(t, identityharness.Alice)
 	done, err := f.completeTools(setup.SetupID, alice, map[string][]string{
-		"github": {listedTool, "issue_write"}, "calendar": {}, "unrouted": {"read"},
+		"github":   {listedTool, "issue_write", identitybroker.GatewaySignInTool},
+		"calendar": {identitybroker.GatewaySignInTool}, "unrouted": {"read"},
 	})
 	if err != nil {
 		t.Fatalf("CompleteScheduleSetup: %v", err)
