@@ -44,8 +44,9 @@ import (
 //     its definition's narrowed to the schedule's ceiling, so a server added
 //     after setup stays out until the schedule is renewed; in a setup's
 //     session it is the definition's own. An agent registered before, in
-//     another session, has its effective ceiling narrowed to the schedule's
-//     when it registers in a run's session.
+//     another session, keeps its effective ceiling when it registers in a
+//     run's session; AuthorizeCall holds its calls there to the schedule's
+//     ceiling as well.
 //   - Registering the same incarnation again returns the same agent with a
 //     fresh credential, so a lost response or an expiring credential is
 //     handled by registering again. Registering it into a new broker session
@@ -193,8 +194,10 @@ type Service interface {
 	//   - a call the acting agent's effective ceiling does not allow (its
 	//     definition's ceiling, narrowed by its parent's when it registered):
 	//     a tool the ceiling excludes or on a server it does not grant, or a
-	//     listing of a server it does not grant: CodePermissionDenied,
-	//     ReasonDenied, recorded with the ceiling checked;
+	//     listing of a server it does not grant, and, in a scheduled run's
+	//     session, such a call the schedule's ceiling does not allow:
+	//     CodePermissionDenied, ReasonDenied, recorded with the ceiling
+	//     checked, the two intersected in a run;
 	//   - in a scheduled run's session, a tools/call of a tool not on the
 	//     schedule's tool list (Session.Tools), from any instance in the run:
 	//     CodePermissionDenied, ReasonDenied.

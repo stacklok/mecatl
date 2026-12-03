@@ -86,8 +86,14 @@ func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
 	t.Run("a root registered before the run", func(t *testing.T) {
 		// The run's host session incarnation registered its root in a user's
 		// session first, with the definition's whole ceiling; moving into
-		// the run narrows it to the schedule's.
-		f := newScheduleFixture(t)
+		// the run keeps that ceiling, and the run's calls are held to the
+		// schedule's as well. The gateway routes calendar, so only a
+		// ceiling refuses a call to it.
+		sk := newSink()
+		of := startOpenFixture(t, nil, identitybroker.ClockSkew, append(sk.options(), identitybroker.WithIDJAGIssuer(&fakeIssuer{}),
+			identitybroker.WithGateway(identitybroker.Gateway{Issuer: as2Issuer, Resource: as2Resource, Servers: []string{"github", "calendar"}}))...)
+		sk.queued = func() { identitybroker.WaitRecords(of.b) }
+		f := &scheduleFixture{openFixture: of, sink: sk}
 		alice := f.owner(identityharness.Alice)
 		user, err := f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{HostSessionID: runHost, Incarnation: runIncarnation, Owner: alice})
 		if err != nil {
@@ -110,7 +116,30 @@ func TestScheduleRootRegistersTheSchedulesDefinition(t *testing.T) {
 		if err != nil || reg.Agent != first.Agent {
 			t.Fatalf("RegisterAgent = %+v, %v; want the same root moved into the run", reg, err)
 		}
-		wantCeiling(t, f.b, reg, githubOnly)
+		call := ownerCall(s, reg.Credential)
+		call.Server, call.Tool = "calendar", "calendar."+listedTool
+		_, err = f.b.AuthorizeCall(ctx, testWorkload, call)
+		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, reg.Credential)
+		wantDetail(t, err, "tool limit")
+		f.sink.wait()
+		if d := f.sink.Decisions(); d[len(d)-1].Ceiling != githubOnly.String() {
+			t.Fatalf("decision ceiling %q, want the schedule's %q", d[len(d)-1].Ceiling, githubOnly)
+		}
+		// The tool list does not cover listings: only the schedule's
+		// ceiling keeps the run from listing calendar.
+		list := listCall(s, reg.Credential)
+		list.Server, list.OperationID = "calendar", "op-list"
+		_, err = f.b.AuthorizeCall(ctx, testWorkload, list)
+		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, reg.Credential)
+		wantDetail(t, err, "tool limit")
+		// A github call passes both ceilings and the tool list, and stops
+		// only for want of a bound AS-2.
+		call = ownerCall(s, reg.Credential)
+		call.OperationID = "op-2"
+		_, err = f.b.AuthorizeCall(ctx, testWorkload, call)
+		wantError(t, err, identitybroker.CodeUnavailable, "", reg.Credential)
+		// The instance's own ceiling outlives the run unchanged.
+		wantCeiling(t, f.b, reg, definitionCeiling)
 	})
 
 	t.Run("setup's listing", func(t *testing.T) {

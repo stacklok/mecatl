@@ -182,20 +182,17 @@ func (b *Broker) admitRegistration(ctx context.Context, workload Workload, req R
 	}
 	defer t.mu.Unlock()
 	// A new instance's effective ceiling is computed once, here; one
-	// registered before keeps its own, narrowed to the schedule's ceiling in
-	// a run's session, so an instance registered first elsewhere, or under a
-	// wider grant of the schedule, never brings a wider ceiling into the run.
+	// registered before keeps its own. In a run's session every call is
+	// also checked against the schedule's ceiling (AuthorizeCall), so an
+	// instance registered first elsewhere, or under a wider grant of the
+	// schedule, never brings a wider ceiling into the run, and its own
+	// outlives the run unchanged.
 	var ceiling Ceiling
-	_, registered := t.agents[identity.subject]
-	if !registered {
+	if _, registered := t.agents[identity.subject]; !registered {
 		ceiling = b.effectiveCeilingLocked(t.byID[s.ID], req)
 	}
 	t.recordLocked(identity, s.ID, req, ceiling, credential, expiresAt)
-	a := t.agents[identity.subject]
-	if schedule, ok := t.byID[s.ID].runCeiling(); ok && registered {
-		a.ceiling = a.ceiling.intersect(schedule)
-	}
-	a.registrationRecord = accepted.AuditID
+	t.agents[identity.subject].registrationRecord = accepted.AuditID
 	return Registration{Agent: AgentRef{Subject: identity.subject}, Credential: credential, ExpiresAt: expiresAt}, false, nil
 }
 

@@ -48,6 +48,15 @@ func (s *brokerSession) runCeiling() (Ceiling, bool) {
 	return sc.ceiling, true
 }
 
+// boundByRun returns c, an instance's effective ceiling, narrowed to the
+// schedule's ceiling when s is a run's session (runCeiling).
+func (s *brokerSession) boundByRun(c Ceiling) Ceiling {
+	if schedule, ok := s.runCeiling(); ok {
+		return c.intersect(schedule)
+	}
+	return c
+}
+
 // checkRunTool refuses a tools/call of tool, by its name on server, in s, a
 // run's session opened from a schedule's stored grant, when the schedule's
 // tool list does not list it (ReasonDenied), whichever instance calls it.
