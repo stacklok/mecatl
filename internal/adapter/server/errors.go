@@ -257,8 +257,8 @@ var (
 	// ErrScheduleNeedsOwnerAction is returned when a scheduled run does not
 	// start because its schedule's owner must set it up again: it changed
 	// since setup, its horizon passed, its grant was revoked, the owner's
-	// sign-in was, or the identity broker no longer holds the grant of a
-	// schedule recorded as set up. It wraps ErrFailedPrecondition, so a
+	// sign-in ended or was revoked, or the identity broker no longer holds
+	// the grant of a schedule recorded as set up. It wraps ErrFailedPrecondition, so a
 	// manual fire's adapters map it to FailedPrecondition / HTTP 412.
 	ErrScheduleNeedsOwnerAction = fmt.Errorf("%w: the schedule needs owner action", ErrFailedPrecondition)
 	// ErrScheduleEnded is returned when a scheduled run does not start
