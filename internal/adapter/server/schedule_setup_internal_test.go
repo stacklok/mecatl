@@ -512,6 +512,26 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	f.broker.status.Grant = grant
 	f.broker.mu.Unlock()
 
+	// The broker holds the schedule revoked while the record does not, as after
+	// a delete that failed once the plain revoke had gone through; and ended.
+	f.broker.mu.Lock()
+	held := f.broker.status
+	f.broker.status.Revoked = true
+	f.broker.mu.Unlock()
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupRevoked || rec.Revoked {
+		t.Fatalf("status of a broker-revoked schedule = %+v with record %+v, want revoked and the record not revoked", got, rec)
+	}
+	f.broker.mu.Lock()
+	f.broker.status = held
+	f.broker.status.Ended = identitybroker.ReasonScheduleEnded
+	f.broker.mu.Unlock()
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupEnded {
+		t.Fatalf("status of an ended schedule = %+v, want ended", got)
+	}
+	f.broker.mu.Lock()
+	f.broker.status = held
+	f.broker.mu.Unlock()
+
 	f.now = f.broker.horizon
 	if got := f.status(t, "nightly"); got.State != ScheduleSetupExpired || !got.Horizon.Equal(f.broker.horizon) {
 		t.Fatalf("status at the horizon = %+v, want expired", got)
