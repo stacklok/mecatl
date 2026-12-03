@@ -142,7 +142,9 @@ Every schedule read carries a `setup` status:
 
 |State|Meaning|
 |-|-|
-|`needs_setup`|Never set up, or changed since setup in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Also shown when the identity broker no longer holds the grant, for example after `mecak8s` restarted.|
+|`not_set_up`|The schedule was never set up. Set it up.|
+|`changed_since_setup`|The schedule was set up, then changed in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Review the schedule and set it up again.|
+|`grant_lost`|The schedule was set up, but the identity broker no longer holds its grant, for example after `mecak8s` restarted. Set it up again.|
 |`set_up`|Set up until `horizon`, with the servers in `left_out` excluded.|
 |`expired`|The horizon has passed; set the schedule up again.|
 |`revoked`|You revoked the grant.|

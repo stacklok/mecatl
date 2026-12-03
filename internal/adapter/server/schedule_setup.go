@@ -53,12 +53,23 @@ type ScheduleSetupConfig struct {
 }
 
 // The states of ScheduleSetupStatus. They are open strings on the wire.
+//
+//   - not_set_up: never set up.
+//   - changed_since_setup: set up, then changed in a field that decides what
+//     a run does (its trigger is not one).
+//   - grant_lost: set up, but the identity broker no longer holds the grant,
+//     as after it restarted.
+//   - set_up, expired, revoked, ended: the grant is held until its horizon,
+//     its horizon has passed, its owner revoked it, or the broker ended it
+//     because the schedule was deleted.
 const (
-	ScheduleSetupNeedsSetup = "needs_setup"
-	ScheduleSetupSetUp      = "set_up"
-	ScheduleSetupExpired    = "expired"
-	ScheduleSetupRevoked    = "revoked"
-	ScheduleSetupEnded      = "ended"
+	ScheduleSetupNotSetUp          = "not_set_up"
+	ScheduleSetupChangedSinceSetup = "changed_since_setup"
+	ScheduleSetupGrantLost         = "grant_lost"
+	ScheduleSetupSetUp             = "set_up"
+	ScheduleSetupExpired           = "expired"
+	ScheduleSetupRevoked           = "revoked"
+	ScheduleSetupEnded             = "ended"
 )
 
 // ScheduleSetupStatus is whether a schedule's runs act for its owner.
@@ -350,10 +361,10 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 
 // scheduleSetupStatusOf derives a schedule's setup status from its stored
 // spec and held, what the identity broker holds for it, or nil when that is
-// not known. A schedule recorded as set up needs setup again when it changed
-// since in a field the setup's digest covers, or when the broker holds no
-// grant for it, as after the broker restarted: its runs would act without
-// the owner's grant.
+// not known. A schedule recorded as set up reads as changed_since_setup when
+// it changed since in a field the setup's digest covers, and as grant_lost
+// when the broker holds no grant for it, as after the broker restarted: its
+// runs would act without the owner's grant.
 func scheduleSetupStatusOf(spec port.ScheduleSpec, held *identitybroker.ScheduleStatus, now time.Time) ScheduleSetupStatus {
 	var digest string
 	if current, err := scheduleDigest(spec, ScheduleDigestVersion); err == nil {
@@ -374,16 +385,16 @@ func scheduleSetupStatusUndigested(spec port.ScheduleSpec, held *identitybroker.
 	case setup.Revoked || held != nil && held.Revoked:
 		return ScheduleSetupStatus{State: ScheduleSetupRevoked}
 	case setup.Digest == "":
-		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+		return ScheduleSetupStatus{State: ScheduleSetupNotSetUp}
 	}
 	if d, err := scheduleDigest(spec, setup.DigestVersion); err != nil || d.Value != setup.Digest {
-		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+		return ScheduleSetupStatus{State: ScheduleSetupChangedSinceSetup}
 	}
 	if !now.Before(setup.Horizon) {
 		return ScheduleSetupStatus{State: ScheduleSetupExpired, Horizon: setup.Horizon, LeftOut: setup.LeftOut}
 	}
 	if held != nil && held.Grant == nil {
-		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+		return ScheduleSetupStatus{State: ScheduleSetupGrantLost}
 	}
 	return ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: setup.Horizon, LeftOut: setup.LeftOut}
 }

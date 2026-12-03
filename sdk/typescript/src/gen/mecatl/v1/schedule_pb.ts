@@ -453,12 +453,14 @@ export const ScheduleSchema: GenMessage<Schedule> = /*@__PURE__*/
  */
 export type ScheduleSetupStatus = Message<"mecatl.v1.ScheduleSetupStatus"> & {
   /**
-   * state is an open string; a client treats an unknown value as
-   * needs_setup:
-   *   - "needs_setup": never set up, changed since setup in a field that
-   *     decides what a run does (its trigger is not one), or set up but the
-   *     identity broker no longer holds its grant. Its runs do not act for
-   *     the owner until it is set up again.
+   * state is an open string. A client that does not recognise a value
+   * treats the schedule as not set up for its owner: it offers setup and
+   * shows the value as-is, and never assumes the schedule is set up.
+   *   - "not_set_up": never set up.
+   *   - "changed_since_setup": set up, then a field that decides what a run
+   *     does (not its trigger) changed; set it up again.
+   *   - "grant_lost": set up, but the identity broker no longer holds its
+   *     grant, for example after a restart; set it up again.
    *   - "set_up": set up, until horizon.
    *   - "expired": set up, but its horizon has passed; set it up again.
    *   - "revoked": its owner revoked the grant; set it up again.

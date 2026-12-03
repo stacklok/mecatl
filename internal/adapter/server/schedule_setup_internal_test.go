@@ -297,8 +297,8 @@ func (f *setupFixture) stored(t *testing.T, name string) port.ScheduleSetup {
 func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
 	f := newSetupFixture(t)
 	sched := f.create(t, "nightly")
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status before setup = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+		t.Fatalf("status before setup = %+v, want not_set_up", got)
 	}
 	if !slices.Contains(serverFeatures(f.svc.featureScope()), FeatureScheduleSetup) {
 		t.Fatal("schedule_setup not advertised with the identity broker and a schedule store")
@@ -416,7 +416,7 @@ func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
 	if rec := f.stored(t, "nightly"); rec.Digest != "" || rec.Revoked {
 		t.Fatalf("stored setup after a failed listing = %+v, want none", rec)
 	}
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
 		t.Fatalf("status after a failed listing = %+v", got)
 	}
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
@@ -478,7 +478,7 @@ func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
 }
 
 // TestScheduleSetupStatusFollowsTheSchedule: a trigger edit keeps the setup,
-// an edit to what a run does needs setup again but keeps the record, a lost grant needs setup, a
+// an edit to what a run does is changed_since_setup but keeps the record, a lost grant is grant_lost, a
 // passed horizon is expired, and revoking and deleting end the grant at the
 // broker under the schedule's ID.
 func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
@@ -505,8 +505,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	grant := f.broker.status.Grant
 	f.broker.status.Grant = nil
 	f.broker.mu.Unlock()
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status when the broker lost the grant = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupGrantLost {
+		t.Fatalf("status when the broker lost the grant = %+v, want grant_lost", got)
 	}
 	f.broker.mu.Lock()
 	f.broker.status.Grant = grant
@@ -520,8 +520,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 
 	before := f.stored(t, "nightly")
 	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues" })
-	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != before.Digest || rec.DigestVersion != before.DigestVersion {
-		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record kept as %+v", got, rec, before)
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupChangedSinceSetup || rec.Digest != before.Digest || rec.DigestVersion != before.DigestVersion {
+		t.Fatalf("after a prompt edit, status %+v and record %+v; want changed_since_setup and the record kept as %+v", got, rec, before)
 	}
 
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly")); err != nil {
@@ -550,8 +550,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	}
 	// A schedule created again under the name is another schedule.
 	f.create(t, "nightly")
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
-		t.Fatalf("status of a schedule created again = %+v, want needs_setup", got)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+		t.Fatalf("status of a schedule created again = %+v, want not_set_up", got)
 	}
 }
 
@@ -865,8 +865,8 @@ func TestScheduleSetupStatusCarriesTheDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantString := scheduleDigestString(want)
-	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup || got.Digest != wantString {
-		t.Fatalf("needs_setup status = %+v, want digest %q", got, wantString)
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp || got.Digest != wantString {
+		t.Fatalf("not_set_up status = %+v, want digest %q", got, wantString)
 	}
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", wantString); err != nil {
 		t.Fatal(err)

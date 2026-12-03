@@ -60,8 +60,8 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create the schedule: status %d: %s", status, body)
 	}
-	if got := readScheduleSetup(t, g, "nightly"); got.State != "needs_setup" {
-		t.Fatalf("a new schedule's setup = %+v, want needs_setup", got)
+	if got := readScheduleSetup(t, g, "nightly"); got.State != "not_set_up" {
+		t.Fatalf("a new schedule's setup = %+v, want not_set_up", got)
 	}
 
 	setUp := func(token string) (int, scheduleSetupStatus, bool, string) {

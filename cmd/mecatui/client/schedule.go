@@ -93,7 +93,7 @@ type Schedule struct {
 // ScheduleSetup is whether a schedule's runs act for its owner. Mirrors
 // mecatlv1.ScheduleSetupStatus.
 type ScheduleSetup struct {
-	// State is "needs_setup", "set_up", "expired", "revoked", or "ended"; an
+	// State is "not_set_up", "changed_since_setup", "grant_lost", "set_up", "expired", "revoked", or "ended"; an
 	// unknown value reads as needing setup.
 	State string
 	// Horizon is when the grant ends; zero unless set up or expired.

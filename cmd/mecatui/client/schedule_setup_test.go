@@ -50,7 +50,7 @@ func TestScheduleSetupWrappers(t *testing.T) {
 	if err := c.RevokeScheduleGrant(context.Background(), "nightly"); err != nil || fake.revokeName != "nightly" {
 		t.Fatalf("RevokeScheduleGrant = %v (sent %q)", err, fake.revokeName)
 	}
-	if s := mapSchedule(&mecatlv1.Schedule{Setup: &mecatlv1.ScheduleSetupStatus{State: "needs_setup"}}); s.Setup == nil || s.Setup.State != "needs_setup" || !s.Setup.Horizon.IsZero() {
+	if s := mapSchedule(&mecatlv1.Schedule{Setup: &mecatlv1.ScheduleSetupStatus{State: "not_set_up"}}); s.Setup == nil || s.Setup.State != "not_set_up" || !s.Setup.Horizon.IsZero() {
 		t.Fatalf("mapped setup = %+v", s.Setup)
 	}
 	if s := mapSchedule(&mecatlv1.Schedule{}); s.Setup != nil {
