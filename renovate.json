@@ -94,6 +94,18 @@
       "groupSlug": "go-dependencies"
     },
     {
+      "description": "Review MCP Go SDK updates on their own: a minor release can change the protocol revision Mecatl's MCP client negotiates. ToolHive modules require matching SDK versions, so they move with it",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": [
+        "github.com/modelcontextprotocol/go-sdk",
+        "github.com/stacklok/toolhive",
+        "github.com/stacklok/toolhive-core",
+        "github.com/stacklok/toolhive-core/**"
+      ],
+      "groupName": "mcp go sdk",
+      "groupSlug": "mcp-go-sdk"
+    },
+    {
       "description": "Group routine npm packages across JavaScript workspaces and CI, including pnpm pins so packageManager fields and action inputs move together",
       "matchDatasources": ["npm"],
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],

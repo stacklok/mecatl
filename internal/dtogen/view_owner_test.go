@@ -15,7 +15,7 @@ func TestViewExternalOwnerClosureAndFreshness(t *testing.T) {
 	cfg.Types = append(cfg.Types, "ScopedChildView")
 	module := filepath.Dir(cfg.Dir)
 	root := filepath.Dir(module)
-	writeFixture(t, filepath.Join(module, "go.mod"), "module github.com/stacklok/mecatl/engine\n\ngo 1.27.3\n\nrequire (\nexample.invalid/payloads v0.0.0\ngithub.com/jcalabro/atmos v0.8.0\n)\nreplace example.invalid/payloads => ../payloads\n")
+	writeFixture(t, filepath.Join(module, "go.mod"), "module github.com/stacklok/mecatl/engine\n\ngo 1.27.3\n\nrequire (\nexample.invalid/payloads v0.0.0\ngithub.com/jcalabro/atmos "+engineRequireVersion(t, "github.com/jcalabro/atmos")+"\n)\nreplace example.invalid/payloads => ../payloads\n")
 	source := filepath.Join(root, "payloads/data/value.go")
 	writeFixture(t, filepath.Join(root, "payloads/go.mod"), "module example.invalid/payloads\n\ngo 1.27.3\n")
 	writeFixture(t, source, `//go:generate go -C ../.. run ./internal/dtogen/cmd/dtogen -dir payloads/data -types Record -emit clone,equal -out zz_data_generated.go
