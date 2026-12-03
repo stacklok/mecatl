@@ -25,6 +25,10 @@ handover-*.md
 # navigation surface.)
 .claude/agents/
 
+# Agent definitions the mecatl-idbroker Kind profile loads into mecak8s; same
+# reasoning as .claude/agents/.
+deploy/mecak8s-idbroker/agents/
+
 # End-to-end test fixtures — intentionally standalone markdown (fake souls,
 # skill definitions, workspace READMEs) consumed by the e2e harness, not docs.
 # e2e/README.md (the suite's own documentation) deliberately stays in the corpus.

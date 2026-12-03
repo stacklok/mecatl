@@ -1,0 +1,61 @@
+# GitHub overlay for the mecatl-idbroker Kind profile, applied only when
+# GITHUB_OAUTH_CLIENT_ID and GITHUB_OAUTH_CLIENT_SECRET are exported. The
+# embedded gateway (vMCP) fronts GitHub's remote MCP server instead of the
+# gateway fixture's demo server, and the agent definitions in
+# deploy/mecak8s-idbroker/agents/ are loaded from the mecak8s-agents ConfigMap.
+#
+# Register a GitHub OAuth App with the callback URL
+#   https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback
+# The Taskfile sets the client ID (--set-string) and creates the
+# github-oauth-client Secret from standard input; neither is a value here.
+#
+# Helm replaces lists, so extraArgs, identityBroker.gateways, and mcp.servers
+# restate what values-kind-idbroker.yaml sets.
+extraArgs: [--no-shell, --agents-dir=/etc/mecatl/agents]
+
+extraVolumes:
+  - name: agents
+    configMap:
+      name: mecak8s-agents
+extraVolumeMounts:
+  - name: agents
+    mountPath: /etc/mecatl/agents
+    readOnly: true
+
+identityBroker:
+  gateways:
+    - kind: embedded
+      as2Issuer: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker
+      tokenEndpoint: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/token
+      resource: https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/mcp
+      servers: [github]
+
+mcp:
+  servers:
+    - name: github
+      url: https://api.githubcopilot.com/mcp/
+      auth:
+        mode: oauth
+        oauth:
+          upstream:
+            mode: oauth2
+            oauth2:
+              authorizationEndpoint: https://github.com/login/oauth/authorize
+              tokenEndpoint: https://github.com/login/oauth/access_token
+          client:
+            mode: preregistered
+            preregistered:
+              # Set by the Taskfile from GITHUB_OAUTH_CLIENT_ID.
+              id: ""
+              secretKeyRef:
+                name: github-oauth-client
+                key: client-secret
+          # OAuth App scopes are coarse: repo grants write too. The agent
+          # definition's limit is what keeps the reviewer to reads.
+          scopes: [repo, read:org, read:user]
+          # GitHub OAuth App tokens do not expire and come with no refresh token.
+          requestRefreshToken: false
+          network:
+            additionalOrigins: []
+            privateOrigins: []
+            maxRedirects: 0

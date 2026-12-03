@@ -39,10 +39,14 @@ tasks:
       hosted AS-1, embedded MCP gateway), Dex, the gateway fixture's demo
       backend, and local Redis. Export OPENROUTER_API_KEY or
       ANTHROPIC_API_KEY (model MODEL=, default claude-sonnet-4-6) first for a
-      real provider instead of the mock.
+      real provider instead of the mock. Export GITHUB_OAUTH_CLIENT_ID and
+      GITHUB_OAUTH_CLIENT_SECRET to front GitHub's remote MCP server instead
+      of the demo server (github-values.yaml).
     preconditions:
       - sh: test -z "${OPENROUTER_API_KEY:-}" || test -z "${ANTHROPIC_API_KEY:-}"
         msg: OPENROUTER_API_KEY and ANTHROPIC_API_KEY are both exported; unset one to choose the provider
+      - sh: '{ test -n "${GITHUB_OAUTH_CLIENT_ID:-}" && test -n "${GITHUB_OAUTH_CLIENT_SECRET:-}"; } || { test -z "${GITHUB_OAUTH_CLIENT_ID:-}" && test -z "${GITHUB_OAUTH_CLIENT_SECRET:-}"; }'
+        msg: export both GITHUB_OAUTH_CLIENT_ID and GITHUB_OAUTH_CLIENT_SECRET, or neither
     cmds:
       - task: reset-state
       - task: cluster-create
@@ -52,6 +56,7 @@ tasks:
       - task: image-load
         vars: {CLEANUP: 'true'}
       - task: secrets-apply
+      - task: agents-apply
       - task: dex-apply
       - task: gateway-fixture-apply
       - task: chart-apply
@@ -91,11 +96,19 @@ tasks:
       - task: login
       - silent: true
         cmd: |
-          printf '\nThe browser opens the gateway connect link: approve AS-2 consent; Dex reuses your sign-in.\n\n'
+          if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+            printf '\nThe browser opens the gateway connect link: approve AS-2 consent (Dex reuses your sign-in), then authorize the GitHub OAuth App.\n\n'
+          else
+            printf '\nThe browser opens the gateway connect link: approve AS-2 consent; Dex reuses your sign-in.\n\n'
+          fi
       - task: gateway-connect
       - silent: true
         cmd: |
-          printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
+          if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>".\n\n'
+          else
+            printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
+          fi
       - task: connect
 
   image-refresh:
@@ -434,6 +447,11 @@ tasks:
             [ -n "$value" ] || { echo 'openssl generated no client secret' >&2; exit 1; }
             printf '%s' "$value" | $k create secret generic "$name" --from-file=client-secret=/dev/stdin >/dev/null
           done
+          if [ -n "${GITHUB_OAUTH_CLIENT_SECRET:-}" ]; then
+            printf '%s' "$GITHUB_OAUTH_CLIENT_SECRET" | $k create secret generic github-oauth-client --from-file=client-secret=/dev/stdin --dry-run=client -o yaml | $k apply -f - >/dev/null
+          else
+            $k delete secret github-oauth-client --ignore-not-found
+          fi
           if [ -n "${OPENROUTER_API_KEY:-}" ]; then
             printf '%s' "$OPENROUTER_API_KEY" | $k create secret generic {{.PROVIDER_SECRET}} --from-file=OPENROUTER_API_KEY=/dev/stdin --dry-run=client -o yaml | $k apply -f - >/dev/null
           else
@@ -445,6 +463,24 @@ tasks:
             $k delete secret {{.ANTHROPIC_SECRET}} --ignore-not-found
           fi
           echo 'Secrets present: as1-signing-key identity-broker-agent-issuer identity-broker-client gateway-signing-key dex-as1-client dex-as2-client demo-oauth-client (values not printed)'
+
+  # agents-apply projects deploy/mecak8s-idbroker/agents/ as the mecak8s-agents
+  # ConfigMap github-values.yaml mounts; without the GitHub overlay it is unused.
+  agents-apply:
+    internal: true
+    cmds:
+      - task: cluster-ready
+      - kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} create configmap mecak8s-agents --from-file=deploy/mecak8s-idbroker/agents/ --dry-run=client -o yaml | kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} apply -f -
+
+  agents-refresh:
+    desc: >-
+      Reload deploy/mecak8s-idbroker/agents/ into mecak8s (GitHub overlay
+      only): update the ConfigMap and restart mecak8s, which loads agent
+      definitions at startup. The restart signs everyone out of AS-1.
+    cmds:
+      - task: agents-apply
+      - kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout restart deployment/{{.RELEASE}}-mecak8s
+      - kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout status deployment/{{.RELEASE}}-mecak8s --timeout=240s
 
   dex-apply:
     internal: true
@@ -483,6 +519,9 @@ tasks:
             set -- "$@" --values=deploy/mecak8s-idbroker/provider-real.yaml
           elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
             set -- "$@" --values=deploy/mecak8s-idbroker/provider-anthropic.yaml --set-string=model={{.MODEL | shellQuote}}
+          fi
+          if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+            set -- "$@" --values=deploy/mecak8s-idbroker/github-values.yaml --set-string="mcp.servers[0].auth.oauth.client.preregistered.id=$GITHUB_OAUTH_CLIENT_ID"
           fi
           "$@" --wait --timeout=4m
           kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}} --namespace={{.NAMESPACE}} rollout status statefulset/redis --timeout=240s
