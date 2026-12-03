@@ -609,6 +609,9 @@ func (x *Index) session(id, hostSessionID string, reg *event, sessionID string) 
 		return s
 	}
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: owner, Provenance: provenanceOf(ev, ib.SubjectOwnerID)}
+	if sc := d.Schedule; sc != nil {
+		s.Schedule = &Schedule{ID: sc.ScheduleID, Setup: sc.Setup, GrantRecord: sc.GrantRecord}
+	}
 	return s
 }
 
@@ -624,7 +627,9 @@ var userKeys = []string{ib.SubjectOwnerIssuer, ib.SubjectOwnerID, ib.SubjectUser
 // for. Without such a reference s keeps the owner of the open that created
 // it, and no user. A dispatch or observed outcome joined to its decision
 // takes its subjects from the decision, which it names instead; the walk
-// follows it to the decision first.
+// follows it to the decision first. A record of a session opened from a
+// schedule names the schedule's grant record instead of an open
+// (scheduleUser).
 func (x *Index) sessionUser(s *Session, rec *event) {
 	id, ok := strings.CutPrefix(string(provenanceOf(rec, ib.SubjectOwnerID)), "record:")
 	if !ok {
@@ -651,6 +656,10 @@ func (x *Index) sessionUser(s *Session, rec *event) {
 		}
 	}
 	s.UserRecord = id
+	if s.Schedule != nil {
+		x.scheduleUser(s, rec, id)
+		return
+	}
 	ev, stop := x.lookup(id, ib.TypeSessionOpen)
 	if stop != nil {
 		s.Stop = stop
@@ -679,6 +688,55 @@ func (x *Index) sessionUser(s *Session, rec *event) {
 		malformed("the open verified owner %q of %q, but session record %s was opened for another owner", sub, iss, s.Record)
 		return
 	}
+	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: ev.Subjects[ib.SubjectOwnerID], Provenance: ib.ProvenanceVerified}
+	if v := ev.Subjects[ib.SubjectUserID]; v != "" {
+		s.User = &Identity{Issuer: ev.Subjects[ib.SubjectUserIssuer], ID: v, Provenance: provenanceOf(ev, ib.SubjectUserID)}
+	}
+}
+
+// scheduleUser takes the owner and user of s, a session opened from a
+// schedule, from the schedule's grant record id that rec names: the setup or
+// renewal record that verified them. It must be a grant record of the
+// session's schedule, of the same workload, and the one the session was
+// opened from, and must name the owner and user rec names, verified, and
+// the owner the session was opened for.
+func (x *Index) scheduleUser(s *Session, rec *event, id string) {
+	malformed := func(format string, args ...any) {
+		s.Stop = &Stop{Record: id, Reason: ReasonMalformed, Detail: fmt.Sprintf(format, args...)}
+	}
+	ev, stop := x.lookup(id, ib.TypeScheduleSetup)
+	if stop != nil {
+		s.Stop = stop
+		return
+	}
+	var d scheduleSetupData
+	if err := decode(ev, &d); err != nil {
+		malformed("%s", err)
+		return
+	}
+	switch {
+	case d.ScheduleID != s.Schedule.ID:
+		malformed("the grant record is of schedule %q, but session record %s was opened from schedule %q", d.ScheduleID, s.Record, s.Schedule.ID)
+		return
+	case s.Schedule.GrantRecord != id:
+		malformed("record %s names grant record %s, but session record %s was opened from grant record %q", rec.AuditID, id, s.Record, s.Schedule.GrantRecord)
+		return
+	}
+	for _, key := range append([]string{ib.SubjectWorkloadIssuer, ib.SubjectWorkloadSubject}, userKeys...) {
+		if got, want := ev.Subjects[key], rec.Subjects[key]; got != want {
+			malformed("record %s names %s %q, but the grant record names %q", rec.AuditID, key, want, got)
+			return
+		}
+	}
+	if p := provenanceOf(ev, ib.SubjectOwnerID); p != ib.ProvenanceVerified {
+		malformed("the grant record did not verify the owner: its provenance is %q", p)
+		return
+	}
+	if iss, sub := ev.Subjects[ib.SubjectOwnerIssuer], ev.Subjects[ib.SubjectOwnerID]; s.Owner == nil || iss != s.Owner.Issuer || sub != s.Owner.ID {
+		malformed("the grant record verified owner %q of %q, but session record %s was opened for another owner", sub, iss, s.Record)
+		return
+	}
+	s.Schedule.Renewal, s.Schedule.Replaced = d.Renewal, d.ReplacedRecord
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: ev.Subjects[ib.SubjectOwnerID], Provenance: ib.ProvenanceVerified}
 	if v := ev.Subjects[ib.SubjectUserID]; v != "" {
 		s.User = &Identity{Issuer: ev.Subjects[ib.SubjectUserIssuer], ID: v, Provenance: provenanceOf(ev, ib.SubjectUserID)}

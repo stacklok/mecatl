@@ -234,9 +234,10 @@ func destination(output map[string]string) string {
 }
 
 const (
-	sessionClass = "${AUDIT_SESSION_BUCKET} records"
-	standard     = "${AUDIT_STANDARD_BUCKET} records"
-	unparsed     = "${AUDIT_STANDARD_BUCKET} unparsed"
+	sessionClass  = "${AUDIT_SESSION_BUCKET} records"
+	scheduleClass = "${AUDIT_SCHEDULE_BUCKET} records"
+	standard      = "${AUDIT_STANDARD_BUCKET} records"
+	unparsed      = "${AUDIT_STANDARD_BUCKET} unparsed"
 )
 
 // routingCases are standard-output lines, as the parser leaves them, and the
@@ -251,6 +252,10 @@ var routingCases = []struct {
 	{"broker delegation", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeDelegation, "audit_id": "3"}), sessionClass, standard},
 	{"broker per-call record", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeToolDispatch, "audit_id": "4"}), standard, standard},
 	{"broker session close", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeSessionClose, "audit_id": "5"}), standard, standard},
+	{"broker schedule setup or renewal", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeScheduleSetup, "audit_id": "9"}), scheduleClass, standard},
+	{"broker schedule revocation", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeScheduleRevoked, "audit_id": "10"}), standard, standard},
+	{"broker schedule expiry", line(record{"stream": "stdout", "component": auditsink.Component, "type": identitybroker.TypeScheduleExpired, "audit_id": "11"}), standard, standard},
+	{"another component's schedule-setup type", line(record{"stream": "stdout", "component": "mecak8s", "type": identitybroker.TypeScheduleSetup, "audit_id": "12"}), standard, standard},
 	{"another component's session-open type", line(record{"stream": "stdout", "component": "mecak8s", "type": identitybroker.TypeSessionOpen, "audit_id": "6"}), standard, standard},
 	{"gateway record", line(record{"stream": "stdout", "component": "vmcp-server", "type": "mcp_request", "audit_id": "7"}), standard, standard},
 	{"line that is not an audit event", line(record{"stream": "stdout"}), unparsed, unparsed},
@@ -259,8 +264,9 @@ var routingCases = []struct {
 
 // TestRecordsReachTheirRetentionClass routes each kind of line through the
 // collector's filters with the broker's routing included: the broker's
-// session-lived records reach the session bucket, matched by component and
-// type, and every other audit event the standard bucket.
+// session-lived records reach the session bucket and its schedule grant
+// records the schedule bucket, matched by component and type, and every
+// other audit event the standard bucket.
 func TestRecordsReachTheirRetentionClass(t *testing.T) {
 	_, file, broker := brokerRouting(t)
 	sections := parseConf(collector(t)["ConfigMap"].Data["fluent-bit.conf"], map[string]string{file: broker})
@@ -296,7 +302,7 @@ func TestCollectorWithoutBrokerRoutingIsComplete(t *testing.T) {
 		t.Fatalf("fluent-bit.conf has %d @INCLUDE lines for %s, want 1", includes, file)
 	}
 	conf := strings.Join(kept, "")
-	if strings.Contains(strings.ToLower(conf), "broker") || strings.Contains(conf, "AUDIT_SESSION_BUCKET") {
+	if strings.Contains(strings.ToLower(conf), "broker") || strings.Contains(conf, "AUDIT_SESSION_BUCKET") || strings.Contains(conf, "AUDIT_SCHEDULE_BUCKET") {
 		t.Error("fluent-bit.conf names the broker's routing outside its @INCLUDE line")
 	}
 	sections := parseConf(conf, nil)
@@ -331,12 +337,14 @@ func TestCollectorWithoutBrokerRoutingIsComplete(t *testing.T) {
 	}
 }
 
-// TestSessionClassRoutesTheBrokersSessionLivedRecords pins the longer
-// retention class's route to the broker's component and to exactly its record
-// types that every per-call record of a session references for the session's
-// life (audit.md, "Retention"), so a new session-lived type cannot silently
+// TestLongerClassesRouteTheBrokersReferencedRecords pins the longer retention
+// classes' routes to the broker's component and to exactly the record types
+// later records reference (audit.md, "Retention"): the session class to
+// those every per-call record of a session references for the session's
+// life, and the schedule class to a schedule's grant records, which its runs
+// reference until the grant's horizon. A new referenced type cannot silently
 // fall into the shorter class.
-func TestSessionClassRoutesTheBrokersSessionLivedRecords(t *testing.T) {
+func TestLongerClassesRouteTheBrokersReferencedRecords(t *testing.T) {
 	_, _, conf := brokerRouting(t)
 	component := regexp.MustCompile(`(?m)^\s*Rule\s+\$component\s+\^([^$]*)\$\s+kube\.broker\s+false\s*$`).FindStringSubmatch(conf)
 	if component == nil {
@@ -345,16 +353,23 @@ func TestSessionClassRoutesTheBrokersSessionLivedRecords(t *testing.T) {
 	if component[1] != auditsink.Component {
 		t.Errorf("the broker's records are routed by component %q, want %q", component[1], auditsink.Component)
 	}
-	section := regexp.MustCompile(`(?ms)^\s*Match\s+kube\.broker\s*\n\s*Rule\s+\$type\s+\^\(([^)]*)\)\$\s+audit\.session\s+false\s*$`).FindStringSubmatch(conf)
+	section := regexp.MustCompile(`(?ms)^\s*Match\s+kube\.broker\s*\n((?:\s*Rule\s+[^\n]*\n)+)`).FindStringSubmatch(conf)
 	if section == nil {
-		t.Fatal("broker-routing.conf has no $type rule on kube.broker tagging audit.session")
+		t.Fatal("broker-routing.conf has no rewrite_tag rules on kube.broker")
 	}
-	got := strings.Split(section[1], "|")
-	want := []string{identitybroker.TypeSessionOpen, identitybroker.TypeInstanceRegistered, identitybroker.TypeDelegation}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("the session class routes %v, want %v", got, want)
+	got := map[string][]string{}
+	for _, rule := range regexp.MustCompile(`Rule\s+\$type\s+\^\(([^)]*)\)\$\s+(audit\.\w+)\s+false`).FindAllStringSubmatch(section[1], -1) {
+		got[rule[2]] = append(got[rule[2]], strings.Split(rule[1], "|")...)
+	}
+	for _, types := range got {
+		slices.Sort(types)
+	}
+	want := map[string][]string{
+		"audit.session":  {identitybroker.TypeDelegation, identitybroker.TypeInstanceRegistered, identitybroker.TypeSessionOpen},
+		"audit.schedule": {identitybroker.TypeScheduleSetup},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the longer classes route %v, want %v", got, want)
 	}
 }
 
@@ -372,8 +387,8 @@ func TestOutputsKeepEveryRecord(t *testing.T) {
 			outputs = append(outputs, s.settings)
 		}
 	}
-	if len(outputs) != 3 {
-		t.Fatalf("the collector has %d outputs, want 3 (session, standard, unparsed)", len(outputs))
+	if len(outputs) != 4 {
+		t.Fatalf("the collector has %d outputs, want 4 (session, schedule, standard, unparsed)", len(outputs))
 	}
 	for _, settings := range outputs {
 		match := settings["match"]

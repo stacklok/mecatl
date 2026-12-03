@@ -10,9 +10,9 @@ this README covers only the files.
 | File | What it is |
 | --- | --- |
 | `collector.yaml` | The `mecatl-audit` namespace and a Fluent Bit DaemonSet that reads the release's agent container logs on each node and uploads each record, unchanged, to the bucket of its retention class: the standard bucket unless an included route sets it apart |
-| `broker-routing.yaml` | The identity broker's routing, which `collector.yaml` pulls in with `@INCLUDE`: it sends the broker's session-open, instance registration, and delegation records, matched by `component` and `type`, to the session bucket. Remove it, and its `@INCLUDE` line, with the broker; every record then goes to the standard bucket |
+| `broker-routing.yaml` | The identity broker's routing, which `collector.yaml` pulls in with `@INCLUDE`: it sends the broker's session-open, instance registration, and delegation records to the session bucket, and its schedule setup and renewal records to the schedule bucket, matched by `component` and `type`. Remove it, and its `@INCLUDE` line, with the broker; every record then goes to the standard bucket |
 | `settings.example.yaml` | The collector's settings and its store credential, to copy and fill in |
-| `collector_test.go` | Offline checks: each kind of record reaches its class's bucket, with the broker's routing and without it; the session route matches the broker's record types; every output keeps every record; and the DaemonSet has no API access and reads logs read-only |
+| `collector_test.go` | Offline checks: each kind of record reaches its class's bucket, with the broker's routing and without it; the session and schedule routes match the broker's record types; every output keeps every record; and the DaemonSet has no API access and reads logs read-only |
 
 The identity broker's Kind end-to-end suite
 (`e2e/k8s/idbroker/audit_store_test.go`) applies `collector.yaml` and
@@ -22,16 +22,20 @@ records.
 
 ## Create the store
 
-Create two buckets with object lock enabled when you create them (not every
+Create three buckets with object lock enabled when you create them (not every
 store can turn it on later), each with a default retention in compliance mode:
 
 - the session bucket (`AUDIT_SESSION_BUCKET`, used by `broker-routing.yaml`),
   for the broker's session-open, instance registration, and delegation
   records: your retention period plus the session hard expiry,
   `identityBroker.settings.idJAGMaxLifetime` (12 hours when it is empty);
+- the schedule bucket (`AUDIT_SCHEDULE_BUCKET`, used by `broker-routing.yaml`),
+  for the broker's schedule setup and renewal records
+  (`mecatl_schedule_setup`): your retention period plus AS-1's
+  `schedule_grant_max_lifetime`, the longest a schedule's runs reference one;
 - the standard bucket (`AUDIT_STANDARD_BUCKET`): your retention period.
 
-Give the collector a credential that may only put objects into both buckets,
+Give the collector a credential that may only put objects into the buckets,
 and investigators one that may only read and list their versions and locks. Nothing in the
 `mecak8s` namespace gets either.
 
@@ -49,6 +53,11 @@ kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 for its settings and starts once they exist; while its `@INCLUDE` line is
 there, it also refuses to start without `broker-routing.yaml`, so the broker's
 records never fall into the shorter class unnoticed.
+
+To upgrade a collector that has only the session bucket, create the schedule
+bucket and add `AUDIT_SCHEDULE_BUCKET` to your settings file, apply the
+settings, then apply the new `broker-routing.yaml`. Without the setting, the
+schedule output has no bucket to deliver schedule setup and renewal records to.
 
 The collector's NetworkPolicy allows egress to DNS and to TCP port 443 on any
 address; narrow it to your store's addresses. A store inside the cluster needs

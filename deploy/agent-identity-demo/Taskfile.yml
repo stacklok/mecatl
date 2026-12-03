@@ -200,7 +200,7 @@ tasks:
           done
           printf 'lineageview /healthz: %s\n' "$health"
           events=$(curl -s "http://127.0.0.1:$port/api/events")
-          for bucket in mecatl-audit-session mecatl-audit-standard; do
+          for bucket in mecatl-audit-session mecatl-audit-schedule mecatl-audit-standard; do
             n=$(printf '%s' "$events" | grep -o "\"bucket\":\"$bucket\"" | wc -l | tr -d ' ')
             printf 'records in %s: %s\n' "$bucket" "$n"
           done
