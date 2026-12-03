@@ -131,5 +131,39 @@ func (a *Attachment) CallMcpWithQueryTool() tool.Tool {
 	if a == nil || a.runtime.queryCaller == nil || len(a.Tools()) == 0 {
 		return nil
 	}
-	return &attachmentQueryTool{attachment: a}
+	query := &attachmentQueryTool{attachment: a}
+	if a.runtime.queryNeedsNoAuthorization() {
+		return gatewayQueryTool{query: query}
+	}
+	return query
+}
+
+// queryNeedsNoAuthorization reports that no route a query can reach requires
+// the MCP broker's authorization: r has a gateway, and each protected route
+// of its catalogue is sent through it. A route workspace enrollment adds is
+// one too (checkGateway).
+func (r *Runtime) queryNeedsNoAuthorization() bool {
+	if r.gateway == nil {
+		return false
+	}
+	for _, rt := range r.catalogue.routes {
+		if rt.oauth != nil && (!rt.broker || !r.gatewayRoutes(rt.backend)) {
+			return false
+		}
+	}
+	return true
+}
+
+// gatewayQueryTool is the query tool of a runtime whose every protected route
+// is sent through the identity broker's gateway. No call it makes needs the
+// MCP broker's authorization, so it offers none, as a gateway route's own
+// tool does (routeTool): a run that cannot present one, such as a scheduled
+// run, still calls it.
+type gatewayQueryTool struct{ query *attachmentQueryTool }
+
+func (t gatewayQueryTool) Spec() tool.ToolSpec { return t.query.Spec() }
+func (t gatewayQueryTool) ReadOnly() bool      { return t.query.ReadOnly() }
+
+func (t gatewayQueryTool) Execute(ctx context.Context, call session.ToolCall, env tool.Environment) (session.ToolResult, error) {
+	return t.query.Execute(ctx, call, env)
 }

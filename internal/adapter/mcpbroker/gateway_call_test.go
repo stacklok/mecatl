@@ -1409,6 +1409,23 @@ func TestGatewayRouteNeedsNoOAuthAuthorization(t *testing.T) {
 	if _, ok := toolByName(t, f.attachment, gatewayTestTool).(tool.AuthorizationRequester); ok {
 		t.Fatal("the gateway route's tool offers authorization; want none")
 	}
+	// Nor does the query tool, whose every route is a gateway route.
+	if !f.attachment.runtime.queryNeedsNoAuthorization() {
+		t.Fatal("a runtime whose protected routes are all gateway routes needs authorization for a query")
+	}
+	var query tool.Tool = gatewayQueryTool{query: &attachmentQueryTool{attachment: f.attachment}}
+	if _, ok := query.(tool.AuthorizationRequester); ok {
+		t.Fatal("the gateway query tool offers authorization; want none")
+	}
+	// A protected route outside the gateway, or no gateway, still needs it.
+	r := f.attachment.runtime
+	outside := &Runtime{gateway: r.gateway, gatewayServers: r.gatewayServers, catalogue: &Catalogue{routes: append(slices.Clone(r.catalogue.routes), route{backend: "elsewhere", broker: true, oauth: &oauthRoute{}})}}
+	if outside.queryNeedsNoAuthorization() {
+		t.Fatal("a query reaching a protected route outside the gateway needs no authorization; want it needed")
+	}
+	if (&Runtime{catalogue: &Catalogue{}}).queryNeedsNoAuthorization() {
+		t.Fatal("a runtime without a gateway needs no authorization for a query; want it needed")
+	}
 	f.attachment.logical.mu.Lock()
 	transactions := len(f.attachment.logical.authorizations)
 	f.attachment.logical.mu.Unlock()
