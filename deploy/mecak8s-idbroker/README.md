@@ -90,15 +90,31 @@ the `github` server, and `mecak8s` loads the agent definitions in
 `agents/` (the read-only `repo-reviewer`) for both the harness and the
 identity broker.
 
-1. Register a GitHub OAuth App with the callback URL
-   `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback`.
-   An organization with OAuth App access restrictions must approve the app
-   before it can read that organization's private repositories.
-2. Export both values and run `task mecak8s-idbroker:up`. The secret reaches
-   the cluster only as the `github-oauth-client` Secret, from standard input.
+1. Register a GitHub App with:
+   - the callback URL
+     `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback`;
+   - **Expire user authorization tokens** on, so GitHub returns a refresh
+     token with each 8-hour user token;
+   - read-only repository permissions: Metadata, Contents, and Pull
+     requests (add Issues to read issues);
+   - no webhook.
+
+   Generate a client secret, and install the app on the account or
+   organization whose repositories the agent may read, choosing those
+   repositories.
+2. Export the app's client ID and client secret as `GITHUB_OAUTH_CLIENT_ID`
+   and `GITHUB_OAUTH_CLIENT_SECRET`, and run `task mecak8s-idbroker:up`. The
+   secret reaches the cluster only as the `github-oauth-client` Secret, from
+   standard input.
 3. `up` opens the connect link (`gateway-connect`): approve AS-2's consent
-   and authorize the GitHub OAuth App.
-4. In `mecatui`, ask the agent to have `repo-reviewer` review a repository.
+   and authorize the GitHub App.
+4. In `mecatui`, run `/mcp-refresh`, then ask the agent to have
+   `repo-reviewer` review a repository.
+
+The token the gateway gets acts as you, limited to the app's permissions,
+the repositories it is installed on, and what you can access, so GitHub
+refuses writes whatever the agent asks for. A GitHub OAuth App also works
+with the same values, but its `repo` scope lets the token write.
 
 `repo-reviewer`'s limit is the `github` server minus the tools its
 `disallowedTools` names, so a write tool it does not name is allowed. After

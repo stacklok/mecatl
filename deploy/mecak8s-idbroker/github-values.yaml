@@ -4,7 +4,9 @@
 # gateway fixture's demo server, and the agent definitions in
 # deploy/mecak8s-idbroker/agents/ are loaded from the mecak8s-agents ConfigMap.
 #
-# Register a GitHub OAuth App with the callback URL
+# Register a GitHub App with read-only repository permissions and the
+# callback URL below, as README.md ("Use GitHub instead of the demo server")
+# describes:
 #   https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback
 # The Taskfile sets the client ID (--set-string) and creates the
 # github-oauth-client Secret from standard input; neither is a value here.
@@ -50,10 +52,13 @@ mcp:
               secretKeyRef:
                 name: github-oauth-client
                 key: client-secret
-          # OAuth App scopes are coarse: repo grants write too. The agent
-          # definition's limit is what keeps the reviewer to reads.
+          # A GitHub App ignores scopes: its token gets the app's permissions.
+          # The chart requires at least one; for an OAuth App, repo also
+          # grants writes, and only the agent definition's limit keeps the
+          # reviewer to reads.
           scopes: [repo, read:org, read:user]
-          # GitHub OAuth App tokens do not expire and come with no refresh token.
+          # A GitHub App with expiring user tokens returns a refresh token
+          # whatever this asks; this only adds Google's access_type=offline.
           requestRefreshToken: false
           network:
             additionalOrigins: []
