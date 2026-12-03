@@ -3,6 +3,8 @@ package app
 import (
 	"slices"
 	"testing"
+
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
 )
 
 // TestScheduleSetupListsTheBuiltinMainsServers: a schedule setup lists the
@@ -22,5 +24,33 @@ func TestScheduleSetupListsTheBuiltinMainsServers(t *testing.T) {
 	}
 	if got := scheduleSetupServers(none); len(got) != 0 {
 		t.Fatalf("setup without a gateway lists %v, want none", got)
+	}
+}
+
+// TestIdentityBrokerReportsWhetherScheduleGrantsCanBeIssued: the broker
+// reports schedule grants as issuable only when it is built with an AS-1 that
+// does not turn them off; the server offers schedule setup from that.
+func TestIdentityBrokerReportsWhetherScheduleGrantsCanBeIssued(t *testing.T) {
+	key := newBrokerClientKey(t)
+	withGrants, withoutGrants := unusedAS1("https://as1.example"), unusedAS1("https://as1.example")
+	withoutGrants.NoScheduleGrants = true
+	for name, tc := range map[string]struct {
+		as1  *IdentityBrokerAS1
+		want bool
+	}{
+		"no AS-1":                      {nil, false},
+		"AS-1 with schedule grants":    {withGrants, true},
+		"AS-1 without schedule grants": {withoutGrants, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broker, err := newIdentityBroker(t.Context(), Config{IdentityBrokerAS1: tc.as1}, testBrokerFile(t, brokerconfigtest.Options{BrokerClientKey: key}), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(broker.closeAudit)
+			if got := broker.parts().scheduleGrants; got != tc.want {
+				t.Fatalf("scheduleGrants = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

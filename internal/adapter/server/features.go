@@ -118,7 +118,9 @@ const (
 	// SetUpSchedule and RevokeScheduleGrant RPCs, their POST
 	// /v1/schedules/{name}/setup and /revoke routes, and the setup status on
 	// every Schedule read. It is advertised only where the deployment runs
-	// the identity broker and stores schedules; an older server answers the
+	// the identity broker, stores schedules, and can issue schedule grants
+	// (the broker has a hosted authorization server whose schedule grants
+	// are not turned off); an older server answers the
 	// routes with a generic 404 or Unimplemented.
 	FeatureScheduleSetup = "schedule_setup"
 )

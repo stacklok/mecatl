@@ -33,6 +33,11 @@ type ScheduleSetupLister interface {
 // ScheduleSetupConfig is what setting a schedule up needs besides the
 // identity broker.
 type ScheduleSetupConfig struct {
+	// Enabled reports that schedule grants can be issued: the identity
+	// broker has a hosted authorization server whose schedule grants are not
+	// turned off. Where it is false, setup is unavailable, the feature is not
+	// advertised, and schedule reads carry no setup status.
+	Enabled bool
 	// Lister lists the gateway servers in setup's listing session; nil when
 	// no gateway routes servers, and then setup lists none.
 	Lister ScheduleSetupLister
@@ -81,8 +86,10 @@ type ScheduleSetupResult struct {
 // SetUpSchedule sets up, or renews, the grant of the caller's schedule name,
 // converting the request's access token. It authorizes the caller as the
 // other schedule calls do. Failures:
-//   - no identity broker, schedule grants turned off, or no access token on
-//     the request: ErrScheduleSetupUnavailable;
+//   - no identity broker, schedule grants turned off (ScheduleSetupConfig's
+//     Enabled is false), or no access token on the request:
+//     ErrScheduleSetupUnavailable. The first two are refused before anything
+//     else, so no token is taken and the broker is not called;
 //   - a schedule without an owner, or being deleted: ErrFailedPrecondition;
 //   - an empty expectedDigest: ErrInvalidArgument; one that is not the
 //     schedule's current digest, because the schedule changed since its
@@ -106,6 +113,9 @@ func (s *Service) SetUpSchedule(ctx context.Context, name, expectedDigest string
 	}
 	if broker == nil {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: no identity broker", ErrScheduleSetupUnavailable)
+	}
+	if !s.cfg.ScheduleSetup.Enabled {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: schedule grants are turned off", ErrScheduleSetupUnavailable)
 	}
 	sched, err := s.GetSchedule(ctx, name)
 	if err != nil {
@@ -324,7 +334,7 @@ func (s *Service) revokeDeletedSchedule(ctx context.Context, id string) {
 // status is the store's alone.
 func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) *ScheduleSetupStatus {
 	broker, mgr := s.cfg.IdentityBroker, s.schedMgr
-	if broker == nil || mgr == nil {
+	if broker == nil || mgr == nil || !s.cfg.ScheduleSetup.Enabled {
 		return nil
 	}
 	id, _, err := ScheduleGrantRef(mgr.storedForm(ctx, sched), "")

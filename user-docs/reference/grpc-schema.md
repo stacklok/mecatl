@@ -4428,7 +4428,7 @@ State. Mirrors port.Schedule. Load/List return this.
 |---|---|---|---|---|
 | `spec` | `ScheduleSpec` |  |  | spec is the immutable definition. |
 | `state` | `ScheduleState` |  |  | state is the durable firing state. |
-| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up to act for its owner; absent on a server without the identity broker. Feature schedule_setup. |
+| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up to act for its owner; absent where schedule setup is unavailable: no identity broker, or schedule grants turned off. Feature schedule_setup. |
 
 
 

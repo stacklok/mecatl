@@ -204,7 +204,7 @@ func newSetupFixture(t *testing.T) *setupFixture {
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		OwnershipEnforced: true,
 		IdentityBroker:    f.broker, IdentityDefinitions: conformance.DefinitionRefs(),
-		ScheduleSetup: ScheduleSetupConfig{Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
+		ScheduleSetup: ScheduleSetupConfig{Enabled: true, Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
 		Now:           func() time.Time { return f.now },
 	})
 	if err != nil {
@@ -340,6 +340,38 @@ func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
 	res, err = f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly", f.digest(t, "nightly"))
 	if err != nil || !res.Renewal || len(res.Status.LeftOut) != 0 {
 		t.Fatalf("renewal = %+v, %v; want a renewal leaving nothing out", res, err)
+	}
+}
+
+// TestScheduleSetupNeedsGrantsToBeIssuable: where the identity broker is
+// present but schedule grants cannot be issued, setup is not advertised, a
+// setup is refused before the token is taken or the broker called, and a
+// schedule read carries no setup status. Where they can, the feature and the
+// status are there.
+func TestScheduleSetupNeedsGrantsToBeIssuable(t *testing.T) {
+	f := newSetupFixture(t)
+	sched := f.create(t, "nightly")
+	if !slices.Contains(serverFeatures(f.svc.featureScope()), FeatureScheduleSetup) || f.svc.scheduleSetupStatus(as(t, setupAlice, ""), sched) == nil {
+		t.Fatal("with grants issuable, schedule_setup or the status is missing")
+	}
+	digest := f.digest(t, "nightly")
+
+	f.svc.cfg.ScheduleSetup.Enabled = false
+	if slices.Contains(serverFeatures(f.svc.featureScope()), FeatureScheduleSetup) {
+		t.Fatal("schedule_setup advertised though schedule grants cannot be issued")
+	}
+	if got := f.svc.scheduleSetupStatus(as(t, setupAlice, ""), sched); got != nil {
+		t.Fatalf("setup status = %+v, want none", got)
+	}
+	ctx := as(t, setupAlice, "fresh-token")
+	if _, err := f.svc.SetUpSchedule(ctx, "nightly", digest); !errors.Is(err, ErrScheduleSetupUnavailable) {
+		t.Fatalf("SetUpSchedule = %v, want ErrScheduleSetupUnavailable", err)
+	}
+	if len(f.broker.begins) != 0 {
+		t.Fatalf("the broker saw %d begins, want none", len(f.broker.begins))
+	}
+	if token := takeRequestAccessToken(ctx); token.Value() != "fresh-token" {
+		t.Fatalf("the request's token = %q, want it untouched", token.Value())
 	}
 }
 

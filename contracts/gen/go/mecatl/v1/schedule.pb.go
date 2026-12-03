@@ -637,8 +637,9 @@ type Schedule struct {
 	Spec *ScheduleSpec `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
 	// state is the durable firing state.
 	State *ScheduleState `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// setup is whether the schedule is set up to act for its owner; absent on
-	// a server without the identity broker. Feature schedule_setup.
+	// setup is whether the schedule is set up to act for its owner; absent
+	// where schedule setup is unavailable: no identity broker, or schedule
+	// grants turned off. Feature schedule_setup.
 	Setup         *ScheduleSetupStatus `protobuf:"bytes,3,opt,name=setup,proto3" json:"setup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

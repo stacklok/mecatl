@@ -3569,7 +3569,7 @@ func (s *Service) featureScope() FeatureScope {
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
-		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil,
+		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 	}
 }
 
