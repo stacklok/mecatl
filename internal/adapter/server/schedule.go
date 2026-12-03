@@ -109,7 +109,9 @@ func (s *Service) DeleteSchedule(ctx context.Context, name string) error {
 	var grantID string
 	if s.cfg.IdentityBroker != nil {
 		if sched, err := mgr.GetSchedule(ctx, name); err == nil {
-			grantID = scheduleGrantID(mgr.physicalScheduleName(ctx, name), sched.Spec.CreatedAt)
+			if id, _, err := ScheduleGrantRef(mgr.storedForm(ctx, sched), ""); err == nil {
+				grantID = id
+			}
 		}
 	}
 	if err := mgr.DeleteSchedule(ctx, name); err != nil {

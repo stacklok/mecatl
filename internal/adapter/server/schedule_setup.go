@@ -113,7 +113,8 @@ func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetup
 	if token.IsZero() {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: the request carries no access token", ErrScheduleSetupUnavailable)
 	}
-	digest, err := scheduleDigest(sched.Spec, ScheduleDigestVersion)
+	stored := mgr.storedForm(ctx, sched)
+	id, digest, err := ScheduleGrantRef(stored, "")
 	if err != nil {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
@@ -121,8 +122,7 @@ func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetup
 	if !loaded {
 		return ScheduleSetupResult{}, fmt.Errorf("%w: the identity broker loaded no built-in main definition", ErrInternal)
 	}
-	physical := mgr.physicalScheduleName(ctx, name)
-	id := scheduleGrantID(physical, sched.Spec.CreatedAt)
+	physical := stored.Spec.Name
 	horizon := s.cfg.ScheduleSetup.Horizon
 	if horizon <= 0 {
 		horizon = identitybroker.MaxScheduleGrantMaxLifetime
@@ -259,8 +259,12 @@ func (s *Service) RevokeScheduleGrant(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	physical := mgr.physicalScheduleName(ctx, name)
-	id := scheduleGrantID(physical, sched.Spec.CreatedAt)
+	stored := mgr.storedForm(ctx, sched)
+	id, _, err := ScheduleGrantRef(stored, "")
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	physical := stored.Spec.Name
 	if err := broker.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: id}); err != nil {
 		return s.identityBrokerFailure(ctx, "revoke schedule", id, "", err)
 	}
@@ -291,7 +295,11 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 	if broker == nil || mgr == nil {
 		return nil
 	}
-	id := scheduleGrantID(mgr.physicalScheduleName(ctx, sched.Spec.Name), sched.Spec.CreatedAt)
+	id, _, err := ScheduleGrantRef(mgr.storedForm(ctx, sched), "")
+	if err != nil {
+		_ = s.identityBrokerFailure(ctx, "find schedule", "", "", err)
+		return nil
+	}
 	var held *identitybroker.ScheduleStatus
 	if found, err := broker.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: id}); err != nil {
 		_ = s.identityBrokerFailure(ctx, "find schedule", id, "", err)

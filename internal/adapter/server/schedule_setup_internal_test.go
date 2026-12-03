@@ -511,3 +511,50 @@ func TestScheduleSetupWithoutTheIdentityBroker(t *testing.T) {
 		t.Fatal("schedule_setup advertised without the identity broker")
 	}
 }
+
+// TestScheduleGrantRefMatchesWhatSetupSentTheBroker: for each of two owners
+// with a schedule of the same name, ScheduleGrantRef of the record the store
+// holds gives the ID and digest setup sent the broker, so a scheduled run
+// computing them from the stored schedule agrees with setup. The two owners'
+// IDs differ.
+func TestScheduleGrantRefMatchesWhatSetupSentTheBroker(t *testing.T) {
+	f := newSetupFixture(t)
+	bob := &session.Principal{Issuer: setupAlice.Issuer, Subject: "bob-7", GrantType: session.GrantTypeUser}
+	ids := map[string]bool{}
+	for i, owner := range []*session.Principal{setupAlice, bob} {
+		ctx := as(t, owner, "")
+		if _, err := f.svc.CreateSchedule(ctx, port.ScheduleSpec{
+			Name: "nightly", Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mode: session.ModePlan,
+		}); err != nil {
+			t.Fatalf("CreateSchedule for %s: %v", owner.Subject, err)
+		}
+		if _, err := f.svc.SetUpSchedule(as(t, owner, "token-"+owner.Subject), "nightly"); err != nil {
+			t.Fatalf("SetUpSchedule for %s: %v", owner.Subject, err)
+		}
+		stored, err := f.store.Load(ctx, f.svc.schedMgr.physicalScheduleName(ctx, "nightly"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, digest, err := ScheduleGrantRef(stored, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		begin := f.broker.begins[i]
+		if id != begin.ScheduleID || digest != begin.Digest {
+			t.Fatalf("%s: ScheduleGrantRef = %q, %+v; setup sent %q, %+v", owner.Subject, id, digest, begin.ScheduleID, begin.Digest)
+		}
+		if explicit, explicitDigest, err := ScheduleGrantRef(stored, ScheduleDigestVersion); err != nil || explicit != id || explicitDigest != digest {
+			t.Fatalf("%s: an explicit current version gave %q, %+v, %v; want %q, %+v", owner.Subject, explicit, explicitDigest, err, id, digest)
+		}
+		if digest.Version != ScheduleDigestVersion {
+			t.Fatalf("%s: digest version %q, want %q", owner.Subject, digest.Version, ScheduleDigestVersion)
+		}
+		if _, _, err := ScheduleGrantRef(stored, "no-such-version"); err == nil {
+			t.Fatalf("%s: an unknown digest version was accepted", owner.Subject)
+		}
+		ids[id] = true
+	}
+	if len(ids) != 2 {
+		t.Fatalf("the two owners' schedules share a grant ID: %v", ids)
+	}
+}

@@ -334,6 +334,13 @@ func (m *scheduleManager) physicalScheduleName(ctx context.Context, name string)
 	return m.ownerScheduleNamespace(ctx) + name
 }
 
+// storedForm returns sched, a schedule read under its literal name, as the
+// store holds it: a copy whose Spec.Name is the physical store key.
+func (m *scheduleManager) storedForm(ctx context.Context, sched port.Schedule) port.Schedule {
+	sched.Spec.Name = m.physicalScheduleName(ctx, sched.Spec.Name)
+	return sched
+}
+
 const invalidSchedulePresentation = "invalid-schedule"
 
 // PresentScheduleName projects the caller-visible name from an authoritative
