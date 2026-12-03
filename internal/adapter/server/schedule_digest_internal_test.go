@@ -1,6 +1,8 @@
 package server
 
 import (
+	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -41,6 +43,77 @@ func digestTestSpec() port.ScheduleSpec {
 	}
 }
 
+// digestFieldCase classifies stored fields for the digest tests: fields names
+// each one as "Type.Field", and change alters a stored spec to show the
+// classification holds. A case with no fields only shows that a change which
+// looks like a difference is not one (or the reverse); a case with no change
+// is a classification only.
+type digestFieldCase struct {
+	name   string
+	fields []string
+	change func(*port.ScheduleSpec)
+}
+
+// digestCoveredCases are the stored fields version 1 covers. A field of a
+// nested type is listed once the field that holds it is covered.
+var digestCoveredCases = []digestFieldCase{
+	{"prompt", []string{"ScheduleSpec.Prompt"}, func(s *port.ScheduleSpec) { s.Prompt += "!" }},
+	{"parts", []string{"ScheduleSpec.Parts"}, func(s *port.ScheduleSpec) { s.Parts = append(s.Parts, session.Content{Text: "more"}) }},
+	{"part data", []string{"Content.Data"}, func(s *port.ScheduleSpec) { s.Parts[0].Data = []byte("other") }},
+	{"part URL", []string{"Content.URL"}, func(s *port.ScheduleSpec) { s.Parts[1].URL = "https://example.com/b.wav" }},
+	{"part MIME type", []string{"Content.MIMEType"}, func(s *port.ScheduleSpec) { s.Parts[0].MIMEType = "image/jpeg" }},
+	{"parts dropped", nil, func(s *port.ScheduleSpec) { s.Parts = nil }},
+	{"part kind", []string{"Content.Kind"}, func(s *port.ScheduleSpec) { s.Parts[0].Kind = session.MediaAudio }},
+	{"part block kind", []string{"Content.BlockKind"}, func(s *port.ScheduleSpec) { s.Parts[0].BlockKind = session.BlockImage }},
+	{"part text", []string{"Content.Text"}, func(s *port.ScheduleSpec) { s.Parts[0].Text = "alt" }},
+	{"part name", []string{"Content.Name"}, func(s *port.ScheduleSpec) { s.Parts[0].Name = "n" }},
+	{"part title", []string{"Content.Title"}, func(s *port.ScheduleSpec) { s.Parts[0].Title = "t" }},
+	{"part description", []string{"Content.Description"}, func(s *port.ScheduleSpec) { s.Parts[0].Description = "d" }},
+	{"part size", []string{"Content.Size"}, func(s *port.ScheduleSpec) { s.Parts[0].Size = 9 }},
+	{"part audience set", []string{"Content.Audience"}, func(s *port.ScheduleSpec) { s.Parts[0].Audience = []string{"user"} }},
+	{"part priority", []string{"Content.Priority"}, func(s *port.ScheduleSpec) { s.Parts[0].Priority = 0.5 }},
+	{"part last modified", []string{"Content.LastModified"}, func(s *port.ScheduleSpec) { s.Parts[0].LastModified = "2026-01-01T00:00:00Z" }},
+	{"mode", []string{"ScheduleSpec.Mode"}, func(s *port.ScheduleSpec) { s.Mode = session.ModeDefault }},
+	{"mode left unset", nil, func(s *port.ScheduleSpec) { s.Mode = "" }},
+	{"mutating", []string{"ScheduleSpec.Mutating"}, func(s *port.ScheduleSpec) { s.Mutating = true }},
+	{"carry context", []string{"ScheduleSpec.CarryContext"}, func(s *port.ScheduleSpec) { s.CarryContext = false }},
+	{"selector", []string{"ScheduleSpec.Selector"}, nil},
+	{"provider", []string{"ScheduleProviderSelector.ProviderID"}, func(s *port.ScheduleSpec) { s.Selector.ProviderID = "openai" }},
+	{"model", []string{"ScheduleProviderSelector.ModelID"}, func(s *port.ScheduleSpec) { s.Selector.ModelID = "" }},
+	{"limits", []string{"ScheduleSpec.Limits"}, nil},
+	{"max turns", []string{"Limits.MaxTurns"}, func(s *port.ScheduleSpec) { s.Limits.MaxTurns++ }},
+	{"max tool calls", []string{"Limits.MaxToolCalls"}, func(s *port.ScheduleSpec) { s.Limits.MaxToolCalls = 0 }},
+	{"max failures", []string{"Limits.MaxConsecutiveFailures"}, func(s *port.ScheduleSpec) { s.Limits.MaxConsecutiveFailures++ }},
+	{"profile", []string{"ScheduleSpec.Profile"}, func(s *port.ScheduleSpec) { s.Profile = string(ProfileNoFS) }},
+	{"environment", []string{"ScheduleSpec.EnvironmentRef"}, nil},
+	{"environment kind", []string{"EnvironmentRef.Kind"}, func(s *port.ScheduleSpec) { s.EnvironmentRef.Kind = session.EnvKindLocal }},
+	{"environment ID", []string{"EnvironmentRef.ID"}, func(s *port.ScheduleSpec) { s.EnvironmentRef.ID = "env-2" }},
+	{"environment rev", []string{"EnvironmentRef.Revision"}, func(s *port.ScheduleSpec) { s.EnvironmentRef.Revision = "r2" }},
+	{"placement scope", []string{"ScheduleSpec.PlacementScope"}, func(s *port.ScheduleSpec) { s.PlacementScope = "scope-2" }},
+}
+
+// digestExcludedCases are the stored fields version 1 leaves out, with the
+// changes that must not alter the digest.
+var digestExcludedCases = []digestFieldCase{
+	{"name", []string{"ScheduleSpec.Name"}, func(s *port.ScheduleSpec) { s.Name = "weekly" }},
+	{"trigger", []string{"ScheduleSpec.Trigger"}, func(s *port.ScheduleSpec) { s.Trigger = port.TriggerSpec{OneShot: time.Now().Add(time.Hour)} }},
+	{"timezone", []string{"ScheduleSpec.Timezone"}, func(s *port.ScheduleSpec) { s.Timezone = "" }},
+	{"misfire", []string{"ScheduleSpec.Misfire"}, func(s *port.ScheduleSpec) { s.Misfire = port.MisfireFireOnceNow }},
+	{"max fires", []string{"ScheduleSpec.MaxFires"}, func(s *port.ScheduleSpec) { s.MaxFires = 0 }},
+	{"singleton", []string{"ScheduleSpec.Singleton"}, func(s *port.ScheduleSpec) { s.Singleton = false }},
+	{"one-shot retry", []string{"ScheduleSpec.OneShotRetry", "ScheduleSpec.OneShotMaxRetries"}, func(s *port.ScheduleSpec) { s.OneShotRetry, s.OneShotMaxRetries = true, 3 }},
+	{"fire timeout", []string{"ScheduleSpec.FireTimeout"}, func(s *port.ScheduleSpec) { s.FireTimeout = time.Hour }},
+	{"origin", []string{"ScheduleSpec.OriginSessionID"}, func(s *port.ScheduleSpec) { s.OriginSessionID = "" }},
+	{"owner", []string{"ScheduleSpec.Owner"}, func(s *port.ScheduleSpec) {
+		s.Owner = &session.Principal{Issuer: "https://login.example.com", Subject: "bob"}
+	}},
+	{"created time", []string{"ScheduleSpec.CreatedAt"}, func(s *port.ScheduleSpec) { s.CreatedAt = s.CreatedAt.Add(time.Hour) }},
+	{"placement ownership", []string{"ScheduleSpec.PlacementOwned"}, func(s *port.ScheduleSpec) { s.PlacementOwned = false }},
+	{"setup record", []string{"ScheduleSpec.Setup"}, func(s *port.ScheduleSpec) { s.Setup = port.ScheduleSetup{Revoked: true} }},
+	{"empty audience", nil, func(s *port.ScheduleSpec) { s.Parts[0].Audience = []string{} }},
+	{"empty inline data", nil, func(s *port.ScheduleSpec) { s.Parts[1].Data = []byte{} }},
+}
+
 // TestScheduleDigestV1Golden pins version 1's encoding and digest of a fixed
 // spec: a change here stops every schedule set up under version 1, so it
 // needs a new version instead.
@@ -76,64 +149,24 @@ func TestScheduleDigestCoversWhatARunDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	covered := map[string]func(*port.ScheduleSpec){
-		"prompt":            func(s *port.ScheduleSpec) { s.Prompt += "!" },
-		"part data":         func(s *port.ScheduleSpec) { s.Parts[0].Data = []byte("other") },
-		"part URL":          func(s *port.ScheduleSpec) { s.Parts[1].URL = "https://example.com/b.wav" },
-		"part MIME type":    func(s *port.ScheduleSpec) { s.Parts[0].MIMEType = "image/jpeg" },
-		"parts dropped":     func(s *port.ScheduleSpec) { s.Parts = nil },
-		"mode":              func(s *port.ScheduleSpec) { s.Mode = session.ModeDefault },
-		"mode left unset":   func(s *port.ScheduleSpec) { s.Mode = "" },
-		"mutating":          func(s *port.ScheduleSpec) { s.Mutating = true },
-		"carry context":     func(s *port.ScheduleSpec) { s.CarryContext = false },
-		"provider":          func(s *port.ScheduleSpec) { s.Selector.ProviderID = "openai" },
-		"model":             func(s *port.ScheduleSpec) { s.Selector.ModelID = "" },
-		"max turns":         func(s *port.ScheduleSpec) { s.Limits.MaxTurns++ },
-		"max tool calls":    func(s *port.ScheduleSpec) { s.Limits.MaxToolCalls = 0 },
-		"max failures":      func(s *port.ScheduleSpec) { s.Limits.MaxConsecutiveFailures++ },
-		"profile":           func(s *port.ScheduleSpec) { s.Profile = string(ProfileNoFS) },
-		"environment kind":  func(s *port.ScheduleSpec) { s.EnvironmentRef.Kind = session.EnvKindLocal },
-		"environment ID":    func(s *port.ScheduleSpec) { s.EnvironmentRef.ID = "env-2" },
-		"environment rev":   func(s *port.ScheduleSpec) { s.EnvironmentRef.Revision = "r2" },
-		"placement scope":   func(s *port.ScheduleSpec) { s.PlacementScope = "scope-2" },
-		"part block kind":   func(s *port.ScheduleSpec) { s.Parts[0].BlockKind = session.BlockImage },
-		"part text":         func(s *port.ScheduleSpec) { s.Parts[0].Text = "alt" },
-		"part audience set": func(s *port.ScheduleSpec) { s.Parts[0].Audience = []string{"user"} },
-	}
-	for name, change := range covered {
-		t.Run("covers "+name, func(t *testing.T) {
+	for _, c := range digestCoveredCases {
+		if c.change == nil {
+			continue
+		}
+		t.Run("covers "+c.name, func(t *testing.T) {
 			spec := digestTestSpec()
-			change(&spec)
+			c.change(&spec)
 			if got, _ := scheduleDigest(spec, ScheduleDigestVersion); got == base {
-				t.Fatalf("changing %s kept the digest", name)
+				t.Fatalf("changing %s kept the digest", c.name)
 			}
 		})
 	}
-	excluded := map[string]func(*port.ScheduleSpec){
-		"name":           func(s *port.ScheduleSpec) { s.Name = "weekly" },
-		"trigger":        func(s *port.ScheduleSpec) { s.Trigger = port.TriggerSpec{OneShot: time.Now().Add(time.Hour)} },
-		"timezone":       func(s *port.ScheduleSpec) { s.Timezone = "" },
-		"misfire":        func(s *port.ScheduleSpec) { s.Misfire = port.MisfireFireOnceNow },
-		"max fires":      func(s *port.ScheduleSpec) { s.MaxFires = 0 },
-		"singleton":      func(s *port.ScheduleSpec) { s.Singleton = false },
-		"one-shot retry": func(s *port.ScheduleSpec) { s.OneShotRetry, s.OneShotMaxRetries = true, 3 },
-		"fire timeout":   func(s *port.ScheduleSpec) { s.FireTimeout = time.Hour },
-		"origin":         func(s *port.ScheduleSpec) { s.OriginSessionID = "" },
-		"owner": func(s *port.ScheduleSpec) {
-			s.Owner = &session.Principal{Issuer: "https://login.example.com", Subject: "bob"}
-		},
-		"created time":        func(s *port.ScheduleSpec) { s.CreatedAt = s.CreatedAt.Add(time.Hour) },
-		"placement ownership": func(s *port.ScheduleSpec) { s.PlacementOwned = false },
-		"setup record":        func(s *port.ScheduleSpec) { s.Setup = port.ScheduleSetup{Revoked: true} },
-		"empty audience":      func(s *port.ScheduleSpec) { s.Parts[0].Audience = []string{} },
-		"empty inline data":   func(s *port.ScheduleSpec) { s.Parts[1].Data = []byte{} },
-	}
-	for name, change := range excluded {
-		t.Run("leaves out "+name, func(t *testing.T) {
+	for _, c := range digestExcludedCases {
+		t.Run("leaves out "+c.name, func(t *testing.T) {
 			spec := digestTestSpec()
-			change(&spec)
+			c.change(&spec)
 			if got, _ := scheduleDigest(spec, ScheduleDigestVersion); got != base {
-				t.Fatalf("changing %s changed the digest", name)
+				t.Fatalf("changing %s changed the digest", c.name)
 			}
 		})
 	}
@@ -144,6 +177,65 @@ func TestScheduleDigestCoversWhatARunDoes(t *testing.T) {
 	b, _ := scheduleDigest(withEmpty, ScheduleDigestVersion)
 	if a != b {
 		t.Fatal("nil and empty parts digest differently")
+	}
+}
+
+// TestScheduleDigestClassifiesEveryField fails when port.ScheduleSpec, or a
+// type the digest reads inside a covered field, has a field that is neither
+// covered nor excluded, or a listed field that no longer exists. A field that
+// decides what a run does but is missing from the digest would let a schedule
+// run new behaviour on its owner's old consent.
+func TestScheduleDigestClassifiesEveryField(t *testing.T) {
+	covered, excluded := map[string]bool{}, map[string]bool{}
+	for _, c := range digestCoveredCases {
+		for _, f := range c.fields {
+			covered[f] = true
+		}
+	}
+	for _, c := range digestExcludedCases {
+		for _, f := range c.fields {
+			excluded[f] = true
+		}
+	}
+	exists := map[string]bool{}
+	var walk func(reflect.Type)
+	walk = func(typ reflect.Type) {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			name := typ.Name() + "." + f.Name
+			exists[name] = true
+			switch {
+			case covered[name] && excluded[name]:
+				t.Errorf("%s is listed as both covered and excluded", name)
+			case covered[name]:
+				elem := f.Type
+				if elem.Kind() == reflect.Slice {
+					elem = elem.Elem()
+				}
+				if elem.Kind() == reflect.Struct {
+					walk(elem)
+				}
+			case excluded[name]:
+			default:
+				t.Errorf("%s is in the schedule digest's input but is neither covered nor excluded: "+
+					"decide whether it changes what a run does; if it does, add it to the digest under a "+
+					"NEW ScheduleDigestVersion and record it as covered; if it does not, record it as excluded", name)
+			}
+		}
+	}
+	walk(reflect.TypeOf(port.ScheduleSpec{}))
+
+	var stale []string
+	for _, set := range []map[string]bool{covered, excluded} {
+		for name := range set {
+			if !exists[name] {
+				stale = append(stale, name)
+			}
+		}
+	}
+	sort.Strings(stale)
+	for _, name := range stale {
+		t.Errorf("%s is listed as covered or excluded but is no longer a field the digest reads: remove the entry", name)
 	}
 }
 

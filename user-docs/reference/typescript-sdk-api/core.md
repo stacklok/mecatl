@@ -4296,7 +4296,7 @@ Returns: `Promise<RevokeScheduleGrantResponse>`
 
 <Heading as="h4" id="api-schedules-setup-methodsignature"><code>Schedules.setUp</code></Heading>
 
-Sets up, or renews, the grant a schedule's unattended runs act on, with this request's access token: refresh the token first, as setup spends it. Requires `schedule_setup`.
+Sets up, or renews, the grant a schedule's unattended runs act on, with this request's access token: refresh the token first, as setup spends it. The request takes `expectedDigest` from the schedule the owner reviewed (`schedule.setup.digest`); setup is refused with FAILED_PRECONDITION, before the token is spent, when the schedule changed since. Requires `schedule_setup`.
 
 ```ts
 setUp(request: SetUpScheduleRequest, options?: RequestOptions): Promise<SetUpScheduleResponse>;

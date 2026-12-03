@@ -128,6 +128,37 @@ func scheduleDigest(spec port.ScheduleSpec, version string) (identitybroker.Sche
 	return identitybroker.ScheduleDigest{Version: version, Value: hex.EncodeToString(sum[:])}, nil
 }
 
+// scheduleDigestString is d as the opaque string a client carries: the read
+// returns it and setup names it back. Clients do not parse it.
+func scheduleDigestString(d identitybroker.ScheduleDigest) string {
+	return d.Version + ":" + d.Value
+}
+
+// ScheduleGrantRef is what the identity broker knows a stored schedule by: the
+// ID of its grants and its digest under digestVersion, where "" means the
+// current ScheduleDigestVersion. stored is a record as the schedule store holds
+// it, its Spec.Name the physical store key, the shape the scheduler hands a
+// fire. A schedule read through GetSchedule carries the caller's name instead
+// and must not be passed.
+func ScheduleGrantRef(stored port.Schedule, digestVersion string) (id string, digest identitybroker.ScheduleDigest, err error) {
+	if digestVersion == "" {
+		digestVersion = ScheduleDigestVersion
+	}
+	digest, err = scheduleDigest(stored.Spec, digestVersion)
+	if err != nil {
+		return "", identitybroker.ScheduleDigest{}, err
+	}
+	return storedScheduleGrantID(stored), digest, nil
+}
+
+// storedScheduleGrantID is the ID of the grants of stored, a record as the
+// store holds it (see ScheduleGrantRef). It needs no digest, so it works for a
+// schedule whose run-defining fields cannot be encoded, which deleting,
+// revoking and the status read must still handle.
+func storedScheduleGrantID(stored port.Schedule) string {
+	return scheduleGrantID(stored.Spec.Name, stored.Spec.CreatedAt)
+}
+
 // scheduleGrantID is the ID the identity broker knows a schedule by: a digest
 // of its store key, physicalName, and its creation time. The store key alone
 // would not do: the broker marks a deleted schedule ended for good, so a

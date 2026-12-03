@@ -3091,6 +3091,9 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	svcCfg.IdentityAgents = agentCredentials
 	svcCfg.IdentityBrokerListings = len(broker.gatewayServers) != 0
 	svcCfg.ScheduleSetup = server.ScheduleSetupConfig{
+		// Enabled follows the broker's own option: it has an AS-1 that does not
+		// turn schedule grants off. The maximum below is only a horizon hint.
+		Enabled: ib.scheduleGrants,
 		Lister:  broker.scheduleSetupLister,
 		Servers: scheduleSetupServers(ib.definitions),
 		Horizon: ib.scheduleGrantMaxLifetime,

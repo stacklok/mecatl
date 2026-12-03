@@ -100,6 +100,9 @@ type ScheduleSetup struct {
 	Horizon time.Time
 	// LeftOut are the gateway servers setup left out.
 	LeftOut []string
+	// Digest is an opaque string naming the schedule's current run-defining
+	// fields; send it back to SetUpSchedule as expectedDigest. Do not parse it.
+	Digest string
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -210,10 +213,15 @@ func (c *Client) ResumeSchedule(ctx context.Context, name string) error {
 }
 
 // SetUpSchedule sets up, or renews, the schedule's grant with this client's
-// access token, which the server converts and so spends: refresh it first.
+// access token, which the server converts and so spends. A client whose token
+// source can refresh does so itself before the call, so the call never sends a
+// token an earlier call spent.
 // renewal reports that the setup replaced a grant the schedule held.
-func (c *Client) SetUpSchedule(ctx context.Context, name string) (setup ScheduleSetup, renewal bool, err error) {
-	resp, err := c.scheduleSvc.SetUpSchedule(ctx, &mecatlv1.SetUpScheduleRequest{Name: name})
+// expectedDigest is the Digest of the schedule's Setup as its owner reviewed
+// it; the server refuses with FAILED_PRECONDITION, without spending the
+// token, when the schedule has changed since.
+func (c *Client) SetUpSchedule(ctx context.Context, name, expectedDigest string) (setup ScheduleSetup, renewal bool, err error) {
+	resp, err := c.scheduleSvc.SetUpSchedule(withFreshToken(ctx), &mecatlv1.SetUpScheduleRequest{Name: name, ExpectedDigest: expectedDigest})
 	if err != nil {
 		return ScheduleSetup{}, false, err
 	}
@@ -364,7 +372,7 @@ func mapScheduleSetup(in *mecatlv1.ScheduleSetupStatus) *ScheduleSetup {
 	if in == nil {
 		return nil
 	}
-	out := &ScheduleSetup{State: in.GetState(), LeftOut: in.GetLeftOut()}
+	out := &ScheduleSetup{State: in.GetState(), LeftOut: in.GetLeftOut(), Digest: in.GetDigest()}
 	if ts := in.GetHorizon(); ts != nil {
 		out.Horizon = ts.AsTime()
 	}

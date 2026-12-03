@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ type scheduleSetupStatus struct {
 		Seconds int64 `json:"seconds"`
 	} `json:"horizon"`
 	LeftOut []string `json:"left_out"`
+	Digest  string   `json:"digest"`
 }
 
 // TestIdentityBrokerScheduleSetupThroughTheAPI runs schedule setup end to
@@ -64,7 +66,11 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 
 	setUp := func(token string) (int, scheduleSetupStatus, bool, string) {
 		t.Helper()
-		status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", token, "")
+		digest := readScheduleSetup(t, g, "nightly").Digest
+		if digest == "" {
+			t.Fatal("the schedule's setup carries no digest")
+		}
+		status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", token, `{"expected_digest":"`+digest+`"}`)
 		var res struct {
 			Setup   scheduleSetupStatus `json:"setup"`
 			Renewal bool                `json:"renewal"`
@@ -117,11 +123,53 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 	if got := readScheduleSetup(t, g, "nightly"); got.State != "revoked" {
 		t.Fatalf("the schedule's setup after revoking = %+v, want revoked", got)
 	}
+	// Set up again so the schedule holds a live grant, then delete it. The
+	// deletion must end that grant at the broker: the earlier revoke wrote a
+	// record that is not marked deleted, so only a revoke the deletion makes
+	// can satisfy the check.
+	status, setup, _, body = setUp(fresh())
+	if status != http.StatusOK || setup.State != "set_up" {
+		t.Fatalf("setup after revoking: status %d: %s; want set_up", status, body)
+	}
+	scheduleID := auditScheduleID(t, g.auditFile)
+	deletedID := `"schedule_id":"` + scheduleID + `"`
+	if auditHasWithin(t, g.auditFile, identitybroker.TypeScheduleRevoked, 0, deletedID, `"deleted":true`) {
+		t.Fatal("a revocation record marks the schedule deleted before it was deleted")
+	}
 	if status, body := apiCall(t, http.MethodDelete, schedules+"/nightly", g.alice, ""); status != http.StatusNoContent {
 		t.Fatalf("delete: status %d: %s", status, body)
 	}
-	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRevoked, `"deleted"`) {
-		t.Fatal("no revocation record marks the schedule deleted")
+	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRevoked, deletedID, `"deleted":true`) {
+		t.Fatalf("no revocation record marks schedule %s deleted", scheduleID)
+	}
+}
+
+// scheduleIDField matches a record's schedule ID, closing quote included so
+// an ID is never matched as the prefix of another.
+var scheduleIDField = regexp.MustCompile(`"schedule_id":"([^"]+)"`)
+
+// auditScheduleID returns the broker's ID of the schedule the audit file's
+// first setup record names, waiting for queued records.
+func auditScheduleID(t *testing.T, path string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		raw, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if !strings.Contains(line, `"`+identitybroker.TypeScheduleSetup+`"`) {
+				continue
+			}
+			if m := scheduleIDField.FindStringSubmatch(line); m != nil {
+				return m[1]
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no setup record names the schedule in %s", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -140,18 +188,25 @@ func readScheduleSetup(t *testing.T, g *connectGateway, name string) scheduleSet
 	return *got.Schedule.Setup
 }
 
-// auditHas reports whether a record of type in the audit file at path
-// contains text, waiting for queued records.
-func auditHas(t *testing.T, path, typ, text string) bool {
+// auditHas reports whether one record of type in the audit file at path
+// contains every one of texts, waiting for queued records.
+func auditHas(t *testing.T, path, typ string, texts ...string) bool {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	return auditHasWithin(t, path, typ, 10*time.Second, texts...)
+}
+
+// auditHasWithin is auditHas waiting at most wait; a zero wait reads the
+// file once.
+func auditHasWithin(t *testing.T, path, typ string, wait time.Duration, texts ...string) bool {
+	t.Helper()
+	deadline := time.Now().Add(wait)
 	for {
 		raw, err := os.ReadFile(path)
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
 		for _, line := range strings.Split(string(raw), "\n") {
-			if strings.Contains(line, `"`+typ+`"`) && strings.Contains(line, text) {
+			if strings.Contains(line, `"`+typ+`"`) && !slices.ContainsFunc(texts, func(text string) bool { return !strings.Contains(line, text) }) {
 				return true
 			}
 		}

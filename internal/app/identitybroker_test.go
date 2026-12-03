@@ -859,6 +859,9 @@ func TestScheduledFireClosesItsBrokerSessionWhenTheRunEnds(t *testing.T) {
 	svc, err := newTestServerService(server.Config{
 		Engine: engine, Store: store, Now: time.Now, DefaultCapabilities: llm.Capabilities(),
 		EventLog: store, Diagnostics: port.NopDiagnostics{}, IdentityBroker: broker, IdentityDefinitions: definitionRefs(ib.definitions),
+		// Schedule grants on, as build wires them for a broker that issues
+		// them, so the fire's run opens from its schedule.
+		ScheduleSetup: server.ScheduleSetupConfig{Enabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)

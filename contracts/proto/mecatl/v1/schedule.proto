@@ -104,7 +104,9 @@ service ScheduleService {
   // up a schedule set up before renews its grant. Needs the identity broker;
   // a server that lacks it, or issues no schedule grants, refuses with
   // FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
-  // schedule_setup.
+  // schedule_setup. The request names the digest of the schedule as its
+  // owner reviewed it, and setup is refused, before the access token is
+  // converted, when the schedule has changed since.
   rpc SetUpSchedule(SetUpScheduleRequest) returns (SetUpScheduleResponse);
 
   // RevokeScheduleGrant revokes the grant of a schedule set up before, so its
@@ -291,8 +293,9 @@ message Schedule {
   ScheduleSpec spec = 1;
   // state is the durable firing state.
   ScheduleState state = 2;
-  // setup is whether the schedule is set up to act for its owner; absent on
-  // a server without the identity broker. Feature schedule_setup.
+  // setup is whether the schedule is set up to act for its owner; absent
+  // where schedule setup is unavailable: no identity broker, or schedule
+  // grants turned off. Feature schedule_setup.
   ScheduleSetupStatus setup = 3;
 }
 
@@ -318,6 +321,10 @@ message ScheduleSetupStatus {
   // present, usually because the owner had not connected their provider.
   // Set for set_up and expired.
   repeated string left_out = 3;
+  // digest is an opaque string naming the schedule's current run-defining
+  // fields, set in every state. Send it back as expected_digest when setting
+  // the schedule up; clients must not parse it.
+  string digest = 4;
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -361,7 +368,8 @@ message ScheduleFire {
   // and err says which; a manual fire gets FAILED_PRECONDITION with the code
   // schedule_needs_owner_action), or "schedule_ended" (the run did not start:
   // the schedule was deleted). It is an open string; a client treats an
-  // unknown value as unknown. Empty without an identity broker, for a fire
+  // unknown value as unknown. Empty where schedule grants are off (no
+  // identity broker, or schedule setup unavailable), for a fire
   // that failed before its run's broker session opened or for a reason other
   // than these, such as the broker being unavailable, and on fires recorded
   // before the field existed.
@@ -492,6 +500,10 @@ message ListFiresResponse {
 message SetUpScheduleRequest {
   // name is the schedule to set up.
   string name = 1 [(buf.validate.field).string.min_len = 1];
+  // expected_digest is the digest of the schedule as its owner reviewed it,
+  // from Schedule.setup.digest. Setup is refused with FAILED_PRECONDITION,
+  // without converting the access token, when the schedule has changed since.
+  string expected_digest = 2 [(buf.validate.field).string.min_len = 1];
 }
 
 // SetUpScheduleResponse reports the setup.

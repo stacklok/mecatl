@@ -68,7 +68,7 @@ func TestScheduledRunOpensFromItsSchedule(t *testing.T) {
 		{id: "fire-manual", manual: true, trigger: identitybroker.ScheduleTriggerManual},
 	} {
 		broker := newRecordingBroker()
-		svc := newIdentityBrokerService(t, broker, mockllm.New(mockllm.TextTurn("done")))
+		svc := newScheduleGrantService(t, broker, mockllm.New(mockllm.TextTurn("done")))
 		run := beginScheduledRun(t, svc, tc.id, nightly, tc.manual)
 		if got := run.Authority(); got != "" {
 			t.Fatalf("authority before the open = %q, want none", got)
@@ -107,7 +107,7 @@ func TestScheduledRunOpensFromItsSchedule(t *testing.T) {
 	digestOf := func(sched port.Schedule) identitybroker.ScheduleDigest {
 		t.Helper()
 		broker := newRecordingBroker()
-		svc := newIdentityBrokerService(t, broker, mockllm.New(mockllm.TextTurn("done")))
+		svc := newScheduleGrantService(t, broker, mockllm.New(mockllm.TextTurn("done")))
 		beginScheduledRun(t, svc, "fire-digest", sched, false)
 		sess := createScheduledSession(t.Context(), t, svc, "fire-digest")
 		if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
@@ -129,7 +129,7 @@ func TestScheduledRunOpensFromItsSchedule(t *testing.T) {
 // another owner does not start: a pairing bug, never another identity.
 func TestScheduledRunActsOnItsGrant(t *testing.T) {
 	t.Run("the schedule's owner", func(t *testing.T) {
-		svc := newIdentityBrokerService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mockllm.New(mockllm.TextTurn("done")))
+		svc := newScheduleGrantService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mockllm.New(mockllm.TextTurn("done")))
 		run := beginScheduledRun(t, svc, "fire-granted", setUpNightly(t), false)
 		sess := createScheduledSession(t.Context(), t, svc, "fire-granted")
 		if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
@@ -149,7 +149,7 @@ func TestScheduledRunActsOnItsGrant(t *testing.T) {
 	t.Run("another owner", func(t *testing.T) {
 		other := identitybroker.Owner{Issuer: brokerAlice.Issuer, Subject: "mallory-1"}
 		llm := mockllm.New(mockllm.TextTurn("must not run"))
-		svc := newIdentityBrokerService(t, grantingBroker{recordingBroker: newRecordingBroker(), granted: other}, llm)
+		svc := newScheduleGrantService(t, grantingBroker{recordingBroker: newRecordingBroker(), granted: other}, llm)
 		run := beginScheduledRun(t, svc, "fire-other-owner", setUpNightly(t), false)
 		sess := createScheduledSession(t.Context(), t, svc, "fire-other-owner")
 		if err := runScheduled(t.Context(), svc, sess.ID); !errors.Is(err, server.ErrIdentityBrokerSessionRefused) {
@@ -216,7 +216,7 @@ func TestScheduledRunFailsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			broker := newRecordingBroker()
 			llm := mockllm.New(mockllm.TextTurn("must not run"))
-			svc := newIdentityBrokerService(t, broker, llm)
+			svc := newScheduleGrantService(t, broker, llm)
 			sched := nightly
 			if tc.sched != nil {
 				sched = tc.sched(t)
@@ -249,7 +249,7 @@ func TestScheduledRunFailsClosed(t *testing.T) {
 func TestScheduledSessionWithoutARunDoesNotOpen(t *testing.T) {
 	broker := newRecordingBroker()
 	llm := mockllm.New(mockllm.TextTurn("must not run"))
-	svc := newIdentityBrokerService(t, broker, llm)
+	svc := newScheduleGrantService(t, broker, llm)
 	sess := createScheduledSession(t.Context(), t, svc, "fire-untracked")
 	if err := runScheduled(t.Context(), svc, sess.ID); !errors.Is(err, server.ErrFailedPrecondition) {
 		t.Fatalf("run = %v, want %v", err, server.ErrFailedPrecondition)
@@ -263,7 +263,7 @@ func TestScheduledSessionWithoutARunDoesNotOpen(t *testing.T) {
 // a digest version this build cannot compute does not run: it needs setup
 // again.
 func TestScheduledRunOfAnUnknownDigestVersion(t *testing.T) {
-	svc := newIdentityBrokerService(t, newRecordingBroker(), mockllm.New())
+	svc := newScheduleGrantService(t, newRecordingBroker(), mockllm.New())
 	sched := nightly
 	sched.Spec.Setup = port.ScheduleSetup{DigestVersion: "99", Digest: "recorded-at-setup"}
 	run, err := svc.BeginScheduledRun("fire-unknown-version", sched, false)
@@ -274,6 +274,34 @@ func TestScheduledRunOfAnUnknownDigestVersion(t *testing.T) {
 
 // TestScheduledRunWithoutTheIdentityBroker pins that a fire on a deployment
 // without the identity broker tracks nothing and reports no authority.
+// newScheduleGrantService is newIdentityBrokerService on a deployment that
+// can issue schedule grants, where scheduled runs open from their schedule.
+func newScheduleGrantService(t *testing.T, broker identitybroker.Service, llm *mockllm.Provider, configure ...func(*server.Config)) *server.Service {
+	t.Helper()
+	return newIdentityBrokerService(t, broker, llm, append([]func(*server.Config){func(cfg *server.Config) { cfg.ScheduleSetup.Enabled = true }}, configure...)...)
+}
+
+// TestScheduledRunWhereScheduleGrantsAreOff pins a deployment with an
+// identity broker that cannot issue schedule grants: its scheduled runs open
+// as before schedule grants, under the schedule's owner and naming no
+// schedule, even one the store records as set up.
+func TestScheduledRunWhereScheduleGrantsAreOff(t *testing.T) {
+	broker := newRecordingBroker()
+	svc := newIdentityBrokerService(t, broker, mockllm.New(mockllm.TextTurn("done")))
+	run := beginScheduledRun(t, svc, "fire-grants-off", setUpNightly(t), false)
+	sess := createScheduledSession(t.Context(), t, svc, "fire-grants-off")
+	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	reqs := broker.openRequests()
+	if len(reqs) != 1 || reqs[0].ScheduleID != "" || reqs[0].Trigger != "" || reqs[0].Owner != (identitybroker.Owner{Issuer: brokerAlice.Issuer, Subject: brokerAlice.Subject}) {
+		t.Fatalf("opens = %+v, want one as the schedule's owner naming no schedule", reqs)
+	}
+	if got := run.Authority(); got != "" {
+		t.Fatalf("authority = %q, want none", got)
+	}
+}
+
 func TestScheduledRunWithoutTheIdentityBroker(t *testing.T) {
 	svc := newIdentityBrokerService(t, nil, mockllm.New(mockllm.TextTurn("done")), func(cfg *server.Config) { cfg.IdentityBroker = nil })
 	run := beginScheduledRun(t, svc, "fire-no-broker", nightly, false)

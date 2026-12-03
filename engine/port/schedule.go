@@ -538,7 +538,7 @@ type ScheduleFire struct {
 	Err string
 	// Authority is what the fire's run acted on at the host's identity
 	// broker, or why it did not start: one of the FireAuthority values,
-	// empty when the host has no identity broker, for a fire that failed
+	// empty when the host issues no schedule grants, for a fire that failed
 	// before its run's broker session opened or for a reason none of them
 	// names, and on a record written before the field existed. A store keeps
 	// it as given.

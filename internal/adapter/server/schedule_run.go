@@ -53,17 +53,22 @@ type ScheduledRun struct {
 // opens it from sched's grant. sched is the schedule as the fire claimed it,
 // under its physical store name, and the run must run what it says: the
 // digest covers it. manual reports a run started by hand rather than by the
-// schedule's timer. Without an identity broker it tracks nothing. The
+// schedule's timer. Where schedule grants cannot be issued, without an
+// identity broker or with schedule setup off, it tracks nothing, and the
+// run's session opens as any session does. The
 // caller ends the run with End once the fire returns, after
 // EndScheduledRun. On an error it returns a run that is not tracked and
 // reports the fire's authority: a schedule set up under a digest version
 // this server does not compute fails with ErrScheduleNeedsOwnerAction.
 func (s *Service) BeginScheduledRun(id session.SessionID, sched port.Schedule, manual bool) (*ScheduledRun, error) {
 	run := &ScheduledRun{svc: s, id: id}
-	if s.cfg.IdentityBroker == nil {
+	if !s.scheduleGrantsOn() {
 		return run, nil
 	}
-	scheduleID, digest, err := scheduleBrokerKey(sched)
+	// The digest is under the version setup recorded, so a schedule set up
+	// under an older version is compared under that version; one never set
+	// up is under the current version.
+	scheduleID, digest, err := ScheduleGrantRef(sched, sched.Spec.Setup.DigestVersion)
 	if err != nil {
 		// A digest this build cannot compute, as under a version it does not
 		// know, can no longer be compared with the one set up: the schedule
@@ -101,30 +106,22 @@ func (r *ScheduledRun) Authority() port.FireAuthority {
 	return r.authority
 }
 
-// scheduleBrokerKey returns the broker's ID of sched, a stored schedule
-// under its physical store name, and its digest as it stands, under the
-// digest version its setup recorded, or the current one for a schedule
-// never set up.
-//
-// To collapse into #3118's scheduleBrokerKey (its review finding 9), which
-// setup, revocation, deletion, and status share.
-func scheduleBrokerKey(sched port.Schedule) (string, identitybroker.ScheduleDigest, error) {
-	version := sched.Spec.Setup.DigestVersion
-	if version == "" {
-		version = ScheduleDigestVersion
-	}
-	digest, err := scheduleDigest(sched.Spec, version)
-	return scheduleGrantID(sched.Spec.Name, sched.Spec.CreatedAt), digest, err
+// scheduleGrantsOn reports that this deployment can issue schedule grants,
+// so each scheduled run opens from its schedule. Elsewhere scheduled runs
+// open as they did before schedule grants, as any session does.
+func (s *Service) scheduleGrantsOn() bool {
+	return s.cfg.IdentityBroker != nil && s.cfg.ScheduleSetup.Enabled
 }
 
 // scheduledRunFor returns the run tracked for sess, nil for a session that
-// is not scheduled. A scheduled session runs only as a fire's run, which the
+// is not scheduled or where schedule grants are off (scheduleGrantsOn). A
+// scheduled session runs only as a fire's run, which the
 // fire tracks before it creates the session, so one with no run tracked
 // fails closed (ErrFailedPrecondition): opening its broker session without
 // the schedule would act without the schedule's checks. That is the case of
 // a scheduled run resumed after its fire ended, as after a restart.
 func (s *Service) scheduledRunFor(sess *session.Session) (*ScheduledRun, error) {
-	if sess.Kind != session.SessionKindScheduled {
+	if sess.Kind != session.SessionKindScheduled || !s.scheduleGrantsOn() {
 		return nil, nil
 	}
 	if run := s.scheduledRuns.get(sess.ID); run != nil {

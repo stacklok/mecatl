@@ -255,7 +255,8 @@ func TestDurableSessionWritesUseSanctionedWrappers(t *testing.T) {
 		"persistNewSession": true, "saveSession": true, "persistTitle": true, "deleteSessionFamily": true, "appendEvent": true,
 		// Schedule records are a distinct caller-owned family, not a session family;
 		// naming the sanctioned seams keeps schedule_manager.go inside this scan.
-		"CreateSchedule": true, "UpdateSchedule": true, "DeleteSchedule": true, "recordScheduleSetup": true,
+		"CreateSchedule": true, "UpdateSchedule": true, "DeleteSchedule": true, "beginScheduleDelete": true,
+		"recordScheduleSetup": true,
 	}
 	files := make(map[string]*ast.File)
 	fset := token.NewFileSet()

@@ -397,7 +397,7 @@ func TestIdentityBrokerOpensOnCreate(t *testing.T) {
 
 func TestIdentityBrokerOpensScheduledSessionsForTheScheduleOwner(t *testing.T) {
 	broker := newRecordingBroker()
-	svc := newIdentityBrokerService(t, broker, mockllm.New())
+	svc := newScheduleGrantService(t, broker, mockllm.New())
 	// The scheduler creates fires with the schedule's captured owner, not its
 	// own system principal. A fire's broker session opens at its run's entry,
 	// from its schedule.

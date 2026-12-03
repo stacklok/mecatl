@@ -43,6 +43,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +134,62 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		}
 		if again.Spec.Owner == nil || again.Spec.Owner.Subject != "alice" {
 			t.Errorf("mutating a loaded Spec.Owner changed the stored record: %+v", again.Spec.Owner)
+		}
+	})
+
+	t.Run("save/load/list round-trips the setup record", func(t *testing.T) {
+		// Setup is host metadata the store only carries: a store that drops
+		// it makes a set-up schedule read as never set up.
+		zone := time.FixedZone("UTC+5:30", 5*3600+30*60)
+		cases := map[string]port.ScheduleSetup{
+			"set up": {
+				Horizon:       time.Date(2031, 3, 4, 5, 6, 7, 123456789, zone),
+				DigestVersion: "1",
+				Digest:        "sha256:abc123",
+				LeftOut:       []string{"alpha", "beta"},
+			},
+			"revoked": {Revoked: true},
+		}
+		for label, setup := range cases {
+			s := newStore(t)
+			name := "conf-sched-setup-" + strings.ReplaceAll(label, " ", "-")
+			in := port.Schedule{
+				Spec: port.ScheduleSpec{
+					Name:      name,
+					Prompt:    "p",
+					Trigger:   port.TriggerSpec{Cron: sampleCron},
+					CreatedAt: time.Unix(1_700_000_000, 0),
+					Setup:     setup,
+				},
+				State: port.ScheduleState{NextFireAt: time.Unix(1_700_000_060, 0), Enabled: true},
+			}
+			if err := s.Save(ctx, in); err != nil {
+				t.Fatalf("%s: Save: %v", label, err)
+			}
+			got, err := s.Load(ctx, name)
+			if err != nil {
+				t.Fatalf("%s: Load: %v", label, err)
+			}
+			assertScheduleEqual(t, label+" Load", got, in)
+			listed, err := s.List(ctx)
+			if err != nil {
+				t.Fatalf("%s: List: %v", label, err)
+			}
+			if len(listed) != 1 {
+				t.Fatalf("%s: List returned %d schedules, want 1", label, len(listed))
+			}
+			assertScheduleEqual(t, label+" List", listed[0], in)
+
+			// LeftOut is a slice: a returned record must not alias the store's.
+			if len(got.Spec.Setup.LeftOut) > 0 {
+				got.Spec.Setup.LeftOut[0] = "mallory"
+				listed[0].Spec.Setup.LeftOut[1] = "mallory"
+				again, err := s.Load(ctx, name)
+				if err != nil {
+					t.Fatalf("%s: Load (isolation): %v", label, err)
+				}
+				assertScheduleEqual(t, label+" after mutating returned LeftOut", again, in)
+			}
 		}
 	})
 
@@ -1783,6 +1841,15 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 	})
 }
 
+// equalSetup compares two setup records; Horizon is compared as an instant.
+func equalSetup(a, b port.ScheduleSetup) bool {
+	return a.Horizon.Equal(b.Horizon) &&
+		a.DigestVersion == b.DigestVersion &&
+		a.Digest == b.Digest &&
+		a.Revoked == b.Revoked &&
+		slices.Equal(a.LeftOut, b.LeftOut)
+}
+
 // assertScheduleEqual compares the spec + state fields the suite cares about
 // (it does NOT reach into adapter-internal layout — only the port value object).
 func assertScheduleEqual(t *testing.T, label string, got, want port.Schedule) {
@@ -1804,6 +1871,9 @@ func assertScheduleEqual(t *testing.T, label string, got, want port.Schedule) {
 	}
 	if got.Spec.PlacementOwned != want.Spec.PlacementOwned {
 		t.Errorf("%s: Spec.PlacementOwned = %v, want %v", label, got.Spec.PlacementOwned, want.Spec.PlacementOwned)
+	}
+	if !equalSetup(got.Spec.Setup, want.Spec.Setup) {
+		t.Errorf("%s: Spec.Setup = %+v, want %+v", label, got.Spec.Setup, want.Spec.Setup)
 	}
 	if got.Spec.MaxFires != want.Spec.MaxFires {
 		t.Errorf("%s: Spec.MaxFires = %d, want %d", label, got.Spec.MaxFires, want.Spec.MaxFires)

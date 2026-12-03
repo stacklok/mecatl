@@ -385,6 +385,10 @@ type identityBrokerParts struct {
 	// as1Trust is the AS-1 the AS-2 the MCP broker sets up for gatewayEntry
 	// trusts (IdentityBrokerAS1.AS2Trust); nil trusts none.
 	as1Trust *as1Trust
+	// scheduleGrants reports that schedule grants can be issued: the broker is
+	// built with an AS-1 that does not turn them off. It is set where the
+	// broker's option for that is decided.
+	scheduleGrants bool
 	// scheduleGrantMaxLifetime is the hosted AS-1's maximum for schedule
 	// grants (schedule_grant_max_lifetime), the horizon a schedule setup asks
 	// for; zero when AS-1 is not hosted, or issues none.
@@ -713,6 +717,9 @@ type identityBroker struct {
 	// as1Trust is the AS-1 the entry's AS-2 trusts; nil without an entry or
 	// trust.
 	as1Trust *as1Trust
+	// scheduleGrants reports that the broker was built with an AS-1 that does
+	// not turn schedule grants off.
+	scheduleGrants bool
 }
 
 // parts returns the identity broker's parts that b holds; the caller adds
@@ -721,7 +728,7 @@ func (b identityBroker) parts() identityBrokerParts {
 	return identityBrokerParts{
 		client: b.client, clientKeySetFile: b.clientKeySetFile, core: b.core, definitions: b.definitions,
 		audit: b.closeAudit, reopenAudit: b.reopenAudit, apiAudit: b.apiAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
-		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust,
+		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust, scheduleGrants: b.scheduleGrants,
 	}
 }
 
@@ -828,6 +835,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		}),
 		identitybroker.WithAgentIssuerFallbacks(file.Keys.AgentIssuerFallbacks...),
 	}
+	scheduleGrants := false
 	if as1 != nil {
 		if client == nil {
 			return identityBroker{}, errNoBrokerClientKey
@@ -842,7 +850,8 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		if as1.Now != nil {
 			opts = append(opts, identitybroker.WithClock(as1.Now))
 		}
-		if as1.NoScheduleGrants {
+		scheduleGrants = !as1.NoScheduleGrants
+		if !scheduleGrants {
 			opts = append(opts, identitybroker.WithoutScheduleGrants())
 		}
 		if gatewayServers != nil {
@@ -863,6 +872,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		core: core, definitions: definitions, client: client, clientKeySetFile: file.BrokerClientKeySetFile,
 		closeAudit: audit.close, reopenAudit: audit.reopen, apiAudit: apiAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
 		as2RequestTimeout: file.Limits.AS2RequestTimeout, as1Trust: trust,
+		scheduleGrants: scheduleGrants,
 	}, nil
 }
 

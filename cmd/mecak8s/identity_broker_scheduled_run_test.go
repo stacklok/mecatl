@@ -105,7 +105,9 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	}
 	setUp := func() {
 		t.Helper()
-		if status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", fresh(), ""); status != http.StatusOK || !strings.Contains(body, `"set_up"`) {
+		// Setup names the version Alice reviewed, as a client does.
+		digest := readScheduleSetup(t, g, "nightly").Digest
+		if status, body := apiCall(t, http.MethodPost, schedules+"/nightly/setup", fresh(), `{"expected_digest":"`+digest+`"}`); status != http.StatusOK || !strings.Contains(body, `"set_up"`) {
 			t.Fatalf("setup: status %d: %s", status, body)
 		}
 	}

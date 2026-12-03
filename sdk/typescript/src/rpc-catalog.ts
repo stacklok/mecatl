@@ -1349,7 +1349,7 @@ const rpcCatalogRows = [
     shape: "unary",
     backingService: "SetUpSchedule",
     grpc: grpc(ScheduleService.method.setUpSchedule),
-    http: http("POST", "/v1/schedules/{name}/setup", ["name=name"], [], "none", "json"),
+    http: http("POST", "/v1/schedules/{name}/setup", ["name=name"], [], "json", "json"),
   }),
   rpc({
     key: "ScheduleService.RevokeScheduleGrant",

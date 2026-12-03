@@ -112,9 +112,23 @@ succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
 fails, refresh your token and set the schedule up again; you don't need to
 create it again.
 
+Setup also names the version of the schedule its owner reviewed. Reading a
+schedule returns `setup.digest`, an opaque string that clients must not parse.
+Send it back as `expected_digest`, which is required; a missing one is a `400`
+(`INVALID_ARGUMENT`). If the schedule changed since it was read, setup is
+refused with `412` (`FAILED_PRECONDITION`) before the access token is used, so
+the token is not spent. Read the schedule again, show its owner the new
+version, and set it up again. The digest guards against the schedule changing
+between the read and the setup. It is not a credential.
+
 ```sh
+DIGEST=$(curl -s https://<MECAK8S_HOST>/v1/schedules/nightly-report \
+  -H "authorization: Bearer <ACCESS_TOKEN>" | jq -r '.setup.digest')
+
 curl -X POST https://<MECAK8S_HOST>/v1/schedules/nightly-report/setup \
-  -H "authorization: Bearer <FRESH_ACCESS_TOKEN>"
+  -H "authorization: Bearer <FRESH_ACCESS_TOKEN>" \
+  -H "content-type: application/json" \
+  -d "{\"expected_digest\": \"$DIGEST\"}"
 ```
 
 The response reports the schedule as `set_up`, the grant's `horizon`, and
@@ -135,16 +149,20 @@ Every schedule read carries a `setup` status:
 |`ended`|The identity broker ended the grant because the schedule was deleted.|
 
 Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
-`RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule also
-ends its grant.
+`RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through
+the API or the agent's `Schedule` tool, also ends its grant at the identity
+broker where schedule setup is available. There, while the broker is unreachable,
+the delete is refused with an error and can be retried safely. Elsewhere, delete
+does not involve the broker.
 
 The horizon is the identity broker's
 [`schedule_grant_max_lifetime`](/operating/mecak8s/identity-and-client-access.md#lifetimes-clock-skew-and-timeouts):
 the longest a schedule set up once can run unattended before you set it up
 again. Setup always asks for that maximum. Without it, which is the default,
+or without the identity broker, schedule reads carry no `setup` status and
 setup fails with `schedule_setup_unavailable`. Clients can check for the
 `schedule_setup` feature in the server's compatibility information before
-offering setup.
+offering setup; it is advertised only where setup can work.
 
 Each run of a set-up schedule, whether its trigger or a manual fire started it,
 acts on the grant at the MCP gateway as you, subagents included. In plan mode, a
@@ -163,6 +181,10 @@ acted on:
 A run that does not start fails its fire. A manual fire of it returns `412` for
 `needs_owner_action` and `404` for `schedule_ended`. An earlier grant never
 authorizes a changed schedule's run.
+
+Where schedule setup is unavailable, runs don't use schedule grants: each one
+opens at the identity broker like any other session, and its fire record has no
+`authority`.
 
 ## Manage schedules in Studio
 
