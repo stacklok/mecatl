@@ -223,6 +223,16 @@ func mustOpen(t *testing.T, svc identitybroker.Service, req identitybroker.OpenS
 	return s
 }
 
+// SameSession reports whether a and b are the same view of a session: equal
+// fields, with Tools compared by content, as each view holds its own.
+func SameSession(a, b identitybroker.Session) bool {
+	if (a.Tools == nil) != (b.Tools == nil) || a.Tools != nil && a.Tools.String() != b.Tools.String() {
+		return false
+	}
+	a.Tools, b.Tools = nil, nil
+	return a == b
+}
+
 func mustClose(t *testing.T, svc identitybroker.Service, id string) {
 	t.Helper()
 	err := svc.CloseSession(context.Background(), identitybroker.CloseSessionRequest{SessionID: id, Reason: identitybroker.ReasonSessionClosed})

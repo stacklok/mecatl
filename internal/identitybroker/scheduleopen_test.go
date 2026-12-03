@@ -131,7 +131,7 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 
 			// A repeated open returns the run's session as it is.
 			again, err := openRun(f.b, testSchedule, alice)
-			if err != nil || again != s || f.called().conversions != before.conversions+1 {
+			if err != nil || !conformance.SameSession(again, s) || f.called().conversions != before.conversions+1 {
 				t.Fatalf("repeated open = %+v, %v; want the same session and no exchange", again, err)
 			}
 			if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {
@@ -141,7 +141,7 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			// the run's session as it was.
 			_, err = openRunDigest(f.b, testSchedule, alice, editedDigest)
 			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
-			if again, err := openRun(f.b, testSchedule, alice); err != nil || again != s {
+			if again, err := openRun(f.b, testSchedule, alice); err != nil || !conformance.SameSession(again, s) {
 				t.Fatalf("open after the refused one = %+v, %v; want the run's session", again, err)
 			}
 			// Neither a user's open nor another schedule's opens the run's
@@ -160,6 +160,28 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 				t.Fatal("the closed run's session still holds its refresh token")
 			}
 		})
+	}
+}
+
+// TestScheduledRunToolsAreTheCallersOwn: each view of a run's session holds
+// its own tool list, so a caller replacing one changes no later view.
+func TestScheduledRunToolsAreTheCallersOwn(t *testing.T) {
+	f := newScheduleFixture(t)
+	alice := f.owner(identityharness.Alice)
+	f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+	s, err := openRun(f.b, testSchedule, alice)
+	if err != nil || s.Tools == nil {
+		t.Fatalf("OpenSession = %+v, %v; want a run with a tool list", s, err)
+	}
+	want := s.Tools.String()
+	*s.Tools = identitybroker.ToolList{}
+	again, err := openRun(f.b, testSchedule, alice)
+	if err != nil || again.Tools == nil || again.Tools.String() != want {
+		t.Fatalf("repeated open = %+v, %v; want tools %q", again, err, want)
+	}
+	*again.Tools = identitybroker.ToolList{}
+	if found, ok := findSession(t, f.b, runHost); !ok || found.Tools == nil || found.Tools.String() != want {
+		t.Fatalf("FindSession = %+v, %v; want tools %q", found, ok, want)
 	}
 }
 
@@ -544,7 +566,7 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	// Opening it again returns the same session.
 	exchanged := f.called().conversions
 	again, err := f.openSetup(setup.SetupID, alice)
-	if err != nil || again != s || f.called().conversions != exchanged {
+	if err != nil || !conformance.SameSession(again, s) || f.called().conversions != exchanged {
 		t.Fatalf("second open = %+v, %v; want the same session %+v and no exchange", again, err, s)
 	}
 	if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {

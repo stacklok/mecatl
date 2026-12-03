@@ -539,6 +539,12 @@ func (t *sessionTable) pairNewLocked(workload Workload, req OpenSessionRequest, 
 func (t *sessionTable) viewLocked(s *brokerSession) Session {
 	view := s.Session
 	view.HoldsRefreshToken = s.closed == "" && s.grant != nil && !t.pastHardExpiry(s.grant)
+	if view.Tools != nil {
+		// Each caller gets its own, so none can change the broker's. A
+		// ToolList is immutable, so a shallow copy suffices.
+		tools := *view.Tools
+		view.Tools = &tools
+	}
 	return view
 }
 

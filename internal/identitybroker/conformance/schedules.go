@@ -159,7 +159,7 @@ func unsetScheduleRun(t *testing.T, svc identitybroker.Service) {
 	call.Credential = reg.Credential
 	_, err = svc.AuthorizeCall(ctx, call)
 	wantError(t, "AuthorizeCall", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant)
-	if again := mustOpen(t, svc, runRequest(scheduleID, alice)); again != s {
+	if again := mustOpen(t, svc, runRequest(scheduleID, alice)); !SameSession(again, s) {
 		t.Fatalf("repeated open = %+v, want %+v", again, s)
 	}
 	// A user's session and another schedule's run are not the run's.
