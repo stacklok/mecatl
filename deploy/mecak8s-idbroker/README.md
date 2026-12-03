@@ -81,6 +81,30 @@ AS-2's link for that provider alone,
 The steps `up` runs are tasks of their own: `kind-setup`, `hosts-add`,
 `login`, `gateway-connect`, and `connect`.
 
+## Use GitHub instead of the demo server
+
+With `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` exported,
+`kind-setup` (and `up`) layers `github-values.yaml`: the embedded gateway
+fronts GitHub's remote MCP server (`https://api.githubcopilot.com/mcp/`) as
+the `github` server, and `mecak8s` loads the agent definitions in
+`agents/` (the read-only `repo-reviewer`) for both the harness and the
+identity broker.
+
+1. Register a GitHub OAuth App with the callback URL
+   `https://mecak8s-mecak8s.mecatl-idbroker.svc.cluster.local:18091/v1/mcp/broker/oauth/callback`.
+   An organization with OAuth App access restrictions must approve the app
+   before it can read that organization's private repositories.
+2. Export both values and run `task mecak8s-idbroker:up`. The secret reaches
+   the cluster only as the `github-oauth-client` Secret, from standard input.
+3. `up` opens the connect link (`gateway-connect`): approve AS-2's consent
+   and authorize the GitHub OAuth App.
+4. In `mecatui`, ask the agent to have `repo-reviewer` review a repository.
+
+`repo-reviewer`'s limit is the `github` server minus the tools its
+`disallowedTools` names, so a write tool it does not name is allowed. After
+editing `agents/`, run `task mecak8s-idbroker:agents-refresh`; the restart
+signs everyone out of AS-1.
+
 ## Names and ports
 
 `hosts-add` aliases two names to `127.0.0.1`, marked `# mecatl-idbroker`;

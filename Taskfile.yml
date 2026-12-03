@@ -40,6 +40,9 @@ includes:
   mecak8s-idbroker:
     taskfile: deploy/mecak8s-idbroker/Taskfile.yml
     dir: .
+  agent-identity-demo:
+    taskfile: deploy/agent-identity-demo/Taskfile.yml
+    dir: .
 
 vars:
   # Resolve the checkout workspace in Task's directory, independent of ROOT_DIR.

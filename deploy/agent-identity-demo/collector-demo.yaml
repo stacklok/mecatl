@@ -1,0 +1,40 @@
+# Demo only (README.md). The reference collector's settings
+# (deploy/mecak8s-audit-collector/settings.example.yaml) for the
+# mecatl-idbroker profile and this demo's in-cluster store, and the egress the
+# store needs: the reference NetworkPolicy allows only HTTPS on 443. The store
+# credential, Secret mecatl-audit-collector-store, is created by the Taskfile.
+# AUDIT_UPLOAD_TIMEOUT is short so records reach the store within seconds.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mecatl-audit-collector-settings
+  namespace: mecatl-audit
+data:
+  MECAK8S_FULLNAME: mecak8s-mecak8s
+  MECAK8S_NAMESPACE: mecatl-idbroker
+  AUDIT_SESSION_BUCKET: mecatl-audit-session
+  AUDIT_STANDARD_BUCKET: mecatl-audit-standard
+  AUDIT_STORE_REGION: us-east-1
+  AUDIT_STORE_ENDPOINT: http://audit-store.mecatl-audit-store.svc.cluster.local:8333
+  AUDIT_STORE_TLS: "off"
+  AUDIT_UPLOAD_TIMEOUT: 5s
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mecatl-audit-collector-demo-store
+  namespace: mecatl-audit
+  labels:
+    app.kubernetes.io/part-of: agent-identity-demo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mecatl-audit-collector
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mecatl-audit-store
+      ports:
+        - {protocol: TCP, port: 8333}

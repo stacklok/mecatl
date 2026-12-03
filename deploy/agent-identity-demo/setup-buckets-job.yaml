@@ -1,0 +1,57 @@
+# Demo only (README.md). Creates the two audit buckets with object lock and a
+# default COMPLIANCE retention (session 2 days, standard 1 day) with the
+# store's admin credential, Secret audit-store-admin, which the Taskfile
+# creates. It runs beside the store, so the admin credential never leaves the
+# store's namespace. A Job is immutable: the Taskfile deletes it before
+# applying it again; creating the buckets again is a no-op.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setup-buckets
+  namespace: mecatl-audit-store
+  labels:
+    app.kubernetes.io/name: setup-buckets
+    app.kubernetes.io/part-of: agent-identity-demo
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: setup-buckets
+        app.kubernetes.io/part-of: agent-identity-demo
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup-buckets
+          image: ko.local/agent-identity-lineageview:demo
+          imagePullPolicy: IfNotPresent
+          args: ["setup-buckets"]
+          env:
+            - {name: S3_ENDPOINT, value: "http://audit-store.mecatl-audit-store.svc.cluster.local:8333"}
+            - {name: S3_REGION, value: us-east-1}
+            - {name: AUDIT_SESSION_BUCKET, value: mecatl-audit-session}
+            - {name: AUDIT_STANDARD_BUCKET, value: mecatl-audit-standard}
+            - {name: AUDIT_SESSION_RETENTION_DAYS, value: "2"}
+            - {name: AUDIT_STANDARD_RETENTION_DAYS, value: "1"}
+          envFrom:
+            - secretRef:
+                name: audit-store-admin
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi

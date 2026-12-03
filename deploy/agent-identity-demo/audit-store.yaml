@@ -1,0 +1,84 @@
+# Demo only (README.md). The audit store: SeaweedFS 4.52 (Apache-2.0) serving
+# S3 with object lock on port 8333, as e2e/k8s/idbroker/audit_store_test.go
+# runs it. Its identities (admin, collector, investigator) come from the
+# Secret audit-store, which the Taskfile creates; data is an emptyDir, so the
+# records live as long as the pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit-store
+  namespace: mecatl-audit-store
+  labels:
+    app.kubernetes.io/name: audit-store
+    app.kubernetes.io/part-of: agent-identity-demo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: audit-store
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: audit-store
+        app.kubernetes.io/part-of: agent-identity-demo
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:4.52@sha256:57877e32bb90073b37dc109b438ba66e84fd5ed9ced5f5c04f56444ef243ce59
+          imagePullPolicy: IfNotPresent
+          args: ["server", "-ip.bind=0.0.0.0", "-dir=/data", "-master.volumeSizeLimitMB=64", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+          ports:
+            - name: s3
+              containerPort: 8333
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: identities, mountPath: /etc/seaweedfs, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - name: identities
+          secret:
+            secretName: audit-store
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit-store
+  namespace: mecatl-audit-store
+  labels:
+    app.kubernetes.io/name: audit-store
+    app.kubernetes.io/part-of: agent-identity-demo
+spec:
+  selector:
+    app.kubernetes.io/name: audit-store
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3

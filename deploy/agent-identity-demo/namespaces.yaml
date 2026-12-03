@@ -1,0 +1,22 @@
+# Demo only (README.md). The two namespaces this demo owns besides the
+# reference collector's mecatl-audit, which collector.yaml creates. They are
+# applied before the Secrets their pods mount, so the pods start at once.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mecatl-audit-store
+  labels:
+    app.kubernetes.io/part-of: agent-identity-demo
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-identity-demo
+  labels:
+    app.kubernetes.io/part-of: agent-identity-demo
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
