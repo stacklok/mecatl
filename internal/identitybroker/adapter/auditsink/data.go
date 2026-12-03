@@ -90,6 +90,7 @@ type scheduleJS struct {
 	ToolList    string      `json:"tool_list,omitempty"`
 	Horizon     *time.Time  `json:"horizon,omitempty"`
 	GrantRecord string      `json:"grant_record,omitempty"`
+	SourceJTI   string      `json:"source_jti,omitempty"`
 }
 
 // scheduleSetupData is a schedule's setup or renewal record. Renewal is
@@ -143,6 +144,7 @@ type scheduleRevokedData struct {
 	ScheduleID   string `json:"schedule_id"`
 	Deleted      bool   `json:"deleted"`
 	GrantRecord  string `json:"grant_record,omitempty"`
+	SourceJTI    string `json:"source_jti,omitempty"`
 	PendingSetup string `json:"pending_setup_id,omitempty"`
 	PendingJTI   string `json:"pending_source_jti,omitempty"`
 }
@@ -345,6 +347,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
 				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
 				Ceiling: sc.Ceiling, ToolList: sc.Tools, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
+				SourceJTI: sc.SourceJTI,
 			}
 		}
 		v = od
@@ -407,7 +410,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
-		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}

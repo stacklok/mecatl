@@ -322,7 +322,7 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, now, func(s *scheduleState) error {
 		rec.Owner = s.owner
 		if g := s.grant; g != nil {
-			rec.GrantRecord, rec.User = g.record, g.user
+			rec.GrantRecord, rec.User, rec.SourceJTI = g.record, g.user, g.sourceJTI
 		}
 		if s.pending != nil {
 			rec.PendingSetup, rec.PendingSourceJTI = s.pending.id, s.pending.grant.sourceJTI

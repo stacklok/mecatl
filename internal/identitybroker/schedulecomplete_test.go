@@ -307,7 +307,7 @@ func TestRevokeScheduleIsRecorded(t *testing.T) {
 	f := newScheduleFixture(t)
 	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
 	renewal := f.mustBegin(t, identityharness.Alice)
-	_, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	stored, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
 	f.revoke(t, true)
 	f.sink.wait()
 	revs := f.sink.ScheduleRevocations()
@@ -316,7 +316,8 @@ func TestRevokeScheduleIsRecorded(t *testing.T) {
 	}
 	rec := revs[0]
 	if rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule || !rec.Deleted ||
-		rec.Owner != f.owner(identityharness.Alice) || rec.GrantRecord != done.Record || rec.PendingSetup != renewal.SetupID || rec.PendingSourceJTI != pending.SourceJTI {
+		rec.Owner != f.owner(identityharness.Alice) || rec.GrantRecord != done.Record || rec.SourceJTI == "" || rec.SourceJTI != stored.SourceJTI ||
+		rec.PendingSetup != renewal.SetupID || rec.PendingSourceJTI != pending.SourceJTI {
 		t.Fatalf("revocation record %+v, want the deletion of the stored grant %s and the pending renewal", rec, done.Record)
 	}
 	if p := rec.Subjects()[identitybroker.SubjectOwnerID].Provenance; p != identitybroker.ProvenanceFromRecord(done.Record) {

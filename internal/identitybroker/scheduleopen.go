@@ -35,6 +35,8 @@ type sessionSchedule struct {
 	// grantRecord is the AuditID of the schedule's setup or renewal record
 	// that stored the grant; empty for a setup's session.
 	grantRecord string
+	// sourceJTI is the jti of the access token the grant was converted from.
+	sourceJTI string
 }
 
 // runCeiling returns the ceiling that bounds every instance in s, the
@@ -74,7 +76,7 @@ func (s *brokerSession) scheduleConsent() *ScheduleConsent {
 	sc := s.schedule
 	c := &ScheduleConsent{
 		ScheduleID: s.ScheduleID, SetupID: s.SetupID, Owner: sc.owner,
-		Definition: sc.definition, Horizon: sc.horizon, GrantRecord: sc.grantRecord,
+		Definition: sc.definition, Horizon: sc.horizon, GrantRecord: sc.grantRecord, SourceJTI: sc.sourceJTI,
 	}
 	if ceiling, ok := s.runCeiling(); ok {
 		c.Ceiling, c.Tools = ceiling.String(), sc.tools.String()
@@ -141,7 +143,9 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		rec.Kind, rec.Schedule = OpenScheduleNoGrant, s.scheduleConsent()
 		return s, nil, nil
 	}
-	*s.schedule = sessionSchedule{owner: st.owner, granted: true, definition: g.definition, horizon: g.horizon, grantRecord: g.record}
+	*s.schedule = sessionSchedule{
+		owner: st.owner, granted: true, definition: g.definition, horizon: g.horizon, grantRecord: g.record, sourceJTI: g.sourceJTI,
+	}
 	sent := ExchangeGrant{Type: ExchangeGrantType, IssuableTokenTypes: []string{TokenTypeIDJAG}}
 	if req.SetupID == "" {
 		s.schedule.ceiling, s.schedule.tools, s.schedule.digest = g.ceiling, g.tools, g.digest

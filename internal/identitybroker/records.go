@@ -287,6 +287,10 @@ type ScheduleConsent struct {
 	// record, which verified Owner; empty for a setup's session, or while
 	// the schedule has none.
 	GrantRecord string
+	// SourceJTI is the jti of the access token the schedule's grant was
+	// converted from, which joins the session to AS-1's conversion record;
+	// empty when the session was opened from no grant.
+	SourceJTI string
 }
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
@@ -504,9 +508,12 @@ type ScheduleRevokedRecord struct {
 	// nothing for it.
 	Owner Owner
 	// GrantRecord is the setup or renewal record of the stored grant
-	// dropped, and User that grant's user; empty when none was dropped.
+	// dropped, User that grant's user, and SourceJTI the jti of the access
+	// token it was converted from, which joins the revocation to AS-1's
+	// conversion record; empty when none was dropped.
 	GrantRecord string
 	User        User
+	SourceJTI   string
 	// PendingSetup is the setup ID of a pending setup dropped, and
 	// PendingSourceJTI the jti of the access token its begin converted,
 	// which joins the drop to AS-1's conversion record; empty when none was

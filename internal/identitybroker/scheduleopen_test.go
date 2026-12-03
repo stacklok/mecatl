@@ -116,6 +116,7 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			want := identitybroker.ScheduleConsent{
 				ScheduleID: testSchedule, Owner: alice, Definition: conformance.MainDefinition,
 				Ceiling: githubOnly.String(), Tools: "github=" + listedTool, Horizon: stored.Horizon, GrantRecord: setupRecord,
+				SourceJTI: stored.SourceJTI,
 			}
 			if s.Tools == nil || s.Tools.String() != want.Tools {
 				t.Fatalf("session tools %v, want the schedule's tool list %s", s.Tools, want.Tools)
@@ -573,6 +574,7 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	rec := opens[len(opens)-1]
 	want := identitybroker.ScheduleConsent{
 		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: alice, Definition: conformance.MainDefinition, Horizon: pending.Horizon,
+		SourceJTI: pending.SourceJTI,
 	}
 	if rec.Kind != identitybroker.OpenSchedule || rec.Schedule == nil || *rec.Schedule != want || rec.HostSessionID != s.HostSessionID {
 		t.Fatalf("open record %+v (schedule %+v), want setup's session with %+v", rec, rec.Schedule, want)

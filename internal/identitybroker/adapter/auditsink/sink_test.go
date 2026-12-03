@@ -91,7 +91,7 @@ func samples() []ib.Record {
 		scheduleSetup(),
 		&ib.ScheduleRevokedRecord{
 			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true,
-			Owner: owner, GrantRecord: "rec_renewal", User: user, PendingSetup: "su_2", PendingSourceJTI: "jti-2",
+			Owner: owner, GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", PendingSetup: "su_2", PendingSourceJTI: "jti-2",
 		},
 	}
 }
@@ -464,7 +464,7 @@ var dataKeys = map[string][]string{
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
 	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
-	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "pending_setup_id", "pending_source_jti"},
+	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "source_jti", "pending_setup_id", "pending_source_jti"},
 }
 
 // targetTypes are the types whose events may carry a Target.
@@ -553,6 +553,7 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 				ScheduleID: "sch-nightly-7", SetupID: setupID, Owner: owner,
 				Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
 				Ceiling:    "github", Tools: "github=create_issue", Horizon: at.Add(48 * time.Hour), GrantRecord: "rec_setup",
+				SourceJTI: "jti-setup",
 			},
 		}
 		ev, err := auditsink.Event(rec, origin)
@@ -565,14 +566,14 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 		if err := json.Unmarshal(*ev.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "tool_list", "horizon", "grant_record"}
+		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "tool_list", "horizon", "grant_record", "source_jti"}
 		if setupID != "" {
 			want = append(want, "setup_id")
 		}
 		if got := slices.Sorted(maps.Keys(data.Schedule)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("schedule keys %v, want %v", got, want)
 		}
-		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["ceiling"] != "github" || data.Schedule["tool_list"] != "github=create_issue" {
+		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["source_jti"] != "jti-setup" || data.Schedule["ceiling"] != "github" || data.Schedule["tool_list"] != "github=create_issue" {
 			t.Errorf("schedule %v", data.Schedule)
 		}
 		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
@@ -678,6 +679,13 @@ func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
 	}
 	if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectOwnerID] != "record:rec_renewal" {
 		t.Errorf("revocation owner marked %q, want the grant record", p[ib.SubjectOwnerID])
+	}
+	var revoked map[string]any
+	if err := json.Unmarshal(*ev.Data, &revoked); err != nil {
+		t.Fatal(err)
+	}
+	if revoked["grant_record"] != "rec_renewal" || revoked["source_jti"] != "jti-1" || revoked["pending_source_jti"] != "jti-2" {
+		t.Errorf("revocation data %v, want the dropped grant's record and source jti and the pending setup's jti", revoked)
 	}
 }
 
