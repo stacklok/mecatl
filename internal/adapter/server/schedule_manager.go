@@ -468,6 +468,8 @@ func (m *scheduleManager) CreateSchedule(ctx context.Context, spec port.Schedule
 	// from the load validateScheduleSpec ALREADY did, so a sweep deleting the
 	// origin between the two reads cannot silently produce an ownerless schedule.
 	spec.Owner = captureScheduleOwner(ctx, spec, originOwner)
+	// A new schedule has no grant: only its owner's setup records one.
+	spec.Setup = port.ScheduleSetup{}
 	// Compute the first NextFireAt. A cron trigger's next fire was ALREADY
 	// computed by validateScheduleSpec (it must parse the expression to
 	// validate the grammar, so that parse is reused here rather than calling
@@ -882,6 +884,9 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 	spec.PlacementScope = existing.Spec.PlacementScope
 	spec.PlacementOwned = existing.Spec.PlacementOwned
 	spec.Profile = existing.Spec.Profile
+	// The setup record is the host's, never the caller's; it is carried
+	// forward below unless the update changes what a run does.
+	spec.Setup = port.ScheduleSetup{}
 	// The computed cron next-fire is not needed here (Update preserves the
 	// existing State, including NextFireAt). Origin existence is a create-time
 	// check: retention may legitimately sweep the origin while its schedule lives.
@@ -891,6 +896,7 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 		return port.Schedule{}, err
 	}
 	applyScheduleDefaults(&spec)
+	spec.Setup = setupAfterUpdate(existing.Spec.Setup, spec)
 	// See CreateSchedule: Spec.Name carries the physical key only across the
 	// Save call (the store keys strictly by Spec.Name); it is restored to the
 	// literal name on the returned value below.
@@ -901,6 +907,40 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 	}
 	updated.Spec.Name = literalName
 	return updated, nil
+}
+
+// setupAfterUpdate is the setup record a schedule keeps across an update to
+// spec: setup as it was, unless the update changes a field the setup's digest
+// covers, which needs setup again, so the record is cleared. A revocation is
+// kept. Status compares the digest again anyway (scheduleSetupStatus), since a
+// setup can record itself after an update that raced it.
+func setupAfterUpdate(setup port.ScheduleSetup, spec port.ScheduleSpec) port.ScheduleSetup {
+	if setup.Digest == "" {
+		return setup
+	}
+	if d, err := scheduleDigest(spec, setup.DigestVersion); err != nil || d.Value != setup.Digest {
+		return port.ScheduleSetup{}
+	}
+	return setup
+}
+
+// recordScheduleSetup records setup on the schedule stored under
+// physicalName, if it is still the one created at createdAt: a schedule
+// deleted, or created again under its name, while it was set up gets no
+// record. It fails while a deletion is pending.
+func (m *scheduleManager) recordScheduleSetup(ctx context.Context, physicalName string, createdAt time.Time, setup port.ScheduleSetup) error {
+	sched, err := m.schedStore.Load(ctx, physicalName)
+	if err != nil {
+		return err
+	}
+	if !sched.Spec.CreatedAt.Equal(createdAt) {
+		return fmt.Errorf("%w: the schedule was created again during its setup", port.ErrScheduleNotFound)
+	}
+	if sched.State.DeletionID != "" {
+		return fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
+	}
+	sched.Spec.Setup = setup
+	return m.schedStore.Save(ctx, sched)
 }
 
 // DeleteSchedule directly deletes non-owned records for compatibility. Owned

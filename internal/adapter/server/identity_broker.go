@@ -624,6 +624,8 @@ func (s *Service) closeIdentityBrokerSession(ctx context.Context, sess *session.
 //     answer in time, so the client can retry;
 //   - ErrInternal otherwise.
 //
+// A schedule setup's begin and completion (calls "begin schedule setup" and
+// "complete schedule setup") map the same reasons; see scheduleSetupFailure.
 // Every other call maps to the caller's cancellation,
 // ErrIdentityBrokerUnavailable, or ErrInternal, whatever its reason.
 //
@@ -648,13 +650,14 @@ func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerS
 	}
 	s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "identity broker call failed",
 		"call", call, "session", host, "broker_session", brokerSession, "code", string(code), "reason", string(reason))
-	// The reasons map to client outcomes only for the session open, which this
-	// change owns; other calls, registration among them (#2552), keep the
-	// unavailable-or-internal mapping below.
+	// The reasons map to client outcomes only for the calls that convert the
+	// request's token, session open and schedule setup; other calls,
+	// registration among them (#2552), keep the unavailable-or-internal
+	// mapping below.
 	// The client sees each error's text, so it is fixed: the call and the
 	// broker's reason and code are in the diagnostics record above.
 	switch {
-	case call != "open":
+	case call != "open" && call != "begin schedule setup" && call != "complete schedule setup":
 	case reason == identitybroker.ReasonTokenUsed, reason == identitybroker.ReasonSubjectInvalid,
 		reason == identitybroker.ReasonRecordNotAccepted && code == identitybroker.CodeUnauthenticated:
 		// The last is an open that converted the token but whose record the

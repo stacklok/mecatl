@@ -1342,6 +1342,24 @@ const rpcCatalogRows = [
     grpc: grpc(ScheduleService.method.listFires),
     http: http("GET", "/v1/schedules/{name}/fires", ["name=schedule_name"], [], "none", "json"),
   }),
+  rpc({
+    key: "ScheduleService.SetUpSchedule",
+    service: "ScheduleService",
+    method: "SetUpSchedule",
+    shape: "unary",
+    backingService: "SetUpSchedule",
+    grpc: grpc(ScheduleService.method.setUpSchedule),
+    http: http("POST", "/v1/schedules/{name}/setup", ["name=name"], [], "none", "json"),
+  }),
+  rpc({
+    key: "ScheduleService.RevokeScheduleGrant",
+    service: "ScheduleService",
+    method: "RevokeScheduleGrant",
+    shape: "unary",
+    backingService: "RevokeScheduleGrant",
+    grpc: grpc(ScheduleService.method.revokeScheduleGrant),
+    http: http("POST", "/v1/schedules/{name}/revoke", ["name=name"], [], "none", "json"),
+  }),
 ] as const;
 
 type CatalogFor<Rows extends readonly RPCCatalogEntry[]> = Readonly<{

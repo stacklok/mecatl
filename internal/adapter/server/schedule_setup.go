@@ -1,0 +1,329 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/internal/agentcredential"
+	"github.com/stacklok/mecatl/internal/identitybroker"
+)
+
+// Schedule setup (credentials-and-lifecycle.md, "Schedule setup"): a
+// schedule's owner, present at their client, sets up the grant its
+// unattended runs act on. The server converts the request's access token at
+// the identity broker into a pending schedule grant, lists the gateway
+// servers the schedule's definition may use in a broker session of the
+// setup's own, reports the tools each listed, and records the setup in the
+// schedule store once the broker stored the grant. Setting a schedule up
+// again renews it.
+
+// ScheduleSetupLister lists a schedule setup's gateway servers; the MCP
+// broker implements it. See its ListScheduleSetupTools.
+type ScheduleSetupLister interface {
+	// ListScheduleSetupTools lists each of servers as the main agent of
+	// root, the setup's listing session, in run, and returns the real tools
+	// each listed, by server. A server left out of the setup is not in the
+	// result.
+	ListScheduleSetupTools(ctx context.Context, root string, run agentcredential.Run, servers []string) (map[string][]string, error)
+}
+
+// ScheduleSetupConfig is what setting a schedule up needs besides the
+// identity broker.
+type ScheduleSetupConfig struct {
+	// Lister lists the gateway servers in setup's listing session; nil when
+	// no gateway routes servers, and then setup lists none.
+	Lister ScheduleSetupLister
+	// Servers are the gateway servers in the ceiling of the definition a
+	// schedule runs, the built-in main: the servers setup lists.
+	Servers []string
+	// Horizon is how long a setup asks its grant to last: the authorization
+	// server's maximum for schedule grants where it is known, so setup asks
+	// for the longest grant the deployment allows. Zero asks for
+	// identitybroker.MaxScheduleGrantMaxLifetime, which the authorization
+	// server caps at its own maximum.
+	Horizon time.Duration
+}
+
+// The states of ScheduleSetupStatus. They are open strings on the wire.
+const (
+	ScheduleSetupNeedsSetup = "needs_setup"
+	ScheduleSetupSetUp      = "set_up"
+	ScheduleSetupExpired    = "expired"
+	ScheduleSetupRevoked    = "revoked"
+	ScheduleSetupEnded      = "ended"
+)
+
+// ScheduleSetupStatus is whether a schedule's runs act for its owner.
+type ScheduleSetupStatus struct {
+	// State is one of the ScheduleSetup* states.
+	State string
+	// Horizon is when the grant ends; set for set_up and expired.
+	Horizon time.Time
+	// LeftOut are the gateway servers setup left out, sorted; set for set_up
+	// and expired.
+	LeftOut []string
+}
+
+// ScheduleSetupResult is a completed setup.
+type ScheduleSetupResult struct {
+	Status ScheduleSetupStatus
+	// Renewal reports that the setup replaced a grant the schedule held.
+	Renewal bool
+}
+
+// SetUpSchedule sets up, or renews, the grant of the caller's schedule name,
+// converting the request's access token. It authorizes the caller as the
+// other schedule calls do. Failures:
+//   - no identity broker, schedule grants turned off, or no access token on
+//     the request: ErrScheduleSetupUnavailable;
+//   - a schedule without an owner, or being deleted: ErrFailedPrecondition;
+//   - a refused or spent token (token_used, subject_invalid), or a setup
+//     record the broker's audit sink did not accept: ErrBearerRejected, so
+//     the client refreshes its token and sets the schedule up again; a
+//     record refused again within a minute of the same owner's previous
+//     refusal, as for session open: ErrIdentityBrokerUnavailable;
+//   - a revoked sign-in: ErrSignInRequired; a pairing refusal
+//     (owner_mismatch, session_owned): ErrIdentityBrokerSessionRefused;
+//   - a listing that fails other than by leaving a server out: the broker's
+//     unavailability or ErrInternal. The pending grant is cancelled, and
+//     nothing is recorded.
+func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetupResult, error) {
+	mgr, broker := s.schedMgr, s.cfg.IdentityBroker
+	if mgr == nil {
+		return ScheduleSetupResult{}, ErrNoScheduleStore
+	}
+	if broker == nil {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: no identity broker", ErrScheduleSetupUnavailable)
+	}
+	sched, err := s.GetSchedule(ctx, name)
+	if err != nil {
+		return ScheduleSetupResult{}, err
+	}
+	owner, ok := identityBrokerOwner(sched.Spec.Owner)
+	if !ok {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: a schedule without an owner cannot be set up", ErrFailedPrecondition)
+	}
+	if sched.State.DeletionID != "" {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
+	}
+	token := takeRequestAccessToken(ctx)
+	if token.IsZero() {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: the request carries no access token", ErrScheduleSetupUnavailable)
+	}
+	digest, err := scheduleDigest(sched.Spec, ScheduleDigestVersion)
+	if err != nil {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	definition, loaded := loadedDefinitionRef(s.cfg.IdentityDefinitions, "", identitybroker.BuiltinMain)
+	if !loaded {
+		return ScheduleSetupResult{}, fmt.Errorf("%w: the identity broker loaded no built-in main definition", ErrInternal)
+	}
+	physical := mgr.physicalScheduleName(ctx, name)
+	id := scheduleGrantID(physical, sched.Spec.CreatedAt)
+	horizon := s.cfg.ScheduleSetup.Horizon
+	if horizon <= 0 {
+		horizon = identitybroker.MaxScheduleGrantMaxLifetime
+	}
+	setup, err := broker.BeginScheduleSetup(ctx, identitybroker.BeginScheduleSetupRequest{
+		ScheduleID: id, Owner: owner, AccessToken: token, Horizon: s.cfg.Now().Add(horizon),
+		Definition: definition, Digest: digest,
+	})
+	if err != nil {
+		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, "begin schedule setup", id, owner, err)
+	}
+	listed, err := s.listScheduleSetup(ctx, id, setup.SetupID, owner, definition)
+	if err != nil {
+		s.cancelScheduleSetup(ctx, id, setup.SetupID)
+		return ScheduleSetupResult{}, err
+	}
+	done, err := broker.CompleteScheduleSetup(ctx, identitybroker.CompleteScheduleSetupRequest{
+		ScheduleID: id, SetupID: setup.SetupID, Owner: owner, ListedTools: listed,
+	})
+	if err != nil {
+		s.cancelScheduleSetup(ctx, id, setup.SetupID)
+		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, "complete schedule setup", id, owner, err)
+	}
+	s.openRecordRefusals.succeeded(owner)
+	s.logIdentityBroker(ctx, "schedule set up", id, "")
+	record := port.ScheduleSetup{Horizon: done.Horizon, DigestVersion: digest.Version, Digest: digest.Value, LeftOut: done.LeftOut}
+	if err := mgr.recordScheduleSetup(ctx, physical, sched.Spec.CreatedAt, record); err != nil {
+		// The broker holds the grant, so the schedule's runs can use it; the
+		// store's record only shows its status. Setting the schedule up again
+		// records it.
+		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "schedule set up, but its setup could not be recorded",
+			"schedule", id, "err", err.Error())
+		return ScheduleSetupResult{}, scheduleNotFoundErr(err, name)
+	}
+	return ScheduleSetupResult{
+		Status:  ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: done.Horizon, LeftOut: done.LeftOut},
+		Renewal: done.Renewal,
+	}, nil
+}
+
+// listScheduleSetup runs setup's listing: it opens the setup's own broker
+// session from its pending grant, registers the definition's root instance
+// in it, and lists the gateway servers in a run started for the setup. The
+// broker closes the session when the setup completes or is cancelled; the
+// credential held for its instance is dropped here.
+func (s *Service) listScheduleSetup(ctx context.Context, scheduleID, setupID string, owner identitybroker.Owner, definition identitybroker.DefinitionRef) (map[string][]string, error) {
+	broker := s.cfg.IdentityBroker
+	listing, err := broker.OpenSession(ctx, identitybroker.OpenSessionRequest{Owner: owner, ScheduleID: scheduleID, SetupID: setupID})
+	if err != nil {
+		return nil, s.identityBrokerFailure(ctx, "open schedule setup listing", scheduleID, "", err)
+	}
+	host := listing.HostSessionID
+	defer s.cfg.IdentityAgents.Drop(host)
+	err = s.cfg.IdentityAgents.Ensure(ctx, agentcredential.Key{RootSessionID: host, AgentSessionID: host}, identitybroker.RegisterAgentRequest{
+		SessionID: listing.ID, HostSessionID: host, Owner: owner, Incarnation: listing.Incarnation, Definition: definition,
+	}, func() error { return nil })
+	if err != nil {
+		return nil, s.identityBrokerFailure(ctx, "register schedule setup listing", scheduleID, listing.ID, err)
+	}
+	lister := s.cfg.ScheduleSetup.Lister
+	if lister == nil {
+		return map[string][]string{}, nil
+	}
+	listed, err := lister.ListScheduleSetupTools(ctx, host, agentcredential.Run{ID: newRunID(), Owner: owner}, s.cfg.ScheduleSetup.Servers)
+	if err != nil {
+		var brokerErr *identitybroker.Error
+		if errors.As(err, &brokerErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, s.identityBrokerFailure(ctx, "schedule setup listing", scheduleID, listing.ID, err)
+		}
+		// The gateway did not answer the listing: an infrastructure failure
+		// the owner can retry, with a refreshed token.
+		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "schedule setup listing failed",
+			"schedule", scheduleID, "broker_session", listing.ID, "err", err.Error())
+		return nil, fmt.Errorf("%w: the gateway's servers could not be listed", ErrIdentityBrokerUnavailable)
+	}
+	return listed, nil
+}
+
+// cancelScheduleSetup cancels a setup that failed after it began, so its
+// pending grant is dropped and its listing session closed. A failure is
+// logged: the pending setup lapses on its own.
+func (s *Service) cancelScheduleSetup(ctx context.Context, scheduleID, setupID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
+	defer cancel()
+	if err := s.cfg.IdentityBroker.CancelScheduleSetup(ctx, identitybroker.CancelScheduleSetupRequest{ScheduleID: scheduleID, SetupID: setupID}); err != nil {
+		_ = s.identityBrokerFailure(ctx, "cancel schedule setup", scheduleID, "", err)
+	}
+}
+
+// scheduleSetupFailure is identityBrokerFailure for owner's setup of
+// scheduleID, call being its begin or completion. It maps the token reasons
+// as for a session open, and counts a record the broker's sink did not
+// accept toward owner's window of repeated refusals (openFailure). A begin
+// the broker refuses for want of schedule grants, and a schedule deleted
+// meanwhile, get their own errors.
+func (s *Service) scheduleSetupFailure(ctx context.Context, call, scheduleID string, owner identitybroker.Owner, err error) error {
+	mapped := s.identityBrokerFailure(ctx, call, scheduleID, "", err)
+	var brokerErr *identitybroker.Error
+	if !errors.As(err, &brokerErr) || ctx.Err() != nil {
+		return mapped
+	}
+	switch {
+	case brokerErr.Reason == identitybroker.ReasonRecordNotAccepted && brokerErr.Code == identitybroker.CodeUnauthenticated:
+		if s.openRecordRefusals.refused(owner, s.cfg.Now()) {
+			return fmt.Errorf("%w: the identity broker could not record the schedule setup", ErrIdentityBrokerUnavailable)
+		}
+	case brokerErr.Reason == identitybroker.ReasonScheduleEnded:
+		return fmt.Errorf("%w: the schedule was deleted during its setup", port.ErrScheduleNotFound)
+	case brokerErr.Code == identitybroker.CodeFailedPrecondition && brokerErr.Reason == "":
+		if call == "begin schedule setup" {
+			return fmt.Errorf("%w: the authorization server issues no schedule grants", ErrScheduleSetupUnavailable)
+		}
+		return fmt.Errorf("%w: the setup was replaced or lapsed; set the schedule up again", ErrFailedPrecondition)
+	}
+	return mapped
+}
+
+// RevokeScheduleGrant revokes the grant of the caller's schedule name at the
+// identity broker, so its runs no longer act for its owner until it is set
+// up again, and records the revocation in the schedule store. The broker
+// takes no owner: the caller is authorized against the schedule here, as the
+// other schedule calls do.
+func (s *Service) RevokeScheduleGrant(ctx context.Context, name string) error {
+	mgr, broker := s.schedMgr, s.cfg.IdentityBroker
+	if mgr == nil {
+		return ErrNoScheduleStore
+	}
+	if broker == nil {
+		return fmt.Errorf("%w: no identity broker", ErrScheduleSetupUnavailable)
+	}
+	sched, err := s.GetSchedule(ctx, name)
+	if err != nil {
+		return err
+	}
+	physical := mgr.physicalScheduleName(ctx, name)
+	id := scheduleGrantID(physical, sched.Spec.CreatedAt)
+	if err := broker.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: id}); err != nil {
+		return s.identityBrokerFailure(ctx, "revoke schedule", id, "", err)
+	}
+	s.logIdentityBroker(ctx, "schedule grant revoked", id, "")
+	return scheduleNotFoundErr(mgr.recordScheduleSetup(ctx, physical, sched.Spec.CreatedAt, port.ScheduleSetup{Revoked: true}), name)
+}
+
+// revokeDeletedSchedule ends the grants of a schedule whose record was just
+// deleted, identified by id, at the identity broker, so a setup or run of it
+// under way fails. A failure is logged, not returned: the schedule is gone,
+// and its runs cannot fire.
+func (s *Service) revokeDeletedSchedule(ctx context.Context, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
+	defer cancel()
+	if err := s.cfg.IdentityBroker.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: id, Deleted: true}); err != nil {
+		_ = s.identityBrokerFailure(ctx, "revoke deleted schedule", id, "", err)
+		return
+	}
+	s.logIdentityBroker(ctx, "deleted schedule's grants revoked", id, "")
+}
+
+// scheduleSetupStatus is sched's setup status, nil without the identity
+// broker. sched is one the caller read, under its literal name. It asks the
+// broker what it holds for the schedule; when the broker cannot answer, the
+// status is the store's alone.
+func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) *ScheduleSetupStatus {
+	broker, mgr := s.cfg.IdentityBroker, s.schedMgr
+	if broker == nil || mgr == nil {
+		return nil
+	}
+	id := scheduleGrantID(mgr.physicalScheduleName(ctx, sched.Spec.Name), sched.Spec.CreatedAt)
+	var held *identitybroker.ScheduleStatus
+	if found, err := broker.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: id}); err != nil {
+		_ = s.identityBrokerFailure(ctx, "find schedule", id, "", err)
+	} else {
+		held = &found
+	}
+	status := scheduleSetupStatusOf(sched.Spec, held, s.cfg.Now())
+	return &status
+}
+
+// scheduleSetupStatusOf derives a schedule's setup status from its stored
+// spec and held, what the identity broker holds for it, or nil when that is
+// not known. A schedule recorded as set up needs setup again when it changed
+// since in a field the setup's digest covers, or when the broker holds no
+// grant for it, as after the broker restarted: its runs would act without
+// the owner's grant.
+func scheduleSetupStatusOf(spec port.ScheduleSpec, held *identitybroker.ScheduleStatus, now time.Time) ScheduleSetupStatus {
+	setup := spec.Setup
+	switch {
+	case held != nil && held.Ended != "":
+		return ScheduleSetupStatus{State: ScheduleSetupEnded}
+	case setup.Revoked || held != nil && held.Revoked:
+		return ScheduleSetupStatus{State: ScheduleSetupRevoked}
+	case setup.Digest == "":
+		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+	}
+	if d, err := scheduleDigest(spec, setup.DigestVersion); err != nil || d.Value != setup.Digest {
+		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+	}
+	if !now.Before(setup.Horizon) {
+		return ScheduleSetupStatus{State: ScheduleSetupExpired, Horizon: setup.Horizon, LeftOut: setup.LeftOut}
+	}
+	if held != nil && held.Grant == nil {
+		return ScheduleSetupStatus{State: ScheduleSetupNeedsSetup}
+	}
+	return ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: setup.Horizon, LeftOut: setup.LeftOut}
+}

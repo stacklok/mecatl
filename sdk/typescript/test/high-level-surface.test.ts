@@ -230,6 +230,11 @@ const HIGH_LEVEL_SURFACE = {
   "ScheduleService.ResumeSchedule": { kind: "namespace", operation: "Client.schedules.resume" },
   "ScheduleService.GetFire": { kind: "namespace", operation: "Client.schedules.getFire" },
   "ScheduleService.ListFires": { kind: "namespace", operation: "Client.schedules.listFires" },
+  "ScheduleService.SetUpSchedule": { kind: "namespace", operation: "Client.schedules.setUp" },
+  "ScheduleService.RevokeScheduleGrant": {
+    kind: "namespace",
+    operation: "Client.schedules.revokeGrant",
+  },
 } as const satisfies Record<string, Classification>;
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));

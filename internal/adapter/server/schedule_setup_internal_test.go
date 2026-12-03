@@ -1,0 +1,505 @@
+package server
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/adapters/jsonlstore"
+	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/agentcredential"
+	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
+)
+
+// setupBroker scripts the identity broker's schedule calls; RegisterAgent
+// returns a registration the real broker issued, which the credential holder
+// accepts. Other calls are not used by setup and panic.
+type setupBroker struct {
+	identitybroker.Service
+	reg identitybroker.Registration
+
+	mu sync.Mutex
+	// beginErr and completeErr, when set, fail the next begin or completion.
+	beginErr, completeErr error
+	begins                []identitybroker.BeginScheduleSetupRequest
+	listings              []identitybroker.OpenSessionRequest
+	completes             []identitybroker.CompleteScheduleSetupRequest
+	cancels               []identitybroker.CancelScheduleSetupRequest
+	revokes               []identitybroker.RevokeScheduleRequest
+	// status is what FindSchedule returns.
+	status identitybroker.ScheduleStatus
+	// horizon is the horizon AS-1 grants.
+	horizon time.Time
+}
+
+func (b *setupBroker) BeginScheduleSetup(_ context.Context, req identitybroker.BeginScheduleSetupRequest) (identitybroker.ScheduleSetup, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.begins = append(b.begins, req)
+	if err := b.beginErr; err != nil {
+		b.beginErr = nil
+		return identitybroker.ScheduleSetup{}, err
+	}
+	return identitybroker.ScheduleSetup{ScheduleID: req.ScheduleID, SetupID: "su_" + string(rune('a'+len(b.begins))), Horizon: b.horizon, Renewal: b.status.Grant != nil}, nil
+}
+
+func (b *setupBroker) OpenSession(_ context.Context, req identitybroker.OpenSessionRequest) (identitybroker.Session, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.listings = append(b.listings, req)
+	return identitybroker.Session{ID: "bs-" + req.SetupID, HostSessionID: "host-" + req.SetupID, Incarnation: string(session.NewIncarnationID()), Owner: req.Owner, HoldsRefreshToken: true}, nil
+}
+
+func (b *setupBroker) RegisterAgent(context.Context, identitybroker.RegisterAgentRequest) (identitybroker.Registration, error) {
+	return b.reg, nil
+}
+
+func (b *setupBroker) CompleteScheduleSetup(_ context.Context, req identitybroker.CompleteScheduleSetupRequest) (identitybroker.CompletedScheduleSetup, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.completes = append(b.completes, req)
+	if err := b.completeErr; err != nil {
+		b.completeErr = nil
+		return identitybroker.CompletedScheduleSetup{}, err
+	}
+	var leftOut []string
+	for _, s := range []string{"calendar", "github"} {
+		if len(req.ListedTools[s]) == 0 {
+			leftOut = append(leftOut, s)
+		}
+	}
+	renewal := b.status.Grant != nil
+	view := identitybroker.ScheduleGrantView{Horizon: b.horizon}
+	b.status = identitybroker.ScheduleStatus{ScheduleID: req.ScheduleID, Owner: req.Owner, Grant: &view}
+	return identitybroker.CompletedScheduleSetup{ScheduleID: req.ScheduleID, ScheduleGrantView: view, LeftOut: leftOut, Renewal: renewal}, nil
+}
+
+func (b *setupBroker) CancelScheduleSetup(_ context.Context, req identitybroker.CancelScheduleSetupRequest) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cancels = append(b.cancels, req)
+	return nil
+}
+
+func (b *setupBroker) RevokeSchedule(_ context.Context, req identitybroker.RevokeScheduleRequest) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.revokes = append(b.revokes, req)
+	b.status = identitybroker.ScheduleStatus{ScheduleID: req.ScheduleID, Revoked: !req.Deleted}
+	if req.Deleted {
+		b.status.Ended = identitybroker.ReasonScheduleEnded
+	}
+	return nil
+}
+
+func (b *setupBroker) FindSchedule(_ context.Context, req identitybroker.FindScheduleRequest) (identitybroker.ScheduleStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.status.ScheduleID != req.ScheduleID {
+		return identitybroker.ScheduleStatus{ScheduleID: req.ScheduleID}, nil
+	}
+	return b.status, nil
+}
+
+// setupLister scripts setup's listing.
+type setupLister struct {
+	mu     sync.Mutex
+	err    error
+	listed map[string][]string
+	roots  []string
+	runs   []agentcredential.Run
+	asked  [][]string
+}
+
+func (l *setupLister) ListScheduleSetupTools(_ context.Context, root string, run agentcredential.Run, servers []string) (map[string][]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roots, l.runs, l.asked = append(l.roots, root), append(l.runs, run), append(l.asked, servers)
+	if err := l.err; err != nil {
+		l.err = nil
+		return nil, err
+	}
+	return l.listed, nil
+}
+
+var setupAlice = &session.Principal{Issuer: "https://login.example.com", Subject: "alice-204", GrantType: session.GrantTypeUser}
+
+// realRegistration is a registration the real broker issued for an agent of
+// a session alice owns.
+func realRegistration(t *testing.T) identitybroker.Registration {
+	t.Helper()
+	broker := newRealBroker(t)
+	owner := identitybroker.Owner{Issuer: setupAlice.Issuer, Subject: setupAlice.Subject}
+	s, err := broker.OpenSession(t.Context(), identitybroker.OpenSessionRequest{HostSessionID: "host-reg", Incarnation: string(session.NewIncarnationID()), Owner: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := broker.RegisterAgent(t.Context(), identitybroker.RegisterAgentRequest{
+		SessionID: s.ID, HostSessionID: s.HostSessionID, Owner: owner, Incarnation: s.Incarnation, Definition: conformance.MainDefinition,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+// newRealBroker returns the real broker in process.
+func newRealBroker(t *testing.T) identitybroker.Service {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, err := identitybroker.New(identitybroker.Config{
+		TrustDomain: "agents.example.com", Audience: "https://broker.example.com", CredentialLifetime: 5 * time.Minute,
+	}, conformance.Definitions(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return identitybroker.NewInProcess(identitybroker.UnverifiedAuthenticator{Name: "mecak8s-test"}, core)
+}
+
+type setupFixture struct {
+	svc    *Service
+	broker *setupBroker
+	lister *setupLister
+	store  port.ScheduleStore
+	now    time.Time
+}
+
+// newSetupFixture serves schedules from a jsonl store with ownership
+// enforced, the scripted broker, and a lister listing github's tools and
+// none of calendar's.
+func newSetupFixture(t *testing.T) *setupFixture {
+	t.Helper()
+	store, err := jsonlstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &setupFixture{
+		broker: &setupBroker{reg: realRegistration(t)},
+		lister: &setupLister{listed: map[string][]string{"github": {"list_issues", "create_issue"}}},
+		store:  store.ScheduleStore(),
+		now:    time.Now(),
+	}
+	f.broker.horizon = f.now.Add(3 * time.Hour)
+	f.svc, err = NewService(Config{
+		Engine: brokerEngineResult().Engine, Store: store,
+		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
+		OwnershipEnforced: true,
+		IdentityBroker:    f.broker, IdentityDefinitions: conformance.DefinitionRefs(),
+		ScheduleSetup: ScheduleSetupConfig{Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
+		Now:           func() time.Time { return f.now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.svc.Close)
+	return f
+}
+
+// as returns a request context for caller carrying token.
+func as(t *testing.T, caller *session.Principal, token string) context.Context {
+	t.Helper()
+	ctx, done := withRequestAccessToken(session.WithPrincipal(t.Context(), caller), identitybroker.NewToken(token))
+	t.Cleanup(done)
+	return ctx
+}
+
+func (f *setupFixture) create(t *testing.T, name string) port.Schedule {
+	t.Helper()
+	sched, err := f.svc.CreateSchedule(as(t, setupAlice, ""), port.ScheduleSpec{
+		Name: name, Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mode: session.ModePlan,
+	})
+	if err != nil {
+		t.Fatalf("CreateSchedule: %v", err)
+	}
+	return sched
+}
+
+// status is the setup status of alice's schedule name, as a read shows it.
+func (f *setupFixture) status(t *testing.T, name string) ScheduleSetupStatus {
+	t.Helper()
+	ctx := as(t, setupAlice, "")
+	sched, err := f.svc.GetSchedule(ctx, name)
+	if err != nil {
+		t.Fatalf("GetSchedule: %v", err)
+	}
+	got := f.svc.scheduleSetupStatus(ctx, sched)
+	if got == nil {
+		t.Fatal("no setup status with the identity broker on")
+	}
+	return *got
+}
+
+// stored is the setup record the store holds for alice's schedule name.
+func (f *setupFixture) stored(t *testing.T, name string) port.ScheduleSetup {
+	t.Helper()
+	ctx := as(t, setupAlice, "")
+	sched, err := f.store.Load(ctx, f.svc.schedMgr.physicalScheduleName(ctx, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched.Spec.Setup
+}
+
+// TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant: setup begins
+// with the owner, the request's token, the configured horizon, the built-in
+// main, and the stored schedule's digest; lists the definition's servers in
+// setup's own session as its owner; reports the tools listed; and records
+// the granted horizon and the servers left out, which status then shows.
+// The request's token is taken: a second setup in the same request has none.
+func TestScheduleSetupConvertsTheRequestsTokenAndRecordsTheGrant(t *testing.T) {
+	f := newSetupFixture(t)
+	sched := f.create(t, "nightly")
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+		t.Fatalf("status before setup = %+v, want needs_setup", got)
+	}
+	if !slices.Contains(serverFeatures(f.svc.featureScope()), FeatureScheduleSetup) {
+		t.Fatal("schedule_setup not advertised with the identity broker and a schedule store")
+	}
+
+	ctx := as(t, setupAlice, "fresh-token-1")
+	res, err := f.svc.SetUpSchedule(ctx, "nightly")
+	if err != nil {
+		t.Fatalf("SetUpSchedule: %v", err)
+	}
+	if res.Renewal || res.Status.State != ScheduleSetupSetUp || !res.Status.Horizon.Equal(f.broker.horizon) || !slices.Equal(res.Status.LeftOut, []string{"calendar"}) {
+		t.Fatalf("setup = %+v, want set_up until AS-1's horizon with calendar left out", res)
+	}
+	begin := f.broker.begins[0]
+	owner := identitybroker.Owner{Issuer: setupAlice.Issuer, Subject: setupAlice.Subject}
+	digest, _ := scheduleDigest(sched.Spec, ScheduleDigestVersion)
+	if begin.Owner != owner || begin.AccessToken.Value() != "fresh-token-1" || !begin.Horizon.Equal(f.now.Add(24*time.Hour)) ||
+		begin.Definition != conformance.MainDefinition || begin.Digest != digest || begin.ScheduleID == "" {
+		t.Fatalf("begin = %+v, want alice's token, the configured horizon, the built-in main, and the digest %+v", begin, digest)
+	}
+	if l := f.broker.listings[0]; l.ScheduleID != begin.ScheduleID || l.SetupID == "" || l.Owner != owner || !l.AccessToken.IsZero() || l.HostSessionID != "" {
+		t.Fatalf("listing session open = %+v, want setup's own session", l)
+	}
+	if !slices.Equal(f.lister.asked[0], []string{"calendar", "github"}) || f.lister.roots[0] != "host-"+f.broker.listings[0].SetupID ||
+		f.lister.runs[0].Owner != owner || f.lister.runs[0].ID == "" {
+		t.Fatalf("listing asked %v as %q in run %+v, want the ceiling's servers in setup's session, in a run of alice's", f.lister.asked[0], f.lister.roots[0], f.lister.runs[0])
+	}
+	if c := f.broker.completes[0]; c.SetupID != f.broker.listings[0].SetupID || !slices.Equal(c.ListedTools["github"], []string{"list_issues", "create_issue"}) || len(f.broker.cancels) != 0 {
+		t.Fatalf("complete = %+v (cancels %v), want the tools listed", c, f.broker.cancels)
+	}
+	if _, held := f.svc.cfg.IdentityAgents.Held(agentcredential.Key{RootSessionID: f.lister.roots[0], AgentSessionID: f.lister.roots[0]}); held {
+		t.Fatal("the listing instance's credential is still held after setup")
+	}
+	rec := f.stored(t, "nightly")
+	if !rec.Horizon.Equal(f.broker.horizon) || rec.DigestVersion != "1" || rec.Digest != digest.Value || !slices.Equal(rec.LeftOut, []string{"calendar"}) || rec.Revoked {
+		t.Fatalf("stored setup = %+v", rec)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || !slices.Equal(got.LeftOut, []string{"calendar"}) {
+		t.Fatalf("status after setup = %+v", got)
+	}
+
+	if _, err := f.svc.SetUpSchedule(ctx, "nightly"); !errors.Is(err, ErrScheduleSetupUnavailable) || len(f.broker.begins) != 1 {
+		t.Fatalf("a second setup in the same request = %v, want no token to convert", err)
+	}
+	// Renewal: a fresh token sets it up again.
+	f.lister.listed = map[string][]string{"github": {"list_issues"}, "calendar": {"list_events"}}
+	res, err = f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly")
+	if err != nil || !res.Renewal || len(res.Status.LeftOut) != 0 {
+		t.Fatalf("renewal = %+v, %v; want a renewal leaving nothing out", res, err)
+	}
+}
+
+// TestScheduleSetupOfAnotherOwnersScheduleIsNotFound: setup authorizes the
+// caller as the other schedule calls do, before the broker sees the token.
+func TestScheduleSetupOfAnotherOwnersScheduleIsNotFound(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	bob := &session.Principal{Issuer: setupAlice.Issuer, Subject: "bob-7", GrantType: session.GrantTypeUser}
+	if _, err := f.svc.SetUpSchedule(as(t, bob, "bobs-token"), "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("bob's setup of alice's schedule = %v, want not found", err)
+	}
+	if err := f.svc.RevokeScheduleGrant(as(t, bob, ""), "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("bob's revocation of alice's schedule = %v, want not found", err)
+	}
+	if len(f.broker.begins) != 0 || len(f.broker.revokes) != 0 {
+		t.Fatal("the broker saw another owner's setup or revocation")
+	}
+}
+
+// TestScheduleSetupFailedListingStoresNothing: a listing that fails other
+// than by leaving a server out cancels the pending setup and records
+// nothing; setting the schedule up again succeeds.
+func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	f.lister.err = errors.New("the gateway did not answer")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); !errors.Is(err, ErrIdentityBrokerUnavailable) {
+		t.Fatalf("setup with a failed listing = %v, want the broker unavailable", err)
+	}
+	if len(f.broker.completes) != 0 || len(f.broker.cancels) != 1 || f.broker.cancels[0].SetupID != f.broker.listings[0].SetupID {
+		t.Fatalf("completes %v, cancels %v; want the pending setup cancelled", f.broker.completes, f.broker.cancels)
+	}
+	if rec := f.stored(t, "nightly"); rec.Digest != "" || rec.Revoked {
+		t.Fatalf("stored setup after a failed listing = %+v, want none", rec)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+		t.Fatalf("status after a failed listing = %+v", got)
+	}
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {
+		t.Fatalf("setup again: %v", err)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp {
+		t.Fatalf("status after setting up again = %+v", got)
+	}
+}
+
+// TestScheduleSetupRefusalsMapAsSessionOpens: setup maps the broker's
+// refusals as session open does, and a setup record the sink refuses counts
+// toward the owner's one-minute window of repeated refusals, which a
+// successful setup ends.
+func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	setUp := func(beginErr, completeErr error) error {
+		f.broker.beginErr, f.broker.completeErr = beginErr, completeErr
+		_, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly")
+		return err
+	}
+	tests := []struct {
+		name               string
+		beginErr, complErr error
+		want               error
+	}{
+		{"token used", identitybroker.ReasonError(identitybroker.ReasonTokenUsed, ""), nil, ErrBearerRejected},
+		{"subject invalid", identitybroker.ReasonError(identitybroker.ReasonSubjectInvalid, ""), nil, ErrBearerRejected},
+		{"session owned", identitybroker.ReasonError(identitybroker.ReasonSessionOwned, ""), nil, ErrIdentityBrokerSessionRefused},
+		{"owner mismatch", identitybroker.ReasonError(identitybroker.ReasonOwnerMismatch, ""), nil, ErrIdentityBrokerSessionRefused},
+		{"signed out", identitybroker.ReasonError(identitybroker.ReasonSignedOut, ""), nil, ErrSignInRequired},
+		{"no schedule grants", identitybroker.NewError(identitybroker.CodeFailedPrecondition, "", "off"), nil, ErrScheduleSetupUnavailable},
+		{"deleted meanwhile", identitybroker.ReasonError(identitybroker.ReasonScheduleEnded, ""), nil, port.ErrScheduleNotFound},
+		{"unavailable", identitybroker.NewError(identitybroker.CodeUnavailable, "", "down"), nil, ErrIdentityBrokerUnavailable},
+		{"replaced", nil, identitybroker.NewError(identitybroker.CodeFailedPrecondition, "", "replaced"), ErrFailedPrecondition},
+	}
+	for _, tc := range tests {
+		if err := setUp(tc.beginErr, tc.complErr); !errors.Is(err, tc.want) {
+			t.Errorf("%s: setup = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	notAccepted := identitybroker.NewError(identitybroker.CodeUnauthenticated, identitybroker.ReasonRecordNotAccepted, "sink")
+	if err := setUp(nil, notAccepted); !errors.Is(err, ErrBearerRejected) {
+		t.Fatalf("first refused record = %v, want the token refused", err)
+	}
+	if err := setUp(nil, notAccepted); !errors.Is(err, ErrIdentityBrokerUnavailable) {
+		t.Fatalf("refused record again within a minute = %v, want the broker unavailable", err)
+	}
+	if err := setUp(nil, nil); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := setUp(nil, notAccepted); !errors.Is(err, ErrBearerRejected) {
+		t.Fatalf("refused record after a setup = %v, want the token refused: the setup ended the window", err)
+	}
+	if rec := f.stored(t, "nightly"); rec.Digest == "" {
+		t.Fatal("a refused renewal cleared the setup recorded before it")
+	}
+}
+
+// TestScheduleSetupStatusFollowsTheSchedule: a trigger edit keeps the setup,
+// an edit to what a run does needs setup again, a lost grant needs setup, a
+// passed horizon is expired, and revoking and deleting end the grant at the
+// broker under the schedule's ID.
+func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
+	f := newSetupFixture(t)
+	sched := f.create(t, "nightly")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	edit := func(change func(*port.ScheduleSpec)) {
+		t.Helper()
+		spec := sched.Spec
+		change(&spec)
+		if _, err := f.svc.UpdateSchedule(as(t, setupAlice, ""), spec); err != nil {
+			t.Fatalf("UpdateSchedule: %v", err)
+		}
+	}
+	edit(func(s *port.ScheduleSpec) { s.Trigger = port.TriggerSpec{Cron: "0 4 * * *"} })
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp {
+		t.Fatalf("status after a trigger edit = %+v, want set_up", got)
+	}
+
+	f.broker.mu.Lock()
+	grant := f.broker.status.Grant
+	f.broker.status.Grant = nil
+	f.broker.mu.Unlock()
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+		t.Fatalf("status when the broker lost the grant = %+v, want needs_setup", got)
+	}
+	f.broker.mu.Lock()
+	f.broker.status.Grant = grant
+	f.broker.mu.Unlock()
+
+	f.now = f.broker.horizon
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupExpired || !got.Horizon.Equal(f.broker.horizon) {
+		t.Fatalf("status at the horizon = %+v, want expired", got)
+	}
+	f.now = time.Now()
+
+	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues" })
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != "" {
+		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record cleared", got, rec)
+	}
+
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RevokeScheduleGrant(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("RevokeScheduleGrant: %v", err)
+	}
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupRevoked || !rec.Revoked {
+		t.Fatalf("after revoking, status %+v and record %+v", got, rec)
+	}
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}, {ScheduleID: id, Deleted: true}}
+	if !slices.Equal(f.broker.revokes, want) {
+		t.Fatalf("revocations = %+v, want %+v", f.broker.revokes, want)
+	}
+	// A schedule created again under the name is another schedule.
+	f.create(t, "nightly")
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
+		t.Fatalf("status of a schedule created again = %+v, want needs_setup", got)
+	}
+}
+
+// TestScheduleSetupWithoutTheIdentityBroker: setup is unavailable and reads
+// carry no setup status.
+func TestScheduleSetupWithoutTheIdentityBroker(t *testing.T) {
+	store, err := jsonlstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(Config{Engine: brokerEngineResult().Engine, Store: store, PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	sched, err := svc.CreateSchedule(t.Context(), port.ScheduleSpec{Name: "nightly", Prompt: "p", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mode: session.ModePlan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetUpSchedule(t.Context(), "nightly"); !errors.Is(err, ErrScheduleSetupUnavailable) {
+		t.Fatalf("setup without the identity broker = %v", err)
+	}
+	if got := svc.scheduleProto(t.Context(), sched); got.GetSetup() != nil {
+		t.Fatalf("schedule read without the identity broker carries setup %v", got.GetSetup())
+	}
+	if slices.Contains(serverFeatures(svc.featureScope()), FeatureScheduleSetup) {
+		t.Fatal("schedule_setup advertised without the identity broker")
+	}
+}

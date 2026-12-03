@@ -113,6 +113,14 @@ const (
 	// request fields and returns the whole transcript with no point, so a
 	// client following a reference must require this feature.
 	FeatureTranscriptPoint = "transcript_point"
+
+	// FeatureScheduleSetup reports schedule setup on both transports: the
+	// SetUpSchedule and RevokeScheduleGrant RPCs, their POST
+	// /v1/schedules/{name}/setup and /revoke routes, and the setup status on
+	// every Schedule read. It is advertised only where the deployment runs
+	// the identity broker and stores schedules; an older server answers the
+	// routes with a generic 404 or Unimplemented.
+	FeatureScheduleSetup = "schedule_setup"
 )
 
 // FeatureScope is what the DEPLOYMENT permits, as distinct from what the build
@@ -131,6 +139,9 @@ type FeatureScope struct {
 	// SessionActivityInventory reports whether ListSessions reads an atomic,
 	// activity-projecting metadata pager.
 	SessionActivityInventory bool
+	// ScheduleSetup reports whether this deployment runs the identity broker
+	// and stores schedules, which schedule setup needs.
+	ScheduleSetup bool
 }
 
 // allFeatures is the registry: the single source of truth both transports read.
@@ -152,6 +163,7 @@ var allFeatures = []string{
 	FeatureModelEffortLevels,
 	FeaturePromptFreeControls,
 	FeatureRefusedModeRecovery,
+	FeatureScheduleSetup,
 	FeatureServerInfo,
 	FeatureSessionActivityInventory,
 	FeatureSessionAgentDefinitions,
@@ -176,6 +188,8 @@ func permittedBy(scope FeatureScope, feature string) bool {
 		return scope.ClientMCPOnCreate
 	case FeatureSessionActivityInventory:
 		return scope.SessionActivityInventory
+	case FeatureScheduleSetup:
+		return scope.ScheduleSetup
 	default:
 		return true
 	}

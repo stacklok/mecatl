@@ -867,6 +867,9 @@ type Config struct {
 	//
 	// Shortcut: sessions know their definition by name only, so the server looks up the reference the broker loaded; removed by #2548 (sessions record their exact reference).
 	IdentityDefinitions []identitybroker.DefinitionRef
+	// ScheduleSetup is what setting a schedule up needs besides
+	// IdentityBroker; see SetUpSchedule.
+	ScheduleSetup ScheduleSetupConfig
 	// MCPConnectorInspector exposes local-only inventory for the bundled broker.
 	MCPConnectorInspector brokercontract.ConnectorInspector
 	// WorkspaceEnrollment advertises the optional pre-prompt enrollment capability.
@@ -3563,6 +3566,7 @@ func (s *Service) featureScope() FeatureScope {
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
+		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil,
 	}
 }
 

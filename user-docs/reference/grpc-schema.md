@@ -139,6 +139,8 @@ path).
 | **RPC:** `ResumeSchedule`<br />**Request:** `ResumeScheduleRequest`<br />**Response:** `ResumeScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ResumeSchedule">ResumeSchedule re-enables a paused schedule (Enabled=true). It does NOT recompute NextFireAt — a schedule paused past its next fire resumes via the misfire policy on the next tick.</GrpcDescription> |
 | **RPC:** `GetFire`<br />**Request:** `GetFireRequest`<br />**Response:** `GetFireResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="GetFire">GetFire returns the fire record stored under fire_id (the pull-only result-delivery read path for v1).</GrpcDescription> |
 | **RPC:** `ListFires`<br />**Request:** `ListFiresRequest`<br />**Response:** `ListFiresResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ListFires">ListFires returns the fire records for a schedule, in no guaranteed order.</GrpcDescription> |
+| **RPC:** `SetUpSchedule`<br />**Request:** `SetUpScheduleRequest`<br />**Response:** `SetUpScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetUpSchedule">SetUpSchedule sets up the grant the schedule&#39;s unattended runs act on, from its owner&#39;s client, with the request&#39;s own access token: the client refreshes the token first, and the server converts it, so it is spent whether or not setup succeeds. Setup is a step on a schedule that exists, apart from creating it: a failed setup leaves the schedule without a grant, and the client retries the setup, not the create. It lists the gateway servers the schedule&#39;s agent may use while the owner is present; a server whose provider the owner has not connected is left out, and the owner can connect it and set the schedule up again. Setting up a schedule set up before renews its grant. Needs the identity broker; a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup.</GrpcDescription> |
+| **RPC:** `RevokeScheduleGrant`<br />**Request:** `RevokeScheduleGrantRequest`<br />**Response:** `RevokeScheduleGrantResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="RevokeScheduleGrant">RevokeScheduleGrant revokes the grant of a schedule set up before, so its runs no longer act for its owner until it is set up again. Deleting a schedule revokes its grant too. Feature schedule_setup.</GrpcDescription> |
 
 </div>
 
@@ -4398,6 +4400,25 @@ This message has no fields.
 
 
 
+#### `mecatl.v1.RevokeScheduleGrantRequest`
+
+RevokeScheduleGrantRequest names the schedule whose grant to revoke.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the schedule. |
+
+
+
+
+#### `mecatl.v1.RevokeScheduleGrantResponse`
+
+RevokeScheduleGrantResponse is the empty acknowledgement.
+
+This message has no fields.
+
+
+
 #### `mecatl.v1.Schedule`
 
 Schedule is the aggregate value object: the immutable Spec plus the durable
@@ -4407,6 +4428,7 @@ State. Mirrors port.Schedule. Load/List return this.
 |---|---|---|---|---|
 | `spec` | `ScheduleSpec` |  |  | spec is the immutable definition. |
 | `state` | `ScheduleState` |  |  | state is the durable firing state. |
+| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up to act for its owner; absent on a server without the identity broker. Feature schedule_setup. |
 
 
 
@@ -4445,6 +4467,20 @@ with no selector).
 |---|---|---|---|---|
 | `provider_id` | `string` |  |  | provider_id is the opaque provider identifier; &#34;&#34; means the deployment default. |
 | `model_id` | `string` |  |  | model_id is the opaque model identifier; &#34;&#34; means the deployment default for the provider. |
+
+
+
+
+#### `mecatl.v1.ScheduleSetupStatus`
+
+ScheduleSetupStatus is whether a schedule&#39;s runs act for its owner: the
+grant its owner set up, until its horizon.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `state` | `string` |  |  | state is an open string; a client treats an unknown value as needs_setup: - &#34;needs_setup&#34;: never set up, changed since setup in a field that decides what a run does (its trigger is not one), or set up but the identity broker no longer holds its grant. Its runs do not act for the owner until it is set up again. - &#34;set_up&#34;: set up, until horizon. - &#34;expired&#34;: set up, but its horizon has passed; set it up again. - &#34;revoked&#34;: its owner revoked the grant; set it up again. - &#34;ended&#34;: the identity broker ended its grant because the schedule was deleted. |
+| `horizon` | `google.protobuf.Timestamp` |  |  | horizon is when the grant ends; set for set_up and expired. |
+| `left_out` | `string` | repeated |  | left_out are the gateway servers setup left out, sorted: those that listed no tools, or only their sign-in tool, while the owner was present, usually because the owner had not connected their provider. Set for set_up and expired. |
 
 
 
@@ -4499,6 +4535,30 @@ post-fire outcome).
 | `last_fire_progress_at` | `google.protobuf.Timestamp` |  |  | last_fire_progress_at is the last observed progress instant for the current fire (RecordFireProgress). Absent means &#34;no progress observed yet&#34;. Best- effort liveness: a stale value is a stuck-fire signal. Issue #386. |
 | `fire_deadline` | `google.protobuf.Timestamp` |  |  | fire_deadline is the current fire&#39;s wall-clock deadline (RecordFireStart): start + ScheduleSpec.fire_timeout (or absent when fire_timeout is zero / the deployment default applies). A watchdog reads it to decide whether to terminate the in-flight run with StopTimeout. Absent means &#34;no explicit deadline&#34;. Issue #386. |
 | `deletion_pending` | `bool` |  |  | deletion_pending is true while exact owned-placement cleanup is retryable. The private deletion token and placement binding are never projected. |
+
+
+
+
+#### `mecatl.v1.SetUpScheduleRequest`
+
+SetUpScheduleRequest names the schedule to set up or renew. The grant is
+converted from the request&#39;s own access token, never from a field.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the schedule to set up. |
+
+
+
+
+#### `mecatl.v1.SetUpScheduleResponse`
+
+SetUpScheduleResponse reports the setup.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `setup` | `ScheduleSetupStatus` |  |  | setup is the schedule&#39;s status after the setup: set_up, with its horizon and the gateway servers left out. |
+| `renewal` | `bool` |  |  | renewal reports that the setup replaced a grant the schedule held. |
 
 
 

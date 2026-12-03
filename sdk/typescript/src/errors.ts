@@ -71,6 +71,7 @@ export const MECATL_ERROR_CODES = [
   "schedule_exhausted",
   "schedule_not_found",
   "schedule_not_leader",
+  "schedule_setup_unavailable",
   "schedule_unsupported",
   "scheduler_not_running",
   "session_delete_unsupported",

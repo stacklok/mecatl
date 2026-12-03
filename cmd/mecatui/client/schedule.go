@@ -85,6 +85,21 @@ type ScheduleState struct {
 type Schedule struct {
 	Spec  ScheduleSpec
 	State ScheduleState
+	// Setup is whether the schedule is set up to act for its owner; nil when
+	// the server reports none (no identity broker, or an older server).
+	Setup *ScheduleSetup
+}
+
+// ScheduleSetup is whether a schedule's runs act for its owner. Mirrors
+// mecatlv1.ScheduleSetupStatus.
+type ScheduleSetup struct {
+	// State is "needs_setup", "set_up", "expired", "revoked", or "ended"; an
+	// unknown value reads as needing setup.
+	State string
+	// Horizon is when the grant ends; zero unless set up or expired.
+	Horizon time.Time
+	// LeftOut are the gateway servers setup left out.
+	LeftOut []string
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -191,6 +206,26 @@ func (c *Client) PauseSchedule(ctx context.Context, name string) error {
 // ResumeSchedule re-enables a paused schedule (Enabled=true).
 func (c *Client) ResumeSchedule(ctx context.Context, name string) error {
 	_, err := c.scheduleSvc.ResumeSchedule(ctx, &mecatlv1.ResumeScheduleRequest{Name: name})
+	return err
+}
+
+// SetUpSchedule sets up, or renews, the schedule's grant with this client's
+// access token, which the server converts and so spends: refresh it first.
+// renewal reports that the setup replaced a grant the schedule held.
+func (c *Client) SetUpSchedule(ctx context.Context, name string) (setup ScheduleSetup, renewal bool, err error) {
+	resp, err := c.scheduleSvc.SetUpSchedule(ctx, &mecatlv1.SetUpScheduleRequest{Name: name})
+	if err != nil {
+		return ScheduleSetup{}, false, err
+	}
+	if s := mapScheduleSetup(resp.GetSetup()); s != nil {
+		setup = *s
+	}
+	return setup, resp.GetRenewal(), nil
+}
+
+// RevokeScheduleGrant revokes the schedule's grant until it is set up again.
+func (c *Client) RevokeScheduleGrant(ctx context.Context, name string) error {
+	_, err := c.scheduleSvc.RevokeScheduleGrant(ctx, &mecatlv1.RevokeScheduleGrantRequest{Name: name})
 	return err
 }
 
@@ -320,7 +355,20 @@ func mapSchedule(in *mecatlv1.Schedule) Schedule {
 	if in == nil {
 		return Schedule{}
 	}
-	return Schedule{Spec: mapScheduleSpec(in.GetSpec()), State: mapScheduleState(in.GetState())}
+	return Schedule{Spec: mapScheduleSpec(in.GetSpec()), State: mapScheduleState(in.GetState()), Setup: mapScheduleSetup(in.GetSetup())}
+}
+
+// mapScheduleSetup maps a proto ScheduleSetupStatus to the plain struct; nil
+// for none.
+func mapScheduleSetup(in *mecatlv1.ScheduleSetupStatus) *ScheduleSetup {
+	if in == nil {
+		return nil
+	}
+	out := &ScheduleSetup{State: in.GetState(), LeftOut: in.GetLeftOut()}
+	if ts := in.GetHorizon(); ts != nil {
+		out.Horizon = ts.AsTime()
+	}
+	return out
 }
 
 // mapSchedules maps proto Schedules to the plain structs (nil-safe, fresh slice).

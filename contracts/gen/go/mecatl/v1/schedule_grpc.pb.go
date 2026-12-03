@@ -49,16 +49,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ScheduleService_CreateSchedule_FullMethodName = "/mecatl.v1.ScheduleService/CreateSchedule"
-	ScheduleService_GetSchedule_FullMethodName    = "/mecatl.v1.ScheduleService/GetSchedule"
-	ScheduleService_ListSchedules_FullMethodName  = "/mecatl.v1.ScheduleService/ListSchedules"
-	ScheduleService_UpdateSchedule_FullMethodName = "/mecatl.v1.ScheduleService/UpdateSchedule"
-	ScheduleService_DeleteSchedule_FullMethodName = "/mecatl.v1.ScheduleService/DeleteSchedule"
-	ScheduleService_FireNow_FullMethodName        = "/mecatl.v1.ScheduleService/FireNow"
-	ScheduleService_PauseSchedule_FullMethodName  = "/mecatl.v1.ScheduleService/PauseSchedule"
-	ScheduleService_ResumeSchedule_FullMethodName = "/mecatl.v1.ScheduleService/ResumeSchedule"
-	ScheduleService_GetFire_FullMethodName        = "/mecatl.v1.ScheduleService/GetFire"
-	ScheduleService_ListFires_FullMethodName      = "/mecatl.v1.ScheduleService/ListFires"
+	ScheduleService_CreateSchedule_FullMethodName      = "/mecatl.v1.ScheduleService/CreateSchedule"
+	ScheduleService_GetSchedule_FullMethodName         = "/mecatl.v1.ScheduleService/GetSchedule"
+	ScheduleService_ListSchedules_FullMethodName       = "/mecatl.v1.ScheduleService/ListSchedules"
+	ScheduleService_UpdateSchedule_FullMethodName      = "/mecatl.v1.ScheduleService/UpdateSchedule"
+	ScheduleService_DeleteSchedule_FullMethodName      = "/mecatl.v1.ScheduleService/DeleteSchedule"
+	ScheduleService_FireNow_FullMethodName             = "/mecatl.v1.ScheduleService/FireNow"
+	ScheduleService_PauseSchedule_FullMethodName       = "/mecatl.v1.ScheduleService/PauseSchedule"
+	ScheduleService_ResumeSchedule_FullMethodName      = "/mecatl.v1.ScheduleService/ResumeSchedule"
+	ScheduleService_GetFire_FullMethodName             = "/mecatl.v1.ScheduleService/GetFire"
+	ScheduleService_ListFires_FullMethodName           = "/mecatl.v1.ScheduleService/ListFires"
+	ScheduleService_SetUpSchedule_FullMethodName       = "/mecatl.v1.ScheduleService/SetUpSchedule"
+	ScheduleService_RevokeScheduleGrant_FullMethodName = "/mecatl.v1.ScheduleService/RevokeScheduleGrant"
 )
 
 // ScheduleServiceClient is the client API for ScheduleService service.
@@ -107,6 +109,24 @@ type ScheduleServiceClient interface {
 	GetFire(ctx context.Context, in *GetFireRequest, opts ...grpc.CallOption) (*GetFireResponse, error)
 	// ListFires returns the fire records for a schedule, in no guaranteed order.
 	ListFires(ctx context.Context, in *ListFiresRequest, opts ...grpc.CallOption) (*ListFiresResponse, error)
+	// SetUpSchedule sets up the grant the schedule's unattended runs act on,
+	// from its owner's client, with the request's own access token: the
+	// client refreshes the token first, and the server converts it, so it is
+	// spent whether or not setup succeeds. Setup is a step on a schedule that
+	// exists, apart from creating it: a failed setup leaves the schedule
+	// without a grant, and the client retries the setup, not the create. It
+	// lists the gateway servers the schedule's agent may use while the owner
+	// is present; a server whose provider the owner has not connected is left
+	// out, and the owner can connect it and set the schedule up again. Setting
+	// up a schedule set up before renews its grant. Needs the identity broker;
+	// a server that lacks it, or issues no schedule grants, refuses with
+	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+	// schedule_setup.
+	SetUpSchedule(ctx context.Context, in *SetUpScheduleRequest, opts ...grpc.CallOption) (*SetUpScheduleResponse, error)
+	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
+	// runs no longer act for its owner until it is set up again. Deleting a
+	// schedule revokes its grant too. Feature schedule_setup.
+	RevokeScheduleGrant(ctx context.Context, in *RevokeScheduleGrantRequest, opts ...grpc.CallOption) (*RevokeScheduleGrantResponse, error)
 }
 
 type scheduleServiceClient struct {
@@ -217,6 +237,26 @@ func (c *scheduleServiceClient) ListFires(ctx context.Context, in *ListFiresRequ
 	return out, nil
 }
 
+func (c *scheduleServiceClient) SetUpSchedule(ctx context.Context, in *SetUpScheduleRequest, opts ...grpc.CallOption) (*SetUpScheduleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetUpScheduleResponse)
+	err := c.cc.Invoke(ctx, ScheduleService_SetUpSchedule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *scheduleServiceClient) RevokeScheduleGrant(ctx context.Context, in *RevokeScheduleGrantRequest, opts ...grpc.CallOption) (*RevokeScheduleGrantResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeScheduleGrantResponse)
+	err := c.cc.Invoke(ctx, ScheduleService_RevokeScheduleGrant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ScheduleServiceServer is the server API for ScheduleService service.
 // All implementations must embed UnimplementedScheduleServiceServer
 // for forward compatibility.
@@ -263,6 +303,24 @@ type ScheduleServiceServer interface {
 	GetFire(context.Context, *GetFireRequest) (*GetFireResponse, error)
 	// ListFires returns the fire records for a schedule, in no guaranteed order.
 	ListFires(context.Context, *ListFiresRequest) (*ListFiresResponse, error)
+	// SetUpSchedule sets up the grant the schedule's unattended runs act on,
+	// from its owner's client, with the request's own access token: the
+	// client refreshes the token first, and the server converts it, so it is
+	// spent whether or not setup succeeds. Setup is a step on a schedule that
+	// exists, apart from creating it: a failed setup leaves the schedule
+	// without a grant, and the client retries the setup, not the create. It
+	// lists the gateway servers the schedule's agent may use while the owner
+	// is present; a server whose provider the owner has not connected is left
+	// out, and the owner can connect it and set the schedule up again. Setting
+	// up a schedule set up before renews its grant. Needs the identity broker;
+	// a server that lacks it, or issues no schedule grants, refuses with
+	// FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+	// schedule_setup.
+	SetUpSchedule(context.Context, *SetUpScheduleRequest) (*SetUpScheduleResponse, error)
+	// RevokeScheduleGrant revokes the grant of a schedule set up before, so its
+	// runs no longer act for its owner until it is set up again. Deleting a
+	// schedule revokes its grant too. Feature schedule_setup.
+	RevokeScheduleGrant(context.Context, *RevokeScheduleGrantRequest) (*RevokeScheduleGrantResponse, error)
 	mustEmbedUnimplementedScheduleServiceServer()
 }
 
@@ -302,6 +360,12 @@ func (UnimplementedScheduleServiceServer) GetFire(context.Context, *GetFireReque
 }
 func (UnimplementedScheduleServiceServer) ListFires(context.Context, *ListFiresRequest) (*ListFiresResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFires not implemented")
+}
+func (UnimplementedScheduleServiceServer) SetUpSchedule(context.Context, *SetUpScheduleRequest) (*SetUpScheduleResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetUpSchedule not implemented")
+}
+func (UnimplementedScheduleServiceServer) RevokeScheduleGrant(context.Context, *RevokeScheduleGrantRequest) (*RevokeScheduleGrantResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RevokeScheduleGrant not implemented")
 }
 func (UnimplementedScheduleServiceServer) mustEmbedUnimplementedScheduleServiceServer() {}
 func (UnimplementedScheduleServiceServer) testEmbeddedByValue()                         {}
@@ -504,6 +568,42 @@ func _ScheduleService_ListFires_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ScheduleService_SetUpSchedule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetUpScheduleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ScheduleServiceServer).SetUpSchedule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ScheduleService_SetUpSchedule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ScheduleServiceServer).SetUpSchedule(ctx, req.(*SetUpScheduleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ScheduleService_RevokeScheduleGrant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeScheduleGrantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ScheduleServiceServer).RevokeScheduleGrant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ScheduleService_RevokeScheduleGrant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ScheduleServiceServer).RevokeScheduleGrant(ctx, req.(*RevokeScheduleGrantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ScheduleService_ServiceDesc is the grpc.ServiceDesc for ScheduleService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -550,6 +650,14 @@ var ScheduleService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFires",
 			Handler:    _ScheduleService_ListFires_Handler,
+		},
+		{
+			MethodName: "SetUpSchedule",
+			Handler:    _ScheduleService_SetUpSchedule_Handler,
+		},
+		{
+			MethodName: "RevokeScheduleGrant",
+			Handler:    _ScheduleService_RevokeScheduleGrant_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -70,6 +70,10 @@ import type {
   PauseScheduleResponse,
   ResumeScheduleRequest,
   ResumeScheduleResponse,
+  RevokeScheduleGrantRequest,
+  RevokeScheduleGrantResponse,
+  SetUpScheduleRequest,
+  SetUpScheduleResponse,
   UpdateScheduleRequest,
   UpdateScheduleResponse,
 } from "./gen/mecatl/v1/schedule_pb.js";
@@ -236,6 +240,16 @@ export interface Schedules {
   getFire(request: GetFireRequest, options?: RequestOptions): Promise<GetFireResponse>;
   /** Lists fires for a schedule. */
   listFires(request: ListFiresRequest, options?: RequestOptions): Promise<ListFiresResponse>;
+  /**
+   * Sets up, or renews, the grant a schedule's unattended runs act on, with this request's
+   * access token: refresh the token first, as setup spends it. Requires `schedule_setup`.
+   */
+  setUp(request: SetUpScheduleRequest, options?: RequestOptions): Promise<SetUpScheduleResponse>;
+  /** Revokes a schedule's grant until it is set up again. Requires `schedule_setup`. */
+  revokeGrant(
+    request: RevokeScheduleGrantRequest,
+    options?: RequestOptions,
+  ): Promise<RevokeScheduleGrantResponse>;
 }
 
 /** Storage health and cleanup operations owned by the server. @public */
@@ -455,6 +469,18 @@ export function createOperationalNamespaces(
       resume: (request, options) =>
         operations.unary(
           RPC_CATALOG["ScheduleService.ResumeSchedule"].grpc.descriptor,
+          request,
+          options,
+        ),
+      revokeGrant: (request, options) =>
+        operations.unary(
+          RPC_CATALOG["ScheduleService.RevokeScheduleGrant"].grpc.descriptor,
+          request,
+          options,
+        ),
+      setUp: (request, options) =>
+        operations.unary(
+          RPC_CATALOG["ScheduleService.SetUpSchedule"].grpc.descriptor,
           request,
           options,
         ),
