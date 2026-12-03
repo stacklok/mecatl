@@ -93,7 +93,8 @@ func (s *brokerSession) scheduleConsent() *ScheduleConsent {
 // session is paired, and the schedule's grant is exchanged at AS-1 for the
 // session's refresh token, a child grant that issues only ID-JAGs and ends
 // no later than the schedule's horizon and, for a setup's session, than the
-// setup would lapse; a setup that ended during the exchange refuses the open.
+// setup would lapse; a schedule deleted, a run's schedule revoked, or a setup
+// ended during the exchange refuses the open, discarding the child.
 // A run of a schedule that holds no stored grant opens with none, as a
 // tokenless open does. A setup's opens all name the same host session
 // (setupHost), so a repeated one returns its session.
@@ -147,8 +148,8 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	rec.Schedule = s.scheduleConsent()
 
 	res, _, err := b.exchangeUnlocked(ctx, TokenExchange{SubjectToken: g.refreshToken, SubjectTokenType: TokenTypeRefreshToken, Grant: sent})
-	// The schedule may have been deleted, or the setup ended, while AS-1
-	// answered.
+	// The schedule may have been deleted or revoked, or the setup ended,
+	// while AS-1 answered.
 	after := b.schedules.load(key, t.now())
 	ended := after.ended
 	switch {
@@ -164,10 +165,9 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	case !echoMatches(res, sent, t.now()) || res.Grants[0].ExpiresAt.After(g.horizon):
 		t.holdCloseLocked(s, ReasonSessionClosed, CloseMismatchedAnswer)
 		return s, nil, NewError(CodeInternal, "", "the authorization server's answer does not match the requested grant")
-	case ended != "":
-		return s, nil, ReasonError(ended, "the schedule ended during the open")
-	case req.SetupID != "" && (after.pending == nil || after.pending.id != req.SetupID):
-		return s, nil, NewError(CodeFailedPrecondition, "", "the setup was completed, cancelled, replaced, or lapsed during the open")
+	}
+	if err := changedDuringOpen(after, req); err != nil {
+		return s, nil, err
 	}
 	rec.Kind, rec.HardExpiry = OpenSchedule, res.Grants[0].ExpiresAt
 	user := g.user
@@ -178,13 +178,29 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	}, nil
 }
 
+// changedDuringOpen refuses an open naming the schedule in after, its state
+// once AS-1 answered, when the schedule ended, a run's schedule was revoked,
+// or the setup the open names is no longer pending.
+func changedDuringOpen(after scheduleState, req OpenSessionRequest) error {
+	switch {
+	case after.ended != "":
+		return ReasonError(after.ended, "the schedule ended during the open")
+	case req.SetupID == "" && after.revoked:
+		return scheduleRevokedError()
+	case req.SetupID != "" && (after.pending == nil || after.pending.id != req.SetupID):
+		return NewError(CodeFailedPrecondition, "", "the setup was completed, cancelled, replaced, or lapsed during the open")
+	}
+	return nil
+}
+
 // scheduleGrant runs the broker's checks on an open naming the schedule in
 // st, in the design's order, and returns the grant to exchange: the owner
 // mecak8s reports is the schedule's recorded owner (ReasonOwnerMismatch for
 // a run; ReasonSessionOwned for a setup's session, as for a setup of a
 // schedule recorded for another owner); the schedule has not ended (its
-// reason, ReasonScheduleEnded after a deletion); for a run, the stored
-// grant, nil when the schedule holds none, or, for a setup's session, the
+// reason, ReasonScheduleEnded after a deletion); for a run, the schedule was
+// not revoked (ReasonSetupRequired: its owner sets it up again), and the
+// stored grant, nil when the schedule holds none, or, for a setup's session, the
 // pending setup req.SetupID; for a run, req.Digest is the digest stored with
 // the grant (ReasonSetupRequired: the schedule changed since setup); and the
 // grant's horizon has not passed (pastHorizon; ReasonSetupRequired: the owner
@@ -202,6 +218,8 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 	}
 	var g *scheduleGrant
 	switch {
+	case req.SetupID == "" && st.revoked:
+		return nil, scheduleRevokedError()
 	case req.SetupID == "" && st.grant == nil:
 		return nil, nil
 	case req.SetupID == "" && st.grant.digest != req.Digest:
@@ -217,6 +235,12 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 		return nil, ReasonError(ReasonSetupRequired, "the schedule's grant has reached its horizon; its owner must renew it")
 	}
 	return g, nil
+}
+
+// scheduleRevokedError refuses a run of a schedule revoked without a
+// deletion and not set up again since.
+func scheduleRevokedError() error {
+	return ReasonError(ReasonSetupRequired, "the schedule's grants were revoked; its owner must set it up again")
 }
 
 // pastHorizon reports whether g's horizon has passed, counted one clock skew

@@ -128,6 +128,8 @@ type Service interface {
 	//     CodePermissionDenied, ReasonOwnerMismatch for a run, and
 	//     ReasonSessionOwned for a setup's session;
 	//   - a deleted schedule: CodeFailedPrecondition, ReasonScheduleEnded;
+	//   - for a run, a schedule revoked without a deletion and not set up
+	//     again since: CodeFailedPrecondition, ReasonSetupRequired;
 	//   - for a run, a schedule holding no stored grant: the session opens
 	//     with none, as an open without an access token does, and its gateway
 	//     calls fail with ReasonNoGrant; for a setup's session, a setup that
@@ -348,7 +350,11 @@ type Service interface {
 	// that setup can still complete and store its grant, the owner's last
 	// action winning.
 	// For a deleted schedule it also marks the schedule ended, so a setup
-	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Revoking
+	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Otherwise it
+	// marks the schedule revoked, keeping its recorded owner, until a setup
+	// completes: a run's open fails with CodeFailedPrecondition and
+	// ReasonSetupRequired, including one whose AS-1 exchange is under way,
+	// and another owner's setup with ReasonSessionOwned. Revoking
 	// succeeds whatever the broker holds for the schedule, and is recorded
 	// without waiting for the record.
 	//
@@ -1140,7 +1146,8 @@ type RevokeScheduleRequest struct {
 	// Deleted reports that the schedule was deleted. The broker then marks
 	// it ended, so a setup or run open already under way fails with
 	// ReasonScheduleEnded. Otherwise, as when the workload revokes it for
-	// its owner, the schedule holds no grant until it is set up again. The
+	// its owner, the schedule holds no grant, and its runs fail with
+	// ReasonSetupRequired, until it is set up again. The
 	// broker checks no owner (Service.RevokeSchedule). A schedule that
 	// changes need not be revoked: its digest changes, so its runs are
 	// refused until it is set up again.
@@ -1170,11 +1177,15 @@ func (r FindScheduleRequest) Validate() error {
 type ScheduleStatus struct {
 	ScheduleID string
 	// Owner is the schedule's recorded owner, the verified owner of its
-	// grants; zero when it holds none and was not deleted.
+	// grants; zero when it holds none and was neither deleted nor revoked.
 	Owner Owner
 	// Ended is the reason the schedule ended, ReasonScheduleEnded after a
 	// deletion; empty otherwise. An ended schedule holds no grant.
 	Ended Reason
+	// Revoked reports that the schedule was revoked without a deletion and
+	// no setup has completed since: it holds no stored grant, and its runs
+	// fail with ReasonSetupRequired.
+	Revoked bool
 	// Grant is the grant runs use; nil when none. Its horizon may have
 	// passed: the owner then needs to renew it.
 	Grant *ScheduleGrantView

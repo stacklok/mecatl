@@ -77,7 +77,7 @@ type pendingSetup struct {
 // holds nothing.
 type scheduleState struct {
 	// owner is the schedule's recorded owner, the verified owner of its
-	// grants; zero while it has none and no ended marker.
+	// grants; zero while it has none and no ended or revoked marker.
 	owner Owner
 	// grant is the stored grant runs use; nil when none.
 	grant *scheduleGrant
@@ -90,11 +90,17 @@ type scheduleState struct {
 	// schedule holds no grant.
 	ended   Reason
 	endedAt time.Time
+	// revoked marks a schedule revoked without a deletion and not set up
+	// since, so its runs fail with ReasonSetupRequired rather than opening
+	// without a grant. Unlike ended, it is not pruned: it lasts until a setup
+	// completes or the schedule is deleted, so it costs one entry per such
+	// schedule mecak8s still holds.
+	revoked bool
 }
 
 // empty reports whether s holds nothing, so its entry can be forgotten.
 func (s scheduleState) empty() bool {
-	return s.grant == nil && s.pending == nil && s.ended == ""
+	return s.grant == nil && s.pending == nil && s.ended == "" && !s.revoked
 }
 
 // scheduleStore holds the broker's schedules. Its methods are safe for

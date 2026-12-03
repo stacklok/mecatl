@@ -98,7 +98,7 @@ func (f *openFixture) revoke(t *testing.T, deleted bool) {
 // wantNothingHeld fails t unless the broker holds nothing for testSchedule.
 func wantNothingHeld(t *testing.T, f *openFixture) {
 	t.Helper()
-	if s := f.schedule(t); s.Owner != (identitybroker.Owner{}) || s.Ended != "" || s.Grant != nil || s.Pending != nil {
+	if s := f.schedule(t); s.Owner != (identitybroker.Owner{}) || s.Ended != "" || s.Revoked || s.Grant != nil || s.Pending != nil {
 		t.Fatalf("schedule = %+v, want nothing held", s)
 	}
 }
@@ -381,7 +381,9 @@ func TestSchedulePendingSetupLapses(t *testing.T) {
 
 // TestRevokeScheduleLeavesTheEndedMarker: a deleted schedule drops its
 // grants and refuses setup with schedule_ended, without calling AS-1, until
-// the marker lapses; a revocation without a deletion lets it be set up again.
+// the marker lapses; a revocation without a deletion keeps the owner, so
+// another owner's setup is refused, and lets the owner set it up again, which
+// clears its revoked marker once the setup completes.
 func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 	setUp := func(t *testing.T, f *openFixture) {
 		t.Helper()
@@ -418,8 +420,34 @@ func TestRevokeScheduleLeavesTheEndedMarker(t *testing.T) {
 		f := newOpenFixture(t)
 		setUp(t, f)
 		f.revoke(t, false)
+		alice := f.owner(identityharness.Alice)
+		if s := f.schedule(t); !s.Revoked || s.Owner != alice || s.Ended != "" || s.Grant != nil || s.Pending != nil {
+			t.Fatalf("schedule = %+v, want Alice's schedule revoked, holding nothing", s)
+		}
+		_, err := f.begin(t, identityharness.Bob, f.clock.Now().Add(time.Hour))
+		wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonSessionOwned)
+		setup := f.mustBegin(t, identityharness.Alice)
+		if s := f.schedule(t); !s.Revoked {
+			t.Fatalf("schedule = %+v, want it still revoked while the setup is pending", s)
+		}
+		if _, err := f.complete(setup.SetupID, alice, "github"); err != nil {
+			t.Fatalf("CompleteScheduleSetup: %v", err)
+		}
+		if s := f.schedule(t); s.Revoked || s.Grant == nil {
+			t.Fatalf("schedule = %+v, want its new grant and no revoked marker", s)
+		}
+	})
+	t.Run("deleted once revoked", func(t *testing.T) {
+		f := newOpenFixture(t)
+		setUp(t, f)
+		f.revoke(t, false)
+		f.revoke(t, true)
+		if s := f.schedule(t); s.Revoked || s.Ended != identitybroker.ReasonScheduleEnded {
+			t.Fatalf("schedule = %+v, want it ended, not revoked", s)
+		}
+		// The ended marker lapses, and with it everything the broker held.
+		f.clock.Set(f.clock.Now().Add(identitybroker.ScheduleEndedLifetime))
 		wantNothingHeld(t, f)
-		f.mustBegin(t, identityharness.Alice)
 	})
 	t.Run("never set up", func(t *testing.T) {
 		f := newOpenFixture(t)

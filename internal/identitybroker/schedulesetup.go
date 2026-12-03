@@ -252,7 +252,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		if s.pending == nil || s.pending.id != p.id {
 			return NewError(CodeFailedPrecondition, "", "the setup was replaced, cancelled, or lapsed during its completion")
 		}
-		s.grant, s.pending = &g, nil
+		s.grant, s.pending, s.revoked = &g, nil, false
 		return nil
 	})
 	if err != nil {
@@ -301,10 +301,11 @@ func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pending
 }
 
 // RevokeSchedule implements Core: it drops the schedule's stored grant and
-// pending setup, closing the pending setup's listing session, and, for a
-// deleted schedule, marks it ended. Runs already open keep the refresh tokens
-// they hold. Revoking a schedule the broker holds nothing for
-// succeeds, and a deletion marks it ended all the same.
+// pending setup, closing the pending setup's listing session, and marks the
+// schedule ended for a deletion, or revoked otherwise, keeping its recorded
+// owner, so its next run fails with ReasonSetupRequired until a setup
+// completes. Runs already open keep the refresh tokens they hold. Revoking a
+// schedule the broker holds nothing for succeeds and marks it all the same.
 // The revocation is recorded and, as a close, takes effect whether or not
 // its record is accepted.
 //
@@ -330,10 +331,8 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 		if req.Deleted && s.ended == "" {
 			s.ended, s.endedAt = ReasonScheduleEnded, now
 		}
-		if s.ended == "" {
-			// A schedule holding no grant has no recorded owner.
-			s.owner = Owner{}
-		}
+		// The ended marker supersedes the revoked one.
+		s.revoked = s.ended == ""
 		return nil
 	})
 	if err != nil {
@@ -366,7 +365,7 @@ func (b *Broker) FindSchedule(_ context.Context, workload Workload, req FindSche
 		return ScheduleStatus{}, err
 	}
 	s := b.schedules.load(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now())
-	status := ScheduleStatus{ScheduleID: req.ScheduleID, Owner: s.owner, Ended: s.ended}
+	status := ScheduleStatus{ScheduleID: req.ScheduleID, Owner: s.owner, Ended: s.ended, Revoked: s.revoked}
 	if g := s.grant; g != nil {
 		status.Grant = &ScheduleGrantView{Definition: g.definition, Ceiling: g.ceiling, Tools: g.tools, Horizon: g.horizon, Record: g.record}
 	}

@@ -200,9 +200,10 @@ func TestScheduleRenewalAgainstAS1(t *testing.T) {
 
 // TestScheduleEndsAgainstAS1: a deleted schedule's next run fails with
 // schedule_ended before AS-1 is called while a run already open keeps
-// working; a schedule revoked without a deletion opens its runs without a
-// grant and their calls fail with no_grant; and a grant AS-1 revoked fails the next run with
-// setup_required.
+// working; a schedule revoked without a deletion fails its next run with
+// setup_required before AS-1 is called, keeps its owner, and runs again once
+// its owner sets it up again; and a grant AS-1 revoked fails the next run
+// with setup_required.
 func TestScheduleEndsAgainstAS1(t *testing.T) {
 	ctx := context.Background()
 	setUp := func(t *testing.T) *harnessFixture {
@@ -235,18 +236,19 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 	})
 	t.Run("revoked", func(t *testing.T) {
 		f := setUp(t)
+		s, reg := f.startRun(t, "hostRun57")
 		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
 			t.Fatalf("RevokeSchedule: %v", err)
 		}
-		s, err := openNext(f)
-		if err != nil || s.HoldsRefreshToken {
-			t.Fatalf("OpenSession = %+v, %v; want a run without a grant", s, err)
+		before := f.as1.Count(identityharness.KindExchange)
+		_, err := openNext(f)
+		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+		if f.as1.Count(identityharness.KindExchange) != before {
+			t.Fatal("the revoked schedule's run reached AS-1")
 		}
-		reg, err := f.b.RegisterAgent(ctx, testWorkload, mainAgent(s))
-		if err != nil {
-			t.Fatalf("RegisterAgent: %v", err)
+		if err := f.runCall(s, reg, "op-open-run"); err != nil {
+			t.Fatalf("the run already open: AuthorizeCall = %v", err)
 		}
-		wantError(t, f.runCall(s, reg, "op-1"), identitybroker.CodeFailedPrecondition, identitybroker.ReasonNoGrant, reg.Credential)
 		// Setting it up again gives its next runs a grant.
 		f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
 		f.startRun(t, "hostRun58")

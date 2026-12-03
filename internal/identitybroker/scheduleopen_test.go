@@ -419,7 +419,7 @@ func TestScheduledRunOpenAsksForAChildWithoutAnExpiry(t *testing.T) {
 }
 
 // TestScheduledRunOpenRacingItsSchedule: a run's open whose schedule is
-// deleted, or whose host session is closed, while AS-1 exchanges the
+// deleted or revoked, or whose host session is closed, while AS-1 exchanges the
 // schedule's grant is refused, never recorded as opened, and does not hold
 // the child AS-1 issued.
 func TestScheduledRunOpenRacingItsSchedule(t *testing.T) {
@@ -428,6 +428,7 @@ func TestScheduledRunOpenRacingItsSchedule(t *testing.T) {
 		reason identitybroker.Reason
 	}{
 		"deleted": {during: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, reason: identitybroker.ReasonScheduleEnded},
+		"revoked": {during: func(t *testing.T, f *scheduleFixture) { f.revoke(t, false) }, reason: identitybroker.ReasonSetupRequired},
 		"closed": {during: func(t *testing.T, f *scheduleFixture) {
 			if err := f.b.CloseSession(context.Background(), testWorkload, identitybroker.CloseSessionRequest{
 				RootHostSessionID: runHost, RootHostIncarnation: runIncarnation, Reason: identitybroker.ReasonSessionClosed,

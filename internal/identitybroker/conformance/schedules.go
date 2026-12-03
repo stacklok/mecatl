@@ -57,17 +57,16 @@ func runSchedules(t *testing.T, factory serviceFactory) {
 		wantError(t, "CompleteScheduleSetup of a deleted schedule", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
 	})
 
-	t.Run("a revocation without a deletion leaves nothing held", func(t *testing.T) {
+	t.Run("a revocation without a deletion refuses runs until setup", func(t *testing.T) {
 		svc := factory(t)
 		if err := svc.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: scheduleID}); err != nil {
 			t.Fatalf("RevokeSchedule: %v", err)
 		}
-		if s := find(t, svc); s.Ended != "" || s.Owner != (identitybroker.Owner{}) {
-			t.Fatalf("schedule = %+v, want nothing held", s)
+		if s := find(t, svc); s.Ended != "" || !s.Revoked || s.Grant != nil || s.Pending != nil {
+			t.Fatalf("schedule = %+v, want it revoked, holding nothing", s)
 		}
-		if s := mustOpen(t, svc, runRequest(scheduleID, alice)); s.HoldsRefreshToken {
-			t.Fatalf("session = %+v, want a run holding no grant", s)
-		}
+		_, err := svc.OpenSession(ctx, runRequest(scheduleID, alice))
+		wantError(t, "OpenSession of a revoked schedule's run", err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
 	})
 
 	t.Run("a setup that is not pending does not complete", func(t *testing.T) {
