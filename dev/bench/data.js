@@ -435722,6 +435722,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796299355499,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "07189de910d0aff018c2e6c895247b32272b2639",
+          "message": "chore(deps): update javascript dependencies (#3012)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>\nCo-authored-by: Radoslav Dimitrov <radoslav@stacklok.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T06:58:48-05:00",
+          "tree_id": "0f9205ebca6e0cdbf58c53d797a7b92298b0e9a8",
+          "url": "https://github.com/stacklok/mecatl/commit/07189de910d0aff018c2e6c895247b32272b2639"
+        },
+        "date": 1796300117888,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -628197,6 +628231,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796300113447,
+  "lastUpdate": 1796300119097,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
