@@ -1178,6 +1178,34 @@ linters:
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
             - pkg: syscall
               desc: 'executor service adapters receive host access through their seam (Runner, Workspace)'
+        # The execution-provider client stays host-neutral (#3045).
+        internal-adapter-kubernetes-client:
+          list-mode: strict
+          files:
+            - '**/internal/adapter/kubernetes/client/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1$
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1$
+            - github.com/stacklok/mecatl/internal/adapter/kubernetes$
+            - github.com/stacklok/mecatl/internal/executor/client$
+            - google.golang.org/grpc
+            - google.golang.org/protobuf
+          deny:
+            - pkg: github.com/stacklok/mecatl/internal/adapter/server
+              desc: 'the execution client is host-neutral; placement goes in kubernetes/placement'
+            - pkg: github.com/stacklok/mecatl/internal/creatediag
+              desc: 'the execution client is host-neutral; diagnostics go in placement'
+        internal-adapter-kubernetes-fixture-importers:
+          list-mode: lax
+          files:
+            - $all
+            - '!$test'
+            - '!**/internal/adapter/kubernetes/fixture/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture
+              desc: 'test fixture; production code never imports it'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
         internal-identitybroker-adapter-importers:

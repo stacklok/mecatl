@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -22,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
@@ -83,8 +84,8 @@ func TestNativeBuildResolvePersistedShellAskAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx := startFixture(t, controllerStore, nil, executor.conn(t))
-	defer fx.stop()
-	client, err := New(fx.endpoint, fx.clientTLS)
+	defer fx.Stop()
+	client, err := kubeclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}

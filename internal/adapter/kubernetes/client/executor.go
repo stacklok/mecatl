@@ -2,7 +2,7 @@ package client
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -10,18 +10,17 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
-	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	execclient "github.com/stacklok/mecatl/internal/executor/client"
 )
 
 // ErrExecutorServicesMissing reports a provider that does not serve the
 // executor FileService and CommandService, such as one from an older release.
-var ErrExecutorServicesMissing = fmt.Errorf(
-	"%w: execution provider does not serve the executor file and command services",
-	server.ErrPlacementUnavailable,
+var ErrExecutorServicesMissing = errors.New(
+	"execution provider does not serve the executor file and command services",
 )
+
+var errRequestContextMissing = errors.New("execution client: no request context func")
 
 // CheckExecutorServices reports whether the provider serves file and command calls.
 func (c *Client) CheckExecutorServices(ctx context.Context) error {
@@ -36,7 +35,7 @@ func (c *Client) CheckExecutorServices(ctx context.Context) error {
 		case codes.Unimplemented, codes.NotFound:
 			return ErrExecutorServicesMissing
 		default:
-			return mapPlacementError(decodeError(ctx, err))
+			return decodeError(ctx, err)
 		}
 		if resp.GetStatus() != healthpb.HealthCheckResponse_SERVING {
 			return ErrExecutorServicesMissing
@@ -45,19 +44,61 @@ func (c *Client) CheckExecutorServices(ctx context.Context) error {
 	return nil
 }
 
+// RequestContextFunc returns the request context of the run a file or command
+// call belongs to.
+type RequestContextFunc func(context.Context) (kubernetes.RequestContext, error)
+
 // Workspace returns the files of the run rc names, through the provider.
 func (c *Client) Workspace(rc kubernetes.RequestContext) *execclient.Workspace {
-	return execclient.NewWorkspace(c, remoteRoot, fixedContext(rc))
+	return c.RunWorkspace(fixedContext(rc))
 }
 
 // Commands returns the foreground commands of the run rc names, through the provider.
 func (c *Client) Commands(rc kubernetes.RequestContext) *execclient.Runner {
-	return execclient.NewRunner(c, remoteRoot, fixedContext(rc))
+	return c.RunCommands(fixedContext(rc))
 }
 
-func fixedContext(rc kubernetes.RequestContext) execclient.RequestContextFunc {
-	return func(context.Context) (*executorv1.RequestContext, error) {
+// RunWorkspace is Workspace for the run that current returns at each call.
+func (c *Client) RunWorkspace(current RequestContextFunc) *execclient.Workspace {
+	return execclient.NewWorkspace(c, remoteRoot, executorRequestContext(current))
+}
+
+// RunCommands is Commands for the run that current returns at each call.
+func (c *Client) RunCommands(current RequestContextFunc) *execclient.Runner {
+	return execclient.NewRunner(c, remoteRoot, executorRequestContext(current))
+}
+
+func fixedContext(rc kubernetes.RequestContext) RequestContextFunc {
+	return func(context.Context) (kubernetes.RequestContext, error) { return rc, nil }
+}
+
+func executorRequestContext(current RequestContextFunc) execclient.RequestContextFunc {
+	if current == nil {
+		return func(context.Context) (*executorv1.RequestContext, error) {
+			return nil, errRequestContextMissing
+		}
+	}
+	return func(ctx context.Context) (*executorv1.RequestContext, error) {
+		rc, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
 		return executorContext(rc), nil
+	}
+}
+
+func executorContext(rc kubernetes.RequestContext) *executorv1.RequestContext {
+	return &executorv1.RequestContext{
+		Environment: &executorv1.EnvironmentRef{
+			Id:       rc.Environment.ID,
+			Revision: rc.Environment.Revision,
+		},
+		Owner:           &executorv1.Owner{Issuer: rc.Owner.Issuer, Subject: rc.Owner.Subject},
+		BindingId:       rc.BindingID,
+		Epoch:           rc.Epoch,
+		RunId:           rc.RunID,
+		ClaimId:         rc.ClaimID,
+		GrantGeneration: rc.GrantGeneration,
 	}
 }
 
@@ -91,87 +132,4 @@ func Refusal(err error) *kubernetes.Error {
 		Message:   genericProviderMessage,
 		Retryable: detail.GetRetryable(),
 	}
-}
-
-func staleRunClaim(err error) bool {
-	refusal := Refusal(err)
-	return refusal != nil && refusal.Code == kubernetes.CodeUnauthenticated && refusal.Retryable
-}
-
-// runWorkspace renews the run claim and retries a read-only call once when
-// the provider refuses the claim as stale. Calls may run concurrently.
-type runWorkspace struct {
-	*execclient.Workspace
-	credentials *runContext
-}
-
-var (
-	_ tool.Workspace                 = (*runWorkspace)(nil)
-	_ tool.WorkspaceNamespace        = (*runWorkspace)(nil)
-	_ tool.AuthorityResourceResolver = (*runWorkspace)(nil)
-)
-
-func retryRead[T any](ctx context.Context, w *runWorkspace, call func() (T, error)) (T, error) {
-	out, err := call()
-	if !staleRunClaim(err) {
-		return out, err
-	}
-	if _, refreshErr := w.credentials.refresh(ctx); refreshErr != nil {
-		var zero T
-		return zero, refreshErr
-	}
-	return call()
-}
-
-func (w *runWorkspace) Read(ctx context.Context, path string) ([]byte, error) {
-	return retryRead(ctx, w, func() ([]byte, error) { return w.Workspace.Read(ctx, path) })
-}
-
-func (w *runWorkspace) ReadVersion(
-	ctx context.Context,
-	path string,
-) ([]byte, tool.FileVersion, error) {
-	type read struct {
-		data    []byte
-		version tool.FileVersion
-	}
-	out, err := retryRead(ctx, w, func() (read, error) {
-		data, version, err := w.Workspace.ReadVersion(ctx, path)
-		return read{data, version}, err
-	})
-	return out.data, out.version, err
-}
-
-func (w *runWorkspace) Stat(ctx context.Context, path string) (tool.FileInfo, error) {
-	return retryRead(ctx, w, func() (tool.FileInfo, error) { return w.Workspace.Stat(ctx, path) })
-}
-
-func (w *runWorkspace) ReadDir(ctx context.Context, path string) ([]tool.FileInfo, error) {
-	return retryRead(ctx, w, func() ([]tool.FileInfo, error) {
-		return w.Workspace.ReadDir(ctx, path)
-	})
-}
-
-func (w *runWorkspace) Glob(ctx context.Context, pattern string) ([]string, error) {
-	return retryRead(ctx, w, func() ([]string, error) { return w.Workspace.Glob(ctx, pattern) })
-}
-
-func (w *runWorkspace) Grep(
-	ctx context.Context,
-	pattern string,
-	pathGlob string,
-) ([]tool.GrepMatch, error) {
-	return retryRead(ctx, w, func() ([]tool.GrepMatch, error) {
-		return w.Workspace.Grep(ctx, pattern, pathGlob)
-	})
-}
-
-func (w *runWorkspace) AuthorityResourcePath(path string) (target, workspace string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), authorityResolveRequestTimeout)
-	defer cancel()
-	out, err := retryRead(ctx, w, func() ([2]string, error) {
-		target, workspace, err := w.Workspace.AuthorityResourcePath(path)
-		return [2]string{target, workspace}, err
-	})
-	return out[0], out[1], err
 }

@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -23,6 +23,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
@@ -31,9 +33,10 @@ func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 	profiles := explicitIDProfiles(t)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{kubeprovider.ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	controller := kubeprovider.NewStore(dyn, "ns", profiles)
-	fixture := startFixture(t, controller, nil)
-	defer fixture.stop()
-	client, err := New(fixture.endpoint, fixture.clientTLS)
+	rpc := &droppedReservationRPC{}
+	fx := fixture.ServeProvider(t, controller, fixture.Options{Wrap: rpc.wrap})
+	defer fx.Stop()
+	client, err := kubeclient.New(fx.Endpoint, fx.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,17 +98,15 @@ func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {
 		defer cancel()
 		const fireID = "sched--lost-reservation"
 		var reservation *executionv1.ReserveSuccessorRequest
-		rpc := &droppedReservationRPC{ExecutionProviderServiceClient: client.rpc}
-		rpc.afterReserve = func(req *executionv1.ReserveSuccessorRequest) {
+		rpc.arm(func(req *executionv1.ReserveSuccessorRequest) {
 			reservation = req
 			intent, err := client.FindReferenceIntent(ctx, kubernetes.Owner{Issuer: owner.Issuer, Subject: owner.Subject}, kubernetes.EnvironmentRef{ID: origin.EnvironmentRef.ID, Revision: origin.EnvironmentRef.Revision}, fireID)
 			if err != nil || intent.State != kubernetes.ReferencePendingCreate || intent.OperationID != req.OperationId || intent.SourceBindingID != string(origin.ID) {
-				t.Fatalf("reservation not persisted before response loss: %+v, %v", intent, err)
+				t.Errorf("reservation not persisted before response loss: %+v, %v", intent, err)
 			}
 			cancel()
-		}
-		client.rpc = rpc
-		defer func() { client.rpc = rpc.ExecutionProviderServiceClient }()
+		})
+		defer rpc.arm(nil)
 		binding, err := svc.ScheduleFirePlacement(fireCtx, created.Spec, fireID)
 		if !errors.Is(err, server.ErrPlacementUnavailable) || !reflect.DeepEqual(binding, server.PlacementBinding{}) {
 			t.Fatalf("ambiguous reservation returned a binding or hid the error: %v", err)

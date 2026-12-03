@@ -1,4 +1,4 @@
-package client
+package placement
 
 import (
 	"context"
@@ -24,6 +24,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
@@ -141,8 +142,8 @@ func TestSelectedTemplateListThenDeprecationRejectsAtAllocationSeam(t *testing.T
 	}
 	backend.admission.Store(backend.Store)
 	fixture := startFixture(t, backend, nil)
-	defer fixture.stop()
-	client, err := New(fixture.endpoint, fixture.clientTLS)
+	defer fixture.Stop()
+	client, err := kubeclient.New(fixture.Endpoint, fixture.ClientTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +206,8 @@ func TestSelectedTemplateAmbiguousPublicationRetainsReferenceAndRecovers(t *test
 				backend.admission.Store(backend.Store)
 				backend.loseCommit.Store(failure != "session_published")
 				fixture := startFixture(t, backend, nil, executor)
-				defer fixture.stop()
-				client, err := New(fixture.endpoint, fixture.clientTLS)
+				defer fixture.Stop()
+				client, err := kubeclient.New(fixture.Endpoint, fixture.ClientTLS)
 				if err != nil {
 					t.Fatal(err)
 				}
