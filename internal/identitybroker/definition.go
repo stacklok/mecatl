@@ -118,9 +118,10 @@ type DefinitionRecord struct {
 	Ref        DefinitionRef
 	Provenance Provenance
 	// Ceiling is the definition's limit on gateway calls, resolved by the
-	// loader from its MCP servers and excluded tools against the gateway's
-	// servers. An instance's effective ceiling is this one, narrowed by its
-	// parent's at registration. The zero Ceiling allows no call.
+	// loader from its MCP servers, the MCP tools it names, and the tools it
+	// excludes, against the gateway's servers (DefinitionTools). An
+	// instance's effective ceiling is this one, narrowed by its parent's at
+	// registration. The zero Ceiling allows no call.
 	Ceiling Ceiling
 }
 

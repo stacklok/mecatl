@@ -74,12 +74,12 @@ func buildAgentDefRootEngine(
 	// resolveAgentMemoryHead's docs.
 	//
 	// gatewayTools are the session's gateway tools (#2938); the catalog keeps
-	// those of the servers def references, minus the tools it excludes, as a
-	// named helper's does (defGatewayTools). They are in the catalog before the
+	// those def's MCP tool limit allows, as a named helper's does
+	// (defGatewayTools). They are in the catalog before the
 	// authority below is minted from it, so the authority stays within def.
 	model := providerModel.ModelID
 	cat, pc, hooks, mcpClose, _, resources, _ := resolvedAgentDefCatalog(
-		ctx, cfg, def, source, model, base, true /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr, sessionRoot, defGatewayTools(def, gatewayTools))
+		ctx, cfg, def, source, model, base, true /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr, sessionRoot, defGatewayTools(ctx, cfg.diag(), def, gatewayTools))
 
 	deps := engineDepsForProvider(cfg, provider, providerModel, windowFn, store, policy, hooks, mcpProvider, instructions)
 	deps.Catalog = cat

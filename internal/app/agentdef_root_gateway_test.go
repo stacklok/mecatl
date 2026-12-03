@@ -21,11 +21,13 @@ import (
 // TestAgentBoundRootGetsItsDefinitionsGatewayTools drives the real
 // agent-bound session factory with a session's gateway tools (#2938). Each
 // root gets exactly the gateway tools of the servers its definition
-// references, minus those it excludes, as a named helper does: they are in
+// references, limited to those its tools list names on a server when it
+// names any, minus those it excludes, as a named helper does: they are in
 // the catalog, in the authority and ceiling minted from it, and in the tools
 // the model is offered. A server it does not reference, a definition that
-// references none, and a tool naming no gateway server grant nothing. The
-// root calls its allowed tool, and a call of an excluded one never runs.
+// references none, a named tool the server does not offer, and a tool naming
+// no gateway server grant nothing. The root calls its allowed tool, and a
+// call of any other never runs.
 func TestAgentBoundRootGetsItsDefinitionsGatewayTools(t *testing.T) {
 	var lookups, echoes, reads atomic.Int32
 	gatewayTools := []tool.Tool{
@@ -43,6 +45,8 @@ func TestAgentBoundRootGetsItsDefinitionsGatewayTools(t *testing.T) {
 		{Name: "no-echo", Tools: []string{"Read"}, MCPServers: []agents.AgentMCPServer{{Name: "calendar"}}, DisallowedTools: []string{"mcp__calendar__echo"}},
 		{Name: "no-servers", Tools: []string{"Read"}},
 		{Name: "tools-only", Tools: []string{"Read", "mcp__calendar__lookup"}},
+		{Name: "named", Tools: []string{"Read", "mcp__calendar__lookup"}, MCPServers: []agents.AgentMCPServer{{Name: "calendar"}, {Name: "github"}}, DisallowedTools: []string{"mcp__github__read"}},
+		{Name: "named-absent", Tools: []string{"Read", "mcp__calendar__renamed"}, MCPServers: []agents.AgentMCPServer{{Name: "calendar"}}},
 	})
 	all := []string{"mcp__calendar__admin", "mcp__calendar__echo", "mcp__calendar__lookup", "mcp__github__read"}
 
@@ -50,6 +54,10 @@ func TestAgentBoundRootGetsItsDefinitionsGatewayTools(t *testing.T) {
 		"no-echo":    {"mcp__calendar__lookup"},
 		"no-servers": nil,
 		"tools-only": nil,
+		// The named form: only the calendar tool its tools list names, and
+		// none for a name the server does not offer.
+		"named":        {"mcp__calendar__lookup"},
+		"named-absent": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			lookups.Store(0)

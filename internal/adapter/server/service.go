@@ -2477,8 +2477,8 @@ func (s *Service) setPerSessionLabels(sess *session.Session, sel ProviderSelecto
 		// Config.RootAuthority's deployment-default closure, and never widened
 		// afterwards: client MCP never reaches an agent-bound session's create
 		// path (AC1.10), and the only broker tools it gets are the gateway tools
-		// of the servers its definition references, already in that catalog
-		// when the authority is minted (#2938). It mounts no broker bundle, so a
+		// its definition's MCP tool limit allows, already in that catalog when
+		// the authority is minted (#2938). It mounts no broker bundle, so a
 		// fresh session records empty (present) enrollment provenance like any
 		// root without one.
 		brokerKeys, brokerKeysPresent := carried.brokerKeys, carried.brokerKeysPresent

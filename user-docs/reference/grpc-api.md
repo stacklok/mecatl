@@ -181,8 +181,9 @@ configured; it grants neither access nor availability of a particular definition
 The bound root uses the definition's prompt, skills, hooks, memory, and tool
 catalog, with ordinary main-session permission asks and guardrails. Only the
 MCP servers selected by the definition participate. Tools the definition
-excludes stay excluded from the catalog, granted authority, and ceiling,
-including MCP tools and the automatic `ShellStatus` companion. The ceiling
+excludes, or leaves out of the MCP tools it names, stay excluded from the
+catalog, granted authority, and ceiling, including MCP tools and the automatic
+`ShellStatus` companion. The ceiling
 cannot be widened by later tool grants or workspace enrollment. The
 definition's turn and tool-call limits and its permission mode are ceilings:
 create-time overrides can only tighten them, and other limit fields such as the
@@ -196,8 +197,9 @@ authorization server accepts AS-1's tokens; see
 [Declare the embedded gateway](/operating/mecak8s/identity-and-client-access.md#declare-the-embedded-gateway).
 Once it does, with the identity broker and the MCP broker on, the bound root
 gets the gateway tools of each server its definition's `mcpServers` names by
-reference, minus each tool its `disallowedTools` names, and no other MCP broker
-tool. An inline server entry and the definition's `tools` list add no gateway
+reference, limited as
+[Limit MCP tools](/features/agent-behavior/named-agents.md#limit-mcp-tools)
+describes, and no other MCP broker tool. An inline server entry adds no gateway
 tools. It gets only the tools a server declares in
 `mcp.servers[].auth.oauth.tools`, because a bound session cannot use workspace
 enrollment, which discovers the tools of a server that declares none. The

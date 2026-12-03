@@ -696,8 +696,8 @@ type Config struct {
 	// helperTools are the identity broker gateway tools of the session whose
 	// catalog is being assembled. Its def-less helper agents (the default and
 	// writable explorers, parallel branches, and generic team members) get
-	// them all (#2555); a helper that runs a named definition gets those of
-	// the servers its definition references (defGatewayTools, #2842). Empty
+	// them all (#2555); a helper that runs a named definition gets those its
+	// definition's MCP tool limit allows (defGatewayTools, #2842). Empty
 	// outside such a per-session catalog.
 	helperTools []tool.Tool
 	// enableDurableEvidence is derived from the actual EventLog selected by Build.
@@ -8715,7 +8715,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			mcpEntry := classification(server.KindDerived,
 				"member agent-definition MCP tools are scoped to this already authorized team member")
 			var registered []string
-			// defMCPTools already left out the tools the def excludes.
+			// defMCPTools already left out the tools outside the def's limit.
 			for _, mt := range mcpTools {
 				if err := classified.register(mt, mcpEntry); err != nil {
 					cfg.diag().Log(context.Background(), port.LevelWarn, "team member agent def MCP tool registration failed; skipped",
@@ -8726,7 +8726,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			}
 			// Gateway tools, like the def's own MCP tools, touch only the remote
 			// server, so the read-only-member backstop exempts them too.
-			registered = append(registered, registerHelperTools(classified, defGatewayTools(def, cfg.helperTools), cfg.diag())...)
+			registered = append(registered, registerHelperTools(classified, defGatewayTools(context.Background(), cfg.diag(), def, cfg.helperTools), cfg.diag())...)
 			mcpClose, mcpNames = cl, registered
 			memberLimits = defLimits(def, session.Limits{}) // only def-set fields; AddMember merges with the team default
 			// Resolve the def's (provider, model, window) via the SHARED helper: a

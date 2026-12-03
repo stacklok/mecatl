@@ -85,6 +85,26 @@ func TestScopedToolNamesAllowlistIntersection(t *testing.T) {
 	}
 }
 
+// TestScopedToolNamesLeavesMCPNamesToTheToolLimit pins that an MCP tool
+// name in tools is not an unknown core tool: for a server the def's
+// mcpServers names, the MCP tool limit (defToolLimit) decides it, with no
+// scoping diagnostic; for any other server it grants nothing and says so.
+func TestScopedToolNamesLeavesMCPNamesToTheToolLimit(t *testing.T) {
+	base := baseSubagentTools(Config{})
+	def := agents.AgentDef{
+		Name:       "reader",
+		Tools:      []string{"Read", "mcp__github__read", "mcp__slack__post"},
+		MCPServers: []agents.AgentMCPServer{{Name: "github"}},
+	}
+	names, diags := scopedToolNames(def, base, "")
+	if strings.Join(names, ",") != "Read" {
+		t.Fatalf("kept = %v, want [Read]: MCP names are not core tools", names)
+	}
+	if len(diags) != 1 || diags[0].tool != "mcp__slack__post" || !strings.Contains(diags[0].reason, "mcpServers does not name") {
+		t.Fatalf("diags = %+v, want one for the unnamed server's tool", diags)
+	}
+}
+
 func TestScopedToolNamesDisallowedSubtraction(t *testing.T) {
 	base := baseSubagentTools(Config{})
 	def := agents.AgentDef{Name: "x", Tools: []string{"Read", "Grep"}, DisallowedTools: []string{"Grep"}}

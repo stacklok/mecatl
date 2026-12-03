@@ -24,6 +24,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
 	"github.com/stacklok/mecatl/internal/adapter/tools"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
+	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // callSiteExcluded is the set of tool names a scoped agent-def catalog NEVER
@@ -596,34 +597,122 @@ type gatewayServerTool interface {
 
 // defGatewayTools returns the gateway tools in helperTools, a session's, that
 // an agent running def gets, whether a helper (#2842) or the main agent of a
-// session bound to def (#2938): those of each server def's mcpServers names by
-// reference, minus each tool its disallowedTools names. The identity broker
-// resolves def's ceiling to the same servers and tools
+// session bound to def (#2938): those its MCP tool limit (defToolLimit, over
+// the servers def's mcpServers names by reference) allows. The identity
+// broker resolves def's ceiling with the same rule
 // (definitionloader.resolveCeiling) and refuses any other call, so this keeps
-// the agent's catalog to what it may call.
+// the agent's catalog to what it may call. A server limited to named tools
+// keeps its sign-in tool (identitybroker.GatewaySignInTool), which the
+// gateway lists in place of the server's tools until the user connects its
+// provider. A gateway tool not named as mcp__<server>__<tool> for its own
+// server is left out (toolsWithinDefLimit).
 //
 // Shortcut: the harness resolves the definition's gateway tools again rather than reading the ceiling the broker recorded; removed by #2548 (the harness builds agents from the broker's records).
-func defGatewayTools(def agents.AgentDef, helperTools []tool.Tool) []tool.Tool {
-	referenced := map[string]bool{}
+func defGatewayTools(ctx context.Context, d port.Diagnostics, def agents.AgentDef, helperTools []tool.Tool) []tool.Tool {
+	var references []string
 	for _, e := range def.MCPServers {
 		if e.IsReference() {
-			referenced[strings.TrimSpace(e.Name)] = true
+			references = append(references, e.Name)
 		}
 	}
-	var out []tool.Tool
+	if len(references) == 0 {
+		return nil
+	}
+	var candidates []serverTool
 	for _, t := range helperTools {
-		g, ok := t.(gatewayServerTool)
-		if !ok || !referenced[g.GatewayServer()] || defDisallowsTool(def, t.Spec().Name) {
+		if g, ok := t.(gatewayServerTool); ok {
+			candidates = append(candidates, serverTool{g.GatewayServer(), t})
+		}
+	}
+	return toolsWithinDefLimit(ctx, d, def, defToolLimit(def, references, identitybroker.GatewaySignInTool), identitybroker.GatewaySignInTool, candidates)
+}
+
+// serverTool is an MCP tool and the server it came from.
+type serverTool struct {
+	server string
+	tool   tool.Tool
+}
+
+// toolsWithinDefLimit returns the tools among candidates that limit, def's
+// MCP tool limit (defToolLimit), allows, checked by each tool's name on its
+// own server. A tool not named mcp__<server>__<tool> for its server is left
+// out, as no limit can name it. Each tool def names on a server that offers
+// none by that name is reported to d (reportAbsentNamedTools); signIn is the
+// servers' sign-in tool, or empty when they reserve none.
+func toolsWithinDefLimit(ctx context.Context, d port.Diagnostics, def agents.AgentDef, limit identitybroker.Ceiling, signIn string, candidates []serverTool) []tool.Tool {
+	offered := map[string]map[string]bool{}
+	var out []tool.Tool
+	for _, c := range candidates {
+		// A server the limit does not grant offers nothing, and reading a
+		// tool's spec can copy its schema, so check the server first.
+		if !limit.GrantsServer(c.server) {
 			continue
 		}
-		out = append(out, t)
+		name, ok := strings.CutPrefix(c.tool.Spec().Name, "mcp__"+c.server+"__")
+		if !ok {
+			continue
+		}
+		if offered[c.server] == nil {
+			offered[c.server] = map[string]bool{}
+		}
+		offered[c.server][name] = true
+		if limit.Allows(c.server, name) {
+			out = append(out, c.tool)
+		}
 	}
+	reportAbsentNamedTools(ctx, d, def, limit, signIn, offered)
 	return out
 }
 
-// defDisallowsTool reports whether def explicitly excludes the named tool. It is
-// the one exclusion test shared by name scoping's callers for tools registered
-// after scoping (MCP tools and the automatic ShellStatus companion).
+// defToolLimit is def's limit on the tools of servers, the servers of def's
+// mcpServers its caller resolves: identitybroker.DefinitionTools, the one rule
+// the identity broker applies to the same definition. When def's tools list
+// names no MCP tool, each server gets all its tools; when it names any, each
+// server gets only the tools it names on it as mcp__<server>__<tool>, and a
+// server none of whose tools it names gets none; in both cases, minus each
+// tool def's disallowedTools names the same way. signIn is the name the
+// servers reserve for their sign-in tool, which a server limited to named
+// tools keeps, or empty when they reserve none.
+func defToolLimit(def agents.AgentDef, servers []string, signIn string) identitybroker.Ceiling {
+	return identitybroker.DefinitionTools{Servers: servers, Tools: def.Tools, DisallowedTools: def.DisallowedTools, SignInTool: signIn}.Ceiling()
+}
+
+// reportAbsentNamedTools warns about each tool def's tools list names on a
+// server in limit that offered, the tools each server offers by their name on
+// it, does not hold. Such a name grants nothing. A server whose tool list is
+// unknown is skipped: one that offered no tool at all, or only its sign-in
+// tool signIn, which a gateway server offers until the user connects its
+// provider. The sign-in tool itself, which limit keeps without def naming
+// it, is never reported.
+func reportAbsentNamedTools(ctx context.Context, d port.Diagnostics, def agents.AgentDef, limit identitybroker.Ceiling, signIn string, offered map[string]map[string]bool) {
+	for _, s := range limit.Servers() {
+		have := offered[s.Server]
+		if s.OnlyTools == nil || len(have) == 0 || (signIn != "" && len(have) == 1 && have[signIn]) {
+			continue
+		}
+		for _, name := range s.OnlyTools {
+			if name != signIn && !have[name] {
+				d.Log(ctx, port.LevelWarn, "agent def names an MCP tool its server does not offer; not offered",
+					"agent", def.Name, "server", s.Server, "tool", name, "origin", string(def.Origin))
+			}
+		}
+	}
+}
+
+// defNamesServerOf reports whether name, an MCP tool's catalog name, belongs
+// to a server def's mcpServers names, by reference or inline.
+func defNamesServerOf(def agents.AgentDef, name string) bool {
+	for _, e := range def.MCPServers {
+		if srv := strings.TrimSpace(e.Name); srv != "" && strings.HasPrefix(name, "mcp__"+srv+"__") {
+			return true
+		}
+	}
+	return false
+}
+
+// defDisallowsTool reports whether def explicitly excludes the named tool, for
+// a tool registered after name scoping (the automatic ShellStatus companion).
+// MCP tools follow def's MCP tool limit (defToolLimit) instead.
 func defDisallowsTool(def agents.AgentDef, name string) bool {
 	for _, d := range def.DisallowedTools {
 		if d == name {
@@ -641,7 +730,9 @@ func defDisallowsTool(def agents.AgentDef, name string) bool {
 //  3. drop the always-excluded set (Subagent/Fork/ToolSearch) — the no-nesting /
 //     no-disclosure guard, applied AFTER the allowlist so a def cannot re-add them;
 //  4. drop any name not in the available base set (DISTINCT "unknown tool"
-//     diagnostic — a typo or an MCP/skills tool this Tier-1 call site can't see);
+//     diagnostic — a typo or a skills tool this Tier-1 call site can't see); an
+//     MCP name is left to def's MCP tool limit (defToolLimit), with a diagnostic
+//     only when mcpServers names no server it could belong to;
 //  5. when allowMutating is false, drop any mutating (non-read-only) tool with a
 //     DISTINCT diagnostic — EXCEPT that when allowShell is true the Shell tool alone
 //     survives. allowMutating == true (a Mutating team member, which runs in an
@@ -710,10 +801,20 @@ func scopedToolNamesMode(def agents.AgentDef, available map[string]tool.Tool, al
 				diags = append(diags, scopeDiag{name, reason})
 				continue
 			}
+			if strings.HasPrefix(name, "mcp__") {
+				// An MCP tool name: the def's MCP tool limit (defToolLimit) decides
+				// it, for a server its mcpServers names. Otherwise it names a tool
+				// of a server the def does not name, which grants nothing, though
+				// it still makes tools the list of the only MCP tools allowed.
+				if !defNamesServerOf(def, name) {
+					diags = append(diags, scopeDiag{name, "MCP tool of a server mcpServers does not name; dropped, and tools still lists the only MCP tools allowed"})
+				}
+				continue
+			}
 			// Step 3: not in the base set. DISTINCT from "forbidden": this is an
-			// unknown name (typo) OR an MCP/skills/repo-map tool that Tier-1 scoped
+			// unknown name (typo) OR a skills/repo-map tool that Tier-1 scoped
 			// catalogs cannot see (documented v1 limitation).
-			diags = append(diags, scopeDiag{name, "unknown tool (not in the core base set; MCP/skills tools are not scopable in Tier 1); dropped"})
+			diags = append(diags, scopeDiag{name, "unknown tool (not in the core base set; skills tools are not scopable in Tier 1); dropped"})
 			continue
 		}
 		if !allowMutating && !t.ReadOnly() {
@@ -824,12 +925,13 @@ func preloadedSkillBodies(def agents.AgentDef, idx skillIndex) (bodies []string,
 }
 
 // defMCPTools resolves a def's mcpServers into the tools to add to its engine's
-// catalog, minus each tool its disallowedTools names, with their NAMES, and a Close
-// that tears down any INLINE managers this def connected (nil when the def opened no
-// inline server). It is the SINGLE place both call sites (Subagent path and team-member
-// path) resolve per-agent MCP, so reference/inline semantics and exclusions cannot
-// drift: a team member's authority is its parent's, so for a member this filter is
-// the only place the definition's exclusions apply.
+// catalog, limited by its MCP tool limit (defToolLimit, over every server it
+// names, by reference or inline), with their NAMES, and a Close that tears
+// down any INLINE managers this def connected (nil when the def opened no
+// inline server). It is the SINGLE place both call sites (Subagent path and
+// team-member path) resolve per-agent MCP, so reference/inline semantics and
+// the limit cannot drift: a team member's authority is its parent's, so for a
+// member this filter is the only place the definition's limit applies.
 //
 //   - REFERENCE entries (URL empty) take the named server's tools out of mainMgr —
 //     NO new connection, so they contribute nothing to Close. An unknown reference is
@@ -839,18 +941,24 @@ func preloadedSkillBodies(def agents.AgentDef, idx skillIndex) (bodies []string,
 //
 // It is forgiving end-to-end (the skills/teams philosophy): an unreachable inline
 // server or an unknown reference is logged and skipped, never fatal — the def is
-// still built with whatever MCP tools did resolve.
+// still built with whatever MCP tools did resolve. A tool the def's tools list
+// names on a server that does not offer it is logged too.
 func defMCPTools(ctx context.Context, d port.Diagnostics, def agents.AgentDef, mainMgr *mcp.Manager) (mcpTools []tool.Tool, names []string, resourceCapabilities []string, closeFn func() error) {
 	if len(def.MCPServers) == 0 {
 		return nil, nil, nil, nil
 	}
 
-	var inlineConfigs []mcp.ServerConfig
+	var (
+		resolved      []serverTool
+		inlineConfigs []mcp.ServerConfig
+		servers       []string
+	)
 	for _, entry := range def.MCPServers {
 		name := strings.TrimSpace(entry.Name)
 		if name == "" {
 			continue
 		}
+		servers = append(servers, name)
 		if entry.IsReference() {
 			refTools, ok := mainServerTools(mainMgr, name)
 			if !ok {
@@ -858,7 +966,9 @@ func defMCPTools(ctx context.Context, d port.Diagnostics, def agents.AgentDef, m
 					"agent", def.Name, "server", name, "origin", string(def.Origin))
 				continue
 			}
-			mcpTools = append(mcpTools, refTools...)
+			for _, t := range refTools {
+				resolved = append(resolved, serverTool{name, t})
+			}
 			if capability, ok := mainServerResourceCapability(mainMgr, name); ok {
 				resourceCapabilities = append(resourceCapabilities, capability)
 			}
@@ -890,24 +1000,27 @@ func defMCPTools(ctx context.Context, d port.Diagnostics, def agents.AgentDef, m
 				"agent", def.Name, "err", mcp.RedactError(err))
 		}
 		if mgr != nil {
-			inlineTools := mgr.Tools()
-			mcpTools = append(mcpTools, inlineTools...)
+			inlineTools := 0
+			for _, srv := range mgr.Servers() {
+				for _, t := range srv.Tools() {
+					resolved = append(resolved, serverTool{srv.Name(), t})
+					inlineTools++
+				}
+			}
 			resourceCapabilities = append(resourceCapabilities, mcpResourceCapabilities(mgr)...)
 			closeFn = mgr.Close
 			d.Log(ctx, port.LevelInfo, "agent def scopes inline MCP servers",
-				"agent", def.Name, "servers", len(mgr.Servers()), "tools", len(inlineTools), "origin", string(def.Origin))
+				"agent", def.Name, "servers", len(mgr.Servers()), "tools", inlineTools, "origin", string(def.Origin))
 		}
 	}
 
-	var kept []tool.Tool
+	// These servers are the definition's own, not the gateway's: they reserve
+	// no sign-in tool.
+	mcpTools = toolsWithinDefLimit(ctx, d, def, defToolLimit(def, servers, ""), "", resolved)
 	for _, t := range mcpTools {
-		if defDisallowsTool(def, t.Spec().Name) {
-			continue // explicit exclusion, silently honoured like core tools.
-		}
-		kept = append(kept, t)
 		names = append(names, t.Spec().Name)
 	}
-	return kept, names, resourceCapabilities, closeFn
+	return mcpTools, names, resourceCapabilities, closeFn
 }
 
 // mainServerTools returns the named main server's tools and true on a hit, or nil,
@@ -1129,7 +1242,7 @@ func buildAgentDefEngine(ctx context.Context, cfg Config, def agents.AgentDef, r
 	// A Subagent-delegate child has no placement of its own distinct from its
 	// parent's, so "project" memory binds to cfg.Workspace — unchanged from
 	// pre-ADR-0353 behavior (see resolveAgentMemoryHead's sessionRoot docs).
-	cat, pc, hooks, mcpClose, names, resourceCapabilities, skillCount := resolvedAgentDefCatalog(ctx, cfg, def, source, model, base, allowMutating, allowShell, skillIdx, defaultHooks, runner, mainMgr, cfg.Workspace, defGatewayTools(def, cfg.helperTools))
+	cat, pc, hooks, mcpClose, names, resourceCapabilities, skillCount := resolvedAgentDefCatalog(ctx, cfg, def, source, model, base, allowMutating, allowShell, skillIdx, defaultHooks, runner, mainMgr, cfg.Workspace, defGatewayTools(ctx, cfg.diag(), def, cfg.helperTools))
 	// ProgressiveTools deliberately OFF: child catalogs are tiny and a ToolSearch
 	// tool would not be in the def allowlist. newChildEngineForProvider leaves it at
 	// its zero value (off), matching the original explicit omission, AND routes the

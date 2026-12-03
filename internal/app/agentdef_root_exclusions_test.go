@@ -2,6 +2,7 @@ package app
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -95,6 +96,47 @@ func TestAgentDefRootExplicitExclusionsApplyToFinalCatalogAuthorityAndCeiling(t 
 			}
 			if after, _ := sess.BoundAuthority(); !reflect.DeepEqual(after, before) {
 				t.Fatalf("rejected grants mutated authority: %+v -> %+v", before, after)
+			}
+		})
+	}
+}
+
+// TestAgentDefRootNamedMCPToolsLimitItsOwnServers pins the named form on a
+// definition's own (non-gateway) MCP server through the real factory: a
+// tools list naming the server's tool keeps it; one naming only a tool the
+// server does not offer leaves the server's tools out of the catalog, the
+// authority, and the ceiling, and warns.
+func TestAgentDefRootNamedMCPToolsLimitItsOwnServers(t *testing.T) {
+	url := newMCPTestServer(t)
+	for _, tc := range []struct {
+		name  string
+		tools []string
+		want  []string
+	}{
+		{"named tool", []string{"Read", "mcp__inline__echo"}, []string{"Read", "mcp__inline__echo"}},
+		{"renamed tool", []string{"Read", "mcp__inline__echo_v2"}, []string{"Read"}},
+		{"built-ins only", []string{"Read"}, []string{"Read", "mcp__inline__echo"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diag := &captureDiag{}
+			def := agents.AgentDef{Name: "root", Tools: tc.tools, MCPServers: []agents.AgentMCPServer{{Name: "inline", URL: url}}}
+			res := buildRootFromDef(t, Config{Diagnostics: diag}, def, server.ProfileDefault)
+			want := sortedTools(tc.want)
+			if got := sortedTools(res.Authority.CapabilitySet.Tools); !reflect.DeepEqual(got, want) {
+				t.Fatalf("granted tools = %v, want %v", got, want)
+			}
+			if res.Authority.Ceiling == nil || !reflect.DeepEqual(sortedTools(res.Authority.Ceiling.Tools), want) {
+				t.Fatalf("ceiling = %+v, want tools %v", res.Authority.Ceiling, want)
+			}
+			if has, want := res.Engine.HasTool("mcp__inline__echo"), slices.Contains(tc.want, "mcp__inline__echo"); has != want {
+				t.Fatalf("advertised mcp__inline__echo = %v, want %v", has, want)
+			}
+			wantWarnings := 0
+			if tc.name == "renamed tool" {
+				wantWarnings = 1
+			}
+			if n := diag.warnCount("names an MCP tool its server does not offer"); n != wantWarnings {
+				t.Fatalf("%d absent-tool warnings, want %d", n, wantWarnings)
 			}
 		})
 	}
