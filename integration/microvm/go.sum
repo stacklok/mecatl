@@ -520,8 +520,8 @@ github.com/moby/sys/userns v0.1.0 h1:tVLXkFOxVu9A64/yh59slHVv9ahO9UIev4JZusOLG/g
 github.com/moby/sys/userns v0.1.0/go.mod h1:IHUYgu/kao6N8YZlp9Cf444ySSvCmDlmzUcYfDHOl28=
 github.com/moby/term v0.5.2 h1:6qk3FJAFDs6i/q3W/pQ97SX192qKfZgGjCQqfCJkgzQ=
 github.com/moby/term v0.5.2/go.mod h1:d3djjFCrjnB+fl8NJux+EJzu0msscUP+f8it8hPkFLc=
-github.com/modelcontextprotocol/go-sdk v1.9.0 h1:XVjBrIMg82x7ff2bqwSPgRThLp4TC1lGTX74Ofaie1g=
-github.com/modelcontextprotocol/go-sdk v1.9.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
+github.com/modelcontextprotocol/go-sdk v1.8.0 h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=
+github.com/modelcontextprotocol/go-sdk v1.8.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/modelcontextprotocol/registry v1.8.21 h1:zOUzwvAenJx+Wc2OUhebZpjTpayuWKVV/TqxodYN+cM=
 github.com/modelcontextprotocol/registry v1.8.21/go.mod h1:ZJ8MgEf+Xf3jbgz9qwSGBK0OtaR/wZi7U57GC0orabA=
 github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
@@ -679,10 +679,10 @@ github.com/stacklok/go-microvm v0.0.46 h1:KUzlezFjf/KIHbLpFUcEz7dxOMmNlBt2TMlWn8
 github.com/stacklok/go-microvm v0.0.46/go.mod h1:Yunf9lpCHeLkO0qOJbIgKPszQ7hkbZ7Eb514JvuwEP0=
 github.com/stacklok/toolhive v0.73.0 h1:qwTwhnjl17zZxcLEcL6boQZMWCvSZb33g4JalRV1Qck=
 github.com/stacklok/toolhive v0.73.0/go.mod h1:8l/y+tfT/VReKEvIQbN2TvLJGxfMmNNtIdFMLqTVbu4=
-github.com/stacklok/toolhive-core v0.0.63 h1:ORV1PXr6dMURL7sRKIgDAM0rV2YRFwLV8G3FI5+V6JE=
-github.com/stacklok/toolhive-core v0.0.63/go.mod h1:3RtTIZv8c5yJdUD/y23m2XbCFqVZC/IBBgvlXVKzd/M=
-github.com/stacklok/toolhive-core/redisconn v0.0.63 h1:J9ZCn61MkpphMNwTIi9tXToaqMNbJecv05YubibU9pE=
-github.com/stacklok/toolhive-core/redisconn v0.0.63/go.mod h1:HGcr8rCS3a8O4VCnFuWbQOQws5Iq9JEGOkU/H7TRpC0=
+github.com/stacklok/toolhive-core v0.0.62 h1:gUELtmhhQHLJ1aTZ4XcHs8K1nLXStmdv7A9N/94wqtM=
+github.com/stacklok/toolhive-core v0.0.62/go.mod h1:rePqivg0a5u83YEWQwK8+DYxmDwb+8UCakHEVplHjKk=
+github.com/stacklok/toolhive-core/redisconn v0.0.62 h1:iJ2nRJPp3l3LAtTno/gAtf8+v6f/dMU9hZSAjfyv2EQ=
+github.com/stacklok/toolhive-core/redisconn v0.0.62/go.mod h1:Hzo6kAhpTn7ta5GsX4P+ebXVH0lQPWLIVyD6CHBu7lA=
 github.com/stacklok/typesafe-go v0.1.0 h1:OIYJEEey/L7Xw24oc/WSOGpBkYO0uii33tENRTW2DhY=
 github.com/stacklok/typesafe-go v0.1.0/go.mod h1:LPlCeie7qPQinm0p9pR2hm8xJgbgqWj2h00kOy4ZvDI=
 github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 h1:uOfcYT+3QungH6tIGSVCR/Y3KJmgJiHcojJbMTPDZAI=
