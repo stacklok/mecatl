@@ -869,6 +869,11 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 type gatewayHost struct {
 	origin string
 	routes map[string]*connectedCalendar
+	// scheduleGrantMaxLifetime, when set, has AS-1 issue schedule grants
+	// lasting at most that.
+	scheduleGrantMaxLifetime time.Duration
+	// args are further flags.
+	args []string
 }
 
 // gatewayRouteSettings is the settings of a protected route named name,
@@ -892,6 +897,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		served["calendar"] = calendar
 	}
 	if host != nil {
+		extraArgs = append(slices.Clone(extraArgs), host.args...)
 		maps.Copy(served, host.routes)
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
 		resource, subjectClaim = as2Issuer+"/mcp", "oid"
@@ -904,6 +910,9 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
 		d.IDJAGMaxLifetime = gatewayGrantLifetime
+		if host != nil {
+			d.ScheduleGrantMaxLifetime = host.scheduleGrantMaxLifetime
+		}
 		if subjectClaim != "" {
 			c.Upstream.SubjectClaim = subjectClaim
 		}

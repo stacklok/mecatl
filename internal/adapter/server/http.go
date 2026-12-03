@@ -157,6 +157,8 @@ func NewHTTPHandler(svc *Service) *HTTPHandler {
 	h.mux.HandleFunc("POST /v1/schedules/{name}/fire", h.fireNowSchedule)
 	h.mux.HandleFunc("POST /v1/schedules/{name}/pause", h.pauseSchedule)
 	h.mux.HandleFunc("POST /v1/schedules/{name}/resume", h.resumeSchedule)
+	h.mux.HandleFunc("POST /v1/schedules/{name}/setup", h.setUpSchedule)
+	h.mux.HandleFunc("POST /v1/schedules/{name}/revoke", h.revokeScheduleGrant)
 	h.mux.HandleFunc("GET /v1/schedules/{name}/fires", h.listFires)
 	h.mux.HandleFunc("GET /v1/schedules/{name}/fires/{id}", h.getFire)
 	return h
@@ -1891,7 +1893,7 @@ func (h *HTTPHandler) createSchedule(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, &mecatlv1.CreateScheduleResponse{Schedule: scheduleToProto(sched)})
+	writeJSON(w, http.StatusCreated, &mecatlv1.CreateScheduleResponse{Schedule: h.svc.scheduleProto(r.Context(), sched)})
 }
 
 // listSchedules handles GET /v1/schedules.
@@ -1903,7 +1905,7 @@ func (h *HTTPHandler) listSchedules(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]*mecatlv1.Schedule, 0, len(schedules))
 	for _, s := range schedules {
-		out = append(out, scheduleToProto(s))
+		out = append(out, h.svc.scheduleProto(r.Context(), s))
 	}
 	writeJSON(w, http.StatusOK, &mecatlv1.ListSchedulesResponse{Schedules: out})
 }
@@ -1916,7 +1918,7 @@ func (h *HTTPHandler) getSchedule(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, &mecatlv1.GetScheduleResponse{Schedule: scheduleToProto(sched)})
+	writeJSON(w, http.StatusOK, &mecatlv1.GetScheduleResponse{Schedule: h.svc.scheduleProto(r.Context(), sched)})
 }
 
 // updateSchedule handles PUT /v1/schedules/{name}. The name rides the URL; the
@@ -1939,7 +1941,7 @@ func (h *HTTPHandler) updateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, &mecatlv1.UpdateScheduleResponse{Schedule: scheduleToProto(sched)})
+	writeJSON(w, http.StatusOK, &mecatlv1.UpdateScheduleResponse{Schedule: h.svc.scheduleProto(r.Context(), sched)})
 }
 
 // deleteSchedule handles DELETE /v1/schedules/{name}. Idempotent.
@@ -1981,6 +1983,42 @@ func (h *HTTPHandler) pauseSchedule(w http.ResponseWriter, r *http.Request) {
 func (h *HTTPHandler) resumeSchedule(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := h.svc.ResumeSchedule(r.Context(), name); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// setUpSchedule handles POST /v1/schedules/{name}/setup with the request's
+// own access token (Service.SetUpSchedule). The JSON body is a
+// SetUpScheduleRequest whose expected_digest is required; the name comes
+// from the path.
+func (h *HTTPHandler) setUpSchedule(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	body := &mecatlv1.SetUpScheduleRequest{}
+	if err := (protojson.UnmarshalOptions{}).Unmarshal(data, body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if body.GetExpectedDigest() == "" {
+		writeError(w, http.StatusBadRequest, "expected_digest is required")
+		return
+	}
+	res, err := h.svc.SetUpSchedule(r.Context(), r.PathValue("name"), body.GetExpectedDigest())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &mecatlv1.SetUpScheduleResponse{Setup: scheduleSetupStatusToProto(res.Status), Renewal: res.Renewal})
+}
+
+// revokeScheduleGrant handles POST /v1/schedules/{name}/revoke.
+func (h *HTTPHandler) revokeScheduleGrant(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.RevokeScheduleGrant(r.Context(), r.PathValue("name")); err != nil {
 		writeServiceError(w, err)
 		return
 	}

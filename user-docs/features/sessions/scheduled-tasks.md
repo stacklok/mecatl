@@ -96,6 +96,84 @@ for exact request and response fields.
 The `mecatui` overlay is available when the connected server advertises a
 reachable schedule store.
 
+## Set up a schedule to act for you
+
+On a `mecak8s` deployment with the
+[identity broker](/operating/mecak8s/identity-and-client-access.md), a schedule
+needs its owner's grant before its runs can act for them at the MCP gateway.
+Setting up a schedule obtains that grant while you are present, separately from
+creating it. A schedule created any other way, such as by an agent through the
+`Schedule` tool, has no grant until you set it up from your client.
+
+Set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
+`SetUpSchedule`, authenticated with a freshly refreshed access token. Setup
+converts that token into the grant, so the token is spent whether or not setup
+succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
+fails, refresh your token and set the schedule up again; you don't need to
+create it again. If setup returns a server error, read the schedule's status
+and run setup again.
+
+Setup also names the version of the schedule its owner reviewed. Reading a
+schedule returns `setup.digest`, an opaque string that clients must not parse.
+Send it back as `expected_digest`, which is required; a missing one is a `400`
+(`INVALID_ARGUMENT`). If the schedule changed since it was read, setup is
+refused with `412` (`FAILED_PRECONDITION`) before the access token is used, so
+the token is not spent. Read the schedule again, show its owner the new
+version, and set it up again. The digest guards against the schedule changing
+between the read and the setup. It is not a credential.
+
+```sh
+DIGEST=$(curl -s https://<MECAK8S_HOST>/v1/schedules/nightly-report \
+  -H "authorization: Bearer <ACCESS_TOKEN>" | jq -r '.setup.digest')
+
+curl -X POST https://<MECAK8S_HOST>/v1/schedules/nightly-report/setup \
+  -H "authorization: Bearer <FRESH_ACCESS_TOKEN>" \
+  -H "content-type: application/json" \
+  -d "{\"expected_digest\": \"$DIGEST\"}"
+```
+
+The response reports the schedule as `set_up`, the grant's `horizon`, and
+`left_out`: the gateway servers that listed no tools, or only their sign-in
+tool, while you were present, usually because you had not connected your
+account with that provider. Connect those accounts at the gateway, then set
+the schedule up again to bring them in. Setting up a schedule that is already
+set up renews its grant; the response marks it as a `renewal`.
+
+Every schedule read carries a `setup` status:
+
+|State|Meaning|
+|-|-|
+|`not_set_up`|The schedule was never set up. Set it up.|
+|`changed_since_setup`|The schedule was set up, then changed in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Review the schedule and set it up again.|
+|`grant_lost`|The schedule was set up, but the identity broker no longer holds its grant, for example after `mecak8s` restarted. Set it up again.|
+|`set_up`|Set up until `horizon`, with the servers in `left_out` excluded.|
+|`expired`|The horizon has passed; set the schedule up again.|
+|`revoked`|You revoked the grant.|
+|`ended`|The identity broker ended the grant because the schedule was deleted.|
+
+A client that does not recognise a state treats the schedule as not set up for
+its owner: it offers setup and shows the state as it is, and never assumes the
+schedule is set up.
+
+Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
+`RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through
+the API or the agent's `Schedule` tool, also ends its grant at the identity
+broker where schedule setup is available. There, while the broker is unreachable,
+the delete is refused with an error and can be retried safely. Elsewhere, delete
+does not involve the broker.
+
+The horizon is the identity broker's
+[`schedule_grant_max_lifetime`](/operating/mecak8s/identity-and-client-access.md#lifetimes-clock-skew-and-timeouts):
+the longest a schedule set up once can run unattended before you set it up
+again. Setup always asks for that maximum. Without it, which is the default,
+or without the identity broker, schedule reads carry no `setup` status and
+setup fails with `schedule_setup_unavailable`. Clients can check for the
+`schedule_setup` feature in the server's compatibility information before
+offering setup; it is advertised only where setup can work.
+
+Scheduled runs do not use the grant yet: their MCP gateway calls fail as they
+do for a schedule that was never set up.
+
 ## Manage schedules in Studio
 
 [Studio](/operating/studio.md) lists every schedule you can see, with a detail

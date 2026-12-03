@@ -867,6 +867,9 @@ type Config struct {
 	//
 	// Shortcut: sessions know their definition by name only, so the server looks up the reference the broker loaded; removed by #2548 (sessions record their exact reference).
 	IdentityDefinitions []identitybroker.DefinitionRef
+	// ScheduleSetup is what setting a schedule up needs besides
+	// IdentityBroker; see SetUpSchedule.
+	ScheduleSetup ScheduleSetupConfig
 	// MCPConnectorInspector exposes local-only inventory for the bundled broker.
 	MCPConnectorInspector brokercontract.ConnectorInspector
 	// WorkspaceEnrollment advertises the optional pre-prompt enrollment capability.
@@ -2003,6 +2006,11 @@ func (s *Service) wireScheduleManager(cfg Config) {
 	// creates and reauthorizes an invoking session's exact ref.
 	s.schedMgr.setPlacementForCreate(s.resolveSchedulePlacement)
 	s.schedMgr.setPlacementDeleter(s.deleteSchedulePlacement)
+	// Deleting a schedule calls the broker only where schedule grants can be
+	// issued; elsewhere delete is as it was without a broker.
+	if cfg.IdentityBroker != nil && cfg.ScheduleSetup.Enabled {
+		s.schedMgr.setGrantRevoker(s.revokeScheduleForDelete)
+	}
 }
 
 // SetModels swaps the standalone inventory when Config.ModelInventory is nil.
@@ -3563,6 +3571,7 @@ func (s *Service) featureScope() FeatureScope {
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
+		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 	}
 }
 

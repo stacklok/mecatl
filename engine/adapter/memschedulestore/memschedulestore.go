@@ -29,6 +29,7 @@ package memschedulestore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -530,9 +531,10 @@ func (s *Store) ReArmOneShot(_ context.Context, name string, nextFire time.Time)
 	return nil
 }
 
-// cloneSpec returns a copy of spec whose Parts slice AND Owner pointer are
-// independent of the stored one (so a caller cannot mutate the store's record
-// through the returned Schedule). ScheduleSpec is otherwise a struct of values.
+// cloneSpec returns a copy of spec whose Parts and Setup.LeftOut slices AND
+// Owner pointer are independent of the stored one (so a caller cannot mutate
+// the store's record through the returned Schedule). ScheduleSpec is otherwise
+// a struct of values.
 func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 	out := spec
 	if spec.Parts != nil {
@@ -540,6 +542,7 @@ func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 		copy(out.Parts, spec.Parts)
 	}
 	out.Owner = spec.Owner.Clone()
+	out.Setup.LeftOut = slices.Clone(spec.Setup.LeftOut)
 	return out
 }
 

@@ -60,7 +60,7 @@ func (h *ScheduleServer) CreateSchedule(ctx context.Context, req *mecatlv1.Creat
 	if err != nil {
 		return nil, toStatus(err)
 	}
-	return &mecatlv1.CreateScheduleResponse{Schedule: scheduleToProto(sched)}, nil
+	return &mecatlv1.CreateScheduleResponse{Schedule: h.svc.scheduleProto(ctx, sched)}, nil
 }
 
 // GetSchedule returns the schedule stored under name.
@@ -72,7 +72,7 @@ func (h *ScheduleServer) GetSchedule(ctx context.Context, req *mecatlv1.GetSched
 	if err != nil {
 		return nil, toStatus(err)
 	}
-	return &mecatlv1.GetScheduleResponse{Schedule: scheduleToProto(sched)}, nil
+	return &mecatlv1.GetScheduleResponse{Schedule: h.svc.scheduleProto(ctx, sched)}, nil
 }
 
 // ListSchedules returns all stored schedules.
@@ -83,7 +83,7 @@ func (h *ScheduleServer) ListSchedules(ctx context.Context, _ *mecatlv1.ListSche
 	}
 	out := make([]*mecatlv1.Schedule, 0, len(schedules))
 	for _, s := range schedules {
-		out = append(out, scheduleToProto(s))
+		out = append(out, h.svc.scheduleProto(ctx, s))
 	}
 	return &mecatlv1.ListSchedulesResponse{Schedules: out}, nil
 }
@@ -106,7 +106,7 @@ func (h *ScheduleServer) UpdateSchedule(ctx context.Context, req *mecatlv1.Updat
 	if err != nil {
 		return nil, toStatus(err)
 	}
-	return &mecatlv1.UpdateScheduleResponse{Schedule: scheduleToProto(sched)}, nil
+	return &mecatlv1.UpdateScheduleResponse{Schedule: h.svc.scheduleProto(ctx, sched)}, nil
 }
 
 // DeleteSchedule removes the schedule stored under name. Idempotent.
@@ -181,6 +181,30 @@ func (h *ScheduleServer) ListFires(ctx context.Context, req *mecatlv1.ListFiresR
 		out = append(out, scheduleFireToProto(f))
 	}
 	return &mecatlv1.ListFiresResponse{Fires: out}, nil
+}
+
+// SetUpSchedule sets up, or renews, the schedule's grant with the request's
+// own access token (Service.SetUpSchedule).
+func (h *ScheduleServer) SetUpSchedule(ctx context.Context, req *mecatlv1.SetUpScheduleRequest) (*mecatlv1.SetUpScheduleResponse, error) {
+	if req.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "name is required")
+	}
+	res, err := h.svc.SetUpSchedule(ctx, req.GetName(), req.GetExpectedDigest())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &mecatlv1.SetUpScheduleResponse{Setup: scheduleSetupStatusToProto(res.Status), Renewal: res.Renewal}, nil
+}
+
+// RevokeScheduleGrant revokes the schedule's grant (Service.RevokeScheduleGrant).
+func (h *ScheduleServer) RevokeScheduleGrant(ctx context.Context, req *mecatlv1.RevokeScheduleGrantRequest) (*mecatlv1.RevokeScheduleGrantResponse, error) {
+	if req.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "name is required")
+	}
+	if err := h.svc.RevokeScheduleGrant(ctx, req.GetName()); err != nil {
+		return nil, toStatus(err)
+	}
+	return &mecatlv1.RevokeScheduleGrantResponse{}, nil
 }
 
 // --- schedule mappers (proto ↔ port value objects) --------------------------
@@ -264,6 +288,25 @@ func scheduleToProto(in port.Schedule) *mecatlv1.Schedule {
 		Spec:  scheduleSpecToProto(in.Spec),
 		State: scheduleStateToProto(in.State),
 	}
+}
+
+// scheduleProto is scheduleToProto with sched's setup status, which needs the
+// caller's context; see scheduleSetupStatus.
+func (s *Service) scheduleProto(ctx context.Context, sched port.Schedule) *mecatlv1.Schedule {
+	out := scheduleToProto(sched)
+	if setup := s.scheduleSetupStatus(ctx, sched); setup != nil {
+		out.Setup = scheduleSetupStatusToProto(*setup)
+	}
+	return out
+}
+
+// scheduleSetupStatusToProto maps a ScheduleSetupStatus to its proto.
+func scheduleSetupStatusToProto(in ScheduleSetupStatus) *mecatlv1.ScheduleSetupStatus {
+	out := &mecatlv1.ScheduleSetupStatus{State: in.State, LeftOut: in.LeftOut, Digest: in.Digest}
+	if !in.Horizon.IsZero() {
+		out.Horizon = timestamppb.New(in.Horizon)
+	}
+	return out
 }
 
 // scheduleSpecToProto maps port.ScheduleSpec → proto ScheduleSpec.

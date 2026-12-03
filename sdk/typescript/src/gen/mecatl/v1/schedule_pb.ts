@@ -45,7 +45,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mecatl/v1/schedule.proto.
  */
 export const file_mecatl_v1_schedule: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZWNhdGwvdjEvc2NoZWR1bGUucHJvdG8SCW1lY2F0bC52MSJBChhTY2hlZHVsZVByb3ZpZGVyU2VsZWN0b3ISEwoLcHJvdmlkZXJfaWQYASABKAkSEAoIbW9kZWxfaWQYAiABKAkiSQoLVHJpZ2dlclNwZWMSDAoEY3JvbhgBIAEoCRIsCghvbmVfc2hvdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi7gQKDFNjaGVkdWxlU3BlYxIVCgRuYW1lGAEgASgJQge6SARyAhABEg4KBnByb21wdBgCIAEoCRIhCgVwYXJ0cxgDIAMoCzISLm1lY2F0bC52MS5Db250ZW50EicKB3RyaWdnZXIYBCABKAsyFi5tZWNhdGwudjEuVHJpZ2dlclNwZWMSNQoIc2VsZWN0b3IYBSABKAsyIy5tZWNhdGwudjEuU2NoZWR1bGVQcm92aWRlclNlbGVjdG9yEg8KB3Byb2ZpbGUYBiABKAkSJwoEbW9kZRgIIAEoDjIZLm1lY2F0bC52MS5QZXJtaXNzaW9uTW9kZRIhCgZsaW1pdHMYCSABKAsyES5tZWNhdGwudjEuTGltaXRzEhAKCG11dGF0aW5nGAogASgIEhEKCW1heF9maXJlcxgLIAEoBRIpCgdtaXNmaXJlGAwgASgOMhgubWVjYXRsLnYxLk1pc2ZpcmVQb2xpY3kSEQoJc2luZ2xldG9uGA0gASgIEhAKCHRpbWV6b25lGA4gASgJEi4KCmNyZWF0ZWRfYXQYDyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDm9uZV9zaG90X3JldHJ5GBAgASgIEhwKFG9uZV9zaG90X21heF9yZXRyaWVzGBEgASgFEhUKDWNhcnJ5X2NvbnRleHQYEiABKAgSLwoMZmlyZV90aW1lb3V0GBMgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uEiMKBW93bmVyGBQgASgLMhQubWVjYXRsLnYxLlByaW5jaXBhbEoECAcQCFIJd29ya3NwYWNlIpYDCg1TY2hlZHVsZVN0YXRlEjAKDG5leHRfZmlyZV9hdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9maXJlX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpmaXJlX2NvdW50GAMgASgFEg8KB2VuYWJsZWQYBCABKAgSHAoUbGFzdF9maXJlX3Nlc3Npb25faWQYBSABKAkSHAoUb25lX3Nob3RfcmV0cnlfY291bnQYBiABKAUSOAoUbGFzdF9maXJlX3N0YXJ0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKFWxhc3RfZmlyZV9wcm9ncmVzc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZmlyZV9kZWFkbGluZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQZGVsZXRpb25fcGVuZGluZxgKIAEoCCJaCghTY2hlZHVsZRIlCgRzcGVjGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlU3BlYxInCgVzdGF0ZRgCIAEoCzIYLm1lY2F0bC52MS5TY2hlZHVsZVN0YXRlIp0CCgxTY2hlZHVsZUZpcmUSCgoCaWQYASABKAkSFQoNc2NoZWR1bGVfbmFtZRgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiwKCGZpcmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRzdG9wGAUgASgJEgsKA2VychgGIAEoCRIuCgpzdGFydGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtwcm9ncmVzc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZGVhZGxpbmUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIkYKFUNyZWF0ZVNjaGVkdWxlUmVxdWVzdBItCgRzcGVjGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlU3BlY0IGukgDyAEBIj8KFkNyZWF0ZVNjaGVkdWxlUmVzcG9uc2USJQoIc2NoZWR1bGUYASABKAsyEy5tZWNhdGwudjEuU2NoZWR1bGUiKwoSR2V0U2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiPAoTR2V0U2NoZWR1bGVSZXNwb25zZRIlCghzY2hlZHVsZRgBIAEoCzITLm1lY2F0bC52MS5TY2hlZHVsZSIWChRMaXN0U2NoZWR1bGVzUmVxdWVzdCI/ChVMaXN0U2NoZWR1bGVzUmVzcG9uc2USJgoJc2NoZWR1bGVzGAEgAygLMhMubWVjYXRsLnYxLlNjaGVkdWxlIkYKFVVwZGF0ZVNjaGVkdWxlUmVxdWVzdBItCgRzcGVjGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlU3BlY0IGukgDyAEBIj8KFlVwZGF0ZVNjaGVkdWxlUmVzcG9uc2USJQoIc2NoZWR1bGUYASABKAsyEy5tZWNhdGwudjEuU2NoZWR1bGUiLgoVRGVsZXRlU2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiGAoWRGVsZXRlU2NoZWR1bGVSZXNwb25zZSInCg5GaXJlTm93UmVxdWVzdBIVCgRuYW1lGAEgASgJQge6SARyAhABIjYKD0ZpcmVOb3dSZXNwb25zZRIPCgdmaXJlX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkiLQoUUGF1c2VTY2hlZHVsZVJlcXVlc3QSFQoEbmFtZRgBIAEoCUIHukgEcgIQASIXChVQYXVzZVNjaGVkdWxlUmVzcG9uc2UiLgoVUmVzdW1lU2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiGAoWUmVzdW1lU2NoZWR1bGVSZXNwb25zZSIqCg5HZXRGaXJlUmVxdWVzdBIYCgdmaXJlX2lkGAEgASgJQge6SARyAhABIjgKD0dldEZpcmVSZXNwb25zZRIlCgRmaXJlGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlRmlyZSIyChBMaXN0RmlyZXNSZXF1ZXN0Eh4KDXNjaGVkdWxlX25hbWUYASABKAlCB7pIBHICEAEiOwoRTGlzdEZpcmVzUmVzcG9uc2USJgoFZmlyZXMYASADKAsyFy5tZWNhdGwudjEuU2NoZWR1bGVGaXJlKlwKDU1pc2ZpcmVQb2xpY3kSHgoaTUlTRklSRV9QT0xJQ1lfVU5TUEVDSUZJRUQQABIZChVNSVNGSVJFX0ZJUkVfT05DRV9OT1cQARIQCgxNSVNGSVJFX1NLSVAQAjKvBgoPU2NoZWR1bGVTZXJ2aWNlElUKDkNyZWF0ZVNjaGVkdWxlEiAubWVjYXRsLnYxLkNyZWF0ZVNjaGVkdWxlUmVxdWVzdBohLm1lY2F0bC52MS5DcmVhdGVTY2hlZHVsZVJlc3BvbnNlEkwKC0dldFNjaGVkdWxlEh0ubWVjYXRsLnYxLkdldFNjaGVkdWxlUmVxdWVzdBoeLm1lY2F0bC52MS5HZXRTY2hlZHVsZVJlc3BvbnNlElIKDUxpc3RTY2hlZHVsZXMSHy5tZWNhdGwudjEuTGlzdFNjaGVkdWxlc1JlcXVlc3QaIC5tZWNhdGwudjEuTGlzdFNjaGVkdWxlc1Jlc3BvbnNlElUKDlVwZGF0ZVNjaGVkdWxlEiAubWVjYXRsLnYxLlVwZGF0ZVNjaGVkdWxlUmVxdWVzdBohLm1lY2F0bC52MS5VcGRhdGVTY2hlZHVsZVJlc3BvbnNlElUKDkRlbGV0ZVNjaGVkdWxlEiAubWVjYXRsLnYxLkRlbGV0ZVNjaGVkdWxlUmVxdWVzdBohLm1lY2F0bC52MS5EZWxldGVTY2hlZHVsZVJlc3BvbnNlEkAKB0ZpcmVOb3cSGS5tZWNhdGwudjEuRmlyZU5vd1JlcXVlc3QaGi5tZWNhdGwudjEuRmlyZU5vd1Jlc3BvbnNlElIKDVBhdXNlU2NoZWR1bGUSHy5tZWNhdGwudjEuUGF1c2VTY2hlZHVsZVJlcXVlc3QaIC5tZWNhdGwudjEuUGF1c2VTY2hlZHVsZVJlc3BvbnNlElUKDlJlc3VtZVNjaGVkdWxlEiAubWVjYXRsLnYxLlJlc3VtZVNjaGVkdWxlUmVxdWVzdBohLm1lY2F0bC52MS5SZXN1bWVTY2hlZHVsZVJlc3BvbnNlEkAKB0dldEZpcmUSGS5tZWNhdGwudjEuR2V0RmlyZVJlcXVlc3QaGi5tZWNhdGwudjEuR2V0RmlyZVJlc3BvbnNlEkYKCUxpc3RGaXJlcxIbLm1lY2F0bC52MS5MaXN0RmlyZXNSZXF1ZXN0GhwubWVjYXRsLnYxLkxpc3RGaXJlc1Jlc3BvbnNlQqMBCg1jb20ubWVjYXRsLnYxQg1TY2hlZHVsZVByb3RvUAFaPmdpdGh1Yi5jb20vc3RhY2tsb2svbWVjYXRsL2NvbnRyYWN0cy9nZW4vZ28vbWVjYXRsL3YxO21lY2F0bHYxogIDTVhYqgIJTWVjYXRsLlYxygIJTWVjYXRsXFYx4gIVTWVjYXRsXFYxXEdQQk1ldGFkYXRh6gIKTWVjYXRsOjpWMWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_mecatl_v1_harness]);
+  fileDesc("ChhtZWNhdGwvdjEvc2NoZWR1bGUucHJvdG8SCW1lY2F0bC52MSJBChhTY2hlZHVsZVByb3ZpZGVyU2VsZWN0b3ISEwoLcHJvdmlkZXJfaWQYASABKAkSEAoIbW9kZWxfaWQYAiABKAkiSQoLVHJpZ2dlclNwZWMSDAoEY3JvbhgBIAEoCRIsCghvbmVfc2hvdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi7gQKDFNjaGVkdWxlU3BlYxIVCgRuYW1lGAEgASgJQge6SARyAhABEg4KBnByb21wdBgCIAEoCRIhCgVwYXJ0cxgDIAMoCzISLm1lY2F0bC52MS5Db250ZW50EicKB3RyaWdnZXIYBCABKAsyFi5tZWNhdGwudjEuVHJpZ2dlclNwZWMSNQoIc2VsZWN0b3IYBSABKAsyIy5tZWNhdGwudjEuU2NoZWR1bGVQcm92aWRlclNlbGVjdG9yEg8KB3Byb2ZpbGUYBiABKAkSJwoEbW9kZRgIIAEoDjIZLm1lY2F0bC52MS5QZXJtaXNzaW9uTW9kZRIhCgZsaW1pdHMYCSABKAsyES5tZWNhdGwudjEuTGltaXRzEhAKCG11dGF0aW5nGAogASgIEhEKCW1heF9maXJlcxgLIAEoBRIpCgdtaXNmaXJlGAwgASgOMhgubWVjYXRsLnYxLk1pc2ZpcmVQb2xpY3kSEQoJc2luZ2xldG9uGA0gASgIEhAKCHRpbWV6b25lGA4gASgJEi4KCmNyZWF0ZWRfYXQYDyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDm9uZV9zaG90X3JldHJ5GBAgASgIEhwKFG9uZV9zaG90X21heF9yZXRyaWVzGBEgASgFEhUKDWNhcnJ5X2NvbnRleHQYEiABKAgSLwoMZmlyZV90aW1lb3V0GBMgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uEiMKBW93bmVyGBQgASgLMhQubWVjYXRsLnYxLlByaW5jaXBhbEoECAcQCFIJd29ya3NwYWNlIpYDCg1TY2hlZHVsZVN0YXRlEjAKDG5leHRfZmlyZV9hdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9maXJlX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpmaXJlX2NvdW50GAMgASgFEg8KB2VuYWJsZWQYBCABKAgSHAoUbGFzdF9maXJlX3Nlc3Npb25faWQYBSABKAkSHAoUb25lX3Nob3RfcmV0cnlfY291bnQYBiABKAUSOAoUbGFzdF9maXJlX3N0YXJ0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKFWxhc3RfZmlyZV9wcm9ncmVzc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoNZmlyZV9kZWFkbGluZRgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQZGVsZXRpb25fcGVuZGluZxgKIAEoCCKJAQoIU2NoZWR1bGUSJQoEc3BlYxgBIAEoCzIXLm1lY2F0bC52MS5TY2hlZHVsZVNwZWMSJwoFc3RhdGUYAiABKAsyGC5tZWNhdGwudjEuU2NoZWR1bGVTdGF0ZRItCgVzZXR1cBgDIAEoCzIeLm1lY2F0bC52MS5TY2hlZHVsZVNldHVwU3RhdHVzInMKE1NjaGVkdWxlU2V0dXBTdGF0dXMSDQoFc3RhdGUYASABKAkSKwoHaG9yaXpvbhgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIbGVmdF9vdXQYAyADKAkSDgoGZGlnZXN0GAQgASgJIp0CCgxTY2hlZHVsZUZpcmUSCgoCaWQYASABKAkSFQoNc2NoZWR1bGVfbmFtZRgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiwKCGZpcmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRzdG9wGAUgASgJEgsKA2VychgGIAEoCRIuCgpzdGFydGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtwcm9ncmVzc19hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZGVhZGxpbmUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIkYKFUNyZWF0ZVNjaGVkdWxlUmVxdWVzdBItCgRzcGVjGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlU3BlY0IGukgDyAEBIj8KFkNyZWF0ZVNjaGVkdWxlUmVzcG9uc2USJQoIc2NoZWR1bGUYASABKAsyEy5tZWNhdGwudjEuU2NoZWR1bGUiKwoSR2V0U2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiPAoTR2V0U2NoZWR1bGVSZXNwb25zZRIlCghzY2hlZHVsZRgBIAEoCzITLm1lY2F0bC52MS5TY2hlZHVsZSIWChRMaXN0U2NoZWR1bGVzUmVxdWVzdCI/ChVMaXN0U2NoZWR1bGVzUmVzcG9uc2USJgoJc2NoZWR1bGVzGAEgAygLMhMubWVjYXRsLnYxLlNjaGVkdWxlIkYKFVVwZGF0ZVNjaGVkdWxlUmVxdWVzdBItCgRzcGVjGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlU3BlY0IGukgDyAEBIj8KFlVwZGF0ZVNjaGVkdWxlUmVzcG9uc2USJQoIc2NoZWR1bGUYASABKAsyEy5tZWNhdGwudjEuU2NoZWR1bGUiLgoVRGVsZXRlU2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiGAoWRGVsZXRlU2NoZWR1bGVSZXNwb25zZSInCg5GaXJlTm93UmVxdWVzdBIVCgRuYW1lGAEgASgJQge6SARyAhABIjYKD0ZpcmVOb3dSZXNwb25zZRIPCgdmaXJlX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkiLQoUUGF1c2VTY2hlZHVsZVJlcXVlc3QSFQoEbmFtZRgBIAEoCUIHukgEcgIQASIXChVQYXVzZVNjaGVkdWxlUmVzcG9uc2UiLgoVUmVzdW1lU2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAEiGAoWUmVzdW1lU2NoZWR1bGVSZXNwb25zZSIqCg5HZXRGaXJlUmVxdWVzdBIYCgdmaXJlX2lkGAEgASgJQge6SARyAhABIjgKD0dldEZpcmVSZXNwb25zZRIlCgRmaXJlGAEgASgLMhcubWVjYXRsLnYxLlNjaGVkdWxlRmlyZSIyChBMaXN0RmlyZXNSZXF1ZXN0Eh4KDXNjaGVkdWxlX25hbWUYASABKAlCB7pIBHICEAEiOwoRTGlzdEZpcmVzUmVzcG9uc2USJgoFZmlyZXMYASADKAsyFy5tZWNhdGwudjEuU2NoZWR1bGVGaXJlIk8KFFNldFVwU2NoZWR1bGVSZXF1ZXN0EhUKBG5hbWUYASABKAlCB7pIBHICEAESIAoPZXhwZWN0ZWRfZGlnZXN0GAIgASgJQge6SARyAhABIlcKFVNldFVwU2NoZWR1bGVSZXNwb25zZRItCgVzZXR1cBgBIAEoCzIeLm1lY2F0bC52MS5TY2hlZHVsZVNldHVwU3RhdHVzEg8KB3JlbmV3YWwYAiABKAgiMwoaUmV2b2tlU2NoZWR1bGVHcmFudFJlcXVlc3QSFQoEbmFtZRgBIAEoCUIHukgEcgIQASIdChtSZXZva2VTY2hlZHVsZUdyYW50UmVzcG9uc2UqXAoNTWlzZmlyZVBvbGljeRIeChpNSVNGSVJFX1BPTElDWV9VTlNQRUNJRklFRBAAEhkKFU1JU0ZJUkVfRklSRV9PTkNFX05PVxABEhAKDE1JU0ZJUkVfU0tJUBACMukHCg9TY2hlZHVsZVNlcnZpY2USVQoOQ3JlYXRlU2NoZWR1bGUSIC5tZWNhdGwudjEuQ3JlYXRlU2NoZWR1bGVSZXF1ZXN0GiEubWVjYXRsLnYxLkNyZWF0ZVNjaGVkdWxlUmVzcG9uc2USTAoLR2V0U2NoZWR1bGUSHS5tZWNhdGwudjEuR2V0U2NoZWR1bGVSZXF1ZXN0Gh4ubWVjYXRsLnYxLkdldFNjaGVkdWxlUmVzcG9uc2USUgoNTGlzdFNjaGVkdWxlcxIfLm1lY2F0bC52MS5MaXN0U2NoZWR1bGVzUmVxdWVzdBogLm1lY2F0bC52MS5MaXN0U2NoZWR1bGVzUmVzcG9uc2USVQoOVXBkYXRlU2NoZWR1bGUSIC5tZWNhdGwudjEuVXBkYXRlU2NoZWR1bGVSZXF1ZXN0GiEubWVjYXRsLnYxLlVwZGF0ZVNjaGVkdWxlUmVzcG9uc2USVQoORGVsZXRlU2NoZWR1bGUSIC5tZWNhdGwudjEuRGVsZXRlU2NoZWR1bGVSZXF1ZXN0GiEubWVjYXRsLnYxLkRlbGV0ZVNjaGVkdWxlUmVzcG9uc2USQAoHRmlyZU5vdxIZLm1lY2F0bC52MS5GaXJlTm93UmVxdWVzdBoaLm1lY2F0bC52MS5GaXJlTm93UmVzcG9uc2USUgoNUGF1c2VTY2hlZHVsZRIfLm1lY2F0bC52MS5QYXVzZVNjaGVkdWxlUmVxdWVzdBogLm1lY2F0bC52MS5QYXVzZVNjaGVkdWxlUmVzcG9uc2USVQoOUmVzdW1lU2NoZWR1bGUSIC5tZWNhdGwudjEuUmVzdW1lU2NoZWR1bGVSZXF1ZXN0GiEubWVjYXRsLnYxLlJlc3VtZVNjaGVkdWxlUmVzcG9uc2USQAoHR2V0RmlyZRIZLm1lY2F0bC52MS5HZXRGaXJlUmVxdWVzdBoaLm1lY2F0bC52MS5HZXRGaXJlUmVzcG9uc2USRgoJTGlzdEZpcmVzEhsubWVjYXRsLnYxLkxpc3RGaXJlc1JlcXVlc3QaHC5tZWNhdGwudjEuTGlzdEZpcmVzUmVzcG9uc2USUgoNU2V0VXBTY2hlZHVsZRIfLm1lY2F0bC52MS5TZXRVcFNjaGVkdWxlUmVxdWVzdBogLm1lY2F0bC52MS5TZXRVcFNjaGVkdWxlUmVzcG9uc2USZAoTUmV2b2tlU2NoZWR1bGVHcmFudBIlLm1lY2F0bC52MS5SZXZva2VTY2hlZHVsZUdyYW50UmVxdWVzdBomLm1lY2F0bC52MS5SZXZva2VTY2hlZHVsZUdyYW50UmVzcG9uc2VCowEKDWNvbS5tZWNhdGwudjFCDVNjaGVkdWxlUHJvdG9QAVo+Z2l0aHViLmNvbS9zdGFja2xvay9tZWNhdGwvY29udHJhY3RzL2dlbi9nby9tZWNhdGwvdjE7bWVjYXRsdjGiAgNNWFiqAglNZWNhdGwuVjHKAglNZWNhdGxcVjHiAhVNZWNhdGxcVjFcR1BCTWV0YWRhdGHqAgpNZWNhdGw6OlYxYgZwcm90bzM", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_mecatl_v1_harness]);
 
 /**
  * ScheduleProviderSelector is the provider+model pair a schedule's fires run
@@ -427,6 +427,15 @@ export type Schedule = Message<"mecatl.v1.Schedule"> & {
    * @generated from field: mecatl.v1.ScheduleState state = 2;
    */
   state?: ScheduleState | undefined;
+
+  /**
+   * setup is whether the schedule is set up, and why not if it is not;
+   * absent where schedule setup is unavailable: no identity broker, or
+   * schedule grants turned off. Feature schedule_setup.
+   *
+   * @generated from field: mecatl.v1.ScheduleSetupStatus setup = 3;
+   */
+  setup?: ScheduleSetupStatus | undefined;
 };
 
 /**
@@ -435,6 +444,66 @@ export type Schedule = Message<"mecatl.v1.Schedule"> & {
  */
 export const ScheduleSchema: GenMessage<Schedule> = /*@__PURE__*/
   messageDesc(file_mecatl_v1_schedule, 4);
+
+/**
+ * ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+ * grant for its runs, held until its horizon. When it is not, state says why.
+ *
+ * @generated from message mecatl.v1.ScheduleSetupStatus
+ */
+export type ScheduleSetupStatus = Message<"mecatl.v1.ScheduleSetupStatus"> & {
+  /**
+   * state is an open string. A client that does not recognise a value
+   * treats the schedule as not set up for its owner: it offers setup and
+   * shows the value as-is, and never assumes the schedule is set up.
+   *   - "not_set_up": never set up.
+   *   - "changed_since_setup": set up, then a field that decides what a run
+   *     does (not its trigger) changed; set it up again.
+   *   - "grant_lost": set up, but the identity broker no longer holds its
+   *     grant, for example after a restart; set it up again.
+   *   - "set_up": set up, until horizon.
+   *   - "expired": set up, but its horizon has passed; set it up again.
+   *   - "revoked": its owner revoked the grant; set it up again.
+   *   - "ended": the identity broker ended its grant because the schedule
+   *     was deleted.
+   *
+   * @generated from field: string state = 1;
+   */
+  state: string;
+
+  /**
+   * horizon is when the grant ends; set for set_up and expired.
+   *
+   * @generated from field: google.protobuf.Timestamp horizon = 2;
+   */
+  horizon?: Timestamp | undefined;
+
+  /**
+   * left_out are the gateway servers setup left out, sorted: those that
+   * listed no tools, or only their sign-in tool, while the owner was
+   * present, usually because the owner had not connected their provider.
+   * Set for set_up and expired.
+   *
+   * @generated from field: repeated string left_out = 3;
+   */
+  leftOut: string[];
+
+  /**
+   * digest is an opaque string naming the schedule's current run-defining
+   * fields, set in every state. Send it back as expected_digest when setting
+   * the schedule up; clients must not parse it.
+   *
+   * @generated from field: string digest = 4;
+   */
+  digest: string;
+};
+
+/**
+ * Describes the message mecatl.v1.ScheduleSetupStatus.
+ * Use `create(ScheduleSetupStatusSchema)` to create a new message.
+ */
+export const ScheduleSetupStatusSchema: GenMessage<ScheduleSetupStatus> = /*@__PURE__*/
+  messageDesc(file_mecatl_v1_schedule, 5);
 
 /**
  * ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -524,7 +593,7 @@ export type ScheduleFire = Message<"mecatl.v1.ScheduleFire"> & {
  * Use `create(ScheduleFireSchema)` to create a new message.
  */
 export const ScheduleFireSchema: GenMessage<ScheduleFire> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 5);
+  messageDesc(file_mecatl_v1_schedule, 6);
 
 /**
  * CreateScheduleRequest creates a new schedule.
@@ -546,7 +615,7 @@ export type CreateScheduleRequest = Message<"mecatl.v1.CreateScheduleRequest"> &
  * Use `create(CreateScheduleRequestSchema)` to create a new message.
  */
 export const CreateScheduleRequestSchema: GenMessage<CreateScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 6);
+  messageDesc(file_mecatl_v1_schedule, 7);
 
 /**
  * CreateScheduleResponse returns the created schedule (spec + state).
@@ -567,7 +636,7 @@ export type CreateScheduleResponse = Message<"mecatl.v1.CreateScheduleResponse">
  * Use `create(CreateScheduleResponseSchema)` to create a new message.
  */
 export const CreateScheduleResponseSchema: GenMessage<CreateScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 7);
+  messageDesc(file_mecatl_v1_schedule, 8);
 
 /**
  * GetScheduleRequest names the schedule to look up.
@@ -588,7 +657,7 @@ export type GetScheduleRequest = Message<"mecatl.v1.GetScheduleRequest"> & {
  * Use `create(GetScheduleRequestSchema)` to create a new message.
  */
 export const GetScheduleRequestSchema: GenMessage<GetScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 8);
+  messageDesc(file_mecatl_v1_schedule, 9);
 
 /**
  * GetScheduleResponse wraps the schedule snapshot.
@@ -609,7 +678,7 @@ export type GetScheduleResponse = Message<"mecatl.v1.GetScheduleResponse"> & {
  * Use `create(GetScheduleResponseSchema)` to create a new message.
  */
 export const GetScheduleResponseSchema: GenMessage<GetScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 9);
+  messageDesc(file_mecatl_v1_schedule, 10);
 
 /**
  * ListSchedulesRequest lists all schedules. No filtering in v1.
@@ -624,7 +693,7 @@ export type ListSchedulesRequest = Message<"mecatl.v1.ListSchedulesRequest"> & {
  * Use `create(ListSchedulesRequestSchema)` to create a new message.
  */
 export const ListSchedulesRequestSchema: GenMessage<ListSchedulesRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 10);
+  messageDesc(file_mecatl_v1_schedule, 11);
 
 /**
  * ListSchedulesResponse carries all stored schedules.
@@ -645,7 +714,7 @@ export type ListSchedulesResponse = Message<"mecatl.v1.ListSchedulesResponse"> &
  * Use `create(ListSchedulesResponseSchema)` to create a new message.
  */
 export const ListSchedulesResponseSchema: GenMessage<ListSchedulesResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 11);
+  messageDesc(file_mecatl_v1_schedule, 12);
 
 /**
  * UpdateScheduleRequest updates an existing schedule's spec. The state half is
@@ -668,7 +737,7 @@ export type UpdateScheduleRequest = Message<"mecatl.v1.UpdateScheduleRequest"> &
  * Use `create(UpdateScheduleRequestSchema)` to create a new message.
  */
 export const UpdateScheduleRequestSchema: GenMessage<UpdateScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 12);
+  messageDesc(file_mecatl_v1_schedule, 13);
 
 /**
  * UpdateScheduleResponse returns the updated schedule.
@@ -689,7 +758,7 @@ export type UpdateScheduleResponse = Message<"mecatl.v1.UpdateScheduleResponse">
  * Use `create(UpdateScheduleResponseSchema)` to create a new message.
  */
 export const UpdateScheduleResponseSchema: GenMessage<UpdateScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 13);
+  messageDesc(file_mecatl_v1_schedule, 14);
 
 /**
  * DeleteScheduleRequest names the schedule to delete.
@@ -710,7 +779,7 @@ export type DeleteScheduleRequest = Message<"mecatl.v1.DeleteScheduleRequest"> &
  * Use `create(DeleteScheduleRequestSchema)` to create a new message.
  */
 export const DeleteScheduleRequestSchema: GenMessage<DeleteScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 14);
+  messageDesc(file_mecatl_v1_schedule, 15);
 
 /**
  * DeleteScheduleResponse is the empty acknowledgement.
@@ -725,7 +794,7 @@ export type DeleteScheduleResponse = Message<"mecatl.v1.DeleteScheduleResponse">
  * Use `create(DeleteScheduleResponseSchema)` to create a new message.
  */
 export const DeleteScheduleResponseSchema: GenMessage<DeleteScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 15);
+  messageDesc(file_mecatl_v1_schedule, 16);
 
 /**
  * FireNowRequest forces an immediate fire of the named schedule.
@@ -746,7 +815,7 @@ export type FireNowRequest = Message<"mecatl.v1.FireNowRequest"> & {
  * Use `create(FireNowRequestSchema)` to create a new message.
  */
 export const FireNowRequestSchema: GenMessage<FireNowRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 16);
+  messageDesc(file_mecatl_v1_schedule, 17);
 
 /**
  * FireNowResponse returns the per-fire session id. fire_id and session_id are
@@ -778,7 +847,7 @@ export type FireNowResponse = Message<"mecatl.v1.FireNowResponse"> & {
  * Use `create(FireNowResponseSchema)` to create a new message.
  */
 export const FireNowResponseSchema: GenMessage<FireNowResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 17);
+  messageDesc(file_mecatl_v1_schedule, 18);
 
 /**
  * PauseScheduleRequest disables a schedule without deleting it.
@@ -799,7 +868,7 @@ export type PauseScheduleRequest = Message<"mecatl.v1.PauseScheduleRequest"> & {
  * Use `create(PauseScheduleRequestSchema)` to create a new message.
  */
 export const PauseScheduleRequestSchema: GenMessage<PauseScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 18);
+  messageDesc(file_mecatl_v1_schedule, 19);
 
 /**
  * PauseScheduleResponse is the empty acknowledgement.
@@ -814,7 +883,7 @@ export type PauseScheduleResponse = Message<"mecatl.v1.PauseScheduleResponse"> &
  * Use `create(PauseScheduleResponseSchema)` to create a new message.
  */
 export const PauseScheduleResponseSchema: GenMessage<PauseScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 19);
+  messageDesc(file_mecatl_v1_schedule, 20);
 
 /**
  * ResumeScheduleRequest re-enables a paused schedule.
@@ -835,7 +904,7 @@ export type ResumeScheduleRequest = Message<"mecatl.v1.ResumeScheduleRequest"> &
  * Use `create(ResumeScheduleRequestSchema)` to create a new message.
  */
 export const ResumeScheduleRequestSchema: GenMessage<ResumeScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 20);
+  messageDesc(file_mecatl_v1_schedule, 21);
 
 /**
  * ResumeScheduleResponse is the empty acknowledgement.
@@ -850,7 +919,7 @@ export type ResumeScheduleResponse = Message<"mecatl.v1.ResumeScheduleResponse">
  * Use `create(ResumeScheduleResponseSchema)` to create a new message.
  */
 export const ResumeScheduleResponseSchema: GenMessage<ResumeScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 21);
+  messageDesc(file_mecatl_v1_schedule, 22);
 
 /**
  * GetFireRequest names the fire to look up.
@@ -871,7 +940,7 @@ export type GetFireRequest = Message<"mecatl.v1.GetFireRequest"> & {
  * Use `create(GetFireRequestSchema)` to create a new message.
  */
 export const GetFireRequestSchema: GenMessage<GetFireRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 22);
+  messageDesc(file_mecatl_v1_schedule, 23);
 
 /**
  * GetFireResponse wraps the fire record.
@@ -892,7 +961,7 @@ export type GetFireResponse = Message<"mecatl.v1.GetFireResponse"> & {
  * Use `create(GetFireResponseSchema)` to create a new message.
  */
 export const GetFireResponseSchema: GenMessage<GetFireResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 23);
+  messageDesc(file_mecatl_v1_schedule, 24);
 
 /**
  * ListFiresRequest lists the fires for a schedule.
@@ -913,7 +982,7 @@ export type ListFiresRequest = Message<"mecatl.v1.ListFiresRequest"> & {
  * Use `create(ListFiresRequestSchema)` to create a new message.
  */
 export const ListFiresRequestSchema: GenMessage<ListFiresRequest> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 24);
+  messageDesc(file_mecatl_v1_schedule, 25);
 
 /**
  * ListFiresResponse carries the fire records.
@@ -934,7 +1003,103 @@ export type ListFiresResponse = Message<"mecatl.v1.ListFiresResponse"> & {
  * Use `create(ListFiresResponseSchema)` to create a new message.
  */
 export const ListFiresResponseSchema: GenMessage<ListFiresResponse> = /*@__PURE__*/
-  messageDesc(file_mecatl_v1_schedule, 25);
+  messageDesc(file_mecatl_v1_schedule, 26);
+
+/**
+ * SetUpScheduleRequest names the schedule to set up or renew. The server
+ * converts the request's own access token into the grant, never a field.
+ *
+ * @generated from message mecatl.v1.SetUpScheduleRequest
+ */
+export type SetUpScheduleRequest = Message<"mecatl.v1.SetUpScheduleRequest"> & {
+  /**
+   * name is the schedule to set up.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * expected_digest is the digest of the schedule as its owner reviewed it,
+   * from Schedule.setup.digest. Setup is refused with FAILED_PRECONDITION,
+   * without converting the access token, when the schedule has changed since.
+   *
+   * @generated from field: string expected_digest = 2;
+   */
+  expectedDigest: string;
+};
+
+/**
+ * Describes the message mecatl.v1.SetUpScheduleRequest.
+ * Use `create(SetUpScheduleRequestSchema)` to create a new message.
+ */
+export const SetUpScheduleRequestSchema: GenMessage<SetUpScheduleRequest> = /*@__PURE__*/
+  messageDesc(file_mecatl_v1_schedule, 27);
+
+/**
+ * SetUpScheduleResponse reports the setup.
+ *
+ * @generated from message mecatl.v1.SetUpScheduleResponse
+ */
+export type SetUpScheduleResponse = Message<"mecatl.v1.SetUpScheduleResponse"> & {
+  /**
+   * setup is the schedule's status after the setup: set_up, with its
+   * horizon and the gateway servers left out.
+   *
+   * @generated from field: mecatl.v1.ScheduleSetupStatus setup = 1;
+   */
+  setup?: ScheduleSetupStatus | undefined;
+
+  /**
+   * renewal reports that the setup replaced a grant the schedule held.
+   *
+   * @generated from field: bool renewal = 2;
+   */
+  renewal: boolean;
+};
+
+/**
+ * Describes the message mecatl.v1.SetUpScheduleResponse.
+ * Use `create(SetUpScheduleResponseSchema)` to create a new message.
+ */
+export const SetUpScheduleResponseSchema: GenMessage<SetUpScheduleResponse> = /*@__PURE__*/
+  messageDesc(file_mecatl_v1_schedule, 28);
+
+/**
+ * RevokeScheduleGrantRequest names the schedule whose grant to revoke.
+ *
+ * @generated from message mecatl.v1.RevokeScheduleGrantRequest
+ */
+export type RevokeScheduleGrantRequest = Message<"mecatl.v1.RevokeScheduleGrantRequest"> & {
+  /**
+   * name is the schedule.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message mecatl.v1.RevokeScheduleGrantRequest.
+ * Use `create(RevokeScheduleGrantRequestSchema)` to create a new message.
+ */
+export const RevokeScheduleGrantRequestSchema: GenMessage<RevokeScheduleGrantRequest> = /*@__PURE__*/
+  messageDesc(file_mecatl_v1_schedule, 29);
+
+/**
+ * RevokeScheduleGrantResponse is the empty acknowledgement.
+ *
+ * @generated from message mecatl.v1.RevokeScheduleGrantResponse
+ */
+export type RevokeScheduleGrantResponse = Message<"mecatl.v1.RevokeScheduleGrantResponse"> & {
+};
+
+/**
+ * Describes the message mecatl.v1.RevokeScheduleGrantResponse.
+ * Use `create(RevokeScheduleGrantResponseSchema)` to create a new message.
+ */
+export const RevokeScheduleGrantResponseSchema: GenMessage<RevokeScheduleGrantResponse> = /*@__PURE__*/
+  messageDesc(file_mecatl_v1_schedule, 30);
 
 /**
  * MisfirePolicy is what to do when a schedule's NextFireAt is in the past at
@@ -1099,6 +1264,45 @@ export const ScheduleService: GenService<{
     methodKind: "unary";
     input: typeof ListFiresRequestSchema;
     output: typeof ListFiresResponseSchema;
+  },
+  /**
+   * SetUpSchedule sets up the grant for the schedule's runs, from its
+   * owner's client, with the request's own access token: the
+   * client refreshes the token first, and the server converts it, so it is
+   * spent whether or not setup succeeds. Setup is a step on a schedule that
+   * exists, apart from creating it: a failed setup leaves the schedule
+   * without a grant, and the client retries the setup, not the create. It
+   * lists the gateway servers the schedule's agent may use while the owner
+   * is present; a server whose provider the owner has not connected is left
+   * out, and the owner can connect it and set the schedule up again. Setting
+   * up a schedule set up before renews its grant. Needs the identity broker;
+   * a server that lacks it, or issues no schedule grants, refuses with
+   * FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+   * schedule_setup. The request names the digest of the schedule as its
+   * owner reviewed it, and setup is refused, before the access token is
+   * converted, when the schedule has changed since.
+   *
+   * @generated from rpc mecatl.v1.ScheduleService.SetUpSchedule
+   */
+  setUpSchedule: {
+    methodKind: "unary";
+    input: typeof SetUpScheduleRequestSchema;
+    output: typeof SetUpScheduleResponseSchema;
+  },
+  /**
+   * RevokeScheduleGrant revokes the grant set up for a schedule, which stays
+   * revoked until the schedule is set up again. Deleting a schedule revokes
+   * its grant too. Like SetUpSchedule, it needs the identity broker: a server
+   * that lacks it, or issues no schedule grants, refuses with
+   * FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+   * schedule_setup.
+   *
+   * @generated from rpc mecatl.v1.ScheduleService.RevokeScheduleGrant
+   */
+  revokeScheduleGrant: {
+    methodKind: "unary";
+    input: typeof RevokeScheduleGrantRequestSchema;
+    output: typeof RevokeScheduleGrantResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mecatl_v1_schedule, 0);

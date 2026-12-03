@@ -196,6 +196,7 @@ var errorRegistry = []errorCodeEntry{
 	{Sentinel: ErrScheduleExhausted, Code: "schedule_exhausted", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "One-shot schedule already fired"},
 	{Sentinel: ErrFireNowOverlap, Code: "fire_now_overlap", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Fire-now skipped, a prior fire is still running"},
 	{Sentinel: ErrScheduleNotLeader, Code: "schedule_not_leader", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Not the scheduler leader"},
+	{Sentinel: ErrScheduleSetupUnavailable, Code: "schedule_setup_unavailable", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Schedule setup is not available on this deployment"},
 	{Sentinel: port.ErrScheduleNotFound, Code: "schedule_not_found", GRPC: codes.NotFound, HTTPStatus: http.StatusNotFound, Title: "Schedule not found"},
 	{Sentinel: port.ErrScheduleUnsupported, Code: "schedule_unsupported", GRPC: codes.Unimplemented, HTTPStatus: http.StatusNotImplemented, Title: "Schedules are not supported by the configured store"},
 	{Sentinel: ErrInternal, Code: "internal", GRPC: codes.Internal, HTTPStatus: http.StatusInternalServerError, Title: "Internal error"}}

@@ -246,4 +246,12 @@ var (
 	// to FailedPrecondition / HTTP 412; the message names the current leader
 	// (when known) so a client can redirect.
 	ErrScheduleNotLeader = errors.New("server: not the scheduler leader")
+	// ErrScheduleSetupUnavailable is returned by SetUpSchedule and
+	// RevokeScheduleGrant when this deployment cannot set schedules up: it runs
+	// no identity broker or has schedule grants turned off (both calls), its
+	// authorization server issues no schedule grants (no
+	// schedule_grant_max_lifetime), or the request carries no access token to
+	// convert (SetUpSchedule only). Adapters map it to FailedPrecondition / HTTP 412; retrying
+	// does not help until an operator changes the deployment.
+	ErrScheduleSetupUnavailable = errors.New("server: schedule setup is not available on this deployment")
 )
