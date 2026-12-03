@@ -624503,9 +624503,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796254881803,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "062ccb8bad8b0f24ccfabfebddccf8b2b3946322",
+          "message": "refactor(kubernetes): split mecak8s placement from the client (#3090)\n\nMove `Provider`, `NewTemplateProvider`, the run-claim workspace, and\nplacement error mapping from `internal/adapter/kubernetes/client` into\n`internal/adapter/kubernetes/placement`, updating `cmd/mecak8s` and the\nk8s e2e tests.\n\n`kubernetes/client` stays host-neutral (mTLS, certificate reload, and\nprovider RPCs) and adds `RunWorkspace`/`RunCommands` (taking a per-call\n`RequestContextFunc`, failing each call if nil) and `AdmissionRefusal`.\n`ValidatePlacement` now adds the `server.ErrPlacementUnavailable` wrap\ndropped from `ErrExecutorServicesMissing`.\n\nTests move with the code, and the mTLS fixture moves to\n`internal/adapter/kubernetes/fixture` so placement tests drive the\nclient over loopback gRPC instead of swapping its RPC stub. Depguard\nkeeps `kubernetes/client` off `server`, `creatediag`, and `engine`, and\nblocks production code from importing `fixture`.\n\nCloses: #3045",
+          "timestamp": "2026-12-03T01:30:26+01:00",
+          "tree_id": "14aa912a0847b0435b9a0fa1f23a43c5c9a491f9",
+          "url": "https://github.com/stacklok/mecatl/commit/062ccb8bad8b0f24ccfabfebddccf8b2b3946322"
+        },
+        "date": 1796258618310,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 776,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3105,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32197.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796258613218,
+  "lastUpdate": 1796258619330,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
