@@ -150,8 +150,10 @@ func (s *Service) SetUpSchedule(ctx context.Context, name string) (ScheduleSetup
 	s.logIdentityBroker(ctx, "schedule set up", id, "")
 	record := port.ScheduleSetup{Horizon: done.Horizon, DigestVersion: digest.Version, Digest: digest.Value, LeftOut: done.LeftOut}
 	if err := mgr.recordScheduleSetup(ctx, physical, sched.Spec.CreatedAt, record); err != nil {
-		// The broker holds the grant, so the schedule's runs can use it; the
-		// store's record only shows its status. Setting the schedule up again
+		// The broker holds the grant. The store's record is what lets a
+		// scheduled run's open tell a schedule that was set up and then
+		// changed or lost from one never set up, so until it is written the
+		// schedule reads as it did before. Setting the schedule up again
 		// records it.
 		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "schedule set up, but its setup could not be recorded",
 			"schedule", id, "err", err.Error())
