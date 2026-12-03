@@ -433216,6 +433216,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796254886763,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "062ccb8bad8b0f24ccfabfebddccf8b2b3946322",
+          "message": "refactor(kubernetes): split mecak8s placement from the client (#3090)\n\nMove `Provider`, `NewTemplateProvider`, the run-claim workspace, and\nplacement error mapping from `internal/adapter/kubernetes/client` into\n`internal/adapter/kubernetes/placement`, updating `cmd/mecak8s` and the\nk8s e2e tests.\n\n`kubernetes/client` stays host-neutral (mTLS, certificate reload, and\nprovider RPCs) and adds `RunWorkspace`/`RunCommands` (taking a per-call\n`RequestContextFunc`, failing each call if nil) and `AdmissionRefusal`.\n`ValidatePlacement` now adds the `server.ErrPlacementUnavailable` wrap\ndropped from `ErrExecutorServicesMissing`.\n\nTests move with the code, and the mTLS fixture moves to\n`internal/adapter/kubernetes/fixture` so placement tests drive the\nclient over loopback gRPC instead of swapping its RPC stub. Depguard\nkeeps `kubernetes/client` off `server`, `creatediag`, and `engine`, and\nblocks production code from importing `fixture`.\n\nCloses: #3045",
+          "timestamp": "2026-12-03T01:30:26+01:00",
+          "tree_id": "14aa912a0847b0435b9a0fa1f23a43c5c9a491f9",
+          "url": "https://github.com/stacklok/mecatl/commit/062ccb8bad8b0f24ccfabfebddccf8b2b3946322"
+        },
+        "date": 1796258624013,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -624620,6 +624654,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796258619330,
+  "lastUpdate": 1796258625330,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
