@@ -480972,6 +480972,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796260583014,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "504b7d935d4f278ebc27934eea34ebfeed5f8f5b",
+          "message": "feat(app)!: read MCP tool names in an agent definition's tools list (#3109)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T12:28:58+02:00",
+          "tree_id": "92126e0f04a389cca800e6ee3f9803a33eb9eb14",
+          "url": "https://github.com/stacklok/mecatl/commit/504b7d935d4f278ebc27934eea34ebfeed5f8f5b"
+        },
+        "date": 1796294536186,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13417,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12910,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -625676,6 +625715,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796294532287,
+  "lastUpdate": 1796294537279,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
