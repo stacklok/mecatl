@@ -4452,6 +4452,7 @@ error string.
 | `started_at` | `google.protobuf.Timestamp` |  |  | started_at is when the fire&#39;s run actually began (RecordFireStart), distinct from fired_at (the Claim instant). A fire written by RecordFireStart is IN-FLIGHT (stop empty, started_at set); a fire written by RecordFire is terminal. Absent on a terminal-only fire. Issue #386. |
 | `progress_at` | `google.protobuf.Timestamp` |  |  | progress_at is the last observed progress instant for the fire (RecordFireProgress). Absent means &#34;no progress observed&#34;. Issue #386. |
 | `deadline` | `google.protobuf.Timestamp` |  |  | deadline is the fire&#39;s wall-clock deadline (RecordFireStart): start + ScheduleSpec.fire_timeout (or absent when fire_timeout is zero / the deployment default applies). Absent means &#34;no explicit deadline&#34;. Issue #386. |
+| `authority` | `string` |  |  | authority is what the fire&#39;s run acted on at the deployment&#39;s identity broker, or why it did not start: &#34;schedule_grant&#34; (the grant the schedule&#39;s owner set up), &#34;no_grant&#34; (the schedule was never set up, so the run had no gateway tools), &#34;needs_owner_action&#34; (the run did not start: the owner must set the schedule up again, and err says why), or &#34;schedule_ended&#34; (the run did not start: the schedule was deleted). It is an open string; a client treats an unknown value as unknown. Empty without an identity broker, for a fire that failed before it reached the broker, and on fires recorded before the field existed. |
 
 
 

@@ -1416,6 +1416,11 @@ type Service struct {
 	// fast on it forever.
 	lostOwnership map[session.SessionID]struct{}
 
+	// scheduledRuns holds the scheduled runs in flight on this Service, by
+	// their session, so each open of a run's broker session opens it from the
+	// run's schedule (BeginScheduledRun).
+	scheduledRuns scheduledRunRegistry
+
 	// leaseLossMu serializes the THREE writers that touch a session id's
 	// lostOwnership tombstone and the real backend calls around it (issue
 	// #1334 panel review, two rounds): onLeaseLost's real Release, Reconcile
@@ -6189,7 +6194,7 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// this is the one mint site for a new run. The run's owner is recorded with
 	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
-	sess.BeginRunFor(runID, newRunOwner(ctx, sess, purpose))
+	sess.BeginRunFor(runID, s.newRunOwner(ctx, sess, purpose))
 	env, err = s.acquireExecution(ctx, st, sess, runID, env)
 	if err != nil {
 		return nil, err
@@ -10205,14 +10210,11 @@ func randomID() session.SessionID {
 // under the owner it started with rather than its own caller
 // (docs/drafts/agent-identity/run-owner.md: one initiator per run). A request
 // with no verified caller records no owner, so the run's gateway calls fail
-// closed.
-//
-// Shortcut: a scheduled run's owner is its session's owner, the schedule's
-// captured owner, rather than one taken from its schedule grant; removed by
-// #2569.
-func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
+// closed. A scheduled run's owner is the owner recorded with its schedule's
+// grant (scheduledRunOwner).
+func (s *Service) newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
 	if purpose == runPurposeScheduler {
-		return sess.Owner
+		return s.scheduledRunOwner(sess)
 	}
 	return session.PrincipalFromContext(ctx)
 }

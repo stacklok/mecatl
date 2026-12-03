@@ -134,7 +134,7 @@ func (s *Service) beginWorkspaceEnrollment(ctx context.Context, id session.Sessi
 		}
 		s.withdrawBrokerEngine(id)
 	}
-	if owner, ok := identityBrokerOwner(newRunOwner(ctx, sess, runPurposeChat)); ok && s.cfg.IdentityBroker != nil {
+	if owner, ok := identityBrokerOwner(s.newRunOwner(ctx, sess, runPurposeChat)); ok && s.cfg.IdentityBroker != nil {
 		ctx = agentcredential.WithRun(ctx, agentcredential.Run{ID: newRunID(), Owner: owner})
 	}
 	presentation, err := enroller.BeginWorkspaceEnrollment(ctx)

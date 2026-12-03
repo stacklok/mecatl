@@ -874,8 +874,10 @@ func TestScheduledFireClosesItsBrokerSessionWhenTheRunEnds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fire: %v", err)
 	}
-	if rec.Stop != session.StopEndTurn {
-		t.Fatalf("fire stop = %q, want %q", rec.Stop, session.StopEndTurn)
+	// A schedule never set up runs without a grant, and its fire record says
+	// so.
+	if rec.Stop != session.StopEndTurn || rec.Authority != port.FireAuthorityNoGrant {
+		t.Fatalf("fire = %+v, want a run to its end without a grant", rec)
 	}
 	broker.mu.Lock()
 	opens, closes := broker.opens, broker.closes

@@ -449,9 +449,12 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	}
 	f.now = time.Now()
 
+	// The record is kept, so a run can tell a schedule set up but changed
+	// from one never set up.
+	before := f.stored(t, "nightly")
 	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues" })
-	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != "" {
-		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record cleared", got, rec)
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != before.Digest {
+		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record kept", got, rec)
 	}
 
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {

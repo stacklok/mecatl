@@ -350,6 +350,16 @@ message ScheduleFire {
   // deployment default applies). Absent means "no explicit deadline". Issue
   // #386.
   google.protobuf.Timestamp deadline = 9;
+  // authority is what the fire's run acted on at the deployment's identity
+  // broker, or why it did not start: "schedule_grant" (the grant the
+  // schedule's owner set up), "no_grant" (the schedule was never set up, so
+  // the run had no gateway tools), "needs_owner_action" (the run did not
+  // start: the owner must set the schedule up again, and err says why), or
+  // "schedule_ended" (the run did not start: the schedule was deleted). It is
+  // an open string; a client treats an unknown value as unknown. Empty
+  // without an identity broker, for a fire that failed before it reached the
+  // broker, and on fires recorded before the field existed.
+  string authority = 10;
 }
 
 // --- Request / Response messages --------------------------------------------
