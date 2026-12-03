@@ -429,9 +429,9 @@ export type Schedule = Message<"mecatl.v1.Schedule"> & {
   state?: ScheduleState | undefined;
 
   /**
-   * setup is whether the schedule is set up to act for its owner; absent
-   * where schedule setup is unavailable: no identity broker, or schedule
-   * grants turned off. Feature schedule_setup.
+   * setup is whether the schedule is set up, and why not if it is not;
+   * absent where schedule setup is unavailable: no identity broker, or
+   * schedule grants turned off. Feature schedule_setup.
    *
    * @generated from field: mecatl.v1.ScheduleSetupStatus setup = 3;
    */
@@ -446,8 +446,8 @@ export const ScheduleSchema: GenMessage<Schedule> = /*@__PURE__*/
   messageDesc(file_mecatl_v1_schedule, 4);
 
 /**
- * ScheduleSetupStatus is whether a schedule's runs act for its owner: the
- * grant its owner set up, until its horizon.
+ * ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+ * grant for its runs, held until its horizon. When it is not, state says why.
  *
  * @generated from message mecatl.v1.ScheduleSetupStatus
  */
@@ -1006,8 +1006,8 @@ export const ListFiresResponseSchema: GenMessage<ListFiresResponse> = /*@__PURE_
   messageDesc(file_mecatl_v1_schedule, 26);
 
 /**
- * SetUpScheduleRequest names the schedule to set up or renew. The grant is
- * converted from the request's own access token, never from a field.
+ * SetUpScheduleRequest names the schedule to set up or renew. The server
+ * converts the request's own access token into the grant, never a field.
  *
  * @generated from message mecatl.v1.SetUpScheduleRequest
  */
@@ -1266,8 +1266,8 @@ export const ScheduleService: GenService<{
     output: typeof ListFiresResponseSchema;
   },
   /**
-   * SetUpSchedule sets up the grant the schedule's unattended runs act on,
-   * from its owner's client, with the request's own access token: the
+   * SetUpSchedule sets up the grant for the schedule's runs, from its
+   * owner's client, with the request's own access token: the
    * client refreshes the token first, and the server converts it, so it is
    * spent whether or not setup succeeds. Setup is a step on a schedule that
    * exists, apart from creating it: a failed setup leaves the schedule
@@ -1290,9 +1290,12 @@ export const ScheduleService: GenService<{
     output: typeof SetUpScheduleResponseSchema;
   },
   /**
-   * RevokeScheduleGrant revokes the grant of a schedule set up before, so its
-   * runs no longer act for its owner until it is set up again. Deleting a
-   * schedule revokes its grant too. Feature schedule_setup.
+   * RevokeScheduleGrant revokes the grant set up for a schedule, which stays
+   * revoked until the schedule is set up again. Deleting a schedule revokes
+   * its grant too. Like SetUpSchedule, it needs the identity broker: a server
+   * that lacks it, or issues no schedule grants, refuses with
+   * FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature
+   * schedule_setup.
    *
    * @generated from rpc mecatl.v1.ScheduleService.RevokeScheduleGrant
    */

@@ -637,9 +637,9 @@ type Schedule struct {
 	Spec *ScheduleSpec `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
 	// state is the durable firing state.
 	State *ScheduleState `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// setup is whether the schedule is set up to act for its owner; absent
-	// where schedule setup is unavailable: no identity broker, or schedule
-	// grants turned off. Feature schedule_setup.
+	// setup is whether the schedule is set up, and why not if it is not;
+	// absent where schedule setup is unavailable: no identity broker, or
+	// schedule grants turned off. Feature schedule_setup.
 	Setup         *ScheduleSetupStatus `protobuf:"bytes,3,opt,name=setup,proto3" json:"setup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -696,8 +696,8 @@ func (x *Schedule) GetSetup() *ScheduleSetupStatus {
 	return nil
 }
 
-// ScheduleSetupStatus is whether a schedule's runs act for its owner: the
-// grant its owner set up, until its horizon.
+// ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+// grant for its runs, held until its horizon. When it is not, state says why.
 type ScheduleSetupStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// state is an open string. A client that does not recognise a value
@@ -1818,8 +1818,8 @@ func (x *ListFiresResponse) GetFires() []*ScheduleFire {
 	return nil
 }
 
-// SetUpScheduleRequest names the schedule to set up or renew. The grant is
-// converted from the request's own access token, never from a field.
+// SetUpScheduleRequest names the schedule to set up or renew. The server
+// converts the request's own access token into the grant, never a field.
 type SetUpScheduleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// name is the schedule to set up.
