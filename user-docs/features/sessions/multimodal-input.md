@@ -15,10 +15,12 @@ and provider before sending the request and rejects unsupported media.
 
 Image input is available when the selected model and its provider adapter both
 advertise image support. Authoritative live modality metadata wins, including an
-explicit text-only declaration. If a gateway omits modality metadata, Mecatl
-uses an exact catalog match when available and otherwise falls back to the
-adapter's capability; it does not guess from similarly named models on another
-provider.
+explicit text-only declaration. For an OpenAI-compatible gateway, that metadata
+is each `GET /models` entry's `input` list, or its
+`architecture.input_modalities` list when `input` is absent. If a gateway omits
+modality metadata, Mecatl uses an exact catalog match when available and
+otherwise falls back to the adapter's capability; it does not guess from
+similarly named models on another provider.
 
 Mecatl uses the same resolved support in model listings, session capabilities,
 and prompt validation.

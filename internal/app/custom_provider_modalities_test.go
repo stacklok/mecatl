@@ -17,7 +17,9 @@ func TestCustomProviderLiveModalitiesAreAuthoritative(t *testing.T) {
 				_, _ = w.Write([]byte(`{"data":[
 					{"id":"text-only","display_name":"Text only","input":["text"],"output":["text"]},
 					{"id":"vision","display_name":"Vision","input":["text","image"],"output":["text"]},
-					{"id":"unknown-modalities","display_name":"Unknown modalities"}
+					{"id":"unknown-modalities","display_name":"Unknown modalities"},
+					{"id":"llama-text","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
+					{"id":"llama-multimodal","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text","image","audio","video"],"output_modalities":["text"]}}
 				]}`))
 			}))
 			defer server.Close()
@@ -39,6 +41,7 @@ func TestCustomProviderLiveModalitiesAreAuthoritative(t *testing.T) {
 					projected[m.Id] = m.GetImage()
 				}
 			}
+			audio := func(model string) bool { return modelCapability(reg, definition.ID, model).Audio }
 			if projected["text-only"] {
 				t.Error("text-only model advertised image input despite its explicit live declaration")
 			}
@@ -47,6 +50,19 @@ func TestCustomProviderLiveModalitiesAreAuthoritative(t *testing.T) {
 			}
 			if !projected["unknown-modalities"] {
 				t.Error("model without modality metadata lost the adapter-capability fallback")
+			}
+			if projected["llama-text"] || audio("llama-text") {
+				t.Error("text-only architecture.input_modalities model advertised media input")
+			}
+			if !projected["llama-multimodal"] {
+				t.Error("architecture.input_modalities model did not advertise its declared image input")
+			}
+			// Only the Chat Completions adapter can send audio.
+			if wantAudio := flavor == "openai-chat-completions"; audio("llama-multimodal") != wantAudio {
+				t.Errorf("llama-multimodal audio = %v, want %v", audio("llama-multimodal"), wantAudio)
+			}
+			if wantAudio := flavor == "openai-chat-completions"; audio("unknown-modalities") != wantAudio {
+				t.Errorf("unknown-modalities audio = %v, want adapter fallback %v", audio("unknown-modalities"), wantAudio)
 			}
 		})
 	}
