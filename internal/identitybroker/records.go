@@ -294,7 +294,9 @@ type ScheduleConsent struct {
 	SourceJTI string
 	// EndCause is, on a refused open, the end of the schedule's authority
 	// that refused it; empty otherwise, as for a refusal of anything else.
-	// With GrantRecord, it records which grant ended and why.
+	// With GrantRecord, it records which grant ended and why. After a
+	// revocation or deletion the schedule holds no grant, so GrantRecord is
+	// empty and the ScheduleRevokedRecord names the grant instead.
 	EndCause ScheduleEndCause
 }
 
