@@ -1399,12 +1399,15 @@ func TestGatewayCallThroughCallMcpWithQuery(t *testing.T) {
 	}
 }
 
+// TestGatewayRouteNeedsNoOAuthAuthorization pins that a gateway route's tool
+// offers no authorization, even on a route the MCP broker protects with
+// OAuth: the engine refuses a tool that offers it in a run that cannot
+// present one, so a scheduled run could not call it. Its call runs without
+// starting an OAuth authorization.
 func TestGatewayRouteNeedsNoOAuthAuthorization(t *testing.T) {
 	f := newGatewayFixture(t, gatewayFixtureOptions{})
-	requester := toolByName(t, f.attachment, gatewayTestTool).(tool.AuthorizationRequester)
-	call := session.NewToolCall("call-1", gatewayTestTool, json.RawMessage(gatewayTestArgs))
-	if auth, required, err := requester.RequestAuthorization(mainAgent(t), call); required || err != nil || auth != (session.ExternalAuthorization{}) {
-		t.Fatalf("RequestAuthorization = %+v, required %v, %v", auth, required, err)
+	if _, ok := toolByName(t, f.attachment, gatewayTestTool).(tool.AuthorizationRequester); ok {
+		t.Fatal("the gateway route's tool offers authorization; want none")
 	}
 	f.attachment.logical.mu.Lock()
 	transactions := len(f.attachment.logical.authorizations)

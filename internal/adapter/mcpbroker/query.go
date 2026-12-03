@@ -59,11 +59,7 @@ func (t *attachmentQueryTool) native(ctx context.Context, call session.ToolCall,
 		t.attachment.runtime.logRouteUnavailable(ctx, t.attachment.logical.ref.SessionID(), diagnosticRouteSurfaceQuery)
 		return nil, errors.New("broker tool route is unavailable")
 	}
-	base := &sessionTool{attachment: t.attachment, route: route, queryFilter: filter}
-	if route.oauth != nil {
-		return &protectedSessionTool{sessionTool: base}, nil
-	}
-	return base, nil
+	return routeTool(&sessionTool{attachment: t.attachment, route: route, queryFilter: filter}), nil
 }
 
 func (t *attachmentQueryTool) RequestAuthorization(ctx context.Context, call session.ToolCall) (session.ExternalAuthorization, bool, error) {
