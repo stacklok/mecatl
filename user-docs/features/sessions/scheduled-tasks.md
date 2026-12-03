@@ -146,8 +146,22 @@ setup fails with `schedule_setup_unavailable`. Clients can check for the
 `schedule_setup` feature in the server's compatibility information before
 offering setup.
 
-Scheduled runs do not use the grant yet: their MCP gateway calls fail as they
-do for a schedule that was never set up.
+Each run of a set-up schedule, whether its trigger or a manual fire started it,
+acts on the grant at the MCP gateway as you, helpers included. In plan mode, a
+gateway tool that is not read-only asks for approval, which nobody can give
+during a scheduled run, so a schedule that calls such tools must be mutating,
+with a mode that allows them. Each fire record's `authority` says what the run
+acted on:
+
+|Authority|Meaning|
+|-|-|
+|`schedule_grant`|The run acted on the schedule's grant.|
+|`no_grant`|The schedule was never set up. The run ran, but its MCP gateway calls failed.|
+|`needs_owner_action`|The run did not start. The schedule needs setup again: it changed since setup, its horizon passed, its grant was revoked, or the identity broker no longer holds the grant. `err` says why. Set the schedule up again.|
+|`schedule_ended`|The run did not start because the schedule was deleted.|
+
+A run that does not start fails its fire, and a manual fire of it returns `412`.
+An earlier grant never authorizes a changed schedule's run.
 
 ## Manage schedules in Studio
 
