@@ -411,7 +411,7 @@ test("packed tarball carries dist and license only", () => {
 });
 
 test("native HTTP/2 options publish their Node declaration dependency", () => {
-  expect(packageJson.dependencies["@types/node"]).toBe("24.19.2");
+  expect(packageJson.dependencies["@types/node"]).toBe("24.19.4");
   expect(packedFiles.get("package/dist/node-transport.d.ts")?.toString("utf8")).toContain(
     '/// <reference types="node" preserve="true" />',
   );
