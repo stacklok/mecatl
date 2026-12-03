@@ -3,6 +3,7 @@ package identitybroker
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +37,16 @@ import (
 //     (StandInParent) is not the session's root agent, and a new agent whose
 //     definition reference is not exactly one the broker loaded. A stand-in
 //     parent mark with no parent is CodeInvalidArgument.
+//   - In a session opened from a schedule's grant, RegisterAgent refuses,
+//     with CodePermissionDenied, an agent with no parent whose definition's
+//     source or name is not the schedule's; its revision is whichever the
+//     broker loaded. In a run's session, that agent's effective ceiling is
+//     its definition's narrowed to the schedule's ceiling, so a server added
+//     after setup stays out until the schedule is renewed; in a setup's
+//     session it is the definition's own. An agent registered before, in
+//     another session, keeps its effective ceiling when it registers in a
+//     run's session; AuthorizeCall holds its calls there to the schedule's
+//     ceiling as well.
 //   - Registering the same incarnation again returns the same agent with a
 //     fresh credential, so a lost response or an expiring credential is
 //     handled by registering again. Registering it into a new broker session
@@ -105,6 +116,43 @@ import (
 type Service interface {
 	// OpenSession opens the broker session for a root host session, or returns
 	// the one already open for it.
+	//
+	// An open naming a schedule (OpenSessionRequest.ScheduleID) opens it from
+	// the schedule's grant instead of an access token: its stored grant for
+	// a run, or the pending setup's for the setup's own listing session. The
+	// host session's open broker session is returned as it is only when the
+	// same schedule opened it; a session opened from another schedule, or
+	// for a user, fails with CodeAlreadyExists either way. The checks run in
+	// order, none calling AS-1:
+	//   - a reported owner that is not the schedule's recorded owner:
+	//     CodePermissionDenied, ReasonOwnerMismatch for a run, and
+	//     ReasonSessionOwned for a setup's session;
+	//   - a deleted schedule: CodeFailedPrecondition, ReasonScheduleEnded;
+	//   - for a run, a schedule revoked without a deletion and not set up
+	//     again since: CodeFailedPrecondition, ReasonSetupRequired;
+	//   - for a run, a schedule holding no stored grant: the session opens
+	//     with none, as an open without an access token does, and its gateway
+	//     calls fail with ReasonNoGrant; for a setup's session, a setup that
+	//     is not pending: CodeFailedPrecondition;
+	//   - for a run, a digest (OpenSessionRequest.Digest) other than the one
+	//     the schedule's setup stored, its version included:
+	//     CodeFailedPrecondition, ReasonSetupRequired; so is a repeated open
+	//     of a run's session with another digest than the one it opened with;
+	//   - a grant past its horizon: CodeFailedPrecondition,
+	//     ReasonSetupRequired.
+	// The grant is then exchanged at AS-1 for the session's refresh token,
+	// which ends no later than the horizon, and, for a setup's session, than
+	// the setup lapses, and is held for the schedule's recorded owner, whom a
+	// call's run owner must equal. A setup has one listing session, which
+	// every open of the setup returns while it is open, and which closes once
+	// the setup is completed, cancelled, replaced, revoked, or lapses; a setup
+	// that ends during the open's exchange fails it with
+	// CodeFailedPrecondition. AS-1's revocation
+	// of the grant fails with ReasonScheduleEnded after a deletion and
+	// ReasonSetupRequired otherwise, as does a grant AS-1 no longer accepts
+	// once its horizon has passed; other failures are as for an access token. A run's open whose
+	// record is not accepted is tried once more, then fails with
+	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)
 	// FindSession returns the open broker session for a root host session, and
 	// whether one is open. While an open of the host session is creating a
@@ -133,6 +181,10 @@ type Service interface {
 	//     reported: CodePermissionDenied, ReasonDenied;
 	//   - a session that holds no refresh token: CodeFailedPrecondition,
 	//     ReasonNoGrant;
+	//   - in a schedule setup's listing session, a call that is not a
+	//     listing: CodePermissionDenied, ReasonDenied; and a listing once the
+	//     setup is no longer pending: CodeFailedPrecondition,
+	//     ReasonSessionClosed, closing the session;
 	//   - a credential that does not verify for the session: as
 	//     VerifyCredential refuses it;
 	//   - a run the broker knows bound to another agent or acting under
@@ -145,8 +197,13 @@ type Service interface {
 	//     definition's ceiling, narrowed by its parent's when it registered):
 	//     a tool the ceiling excludes, a tool not on a server's list of the
 	//     only tools it allows, or a tool on a server it does not grant, or a
-	//     listing of a server it does not grant: CodePermissionDenied,
-	//     ReasonDenied, recorded with the ceiling checked.
+	//     listing of a server it does not grant, and, in a scheduled run's
+	//     session, such a call the schedule's ceiling does not allow:
+	//     CodePermissionDenied, ReasonDenied, recorded with the ceiling
+	//     checked, the two intersected in a run;
+	//   - in a scheduled run's session, a tools/call of a tool not on the
+	//     schedule's tool list (Session.Tools), from any instance in the run:
+	//     CodePermissionDenied, ReasonDenied.
 	//
 	// A call that passes the run checks records a run the broker had not
 	// seen: as a root run of the acting agent with the reported owner, or, for
@@ -219,6 +276,97 @@ type Service interface {
 	//     result for an attempt whose outcome was not reported unknown:
 	//     recorded as a mismatch and accepted.
 	ReportCall(ctx context.Context, req ReportCallRequest) error
+	// BeginScheduleSetup begins setting up, or renewing, a schedule's grant
+	// while its owner is present (design "Schedule setup"), converting the
+	// owner's access token at AS-1 into a grant that issues only refresh
+	// tokens, until req.Horizon or AS-1's cap, whichever is earlier. The
+	// grant is held as the schedule's pending setup and is never used for
+	// runs: a new setup replaces an earlier pending one, recording that
+	// one's drop as CancelScheduleSetup does, and a schedule's stored grant
+	// stays in use until a renewal completes. A pending setup lapses after a
+	// few minutes; a lapse is not recorded.
+	//
+	// The checks run in order, each failing as shown, none of them calling
+	// AS-1, so the token is not spent:
+	//   - an invalid request, or a horizon not later than the clock skew
+	//     from now, which every run's open would count as passed:
+	//     CodeInvalidArgument;
+	//   - an access token whose sub_id, read without verification, is
+	//     missing or not of format iss_sub: CodeUnauthenticated,
+	//     ReasonSubjectInvalid; or not req.Owner: CodePermissionDenied,
+	//     ReasonOwnerMismatch;
+	//   - a schedule recorded for another owner: CodePermissionDenied,
+	//     ReasonSessionOwned; a deleted schedule: CodeFailedPrecondition,
+	//     ReasonScheduleEnded;
+	//   - a definition the broker did not load: CodePermissionDenied;
+	//   - a token AS-1 may already have converted, or is converting, for any
+	//     session or schedule: CodeUnauthenticated, ReasonTokenUsed.
+	// The exchange then fails as OpenSession's does, and an answer that does
+	// not match the request or cannot be decoded with CodeInternal; a failed
+	// setup leaves the schedule as it was. A schedule deleted, or set up by
+	// another owner, while AS-1 converted the token fails the setup as the
+	// checks above would. One changed meanwhile is set up with the digest
+	// req carries, so its runs, whose digest differs, are refused with
+	// ReasonSetupRequired. A broker that converts no access tokens fails
+	// every setup with CodeInternal.
+	BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error)
+	// CompleteScheduleSetup completes a setup or renewal begun, once its
+	// listing session has listed the definition's gateway servers. The
+	// schedule's tool list is the tools in req.ListedTools that the
+	// definition's ceiling allows, and its ceiling is the definition's
+	// narrowed to the servers with at least one; the servers it leaves out
+	// are returned. The setup
+	// is recorded, as a renewal when the schedule holds a stored grant, and
+	// only once its record is accepted does the pending grant replace the
+	// stored one: runs already open keep their own refresh tokens, and new
+	// runs use the new grant, whose records refer to this record.
+	//
+	// It fails as shown, leaving a stored grant in use:
+	//   - an invalid request: CodeInvalidArgument;
+	//   - a schedule recorded for another owner: CodePermissionDenied,
+	//     ReasonSessionOwned; a deleted schedule: CodeFailedPrecondition,
+	//     ReasonScheduleEnded;
+	//   - a setup that is not pending, or that is replaced, cancelled, or
+	//     lapses before it is stored: CodeFailedPrecondition;
+	//   - a record not accepted: CodeUnauthenticated,
+	//     ReasonRecordNotAccepted, and the pending setup is dropped, so the
+	//     client refreshes its access token and sets the schedule up again.
+	// Once the record is sent, the setup's listing session is closed.
+	CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
+	// CancelScheduleSetup drops a schedule's pending setup and closes its
+	// listing session, leaving any stored grant in use. Cancelling a setup
+	// that is not pending succeeds. The drop is recorded, naming the setup
+	// and the access token its begin converted, without waiting for the
+	// record.
+	//
+	// It takes no owner and checks none: the broker trusts the workload,
+	// which authorizes its caller against the schedule first, to name it. An
+	// owner check would let a mis-reported owner keep a grant the workload
+	// meant to drop, failing open.
+	CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error
+	// RevokeSchedule drops a schedule's stored grant and pending setup, so
+	// no new run uses them, and closes the pending setup's listing session;
+	// runs already open keep their own refresh tokens. A revocation without
+	// a deletion does not stop a setup whose AS-1 exchange began before it:
+	// that setup can still complete and store its grant, the owner's last
+	// action winning.
+	// For a deleted schedule it also marks the schedule ended, so a setup
+	// fails with CodeFailedPrecondition and ReasonScheduleEnded. Otherwise it
+	// marks the schedule revoked, keeping its recorded owner, until a setup
+	// completes: a run's open fails with CodeFailedPrecondition and
+	// ReasonSetupRequired, including one whose AS-1 exchange is under way,
+	// and another owner's setup with ReasonSessionOwned. Revoking
+	// succeeds whatever the broker holds for the schedule, and is recorded
+	// without waiting for the record.
+	//
+	// Like CancelScheduleSetup, it takes no owner and checks none: the
+	// workload authorizes its caller against the schedule first, and an
+	// owner check would let a mis-reported owner keep a deleted schedule's
+	// grant alive, failing open.
+	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
+	// FindSchedule returns what the broker holds for a schedule: its
+	// recorded owner, stored grant, pending setup, and whether it ended.
+	FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error)
 }
 
 // Owner is a session owner: the user's company identity, such as issuer
@@ -249,6 +397,18 @@ type Session struct {
 	// already have converted, for any session, to AS-1 again. The refresh
 	// token never leaves the broker.
 	HoldsRefreshToken bool
+	// ScheduleID is the schedule the session was opened from; empty for a
+	// session opened for a user. A run's session that holds no refresh token
+	// opened without a grant, as the schedule held none, and its gateway
+	// calls fail with ReasonNoGrant.
+	ScheduleID string
+	// SetupID is the setup whose listing session this is, not a run's; empty
+	// otherwise.
+	SetupID string
+	// Tools is the tool list of a run's session opened from its schedule's
+	// stored grant, the only tools any instance in the run may call
+	// (ScheduleGrantView.Tools); nil for any other session.
+	Tools *ToolList
 }
 
 // OpenSessionRequest opens the broker session for a root host session.
@@ -268,11 +428,83 @@ type OpenSessionRequest struct {
 	// token not converted before replaces the session's refresh token. Other
 	// brokers ignore it.
 	AccessToken Token
+	// ScheduleID opens the session from the schedule's grant instead of an
+	// access token, which the request then carries none of: for one of the
+	// schedule's runs or, with SetupID, for its setup's listing (design
+	// "Scheduled-run session open" and "Schedule setup", "Connections").
+	ScheduleID string
+	// SetupID names the schedule's pending setup whose grant the setup's own
+	// listing session is opened from. That session belongs to the setup, not
+	// to a host session or a run: the request names no host session or
+	// incarnation, and the broker allocates both, which Session returns for
+	// the root instance to register with.
+	SetupID string
+	// Digest is a run's digest of its schedule as it stands, computed under
+	// the version the schedule's setup recorded. When the schedule holds a
+	// stored grant, it must equal the digest that setup stored, or the run is
+	// refused with ReasonSetupRequired; a schedule holding none opens without
+	// one whatever the digest. It is zero for a setup's session, whose setup
+	// carries its own.
+	Digest ScheduleDigest
+}
+
+// ScheduleDigest is mecak8s's digest of the schedule fields that decide what
+// a run does (credentials-and-lifecycle.md, "Schedule setup"). The broker
+// treats it as opaque and only compares it: mecak8s owns its fields and
+// encoding, and Version names them, so a schedule is compared under the
+// version it was set up with.
+type ScheduleDigest struct {
+	Version string
+	Value   string
+}
+
+// maxScheduleDigestBytes bounds a ScheduleDigest's version and value each,
+// so a digest the broker records stays small.
+const maxScheduleDigestBytes = 256
+
+// validate reports whether d is a digest the broker accepts: a version and a
+// value, each non-empty printable text without spaces of at most
+// maxScheduleDigestBytes.
+func (d ScheduleDigest) validate() error {
+	for _, s := range []string{d.Version, d.Value} {
+		if !isToken(s) || len(s) > maxScheduleDigestBytes {
+			return invalid(fmt.Sprintf("a schedule digest's version and value must be non-empty printable text without spaces, at most %d bytes each", maxScheduleDigestBytes))
+		}
+	}
+	return nil
 }
 
 // Validate reports whether r is well formed. The error is an *Error with
 // CodeInvalidArgument.
 func (r OpenSessionRequest) Validate() error {
+	if r.ScheduleID != "" {
+		if err := requireIDs("schedule", r.ScheduleID); err != nil {
+			return err
+		}
+		if !r.AccessToken.IsZero() {
+			return invalid("an open names a schedule or carries an access token, not both")
+		}
+	}
+	if r.Digest != (ScheduleDigest{}) {
+		if r.ScheduleID == "" || r.SetupID != "" {
+			return invalid("only a scheduled run's open carries a schedule digest")
+		}
+		if err := r.Digest.validate(); err != nil {
+			return err
+		}
+	}
+	if r.SetupID != "" {
+		switch {
+		case r.ScheduleID == "":
+			return invalid("a setup ID requires a schedule")
+		case r.HostSessionID != "" || r.Incarnation != "":
+			return invalid("a setup's session names no host session or incarnation; the broker allocates them")
+		}
+		if err := requireIDs("setup", r.SetupID); err != nil {
+			return err
+		}
+		return r.Owner.validate()
+	}
 	if err := requireIDs("host session", r.HostSessionID); err != nil {
 		return err
 	}
@@ -765,6 +997,217 @@ type Authorization struct {
 	// AttemptID identifies this authorization, so a caller whose token the
 	// gateway rejects reports it in AuthorizeCallRequest.RejectedAttemptID.
 	AttemptID string
+}
+
+// BeginScheduleSetupRequest begins setting up, or renewing, a schedule's
+// grant while its owner is present (credentials-and-lifecycle.md, "Schedule
+// setup").
+type BeginScheduleSetupRequest struct {
+	// ScheduleID is the schedule, which exists already: setup is a step on a
+	// schedule, apart from creating it.
+	ScheduleID string
+	// Owner is the schedule's owner, as the caller verified the request's
+	// user. The access token's sub_id must equal it, and so must the owner
+	// the broker recorded for the schedule, if any.
+	Owner Owner
+	// AccessToken is the owner's freshly refreshed AS-1 access token, which
+	// the broker converts into the schedule grant. AS-1 converts each token
+	// once, so it is spent whether or not the setup completes.
+	AccessToken Token
+	// Horizon is when the owner asks the grant to end. AS-1 may cap it at its
+	// maximum for schedule grants; ScheduleSetup.Horizon is the horizon
+	// granted.
+	Horizon time.Time
+	// Definition is the definition the schedule runs, exactly one the broker
+	// loaded, such as the built-in system/main at its loaded revision.
+	Definition DefinitionRef
+	// Digest is the schedule's digest as the owner sets it up. Completing
+	// the setup stores it with the grant, and each run's open must carry it
+	// (OpenSessionRequest.Digest), so a schedule changed since, during this
+	// setup included, needs setup again.
+	Digest ScheduleDigest
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r BeginScheduleSetupRequest) Validate() error {
+	if err := requireIDs("schedule", r.ScheduleID); err != nil {
+		return err
+	}
+	if err := r.Owner.validate(); err != nil {
+		return err
+	}
+	if r.AccessToken.IsZero() {
+		return invalid("an access token is required")
+	}
+	if r.Horizon.IsZero() {
+		return invalid("a horizon is required")
+	}
+	if err := r.Definition.validate(); err != nil {
+		return invalid("definition " + err.Error())
+	}
+	return r.Digest.validate()
+}
+
+// ScheduleSetup is a setup or renewal begun and not yet completed. Its grant
+// is never used for runs; it lapses at ExpiresAt unless completed first.
+type ScheduleSetup struct {
+	ScheduleID string
+	// SetupID names this setup to complete or cancel it. It is unguessable,
+	// and a later setup of the schedule gets a new one.
+	SetupID    string
+	Definition DefinitionRef
+	// Horizon is the horizon AS-1 granted: no later than the one requested,
+	// and earlier when AS-1 capped it at its maximum.
+	Horizon time.Time
+	// ExpiresAt is when the broker drops the setup unless it completes.
+	ExpiresAt time.Time
+	// Renewal reports that the schedule held a grant when the setup began:
+	// runs keep using that grant until the renewal completes.
+	Renewal bool
+}
+
+// CompleteScheduleSetupRequest completes a setup or renewal begun, once its
+// listing session has listed the definition's gateway servers
+// (credentials-and-lifecycle.md, "Schedule setup", "Connections").
+type CompleteScheduleSetupRequest struct {
+	ScheduleID string
+	SetupID    string
+	// Owner is the schedule's owner, as the caller verified the request's
+	// user; it must be the owner the broker recorded for the schedule.
+	Owner Owner
+	// ListedTools are the real tools each gateway server listed in the
+	// setup's listing session, by server, each by its name on the server,
+	// as a ceiling's exclusions name tools. A server that listed only its
+	// sign-in tool, or whose listing AS-2 refused with subject_unknown or
+	// consent_required, lists none, and is left out of the schedule's
+	// ceiling.
+	ListedTools map[string][]string
+}
+
+// MaxListedServers, MaxListedToolsPerServer, and MaxListedToolNameBytes bound
+// a CompleteScheduleSetupRequest's ListedTools, which come from upstream MCP
+// servers and are held for the schedule and recorded at each of its runs'
+// opens, so a record stays small. A request over a bound is refused, never
+// truncated, since a truncated list would narrow what the owner consented to.
+const (
+	MaxListedServers        = 64
+	MaxListedToolsPerServer = 512
+	MaxListedToolNameBytes  = 128
+)
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r CompleteScheduleSetupRequest) Validate() error {
+	if err := requireIDs("schedule", r.ScheduleID, "setup", r.SetupID); err != nil {
+		return err
+	}
+	if len(r.ListedTools) > MaxListedServers {
+		return invalid(fmt.Sprintf("at most %d servers can be listed", MaxListedServers))
+	}
+	for server, tools := range r.ListedTools {
+		if !isToken(server) || slices.ContainsFunc(tools, func(tool string) bool { return !isToken(tool) }) {
+			return invalid("listed server and tool names must be non-empty printable text without spaces")
+		}
+		if len(tools) > MaxListedToolsPerServer || slices.ContainsFunc(tools, func(tool string) bool { return len(tool) > MaxListedToolNameBytes }) {
+			return invalid(fmt.Sprintf("a server can list at most %d tools, each named in at most %d bytes", MaxListedToolsPerServer, MaxListedToolNameBytes))
+		}
+	}
+	return r.Owner.validate()
+}
+
+// CompletedScheduleSetup is a setup or renewal completed: the grant runs now
+// use, and the servers left out of its ceiling, which the owner is shown and
+// can connect before renewing.
+type CompletedScheduleSetup struct {
+	ScheduleID string
+	ScheduleGrantView
+	// LeftOut are the servers of the definition's ceiling that listed no
+	// real tools at setup, sorted.
+	LeftOut []string
+	// Renewal reports that the grant replaced one the schedule held.
+	Renewal bool
+}
+
+// CancelScheduleSetupRequest cancels a setup begun and not completed.
+type CancelScheduleSetupRequest struct {
+	ScheduleID string
+	SetupID    string
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r CancelScheduleSetupRequest) Validate() error {
+	return requireIDs("schedule", r.ScheduleID, "setup", r.SetupID)
+}
+
+// RevokeScheduleRequest ends a schedule's grants at the broker.
+type RevokeScheduleRequest struct {
+	ScheduleID string
+	// Deleted reports that the schedule was deleted. The broker then marks
+	// it ended, so a setup or run open already under way fails with
+	// ReasonScheduleEnded. Otherwise, as when the workload revokes it for
+	// its owner, the schedule holds no grant, and its runs fail with
+	// ReasonSetupRequired, until it is set up again. The
+	// broker checks no owner (Service.RevokeSchedule). A schedule that
+	// changes need not be revoked: its digest changes, so its runs are
+	// refused until it is set up again.
+	Deleted bool
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r RevokeScheduleRequest) Validate() error {
+	return requireIDs("schedule", r.ScheduleID)
+}
+
+// FindScheduleRequest finds what the broker holds for a schedule.
+type FindScheduleRequest struct {
+	ScheduleID string
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r FindScheduleRequest) Validate() error {
+	return requireIDs("schedule", r.ScheduleID)
+}
+
+// ScheduleStatus is what the broker holds for a schedule. With no Grant,
+// Pending, or Ended, the broker holds nothing for it: it was never set up,
+// or its grants ended without a deletion.
+type ScheduleStatus struct {
+	ScheduleID string
+	// Owner is the schedule's recorded owner, the verified owner of its
+	// grants; zero when it holds none and was neither deleted nor revoked.
+	Owner Owner
+	// Ended is the reason the schedule ended, ReasonScheduleEnded after a
+	// deletion; empty otherwise. An ended schedule holds no grant.
+	Ended Reason
+	// Revoked reports that the schedule was revoked without a deletion and
+	// no setup has completed since: it holds no stored grant, and its runs
+	// fail with ReasonSetupRequired.
+	Revoked bool
+	// Grant is the grant runs use; nil when none. Its horizon may have
+	// passed: the owner then needs to renew it.
+	Grant *ScheduleGrantView
+	// Pending is a setup or renewal in progress; nil when none.
+	Pending *ScheduleSetup
+}
+
+// ScheduleGrantView is a schedule's stored grant, without the grant itself,
+// which never leaves the broker.
+type ScheduleGrantView struct {
+	Definition DefinitionRef
+	// Ceiling is the schedule's ceiling: the definition's ceiling narrowed to
+	// the servers that listed real tools at setup.
+	Ceiling Ceiling
+	// Tools is the schedule's tool list: the tools those servers listed that
+	// the ceiling allows, the only tools its runs may call.
+	Tools   ToolList
+	Horizon time.Time
+	// Record is the AuditID of the setup or renewal record that stored the
+	// grant.
+	Record string
 }
 
 // requireIDs checks name/value pairs of identifiers.

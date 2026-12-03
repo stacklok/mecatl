@@ -67,13 +67,17 @@ func TestExchangeSendsTheSessionOpenForm(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		grant       identitybroker.ExchangeGrant
+		subjectType string
 		wantDetails string
 	}{
-		{"no expires_at", sessionGrant(time.Time{}), `[{"type":"https://toolhive.dev/exchange_grant","issuable_token_types":["urn:ietf:params:oauth:token-type:id-jag"]}]`},
-		{"expires_at", sessionGrant(expires), `[{"type":"https://toolhive.dev/exchange_grant","issuable_token_types":["urn:ietf:params:oauth:token-type:id-jag"],"expires_at":1800003600}]`},
+		{"no expires_at", sessionGrant(time.Time{}), "", `[{"type":"https://toolhive.dev/exchange_grant","issuable_token_types":["urn:ietf:params:oauth:token-type:id-jag"]}]`},
+		{"expires_at", sessionGrant(expires), "", `[{"type":"https://toolhive.dev/exchange_grant","issuable_token_types":["urn:ietf:params:oauth:token-type:id-jag"],"expires_at":1800003600}]`},
 		// The adapter sends the entry it is given; the core owns its content.
-		{"the given entry", identitybroker.ExchangeGrant{Type: "https://example.com/other", IssuableTokenTypes: []string{"a", "b"}},
+		{"the given entry", identitybroker.ExchangeGrant{Type: "https://example.com/other", IssuableTokenTypes: []string{"a", "b"}}, "",
 			`[{"type":"https://example.com/other","issuable_token_types":["a","b"]}]`},
+		// A schedule grant is exchanged for a child grant as a refresh token.
+		{"a refresh token subject", sessionGrant(time.Time{}), tokenTypeRefresh,
+			`[{"type":"https://toolhive.dev/exchange_grant","issuable_token_types":["urn:ietf:params:oauth:token-type:id-jag"]}]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var form url.Values
@@ -87,14 +91,18 @@ func TestExchangeSendsTheSessionOpenForm(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			c := newStubClient(t, server.URL, server.Client())
-			res, err := c.Exchange(t.Context(), identitybroker.TokenExchange{SubjectToken: identitybroker.NewToken("subject"), Grant: tt.grant})
+			res, err := c.Exchange(t.Context(), identitybroker.TokenExchange{SubjectToken: identitybroker.NewToken("subject"), SubjectTokenType: tt.subjectType, Grant: tt.grant})
 			if err != nil {
 				t.Fatalf("Exchange: %v", err)
+			}
+			subjectType := tokenTypeAccess
+			if tt.subjectType != "" {
+				subjectType = tt.subjectType
 			}
 			want := map[string]string{
 				"grant_type":            grantTokenExchange,
 				"subject_token":         "subject",
-				"subject_token_type":    tokenTypeAccess,
+				"subject_token_type":    subjectType,
 				"requested_token_type":  tokenTypeRefresh,
 				"authorization_details": tt.wantDetails,
 				"client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",

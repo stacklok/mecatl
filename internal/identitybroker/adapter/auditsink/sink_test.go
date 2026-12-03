@@ -67,7 +67,7 @@ func samples() []ib.Record {
 			RunOwner: owner, UserRecord: "rec_open", User: user, Owner: owner, LineageProvenance: ib.ProvenanceReportedByMecak8s,
 		},
 		&ib.IDJAGRecord{
-			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
+			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
 			RunID: "R42", DelegationID: "D42", RunOwner: owner, Owner: owner, UserRecord: "rec_open", User: user,
 			AgentInstance: "inc-2", RegistrationRecord: "rec_reg", DelegationRecord: "rec_del",
 			OperationID: "op-pr42-001", AttemptID: "att-1", IDJAG: ib.CredentialRef{Issuer: "https://as1.example.com", ID: "jag-pr42-001"},
@@ -88,6 +88,22 @@ func samples() []ib.Record {
 				Mismatch: ib.MismatchOutcomeNotInSet, ReportProvenance: ib.ProvenanceReportedByMecak8s,
 			},
 		},
+		scheduleSetup(),
+		&ib.ScheduleRevokedRecord{
+			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true,
+			Owner: owner, GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", PendingSetup: "su_2", PendingSourceJTI: "jti-2",
+		},
+	}
+}
+
+// scheduleSetup returns a renewal record of a schedule, every field set.
+func scheduleSetup() *ib.ScheduleSetupRecord {
+	return &ib.ScheduleSetupRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_renewal", Type: ib.TypeScheduleSetup, At: at, Outcome: ib.OutcomeSuccess},
+		Workload:     wl, ScheduleID: "sch-nightly-7", SetupID: "su_1", ReportedOwner: owner, User: &user,
+		Renewal: true, ReplacedRecord: "rec_setup", Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+		Digest:  ib.ScheduleDigest{Version: "1", Value: "sha256-0f1e2d3c"},
+		Ceiling: "github", Tools: "github=create_issue,list_issues", LeftOut: []string{"calendar"}, ListingProvenance: ib.ProvenanceReportedByMecak8s, Horizon: at.Add(7 * 24 * time.Hour), SourceJTI: "jti-setup",
 	}
 }
 
@@ -116,7 +132,7 @@ func dispatch() *ib.DispatchRecord {
 func decision() *ib.DecisionRecord {
 	return &ib.DecisionRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_decision", Type: ib.TypeToolDecision, At: at, Outcome: ib.OutcomeSuccess},
-		SessionID:    "bs_1", Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
+		SessionID:    "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
 		Agent: agent, AgentID: "ag_7hq2x9", AgentInstance: "inc-2", RegistrationRecord: "rec_reg",
 		RunID: "R42", DelegationID: "D42", DelegationRecord: "rec_del", RunOwner: owner,
 		OperationID: "op-pr42-001", AttemptID: "att-1", Method: "tools/call", Server: "github", Tool: "pull_request_read",
@@ -384,6 +400,7 @@ func TestOutcomesOutsideTheTypesSetAreRejected(t *testing.T) {
 		ib.TypeToolDispatch:       {ib.OutcomeSuccess, ib.OutcomeFailure},
 		ib.TypeToolOutcome:        {ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown},
 		ib.TypeToolReportRejected: {ib.OutcomeDenied},
+		ib.TypeScheduleRevoked:    {ib.OutcomeSuccess},
 	}
 	for _, rec := range samples() {
 		allowed, ok := sets[rec.Header().Type]
@@ -428,20 +445,26 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 		r.Outcome = o
 	case *ib.ReportRejectedRecord:
 		r.Outcome = o
+	case *ib.ScheduleSetupRecord:
+		r.Outcome = o
+	case *ib.ScheduleRevokedRecord:
+		r.Outcome = o
 	}
 }
 
 // dataKeys are the keys each type's Data may hold, and Target's keys.
 var dataKeys = map[string][]string{
-	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced"},
+	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced", "schedule"},
 	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "closing_reason", "cause", "session_record"},
 	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
 	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
-	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "id_jag", "expires_at", "lineage"},
-	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
+	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "schedule", "id_jag", "expires_at", "lineage"},
+	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "schedule", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
 	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
+	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
+	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "source_jti", "pending_setup_id", "pending_source_jti"},
 }
 
 // targetTypes are the types whose events may carry a Target.
@@ -458,6 +481,7 @@ var (
 		ib.TypeSessionOpen: userKeys, ib.TypeSessionClose: userKeys, ib.TypeInstanceRegistered: agentKeys,
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
 		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
+		ib.TypeScheduleSetup: userKeys, ib.TypeScheduleRevoked: userKeys,
 	}
 	lineageKeys = map[string][]string{
 		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "stand_in_parent", "previous_record"},
@@ -511,6 +535,157 @@ func TestDataIsVersionedAndAllowlisted(t *testing.T) {
 		if ev.Metadata.Extra[auditsink.ExtraProfile] != auditsink.Profile {
 			t.Errorf("%s profile %v", typ, ev.Metadata.Extra[auditsink.ExtraProfile])
 		}
+	}
+}
+
+// TestScheduledOpenCarriesItsConsentFacts pins the open record of a session
+// opened from a schedule: its Data names the schedule and the consent facts
+// the run relies on, marks whether the session is the setup's, and its user
+// is the schedule's, taken from the schedule's grant record, never verified
+// by the open itself.
+func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
+	for _, setupID := range []string{"", "su_1"} {
+		rec := &ib.SessionOpenRecord{
+			RecordHeader: ib.RecordHeader{AuditID: "rec_run", Type: ib.TypeSessionOpen, At: at, Outcome: ib.OutcomeSuccess},
+			Workload:     wl, HostSessionID: "A57", Incarnation: "inc-1", ReportedOwner: owner, SessionID: "bs_57", NewSession: true,
+			Kind: ib.OpenSchedule, User: &user, UserRecord: "rec_setup", HardExpiry: at.Add(time.Hour),
+			Schedule: &ib.ScheduleConsent{
+				ScheduleID: "sch-nightly-7", SetupID: setupID, Owner: owner,
+				Definition: ib.DefinitionRef{Source: "system", Name: "main", Revision: "v1"},
+				Ceiling:    "github", Tools: "github=create_issue", Horizon: at.Add(48 * time.Hour), GrantRecord: "rec_setup",
+				SourceJTI: "jti-setup",
+			},
+		}
+		ev, err := auditsink.Event(rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Schedule map[string]any `json:"schedule"`
+		}
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "tool_list", "horizon", "grant_record", "source_jti"}
+		if setupID != "" {
+			want = append(want, "setup_id")
+		}
+		if got := slices.Sorted(maps.Keys(data.Schedule)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Errorf("schedule keys %v, want %v", got, want)
+		}
+		if data.Schedule["setup"] != (setupID != "") || data.Schedule["grant_record"] != "rec_setup" || data.Schedule["source_jti"] != "jti-setup" || data.Schedule["ceiling"] != "github" || data.Schedule["tool_list"] != "github=create_issue" {
+			t.Errorf("schedule %v", data.Schedule)
+		}
+		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "record:rec_setup" || p[ib.SubjectOwnerID] != "record:rec_setup" {
+			t.Errorf("provenance %v, want the user from the schedule's grant record", p)
+		}
+	}
+}
+
+// TestCallRecordsMarkTheirSchedule pins a decision's and an ID-JAG's Data in
+// a session opened from a schedule: they name the schedule and mark whether
+// the session is a setup's listing, so a setup's calls do not read as a
+// run's; a session opened for a user names none.
+func TestCallRecordsMarkTheirSchedule(t *testing.T) {
+	for _, tc := range []struct {
+		scheduleID, setupID string
+		want                map[string]any
+	}{
+		{"sch-nightly-7", "su_1", map[string]any{"schedule_id": "sch-nightly-7", "setup": true, "setup_id": "su_1"}},
+		{"sch-nightly-7", "", map[string]any{"schedule_id": "sch-nightly-7", "setup": false}},
+		{"", "", nil},
+	} {
+		d := decision()
+		d.ScheduleID, d.SetupID = tc.scheduleID, tc.setupID
+		jag := &ib.IDJAGRecord{
+			RecordHeader: ib.RecordHeader{AuditID: "rec_jag", Type: ib.TypeIDJAG, At: at, Outcome: ib.OutcomeSuccess},
+			SessionID:    "bs_1", ScheduleID: tc.scheduleID, SetupID: tc.setupID, Workload: wl, RunOwner: owner, Owner: owner,
+		}
+		for _, rec := range []ib.Record{d, jag} {
+			ev, err := auditsink.Event(rec, origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data struct {
+				Schedule map[string]any `json:"schedule"`
+			}
+			if err := json.Unmarshal(*ev.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(data.Schedule, tc.want) {
+				t.Errorf("%s schedule = %v, want %v", rec.Header().Type, data.Schedule, tc.want)
+			}
+		}
+	}
+}
+
+// TestScheduleGrantRecordsCarryTheirFacts pins a schedule's setup or
+// renewal record, which the schedule's runs refer to: its Data holds the
+// facts the design's "Schedule setup" evidence names, the ceiling, tool
+// list, and servers left out marked together as reported by mecak8s, which
+// ran the listing, and none for a refusal; writes renewal even when false;
+// and its user is the one AS-1 accepted, verified; and the revocation record
+// takes its user from the grant record it ended.
+func TestScheduleGrantRecordsCarryTheirFacts(t *testing.T) {
+	setup := scheduleSetup()
+	first := scheduleSetup()
+	first.Renewal, first.ReplacedRecord = false, ""
+	for _, c := range []struct {
+		rec  *ib.ScheduleSetupRecord
+		want map[string]any
+	}{
+		{setup, map[string]any{"renewal": true, "replaced_record": "rec_setup"}},
+		{first, map[string]any{"renewal": false, "replaced_record": nil}},
+	} {
+		ev, err := auditsink.Event(c.rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal(*ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		for k, want := range c.want {
+			if data[k] != want {
+				t.Errorf("%s = %v, want %v", k, data[k], want)
+			}
+		}
+		if data["schedule_id"] != "sch-nightly-7" || data["source_jti"] != "jti-setup" ||
+			data["horizon"] == nil || data["definition"] == nil ||
+			fmt.Sprint(data["digest"]) != "map[value:sha256-0f1e2d3c version:1]" {
+			t.Errorf("data %v", data)
+		}
+		const listing = "map[ceiling:github left_out:[calendar] provenance:reported:mecak8s tool_list:github=create_issue,list_issues]"
+		if got := fmt.Sprint(data["listing"]); got != listing {
+			t.Errorf("listing %s, want %s", got, listing)
+		}
+		if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectUserID] != "verified" || ev.Subjects[ib.SubjectUserID] != user.Subject {
+			t.Errorf("user %q marked %q, want AS-1's verified user", ev.Subjects[ib.SubjectUserID], p[ib.SubjectUserID])
+		}
+	}
+	refusal := scheduleSetup()
+	refusal.Outcome, refusal.Code, refusal.Reason = ib.OutcomeError, ib.CodeUnavailable, ib.ReasonRecordNotAccepted
+	refusal.User, refusal.Ceiling, refusal.Tools, refusal.LeftOut, refusal.ListingProvenance = nil, "", "", nil, ""
+	ev, err := auditsink.Event(refusal, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(*ev.Data), `"listing"`) {
+		t.Errorf("refusal data %s, want no listing", *ev.Data)
+	}
+	ev, err = auditsink.Event(samples()[10], origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string); p[ib.SubjectOwnerID] != "record:rec_renewal" {
+		t.Errorf("revocation owner marked %q, want the grant record", p[ib.SubjectOwnerID])
+	}
+	var revoked map[string]any
+	if err := json.Unmarshal(*ev.Data, &revoked); err != nil {
+		t.Fatal(err)
+	}
+	if revoked["grant_record"] != "rec_renewal" || revoked["source_jti"] != "jti-1" || revoked["pending_source_jti"] != "jti-2" {
+		t.Errorf("revocation data %v, want the dropped grant's record and source jti and the pending setup's jti", revoked)
 	}
 }
 

@@ -36,8 +36,11 @@
 // The lifetimes, skew, and timeouts are optional Go duration strings, each
 // defaulting to the value shown (the Default constants); the broker core
 // checks their bounds (identitybroker.Config.Validate and
-// identitybroker.Limits.Validate). id_jag_max_lifetime and id_jag_lifetime
-// configure a hosted AS-1 and are refused without one.
+// identitybroker.Limits.Validate). schedule_grant_max_lifetime, a duration
+// too, has no default: unset or zero, AS-1 issues no schedule grants, and
+// the broker refuses every schedule setup. id_jag_max_lifetime,
+// schedule_grant_max_lifetime, and id_jag_lifetime configure a hosted AS-1 and
+// are refused without one.
 //
 // Every path is absolute. Key files are PEM private keys: PKCS #1, SEC 1, or
 // PKCS #8, the forms AS-1's signing key file takes. The agent issuer and
@@ -109,8 +112,8 @@ type File struct {
 	// identitybroker.Config.Validate.
 	Config identitybroker.Config
 	// Limits are the file's other lifetimes and timeouts, defaults applied,
-	// validated with identitybroker.Limits.Validate. AS-1's ID-JAG values are
-	// zero without a hosted AS-1.
+	// validated with identitybroker.Limits.Validate. AS-1's ID-JAG and
+	// schedule grant values are zero without a hosted AS-1.
 	Limits identitybroker.Limits
 	// Keys are the keys the file names, validated with
 	// identitybroker.Keys.Validate.
@@ -143,13 +146,14 @@ type document struct {
 	Gateways []gatewayEntry `json:"gateways"`
 
 	// Durations are Go duration strings; nil selects the default.
-	IDJAGMaxLifetime        *string `json:"id_jag_max_lifetime"`
-	IDJAGLifetime           *string `json:"id_jag_lifetime"`
-	CredentialLifetime      *string `json:"credential_lifetime"`
-	ClientAssertionLifetime *string `json:"client_assertion_lifetime"`
-	ClockSkew               *string `json:"clock_skew"`
-	AS1RequestTimeout       *string `json:"as1_request_timeout"`
-	AS2RequestTimeout       *string `json:"as2_request_timeout"`
+	IDJAGMaxLifetime         *string `json:"id_jag_max_lifetime"`
+	ScheduleGrantMaxLifetime *string `json:"schedule_grant_max_lifetime"`
+	IDJAGLifetime            *string `json:"id_jag_lifetime"`
+	CredentialLifetime       *string `json:"credential_lifetime"`
+	ClientAssertionLifetime  *string `json:"client_assertion_lifetime"`
+	ClockSkew                *string `json:"clock_skew"`
+	AS1RequestTimeout        *string `json:"as1_request_timeout"`
+	AS2RequestTimeout        *string `json:"as2_request_timeout"`
 }
 
 // gatewayEntry is a gateway entry's JSON form.
@@ -242,14 +246,13 @@ func load(raw []byte, host Host) (File, error) {
 }
 
 // resolveDurations stores doc's durations, or their defaults, in file for a
-// broker beside host. AS-1's ID-JAG values are refused without a hosted AS-1
-// and left zero.
+// broker beside host. AS-1's ID-JAG and schedule grant values are refused
+// without a hosted AS-1 and left zero.
 func resolveDurations(doc document, host Host, file *File) error {
-	switch {
-	case !host.AS1 && doc.IDJAGMaxLifetime != nil:
-		return errors.New("id_jag_max_lifetime requires a hosted AS-1, which this process does not run")
-	case !host.AS1 && doc.IDJAGLifetime != nil:
-		return errors.New("id_jag_lifetime requires a hosted AS-1, which this process does not run")
+	hostedAS1 := []durationField{
+		{"id_jag_max_lifetime", doc.IDJAGMaxLifetime, defaultIDJAGMaxLifetime, &file.Limits.IDJAGMaxLifetime},
+		{"schedule_grant_max_lifetime", doc.ScheduleGrantMaxLifetime, 0, &file.Limits.ScheduleGrantMaxLifetime},
+		{"id_jag_lifetime", doc.IDJAGLifetime, defaultIDJAGLifetime, &file.Limits.IDJAGLifetime},
 	}
 	durations := []durationField{
 		{"credential_lifetime", doc.CredentialLifetime, defaultCredentialLifetime, &file.Config.CredentialLifetime},
@@ -259,9 +262,13 @@ func resolveDurations(doc document, host Host, file *File) error {
 		{"as2_request_timeout", doc.AS2RequestTimeout, defaultAS2RequestTimeout, &file.Limits.AS2RequestTimeout},
 	}
 	if host.AS1 {
-		durations = append(durations,
-			durationField{"id_jag_max_lifetime", doc.IDJAGMaxLifetime, defaultIDJAGMaxLifetime, &file.Limits.IDJAGMaxLifetime},
-			durationField{"id_jag_lifetime", doc.IDJAGLifetime, defaultIDJAGLifetime, &file.Limits.IDJAGLifetime})
+		durations = append(durations, hostedAS1...)
+	} else {
+		for _, d := range hostedAS1 {
+			if d.raw != nil {
+				return errors.New(d.field + " requires a hosted AS-1, which this process does not run")
+			}
+		}
 	}
 	for _, d := range durations {
 		if err := d.resolve(); err != nil {

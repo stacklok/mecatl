@@ -66,6 +66,9 @@ type Broker struct {
 	// as1 converts access tokens at session open; nil when the broker only
 	// pairs sessions.
 	as1 AuthServer
+	// noScheduleGrants is WithoutScheduleGrants: as1 issues no schedule
+	// grants, so every schedule setup is refused before it is called.
+	noScheduleGrants bool
 	// gateway is the gateway calls are authorized through; nil when none is
 	// configured, and every call is denied at the server check. There is at
 	// most one until #2812 (see WithGateway).
@@ -84,6 +87,8 @@ type Broker struct {
 	deliveryFailures func(DeliveryFailure)
 
 	sessions *sessionTable
+	// schedules holds the schedules' grants.
+	schedules scheduleStore
 }
 
 // New validates its inputs and returns a ready Broker, or an error wrapping one
@@ -121,6 +126,7 @@ func New(config Config, definitions []DefinitionRecord, signer crypto.Signer, op
 		definitions: snapshot,
 		issuer:      issuer,
 		sessions:    newSessionTable(config.ClockSkew),
+		schedules:   newMemorySchedules(),
 	}
 	for _, opt := range opts {
 		opt(b)

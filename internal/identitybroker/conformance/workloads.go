@@ -49,7 +49,7 @@ func runWorkloads(t *testing.T, factory coreFactory) {
 			if err != nil {
 				t.Fatalf("CloseSession of the host session by another workload = %v, want nil", err)
 			}
-			if got, ok, err := core.FindSession(ctx, workloadA, findRequest("hostS42")); err != nil || !ok || got != s {
+			if got, ok, err := core.FindSession(ctx, workloadA, findRequest("hostS42")); err != nil || !ok || !SameSession(got, s) {
 				t.Fatalf("after refusals, FindSession by its workload = %+v, %v, %v; want %+v, true, nil", got, ok, err, s)
 			}
 		})

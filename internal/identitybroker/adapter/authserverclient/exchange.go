@@ -1,6 +1,7 @@
 package authserverclient
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,8 +26,9 @@ type exchangeGrant struct {
 }
 
 // Exchange implements identitybroker.AuthServer: AS-1's session-open
-// exchange (design step (3)). It posts an RFC 8693 token exchange of
-// req.SubjectToken for a refresh token, with req.Grant as the one
+// exchange (design step (3)), and a schedule's. It posts an RFC 8693 token
+// exchange of req.SubjectToken, of req.SubjectTokenType or an access token
+// when that is empty, for a refresh token, with req.Grant as the one
 // authorization_details entry and its expires_at, when set, in Unix seconds.
 // A success response that is not valid JSON of the expected shape, or lacks
 // access_token or issued_token_type, wraps both
@@ -45,7 +47,7 @@ func (c *Client) Exchange(ctx context.Context, req identitybroker.TokenExchange)
 	form := url.Values{
 		"grant_type":            {grantTypeTokenExchange},
 		"subject_token":         {req.SubjectToken.Value()},
-		"subject_token_type":    {tokenTypeAccessToken},
+		"subject_token_type":    {cmp.Or(req.SubjectTokenType, tokenTypeAccessToken)},
 		"requested_token_type":  {identitybroker.TokenTypeRefreshToken},
 		"authorization_details": {string(details)},
 	}

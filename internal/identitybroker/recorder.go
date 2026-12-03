@@ -67,10 +67,15 @@ func outcomeFor(code Code, reason Reason) DecisionOutcome {
 type IDJAGRecord struct {
 	RecordHeader
 	SessionID string
-	Workload  Workload
-	Agent     AgentRef
-	AgentID   string
-	RunID     string
+	// ScheduleID and SetupID are the session's (Session): the schedule it
+	// was opened from, and the setup whose listing session it is, so a
+	// setup's records do not read as a run's; empty otherwise.
+	ScheduleID string
+	SetupID    string
+	Workload   Workload
+	Agent      AgentRef
+	AgentID    string
+	RunID      string
 	// DelegationID is the delegation the run acts under; empty for a root
 	// run.
 	DelegationID string
@@ -78,8 +83,9 @@ type IDJAGRecord struct {
 	RunOwner Owner
 	// Owner is the company identity of the grant the ID-JAG was exchanged
 	// from, User its verified user (AS-1's subject and client), and
-	// UserRecord the AuditID of the open that stored the grant and verified
-	// the user, as in the other records.
+	// UserRecord the AuditID of the record that verified the user: the open
+	// that stored the grant, or, in a session opened from a schedule, the
+	// schedule's setup or renewal record, as in the other records.
 	Owner      Owner
 	UserRecord string
 	User       User
@@ -117,7 +123,10 @@ func (*IDJAGRecord) record() {}
 type DecisionRecord struct {
 	RecordHeader
 	SessionID string
-	Workload  Workload
+	// ScheduleID and SetupID are the session's, as in IDJAGRecord.
+	ScheduleID string
+	SetupID    string
+	Workload   Workload
 	// Owner is the broker session's verified owner, or the owner mecak8s
 	// reported when the session has none; OwnerVerified says which.
 	Owner Owner
@@ -125,10 +134,11 @@ type DecisionRecord struct {
 	// session open, and false when it is only what mecak8s reported
 	// (audit.md, "verified" or "reported:<component>").
 	OwnerVerified bool
-	// UserRecord is the AuditID of the open that verified the session's
-	// user, and User that user; empty when none did. The broker sets both
-	// with OwnerVerified, and Subjects marks the owner by UserRecord: taken
-	// from that open's record.
+	// UserRecord is the AuditID of the record that verified the session's
+	// user, an open or, in a session opened from a schedule, the schedule's
+	// setup or renewal record, and User that user; empty when none did. The
+	// broker sets both with OwnerVerified, and Subjects marks the owner by
+	// UserRecord: taken from that record.
 	UserRecord string
 	User       User
 	// Agent and AgentID are zero when the credential did not verify.

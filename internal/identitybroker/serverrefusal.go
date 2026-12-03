@@ -39,13 +39,13 @@ var knownErrorCodes = map[string]bool{
 // invalid_grant. svid_expired is the broker's own reason,
 // which AS-1 versions before v0.66.0 also sent for an expired actor token;
 // subject_invalid,
-// owner_mismatch, session_owned, session_closed, schedule_ended, and no_grant
-// are the broker's own, kept so a server sending one is not taken for a
-// configuration fault.
+// owner_mismatch, session_owned, session_closed, schedule_ended,
+// setup_required, and no_grant are the broker's own, kept so a server
+// sending one is not taken for a configuration fault.
 var knownReasons = map[string]bool{
 	"subject_invalid": true, "token_used": true, "owner_mismatch": true, "no_grant": true,
 	"session_owned": true, "session_closed": true, "signed_out": true,
-	"upstream_revoked": true, "schedule_ended": true, "owner_action_required": true,
+	"upstream_revoked": true, "schedule_ended": true, "setup_required": true, "owner_action_required": true,
 	"revoked": true, "parent_revoked": true, "not_issuable": true,
 	"svid_expired": true, "denied": true,
 	"consent_required": true, "invalid_assertion": true,

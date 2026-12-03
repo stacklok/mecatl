@@ -33,6 +33,9 @@ func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req Autho
 	if err == nil {
 		_, err = grantForCallLocked(s)
 	}
+	if err == nil && s.SetupID != "" {
+		err = b.checkSetupCallLocked(s, req.Method)
+	}
 	t.mu.Unlock()
 	if err != nil {
 		return Authorization{}, b.refuse(rec, err)
@@ -67,14 +70,22 @@ func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req Autho
 	}
 
 	// Check 7: the agent's stored effective ceiling allows the exact server
-	// and tool.
+	// and tool and, in a scheduled run, so does the schedule's ceiling,
+	// which bounds an instance registered before the run without narrowing
+	// its own.
 	// Shortcut: the ceiling follows the definition the agent reported at registration, so a root reporting system/main gets every gateway server, and a child reporting a built-in gets its parent's whole ceiling rather than a narrower one; removed by #2551 (root eligibility and nesting checks).
 	t.mu.Lock()
-	ceiling := t.agents[agent.Agent.Subject].ceiling
+	ceiling := s.boundByRun(t.agents[agent.Agent.Subject].ceiling)
 	t.mu.Unlock()
 	rec.Ceiling = ceiling.String()
 	// Validate checked that a call's tool is named for its server.
-	if err := checkCeiling(ceiling, req.Method, req.Server, strings.TrimPrefix(req.Tool, req.Server+".")); err != nil {
+	tool := strings.TrimPrefix(req.Tool, req.Server+".")
+	if err := checkCeiling(ceiling, req.Method, req.Server, tool); err != nil {
+		return Authorization{}, b.refuse(rec, err)
+	}
+	// In a scheduled run, the tool is on the schedule's tool list. A
+	// session's schedule does not change once it is open.
+	if err := s.checkRunTool(req.Method, req.Server, tool); err != nil {
 		return Authorization{}, b.refuse(rec, err)
 	}
 
@@ -180,9 +191,9 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 		rec.IDJAG = claims.ref
 		jag := &IDJAGRecord{
 			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeIDJAG, At: t.now(), Outcome: OutcomeSuccess},
-			SessionID:    s.ID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
+			SessionID:    s.ID, ScheduleID: rec.ScheduleID, SetupID: rec.SetupID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
 			RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner, Owner: g.owner,
-			UserRecord: g.openRecord, User: g.user, AgentInstance: rec.AgentInstance,
+			UserRecord: g.user.record, User: g.user.User, AgentInstance: rec.AgentInstance,
 			RegistrationRecord: rec.RegistrationRecord, DelegationRecord: rec.DelegationRecord,
 			OperationID: req.OperationID, AttemptID: attemptID,
 			IDJAG: claims.ref, ExpiresAt: claims.exp,
@@ -545,6 +556,24 @@ func grantForCallLocked(s *brokerSession) (*heldGrant, error) {
 	return s.grant, nil
 }
 
+// checkSetupCallLocked refuses a call in s, a setup's listing session, that
+// is not a listing (ReasonDenied): setup only lists the schedule's servers.
+// It closes s once its setup is no longer the schedule's pending one, as
+// after it lapsed, which nothing else closes s for (closeSetupSession). The
+// caller holds t.mu.
+func (b *Broker) checkSetupCallLocked(s *brokerSession, method string) error {
+	if method != MethodToolsList {
+		return ReasonError(ReasonDenied, "a schedule setup's session only lists tools")
+	}
+	t := b.sessions
+	st := b.schedules.load(scheduleKey{workload: s.workload, id: s.ScheduleID}, t.now())
+	if st.pending == nil || st.pending.id != s.SetupID {
+		t.closeLocked(s, ReasonSessionClosed, CloseRequested)
+		return ReasonError(ReasonSessionClosed, "the schedule's setup ended")
+	}
+	return nil
+}
+
 // decisionRecord returns the record of a decision on req in s, before any
 // outcome. Its owner is the session's verified owner, or the reported one
 // when the session has none, and its user the session's verified user, until
@@ -557,7 +586,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 	userRecord, user := sessionUser(s)
 	return DecisionRecord{
 		RecordHeader: RecordHeader{Type: TypeToolDecision, At: now},
-		SessionID:    s.ID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
+		SessionID:    s.ID, ScheduleID: s.ScheduleID, SetupID: s.SetupID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
 		UserRecord: userRecord, User: user,
 		RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner,
 		OperationID: req.OperationID, RejectedAttemptID: req.RejectedAttemptID, ToolCallID: req.ToolCallID,
@@ -569,7 +598,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 // names the grant its ID-JAG was exchanged from, a retry's newer grant
 // included, rather than the session's user when the call began.
 func (r *DecisionRecord) useGrant(g *heldGrant) {
-	r.UserRecord, r.User = g.openRecord, g.user
+	r.UserRecord, r.User = g.user.record, g.user.User
 }
 
 // refuseIDJAG queues err as the refusal of the ID-JAG jag records, whose

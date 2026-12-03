@@ -42,7 +42,8 @@ func (w Workload) Validate() error {
 //     before any other check.
 //   - A broker session is bound to the whole Workload that opened it, Verified
 //     included, so a verified and an unverified workload with the same name
-//     are different workloads.
+//     are different workloads. So is a schedule to the Workload that set it
+//     up: another workload's schedule of the same ID is another schedule.
 //   - Another workload cannot tell another workload's broker session from
 //     none: closing, registering into, calling through, or reporting a
 //     delegation into it fails exactly
@@ -66,6 +67,11 @@ type Core interface {
 	AuthorizeCall(ctx context.Context, workload Workload, req AuthorizeCallRequest) (Authorization, error)
 	ReportDelegation(ctx context.Context, workload Workload, req ReportDelegationRequest) error
 	ReportCall(ctx context.Context, workload Workload, req ReportCallRequest) error
+	BeginScheduleSetup(ctx context.Context, workload Workload, req BeginScheduleSetupRequest) (ScheduleSetup, error)
+	CompleteScheduleSetup(ctx context.Context, workload Workload, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error)
+	CancelScheduleSetup(ctx context.Context, workload Workload, req CancelScheduleSetupRequest) error
+	RevokeSchedule(ctx context.Context, workload Workload, req RevokeScheduleRequest) error
+	FindSchedule(ctx context.Context, workload Workload, req FindScheduleRequest) (ScheduleStatus, error)
 }
 
 // CredentialVerifier checks agent credentials inside the broker, in two
@@ -198,4 +204,44 @@ func (p inProcess) ReportCall(ctx context.Context, req ReportCallRequest) error 
 		return err
 	}
 	return p.core.ReportCall(ctx, workload, req)
+}
+
+func (p inProcess) BeginScheduleSetup(ctx context.Context, req BeginScheduleSetupRequest) (ScheduleSetup, error) {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return ScheduleSetup{}, err
+	}
+	return p.core.BeginScheduleSetup(ctx, workload, req)
+}
+
+func (p inProcess) CompleteScheduleSetup(ctx context.Context, req CompleteScheduleSetupRequest) (CompletedScheduleSetup, error) {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return CompletedScheduleSetup{}, err
+	}
+	return p.core.CompleteScheduleSetup(ctx, workload, req)
+}
+
+func (p inProcess) CancelScheduleSetup(ctx context.Context, req CancelScheduleSetupRequest) error {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	return p.core.CancelScheduleSetup(ctx, workload, req)
+}
+
+func (p inProcess) RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	return p.core.RevokeSchedule(ctx, workload, req)
+}
+
+func (p inProcess) FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error) {
+	workload, err := p.authenticate(ctx)
+	if err != nil {
+		return ScheduleStatus{}, err
+	}
+	return p.core.FindSchedule(ctx, workload, req)
 }

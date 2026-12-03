@@ -3,6 +3,7 @@ package identitybroker
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -184,13 +185,21 @@ type brokerSession struct {
 	// session. refuseOpen queues it after the open's refusal record, which it
 	// refers to; nil otherwise. t.mu guards it.
 	heldClose *SessionCloseRecord
+	// schedule is the schedule the session was opened from; nil for a
+	// session opened for a user.
+	schedule *sessionSchedule
 }
 
-// verifiedUser is a session's verified user and the AuditID of the open
-// record that verified them.
+// verifiedUser is a verified user and the AuditID of the record that
+// verified them, which the records of a session holding their grant refer
+// to: the open that converted their access token or, in a session opened
+// from a schedule's grant, the schedule's current setup or renewal record,
+// so no record of a scheduled session presents the saved owner as a fresh
+// sign-in. record is empty while the schedule has no such record; the
+// records then mark the user as reported.
 type verifiedUser struct {
 	User
-	openRecord string
+	record string
 }
 
 func newSessionTable(skew time.Duration) *sessionTable {
@@ -220,10 +229,30 @@ func newSessionTable(skew time.Duration) *sessionTable {
 // request's token, which is spent, and CodeUnavailable otherwise. A refused
 // open is returned at once, its record queued, and never leaves a session it
 // created open.
+//
+// An open naming a schedule opens the session from the schedule's grant
+// instead (openSchedule). A run's open whose record is not accepted is
+// tried once more, as after a lost response, and then fails with
+// CodeUnavailable and ReasonRecordNotAccepted, so the run does not start.
 func (b *Broker) OpenSession(ctx context.Context, workload Workload, req OpenSessionRequest) (Session, error) {
 	if err := checkCall(workload, req); err != nil {
 		return Session{}, b.refuseInvalid(&SessionOpenRecord{RecordHeader: b.newHeader(TypeSessionOpen), Workload: workload}, err)
 	}
+	if req.SetupID != "" {
+		req.HostSessionID, req.Incarnation = setupHost(req.SetupID)
+	}
+	s, err := b.openSession(ctx, workload, req)
+	var e *Error
+	if req.ScheduleID != "" && req.SetupID == "" && errors.As(err, &e) && e.Reason == ReasonRecordNotAccepted && ctx.Err() == nil {
+		// The refused open discarded the run's refresh token; a new one is
+		// exchanged from the schedule's grant.
+		return b.openSession(ctx, workload, req)
+	}
+	return s, err
+}
+
+// openSession is one try of OpenSession, of a checked request.
+func (b *Broker) openSession(ctx context.Context, workload Workload, req OpenSessionRequest) (Session, error) {
 	t := b.sessions
 	rec := SessionOpenRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeSessionOpen, At: t.now()},
@@ -299,10 +328,8 @@ func (b *Broker) OpenSession(ctx context.Context, workload Workload, req OpenSes
 	if pending != nil {
 		// One live refresh token per session: a new one replaces, and
 		// discards, any held before.
-		owner := pending.owner
-		s.verifiedOwner = &owner
-		s.user = &verifiedUser{User: pending.user, openRecord: rec.AuditID}
-		s.grant = pending
+		owner, user := pending.owner, pending.user
+		s.verifiedOwner, s.user, s.grant = &owner, &user, pending
 	}
 	return t.viewLocked(s), nil
 }
@@ -323,6 +350,9 @@ func (b *Broker) open(ctx context.Context, workload Workload, req OpenSessionReq
 	s, claims, err := t.checkOpenLocked(workload, req, rec, converting)
 	if err != nil {
 		return s, nil, err
+	}
+	if req.ScheduleID != "" {
+		return b.openSchedule(ctx, workload, s, req, rec)
 	}
 	if s == nil {
 		s = t.pairNewLocked(workload, req, rec)
@@ -389,7 +419,7 @@ func (t *sessionTable) checkOpenLocked(workload Workload, req OpenSessionRequest
 func (r *SessionOpenRecord) setSessionUser(s *brokerSession) {
 	if s.user != nil {
 		u := s.user.User
-		r.User, r.UserRecord = &u, s.user.openRecord
+		r.User, r.UserRecord = &u, s.user.record
 	}
 }
 
@@ -401,8 +431,17 @@ func (r *SessionOpenRecord) setSessionUser(s *brokerSession) {
 func (b *Broker) refuseOpen(rec *SessionOpenRecord, s *brokerSession, err error) error {
 	rec.refused(err)
 	// A refusal stores nothing, so it names no user, expiry, or replaced
-	// refresh token.
+	// refresh token. A refusal of a schedule's grant, as when its horizon
+	// passed, the schedule changed, or AS-1 revoked the grant, keeps the
+	// owner and grant record, so the end of the grant's authority is
+	// recorded with the grant record it ended.
 	rec.Kind, rec.User, rec.UserRecord, rec.HardExpiry, rec.Replaced = "", nil, "", time.Time{}, nil
+	if c := rec.Schedule; c != nil {
+		rec.Schedule = &ScheduleConsent{ScheduleID: c.ScheduleID, SetupID: c.SetupID}
+		if c.GrantRecord != "" {
+			rec.Schedule.Owner, rec.Schedule.GrantRecord = c.Owner, c.GrantRecord
+		}
+	}
 	t := b.sessions
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -471,6 +510,10 @@ func (t *sessionTable) currentSessionLocked(workload Workload, req OpenSessionRe
 		return nil, ReasonError(ReasonSessionOwned, "the host session's broker session belongs to another owner")
 	case s.Incarnation != req.Incarnation:
 		return nil, NewError(CodeAlreadyExists, "", "the host session has an open broker session for another incarnation")
+	case s.ScheduleID != req.ScheduleID:
+		// A run's session holds its schedule's grant, and a user's session
+		// the user's: neither opens the other.
+		return nil, NewError(CodeAlreadyExists, "", "the host session's open broker session was opened from another schedule, or from none")
 	}
 	return s, nil
 }
@@ -486,6 +529,8 @@ func (t *sessionTable) pairNewLocked(workload Workload, req OpenSessionRequest, 
 			HostSessionID: req.HostSessionID,
 			Incarnation:   req.Incarnation,
 			Owner:         req.Owner,
+			ScheduleID:    req.ScheduleID,
+			SetupID:       req.SetupID,
 		},
 		workload:   workload,
 		openRecord: rec.AuditID,
@@ -500,6 +545,12 @@ func (t *sessionTable) pairNewLocked(workload Workload, req OpenSessionRequest, 
 func (t *sessionTable) viewLocked(s *brokerSession) Session {
 	view := s.Session
 	view.HoldsRefreshToken = s.closed == "" && s.grant != nil && !t.pastHardExpiry(s.grant)
+	if view.Tools != nil {
+		// Each caller gets its own, so none can change the broker's. A
+		// ToolList is immutable, so a shallow copy suffices.
+		tools := *view.Tools
+		view.Tools = &tools
+	}
 	return view
 }
 

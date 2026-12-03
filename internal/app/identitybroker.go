@@ -589,8 +589,9 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 		KeySetFile:           file.BrokerClientKeySetFile,
 		AllowedSourceClients: sources,
 		// Every session's hard expiry. Never derived from, nor the source of,
-		// a schedule's horizon (#2569).
-		IDJAGMaxLifetime: file.Limits.IDJAGMaxLifetime,
+		// a schedule's horizon, which ScheduleGrantMaxLifetime caps apart.
+		IDJAGMaxLifetime:         file.Limits.IDJAGMaxLifetime,
+		ScheduleGrantMaxLifetime: file.Limits.ScheduleGrantMaxLifetime,
 	}
 	actorIssuer := identitybroker.ActorIssuer(identityBrokerConfig(cfg, file).TrustDomain)
 	if entry != nil && len(entry.Servers) != 0 {
@@ -613,7 +614,7 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 	// production uses time.Now for the broker and its assertions.
 	cfg.IdentityBrokerAS1 = &IdentityBrokerAS1{
 		Issuer: server.Issuer(), TokenEndpoint: server.TokenEndpoint(), HTTPClient: httpClient,
-		Now: cfg.identityBrokerNow,
+		Now: cfg.identityBrokerNow, NoScheduleGrants: delegate.ScheduleGrantMaxLifetime == 0,
 	}
 	if delegate.IDJAG != nil {
 		cfg.IdentityBrokerAS1.ActorTokens = server
@@ -733,6 +734,10 @@ type IdentityBrokerAS1 struct {
 	// assertions at AS-1, for a test whose AS-1 checks them against a moved
 	// clock. Nil selects time.Now.
 	AssertionNow func() time.Time
+	// NoScheduleGrants reports that AS-1 issues no schedule grants, as a
+	// hosted AS-1 without schedule_grant_max_lifetime does, so the broker
+	// refuses every schedule setup without calling it.
+	NoScheduleGrants bool
 	// ActorTokens is AS-1's actor-token check, bound to the broker's
 	// CredentialVerifier once the broker is built; nil when AS-1 issues no
 	// ID-JAGs. It applies only to an AS-1 running in this process, which can
@@ -831,6 +836,9 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		opts = append(opts, identitybroker.WithAuthServer(as1Client), identitybroker.WithIDJAGIssuer(as1Client))
 		if as1.Now != nil {
 			opts = append(opts, identitybroker.WithClock(as1.Now))
+		}
+		if as1.NoScheduleGrants {
+			opts = append(opts, identitybroker.WithoutScheduleGrants())
 		}
 		if gatewayServers != nil {
 			opts = append(opts, identitybroker.WithGateway(identitybroker.Gateway{Issuer: entry.AS2Issuer, Resource: entry.Resource, Servers: gatewayServers}))

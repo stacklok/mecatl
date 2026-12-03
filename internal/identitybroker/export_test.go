@@ -148,3 +148,106 @@ func IssueReportedAttempt(b *Broker, id, attemptID, op, decision string) {
 	defer t.mu.Unlock()
 	t.reports.issueLocked(id, &DecisionRecord{RecordHeader: RecordHeader{AuditID: decision}, OperationID: op, AttemptID: attemptID})
 }
+
+// ScheduleGrant is what the broker keeps about a schedule grant.
+type ScheduleGrant struct {
+	RefreshToken Token
+	Horizon      time.Time
+	SourceJTI    string
+	User         User
+}
+
+// ScheduleGrants returns the stored and pending grants workload's schedule
+// id holds; a zero ScheduleGrant for none.
+func ScheduleGrants(b *Broker, workload Workload, id string) (stored, pending ScheduleGrant) {
+	s := b.schedules.load(scheduleKey{workload: workload, id: id}, b.sessions.now())
+	view := func(g *scheduleGrant) ScheduleGrant {
+		if g == nil {
+			return ScheduleGrant{}
+		}
+		return ScheduleGrant{RefreshToken: g.refreshToken, Horizon: g.horizon, SourceJTI: g.sourceJTI, User: g.user}
+	}
+	stored = view(s.grant)
+	if s.pending != nil {
+		pending = view(&s.pending.grant)
+	}
+	return stored, pending
+}
+
+// ScheduleEndedLifetime is how long a deleted schedule's ended marker is
+// kept, and PendingSetupLifetime how long a begun setup waits to complete.
+const (
+	ScheduleEndedLifetime = scheduleEndedLifetime
+	PendingSetupLifetime  = pendingSetupLifetime
+)
+
+// SetScheduleRevision sets the definition revision workload's schedule id
+// recorded at setup, as when the loader has loaded another revision since.
+func SetScheduleRevision(b *Broker, workload Workload, id, revision string) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		g := *s.grant
+		g.definition.Revision = revision
+		s.grant = &g
+		return nil
+	})
+}
+
+// SetScheduleCeiling sets the ceiling workload's schedule id stored at setup,
+// as when the revision the loader has loaded since dropped a server the
+// schedule's ceiling holds.
+func SetScheduleCeiling(b *Broker, workload Workload, id string, ceiling Ceiling) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		g := *s.grant
+		g.ceiling = ceiling
+		s.grant = &g
+		return nil
+	})
+}
+
+// DropPendingSetup drops workload's schedule id's pending setup without
+// closing its listing session, as when the broker loses it.
+func DropPendingSetup(b *Broker, workload Workload, id string) {
+	_ = b.schedules.update(scheduleKey{workload: workload, id: id}, b.sessions.now(), func(s *scheduleState) error {
+		s.pending = nil
+		return nil
+	})
+}
+
+// UseCopyingSchedules has b keep its schedules in a store that hands out
+// copies of what it holds, as a store outside memory does, so a test shows
+// the broker does not rely on the identity of what the store returns. Call
+// it before b is used.
+func UseCopyingSchedules(b *Broker) { b.schedules = copyingSchedules{newMemorySchedules()} }
+
+type copyingSchedules struct{ m *memorySchedules }
+
+func copySchedule(s scheduleState) scheduleState {
+	if s.grant != nil {
+		g := *s.grant
+		s.grant = &g
+	}
+	if s.pending != nil {
+		p := *s.pending
+		s.pending = &p
+	}
+	return s
+}
+
+func (c copyingSchedules) load(key scheduleKey, now time.Time) scheduleState {
+	return copySchedule(c.m.load(key, now))
+}
+
+func (c copyingSchedules) update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error {
+	return c.m.update(key, now, func(s *scheduleState) error {
+		*s = copySchedule(*s)
+		return fn(s)
+	})
+}
+
+// AgentCeiling returns the effective ceiling of agent, a registered agent.
+func AgentCeiling(b *Broker, agent AgentRef) Ceiling {
+	t := b.sessions
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.agents[agent.Subject].ceiling
+}

@@ -81,11 +81,13 @@ func newOpenFixtureWithSkew(t *testing.T, skew time.Duration) *openFixture {
 	return startOpenFixture(t, nil, skew)
 }
 
-func startOpenFixture(t *testing.T, edit func(*as1server.Config, *as1server.DelegateClient), skew time.Duration) *openFixture {
+// startOpenFixture is newOpenFixture with AS-1's configuration changed by
+// edit, the broker's clock skew skew, and the broker's further options opts.
+func startOpenFixture(t *testing.T, edit func(*as1server.Config, *as1server.DelegateClient), skew time.Duration, opts ...identitybroker.Option) *openFixture {
 	t.Helper()
 	a := as1servertest.Start(t, identityharness.New(t), edit)
 	clock := &brokerClock{}
-	b := newBrokerWithSkew(t, skew, identitybroker.WithAuthServer(a.Client(t)))
+	b := newBrokerWithSkew(t, skew, append([]identitybroker.Option{identitybroker.WithAuthServer(a.Client(t))}, opts...)...)
 	identitybroker.SetClock(b, clock.Now)
 	return &openFixture{as1: a, clock: clock, b: b}
 }

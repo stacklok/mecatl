@@ -29,7 +29,7 @@ func runSessions(t *testing.T, factory serviceFactory) {
 		svc := factory(t)
 		first := mustOpen(t, svc, openRequest("hostS42", alice))
 		again := mustOpen(t, svc, openRequest("hostS42", alice))
-		if again != first {
+		if !SameSession(again, first) {
 			t.Fatalf("repeated OpenSession = %+v, want %+v", again, first)
 		}
 	})
@@ -70,7 +70,7 @@ func runSessions(t *testing.T, factory serviceFactory) {
 		first := mustOpen(t, svc, openRequest("hostS42", alice))
 		_, err := svc.OpenSession(ctx, openRequest("hostS42", bob))
 		wantError(t, "OpenSession by another owner", err, identitybroker.CodePermissionDenied, identitybroker.ReasonSessionOwned)
-		if again := mustOpen(t, svc, openRequest("hostS42", alice)); again != first {
+		if again := mustOpen(t, svc, openRequest("hostS42", alice)); !SameSession(again, first) {
 			t.Fatalf("after a refused open, OpenSession = %+v, want %+v", again, first)
 		}
 	})
@@ -97,7 +97,7 @@ func runSessions(t *testing.T, factory serviceFactory) {
 		svc := factory(t)
 		s := mustOpen(t, svc, openRequest("hostS42", alice))
 		got, ok, err := svc.FindSession(ctx, findRequest("hostS42"))
-		if err != nil || !ok || got != s {
+		if err != nil || !ok || !SameSession(got, s) {
 			t.Fatalf("FindSession = %+v, %v, %v; want %+v, true, nil", got, ok, err, s)
 		}
 		if _, ok, err := svc.FindSession(ctx, findRequest("hostS99")); err != nil || ok {

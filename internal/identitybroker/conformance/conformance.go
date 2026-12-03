@@ -132,6 +132,7 @@ func Run(t *testing.T, factory Factory) {
 	t.Run("credentials", func(t *testing.T) { runCredentials(t, factory) })
 	t.Run("credentials for an owner", func(t *testing.T) { runOwnerCredentials(t, factory) })
 	t.Run("invalid requests", func(t *testing.T) { runInvalidRequests(t, service) })
+	t.Run("schedules", func(t *testing.T) { runSchedules(t, service) })
 	t.Run("workloads", func(t *testing.T) { runWorkloads(t, core) })
 }
 
@@ -240,6 +241,16 @@ func mustOpen(t *testing.T, svc identitybroker.Service, req identitybroker.OpenS
 		t.Fatalf("OpenSession(%s): %v", req.HostSessionID, err)
 	}
 	return s
+}
+
+// SameSession reports whether a and b are the same view of a session: equal
+// fields, with Tools compared by content, as each view holds its own.
+func SameSession(a, b identitybroker.Session) bool {
+	if (a.Tools == nil) != (b.Tools == nil) || a.Tools != nil && a.Tools.String() != b.Tools.String() {
+		return false
+	}
+	a.Tools, b.Tools = nil, nil
+	return a == b
 }
 
 func mustClose(t *testing.T, svc identitybroker.Service, id string) {

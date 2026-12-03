@@ -26,6 +26,8 @@ const (
 	TypeToolDispatch       = "mecatl_tool_dispatch"
 	TypeToolOutcome        = "mecatl_tool_outcome"
 	TypeToolReportRejected = "mecatl_tool_report_rejected"
+	TypeScheduleSetup      = "mecatl_schedule_setup"
+	TypeScheduleRevoked    = "mecatl_schedule_revoked"
 )
 
 // The AuditEvent profile every Mecatl producer records in (audit.md,
@@ -58,7 +60,8 @@ const ComponentBroker = "mecatl-broker"
 
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
-// *DecisionRecord, *DispatchRecord, *OutcomeRecord, or *ReportRejectedRecord.
+// *DecisionRecord, *DispatchRecord, *OutcomeRecord, *ReportRejectedRecord,
+// *ScheduleSetupRecord, or *ScheduleRevokedRecord.
 type Record interface {
 	// Header returns what every record carries.
 	Header() RecordHeader
@@ -230,11 +233,11 @@ func sessionUser(s *brokerSession) (string, User) {
 	if s.user == nil {
 		return "", User{}
 	}
-	return s.user.openRecord, s.user.User
+	return s.user.record, s.user.User
 }
 
 // OpenKind is how a successful session open treated the request's access
-// token.
+// token or, for an open naming a schedule, the schedule's grant.
 type OpenKind string
 
 const (
@@ -247,7 +250,48 @@ const (
 	// OpenTokenless means the request carried no access token, or the broker
 	// converts none, so the session was only paired with the reported owner.
 	OpenTokenless OpenKind = "tokenless"
+	// OpenSchedule means AS-1 exchanged the schedule's grant, its stored one
+	// for a run or a pending one for its setup, for the session's refresh
+	// token, a child of that grant.
+	OpenSchedule OpenKind = "schedule"
+	// OpenScheduleNoGrant means the schedule held no stored grant, so the
+	// run's session opened without one, as a tokenless open does.
+	OpenScheduleNoGrant OpenKind = "schedule_no_grant"
+	// OpenScheduleAlreadyOpen means the host session's broker session,
+	// opened from the same schedule, was open, and was returned as it was.
+	OpenScheduleAlreadyOpen OpenKind = "schedule_already_open"
 )
+
+// ScheduleConsent is what a session opened from a schedule records of the
+// schedule (credentials-and-lifecycle.md, "Scheduled-run session open",
+// "Evidence"): the consent facts its run relies on, so an investigator reads
+// who authorized the run, and until when, from its open record alone.
+type ScheduleConsent struct {
+	ScheduleID string
+	// SetupID marks the session as the setup's own listing session, not a
+	// run's; empty for a run.
+	SetupID string
+	// Owner is the schedule's recorded owner; zero when the broker holds
+	// nothing for the schedule.
+	Owner Owner
+	// Definition is the definition the schedule runs, as setup named it.
+	Definition DefinitionRef
+	// Ceiling is the schedule's ceiling in Ceiling.String's form, and Tools
+	// its tool list in ToolList.String's; both empty for a setup's session,
+	// whose schedule has neither yet.
+	Ceiling string
+	Tools   string
+	// Horizon is when the schedule's grant ends.
+	Horizon time.Time
+	// GrantRecord is the AuditID of the schedule's current setup or renewal
+	// record, which verified Owner; empty for a setup's session, or while
+	// the schedule has none.
+	GrantRecord string
+	// SourceJTI is the jti of the access token the schedule's grant was
+	// converted from, which joins the session to AS-1's conversion record;
+	// empty when the session was opened from no grant.
+	SourceJTI string
+}
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
 // by the open record that stored it and that open's source token jti.
@@ -273,8 +317,8 @@ type SessionOpenRecord struct {
 	// SessionRecord is the AuditID of the open that created the session;
 	// empty when this open did.
 	SessionRecord string
-	// Kind is how a successful open treated the access token; empty for a
-	// refusal.
+	// Kind is how a successful open treated the access token or the
+	// schedule's grant; empty for a refusal.
 	Kind OpenKind
 	// TokenPresented reports that the request carried an access token.
 	TokenPresented bool
@@ -283,15 +327,22 @@ type SessionOpenRecord struct {
 	SourceJTI string
 	// User is the session's user: the one AS-1 accepted, for OpenConverted,
 	// or else the one an earlier open verified, whose AuditID is UserRecord.
-	// Nil when no open verified one.
+	// In a session opened from a schedule it is the schedule's user and
+	// UserRecord the schedule's grant record. Nil when no open verified one.
 	User       *User
 	UserRecord string
 	// HardExpiry is the session's hard expiry AS-1 granted, for
-	// OpenConverted.
+	// OpenConverted and OpenSchedule.
 	HardExpiry time.Time
 	// Replaced is the refresh token a converting open replaced; nil when the
 	// session held none.
 	Replaced *ReplacedGrant
+	// Schedule is the schedule an open naming one opened the session from;
+	// nil for any other open. Facts the broker did not have, such as those
+	// of a schedule that holds no grant, are zero. A refusal names only the
+	// schedule and setup IDs, and, when it refused a grant the broker held,
+	// its Owner and GrantRecord.
+	Schedule *ScheduleConsent
 }
 
 // Header implements Record.
@@ -301,6 +352,14 @@ func (r *SessionOpenRecord) Header() RecordHeader { return r.header(TypeSessionO
 func (r *SessionOpenRecord) Subjects() Subjects {
 	s := Subjects{}
 	switch {
+	case r.Schedule != nil:
+		// A schedule's session never verifies its user itself: the user is
+		// the schedule's, as its grant record verified them, or as reported.
+		var u User
+		if r.User != nil {
+			u = *r.User
+		}
+		s.addUser(r.User != nil && r.UserRecord != "", u, ProvenanceFromRecord(r.UserRecord), r.ReportedOwner)
 	case r.User != nil && r.UserRecord == "":
 		s.addUser(true, *r.User, ProvenanceVerified, Owner{})
 	case r.User != nil:
@@ -371,6 +430,117 @@ func (r *SessionCloseRecord) Subjects() Subjects {
 }
 
 func (*SessionCloseRecord) record() {}
+
+// ScheduleSetupRecord records a schedule's setup or renewal
+// (credentials-and-lifecycle.md, "Schedule setup", "Evidence"): a completed
+// one, accepted before its grant is stored, which a scheduled run's records
+// refer to as the schedule's grant record, or a refused one with its reason.
+// One type covers both, marked by Renewal, so the trail keeps every grant
+// record of a schedule in one stream.
+type ScheduleSetupRecord struct {
+	RecordHeader
+	Workload   Workload
+	ScheduleID string
+	// SetupID is the setup the record completes or refuses; empty for a
+	// refused begin, which made none.
+	SetupID string
+	// ReportedOwner is the owner the caller reported.
+	ReportedOwner Owner
+	// User is the user AS-1 accepted when it converted the setup's access
+	// token, the schedule's owner among them; nil for a refusal.
+	User *User
+	// Renewal reports that the setup replaced the schedule's stored grant,
+	// whose setup or renewal record is ReplacedRecord.
+	Renewal        bool
+	ReplacedRecord string
+	// Definition is the definition the schedule runs.
+	Definition DefinitionRef
+	// Digest is the schedule's digest the setup stores, with its version,
+	// which a run's open must carry.
+	Digest ScheduleDigest
+	// Ceiling is the schedule's ceiling in Ceiling.String's form, Tools its
+	// tool list in ToolList.String's, and LeftOut the servers of the
+	// definition's ceiling that listed no real tools at setup, sorted; all
+	// empty for a refusal.
+	Ceiling string
+	Tools   string
+	LeftOut []string
+	// ListingProvenance marks Ceiling, Tools, and LeftOut, which follow from
+	// the setup's listing: mecak8s ran it and reported what it found, so
+	// they are ProvenanceReportedByMecak8s; empty for a refusal.
+	ListingProvenance SubjectProvenance
+	// Horizon is the horizon AS-1 granted; zero for a refusal.
+	Horizon time.Time
+	// SourceJTI is the converted access token's jti, read without
+	// verification; empty when it had none or could not be read.
+	SourceJTI string
+}
+
+// Header implements Record.
+func (r *ScheduleSetupRecord) Header() RecordHeader { return r.header(TypeScheduleSetup) }
+
+// Subjects implements Record.
+func (r *ScheduleSetupRecord) Subjects() Subjects {
+	s := Subjects{}
+	var u User
+	if r.User != nil {
+		u = *r.User
+	}
+	s.addUser(r.User != nil, u, ProvenanceVerified, r.ReportedOwner)
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleSetupRecord) record() {}
+
+// ScheduleRevokedRecord records the broker dropping a schedule's grants, as
+// when the schedule is deleted or revoked, or only its pending setup's, when
+// that setup is cancelled or replaced by a new one. It is recorded once the
+// grants are dropped and is not waited for, as a close is not. A pending
+// setup that lapses is not recorded.
+type ScheduleRevokedRecord struct {
+	RecordHeader
+	Workload   Workload
+	ScheduleID string
+	// Deleted reports that the schedule was deleted, so it is marked ended.
+	Deleted bool
+	// Owner is the schedule's recorded owner; zero when the broker held
+	// nothing for it.
+	Owner Owner
+	// GrantRecord is the setup or renewal record of the stored grant
+	// dropped, User that grant's user, and SourceJTI the jti of the access
+	// token it was converted from, which joins the revocation to AS-1's
+	// conversion record; empty when none was dropped.
+	GrantRecord string
+	User        User
+	SourceJTI   string
+	// PendingSetup is the setup ID of a pending setup dropped, and
+	// PendingSourceJTI the jti of the access token its begin converted,
+	// which joins the drop to AS-1's conversion record; empty when none was
+	// pending.
+	PendingSetup     string
+	PendingSourceJTI string
+}
+
+// Header implements Record.
+func (r *ScheduleRevokedRecord) Header() RecordHeader { return r.header(TypeScheduleRevoked) }
+
+// Subjects implements Record. The owner is the one the broker recorded with
+// the schedule's grants: taken from the grant record when a grant was
+// stored, and otherwise, with no record to cite, as mecak8s reported it when
+// the setup began, or unavailable when the broker held none.
+func (r *ScheduleRevokedRecord) Subjects() Subjects {
+	s := Subjects{}
+	if r.GrantRecord != "" {
+		s.addUser(true, r.User, ProvenanceFromRecord(r.GrantRecord), Owner{})
+	} else {
+		s.addUser(false, User{}, "", r.Owner)
+	}
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleRevokedRecord) record() {}
 
 // RegistrationRecord records a RegisterAgent call as a registration lineage
 // event, or a refused registration with its reason (audit.md, "Lineage";

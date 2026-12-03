@@ -354,6 +354,110 @@ func recordToolName(tool string) string {
 	return tool
 }
 
+// ToolList is a schedule's tool list (credentials-and-lifecycle.md,
+// "Schedule setup"): for each server of the schedule's ceiling, the tools on
+// it, by their name on the server, that setup listed and the ceiling allows.
+// Consent is per tool: in the schedule's runs, every instance, helpers
+// included, may call only these, whatever its ceiling, so a tool a server
+// adds after setup stays out until the owner renews. It is apart from the
+// ceiling, which keeps granting servers whole.
+//
+// A ToolList is immutable once made. The zero ToolList allows no call.
+type ToolList struct {
+	// servers maps each server to its listed tools.
+	servers map[string]map[string]struct{}
+}
+
+// ToolListServer is one server of a tool list with its tools.
+type ToolListServer struct {
+	Server string
+	Tools  []string
+}
+
+// NewToolList returns the tool list of servers, each with its tools, so a
+// list from Servers can be rebuilt outside the package: NewToolList(
+// l.Servers()...) lists what l does. A server listed twice gets the union
+// of its tools. As in NewCeiling, server names are trimmed and a blank one
+// is ignored, and tool names are kept exactly, an empty one ignored; a
+// server left with no tool is not on the list.
+func NewToolList(servers ...ToolListServer) ToolList {
+	l := ToolList{servers: map[string]map[string]struct{}{}}
+	for _, s := range servers {
+		name := strings.TrimSpace(s.Server)
+		if name == "" {
+			continue
+		}
+		for _, tool := range s.Tools {
+			if tool == "" {
+				continue
+			}
+			if l.servers[name] == nil {
+				l.servers[name] = map[string]struct{}{}
+			}
+			l.servers[name][tool] = struct{}{}
+		}
+	}
+	return l
+}
+
+// scheduleTools returns a schedule's ceiling and tool list from the
+// definition's ceiling and the tools each server listed at setup, by their
+// name on the server: the tool list keeps the listed tools the ceiling
+// allows, other than GatewaySignInTool, which a run never offers, and the
+// ceiling is narrowed to the servers left with at least one, so a server that
+// listed only its sign-in tool is left out.
+func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
+	var kept []ToolListServer
+	var keptServers []CeilingServer
+	for server, tools := range listed {
+		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool {
+			return tool == GatewaySignInTool || !ceiling.Allows(server, tool)
+		})
+		if len(allowed) == 0 {
+			continue
+		}
+		kept = append(kept, ToolListServer{Server: server, Tools: allowed})
+		keptServers = append(keptServers, CeilingServer{Server: server})
+	}
+	return ceiling.intersect(NewCeiling(keptServers...)), NewToolList(kept...)
+}
+
+// Servers returns l's servers, sorted, each with its tools sorted.
+func (l ToolList) Servers() []ToolListServer {
+	out := make([]ToolListServer, 0, len(l.servers))
+	for _, name := range slices.Sorted(maps.Keys(l.servers)) {
+		out = append(out, ToolListServer{Server: name, Tools: slices.Sorted(maps.Keys(l.servers[name]))})
+	}
+	return out
+}
+
+// Allows reports whether l lists tool, by its name on server.
+func (l ToolList) Allows(server, tool string) bool {
+	_, ok := l.servers[server][tool]
+	return ok
+}
+
+// String is l in a canonical form for records: one entry per server, sorted
+// and separated as Ceiling.String separates them, each naming its tools,
+// sorted and written as Ceiling.String writes them, as in
+// "github=create_issue,list_issues; jira=get_issue". It is "none" for a
+// list holding no tool.
+func (l ToolList) String() string {
+	servers := l.Servers()
+	if len(servers) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(servers))
+	for i, s := range servers {
+		names := make([]string, len(s.Tools))
+		for j, tool := range s.Tools {
+			names[j] = recordToolName(tool)
+		}
+		parts[i] = s.Server + "=" + strings.Join(names, ",")
+	}
+	return strings.Join(parts, "; ")
+}
+
 // checkCeiling is design step (6) check 7: the acting agent's stored
 // effective ceiling allows the call's exact server and tool, by its name on
 // the server, or, for a listing, the server. Its refusal does not name the

@@ -221,6 +221,26 @@ func (b *recordingBroker) ReportCall(ctx context.Context, req identitybroker.Rep
 	return b.inner.ReportCall(ctx, req)
 }
 
+func (b *recordingBroker) BeginScheduleSetup(ctx context.Context, req identitybroker.BeginScheduleSetupRequest) (identitybroker.ScheduleSetup, error) {
+	return b.inner.BeginScheduleSetup(ctx, req)
+}
+
+func (b *recordingBroker) CompleteScheduleSetup(ctx context.Context, req identitybroker.CompleteScheduleSetupRequest) (identitybroker.CompletedScheduleSetup, error) {
+	return b.inner.CompleteScheduleSetup(ctx, req)
+}
+
+func (b *recordingBroker) CancelScheduleSetup(ctx context.Context, req identitybroker.CancelScheduleSetupRequest) error {
+	return b.inner.CancelScheduleSetup(ctx, req)
+}
+
+func (b *recordingBroker) RevokeSchedule(ctx context.Context, req identitybroker.RevokeScheduleRequest) error {
+	return b.inner.RevokeSchedule(ctx, req)
+}
+
+func (b *recordingBroker) FindSchedule(ctx context.Context, req identitybroker.FindScheduleRequest) (identitybroker.ScheduleStatus, error) {
+	return b.inner.FindSchedule(ctx, req)
+}
+
 func (b *recordingBroker) ReportDelegation(ctx context.Context, req identitybroker.ReportDelegationRequest) error {
 	if err := b.down(); err != nil {
 		return err

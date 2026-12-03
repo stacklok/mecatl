@@ -18,8 +18,9 @@ import (
 // and no redirect URIs, and may use only the token-exchange grant. Its
 // exchange policy is restricted: it may exchange only access tokens for AS-1's
 // audience issued to AllowedSourceClients, and only for refresh tokens that
-// issue ID-JAGs. It has no output audience, so it can never obtain an access
-// token for AS-1's audience.
+// issue ID-JAGs or, with ScheduleGrantMaxLifetime, schedule grants: refresh
+// tokens that issue such refresh tokens. It has no output audience, so it can
+// never obtain an access token for AS-1's audience.
 type DelegateClient struct {
 	// ID is the client ID. It must differ from every public client's.
 	ID string
@@ -36,6 +37,13 @@ type DelegateClient struct {
 	// ID-JAGs (ToolHive's id_jag_max_lifetime): whole seconds from
 	// identitybroker.MinLimit to identitybroker.MaxIDJAGMaxLifetime.
 	IDJAGMaxLifetime time.Duration
+	// ScheduleGrantMaxLifetime caps the lifetime of schedule grants, the
+	// refresh tokens that issue refresh tokens (ToolHive's
+	// refresh_token_max_lifetime), and so a schedule's horizon: whole seconds
+	// from identitybroker.MinLimit to
+	// identitybroker.MaxScheduleGrantMaxLifetime. Zero issues no schedule
+	// grants.
+	ScheduleGrantMaxLifetime time.Duration
 	// IDJAG, when set, lets the client also exchange those refresh tokens for
 	// per-call ID-JAGs. Nil issues none.
 	IDJAG *IDJAGIssuance
@@ -101,9 +109,11 @@ func delegateRunConfig(d DelegateClient, audience string) authserver.DelegateCli
 			SelfIssuedSubjectTokens: authserver.SelfIssuedSubjectTokensRestricted,
 			AllowedSourceClients:    slices.Clone(d.AllowedSourceClients),
 			SubjectTokenAudiences:   []string{audience},
-			// RefreshTokenMaxLifetime stays unset: no schedule grants yet.
-			ExchangeRefreshTokens: &authserver.DelegateClientExchangeRefreshTokens{IDJAGMaxLifetime: d.IDJAGMaxLifetime.String()},
+			ExchangeRefreshTokens:   &authserver.DelegateClientExchangeRefreshTokens{IDJAGMaxLifetime: d.IDJAGMaxLifetime.String()},
 		},
+	}
+	if d.ScheduleGrantMaxLifetime != 0 {
+		rc.TokenExchange.ExchangeRefreshTokens.RefreshTokenMaxLifetime = d.ScheduleGrantMaxLifetime.String()
 	}
 	if d.IDJAG != nil {
 		targets := make([]authserver.DelegateClientIDJAGTarget, 0, len(d.IDJAG.Targets))
@@ -144,6 +154,11 @@ func (d DelegateClient) validate(publicClients map[string]bool) error {
 			ErrInvalidConfig, d.ID, d.IDJAGMaxLifetime, identitybroker.MinLimit, identitybroker.MaxIDJAGMaxLifetime)
 	case d.IDJAGMaxLifetime%time.Second != 0:
 		return fmt.Errorf("%w: delegate client %q ID-JAG grant maximum lifetime %v is not whole seconds", ErrInvalidConfig, d.ID, d.IDJAGMaxLifetime)
+	case d.ScheduleGrantMaxLifetime != 0 && (d.ScheduleGrantMaxLifetime < identitybroker.MinLimit || d.ScheduleGrantMaxLifetime > identitybroker.MaxScheduleGrantMaxLifetime):
+		return fmt.Errorf("%w: delegate client %q schedule grant maximum lifetime %v is not between %v and %v",
+			ErrInvalidConfig, d.ID, d.ScheduleGrantMaxLifetime, identitybroker.MinLimit, identitybroker.MaxScheduleGrantMaxLifetime)
+	case d.ScheduleGrantMaxLifetime%time.Second != 0:
+		return fmt.Errorf("%w: delegate client %q schedule grant maximum lifetime %v is not whole seconds", ErrInvalidConfig, d.ID, d.ScheduleGrantMaxLifetime)
 	}
 	for _, source := range d.AllowedSourceClients {
 		if !publicClients[source] {

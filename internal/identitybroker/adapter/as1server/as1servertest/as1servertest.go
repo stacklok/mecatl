@@ -51,6 +51,10 @@ const (
 	// edit hook changes it: the expiry AS-1 grants an exchange that asks for
 	// none.
 	IDJAGMaxLifetime = time.Hour
+	// ScheduleGrantMaxLifetime is the delegate's schedule grant lifetime cap
+	// unless the edit hook changes it: the longest horizon a schedule's setup
+	// gets.
+	ScheduleGrantMaxLifetime = 2 * time.Hour
 	// DefaultScope is the scope SignIn asks for when SignIn.Scope is empty.
 	DefaultScope = "openid offline_access"
 )
@@ -81,8 +85,8 @@ type AS1 struct {
 // https://127.0.0.1:port/as1, audience Audience, public client PublicClient,
 // a signing key Start writes to a file, and the delegate client
 // identitybroker.BrokerClientID keyed by a fresh broker key, allowing
-// PublicClientID with IDJAGMaxLifetime. edit, when set, changes the Config
-// and the DelegateClient before AS-1 is built. AS-1 stops when t ends, and t
+// PublicClientID with IDJAGMaxLifetime and ScheduleGrantMaxLifetime. edit,
+// when set, changes the Config and the DelegateClient before AS-1 is built. AS-1 stops when t ends, and t
 // fails then if Faults still holds queued faults.
 func Start(t testing.TB, h *identityharness.Harness, edit func(*as1server.Config, *as1server.DelegateClient)) *AS1 {
 	t.Helper()
@@ -101,10 +105,11 @@ func Start(t testing.TB, h *identityharness.Harness, edit func(*as1server.Config
 	issuer := "https://" + ln.Addr().String() + IssuerPath
 	cfg := config(t, h, issuer)
 	delegate := as1server.DelegateClient{
-		ID:                   identitybroker.BrokerClientID,
-		KeySetFile:           keySetFile,
-		AllowedSourceClients: []string{PublicClientID},
-		IDJAGMaxLifetime:     IDJAGMaxLifetime,
+		ID:                       identitybroker.BrokerClientID,
+		KeySetFile:               keySetFile,
+		AllowedSourceClients:     []string{PublicClientID},
+		IDJAGMaxLifetime:         IDJAGMaxLifetime,
+		ScheduleGrantMaxLifetime: ScheduleGrantMaxLifetime,
 	}
 	if edit != nil {
 		edit(&cfg, &delegate)

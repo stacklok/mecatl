@@ -297,6 +297,54 @@ func TestDelegateConvertsASignIn(t *testing.T) {
 	}
 }
 
+// TestDelegateIssuesScheduleGrantsUpToTheirMaximum: with a schedule grant
+// maximum, a sign-in converts into a refresh token that issues refresh
+// tokens, whose expiry AS-1 caps at that maximum, not the ID-JAG grant one;
+// without it, AS-1 refuses such a grant.
+func TestDelegateIssuesScheduleGrantsUpToTheirMaximum(t *testing.T) {
+	const scheduleMax = 3 * delegateMaxLifetime
+	scheduleGrant := func(expiresAt time.Time) identitybroker.ExchangeGrant {
+		return identitybroker.ExchangeGrant{
+			Type: identitybroker.ExchangeGrantType, IssuableTokenTypes: []string{identitybroker.TokenTypeRefreshToken}, ExpiresAt: expiresAt,
+		}
+	}
+	h := identityharness.New(t)
+	t.Run("configured", func(t *testing.T) {
+		f, signer, _ := startDelegateAS1(t, h, func(_ *Config, d *DelegateClient) { d.ScheduleGrantMaxLifetime = scheduleMax })
+		c := delegateClient(t, f, signer)
+		now := time.Now()
+		res, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: identitybroker.NewToken(f.signIn(t, testAudience).AccessToken),
+			Grant:        scheduleGrant(now.Add(10 * scheduleMax)),
+		})
+		if err != nil {
+			t.Fatalf("Exchange: %v", err)
+		}
+		if res.RefreshToken.IsZero() || res.IssuedTokenType != identitybroker.TokenTypeRefreshToken || len(res.Grants) != 1 {
+			t.Fatalf("result = %+v, want a refresh token and one echoed grant", res)
+		}
+		g := res.Grants[0]
+		if len(g.IssuableTokenTypes) != 1 || g.IssuableTokenTypes[0] != identitybroker.TokenTypeRefreshToken {
+			t.Errorf("echoed issuable token types %v, want only refresh_token", g.IssuableTokenTypes)
+		}
+		if g.ExpiresAt.Before(now.Add(scheduleMax-5*time.Second)) || g.ExpiresAt.After(now.Add(scheduleMax+5*time.Second)) {
+			t.Errorf("grant expiry %v, want now + %v within 5s", g.ExpiresAt, scheduleMax)
+		}
+	})
+	t.Run("not configured", func(t *testing.T) {
+		f, signer, _ := startDelegateAS1(t, h, nil)
+		c := delegateClient(t, f, signer)
+		_, err := c.Exchange(t.Context(), identitybroker.TokenExchange{
+			SubjectToken: identitybroker.NewToken(f.signIn(t, testAudience).AccessToken),
+			Grant:        scheduleGrant(time.Now().Add(time.Hour)),
+		})
+		var refusal *identitybroker.ServerRefusal
+		if !errors.As(err, &refusal) || refusal.Code != "invalid_authorization_details" {
+			t.Fatalf("Exchange = %v, want an invalid_authorization_details refusal", err)
+		}
+	})
+}
+
 func TestDelegateRefusesASpentSubjectToken(t *testing.T) {
 	h := identityharness.New(t)
 	f, signer, _ := startDelegateAS1(t, h, nil)

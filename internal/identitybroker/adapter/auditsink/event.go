@@ -56,7 +56,9 @@ var (
 // The outcome sets of audit.md's table: a lifecycle or decision event is a
 // success, denied, or error; a close only ever succeeds; a reported dispatch
 // is a success or failure, and a reported observed outcome a success,
-// failure, error, or unknown; a refused report is denied.
+// failure, error, or unknown; a refused report is denied. A schedule setup
+// is a lifecycle event, and a schedule's revocation, like a close, only ever
+// succeeds.
 var (
 	decisionOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied, ib.OutcomeError}
 	closeOutcomes    = []ib.DecisionOutcome{ib.OutcomeSuccess}
@@ -95,6 +97,8 @@ var profiles = map[string]profile{
 		subjects: runOwnerSubjects, outcomes: observedOutcomes, version: ib.TypeToolOutcome + "/1", target: toolTargetKeys,
 	},
 	ib.TypeToolReportRejected: {subjects: runOwnerSubjects, outcomes: rejectedOutcomes, version: ib.TypeToolReportRejected + "/1"},
+	ib.TypeScheduleSetup:      {subjects: userSubjects, outcomes: decisionOutcomes, version: ib.TypeScheduleSetup + "/1"},
+	ib.TypeScheduleRevoked:    {subjects: userSubjects, outcomes: closeOutcomes, version: ib.TypeScheduleRevoked + "/1"},
 }
 
 // targetKeyServer names the MCP server of a tool target.

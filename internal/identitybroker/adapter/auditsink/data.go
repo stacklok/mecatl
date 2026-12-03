@@ -73,6 +73,80 @@ type sessionOpenData struct {
 	SourceJTI      string           `json:"source_jti,omitempty"`
 	HardExpiry     *time.Time       `json:"hard_expiry,omitempty"`
 	Replaced       *replacedGrantJS `json:"replaced,omitempty"`
+	Schedule       *scheduleJS      `json:"schedule,omitempty"`
+}
+
+// scheduleJS is the schedule a session was opened from, with the consent
+// facts its run relies on. Setup is always written, so a reader never
+// mistakes a setup's listing session for a run.
+type scheduleJS struct {
+	ScheduleID  string      `json:"schedule_id"`
+	Setup       bool        `json:"setup"`
+	SetupID     string      `json:"setup_id,omitempty"`
+	OwnerIssuer string      `json:"owner_iss,omitempty"`
+	OwnerID     string      `json:"owner_id,omitempty"`
+	Definition  *definition `json:"definition,omitempty"`
+	Ceiling     string      `json:"ceiling,omitempty"`
+	ToolList    string      `json:"tool_list,omitempty"`
+	Horizon     *time.Time  `json:"horizon,omitempty"`
+	GrantRecord string      `json:"grant_record,omitempty"`
+	SourceJTI   string      `json:"source_jti,omitempty"`
+}
+
+// scheduleSetupData is a schedule's setup or renewal record. Renewal is
+// always written, so a reader never mistakes a renewal for a first setup.
+type scheduleSetupData struct {
+	common
+	ScheduleID     string      `json:"schedule_id,omitempty"`
+	SetupID        string      `json:"setup_id,omitempty"`
+	Renewal        bool        `json:"renewal"`
+	ReplacedRecord string      `json:"replaced_record,omitempty"`
+	Definition     *definition `json:"definition,omitempty"`
+	Digest         *digest     `json:"digest,omitempty"`
+	Listing        *listing    `json:"listing,omitempty"`
+	Horizon        *time.Time  `json:"horizon,omitempty"`
+	SourceJTI      string      `json:"source_jti,omitempty"`
+}
+
+// listing is what a schedule's setup took from the listing mecak8s ran and
+// reported: the schedule's ceiling, its tool list, and the servers left out,
+// so Provenance covers all three.
+type listing struct {
+	Provenance string   `json:"provenance"`
+	Ceiling    string   `json:"ceiling,omitempty"`
+	ToolList   string   `json:"tool_list,omitempty"`
+	LeftOut    []string `json:"left_out,omitempty"`
+}
+
+// listingOf returns r's listing; nil for a refusal, which has none.
+func listingOf(r *ib.ScheduleSetupRecord) *listing {
+	if r.ListingProvenance == "" {
+		return nil
+	}
+	return &listing{Provenance: string(r.ListingProvenance), Ceiling: r.Ceiling, ToolList: r.Tools, LeftOut: r.LeftOut}
+}
+
+// digest is a schedule's digest and the version it was computed under.
+type digest struct {
+	Version string `json:"version"`
+	Value   string `json:"value"`
+}
+
+func digestRef(d ib.ScheduleDigest) *digest {
+	if d == (ib.ScheduleDigest{}) {
+		return nil
+	}
+	return &digest{Version: d.Version, Value: d.Value}
+}
+
+type scheduleRevokedData struct {
+	common
+	ScheduleID   string `json:"schedule_id"`
+	Deleted      bool   `json:"deleted"`
+	GrantRecord  string `json:"grant_record,omitempty"`
+	SourceJTI    string `json:"source_jti,omitempty"`
+	PendingSetup string `json:"pending_setup_id,omitempty"`
+	PendingJTI   string `json:"pending_source_jti,omitempty"`
 }
 
 type replacedGrantJS struct {
@@ -144,9 +218,20 @@ type delegationData struct {
 	Lineage   delegationLineage `json:"lineage"`
 }
 
+// sessionSchedule returns the schedule a per-call record's session was
+// opened from, marking a setup's listing session; nil for a session opened
+// for a user.
+func sessionSchedule(scheduleID, setupID string) *scheduleJS {
+	if scheduleID == "" {
+		return nil
+	}
+	return &scheduleJS{ScheduleID: scheduleID, Setup: setupID != "", SetupID: setupID}
+}
+
 type idjagData struct {
 	common
 	SessionID string         `json:"session_id,omitempty"`
+	Schedule  *scheduleJS    `json:"schedule,omitempty"`
 	IDJAG     *credentialRef `json:"id_jag,omitempty"`
 	ExpiresAt *time.Time     `json:"expires_at,omitempty"`
 	Lineage   callLineage    `json:"lineage"`
@@ -154,9 +239,10 @@ type idjagData struct {
 
 type decisionData struct {
 	common
-	SessionID         string `json:"session_id,omitempty"`
-	RejectedAttemptID string `json:"rejected_attempt_id,omitempty"`
-	ArgumentsSHA256   string `json:"arguments_sha256,omitempty"`
+	SessionID         string      `json:"session_id,omitempty"`
+	Schedule          *scheduleJS `json:"schedule,omitempty"`
+	RejectedAttemptID string      `json:"rejected_attempt_id,omitempty"`
+	ArgumentsSHA256   string      `json:"arguments_sha256,omitempty"`
 	// CeilingEvaluated reports that the call reached the ceiling check;
 	// Ceiling is the effective ceiling it was checked against.
 	CeilingEvaluated         bool           `json:"ceiling_evaluated"`
@@ -256,6 +342,14 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		if r.Replaced != nil {
 			od.Replaced = &replacedGrantJS{OpenRecord: r.Replaced.OpenRecord, SourceJTI: r.Replaced.SourceJTI}
 		}
+		if sc := r.Schedule; sc != nil {
+			od.Schedule = &scheduleJS{
+				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
+				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
+				Ceiling: sc.Ceiling, ToolList: sc.Tools, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
+				SourceJTI: sc.SourceJTI,
+			}
+		}
 		v = od
 	case *ib.SessionCloseRecord:
 		v = sessionCloseData{
@@ -290,13 +384,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.IDJAGRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = idjagData{
-			common: c, SessionID: r.SessionID, IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
 			Lineage: callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
 		}
 	case *ib.DecisionRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = decisionData{
-			common: c, SessionID: r.SessionID, RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
 			CeilingEvaluated: r.Ceiling != "", Ceiling: r.Ceiling, IDJAG: credRef(r.IDJAG), GatewayToken: credRef(r.GatewayToken),
 			GatewayTokenUnreferenced: r.GatewayTokenUnreferenced, CallEntryCheck: string(r.CallEntryCheck),
 			Lineage:         callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
@@ -310,6 +404,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.ReportRejectedRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = rejectedReportData{common: c, SessionID: r.SessionID, Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
+	case *ib.ScheduleSetupRecord:
+		v = scheduleSetupData{
+			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
+			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
+		}
+	case *ib.ScheduleRevokedRecord:
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}

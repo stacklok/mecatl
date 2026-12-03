@@ -182,10 +182,14 @@ func (b *Broker) admitRegistration(ctx context.Context, workload Workload, req R
 	}
 	defer t.mu.Unlock()
 	// A new instance's effective ceiling is computed once, here; one
-	// registered before keeps its own.
+	// registered before keeps its own. In a run's session every call is
+	// also checked against the schedule's ceiling (AuthorizeCall), so an
+	// instance registered first elsewhere, or under a wider grant of the
+	// schedule, never brings a wider ceiling into the run, and its own
+	// outlives the run unchanged.
 	var ceiling Ceiling
 	if _, registered := t.agents[identity.subject]; !registered {
-		ceiling = b.effectiveCeilingLocked(req)
+		ceiling = b.effectiveCeilingLocked(t.byID[s.ID], req)
 	}
 	t.recordLocked(identity, s.ID, req, ceiling, credential, expiresAt)
 	t.agents[identity.subject].registrationRecord = accepted.AuditID
@@ -266,14 +270,22 @@ func (rec *RegistrationRecord) describeInstanceLocked(t *sessionTable, req Regis
 }
 
 // effectiveCeilingLocked returns the effective ceiling of a new instance
-// registering with req: its definition's ceiling, intersected with its
-// parent's effective ceiling when it has a parent. The caller holds t.mu and
+// registering with req in s: its definition's ceiling, intersected with its
+// parent's effective ceiling when it has a parent, or, for the root of a
+// scheduled run's session, with the schedule's ceiling, so a run never gains
+// a server or tool after setup (credentials-and-lifecycle.md, "Scheduled-run
+// session open"). The root of a setup's session has the definition's own
+// ceiling, as nothing is recorded yet, and so does the root of a run that
+// opened without a grant, whose calls all fail. The caller holds t.mu and
 // has checked req, so the definition is loaded and the parent registered.
 //
 // Shortcut: broker state is in memory, so after a restart each instance registers again and its ceiling is computed afresh against the definitions and gateway servers loaded then; a longer server list can widen it under the same definition revision; removed by #2563 (durable broker state keeps each effective ceiling and its resolution inputs).
-func (b *Broker) effectiveCeilingLocked(req RegisterAgentRequest) Ceiling {
+func (b *Broker) effectiveCeilingLocked(s *brokerSession, req RegisterAgentRequest) Ceiling {
 	ceiling := b.definitions[req.Definition].Ceiling
 	if req.Parent.IsZero() {
+		if schedule, ok := s.runCeiling(); ok {
+			return ceiling.intersect(schedule)
+		}
 		return ceiling
 	}
 	return ceiling.intersect(b.sessions.agents[req.Parent.Subject].ceiling)
@@ -331,7 +343,9 @@ func (r *agentRecord) pruneCredentials(now time.Time, skew time.Duration) {
 // checkRegistrationLocked returns the usable session for req after the
 // owner, root host session or parent and its host session, and definition
 // or re-registration checks, and the identity of the instance if its incarnation registered
-// before. A stand-in parent must be the session's root instance. An instance
+// before. A stand-in parent must be the session's root instance, and the
+// root of a session opened from a schedule runs the schedule's definition
+// (checkScheduleRoot). An instance
 // registered before, in any session, must keep its owner, host session,
 // definition, parent, and stand-in parent mark, and is not checked against
 // the definitions loaded now (design check 7 replaces check 3); only its
@@ -347,6 +361,9 @@ func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentReq
 		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the registration's owner is not the broker session's owner")
 	}
 	if req.Parent.IsZero() {
+		if err := checkScheduleRoot(t.byID[s.ID], req.Definition); err != nil {
+			return Session{}, agentIdentity{}, err
+		}
 		if req.HostSessionID != s.HostSessionID {
 			return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "an agent with no parent must run in the broker session's root host session")
 		}
@@ -379,6 +396,20 @@ func (b *Broker) checkRegistrationLocked(workload Workload, req RegisterAgentReq
 		return Session{}, agentIdentity{}, NewError(CodePermissionDenied, "", "the definition is not one the broker loaded")
 	}
 	return s, agentIdentity{}, nil
+}
+
+// checkScheduleRoot refuses a root instance of s, a session opened from a
+// schedule, that does not run the schedule's definition: the source and name
+// setup recorded, at whatever revision the broker loaded. A session opened
+// without a grant has no recorded definition and refuses none.
+func checkScheduleRoot(s *brokerSession, def DefinitionRef) error {
+	if s.schedule == nil || !s.schedule.granted {
+		return nil
+	}
+	if want := s.schedule.definition; def.Source != want.Source || def.Name != want.Name {
+		return NewError(CodePermissionDenied, "", "the root of a schedule's session must run the schedule's definition")
+	}
+	return nil
 }
 
 var _ CredentialVerifier = (*Broker)(nil)

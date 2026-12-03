@@ -76,6 +76,9 @@ const (
 	// MaxIDJAGMaxLifetime bounds Limits.IDJAGMaxLifetime: ToolHive's largest
 	// id_jag_max_lifetime.
 	MaxIDJAGMaxLifetime = 720 * time.Hour
+	// MaxScheduleGrantMaxLifetime bounds Limits.ScheduleGrantMaxLifetime:
+	// ToolHive's largest refresh_token_max_lifetime.
+	MaxScheduleGrantMaxLifetime = 720 * time.Hour
 	// MaxIDJAGLifetime bounds Limits.IDJAGLifetime: ToolHive's largest ID-JAG
 	// lifetime.
 	MaxIDJAGLifetime = 5 * time.Minute
@@ -85,15 +88,16 @@ const (
 	// MaxAS2RequestTimeout bounds Limits.AS2RequestTimeout, and so how long a
 	// gateway call waits for AS-2.
 	MaxAS2RequestTimeout = time.Minute
-	// skewsPerIDJAGMaxLifetime is how many clock skews the ID-JAG grant
-	// maximum must hold at least: the broker ends each session one skew
-	// before its hard expiry, so a skew near the maximum would leave sessions
+	// skewsPerGrantMaxLifetime is how many clock skews the ID-JAG and
+	// schedule grant maximums must each hold at least: the broker ends each
+	// session one skew before its hard expiry, and each schedule's grant one
+	// skew before its horizon, so a skew near a maximum would leave them
 	// little or no time.
-	skewsPerIDJAGMaxLifetime = 10
+	skewsPerGrantMaxLifetime = 10
 )
 
 // Limits are the broker's operator-set lifetimes and timeouts that its host
-// applies around the core: AS-1's ID-JAG settings, the client-assertion
+// applies around the core: AS-1's ID-JAG and schedule grant settings, the client-assertion
 // signer's lifetime, and the request timeouts of the broker's calls to AS-1
 // and AS-2. The configuration loader resolves their defaults; Validate checks
 // them. Config holds the lifetimes and skew New applies itself.
@@ -104,6 +108,15 @@ type Limits struct {
 	// whole seconds from 1s to MaxIDJAGMaxLifetime, and at least ten clock
 	// skews. It is required with a hosted AS-1 and refused without one.
 	IDJAGMaxLifetime time.Duration
+	// ScheduleGrantMaxLifetime is a hosted AS-1's maximum lifetime for the
+	// grants that issue refresh tokens (ToolHive's refresh_token_max_lifetime
+	// on the BrokerClientID delegate client), and so the longest horizon a
+	// schedule's setup can get: whole seconds from 1s to
+	// MaxScheduleGrantMaxLifetime, and at least ten clock skews. It is set
+	// apart from IDJAGMaxLifetime, never derived from it. It is optional with
+	// a hosted AS-1, where zero issues no schedule grants, and refused without
+	// one.
+	ScheduleGrantMaxLifetime time.Duration
 	// IDJAGLifetime is the lifetime of each ID-JAG a hosted AS-1 issues for a
 	// gateway entry, which also bounds the gateway token's, as AS-2 caps it at
 	// the ID-JAG's remaining validity: whole seconds from 1s to
@@ -136,28 +149,35 @@ func (l Limits) Validate(config Config, host Host) error {
 		max      time.Duration
 		whole    bool
 		required bool
+		// optional lets a required value be zero, which turns it off.
+		optional bool
 	}
 	bounds := []bound{
-		{"client assertion lifetime", l.ClientAssertionLifetime, MaxClientAssertionLifetime, true, true},
-		{"AS-1 request timeout", l.AS1RequestTimeout, MaxAS1RequestTimeout, false, true},
-		{"AS-2 request timeout", l.AS2RequestTimeout, MaxAS2RequestTimeout, false, true},
-		{"ID-JAG grant maximum lifetime", l.IDJAGMaxLifetime, MaxIDJAGMaxLifetime, true, host.AS1},
-		{"ID-JAG lifetime", l.IDJAGLifetime, MaxIDJAGLifetime, true, host.AS1},
+		{"client assertion lifetime", l.ClientAssertionLifetime, MaxClientAssertionLifetime, true, true, false},
+		{"AS-1 request timeout", l.AS1RequestTimeout, MaxAS1RequestTimeout, false, true, false},
+		{"AS-2 request timeout", l.AS2RequestTimeout, MaxAS2RequestTimeout, false, true, false},
+		{"ID-JAG grant maximum lifetime", l.IDJAGMaxLifetime, MaxIDJAGMaxLifetime, true, host.AS1, false},
+		{"schedule grant maximum lifetime", l.ScheduleGrantMaxLifetime, MaxScheduleGrantMaxLifetime, true, host.AS1, true},
+		{"ID-JAG lifetime", l.IDJAGLifetime, MaxIDJAGLifetime, true, host.AS1, false},
 	}
 	for _, b := range bounds {
 		switch {
 		case !b.required && b.value != 0:
 			return fmt.Errorf("%w: the %s requires a hosted AS-1, which this process does not run", ErrInvalidConfig, b.name)
-		case !b.required:
+		case !b.required, b.optional && b.value == 0:
 		case b.value < MinLimit || b.value > b.max:
 			return fmt.Errorf("%w: the %s %s must be between %s and %s", ErrInvalidConfig, b.name, b.value, MinLimit, b.max)
 		case b.whole && b.value%time.Second != 0:
 			return fmt.Errorf("%w: the %s %s must be whole seconds", ErrInvalidConfig, b.name, b.value)
 		}
 	}
-	if host.AS1 && config.ClockSkew*skewsPerIDJAGMaxLifetime > l.IDJAGMaxLifetime {
+	if host.AS1 && config.ClockSkew*skewsPerGrantMaxLifetime > l.IDJAGMaxLifetime {
 		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the ID-JAG grant maximum lifetime %s: the broker ends every session one skew before its hard expiry",
 			ErrInvalidConfig, config.ClockSkew, l.IDJAGMaxLifetime)
+	}
+	if host.AS1 && l.ScheduleGrantMaxLifetime != 0 && config.ClockSkew*skewsPerGrantMaxLifetime > l.ScheduleGrantMaxLifetime {
+		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the schedule grant maximum lifetime %s: the broker ends every schedule's grant one skew before its horizon",
+			ErrInvalidConfig, config.ClockSkew, l.ScheduleGrantMaxLifetime)
 	}
 	return nil
 }
