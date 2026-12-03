@@ -1,0 +1,267 @@
+version: '3'
+
+# Demo only (README.md): the identity broker's audit trail, live, on top of the
+# mecatl-idbroker Kind profile. mecak8s's audit records go through the
+# reference collector (deploy/mecak8s-audit-collector, applied unchanged) to
+# two object-locked buckets in an in-cluster SeaweedFS; lineageview reads them
+# with the investigator's credential and Grafana shows them. Delete this
+# directory and its include in the root Taskfile.yml to remove it.
+vars:
+  # The mecatl-idbroker profile's (deploy/mecak8s-idbroker/Taskfile.yml).
+  CLUSTER: mecatl-idbroker
+  CONTEXT: kind-mecatl-idbroker
+  STATE: .scratch/kind/mecatl-idbroker
+  KUBECONFIG: .scratch/kind/mecatl-idbroker/kconfig.yaml
+  DEMO_DIR: deploy/agent-identity-demo
+  # The store credentials, generated once per cluster; kind-setup removes
+  # them with the rest of the profile's state.
+  CREDS: '{{.STATE}}/agent-identity-demo'
+  IMAGE: ko.local/agent-identity-lineageview:demo
+  K: 'kubectl --kubeconfig={{.KUBECONFIG}} --context={{.CONTEXT}}'
+
+tasks:
+  up:
+    desc: >-
+      The whole demo in one command: mecak8s-idbroker:up's steps (kind-setup,
+      hosts-add, build, login, gateway-connect, connect) with the audit store,
+      the reference collector, lineageview, and Grafana added after
+      kind-setup. The profile's environment passes through: OPENROUTER_API_KEY
+      or ANTHROPIC_API_KEY, GITHUB_OAUTH_CLIENT_ID/SECRET. Run open in another
+      terminal for Grafana.
+    # Not mecak8s-idbroker:up itself: it recreates the cluster first and ends
+    # in mecatui, so nothing can be added around it.
+    cmds:
+      - silent: true
+        cmd: |
+          if [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            echo 'warning: neither OPENROUTER_API_KEY nor ANTHROPIC_API_KEY is set; the mock model calls no tools, so the trail stays nearly empty' >&2
+          fi
+      - task: :mecak8s-idbroker:kind-setup
+        vars: {FROM_UP: 'true'}
+      - task: audit-apply
+      - task: observe-apply
+      - task: :mecak8s-idbroker:hosts-add
+      - task: :build
+      - silent: true
+        cmd: |
+          printf '\nIn another terminal, run: task agent-identity-demo:open (Grafana http://localhost:3000, lineageview http://localhost:8080)\n'
+          printf '\nThe browser opens: approve AS-1 consent and Dex approval, sign in as dev@example.com / password.\n'
+          printf 'It does not trust the fixture CA (%s); accept its warning or trust that CA.\n\n' '{{.STATE}}/fixture-ca.crt'
+      - task: :mecak8s-idbroker:login
+      - silent: true
+        cmd: |
+          if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+            printf '\nThe browser opens the gateway connect link: approve AS-2 consent (Dex reuses your sign-in), then authorize the GitHub OAuth App.\n\n'
+          else
+            printf '\nThe browser opens the gateway connect link: approve AS-2 consent; Dex reuses your sign-in.\n\n'
+          fi
+      - task: :mecak8s-idbroker:gateway-connect
+      - silent: true
+        cmd: |
+          if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>".\n\n'
+          else
+            printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
+          fi
+      - task: :mecak8s-idbroker:connect
+
+  audit-apply:
+    desc: >-
+      Run the audit store (SeaweedFS with object lock), create its locked
+      buckets, and apply the reference collector unchanged, pointed at it.
+      Credentials are generated once and kept under the profile's state.
+    preconditions:
+      - sh: command -v openssl >/dev/null 2>&1
+        msg: openssl is required
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          set -eu
+          k='{{.K}}'
+          creds={{.CREDS}}
+          # A store whose credentials are lost cannot be reconciled: its
+          # identities are only in the cluster.
+          if [ ! -f "$creds/admin.env" ] && $k --namespace=mecatl-audit-store get secret audit-store >/dev/null 2>&1; then
+            echo "the audit store exists but $creds is missing; run task agent-identity-demo:down first" >&2
+            exit 1
+          fi
+          mkdir -p "$creds"
+          chmod 0700 "$creds"
+          # Each identity's key pair is generated into variables first, so an
+          # openssl failure stops here instead of writing an empty credential.
+          for name in admin collector investigator; do
+            [ -f "$creds/$name.env" ] && continue
+            access=$(openssl rand -hex 10)
+            secret=$(openssl rand -hex 32)
+            [ -n "$access" ] && [ -n "$secret" ] || { echo 'openssl generated no key' >&2; exit 1; }
+            : >"$creds/$name.env.tmp"
+            chmod 0600 "$creds/$name.env.tmp"
+            printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$access" "$secret" >"$creds/$name.env.tmp"
+            mv -f "$creds/$name.env.tmp" "$creds/$name.env"
+          done
+          field() { sed -n "s/^$2=//p" "$creds/$1.env"; }
+          identity() {
+            printf '{"name":"%s","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":%s}' \
+              "$1" "$(field "$1" AWS_ACCESS_KEY_ID)" "$(field "$1" AWS_SECRET_ACCESS_KEY)" "$2"
+          }
+          $k apply -f {{.DEMO_DIR}}/namespaces.yaml
+          # Values go through stdin or the 0600 files only, never a command line.
+          {
+            printf '{"identities":['
+            identity admin '["Admin","Read","List","Write"]'; printf ','
+            identity collector '["Write"]'; printf ','
+            identity investigator '["Read","List"]'
+            printf ']}\n'
+          } | $k --namespace=mecatl-audit-store create secret generic audit-store --from-file=s3.json=/dev/stdin --dry-run=client -o yaml | $k apply -f - >/dev/null
+          $k --namespace=mecatl-audit-store create secret generic audit-store-admin --from-env-file="$creds/admin.env" --dry-run=client -o yaml | $k apply -f - >/dev/null
+          $k apply -f {{.DEMO_DIR}}/audit-store.yaml
+          $k --namespace=mecatl-audit-store rollout status deployment/audit-store --timeout=180s
+      - task: image-load
+      - cmd: |
+          set -eu
+          k='{{.K}}'
+          $k --namespace=mecatl-audit-store delete job setup-buckets --ignore-not-found
+          $k apply -f {{.DEMO_DIR}}/setup-buckets-job.yaml
+          if ! $k --namespace=mecatl-audit-store wait --for=condition=complete job/setup-buckets --timeout=180s; then
+            $k --namespace=mecatl-audit-store logs job/setup-buckets --tail=50 >&2 || true
+            exit 1
+          fi
+      - cmd: |
+          set -eu
+          k='{{.K}}'
+          $k apply -f deploy/mecak8s-audit-collector/collector.yaml
+          $k apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
+          $k --namespace=mecatl-audit create secret generic mecatl-audit-collector-store --from-env-file={{.CREDS}}/collector.env --dry-run=client -o yaml | $k apply -f - >/dev/null
+          $k apply -f {{.DEMO_DIR}}/collector-demo.yaml
+          $k --namespace=mecatl-audit rollout status daemonset/mecatl-audit-collector --timeout=180s
+          echo 'Secrets present: audit-store audit-store-admin mecatl-audit-collector-store (values not printed)'
+
+  observe-apply:
+    desc: Apply lineageview and Grafana (dashboard from grafana/dashboard.json) and wait for both
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          set -eu
+          [ -f {{.CREDS}}/investigator.env ] || { echo 'no store credentials; run task agent-identity-demo:audit-apply first' >&2; exit 1; }
+          k='{{.K}} --namespace=agent-identity-demo'
+          {{.K}} apply -f {{.DEMO_DIR}}/namespaces.yaml
+          $k create secret generic lineageview-store --from-env-file={{.CREDS}}/investigator.env --dry-run=client -o yaml | $k apply -f - >/dev/null
+          $k create configmap grafana-dashboard --from-file=dashboard.json={{.DEMO_DIR}}/grafana/dashboard.json --dry-run=client -o yaml | $k apply -f -
+          $k apply -f {{.DEMO_DIR}}/observe.yaml
+          $k rollout status deployment/lineageview --timeout=180s
+          # Grafana downloads the Infinity plugin before it starts.
+          $k rollout status deployment/grafana --timeout=300s
+
+  image-refresh:
+    desc: Rebuild the lineageview image, load it into mecatl-idbroker, and restart lineageview
+    cmds:
+      - task: image-load
+      - '{{.K}} --namespace=agent-identity-demo rollout restart deployment/lineageview'
+      - '{{.K}} --namespace=agent-identity-demo rollout status deployment/lineageview --timeout=180s'
+
+  open:
+    desc: Port-forward Grafana to localhost:3000 and lineageview to localhost:8080 until Ctrl-C
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          # A real sh subprocess: Task's embedded shell rejects trap signals
+          # other than EXIT.
+          sh <<'SHEOF'
+          set -u
+          k='{{.K}} --namespace=agent-identity-demo'
+          $k port-forward service/grafana 3000:3000 >/dev/null &
+          grafana=$!
+          $k port-forward service/lineageview 8080:8080 >/dev/null &
+          lineageview=$!
+          trap 'kill "$grafana" "$lineageview" 2>/dev/null' EXIT INT TERM
+          printf 'Grafana:     http://localhost:3000\nlineageview: http://localhost:8080\nCtrl-C stops both.\n'
+          wait
+          SHEOF
+
+  status:
+    desc: Show the demo's pods and how many records lineageview reads from each bucket
+    cmds:
+      - task: cluster-ready
+      - '{{.K}} get pods --namespace=mecatl-audit-store'
+      - '{{.K}} get pods --namespace=mecatl-audit'
+      - '{{.K}} get pods --namespace=agent-identity-demo'
+      - cmd: |
+          sh <<'SHEOF'
+          set -u
+          port=18089
+          {{.K}} --namespace=agent-identity-demo port-forward service/lineageview "$port:8080" >/dev/null 2>&1 &
+          pf=$!
+          trap 'kill "$pf" 2>/dev/null' EXIT INT TERM
+          i=0
+          until health=$(curl -s "http://127.0.0.1:$port/healthz" 2>/dev/null) && [ -n "$health" ]; do
+            i=$((i + 1))
+            [ "$i" -lt 20 ] || { echo 'lineageview: not reachable'; exit 0; }
+            sleep 0.5
+          done
+          printf 'lineageview /healthz: %s\n' "$health"
+          events=$(curl -s "http://127.0.0.1:$port/api/events")
+          for bucket in mecatl-audit-session mecatl-audit-standard; do
+            n=$(printf '%s' "$events" | grep -o "\"bucket\":\"$bucket\"" | wc -l | tr -d ' ')
+            printf 'records in %s: %s\n' "$bucket" "$n"
+          done
+          SHEOF
+
+  down:
+    desc: >-
+      Delete the demo's namespaces (agent-identity-demo, mecatl-audit-store,
+      mecatl-audit) and its credentials; the mecatl-idbroker cluster keeps
+      running (task mecak8s-idbroker:destroy removes everything).
+    cmds:
+      - task: cluster-ready
+      - '{{.K}} delete namespace agent-identity-demo mecatl-audit-store mecatl-audit --ignore-not-found --wait --timeout=3m'
+      - rm -rf {{.CREDS}}
+
+  login:
+    desc: Sign in with mecatui (task mecak8s-idbroker:login)
+    cmds:
+      - task: :mecak8s-idbroker:login
+
+  gateway-connect:
+    desc: Open the gateway connect link in the browser (task mecak8s-idbroker:gateway-connect)
+    cmds:
+      - task: :mecak8s-idbroker:gateway-connect
+
+  connect:
+    desc: Connect mecatui (task mecak8s-idbroker:connect)
+    cmds:
+      - task: :mecak8s-idbroker:connect
+
+  # image-load builds lineageview with ko and loads it into the Kind node, as
+  # the profile's image-load does for mecak8s.
+  image-load:
+    internal: true
+    preconditions:
+      - sh: command -v ko >/dev/null 2>&1
+        msg: ko is required
+    cmds:
+      - task: cluster-ready
+      - cmd: |
+          set -eu
+          runtime=docker
+          [ "${KIND_EXPERIMENTAL_PROVIDER:-}" != podman ] || runtime=podman
+          command -v "$runtime" >/dev/null 2>&1 || { echo "$runtime is required"; exit 1; }
+          KO_DOCKER_REPO=ko.local/agent-identity-lineageview ko build --local --bare --tags=demo ./{{.DEMO_DIR}}/lineageview >/dev/null
+          mkdir -p {{.CREDS}}
+          archive={{.CREDS}}/lineageview.tar
+          "$runtime" save {{.IMAGE}} -o "$archive"
+          kind load image-archive "$archive" --name={{.CLUSTER}}
+          rm -f "$archive"
+
+  cluster-ready:
+    internal: true
+    preconditions:
+      - sh: command -v kind >/dev/null 2>&1
+        msg: kind is required
+      - sh: command -v kubectl >/dev/null 2>&1
+        msg: kubectl is required
+    cmds:
+      - cmd: |
+          set -eu
+          kind get clusters 2>/dev/null | grep -Fxq '{{.CLUSTER}}' || { echo "cluster {{.CLUSTER}} not found; run task agent-identity-demo:up"; exit 1; }
+          [ -f {{.KUBECONFIG}} ] || { echo "kubeconfig {{.KUBECONFIG}} not found"; exit 1; }
+          [ "$(kubectl --kubeconfig={{.KUBECONFIG}} config current-context)" = '{{.CONTEXT}}' ] || { echo "kubeconfig context mismatch"; exit 1; }

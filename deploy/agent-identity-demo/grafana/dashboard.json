@@ -1,0 +1,380 @@
+{
+  "uid": "agent-identity-audit",
+  "title": "Agent identity: audit trail",
+  "description": "Demo only: the identity broker's audit records, read from the object-locked audit buckets by lineageview.",
+  "tags": ["agent-identity-demo"],
+  "editable": false,
+  "graphTooltip": 0,
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1s",
+  "time": {"from": "now-1h", "to": "now"},
+  "timepicker": {"refresh_intervals": ["1s", "5s", "10s", "30s", "1m"]},
+  "links": [
+    {"title": "lineageview", "type": "link", "url": "http://localhost:8080/", "targetBlank": true, "icon": "external link"}
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "session",
+        "label": "Session",
+        "type": "query",
+        "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+        "query": {
+          "queryType": "infinity",
+          "refId": "variable",
+          "query": "",
+          "infinityQuery": {
+            "refId": "variable",
+            "type": "json",
+            "source": "url",
+            "parser": "backend",
+            "format": "table",
+            "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/sessions",
+            "url_options": {"method": "GET", "data": ""},
+            "root_selector": "",
+            "columns": [
+              {"selector": "session_id", "text": "__value", "type": "string"},
+              {"selector": "user_id", "text": "user_id", "type": "string"},
+              {"selector": "opened_at", "text": "opened_at", "type": "string"}
+            ],
+            "computed_columns": [
+              {"selector": "user_id + ' @ ' + opened_at", "text": "__text", "type": "string"}
+            ],
+            "filters": []
+          }
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": "All",
+        "multi": false,
+        "sort": 0,
+        "current": {"selected": true, "text": "All", "value": "$__all"},
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Records",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [{"selector": "audit_id", "text": "audit_id", "type": "string"}],
+          "summarizeExpression": "count(audit_id)",
+          "summarizeAlias": "records",
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "0", "color": {"mode": "fixed", "fixedColor": "blue"}},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^records$/", "values": false},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Tool calls allowed",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}&outcome=success",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "audit_id", "text": "audit_id", "type": "string"},
+            {"selector": "type", "text": "type", "type": "string"}
+          ],
+          "filterExpression": "type == 'mecatl_tool_decision'",
+          "summarizeExpression": "count(audit_id)",
+          "summarizeAlias": "allowed",
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "0", "color": {"mode": "fixed", "fixedColor": "green"}},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^allowed$/", "values": false},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Tool calls refused",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}&outcome=denied",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "audit_id", "text": "audit_id", "type": "string"},
+            {"selector": "type", "text": "type", "type": "string"}
+          ],
+          "filterExpression": "type == 'mecatl_tool_decision'",
+          "summarizeExpression": "count(audit_id)",
+          "summarizeAlias": "refused",
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "0", "color": {"mode": "fixed", "fixedColor": "red"}},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^refused$/", "values": false},
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Agents",
+      "description": "Distinct agent instances (agent_actor_id) with a record in range.",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "audit_id", "text": "audit_id", "type": "string"},
+            {"selector": "agent_actor_id", "text": "agent_actor_id", "type": "string"}
+          ],
+          "filterExpression": "agent_actor_id != ''",
+          "summarizeExpression": "count(audit_id)",
+          "summarizeBy": "agent_actor_id",
+          "summarizeAlias": "records",
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"noValue": "0", "color": {"mode": "fixed", "fixedColor": "purple"}},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["count"], "fields": "/^records$/", "values": false},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Refused calls",
+      "description": "Records with outcome denied. Click an operation or summary to open its lineage trail.",
+      "transformations": [
+        {"id": "organize", "options": {"indexByName": {"logged_at": 0, "type": 1, "user_id": 2, "definition": 3, "agent_actor_id": 4, "tool": 5, "summary": 6, "operation_id": 7}}}
+      ],
+      "gridPos": {"x": 0, "y": 4, "w": 24, "h": 7},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}&outcome=denied",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "logged_at", "text": "logged_at", "type": "timestamp"},
+            {"selector": "type", "text": "type", "type": "string"},
+            {"selector": "user_id", "text": "user_id", "type": "string"},
+            {"selector": "definition", "text": "definition", "type": "string"},
+            {"selector": "agent_actor_id", "text": "agent_actor_id", "type": "string"},
+            {"selector": "tool", "text": "tool", "type": "string"},
+            {"selector": "summary", "text": "summary", "type": "string"},
+            {"selector": "operation_id", "text": "operation_id", "type": "string"}
+          ],
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto"}}},
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": "^(operation_id|summary)$"},
+            "properties": [
+              {"id": "links", "value": [{"title": "Open the lineage trail", "url": "http://localhost:8080/trail?operation-id=${__data.fields.operation_id:percentencode}", "targetBlank": true}]}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "summary"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{"displayName": "logged_at", "desc": true}]
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Audit events",
+      "description": "Every record in range, newest first. Click an operation or summary to open its lineage trail.",
+      "transformations": [
+        {"id": "organize", "options": {"indexByName": {"logged_at": 0, "type": 1, "outcome": 2, "user_id": 3, "agent_actor_id": 4, "definition": 5, "tool": 6, "operation_id": 7, "summary": 8, "component": 9, "bucket": 10}}}
+      ],
+      "gridPos": {"x": 0, "y": 11, "w": 24, "h": 14},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/events?session=${session:percentencode}&from=${__from}&to=${__to}",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "logged_at", "text": "logged_at", "type": "timestamp"},
+            {"selector": "type", "text": "type", "type": "string"},
+            {"selector": "outcome", "text": "outcome", "type": "string"},
+            {"selector": "user_id", "text": "user_id", "type": "string"},
+            {"selector": "agent_actor_id", "text": "agent_actor_id", "type": "string"},
+            {"selector": "definition", "text": "definition", "type": "string"},
+            {"selector": "tool", "text": "tool", "type": "string"},
+            {"selector": "operation_id", "text": "operation_id", "type": "string"},
+            {"selector": "summary", "text": "summary", "type": "string"},
+            {"selector": "component", "text": "component", "type": "string"},
+            {"selector": "bucket", "text": "bucket", "type": "string"}
+          ],
+          "filters": []
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto"}}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "outcome"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+              {"id": "custom.width", "value": 100},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "text"}},
+              {"id": "mappings", "value": [
+                {"type": "value", "options": {
+                  "success": {"index": 0, "color": "green"},
+                  "denied": {"index": 1, "color": "red"},
+                  "error": {"index": 2, "color": "orange"},
+                  "failure": {"index": 3, "color": "orange"},
+                  "unknown": {"index": 4, "color": "grey"}
+                }}
+              ]}
+            ]
+          },
+          {
+            "matcher": {"id": "byRegexp", "options": "^(operation_id|summary)$"},
+            "properties": [
+              {"id": "links", "value": [{"title": "Open the lineage trail", "url": "http://localhost:8080/trail?operation-id=${__data.fields.operation_id:percentencode}", "targetBlank": true}]}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{"displayName": "logged_at", "desc": true}]
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Sessions",
+      "transformations": [
+        {"id": "organize", "options": {"indexByName": {"opened_at": 0, "session_id": 1, "host_session_id": 2, "user_id": 3, "owner_id": 4, "records": 5}}}
+      ],
+      "gridPos": {"x": 0, "y": 25, "w": 24, "h": 6},
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "lineageview"},
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://lineageview.agent-identity-demo.svc.cluster.local:8080/api/sessions",
+          "url_options": {"method": "GET", "data": ""},
+          "root_selector": "",
+          "columns": [
+            {"selector": "opened_at", "text": "opened_at", "type": "timestamp"},
+            {"selector": "session_id", "text": "session_id", "type": "string"},
+            {"selector": "host_session_id", "text": "host_session_id", "type": "string"},
+            {"selector": "user_id", "text": "user_id", "type": "string"},
+            {"selector": "owner_id", "text": "owner_id", "type": "string"},
+            {"selector": "records", "text": "records", "type": "number"}
+          ],
+          "filters": []
+        }
+      ],
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [{"displayName": "opened_at", "desc": true}]
+      }
+    }
+  ]
+}
