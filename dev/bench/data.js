@@ -433932,6 +433932,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796260578012,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "504b7d935d4f278ebc27934eea34ebfeed5f8f5b",
+          "message": "feat(app)!: read MCP tool names in an agent definition's tools list (#3109)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T12:28:58+02:00",
+          "tree_id": "92126e0f04a389cca800e6ee3f9803a33eb9eb14",
+          "url": "https://github.com/stacklok/mecatl/commit/504b7d935d4f278ebc27934eea34ebfeed5f8f5b"
+        },
+        "date": 1796294530946,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -625642,6 +625676,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796294526704,
+  "lastUpdate": 1796294532287,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
