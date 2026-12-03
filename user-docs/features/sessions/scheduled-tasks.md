@@ -110,7 +110,8 @@ Set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
 converts that token into the grant, so the token is spent whether or not setup
 succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
 fails, refresh your token and set the schedule up again; you don't need to
-create it again.
+create it again. If setup returns a server error, read the schedule's status
+and run setup again.
 
 Setup also names the version of the schedule its owner reviewed. Reading a
 schedule returns `setup.digest`, an opaque string that clients must not parse.
@@ -149,6 +150,10 @@ Every schedule read carries a `setup` status:
 |`expired`|The horizon has passed; set the schedule up again.|
 |`revoked`|You revoked the grant.|
 |`ended`|The identity broker ended the grant because the schedule was deleted.|
+
+A client that does not recognise a state treats the schedule as not set up for
+its owner: it offers setup and shows the state as it is, and never assumes the
+schedule is set up.
 
 Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
 `RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through

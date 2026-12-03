@@ -924,3 +924,120 @@ func TestScheduleSetupOverHTTPRequiresTheDigest(t *testing.T) {
 		t.Fatalf("current digest: status %d, want 200", code)
 	}
 }
+
+// failingSaveStore fails every Save while failSave is set. Creates and loads
+// pass through, so a schedule can be created and read while saves fail.
+type failingSaveStore struct {
+	port.ScheduleStore
+	mu       sync.Mutex
+	failSave bool
+}
+
+func (s *failingSaveStore) setFailSave(v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failSave = v
+}
+
+func (s *failingSaveStore) Save(ctx context.Context, sched port.Schedule) error {
+	s.mu.Lock()
+	fail := s.failSave
+	s.mu.Unlock()
+	if fail {
+		return errors.New("schedule store unavailable")
+	}
+	return s.ScheduleStore.Save(ctx, sched)
+}
+
+func (s *failingSaveStore) Create(ctx context.Context, sched port.Schedule) error {
+	return s.ScheduleStore.(port.ScheduleCreator).Create(ctx, sched)
+}
+
+// TestScheduleSetupStoreWriteFailureLeavesTheGrantLive pins an accepted gap:
+// setup completes at the broker, which holds the grant, and only then writes
+// the setup record to the schedule store. When that write fails, setup
+// returns an error and the grant stays live. Status reads the store first, so
+// it lags the grant: a first setup reads not_set_up, a renewal keeps the old
+// record's horizon. Setting the schedule up again writes the record and heals
+// it. The grant is not revoked on a failed save because that would stop a
+// working renewal. This stays until broker state is durable (#2563), when
+// status can come from the grant itself; a change to this behaviour must
+// update this test on purpose.
+func TestScheduleSetupStoreWriteFailureLeavesTheGrantLive(t *testing.T) {
+	newFixture := func(t *testing.T) (*setupFixture, *failingSaveStore) {
+		f := newSetupFixture(t)
+		store := &failingSaveStore{ScheduleStore: f.svc.schedMgr.schedStore}
+		f.svc.schedMgr.schedStore = store
+		return f, store
+	}
+	// grantHeld is the grant the broker holds for the schedule its last
+	// completed setup was for.
+	grantHeld := func(t *testing.T, f *setupFixture) *identitybroker.ScheduleGrantView {
+		t.Helper()
+		if len(f.broker.completes) == 0 {
+			t.Fatal("the broker completed no setup")
+		}
+		id := f.broker.completes[len(f.broker.completes)-1].ScheduleID
+		st, err := f.broker.FindSchedule(t.Context(), identitybroker.FindScheduleRequest{ScheduleID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Grant
+	}
+
+	t.Run("first setup", func(t *testing.T) {
+		f, store := newFixture(t)
+		f.create(t, "nightly")
+		digest := f.digest(t, "nightly")
+
+		store.setFailSave(true)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-1"), "nightly", digest); err == nil {
+			t.Fatal("SetUpSchedule succeeded although the setup record could not be written")
+		}
+		if len(f.broker.completes) != 1 || grantHeld(t, f) == nil {
+			t.Fatalf("broker completes = %d; want one, with the grant held", len(f.broker.completes))
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+			t.Fatalf("status after the failed save = %+v, want not_set_up", got)
+		}
+
+		store.setFailSave(false)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-2"), "nightly", digest); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp {
+			t.Fatalf("status after the retry = %+v, want set_up", got)
+		}
+	})
+
+	t.Run("renewal", func(t *testing.T) {
+		f, store := newFixture(t)
+		f.create(t, "nightly")
+		digest := f.digest(t, "nightly")
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-1"), "nightly", digest); err != nil {
+			t.Fatalf("first setup: %v", err)
+		}
+		oldHorizon := f.broker.horizon
+
+		newHorizon := oldHorizon.Add(time.Hour)
+		f.broker.horizon = newHorizon
+		store.setFailSave(true)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-2"), "nightly", digest); err == nil {
+			t.Fatal("renewal succeeded although the setup record could not be written")
+		}
+		if g := grantHeld(t, f); g == nil || !g.Horizon.Equal(newHorizon) {
+			t.Fatalf("broker grant = %+v, want the new horizon", g)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || !got.Horizon.Equal(oldHorizon) {
+			t.Fatalf("status after the failed save = %+v, want set_up with the old horizon", got)
+		}
+
+		store.setFailSave(false)
+		if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "token-3"), "nightly", digest); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if got := f.status(t, "nightly"); got.State != ScheduleSetupSetUp || !got.Horizon.Equal(newHorizon) {
+			t.Fatalf("status after the retry = %+v, want set_up with the new horizon", got)
+		}
+	})
+}
