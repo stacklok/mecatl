@@ -431,10 +431,16 @@ func (r *SessionOpenRecord) setSessionUser(s *brokerSession) {
 func (b *Broker) refuseOpen(rec *SessionOpenRecord, s *brokerSession, err error) error {
 	rec.refused(err)
 	// A refusal stores nothing, so it names no user, expiry, or replaced
-	// refresh token.
+	// refresh token. A refusal of a schedule's grant, as when its horizon
+	// passed, the schedule changed, or AS-1 revoked the grant, keeps the
+	// owner and grant record, so the end of the grant's authority is
+	// recorded with the grant record it ended.
 	rec.Kind, rec.User, rec.UserRecord, rec.HardExpiry, rec.Replaced = "", nil, "", time.Time{}, nil
-	if rec.Schedule != nil {
-		rec.Schedule = &ScheduleConsent{ScheduleID: rec.Schedule.ScheduleID, SetupID: rec.Schedule.SetupID}
+	if c := rec.Schedule; c != nil {
+		rec.Schedule = &ScheduleConsent{ScheduleID: c.ScheduleID, SetupID: c.SetupID}
+		if c.GrantRecord != "" {
+			rec.Schedule.Owner, rec.Schedule.GrantRecord = c.Owner, c.GrantRecord
+		}
 	}
 	t := b.sessions
 	t.mu.Lock()

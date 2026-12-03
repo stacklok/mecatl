@@ -112,6 +112,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		// A run repeating its open after the schedule changed would run the
 		// changed schedule on the grant set up for the old one.
 		if sc := s.schedule; sc.granted && s.SetupID == "" && sc.digest != req.Digest {
+			rec.Schedule.Owner, rec.Schedule.GrantRecord = sc.owner, sc.grantRecord
 			return s, nil, ReasonError(ReasonSetupRequired, "the schedule changed since the run's session opened; its owner must set it up again")
 		}
 		rec.Kind, rec.Schedule = OpenScheduleAlreadyOpen, s.scheduleConsent()
@@ -122,6 +123,11 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 	st := b.schedules.load(key, t.now())
 	g, err := t.scheduleGrant(st, req)
 	if err != nil {
+		// The owner's stored grant refused, as its horizon passed or the
+		// schedule changed since setup.
+		if req.SetupID == "" && st.grant != nil && st.owner == req.Owner {
+			rec.Schedule.Owner, rec.Schedule.GrantRecord = st.owner, st.grant.record
+		}
 		return nil, nil, err
 	}
 	// A broker without AS-1 sets no schedule up, so it holds no grant and

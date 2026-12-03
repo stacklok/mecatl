@@ -335,7 +335,9 @@ type SessionOpenRecord struct {
 	Replaced *ReplacedGrant
 	// Schedule is the schedule an open naming one opened the session from;
 	// nil for any other open. Facts the broker did not have, such as those
-	// of a schedule that holds no grant, are zero.
+	// of a schedule that holds no grant, are zero. A refusal names only the
+	// schedule and setup IDs, and, when it refused a grant the broker held,
+	// its Owner and GrantRecord.
 	Schedule *ScheduleConsent
 }
 

@@ -141,6 +141,10 @@ func TestScheduledRunOpensFromTheScheduleGrant(t *testing.T) {
 			// the run's session as it was.
 			_, err = openRunDigest(f.b, testSchedule, alice, editedDigest)
 			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+			f.sink.wait()
+			if last := f.sink.Opens(); *last[len(last)-1].Schedule != (identitybroker.ScheduleConsent{ScheduleID: testSchedule, Owner: alice, GrantRecord: setupRecord}) {
+				t.Fatalf("refused repeated open record %+v, want it to name the grant record it ends", last[len(last)-1].Schedule)
+			}
 			if again, err := openRun(f.b, testSchedule, alice); err != nil || !conformance.SameSession(again, s) {
 				t.Fatalf("open after the refused one = %+v, %v; want the run's session", again, err)
 			}
@@ -187,7 +191,8 @@ func TestScheduledRunToolsAreTheCallersOwn(t *testing.T) {
 
 // TestScheduledRunOpenRefusals: the broker's checks refuse a run's open in
 // the design's order without calling AS-1, and the refusal is recorded
-// naming the schedule.
+// naming the schedule and, when it refuses the owner's stored grant, the
+// owner and the grant record it ends.
 func TestScheduledRunOpenRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(t *testing.T, f *scheduleFixture)
@@ -195,6 +200,8 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 		digest  *identitybroker.ScheduleDigest // testDigest when nil
 		code    identitybroker.Code
 		reason  identitybroker.Reason
+		// endsGrant: the refusal ends the stored grant's authority.
+		endsGrant bool
 	}{
 		"another owner": {owner: identityharness.Bob, code: identitybroker.CodePermissionDenied, reason: identitybroker.ReasonOwnerMismatch},
 		"another owner and another digest": {
@@ -204,16 +211,16 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 		// The schedule changed since setup.
 		"another digest value": {
 			owner: identityharness.Alice, digest: &editedDigest,
-			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired, endsGrant: true,
 		},
 		// The run's digest was computed under another version than setup's.
 		"another digest version": {
 			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{Version: "2", Value: testDigest.Value},
-			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired, endsGrant: true,
 		},
 		"no digest": {
 			owner: identityharness.Alice, digest: &identitybroker.ScheduleDigest{},
-			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+			code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired, endsGrant: true,
 		},
 		"another owner of a deleted schedule": {
 			prepare: func(t *testing.T, f *scheduleFixture) { f.revoke(t, true) }, owner: identityharness.Bob,
@@ -229,12 +236,12 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 				// The horizon is counted one clock skew early.
 				f.clock.Set(stored.Horizon.Add(-identitybroker.ClockSkew))
 			},
-			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired,
+			owner: identityharness.Alice, code: identitybroker.CodeFailedPrecondition, reason: identitybroker.ReasonSetupRequired, endsGrant: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newScheduleFixture(t)
-			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			done := f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
 			if tc.prepare != nil {
 				tc.prepare(t, f)
 			}
@@ -251,8 +258,12 @@ func TestScheduledRunOpenRefusals(t *testing.T) {
 			wantNoSession(t, f.openFixture, runHost)
 			opens := f.sink.Opens()
 			rec := opens[len(opens)-1]
-			if rec.Reason != tc.reason || rec.Schedule == nil || *rec.Schedule != (identitybroker.ScheduleConsent{ScheduleID: testSchedule}) || rec.User != nil {
-				t.Fatalf("refusal record %+v, want the refusal naming only the schedule", rec)
+			want := identitybroker.ScheduleConsent{ScheduleID: testSchedule}
+			if tc.endsGrant {
+				want.Owner, want.GrantRecord = f.owner(identityharness.Alice), done.Record
+			}
+			if rec.Reason != tc.reason || rec.Schedule == nil || *rec.Schedule != want || rec.User != nil {
+				t.Fatalf("refusal record %+v (schedule %+v), want the refusal naming %+v", rec, rec.Schedule, want)
 			}
 		})
 	}
@@ -361,11 +372,17 @@ func TestScheduledRunOpenMapsAS1Refusals(t *testing.T) {
 	} {
 		t.Run(reason, func(t *testing.T) {
 			f := newScheduleFixture(t)
-			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			done := f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
 			f.as1.Faults.FailNextExchange(as1servertest.Fault{Error: "invalid_request", Reason: reason})
 			_, err := openRun(f.b, testSchedule, f.owner(identityharness.Alice))
 			wantError(t, err, want.code, want.reason)
 			wantNoSession(t, f.openFixture, runHost)
+			// The refusal names the grant record whose grant AS-1 refused.
+			f.sink.wait()
+			opens := f.sink.Opens()
+			if c := opens[len(opens)-1].Schedule; c == nil || c.Owner != f.owner(identityharness.Alice) || c.GrantRecord != done.Record {
+				t.Fatalf("refusal record schedule %+v, want Alice and the grant record %s", c, done.Record)
+			}
 		})
 	}
 }
