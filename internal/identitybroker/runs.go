@@ -330,7 +330,7 @@ func (t *sessionTable) describeDelegationLocked(workload Workload, req ReportDel
 	if !ok || s.workload != workload {
 		return
 	}
-	rec.Owner = s.Owner
+	rec.Owner, rec.ScheduleMark = s.Owner, s.scheduleMark()
 	rec.UserRecord, rec.User = sessionUser(s)
 	rec.PreviousRecord = t.runs.previousLocked(hostIncarnation{workload: workload, host: s.HostSessionID, incarnation: s.Incarnation}, s.ID, req.DelegationID)
 	if a, ok := t.agents[req.DelegatingAgent.Subject]; ok && a.sessionID == s.ID {

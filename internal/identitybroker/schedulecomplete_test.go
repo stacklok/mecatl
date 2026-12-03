@@ -2,6 +2,7 @@ package identitybroker_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -302,26 +303,35 @@ func TestScheduleSetupBeginRefusalIsRecorded(t *testing.T) {
 }
 
 // TestRevokeScheduleIsRecorded: a revocation records the grant record and
-// pending setup it dropped, and whether the schedule was deleted.
+// pending setup it dropped, whether the schedule was deleted, and its cause:
+// a deletion, or the owner's revocation.
 func TestRevokeScheduleIsRecorded(t *testing.T) {
-	f := newScheduleFixture(t)
-	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
-	renewal := f.mustBegin(t, identityharness.Alice)
-	stored, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
-	f.revoke(t, true)
-	f.sink.wait()
-	revs := f.sink.ScheduleRevocations()
-	if len(revs) != 1 {
-		t.Fatalf("%d revocation records, want 1", len(revs))
-	}
-	rec := revs[0]
-	if rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule || !rec.Deleted ||
-		rec.Owner != f.owner(identityharness.Alice) || rec.GrantRecord != done.Record || rec.SourceJTI == "" || rec.SourceJTI != stored.SourceJTI ||
-		rec.PendingSetup != renewal.SetupID || rec.PendingSourceJTI != pending.SourceJTI {
-		t.Fatalf("revocation record %+v, want the deletion of the stored grant %s and the pending renewal", rec, done.Record)
-	}
-	if p := rec.Subjects()[identitybroker.SubjectOwnerID].Provenance; p != identitybroker.ProvenanceFromRecord(done.Record) {
-		t.Fatalf("owner provenance %q, want the grant record", p)
+	for _, deleted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
+			f := newScheduleFixture(t)
+			done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+			renewal := f.mustBegin(t, identityharness.Alice)
+			stored, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+			f.revoke(t, deleted)
+			f.sink.wait()
+			revs := f.sink.ScheduleRevocations()
+			if len(revs) != 1 {
+				t.Fatalf("%d revocation records, want 1", len(revs))
+			}
+			cause := identitybroker.ScheduleEndOwnerRevoked
+			if deleted {
+				cause = identitybroker.ScheduleEndDeleted
+			}
+			rec := revs[0]
+			if rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule || rec.Deleted != deleted || rec.Cause != cause ||
+				rec.Owner != f.owner(identityharness.Alice) || rec.GrantRecord != done.Record || rec.SourceJTI == "" || rec.SourceJTI != stored.SourceJTI ||
+				rec.PendingSetup != renewal.SetupID || rec.PendingSourceJTI != pending.SourceJTI {
+				t.Fatalf("revocation record %+v, want the end (%s) of the stored grant %s and the pending renewal", rec, cause, done.Record)
+			}
+			if p := rec.Subjects()[identitybroker.SubjectOwnerID].Provenance; p != identitybroker.ProvenanceFromRecord(done.Record) {
+				t.Fatalf("owner provenance %q, want the grant record", p)
+			}
+		})
 	}
 }
 
@@ -337,20 +347,23 @@ func TestDroppedSetupIsRecorded(t *testing.T) {
 			t.Fatalf("CancelScheduleSetup: %v", err)
 		}
 	}
-	for name, drop := range map[string]func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup){
-		"cancelled": func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
+	for name, tc := range map[string]struct {
+		drop  func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup)
+		cause identitybroker.ScheduleEndCause
+	}{
+		"cancelled": {func(t *testing.T, f *scheduleFixture, setup identitybroker.ScheduleSetup) {
 			cancel(t, f, setup.SetupID)
-		},
-		"replaced": func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
+		}, identitybroker.ScheduleEndSetupCancelled},
+		"replaced": {func(t *testing.T, f *scheduleFixture, _ identitybroker.ScheduleSetup) {
 			f.mustBegin(t, identityharness.Alice)
-		},
+		}, identitybroker.ScheduleEndSetupReplaced},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newScheduleFixture(t)
 			f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
 			renewal := f.mustBegin(t, identityharness.Alice)
 			_, pending := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
-			drop(t, f, renewal)
+			tc.drop(t, f, renewal)
 			cancel(t, f, renewal.SetupID)
 			f.sink.wait()
 			revs := f.sink.ScheduleRevocations()
@@ -358,7 +371,7 @@ func TestDroppedSetupIsRecorded(t *testing.T) {
 				t.Fatalf("%d revocation records, want 1", len(revs))
 			}
 			rec := revs[0]
-			if rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule || rec.Deleted || rec.Owner != f.owner(identityharness.Alice) ||
+			if rec.Outcome != identitybroker.OutcomeSuccess || rec.ScheduleID != testSchedule || rec.Deleted || rec.Cause != tc.cause || rec.Owner != f.owner(identityharness.Alice) ||
 				rec.GrantRecord != "" || rec.PendingSetup != renewal.SetupID || rec.PendingSourceJTI == "" || rec.PendingSourceJTI != pending.SourceJTI {
 				t.Fatalf("record %+v, want the drop of pending setup %s alone", rec, renewal.SetupID)
 			}

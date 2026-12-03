@@ -233,6 +233,8 @@ func copySchedule(s scheduleState) scheduleState {
 	return s
 }
 
+func (c copyingSchedules) expire(at time.Time) []expiredGrant { return c.m.expire(at) }
+
 func (c copyingSchedules) load(key scheduleKey, now time.Time) scheduleState {
 	return copySchedule(c.m.load(key, now))
 }

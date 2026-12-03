@@ -115,7 +115,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 		// changed schedule on the grant set up for the old one.
 		if sc := s.schedule; sc.granted && s.SetupID == "" && sc.digest != req.Digest {
 			rec.Schedule.Owner, rec.Schedule.GrantRecord = sc.owner, sc.grantRecord
-			return s, nil, ReasonError(ReasonSetupRequired, "the schedule changed since the run's session opened; its owner must set it up again")
+			return s, nil, scheduleEndError(ReasonSetupRequired, ScheduleEndChanged, "the schedule changed since the run's session opened; its owner must set it up again")
 		}
 		rec.Kind, rec.Schedule = OpenScheduleAlreadyOpen, s.scheduleConsent()
 		rec.setSessionUser(s)
@@ -195,7 +195,7 @@ func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerS
 func changedDuringOpen(after scheduleState, req OpenSessionRequest) error {
 	switch {
 	case after.ended != "":
-		return ReasonError(after.ended, "the schedule ended during the open")
+		return scheduleEndError(after.ended, endedCause(after.ended), "the schedule ended during the open")
 	case req.SetupID == "" && after.revoked:
 		return scheduleRevokedError()
 	case req.SetupID != "" && (after.pending == nil || after.pending.id != req.SetupID):
@@ -225,7 +225,7 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 		return nil, ReasonError(ReasonOwnerMismatch, "the reported owner is not the schedule's owner")
 	}
 	if st.ended != "" {
-		return nil, ReasonError(st.ended, "the schedule ended")
+		return nil, scheduleEndError(st.ended, endedCause(st.ended), "the schedule ended")
 	}
 	var g *scheduleGrant
 	switch {
@@ -234,7 +234,7 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 	case req.SetupID == "" && st.grant == nil:
 		return nil, nil
 	case req.SetupID == "" && st.grant.digest != req.Digest:
-		return nil, ReasonError(ReasonSetupRequired, "the schedule changed since setup; its owner must set it up again")
+		return nil, scheduleEndError(ReasonSetupRequired, ScheduleEndChanged, "the schedule changed since setup; its owner must set it up again")
 	case req.SetupID == "":
 		g = st.grant
 	case st.pending == nil || st.pending.id != req.SetupID:
@@ -243,7 +243,7 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 		g = &st.pending.grant
 	}
 	if t.pastHorizon(g) {
-		return nil, ReasonError(ReasonSetupRequired, "the schedule's grant has reached its horizon; its owner must renew it")
+		return nil, scheduleEndError(ReasonSetupRequired, ScheduleEndHorizonReached, "the schedule's grant has reached its horizon; its owner must renew it")
 	}
 	return g, nil
 }
@@ -251,7 +251,7 @@ func (t *sessionTable) scheduleGrant(st scheduleState, req OpenSessionRequest) (
 // scheduleRevokedError refuses a run of a schedule revoked without a
 // deletion and not set up again since.
 func scheduleRevokedError() error {
-	return ReasonError(ReasonSetupRequired, "the schedule's grants were revoked; its owner must set it up again")
+	return scheduleEndError(ReasonSetupRequired, ScheduleEndOwnerRevoked, "the schedule's grants were revoked; its owner must set it up again")
 }
 
 // pastHorizon reports whether g's horizon has passed, counted one clock skew
@@ -272,11 +272,11 @@ func scheduleExchangeError(err error, ended Reason, pastHorizon bool) error {
 	var r *ServerRefusal
 	switch {
 	case revoked(err) && ended != "":
-		return ReasonError(ended, "the schedule ended")
+		return scheduleEndError(ended, endedCause(ended), "the schedule ended")
 	case revoked(err):
-		return ReasonError(ReasonSetupRequired, "the authorization server revoked the schedule's grant; its owner must set the schedule up again")
+		return scheduleEndError(ReasonSetupRequired, ScheduleEndAS1Revoked, "the authorization server revoked the schedule's grant; its owner must set the schedule up again")
 	case pastHorizon && errors.As(err, &r) && !r.transient() && r.Reason == "grant_invalid":
-		return ReasonError(ReasonSetupRequired, "the authorization server no longer accepts the schedule's grant; its owner must renew it")
+		return scheduleEndError(ReasonSetupRequired, ScheduleEndHorizonReached, "the authorization server no longer accepts the schedule's grant; its owner must renew it")
 	}
 	return exchangeError(err, "schedule's session open")
 }

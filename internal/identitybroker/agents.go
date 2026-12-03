@@ -213,7 +213,7 @@ func (b *Broker) registrationIdentity(workload Workload, req RegisterAgentReques
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s, ok := t.byID[req.SessionID]; ok && s.workload == workload {
-		rec.SessionRecord = s.openRecord
+		rec.SessionRecord, rec.ScheduleMark = s.openRecord, s.scheduleMark()
 		rec.UserRecord, rec.User = sessionUser(s)
 	}
 	if parent, ok := t.agents[req.Parent.Subject]; ok && !req.Parent.IsZero() {

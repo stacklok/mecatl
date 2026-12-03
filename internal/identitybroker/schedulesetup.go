@@ -29,6 +29,7 @@ func (b *Broker) BeginScheduleSetup(ctx context.Context, workload Workload, req 
 	if err := checkCall(workload, req); err != nil {
 		return ScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
 	}
+	b.recordExpired()
 	setup, err := b.beginScheduleSetup(ctx, workload, req)
 	if err != nil {
 		rec := &ScheduleSetupRecord{
@@ -141,7 +142,7 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		return ScheduleSetup{}, err
 	}
 	if replaced != nil {
-		b.dropSetup(workload, req.ScheduleID, req.Owner, replaced)
+		b.dropSetup(workload, req.ScheduleID, req.Owner, replaced, ScheduleEndSetupReplaced)
 	}
 	return pendingView(req.ScheduleID, pending, renewal), nil
 }
@@ -186,6 +187,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	if err := checkCall(workload, req); err != nil {
 		return CompletedScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
 	}
+	b.recordExpired()
 	key := scheduleKey{workload: workload, id: req.ScheduleID}
 	rec := &ScheduleSetupRecord{
 		RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload,
@@ -275,6 +277,7 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 	if err := checkCall(workload, req); err != nil {
 		return err
 	}
+	b.recordExpired()
 	var cancelled *pendingSetup
 	var owner Owner
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now(), func(s *scheduleState) error {
@@ -284,18 +287,18 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 		return nil
 	})
 	if cancelled != nil {
-		b.dropSetup(workload, req.ScheduleID, owner, cancelled)
+		b.dropSetup(workload, req.ScheduleID, owner, cancelled, ScheduleEndSetupCancelled)
 	}
 	return err
 }
 
 // dropSetup records the drop of p, workload's schedule id's pending setup,
-// cancelled or replaced, whose begin converted owner's access token at AS-1,
-// not waiting for the record, and closes p's listing session.
-func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pendingSetup) {
+// cancelled or replaced as cause says, whose begin converted owner's access
+// token at AS-1, not waiting for the record, and closes p's listing session.
+func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pendingSetup, cause ScheduleEndCause) {
 	b.recordAnyway(&ScheduleRevokedRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: b.sessions.now(), Outcome: OutcomeSuccess},
-		Workload:     workload, ScheduleID: id, Owner: owner, PendingSetup: p.id, PendingSourceJTI: p.grant.sourceJTI,
+		Workload:     workload, ScheduleID: id, Cause: cause, Owner: owner, PendingSetup: p.id, PendingSourceJTI: p.grant.sourceJTI,
 	})
 	b.closeSetupSession(workload, p.id)
 }
@@ -314,10 +317,14 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 	if err := checkCall(workload, req); err != nil {
 		return err
 	}
+	b.recordExpired()
 	now := b.sessions.now()
 	rec := &ScheduleRevokedRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: now, Outcome: OutcomeSuccess},
-		Workload:     workload, ScheduleID: req.ScheduleID, Deleted: req.Deleted,
+		Workload:     workload, ScheduleID: req.ScheduleID, Deleted: req.Deleted, Cause: ScheduleEndOwnerRevoked,
+	}
+	if req.Deleted {
+		rec.Cause = ScheduleEndDeleted
 	}
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, now, func(s *scheduleState) error {
 		rec.Owner = s.owner
@@ -364,6 +371,7 @@ func (b *Broker) FindSchedule(_ context.Context, workload Workload, req FindSche
 	if err := checkCall(workload, req); err != nil {
 		return ScheduleStatus{}, err
 	}
+	b.recordExpired()
 	s := b.schedules.load(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now())
 	status := ScheduleStatus{ScheduleID: req.ScheduleID, Owner: s.owner, Ended: s.ended, Revoked: s.revoked}
 	if g := s.grant; g != nil {

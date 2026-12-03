@@ -28,6 +28,7 @@ const (
 	TypeToolReportRejected = "mecatl_tool_report_rejected"
 	TypeScheduleSetup      = "mecatl_schedule_setup"
 	TypeScheduleRevoked    = "mecatl_schedule_revoked"
+	TypeScheduleExpired    = "mecatl_schedule_expired"
 )
 
 // The AuditEvent profile every Mecatl producer records in (audit.md,
@@ -61,7 +62,7 @@ const ComponentBroker = "mecatl-broker"
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
 // *DecisionRecord, *DispatchRecord, *OutcomeRecord, *ReportRejectedRecord,
-// *ScheduleSetupRecord, or *ScheduleRevokedRecord.
+// *ScheduleSetupRecord, *ScheduleRevokedRecord, or *ScheduleExpiredRecord.
 type Record interface {
 	// Header returns what every record carries.
 	Header() RecordHeader
@@ -291,6 +292,78 @@ type ScheduleConsent struct {
 	// converted from, which joins the session to AS-1's conversion record;
 	// empty when the session was opened from no grant.
 	SourceJTI string
+	// EndCause is, on a refused open, the end of the schedule's authority
+	// that refused it; empty otherwise, as for a refusal of anything else.
+	// With GrantRecord, it records which grant ended and why.
+	EndCause ScheduleEndCause
+}
+
+// ScheduleEndCause is what ended a schedule's authority, or a pending setup's
+// grant (audit.md, "Producers": each scheduled-run end with its reason). The
+// broker's reason tells the caller what to do next and is the same for
+// several ends, ReasonSetupRequired among them; the cause tells an
+// investigator which end it was.
+type ScheduleEndCause string
+
+const (
+	// ScheduleEndHorizonReached means the schedule's grant reached its
+	// horizon; its owner renews it.
+	ScheduleEndHorizonReached ScheduleEndCause = "horizon_reached"
+	// ScheduleEndChanged means the schedule changed since setup, in a field
+	// its digest covers; its owner sets it up again.
+	ScheduleEndChanged ScheduleEndCause = "schedule_changed"
+	// ScheduleEndAS1Revoked means AS-1 reported the schedule's grant revoked
+	// and the broker recorded no reason of its own for it.
+	ScheduleEndAS1Revoked ScheduleEndCause = "as1_revoked"
+	// ScheduleEndOwnerRevoked means the schedule's grants were revoked at the
+	// broker without a deletion (RevokeSchedule), and it was not set up
+	// again since.
+	ScheduleEndOwnerRevoked ScheduleEndCause = "owner_revoked"
+	// ScheduleEndDeleted means the schedule was deleted.
+	ScheduleEndDeleted ScheduleEndCause = "deleted"
+	// ScheduleEndSetupCancelled means a pending setup was cancelled; it does
+	// not end the schedule's stored grant.
+	ScheduleEndSetupCancelled ScheduleEndCause = "setup_cancelled"
+	// ScheduleEndSetupReplaced means a new setup replaced a pending one; it
+	// does not end the schedule's stored grant.
+	ScheduleEndSetupReplaced ScheduleEndCause = "setup_replaced"
+)
+
+// endedCause returns the cause of a schedule ended with reason: a deletion
+// for ReasonScheduleEnded, the only reason the broker ends one with yet, and
+// empty for any other.
+func endedCause(reason Reason) ScheduleEndCause {
+	if reason == ReasonScheduleEnded {
+		return ScheduleEndDeleted
+	}
+	return ""
+}
+
+// ScheduleMark names the schedule a broker session was opened from, on every
+// record of the session after its open (audit.md, "AuditEvent profile"), so
+// a scheduled run's records never read as a fresh request of its owner; zero
+// for a session opened for a user, or a record that names no session.
+type ScheduleMark struct {
+	ScheduleID string
+	// SetupID marks the session as the setup's own listing session, not a
+	// run's, so a setup's records do not read as a run's; empty for a run.
+	SetupID string
+	// GrantRecord is the AuditID of the schedule's setup or renewal record
+	// the session was opened from, its current grant record then; empty for
+	// a setup's session, or a run opened while the schedule held no grant.
+	GrantRecord string
+}
+
+// scheduleMark returns the mark of s's records.
+func (s *brokerSession) scheduleMark() ScheduleMark {
+	if s.ScheduleID == "" {
+		return ScheduleMark{}
+	}
+	m := ScheduleMark{ScheduleID: s.ScheduleID, SetupID: s.SetupID}
+	if s.schedule != nil {
+		m.GrantRecord = s.schedule.grantRecord
+	}
+	return m
 }
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
@@ -340,8 +413,9 @@ type SessionOpenRecord struct {
 	// Schedule is the schedule an open naming one opened the session from;
 	// nil for any other open. Facts the broker did not have, such as those
 	// of a schedule that holds no grant, are zero. A refusal names only the
-	// schedule and setup IDs, and, when it refused a grant the broker held,
-	// its Owner and GrantRecord.
+	// schedule and setup IDs, the end of the schedule's authority that
+	// refused it, and, when it refused a grant the broker held, its Owner and
+	// GrantRecord.
 	Schedule *ScheduleConsent
 }
 
@@ -401,6 +475,7 @@ type SessionCloseRecord struct {
 	RecordHeader
 	SessionID     string
 	HostSessionID string
+	ScheduleMark
 	// Workload is the workload the session belongs to.
 	Workload Workload
 	Owner    Owner
@@ -504,6 +579,10 @@ type ScheduleRevokedRecord struct {
 	ScheduleID string
 	// Deleted reports that the schedule was deleted, so it is marked ended.
 	Deleted bool
+	// Cause is why the grants were dropped: ScheduleEndDeleted,
+	// ScheduleEndOwnerRevoked, ScheduleEndSetupCancelled, or
+	// ScheduleEndSetupReplaced.
+	Cause ScheduleEndCause
 	// Owner is the schedule's recorded owner; zero when the broker held
 	// nothing for it.
 	Owner Owner
@@ -542,6 +621,44 @@ func (r *ScheduleRevokedRecord) Subjects() Subjects {
 
 func (*ScheduleRevokedRecord) record() {}
 
+// ScheduleExpiredRecord records a schedule's stored grant reaching its
+// horizon, counted one clock skew early as a run's open counts it, so the
+// end of the schedule's authority is recorded whether or not a run comes to
+// find it (audit.md, "Producers"). The broker runs no timer: it records the
+// end at the first of its calls after the horizon that sweeps for it (an
+// open of any session, or a call on any schedule), once per grant, and not
+// for a grant a renewal replaced, a revocation dropped, or a deletion ended
+// first. It is not waited for, as a close is not.
+type ScheduleExpiredRecord struct {
+	RecordHeader
+	Workload   Workload
+	ScheduleID string
+	// Owner is the schedule's recorded owner.
+	Owner Owner
+	// GrantRecord is the setup or renewal record of the grant that reached
+	// its horizon, User that grant's user, and SourceJTI the jti of the
+	// access token it was converted from.
+	GrantRecord string
+	User        User
+	SourceJTI   string
+	// Horizon is the grant's horizon, as AS-1 granted it.
+	Horizon time.Time
+}
+
+// Header implements Record.
+func (r *ScheduleExpiredRecord) Header() RecordHeader { return r.header(TypeScheduleExpired) }
+
+// Subjects implements Record. The owner and user are the grant's, taken
+// from its record.
+func (r *ScheduleExpiredRecord) Subjects() Subjects {
+	s := Subjects{}
+	s.addUser(r.GrantRecord != "", r.User, ProvenanceFromRecord(r.GrantRecord), r.Owner)
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleExpiredRecord) record() {}
+
 // RegistrationRecord records a RegisterAgent call as a registration lineage
 // event, or a refused registration with its reason (audit.md, "Lineage";
 // credentials-and-lifecycle.md step (4), "Evidence"). Everything about the
@@ -551,6 +668,8 @@ type RegistrationRecord struct {
 	RecordHeader
 	Workload  Workload
 	SessionID string
+	// ScheduleMark is the session's, when the broker knows the session.
+	ScheduleMark
 	// SessionRecord is the AuditID of the open that created the session.
 	SessionRecord string
 	HostSessionID string
@@ -617,8 +736,10 @@ func (*RegistrationRecord) record() {}
 // identical repeat of an accepted report makes no second record.
 type DelegationRecord struct {
 	RecordHeader
-	Workload     Workload
-	SessionID    string
+	Workload  Workload
+	SessionID string
+	// ScheduleMark is the session's, when the broker knows the session.
+	ScheduleMark
 	DelegationID string
 	// DelegatingRun and DelegatingAgent delegate; DelegatingAgentID,
 	// DelegatingInstance, and DelegatingRecord are the agent's ag_

@@ -1,6 +1,7 @@
 package identitybroker
 
 import (
+	"container/heap"
 	"sync"
 	"time"
 )
@@ -114,6 +115,19 @@ type scheduleStore interface {
 	// step, and keeps the result; an error from fn keeps the state as it
 	// was and is returned.
 	update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error
+	// expire returns the stored grants whose horizon is not after at, each
+	// once, with the schedule that stores it: a grant is returned only while
+	// it is still its schedule's stored grant, so one a renewal replaced, a
+	// revocation dropped, or a deletion ended first is never returned.
+	expire(at time.Time) []expiredGrant
+}
+
+// expiredGrant is a stored grant that reached its horizon, with its
+// schedule and the schedule's recorded owner then.
+type expiredGrant struct {
+	key   scheduleKey
+	owner Owner
+	grant scheduleGrant
 }
 
 // memorySchedules is the in-memory scheduleStore. Expired pending setups and
@@ -128,6 +142,11 @@ type memorySchedules struct {
 	// marker was made, in the order made: as the clock does not run back,
 	// that is also the order they expire in.
 	pendingOrder, endedOrder []scheduleExpiry
+	// horizons holds each grant stored since the last expire past its
+	// horizon, earliest horizon first; a grant replaced or dropped stays
+	// until its horizon, when expire skips it, so it costs one entry per
+	// setup or renewal for at most AS-1's horizon cap.
+	horizons horizonHeap
 }
 
 // scheduleExpiry is a pending setup's or ended marker's expiry. A later one
@@ -162,11 +181,52 @@ func (m *memorySchedules) update(key scheduleKey, now time.Time, fn func(*schedu
 	if after.pending != nil && (before.pending == nil || after.pending.id != before.pending.id) {
 		m.pendingOrder = append(m.pendingOrder, scheduleExpiry{key: key, at: after.pending.expiresAt})
 	}
+	if g := after.grant; g != nil && (before.grant == nil || before.grant.record != g.record) {
+		heap.Push(&m.horizons, horizonEntry{key: key, record: g.record, horizon: g.horizon})
+	}
 	if after.ended != "" && !after.endedAt.Equal(before.endedAt) {
 		m.endedOrder = append(m.endedOrder, scheduleExpiry{key: key, at: after.endedAt.Add(scheduleEndedLifetime)})
 	}
 	m.storeLocked(key, after)
 	return nil
+}
+
+func (m *memorySchedules) expire(at time.Time) []expiredGrant {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var expired []expiredGrant
+	for len(m.horizons) > 0 && !m.horizons[0].horizon.After(at) {
+		e := heap.Pop(&m.horizons).(horizonEntry)
+		// A grant is known by the record that stored it, which no other
+		// grant shares; a store may hand out copies of the grant itself.
+		if s := m.states[e.key]; s.grant != nil && s.grant.record == e.record {
+			expired = append(expired, expiredGrant{key: e.key, owner: s.owner, grant: *s.grant})
+		}
+	}
+	return expired
+}
+
+// horizonEntry is a stored grant, by the record that stored it, and its
+// horizon.
+type horizonEntry struct {
+	key     scheduleKey
+	record  string
+	horizon time.Time
+}
+
+// horizonHeap orders horizonEntry values earliest horizon first, as
+// container/heap uses it.
+type horizonHeap []horizonEntry
+
+func (h horizonHeap) Len() int           { return len(h) }
+func (h horizonHeap) Less(i, j int) bool { return h[i].horizon.Before(h[j].horizon) }
+func (h horizonHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *horizonHeap) Push(x any)        { *h = append(*h, x.(horizonEntry)) }
+func (h *horizonHeap) Pop() any {
+	old := *h
+	e := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return e
 }
 
 // pruneLocked drops the pending setups and ended markers expired at now. The

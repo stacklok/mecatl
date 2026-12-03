@@ -49,25 +49,25 @@ func samples() []ib.Record {
 			Replaced: &ib.ReplacedGrant{OpenRecord: "rec_old", SourceJTI: "jti-old"},
 		},
 		&ib.SessionCloseRecord{
-			RecordHeader: h(ib.TypeSessionClose), SessionID: "bs_1", HostSessionID: "A42", Workload: wl, Owner: owner,
+			RecordHeader: h(ib.TypeSessionClose), SessionID: "bs_1", HostSessionID: "A42", ScheduleMark: runMark, Workload: wl, Owner: owner,
 			ClosingReason: ib.ReasonSessionClosed, Cause: ib.CloseRequested, SessionRecord: "rec_open", UserRecord: "rec_open", User: user,
 		},
 		&ib.RegistrationRecord{
-			RecordHeader: h(ib.TypeInstanceRegistered), Workload: wl, SessionID: "bs_1", SessionRecord: "rec_open",
+			RecordHeader: h(ib.TypeInstanceRegistered), Workload: wl, SessionID: "bs_1", ScheduleMark: runMark, SessionRecord: "rec_open",
 			HostSessionID: "A42-child", Owner: owner, Incarnation: "inc-2",
 			Definition: ib.DefinitionRef{Source: "global", Name: "reviewer", Revision: "r1"},
 			Agent:      agent, AgentID: "ag_7hq2x9", New: true, Parent: parent, ParentHostSessionID: "A42", ParentRecord: "rec_reg_main",
 			CredentialExpiresAt: at.Add(time.Hour), UserRecord: "rec_open", User: user, LineageProvenance: ib.ProvenanceReportedByMecak8s,
 		},
 		&ib.DelegationRecord{
-			RecordHeader: h(ib.TypeDelegation), Workload: wl, SessionID: "bs_1", DelegationID: "D42",
+			RecordHeader: h(ib.TypeDelegation), Workload: wl, SessionID: "bs_1", ScheduleMark: runMark, DelegationID: "D42",
 			DelegatingRun: "R41", DelegatingAgent: parent, DelegatingAgentID: "ag_main01", DelegatingInstance: "inc-1",
 			DelegatingRecord: "rec_reg_main", ParentDelegationRecord: "rec_del_parent",
 			ReceivingRun: "R42", ReceivingAgent: agent, ReceivingAgentID: "ag_7hq2x9", ReceivingRecord: "rec_reg",
 			RunOwner: owner, UserRecord: "rec_open", User: user, Owner: owner, LineageProvenance: ib.ProvenanceReportedByMecak8s,
 		},
 		&ib.IDJAGRecord{
-			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
+			RecordHeader: h(ib.TypeIDJAG), SessionID: "bs_1", ScheduleMark: setupMark, Workload: wl, Agent: agent, AgentID: "ag_7hq2x9",
 			RunID: "R42", DelegationID: "D42", RunOwner: owner, Owner: owner, UserRecord: "rec_open", User: user,
 			AgentInstance: "inc-2", RegistrationRecord: "rec_reg", DelegationRecord: "rec_del",
 			OperationID: "op-pr42-001", AttemptID: "att-1", IDJAG: ib.CredentialRef{Issuer: "https://as1.example.com", ID: "jag-pr42-001"},
@@ -84,17 +84,28 @@ func samples() []ib.Record {
 				Outcome: ib.OutcomeDenied, Code: ib.CodeInvalidArgument,
 			},
 			CallReport: ib.CallReport{
-				Workload: wl, SessionID: "bs_1", OperationID: "op-pr42-001", AttemptID: "att-1",
+				Workload: wl, SessionID: "bs_1", ScheduleMark: runMark, OperationID: "op-pr42-001", AttemptID: "att-1",
 				Mismatch: ib.MismatchOutcomeNotInSet, ReportProvenance: ib.ProvenanceReportedByMecak8s,
 			},
 		},
 		scheduleSetup(),
 		&ib.ScheduleRevokedRecord{
-			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true,
+			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true, Cause: ib.ScheduleEndDeleted,
 			Owner: owner, GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", PendingSetup: "su_2", PendingSourceJTI: "jti-2",
+		},
+		&ib.ScheduleExpiredRecord{
+			RecordHeader: h(ib.TypeScheduleExpired), Workload: wl, ScheduleID: "sch-nightly-7", Owner: owner,
+			GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", Horizon: at.Add(7 * 24 * time.Hour),
 		},
 	}
 }
+
+// runMark marks a scheduled run's records, and setupMark a setup's listing
+// session's.
+var (
+	runMark   = ib.ScheduleMark{ScheduleID: "sch-nightly-7", GrantRecord: "rec_renewal"}
+	setupMark = ib.ScheduleMark{ScheduleID: "sch-nightly-7", SetupID: "su_1"}
+)
 
 // scheduleSetup returns a renewal record of a schedule, every field set.
 func scheduleSetup() *ib.ScheduleSetupRecord {
@@ -111,7 +122,7 @@ func scheduleSetup() *ib.ScheduleSetupRecord {
 func report() ib.CallReport {
 	dec := decision()
 	return ib.CallReport{
-		Workload: wl, SessionID: "bs_1", OperationID: "op-pr42-001", AttemptID: "att-1",
+		Workload: wl, SessionID: "bs_1", ScheduleMark: dec.ScheduleMark, OperationID: "op-pr42-001", AttemptID: "att-1",
 		DecisionRecord: dec.AuditID, DecisionSubjects: dec.Subjects(),
 		CallTarget: ib.CallTarget{
 			Method: dec.Method, Server: dec.Server, Tool: dec.Tool, RunID: dec.RunID,
@@ -132,7 +143,7 @@ func dispatch() *ib.DispatchRecord {
 func decision() *ib.DecisionRecord {
 	return &ib.DecisionRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_decision", Type: ib.TypeToolDecision, At: at, Outcome: ib.OutcomeSuccess},
-		SessionID:    "bs_1", ScheduleID: "sch-nightly-7", SetupID: "su_1", Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
+		SessionID:    "bs_1", ScheduleMark: runMark, Workload: wl, Owner: owner, OwnerVerified: true, UserRecord: "rec_open", User: user,
 		Agent: agent, AgentID: "ag_7hq2x9", AgentInstance: "inc-2", RegistrationRecord: "rec_reg",
 		RunID: "R42", DelegationID: "D42", DelegationRecord: "rec_del", RunOwner: owner,
 		OperationID: "op-pr42-001", AttemptID: "att-1", Method: "tools/call", Server: "github", Tool: "pull_request_read",
@@ -401,6 +412,7 @@ func TestOutcomesOutsideTheTypesSetAreRejected(t *testing.T) {
 		ib.TypeToolOutcome:        {ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown},
 		ib.TypeToolReportRejected: {ib.OutcomeDenied},
 		ib.TypeScheduleRevoked:    {ib.OutcomeSuccess},
+		ib.TypeScheduleExpired:    {ib.OutcomeSuccess},
 	}
 	for _, rec := range samples() {
 		allowed, ok := sets[rec.Header().Type]
@@ -449,22 +461,25 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 		r.Outcome = o
 	case *ib.ScheduleRevokedRecord:
 		r.Outcome = o
+	case *ib.ScheduleExpiredRecord:
+		r.Outcome = o
 	}
 }
 
 // dataKeys are the keys each type's Data may hold, and Target's keys.
 var dataKeys = map[string][]string{
 	ib.TypeSessionOpen:        {"version", "code", "reason", "session_id", "host_session_id", "incarnation", "new_session", "session_record", "kind", "token_presented", "source_jti", "hard_expiry", "replaced", "schedule"},
-	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "closing_reason", "cause", "session_record"},
-	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "new", "moved", "credential_expires_at", "lineage"},
-	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "lineage"},
+	ib.TypeSessionClose:       {"version", "code", "reason", "session_id", "host_session_id", "schedule", "closing_reason", "cause", "session_record"},
+	ib.TypeInstanceRegistered: {"version", "code", "reason", "session_id", "schedule", "new", "moved", "credential_expires_at", "lineage"},
+	ib.TypeDelegation:         {"version", "code", "reason", "session_id", "schedule", "lineage"},
 	ib.TypeIDJAG:              {"version", "code", "reason", "session_id", "schedule", "id_jag", "expires_at", "lineage"},
 	ib.TypeToolDecision:       {"version", "code", "reason", "session_id", "schedule", "rejected_attempt_id", "arguments_sha256", "ceiling_evaluated", "ceiling", "id_jag", "gateway_token", "gateway_token_unreferenced", "call_entry_check", "lineage", "transcript_point"},
-	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage"},
-	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
-	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "mismatch", "provenance"},
+	ib.TypeToolDispatch:       {"version", "code", "reason", "session_id", "schedule", "decision_record", "mismatch", "cause", "provenance", "lineage"},
+	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "schedule", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
+	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "schedule", "mismatch", "provenance"},
 	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
-	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "grant_record", "source_jti", "pending_setup_id", "pending_source_jti"},
+	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "cause", "grant_record", "source_jti", "pending_setup_id", "pending_source_jti"},
+	ib.TypeScheduleExpired:    {"version", "code", "reason", "schedule_id", "grant_record", "source_jti", "horizon"},
 }
 
 // targetTypes are the types whose events may carry a Target.
@@ -481,7 +496,7 @@ var (
 		ib.TypeSessionOpen: userKeys, ib.TypeSessionClose: userKeys, ib.TypeInstanceRegistered: agentKeys,
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
 		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
-		ib.TypeScheduleSetup: userKeys, ib.TypeScheduleRevoked: userKeys,
+		ib.TypeScheduleSetup: userKeys, ib.TypeScheduleRevoked: userKeys, ib.TypeScheduleExpired: userKeys,
 	}
 	lineageKeys = map[string][]string{
 		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "stand_in_parent", "previous_record"},
@@ -582,26 +597,26 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 	}
 }
 
-// TestCallRecordsMarkTheirSchedule pins a decision's and an ID-JAG's Data in
-// a session opened from a schedule: they name the schedule and mark whether
-// the session is a setup's listing, so a setup's calls do not read as a
-// run's; a session opened for a user names none.
-func TestCallRecordsMarkTheirSchedule(t *testing.T) {
+// TestSessionRecordsMarkTheirSchedule pins the Data of every record of a
+// session opened from a schedule after its open: each names the schedule,
+// marks whether the session is a setup's listing, so a setup's records do not
+// read as a run's, and names the grant record the session was opened from; a
+// session opened for a user names none.
+func TestSessionRecordsMarkTheirSchedule(t *testing.T) {
 	for _, tc := range []struct {
-		scheduleID, setupID string
-		want                map[string]any
+		mark ib.ScheduleMark
+		want map[string]any
 	}{
-		{"sch-nightly-7", "su_1", map[string]any{"schedule_id": "sch-nightly-7", "setup": true, "setup_id": "su_1"}},
-		{"sch-nightly-7", "", map[string]any{"schedule_id": "sch-nightly-7", "setup": false}},
-		{"", "", nil},
+		{setupMark, map[string]any{"schedule_id": "sch-nightly-7", "setup": true, "setup_id": "su_1"}},
+		{runMark, map[string]any{"schedule_id": "sch-nightly-7", "setup": false, "grant_record": "rec_renewal"}},
+		{ib.ScheduleMark{}, nil},
 	} {
-		d := decision()
-		d.ScheduleID, d.SetupID = tc.scheduleID, tc.setupID
-		jag := &ib.IDJAGRecord{
-			RecordHeader: ib.RecordHeader{AuditID: "rec_jag", Type: ib.TypeIDJAG, At: at, Outcome: ib.OutcomeSuccess},
-			SessionID:    "bs_1", ScheduleID: tc.scheduleID, SetupID: tc.setupID, Workload: wl, RunOwner: owner, Owner: owner,
-		}
-		for _, rec := range []ib.Record{d, jag} {
+		var marked int
+		for _, rec := range samples() {
+			if !withMark(rec, tc.mark) {
+				continue
+			}
+			marked++
 			ev, err := auditsink.Event(rec, origin)
 			if err != nil {
 				t.Fatal(err)
@@ -615,6 +630,89 @@ func TestCallRecordsMarkTheirSchedule(t *testing.T) {
 			if !maps.Equal(data.Schedule, tc.want) {
 				t.Errorf("%s schedule = %v, want %v", rec.Header().Type, data.Schedule, tc.want)
 			}
+		}
+		// Every type but the open, which carries the consent facts, and the
+		// schedule's own records.
+		if want := len(profileTypes()) - 4; marked != want {
+			t.Fatalf("marked %d record types, want %d", marked, want)
+		}
+	}
+}
+
+// withMark sets rec's schedule mark, and reports whether its type has one.
+func withMark(rec ib.Record, m ib.ScheduleMark) bool {
+	switch r := rec.(type) {
+	case *ib.SessionCloseRecord:
+		r.ScheduleMark = m
+	case *ib.RegistrationRecord:
+		r.ScheduleMark = m
+	case *ib.DelegationRecord:
+		r.ScheduleMark = m
+	case *ib.IDJAGRecord:
+		r.ScheduleMark = m
+	case *ib.DecisionRecord:
+		r.ScheduleMark = m
+	case *ib.DispatchRecord:
+		r.ScheduleMark = m
+	case *ib.OutcomeRecord:
+		r.ScheduleMark = m
+	case *ib.ReportRejectedRecord:
+		r.ScheduleMark = m
+	default:
+		return false
+	}
+	return true
+}
+
+// profileTypes returns the type of each sample.
+func profileTypes() []string {
+	var types []string
+	for _, rec := range samples() {
+		types = append(types, rec.Header().Type)
+	}
+	return types
+}
+
+// TestScheduleEndsCarryTheirCause pins how the ends of a schedule's
+// authority read: a refused open names the end that refused it with the
+// grant record it ended, a revocation names its cause, and a grant reaching
+// its horizon names the grant and the horizon.
+func TestScheduleEndsCarryTheirCause(t *testing.T) {
+	refused := &ib.SessionOpenRecord{
+		RecordHeader: ib.RecordHeader{
+			AuditID: "rec_refused", Type: ib.TypeSessionOpen, At: at,
+			Outcome: ib.OutcomeDenied, Code: ib.CodeFailedPrecondition, Reason: ib.ReasonSetupRequired,
+		},
+		Workload: wl, HostSessionID: "A57", Incarnation: "inc-1", ReportedOwner: owner,
+		Schedule: &ib.ScheduleConsent{ScheduleID: "sch-nightly-7", Owner: owner, GrantRecord: "rec_renewal", EndCause: ib.ScheduleEndHorizonReached},
+	}
+	revoked := &ib.ScheduleRevokedRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_revoked", Type: ib.TypeScheduleRevoked, At: at, Outcome: ib.OutcomeSuccess},
+		Workload:     wl, ScheduleID: "sch-nightly-7", Cause: ib.ScheduleEndOwnerRevoked, Owner: owner, GrantRecord: "rec_renewal", User: user,
+	}
+	expired := &ib.ScheduleExpiredRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_expired", Type: ib.TypeScheduleExpired, At: at, Outcome: ib.OutcomeSuccess},
+		Workload:     wl, ScheduleID: "sch-nightly-7", Owner: owner, GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", Horizon: at,
+	}
+	for _, tc := range []struct {
+		rec  ib.Record
+		want string
+	}{
+		{refused, `"schedule":{"schedule_id":"sch-nightly-7","setup":false,"owner_iss":"https://idp.example.com","owner_id":"alice-204","grant_record":"rec_renewal","end_cause":"horizon_reached"}`},
+		{revoked, `"schedule_id":"sch-nightly-7","deleted":false,"cause":"owner_revoked","grant_record":"rec_renewal"`},
+		{expired, `"schedule_id":"sch-nightly-7","grant_record":"rec_renewal","source_jti":"jti-1","horizon":"2026-11-28T08:30:00.000000123Z"`},
+	} {
+		ev, err := auditsink.Event(tc.rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(*ev.Data), tc.want) {
+			t.Errorf("%s Data %s, want it to hold %s", tc.rec.Header().Type, *ev.Data, tc.want)
+		}
+		// The owner and user are the grant record's, never verified anew.
+		prov := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string)
+		if tc.rec != refused && prov[ib.SubjectUserID] != "record:rec_renewal" {
+			t.Errorf("%s user provenance %q, want the grant record", tc.rec.Header().Type, prov[ib.SubjectUserID])
 		}
 	}
 }

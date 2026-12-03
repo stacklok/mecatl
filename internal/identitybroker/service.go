@@ -150,7 +150,11 @@ type Service interface {
 	// CodeFailedPrecondition. AS-1's revocation
 	// of the grant fails with ReasonScheduleEnded after a deletion and
 	// ReasonSetupRequired otherwise, as does a grant AS-1 no longer accepts
-	// once its horizon has passed; other failures are as for an access token. A run's open whose
+	// once its horizon has passed; other failures are as for an access token.
+	// Each refusal by an end of the schedule's authority also names that end
+	// in Error.ScheduleEnd (horizon reached, schedule changed, revoked at
+	// AS-1 or at the broker, deleted), which its record carries, since one
+	// reason covers several of them. A run's open whose
 	// record is not accepted is tried once more, then fails with
 	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)

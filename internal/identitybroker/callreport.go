@@ -60,8 +60,10 @@ type CallTarget struct {
 // client observed what it reports, so it can be later than the gateway's
 // record of the same call.
 type CallReport struct {
-	Workload    Workload
-	SessionID   string
+	Workload  Workload
+	SessionID string
+	// ScheduleMark is the session's, when the broker knows the session.
+	ScheduleMark
 	OperationID string
 	AttemptID   string
 	// DecisionRecord is the AuditID of the decision that issued the attempt
@@ -345,7 +347,7 @@ func (b *Broker) ReportCall(_ context.Context, workload Workload, req ReportCall
 	s, _ := t.callSessionLocked(workload, req.SessionID)
 	var a *reportedAttempt
 	if s != nil {
-		report.Owner = s.Owner
+		report.Owner, report.ScheduleMark = s.Owner, s.scheduleMark()
 		a = t.reports.lookupLocked(s.ID, req.AttemptID)
 	}
 	switch {
@@ -427,6 +429,14 @@ func (b *Broker) refuseReport(workload Workload, req ReportCallRequest, err erro
 	}
 	if requireIDs("broker session", req.SessionID, "operation", req.OperationID, "attempt", req.AttemptID) == nil {
 		rec.SessionID, rec.OperationID, rec.AttemptID = req.SessionID, req.OperationID, req.AttemptID
+		// A session of the calling workload the broker still knows marks
+		// the refusal with its schedule, as its other reports are.
+		t := b.sessions
+		t.mu.Lock()
+		if s, ok := t.byID[req.SessionID]; ok && s.workload == workload {
+			rec.ScheduleMark = s.scheduleMark()
+		}
+		t.mu.Unlock()
 	}
 	// The workload is checked first, so only a valid workload's refusal
 	// names the request's values as its cause.
