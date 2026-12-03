@@ -119,8 +119,9 @@ func scheduleBrokerKey(sched port.Schedule) (string, identitybroker.ScheduleDige
 // scheduledRunFor returns the run tracked for sess, nil for a session that
 // is not scheduled. A scheduled session runs only as a fire's run, which the
 // fire tracks before it creates the session, so one with no run tracked
-// fails closed: opening its broker session without the schedule would act
-// without the schedule's checks.
+// fails closed (ErrFailedPrecondition): opening its broker session without
+// the schedule would act without the schedule's checks. That is the case of
+// a scheduled run resumed after its fire ended, as after a restart.
 func (s *Service) scheduledRunFor(sess *session.Session) (*ScheduledRun, error) {
 	if sess.Kind != session.SessionKindScheduled {
 		return nil, nil
@@ -128,7 +129,7 @@ func (s *Service) scheduledRunFor(sess *session.Session) (*ScheduledRun, error) 
 	if run := s.scheduledRuns.get(sess.ID); run != nil {
 		return run, nil
 	}
-	return nil, fmt.Errorf("%w: scheduled session %q has no run in flight", ErrInternal, sess.ID)
+	return nil, fmt.Errorf("%w: scheduled session %q runs only within its schedule's fire, which ended; fire the schedule again", ErrFailedPrecondition, sess.ID)
 }
 
 // request names run's schedule, digest, and trigger in req.

@@ -160,8 +160,9 @@ acted on:
 |`needs_owner_action`|The run did not start. The schedule needs setup again: it changed since setup, its horizon passed, its grant was revoked, or the identity broker no longer holds the grant. `err` says why. Set the schedule up again.|
 |`schedule_ended`|The run did not start because the schedule was deleted.|
 
-A run that does not start fails its fire, and a manual fire of it returns `412`.
-An earlier grant never authorizes a changed schedule's run.
+A run that does not start fails its fire. A manual fire of it returns `412` for
+`needs_owner_action` and `404` for `schedule_ended`. An earlier grant never
+authorizes a changed schedule's run.
 
 ## Manage schedules in Studio
 

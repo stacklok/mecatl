@@ -237,8 +237,8 @@ func TestScheduledSessionWithoutARunDoesNotOpen(t *testing.T) {
 	llm := mockllm.New(mockllm.TextTurn("must not run"))
 	svc := newIdentityBrokerService(t, broker, llm)
 	sess := createScheduledSession(t.Context(), t, svc, "fire-untracked")
-	if err := runScheduled(t.Context(), svc, sess.ID); !errors.Is(err, server.ErrInternal) {
-		t.Fatalf("run = %v, want %v", err, server.ErrInternal)
+	if err := runScheduled(t.Context(), svc, sess.ID); !errors.Is(err, server.ErrFailedPrecondition) {
+		t.Fatalf("run = %v, want %v", err, server.ErrFailedPrecondition)
 	}
 	if n := broker.openCount(); n != 0 || llm.Calls() != 0 {
 		t.Fatalf("opens = %d, model turns = %d; want neither", n, llm.Calls())
