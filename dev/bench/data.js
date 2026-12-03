@@ -437154,6 +437154,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796320666121,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e5ef5dc4f4addaf7b50d13235bb9269ad9b684ee",
+          "message": "feat(server): set up, renew and revoke schedule grants through the API (#3118)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>\nCo-authored-by: Jakub Hrozek <jakub.hrozek@posteo.se>",
+          "timestamp": "2026-12-03T17:52:52-05:00",
+          "tree_id": "ec8a2b434998a9ee713ae5fe0bd4d8abcefc3cac",
+          "url": "https://github.com/stacklok/mecatl/commit/e5ef5dc4f4addaf7b50d13235bb9269ad9b684ee"
+        },
+        "date": 1796339170911,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -630241,6 +630275,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796339165752,
+  "lastUpdate": 1796339171828,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
