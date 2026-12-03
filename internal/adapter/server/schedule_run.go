@@ -15,14 +15,18 @@ import (
 // session open"): each run of a schedule, timer or manual, opens its broker
 // session from the schedule's grant, naming the schedule and its digest as
 // the run fires it, and closes it when the run ends (EndScheduledRun). The
-// broker checks the owner and digest and exchanges the grant; a schedule it
-// holds no grant for opens without one, and its run has no gateway tools. A
-// schedule the store records as set up whose grant the broker no longer
-// holds, as after a restart, does not run: mecak8s refuses it as
-// setup_required rather than run it without its gateway tools.
+// broker checks that the run's owner, the schedule's captured owner, is the
+// owner recorded with the grant, checks the digest, and exchanges the grant;
+// a schedule it holds no grant for opens without one, and its run's gateway
+// calls fail with no_grant. A schedule the store records as set up whose
+// grant the broker no longer holds, as after a restart, does not run: mecak8s
+// refuses it as needing owner action, the design's setup_required, rather
+// than run it without its gateway tools.
 
 // ScheduledRun is a scheduled fire's run on the Service, from
-// BeginScheduledRun until End. Its methods are safe for concurrent use.
+// BeginScheduledRun until End, which stops tracking it; EndScheduledRun,
+// which the fire calls before End, closes its broker session. Its methods
+// are safe for concurrent use.
 type ScheduledRun struct {
 	svc *Service
 	id  session.SessionID
@@ -40,11 +44,6 @@ type ScheduledRun struct {
 	setUp bool
 
 	mu sync.Mutex
-	// granted reports that the run's broker session opened from the
-	// schedule's grant, and owner is then the owner the broker recorded
-	// with it.
-	granted bool
-	owner   identitybroker.Owner
 	// authority is what the fire record reports (Authority).
 	authority port.FireAuthority
 }
@@ -56,9 +55,9 @@ type ScheduledRun struct {
 // digest covers it. manual reports a run started by hand rather than by the
 // schedule's timer. Without an identity broker it tracks nothing. The
 // caller ends the run with End once the fire returns, after
-// EndScheduledRun. A schedule set up under a digest version this server
-// does not compute fails with ErrScheduleNeedsOwnerAction, and the run
-// returned with it, which is not tracked, reports so.
+// EndScheduledRun. On an error it returns a run that is not tracked and
+// reports the fire's authority: a schedule set up under a digest version
+// this server does not compute fails with ErrScheduleNeedsOwnerAction.
 func (s *Service) BeginScheduledRun(id session.SessionID, sched port.Schedule, manual bool) (*ScheduledRun, error) {
 	run := &ScheduledRun{svc: s, id: id}
 	if s.cfg.IdentityBroker == nil {
@@ -79,12 +78,14 @@ func (s *Service) BeginScheduledRun(id session.SessionID, sched port.Schedule, m
 	}
 	run.setUp = sched.Spec.Setup.Digest != "" || sched.Spec.Setup.Revoked
 	if !s.scheduledRuns.add(id, run) {
-		return nil, fmt.Errorf("%w: a scheduled run of session %q is already in flight", ErrInternal, id)
+		run.tracked = false
+		return run, fmt.Errorf("%w: a scheduled run of session %q is already in flight", ErrInternal, id)
 	}
 	return run, nil
 }
 
-// End stops tracking the run. It is safe to call more than once.
+// End stops tracking the run; EndScheduledRun closes its broker session. It
+// is safe to call more than once.
 func (r *ScheduledRun) End() {
 	if r.tracked {
 		r.svc.scheduledRuns.remove(r.id, r)
@@ -132,18 +133,41 @@ func (s *Service) scheduledRunFor(sess *session.Session) (*ScheduledRun, error) 
 	return nil, fmt.Errorf("%w: scheduled session %q runs only within its schedule's fire, which ended; fire the schedule again", ErrFailedPrecondition, sess.ID)
 }
 
-// request names run's schedule, digest, and trigger in req.
+// request names run's schedule, digest, and trigger in req. A nil run, a
+// session that is not scheduled, names none.
 func (r *ScheduledRun) request(req *identitybroker.OpenSessionRequest) {
+	if r == nil {
+		return
+	}
 	req.ScheduleID, req.Digest, req.Trigger = r.scheduleID, r.digest, r.trigger
 }
 
-// admit takes opened, the run's broker session, for the run. A session
-// opened from the schedule's grant lists the grant's tools; one opened
-// without a grant does not. A schedule the store records as set up, or
-// revoked, whose grant the broker no longer holds lost it, as when the
-// broker restarted: its run does not start (ErrScheduleNeedsOwnerAction),
-// rather than run without its gateway tools.
-func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session) error {
+// owns reports whether open, a broker session of the run's host session, is
+// the run's own: one opened from its schedule. Any is a nil run's.
+func (r *ScheduledRun) owns(open identitybroker.Session) bool {
+	return r == nil || open.ScheduleID == r.scheduleID
+}
+
+// admit takes opened, the run's broker session opened for owner, the
+// schedule's captured owner, for the run. A session opened under another
+// owner is refused as a pairing bug (ErrIdentityBrokerSessionRefused), so
+// the run's owner, its session's, is always the one the broker checked
+// against the grant's. A session opened from the schedule's grant lists the
+// grant's tools; one opened without a grant does not. A schedule the store
+// records as set up, or revoked, whose grant the broker no longer holds lost
+// it, as when the broker restarted: its run does not start
+// (ErrScheduleNeedsOwnerAction), rather than run without its gateway tools.
+//
+// A nil run, a session that is not scheduled, admits any.
+func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session, owner identitybroker.Owner) error {
+	if r == nil {
+		return nil
+	}
+	if opened.Owner != owner {
+		r.svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelError, "scheduled run refused: the identity broker opened its session for another owner",
+			"session", string(r.id), "broker_session", opened.ID, "schedule", r.scheduleID)
+		return fmt.Errorf("%w: the identity broker opened the scheduled run's session for another owner", ErrIdentityBrokerSessionRefused)
+	}
 	granted := opened.Tools != nil
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -153,10 +177,9 @@ func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session)
 			"session", string(r.id), "broker_session", opened.ID, "schedule", r.scheduleID)
 		return fmt.Errorf("%w: the identity broker no longer holds the schedule's grant; its owner must set it up again", ErrScheduleNeedsOwnerAction)
 	}
-	r.granted, r.owner = granted, opened.Owner
 	r.authority = port.FireAuthorityNoGrant
 	if granted {
-		r.authority = port.FireAuthorityGrant
+		r.authority = port.FireAuthorityScheduleGrant
 	}
 	return nil
 }
@@ -189,27 +212,14 @@ func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 	return mapped
 }
 
-// scheduledRunOwner returns the owner of a run of sess, a scheduled session: the
-// owner the broker recorded with the schedule's grant, which it checked
-// equals the schedule's captured owner, sess.Owner, before opening the run's
-// session from the grant. A run opened without a grant, or on a Service
-// without an identity broker, runs under the schedule's captured owner, so
-// its gateway calls fail at the broker with no_grant.
-func (s *Service) scheduledRunOwner(sess *session.Session) *session.Principal {
-	run := s.scheduledRuns.get(sess.ID)
-	if run == nil {
-		return sess.Owner
+// sessionOpenFailure maps the broker's refusal to open host's broker
+// session: as run's (ScheduledRun.openFailure) for a scheduled run, and as
+// any session's (Service.openFailure) otherwise.
+func (s *Service) sessionOpenFailure(ctx context.Context, run *ScheduledRun, host string, owner identitybroker.Owner, err error) error {
+	if run != nil {
+		return run.openFailure(ctx, err)
 	}
-	run.mu.Lock()
-	granted, owner := run.granted, run.owner
-	run.mu.Unlock()
-	if !granted {
-		return sess.Owner
-	}
-	if captured, ok := identityBrokerOwner(sess.Owner); ok && captured == owner {
-		return sess.Owner.Clone()
-	}
-	return &session.Principal{Issuer: owner.Issuer, Subject: owner.Subject, GrantType: session.GrantTypeClientCredentials}
+	return s.openFailure(ctx, host, owner, err)
 }
 
 // scheduledRunRegistry holds the scheduled runs in flight, by session. The

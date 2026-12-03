@@ -136,19 +136,15 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 		// the old schedule on its own grant or not at all. Its fire record
 		// says what the run acted on, or why it did not start.
 		scheduledRun, err := svc.BeginScheduledRun(session.SessionID(fireID), sched, scheduler.ManualFire(ctx))
-		if err != nil {
-			fire := fireFailed(sched, now, "", err)
-			if scheduledRun != nil {
-				fire.Authority = scheduledRun.Authority()
-			}
-			return fire, err
-		}
-		defer scheduledRun.End()
 		failed := func(sessID string, err error) (port.ScheduleFire, error) {
 			fire := fireFailed(sched, now, sessID, err)
 			fire.Authority = scheduledRun.Authority()
 			return fire, err
 		}
+		if err != nil {
+			return failed("", err)
+		}
+		defer scheduledRun.End()
 
 		placement, err := svc.ScheduleFirePlacement(runCtx, sched.Spec, session.SessionID(fireID))
 		if err != nil {

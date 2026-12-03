@@ -539,8 +539,9 @@ type ScheduleFire struct {
 	// Authority is what the fire's run acted on at the host's identity
 	// broker, or why it did not start: one of the FireAuthority values,
 	// empty when the host has no identity broker, for a fire that failed
-	// before it reached the broker, and on a record written before the field
-	// existed. A store keeps it as given.
+	// before its run's broker session opened or for a reason none of them
+	// names, and on a record written before the field existed. A store keeps
+	// it as given.
 	Authority FireAuthority
 }
 
@@ -551,16 +552,16 @@ type FireAuthority string
 
 // The authorities of a fire's run.
 const (
-	// FireAuthorityGrant is a run that acted on the grant its schedule's
-	// owner set up.
-	FireAuthorityGrant FireAuthority = "schedule_grant"
+	// FireAuthorityScheduleGrant is a run that acted on the grant its
+	// schedule's owner set up.
+	FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
 	// FireAuthorityNoGrant is a run that ran without a grant, as its
-	// schedule was never set up: it had no gateway tools.
+	// schedule was never set up: its gateway calls fail.
 	FireAuthorityNoGrant FireAuthority = "no_grant"
 	// FireAuthorityNeedsOwnerAction is a run that did not start because its
-	// schedule's owner must set it up again: it changed since setup, its
+	// schedule's owner must set it up again, as it changed since setup, its
 	// horizon passed, its grant was revoked, or the broker no longer holds
-	// it. Err names the reason.
+	// it, or sign in again. Err names the reason.
 	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
 	// FireAuthorityScheduleEnded is a run that did not start because its
 	// schedule was deleted.

@@ -181,8 +181,8 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	// A prompt edit needs setup again: the run never starts.
 	idjags := len(scheduledRunIDJAGs(t, g))
 	edit(`{"name":"nightly","prompt":"close the stale issues","trigger":{"cron":"0 0 2 1 *"},"mode":"PERMISSION_MODE_YOLO","mutating":true}`)
-	if status, body := fire(); status != http.StatusPreconditionFailed {
-		t.Fatalf("fire after a prompt edit: status %d: %s; want 412", status, body)
+	if status, body := fire(); status != http.StatusPreconditionFailed || !strings.Contains(body, `"schedule_needs_owner_action"`) {
+		t.Fatalf("fire after a prompt edit: status %d: %s; want 412, code schedule_needs_owner_action", status, body)
 	}
 	if f := lastFire(); f.Authority != "needs_owner_action" || f.Stop != "error" || f.Err == "" {
 		t.Fatalf("fire after a prompt edit = %+v, want needs owner action", f)
@@ -200,10 +200,30 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if status, body := apiCall(t, http.MethodPost, schedules+"/nightly/revoke", g.alice, ""); status != http.StatusNoContent {
 		t.Fatalf("revoke: status %d: %s", status, body)
 	}
-	if status, body := fire(); status != http.StatusPreconditionFailed || lastFire().Authority != "needs_owner_action" {
-		t.Fatalf("fire after revoking: status %d: %s; want 412 and needs owner action", status, body)
+	if status, body := fire(); status != http.StatusPreconditionFailed || !strings.Contains(body, `"schedule_needs_owner_action"`) || lastFire().Authority != "needs_owner_action" {
+		t.Fatalf("fire after revoking: status %d: %s; want 412, code schedule_needs_owner_action, and needs owner action", status, body)
 	}
 	g.wantCalendarRan(t, 4)
+
+	// Each run's open record, refused ones too, says a manual fire started
+	// it; a setup's says nothing. Close sends the records still queued.
+	g.built.Close()
+	runs := 0
+	for _, ev := range readAuditFile(t, g.auditFile) {
+		sc := ev.Data.Schedule
+		if ev.Type != identitybroker.TypeSessionOpen || sc == nil {
+			continue
+		}
+		if want := map[bool]string{true: "", false: "manual"}[sc.Setup]; sc.Trigger != want {
+			t.Errorf("open record %s (setup %v) trigger %q, want %q", ev.AuditID, sc.Setup, sc.Trigger, want)
+		}
+		if !sc.Setup {
+			runs++
+		}
+	}
+	if runs != 6 {
+		t.Errorf("%d run open records, want one for each of the 6 fires", runs)
+	}
 }
 
 // scheduledRunIDJAGs returns the claims of each ID-JAG AS-1 issued, oldest

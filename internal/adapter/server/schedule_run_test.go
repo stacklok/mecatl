@@ -124,27 +124,41 @@ func TestScheduledRunOpensFromItsSchedule(t *testing.T) {
 }
 
 // TestScheduledRunActsOnItsGrant pins that a run opened from its schedule's
-// grant reports so, and runs under the owner the broker recorded with the
-// grant rather than the one the session was created with.
+// grant reports so and runs under its schedule's owner, the owner the broker
+// checked against the grant's, and that a run whose broker session opens for
+// another owner does not start: a pairing bug, never another identity.
 func TestScheduledRunActsOnItsGrant(t *testing.T) {
-	recordedOwner := identitybroker.Owner{Issuer: brokerAlice.Issuer, Subject: "alice-as-granted"}
-	broker := grantingBroker{recordingBroker: newRecordingBroker(), granted: recordedOwner}
-	svc := newIdentityBrokerService(t, broker, mockllm.New(mockllm.TextTurn("done")))
-	run := beginScheduledRun(t, svc, "fire-granted", setUpNightly(t), false)
-	sess := createScheduledSession(t.Context(), t, svc, "fire-granted")
-	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := run.Authority(); got != port.FireAuthorityGrant {
-		t.Fatalf("authority = %q, want %q", got, port.FireAuthorityGrant)
-	}
-	saved, err := svc.GetSession(t.Context(), sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if owner := saved.RunOwner(); owner == nil || owner.Issuer != recordedOwner.Issuer || owner.Subject != recordedOwner.Subject {
-		t.Fatalf("run owner = %+v, want the owner recorded with the grant %+v", owner, recordedOwner)
-	}
+	t.Run("the schedule's owner", func(t *testing.T) {
+		svc := newIdentityBrokerService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mockllm.New(mockllm.TextTurn("done")))
+		run := beginScheduledRun(t, svc, "fire-granted", setUpNightly(t), false)
+		sess := createScheduledSession(t.Context(), t, svc, "fire-granted")
+		if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := run.Authority(); got != port.FireAuthorityScheduleGrant {
+			t.Fatalf("authority = %q, want %q", got, port.FireAuthorityScheduleGrant)
+		}
+		saved, err := svc.GetSession(t.Context(), sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner := saved.RunOwner(); owner == nil || owner.Issuer != brokerAlice.Issuer || owner.Subject != brokerAlice.Subject {
+			t.Fatalf("run owner = %+v, want the schedule's owner %+v", owner, brokerAlice)
+		}
+	})
+	t.Run("another owner", func(t *testing.T) {
+		other := identitybroker.Owner{Issuer: brokerAlice.Issuer, Subject: "mallory-1"}
+		llm := mockllm.New(mockllm.TextTurn("must not run"))
+		svc := newIdentityBrokerService(t, grantingBroker{recordingBroker: newRecordingBroker(), granted: other}, llm)
+		run := beginScheduledRun(t, svc, "fire-other-owner", setUpNightly(t), false)
+		sess := createScheduledSession(t.Context(), t, svc, "fire-other-owner")
+		if err := runScheduled(t.Context(), svc, sess.ID); !errors.Is(err, server.ErrIdentityBrokerSessionRefused) {
+			t.Fatalf("run = %v, want %v", err, server.ErrIdentityBrokerSessionRefused)
+		}
+		if run.Authority() != "" || llm.Calls() != 0 {
+			t.Fatalf("authority %q, model turns %d; want neither", run.Authority(), llm.Calls())
+		}
+	})
 }
 
 // TestScheduledRunFailsClosed pins that a run whose open the broker

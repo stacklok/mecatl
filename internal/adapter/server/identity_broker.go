@@ -164,10 +164,8 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 	if err != nil {
 		return identitybroker.Session{}, false, err
 	}
-	if run != nil {
-		run.request(&req)
-		matched = matched && open.ScheduleID == req.ScheduleID
-	}
+	run.request(&req)
+	matched = matched && run.owns(open)
 	var token identitybroker.Token
 	if mayPresent {
 		token = takeRequestAccessToken(ctx)
@@ -176,10 +174,8 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 		token = identitybroker.Token{} // taken, not presented: discarded
 	}
 	if matched && token.IsZero() {
-		if run != nil {
-			if err := run.admit(ctx, open); err != nil {
-				return identitybroker.Session{}, false, err
-			}
+		if err := run.admit(ctx, open, owner); err != nil {
+			return identitybroker.Session{}, false, err
 		}
 		return open, false, nil
 	}
@@ -200,11 +196,7 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 	req.AccessToken = token
 	opened, err := broker.OpenSession(ctx, req)
 	if err != nil {
-		if run != nil {
-			err = run.openFailure(ctx, err)
-		} else {
-			err = s.openFailure(ctx, host, owner, err)
-		}
+		err = s.sessionOpenFailure(ctx, run, host, owner, err)
 		if errors.Is(err, errBrokerSessionClosedAfterToken) {
 			return identitybroker.Session{}, false, s.closedOpenFailure(ctx, sess)
 		}
@@ -215,10 +207,8 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 		}
 		return identitybroker.Session{}, false, err
 	}
-	if run != nil {
-		if err := run.admit(ctx, opened); err != nil {
-			return identitybroker.Session{}, false, err
-		}
+	if err := run.admit(ctx, opened, owner); err != nil {
+		return identitybroker.Session{}, false, err
 	}
 	s.openRecordRefusals.succeeded(owner)
 	s.logIdentityBroker(ctx, "opened broker session", host, opened.ID)
@@ -582,7 +572,7 @@ func (s *Service) startTeamRootRun(ctx context.Context, root session.SessionID, 
 	if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
 		return runCtx, err
 	}
-	if owner, ok := identityBrokerOwner(s.newRunOwner(ctx, sess, runPurposeChat)); ok {
+	if owner, ok := identityBrokerOwner(newRunOwner(ctx, sess, runPurposeChat)); ok {
 		runCtx = agentcredential.WithRun(runCtx, agentcredential.Run{ID: newRunID(), Owner: owner})
 	}
 	return runCtx, nil

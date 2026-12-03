@@ -6194,7 +6194,7 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// this is the one mint site for a new run. The run's owner is recorded with
 	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
-	sess.BeginRunFor(runID, s.newRunOwner(ctx, sess, purpose))
+	sess.BeginRunFor(runID, newRunOwner(ctx, sess, purpose))
 	env, err = s.acquireExecution(ctx, st, sess, runID, env)
 	if err != nil {
 		return nil, err
@@ -10210,11 +10210,13 @@ func randomID() session.SessionID {
 // under the owner it started with rather than its own caller
 // (docs/drafts/agent-identity/run-owner.md: one initiator per run). A request
 // with no verified caller records no owner, so the run's gateway calls fail
-// closed. A scheduled run's owner is the owner recorded with its schedule's
-// grant (scheduledRunOwner).
-func (s *Service) newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
+// closed. A scheduled run's owner is its session's, the schedule's captured
+// owner: with an identity broker, its run's broker session opens from the
+// schedule's grant only for the owner recorded with the grant
+// (ScheduledRun.admit).
+func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
 	if purpose == runPurposeScheduler {
-		return s.scheduledRunOwner(sess)
+		return sess.Owner
 	}
 	return session.PrincipalFromContext(ctx)
 }

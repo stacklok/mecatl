@@ -91,6 +91,9 @@ type scheduleJS struct {
 	Horizon     *time.Time  `json:"horizon,omitempty"`
 	GrantRecord string      `json:"grant_record,omitempty"`
 	SourceJTI   string      `json:"source_jti,omitempty"`
+	// Trigger is what started a scheduled run, timer or manual, as mecak8s
+	// reported it.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // scheduleSetupData is a schedule's setup or renewal record. Renewal is
@@ -347,7 +350,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
 				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
 				Ceiling: sc.Ceiling, ToolList: sc.Tools, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
-				SourceJTI: sc.SourceJTI,
+				SourceJTI: sc.SourceJTI, Trigger: string(sc.Trigger),
 			}
 		}
 		v = od
