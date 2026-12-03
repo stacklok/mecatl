@@ -436438,6 +436438,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796301134724,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8b5f2f7f07441a7610dc0ad5fa388a51d6076cf",
+          "message": "docs(deploy): use a read-only GitHub App in the idbroker GitHub overlay (#3117)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-03T12:48:17Z",
+          "tree_id": "a8142fb02305675b4deb1d67df42af5daf13b1eb",
+          "url": "https://github.com/stacklok/mecatl/commit/a8b5f2f7f07441a7610dc0ad5fa388a51d6076cf"
+        },
+        "date": 1796302784680,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -629219,6 +629253,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796302781210,
+  "lastUpdate": 1796302785552,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
