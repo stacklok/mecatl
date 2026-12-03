@@ -128,8 +128,12 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if status, body := fire(); status != http.StatusCreated {
 		t.Fatalf("fire before setup: status %d: %s", status, body)
 	}
-	if f := lastFire(); f.Authority != "no_grant" || f.Stop != "end_turn" {
-		t.Fatalf("fire before setup = %+v, want a run without a grant", f)
+	ungranted := lastFire()
+	if ungranted.Authority != "no_grant" || ungranted.Stop != "end_turn" {
+		t.Fatalf("fire before setup = %+v, want a run without a grant", ungranted)
+	}
+	if res := g.toolResult(t, session.SessionID(ungranted.SessionID), "ungranted-call"); !res.IsError || !strings.Contains(res.Content, "no_grant") {
+		t.Fatalf("the ungranted call's result = %+v, want a failure for no_grant", res)
 	}
 	if n := len(scheduledRunIDJAGs(t, g)); n != 0 || len(calendar.backend.calls()) != 0 {
 		t.Fatalf("a run without a grant got %d ID-JAGs and ran %d calendar calls, want none", n, len(calendar.backend.calls()))
@@ -180,8 +184,9 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	}
 	g.wantCalendarRan(t, 3)
 
-	// A prompt edit needs setup again: the run never starts.
-	idjags := len(scheduledRunIDJAGs(t, g))
+	// A prompt edit needs setup again: the run never starts, and never
+	// reaches AS-1 for anything.
+	as1Requests := len(g.as1.Requests())
 	edit(`{"name":"nightly","prompt":"close the stale issues","trigger":{"cron":"0 0 2 1 *"},"mode":"PERMISSION_MODE_YOLO","mutating":true}`)
 	if status, body := fire(); status != http.StatusPreconditionFailed || !strings.Contains(body, `"schedule_needs_owner_action"`) {
 		t.Fatalf("fire after a prompt edit: status %d: %s; want 412, code schedule_needs_owner_action", status, body)
@@ -189,7 +194,7 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if f := lastFire(); f.Authority != "needs_owner_action" || f.Stop != "error" || f.Err == "" {
 		t.Fatalf("fire after a prompt edit = %+v, want needs owner action", f)
 	}
-	if len(scheduledRunIDJAGs(t, g)) != idjags || len(calendar.backend.calls()) != 3 {
+	if len(g.as1.Requests()) != as1Requests || len(calendar.backend.calls()) != 3 {
 		t.Fatal("a run of an edited schedule reached AS-1 or the gateway")
 	}
 	setUp()
@@ -202,8 +207,12 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if status, body := apiCall(t, http.MethodPost, schedules+"/nightly/revoke", g.alice, ""); status != http.StatusNoContent {
 		t.Fatalf("revoke: status %d: %s", status, body)
 	}
+	as1Requests = len(g.as1.Requests())
 	if status, body := fire(); status != http.StatusPreconditionFailed || !strings.Contains(body, `"schedule_needs_owner_action"`) || lastFire().Authority != "needs_owner_action" {
 		t.Fatalf("fire after revoking: status %d: %s; want 412, code schedule_needs_owner_action, and needs owner action", status, body)
+	}
+	if len(g.as1.Requests()) != as1Requests {
+		t.Fatal("a run of a revoked schedule reached AS-1")
 	}
 	g.wantCalendarRan(t, 4)
 

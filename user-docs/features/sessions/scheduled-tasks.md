@@ -166,16 +166,16 @@ offering setup; it is advertised only where setup can work.
 
 Each run of a set-up schedule, whether its trigger or a manual fire started it,
 acts on the grant at the MCP gateway as you, subagents included. In plan mode, a
-gateway tool that is not read-only asks for approval, which nobody can give
-during a scheduled run, so a schedule that calls such tools must be mutating,
-with a mode that allows them. Each fire record's `authority` says what the run
-acted on:
+gateway tool that is not read-only asks for approval. You can answer the ask
+while the fire runs; if nobody does, the fire times out at its deadline. A
+schedule that calls such tools unattended must be mutating, with a mode that
+allows them. Each fire record's `authority` says what the run acted on:
 
 |Authority|Meaning|
 |-|-|
 |`schedule_grant`|The run acted on the schedule's grant.|
 |`no_grant`|The schedule was never set up. The run ran, but its MCP gateway calls failed.|
-|`needs_owner_action`|The run did not start. Either the schedule needs setup again (it changed since setup, its horizon passed, its grant was revoked, or the identity broker no longer holds the grant), or you must sign in again. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
+|`needs_owner_action`|The run did not start because the schedule needs setup again: it changed since setup, its horizon passed, its grant was revoked (revoking your sign-in revokes it too), or the identity broker no longer holds the grant. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
 |`schedule_ended`|The run did not start because the schedule was deleted.|
 
 A run that does not start fails its fire. A manual fire of it returns `412` for
@@ -275,9 +275,10 @@ Each fire creates a top-level session. A durable store preserves its
 conversation, tool calls, usage, and terminal state. Inspect the result with
 `GetFire`, `ListFires`, the REST routes, or the `mecatui` overlay.
 
-Scheduled fires are headless: no person is available to approve a tool call. Use
-a read-leaning mode or explicitly configure the permissions and mutation posture
-the task requires.
+Scheduled fires are headless: a tool call that asks for approval waits for the
+schedule's owner to answer it, and the fire times out at its deadline if nobody
+does. Use a read-leaning mode or explicitly configure the permissions and
+mutation posture the task requires.
 
 ### Missed slots and overlap
 

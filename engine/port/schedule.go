@@ -559,9 +559,9 @@ const (
 	// schedule was never set up: its gateway calls fail.
 	FireAuthorityNoGrant FireAuthority = "no_grant"
 	// FireAuthorityNeedsOwnerAction is a run that did not start because its
-	// schedule's owner must set it up again, as it changed since setup, its
-	// horizon passed, its grant was revoked, or the broker no longer holds
-	// it, or sign in again. Err names the reason.
+	// schedule's owner must set it up again: it changed since setup, its
+	// horizon passed, its grant was revoked (as revoking the owner's sign-in
+	// does), or the broker no longer holds it. Err names the cause.
 	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
 	// FireAuthorityScheduleEnded is a run that did not start because its
 	// schedule was deleted.

@@ -823,8 +823,8 @@ type ScheduleFire struct {
 	// broker, or why it did not start: "schedule_grant" (the grant the
 	// schedule's owner set up), "no_grant" (the schedule was never set up, so
 	// the run's gateway calls fail with no_grant), "needs_owner_action" (the run
-	// did not start: the owner must set the schedule up again or sign in again,
-	// and err says which; a manual fire gets FAILED_PRECONDITION with the code
+	// did not start: the owner must set the schedule up again, and err says
+	// why; a manual fire gets FAILED_PRECONDITION with the code
 	// schedule_needs_owner_action), or "schedule_ended" (the run did not start:
 	// the schedule was deleted). It is an open string; a client treats an
 	// unknown value as unknown. Empty where schedule grants are off (no

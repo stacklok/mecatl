@@ -590,8 +590,8 @@ export type ScheduleFire = Message<"mecatl.v1.ScheduleFire"> & {
    * broker, or why it did not start: "schedule_grant" (the grant the
    * schedule's owner set up), "no_grant" (the schedule was never set up, so
    * the run's gateway calls fail with no_grant), "needs_owner_action" (the run
-   * did not start: the owner must set the schedule up again or sign in again,
-   * and err says which; a manual fire gets FAILED_PRECONDITION with the code
+   * did not start: the owner must set the schedule up again, and err says
+   * why; a manual fire gets FAILED_PRECONDITION with the code
    * schedule_needs_owner_action), or "schedule_ended" (the run did not start:
    * the schedule was deleted). It is an open string; a client treats an
    * unknown value as unknown. Empty where schedule grants are off (no
@@ -1230,8 +1230,8 @@ export const ScheduleService: GenService<{
    * session id (fire_id) the caller may poll via GetFire / the session APIs.
    * It bypasses the due check but STILL claims the slot (at-most-once): a
    * concurrent FireNow on the same schedule is serialised by the caller.
-   * With an identity broker, a schedule whose owner must set it up again or
-   * sign in again does not run: FAILED_PRECONDITION with the code
+   * Where schedule grants are on, a schedule whose owner must set it up again
+   * does not run: FAILED_PRECONDITION with the code
    * schedule_needs_owner_action.
    *
    * @generated from rpc mecatl.v1.ScheduleService.FireNow

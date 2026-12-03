@@ -118,8 +118,9 @@ func (s *Service) scheduleGrantsOn() bool {
 // scheduled session runs only as a fire's run, which the
 // fire tracks before it creates the session, so one with no run tracked
 // fails closed (ErrFailedPrecondition): opening its broker session without
-// the schedule would act without the schedule's checks. That is the case of
-// a scheduled run resumed after its fire ended, as after a restart.
+// the schedule would act without the schedule's checks. It is a backstop: no
+// path is known to resume a scheduled session after its fire ends, since a
+// fire never leaves its session awaiting an ask.
 func (s *Service) scheduledRunFor(sess *session.Session) (*ScheduledRun, error) {
 	if sess.Kind != session.SessionKindScheduled || !s.scheduleGrantsOn() {
 		return nil, nil
@@ -183,10 +184,11 @@ func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session,
 
 // openFailure maps the broker's refusal of the run's open as the design's
 // failures and error reasons say. A schedule that needs setup again
-// (setup_required), or whose owner's sign-in was revoked, ends the run with
-// "needs owner action" (ErrScheduleNeedsOwnerAction); a deleted one with
-// ErrScheduleEnded. Anything else maps as identityBrokerFailure maps an
-// open, which logs every refusal.
+// (setup_required), or whose owner's sign-in ended or was revoked, which
+// revokes its grant too, ends the run with "needs owner action"
+// (ErrScheduleNeedsOwnerAction): either way the owner sets it up again. A
+// deleted one ends with ErrScheduleEnded. Anything else maps as
+// identityBrokerFailure maps an open, which logs every refusal.
 func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 	mapped := r.svc.identityBrokerFailure(ctx, "open", string(r.id), "", err)
 	var brokerErr *identitybroker.Error
@@ -204,7 +206,7 @@ func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: the schedule changed since setup, reached its horizon, or had its grant revoked; its owner must set it up again", ErrScheduleNeedsOwnerAction)
 	case reason.RequiresSignIn():
 		r.authority = port.FireAuthorityNeedsOwnerAction
-		return fmt.Errorf("%w: the schedule's owner must sign in again", ErrScheduleNeedsOwnerAction)
+		return fmt.Errorf("%w: the schedule's owner's sign-in ended or was revoked; its owner must sign in and set it up again", ErrScheduleNeedsOwnerAction)
 	}
 	return mapped
 }

@@ -96,8 +96,8 @@ type ScheduleServiceClient interface {
 	// session id (fire_id) the caller may poll via GetFire / the session APIs.
 	// It bypasses the due check but STILL claims the slot (at-most-once): a
 	// concurrent FireNow on the same schedule is serialised by the caller.
-	// With an identity broker, a schedule whose owner must set it up again or
-	// sign in again does not run: FAILED_PRECONDITION with the code
+	// Where schedule grants are on, a schedule whose owner must set it up again
+	// does not run: FAILED_PRECONDITION with the code
 	// schedule_needs_owner_action.
 	FireNow(ctx context.Context, in *FireNowRequest, opts ...grpc.CallOption) (*FireNowResponse, error)
 	// PauseSchedule disables a schedule without deleting it (Enabled=false). A
@@ -295,8 +295,8 @@ type ScheduleServiceServer interface {
 	// session id (fire_id) the caller may poll via GetFire / the session APIs.
 	// It bypasses the due check but STILL claims the slot (at-most-once): a
 	// concurrent FireNow on the same schedule is serialised by the caller.
-	// With an identity broker, a schedule whose owner must set it up again or
-	// sign in again does not run: FAILED_PRECONDITION with the code
+	// Where schedule grants are on, a schedule whose owner must set it up again
+	// does not run: FAILED_PRECONDITION with the code
 	// schedule_needs_owner_action.
 	FireNow(context.Context, *FireNowRequest) (*FireNowResponse, error)
 	// PauseSchedule disables a schedule without deleting it (Enabled=false). A
