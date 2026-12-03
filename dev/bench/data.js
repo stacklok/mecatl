@@ -482560,6 +482560,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796298563551,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "07106a015f085ab272e6661437e9f68c28138a13",
+          "message": "feat(identitybroker): schedule grants for unattended runs (#3110)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-03T11:48:34Z",
+          "tree_id": "9d31826033c3c1c6ea0d2bf0ad91708a9a404edf",
+          "url": "https://github.com/stacklok/mecatl/commit/07106a015f085ab272e6661437e9f68c28138a13"
+        },
+        "date": 1796299361653,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13417.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -627720,6 +627759,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796299356472,
+  "lastUpdate": 1796299362715,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
