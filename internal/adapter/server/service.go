@@ -2006,6 +2006,9 @@ func (s *Service) wireScheduleManager(cfg Config) {
 	// creates and reauthorizes an invoking session's exact ref.
 	s.schedMgr.setPlacementForCreate(s.resolveSchedulePlacement)
 	s.schedMgr.setPlacementDeleter(s.deleteSchedulePlacement)
+	if s.cfg.IdentityBroker != nil {
+		s.schedMgr.setGrantRevoker(s.revokeScheduleForDelete)
+	}
 }
 
 // SetModels swaps the standalone inventory when Config.ModelInventory is nil.

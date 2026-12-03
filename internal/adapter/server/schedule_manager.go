@@ -130,6 +130,12 @@ type scheduleManager struct {
 	// scheduler is wired (the byte-identical default — FireNow distinguishes
 	// ErrNoScheduleStore from ErrSchedulerNotRunning).
 	scheduler atomic.Pointer[scheduler.Scheduler]
+	// revokeGrant ends a schedule's grants at the identity broker, by the ID
+	// the broker knows the schedule by. DeleteSchedule calls it with deleted
+	// false before it removes the record, where a failure stops the delete so
+	// the owner can retry, and with deleted true once the record is gone,
+	// where nothing is left to retry. nil without an identity broker.
+	revokeGrant func(ctx context.Context, scheduleID string, deleted bool) error
 	// diag is the operational diagnostics sink. nil-safe.
 	diag port.Diagnostics
 	// inventory is the pure Build-owned reader. models is used only by
@@ -967,21 +973,60 @@ func (m *scheduleManager) recordScheduleSetup(ctx context.Context, physicalName 
 	return m.schedStore.Save(ctx, sched)
 }
 
+// setGrantRevoker installs the hook that ends a deleted schedule's grants at
+// the identity broker; see scheduleManager.revokeGrant. Call it before the
+// manager serves requests.
+func (m *scheduleManager) setGrantRevoker(f func(ctx context.Context, scheduleID string, deleted bool) error) {
+	m.revokeGrant = f
+}
+
+// revokeBeforeDelete ends the grants of the schedule stored as record, ahead of
+// its removal. It is one short broker call, so it is bounded. It returns the ID
+// the schedule is known by at the broker, or "" when there is no broker.
+func (m *scheduleManager) revokeBeforeDelete(ctx context.Context, record port.Schedule) (string, error) {
+	if m.revokeGrant == nil {
+		return "", nil
+	}
+	id, _, err := ScheduleGrantRef(record, "")
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInternal, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, engineCloseTimeout)
+	defer cancel()
+	if err := m.revokeGrant(ctx, id, false); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // DeleteSchedule directly deletes non-owned records for compatibility. Owned
 // placements use a durable, atomic deleting marker: cleanup is retried against
 // the exact persisted binding and completion conditionally removes only that
 // marked incarnation.
+//
+// With an identity broker the schedule's grants are ended there first, before
+// the record is touched, so a failed revoke leaves the record for the owner to
+// delete again; and once more after the record is gone, which marks the
+// schedule ended for good and is best effort.
 func (m *scheduleManager) DeleteSchedule(ctx context.Context, name string) error {
 	if !m.requireCaller(ctx) {
 		return nil
 	}
 	physicalName := m.physicalScheduleName(ctx, name)
-	deleting, deletions, err := m.beginScheduleDelete(ctx, physicalName, name)
-	if err != nil || deletions == nil {
+	deleting, deletions, grantID, err := m.beginScheduleDelete(ctx, physicalName, name)
+	if err != nil {
 		return err
 	}
+	if deletions == nil {
+		m.revokeAfterDelete(ctx, grantID)
+		return nil
+	}
 	// The placement cleanup calls out to a placement provider and can be slow,
-	// so it runs after the schedule's lock is released.
+	// so it runs after the schedule's lock is released. The revoke needs no
+	// lock either: the deleting marker already keeps every other write out.
+	if grantID, err = m.revokeBeforeDelete(ctx, deleting); err != nil {
+		return err
+	}
 	// FireCount is incremented atomically by Claim/ClaimNow before a fire can
 	// publish its session. Once any claim succeeded, the placement belongs to the
 	// historical (and potentially resumable) fire-session lineage and schedule
@@ -998,46 +1043,63 @@ func (m *scheduleManager) DeleteSchedule(ctx context.Context, name string) error
 	if err := deletions.CompleteDelete(ctx, physicalName, deleting.State.DeletionID); err != nil {
 		return fmt.Errorf("schedule placement was cleaned but deletion completion is pending; retry delete: %w", err)
 	}
+	m.revokeAfterDelete(ctx, grantID)
 	return nil
 }
 
+// revokeAfterDelete marks the deleted schedule id ended at the identity broker.
+// It does nothing without a broker or for an empty id, and it reports no
+// failure: the schedule is gone.
+func (m *scheduleManager) revokeAfterDelete(ctx context.Context, id string) {
+	if m.revokeGrant == nil || id == "" {
+		return
+	}
+	_ = m.revokeGrant(ctx, id, true)
+}
+
 // beginScheduleDelete is the part of DeleteSchedule that holds the schedule's
-// lock. A record without an owned placement is deleted directly, or is
-// already absent, and it returns a nil deletion store. An owned placement is
-// marked deleting and returned with the store that completes the deletion.
-func (m *scheduleManager) beginScheduleDelete(ctx context.Context, physicalName, name string) (port.Schedule, port.ScheduleDeletionStore, error) {
+// lock. A record without an owned placement has its grants revoked and is then
+// deleted directly, or is already absent; it returns a nil deletion store, and
+// the ID of the deleted schedule's grants when one was revoked. An owned
+// placement is marked deleting and returned with the store that completes the
+// deletion.
+func (m *scheduleManager) beginScheduleDelete(ctx context.Context, physicalName, name string) (port.Schedule, port.ScheduleDeletionStore, string, error) {
 	defer m.lockSchedule(physicalName)()
 	sched, err := m.schedStore.Load(ctx, physicalName)
 	if errors.Is(err, port.ErrScheduleNotFound) {
-		return port.Schedule{}, nil, nil
+		return port.Schedule{}, nil, "", nil
 	}
 	if err != nil {
-		return port.Schedule{}, nil, scheduleNotFoundErr(err, name)
+		return port.Schedule{}, nil, "", scheduleNotFoundErr(err, name)
 	}
 	// Use the idempotent direct-delete path for every borrowed,
 	// host-local, no-FS, and legacy-ambiguous record.
 	if !sched.Spec.PlacementOwned {
-		return port.Schedule{}, nil, m.schedStore.Delete(ctx, physicalName)
+		id, err := m.revokeBeforeDelete(ctx, sched)
+		if err != nil {
+			return port.Schedule{}, nil, "", err
+		}
+		return port.Schedule{}, nil, id, m.schedStore.Delete(ctx, physicalName)
 	}
 	deletions, ok := m.schedStore.(port.ScheduleDeletionStore)
 	if !ok {
-		return port.Schedule{}, nil, fmt.Errorf("%w: schedule store lacks atomic owned-placement deletion", ErrFailedPrecondition)
+		return port.Schedule{}, nil, "", fmt.Errorf("%w: schedule store lacks atomic owned-placement deletion", ErrFailedPrecondition)
 	}
 	deletionID, err := newScheduleDeletionID()
 	if err != nil {
-		return port.Schedule{}, nil, fmt.Errorf("begin schedule deletion: %w", err)
+		return port.Schedule{}, nil, "", fmt.Errorf("begin schedule deletion: %w", err)
 	}
 	deleting, err := deletions.BeginDelete(ctx, physicalName, deletionID)
 	if errors.Is(err, port.ErrScheduleActiveFire) {
-		return port.Schedule{}, nil, fmt.Errorf("%w: schedule has an active fire; retry after recovery settles it", ErrFailedPrecondition)
+		return port.Schedule{}, nil, "", fmt.Errorf("%w: schedule has an active fire; retry after recovery settles it", ErrFailedPrecondition)
 	}
 	if err != nil {
-		return port.Schedule{}, nil, scheduleNotFoundErr(err, name)
+		return port.Schedule{}, nil, "", scheduleNotFoundErr(err, name)
 	}
 	if deleting.State.DeletionID == "" {
-		return port.Schedule{}, nil, fmt.Errorf("%w: schedule store returned an unmarked deletion", ErrFailedPrecondition)
+		return port.Schedule{}, nil, "", fmt.Errorf("%w: schedule store returned an unmarked deletion", ErrFailedPrecondition)
 	}
-	return deleting, deletions, nil
+	return deleting, deletions, "", nil
 }
 
 func newScheduleDeletionID() (string, error) {

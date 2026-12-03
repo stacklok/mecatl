@@ -94,8 +94,8 @@ func (s *Service) UpdateSchedule(ctx context.Context, spec port.ScheduleSpec) (p
 }
 
 // DeleteSchedule delegates to the embedded scheduleManager. Idempotent (the
-// store's Delete discipline). With the identity broker, deleting a schedule
-// also ends its grants there, once its record is gone.
+// store's Delete discipline). With the identity broker, the manager also ends
+// the schedule's grants there; see scheduleManager.DeleteSchedule.
 func (s *Service) DeleteSchedule(ctx context.Context, name string) error {
 	mgr := s.schedMgr
 	if mgr == nil {
@@ -106,21 +106,7 @@ func (s *Service) DeleteSchedule(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	var grantID string
-	if s.cfg.IdentityBroker != nil {
-		if sched, err := mgr.GetSchedule(ctx, name); err == nil {
-			if id, _, err := ScheduleGrantRef(mgr.storedForm(ctx, sched), ""); err == nil {
-				grantID = id
-			}
-		}
-	}
-	if err := mgr.DeleteSchedule(ctx, name); err != nil {
-		return err
-	}
-	if grantID != "" {
-		s.revokeDeletedSchedule(ctx, grantID)
-	}
-	return nil
+	return mgr.DeleteSchedule(ctx, name)
 }
 
 // PauseSchedule delegates to the embedded scheduleManager. The manager calls

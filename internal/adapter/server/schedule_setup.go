@@ -272,6 +272,23 @@ func (s *Service) RevokeScheduleGrant(ctx context.Context, name string) error {
 	return scheduleNotFoundErr(mgr.recordScheduleSetup(ctx, physical, sched.Spec.CreatedAt, port.ScheduleSetup{Revoked: true}), name)
 }
 
+// revokeScheduleForDelete is the schedule manager's hook (see
+// scheduleManager.revokeGrant) that ends the grants of the schedule known to
+// the identity broker as id. Before the record is removed (deleted false) the
+// revoke is plain and its failure is returned, mapped as for the other broker
+// calls; after (deleted true) it marks the schedule ended and reports nothing.
+func (s *Service) revokeScheduleForDelete(ctx context.Context, id string, deleted bool) error {
+	if deleted {
+		s.revokeDeletedSchedule(ctx, id)
+		return nil
+	}
+	if err := s.cfg.IdentityBroker.RevokeSchedule(ctx, identitybroker.RevokeScheduleRequest{ScheduleID: id}); err != nil {
+		return s.identityBrokerFailure(ctx, "revoke schedule", id, "", err)
+	}
+	s.logIdentityBroker(ctx, "schedule grant revoked", id, "")
+	return nil
+}
+
 // revokeDeletedSchedule ends the grants of a schedule whose record was just
 // deleted, identified by id, at the identity broker, so a setup or run of it
 // under way fails. A failure is logged, not returned: the schedule is gone,

@@ -29,11 +29,13 @@ type setupBroker struct {
 	mu sync.Mutex
 	// beginErr and completeErr, when set, fail the next begin or completion.
 	beginErr, completeErr error
-	begins                []identitybroker.BeginScheduleSetupRequest
-	listings              []identitybroker.OpenSessionRequest
-	completes             []identitybroker.CompleteScheduleSetupRequest
-	cancels               []identitybroker.CancelScheduleSetupRequest
-	revokes               []identitybroker.RevokeScheduleRequest
+	// revokeErr, when set, fails every revoke that is not of a deleted schedule.
+	revokeErr error
+	begins    []identitybroker.BeginScheduleSetupRequest
+	listings  []identitybroker.OpenSessionRequest
+	completes []identitybroker.CompleteScheduleSetupRequest
+	cancels   []identitybroker.CancelScheduleSetupRequest
+	revokes   []identitybroker.RevokeScheduleRequest
 	// status is what FindSchedule returns.
 	status identitybroker.ScheduleStatus
 	// horizon is the horizon AS-1 grants.
@@ -93,6 +95,9 @@ func (b *setupBroker) RevokeSchedule(_ context.Context, req identitybroker.Revok
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.revokes = append(b.revokes, req)
+	if b.revokeErr != nil && !req.Deleted {
+		return b.revokeErr
+	}
 	b.status = identitybroker.ScheduleStatus{ScheduleID: req.ScheduleID, Revoked: !req.Deleted}
 	if req.Deleted {
 		b.status.Ended = identitybroker.ReasonScheduleEnded
@@ -474,7 +479,8 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
 		t.Fatalf("DeleteSchedule: %v", err)
 	}
-	want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}, {ScheduleID: id, Deleted: true}}
+	// The owner's revocation, then the delete's own two.
+	want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}, {ScheduleID: id}, {ScheduleID: id, Deleted: true}}
 	if !slices.Equal(f.broker.revokes, want) {
 		t.Fatalf("revocations = %+v, want %+v", f.broker.revokes, want)
 	}
@@ -482,6 +488,114 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	f.create(t, "nightly")
 	if got := f.status(t, "nightly"); got.State != ScheduleSetupNeedsSetup {
 		t.Fatalf("status of a schedule created again = %+v, want needs_setup", got)
+	}
+}
+
+// storedRecord loads alice's schedule name from the store, whatever its state.
+func (f *setupFixture) storedRecord(t *testing.T, name string) (port.Schedule, error) {
+	t.Helper()
+	ctx := as(t, setupAlice, "")
+	return f.store.Load(ctx, f.svc.schedMgr.physicalScheduleName(ctx, name))
+}
+
+// wantDeleteRevokes checks the broker saw a plain revoke, then the revoke of a
+// deleted schedule, both for id.
+func (f *setupFixture) wantDeleteRevokes(t *testing.T, id string) {
+	t.Helper()
+	want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}, {ScheduleID: id, Deleted: true}}
+	if !slices.Equal(f.broker.revokes, want) {
+		t.Fatalf("revocations = %+v, want %+v", f.broker.revokes, want)
+	}
+}
+
+// TestDeleteThroughTheManagerEndsTheGrant: the Schedule tool deletes through
+// the manager, not the Service, so the manager must reach the broker itself:
+// a plain revoke before the record goes and the deleted-schedule revoke after.
+func TestDeleteThroughTheManagerEndsTheGrant(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("record after delete: err %v, want not found", err)
+	}
+}
+
+// TestDeleteThroughTheServiceEndsTheGrant is the same through the Service.
+func TestDeleteThroughTheServiceEndsTheGrant(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("record after delete: err %v, want not found", err)
+	}
+}
+
+// TestDeleteKeepsTheRecordWhenTheBrokerRefusesTheRevoke: a delete the broker
+// cannot be told about fails and leaves the record, so a retry still knows the
+// schedule; once the broker answers, the retry finishes the delete.
+func TestDeleteKeepsTheRecordWhenTheBrokerRefusesTheRevoke(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	f.broker.revokeErr = errors.New("broker down")
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err == nil {
+		t.Fatal("delete succeeded while the broker refused the revoke")
+	}
+	if _, err := f.storedRecord(t, "nightly"); err != nil {
+		t.Fatalf("record after a failed delete: %v, want it kept", err)
+	}
+	if want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}}; !slices.Equal(f.broker.revokes, want) {
+		t.Fatalf("revocations after the failure = %+v, want %+v", f.broker.revokes, want)
+	}
+	f.broker.revokeErr = nil
+	f.broker.revokes = nil
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("record after the retry: err %v, want not found", err)
+	}
+}
+
+// TestDeleteOfAScheduleNeverSetUpStillTellsTheBroker: the broker may hold a
+// setup in progress for a schedule that was never set up, so both revokes go.
+// A delete of a schedule already gone tells the broker nothing.
+func TestDeleteOfAScheduleNeverSetUpStillTellsTheBroker(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	stored, err := f.storedRecord(t, "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := ScheduleGrantRef(stored, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	f.broker.revokes = nil
+	if err := f.svc.ScheduleManager().DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil || len(f.broker.revokes) != 0 {
+		t.Fatalf("second delete: err %v, revokes %+v; want none", err, f.broker.revokes)
 	}
 }
 
