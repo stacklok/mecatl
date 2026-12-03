@@ -158,7 +158,7 @@ func TestScheduleSetupDigestMismatchRefreshes(t *testing.T) {
 	if fs.setUpCalls != 1 || s.setup.phase != setupReviewing || s.setup.sched.Setup.Digest != "1:new" {
 		t.Fatalf("after a stale refusal: setups=%d phase=%v digest=%q", fs.setUpCalls, s.setup.phase, s.setup.sched.Setup.Digest)
 	}
-	wantBody(t, scheduleBody(t, s, 100, 40), "changed since you reviewed it", "delete the stale branches", "runs may change things: yes")
+	wantBody(t, scheduleBody(t, s, 100, 40), "The server refused the setup", "holds now", "delete the stale branches", "runs may change things: yes")
 	m = scheduleKey(t, m, enter())
 	if !slices.Equal(fs.setUpDigests, []string{"1:old", "1:new"}) || s.setup.phase != setupDone {
 		t.Fatalf("digests=%v phase=%v; want the reviewed new version set up", fs.setUpDigests, s.setup.phase)
@@ -369,4 +369,106 @@ func TestScheduleSetupPendingBackKeepsResult(t *testing.T) {
 		t.Fatalf("late result: calls=%d pending=%q notice=%q", fs.setUpCalls, s.pendingAction, s.notice)
 	}
 	_ = m
+}
+
+// TestScheduleSetupRefreshWithoutStatus: a reread schedule that no longer
+// reports a setup status cannot be confirmed, and says why.
+func TestScheduleSetupRefreshWithoutStatus(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:old")},
+		setUpErrs: []error{setupServerErr(codes.FailedPrecondition, "failed_precondition")},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	fs.schedules = []client.Schedule{sampleSchedule("nightly")}
+	m = scheduleKey(t, m, enter())
+	if s.setup.phase != setupReviewing || !strings.Contains(s.setup.err, "no longer reports a setup status") {
+		t.Fatalf("after a refresh without status: phase=%v err=%q", s.setup.phase, s.setup.err)
+	}
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 1 || !strings.Contains(s.setup.err, "reported no setup status") {
+		t.Fatalf("confirming without a digest: calls=%d err=%q", fs.setUpCalls, s.setup.err)
+	}
+	_ = m
+}
+
+// TestScheduleSetupFailureAfterLeavingReview: a failure that settles after
+// the owner left the review reaches the list.
+func TestScheduleSetupFailureAfterLeavingReview(t *testing.T) {
+	for name, err := range map[string]error{
+		"failed": errors.New("gateway unreachable"),
+		"stale":  setupServerErr(codes.FailedPrecondition, "failed_precondition"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := &fakeScheduleLister{
+				schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+				setUpErrs: []error{err},
+			}
+			m, s := openedSetupSchedule(t, fs, setupCaps())
+			m = scheduleRune(t, m, "s")
+			mm, submit := m.Update(enter())
+			m = scheduleKey(t, mm.(Model), escape())
+			m = feedCmd(t, m, submit)
+			if s.view != schedulePanel || s.actionErr == "" || !strings.Contains(s.actionErr, "nightly") && !strings.Contains(s.actionErr, "gateway unreachable") {
+				t.Fatalf("failure after leaving: view=%v err=%q", s.view, s.actionErr)
+			}
+			wantBody(t, scheduleBody(t, s, 160, 30), "action failed")
+			_ = m
+		})
+	}
+}
+
+// TestScheduleSetupSanitizesServerText: a schedule name with terminal
+// controls reaches the review only as plain text.
+func TestScheduleSetupSanitizesServerText(t *testing.T) {
+	name := "night\x1b[31mly"
+	fs := &fakeScheduleLister{
+		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:created"},
+		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:created"},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "c")
+	s.form.name.Value(&name)
+	s.form.prompt.Value(new("summarize\x1b]0;title\x07 the issues"))
+	s.form.trigger.Value(new("0 9 * * *"))
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if s.view != scheduleSetup {
+		t.Fatalf("view = %v", s.view)
+	}
+	for _, body := range []string{s.setupBody()} {
+		if strings.ContainsAny(body, "\x1b\x07") {
+			t.Fatalf("review carries terminal controls: %q", body)
+		}
+	}
+	m = scheduleKey(t, m, enter())
+	if body := s.setupBody(); strings.ContainsAny(body, "\x1b\x07") {
+		t.Fatalf("result carries terminal controls: %q", body)
+	}
+	_ = m
+}
+
+// TestScheduleEditShowsTheKeptMode: an edit that leaves Read-only alone
+// keeps the stored mode, and the form says so.
+func TestScheduleEditShowsTheKeptMode(t *testing.T) {
+	row := sampleSchedule("nightly")
+	row.Spec.Mode, row.Spec.Mutating = "auto", true
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, scheduleCaps())
+	m = scheduleRune(t, m, "e")
+	wantBody(t, scheduleBody(t, s, 100, 40), "permission mode: auto")
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if fs.updated.Mode != "auto" || !fs.updated.Mutating {
+		t.Fatalf("kept mode = %q mutating=%v", fs.updated.Mode, fs.updated.Mutating)
+	}
+	_ = m
+}
+
+// TestScheduleEndedOffersNoSetup: an ended schedule's details do not offer
+// setup.
+func TestScheduleEndedOffersNoSetup(t *testing.T) {
+	if text := scheduleSetupDetailText(setupRow("nightly", client.ScheduleSetupEnded, "1:abc"), true); strings.Contains(text, "press s") {
+		t.Fatalf("ended details offer setup: %q", text)
+	}
 }

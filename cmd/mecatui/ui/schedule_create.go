@@ -430,10 +430,13 @@ func (s *scheduleState) createFields(width, height, suggestionRows int) (fields 
 		checked = "[ ]"
 	}
 	mode := f.permissionMode()
+	if f.editing != nil && f.mutating == f.editing.Spec.Mutating {
+		mode = f.editing.Spec.Mode // an untoggled edit keeps the stored mode
+	}
 	if mode == "" {
 		mode = "server default"
 	}
-	fields = append(fields, scheduleCreateLines(width, s.createLabel(scheduleReadOnly, checked+" Read-only")+" permission mode: "+mode))
+	fields = append(fields, scheduleCreateLines(width, s.createLabel(scheduleReadOnly, checked+" Read-only")+" permission mode: "+terminaltext.SanitizeSingleLine(mode)))
 	return fields
 }
 

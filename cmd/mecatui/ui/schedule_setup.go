@@ -88,7 +88,12 @@ func (s *scheduleState) submitSetup() tea.Cmd {
 	if s.pendingAction != "" || s.compact {
 		return nil
 	}
-	name, digest := s.setup.sched.Spec.Name, s.setup.sched.Setup.Digest
+	setup := s.setup.sched.Setup
+	if setup == nil || setup.Digest == "" {
+		s.setup.err = "cannot set up: the server reported no setup status for this schedule"
+		return nil
+	}
+	name, digest := s.setup.sched.Spec.Name, setup.Digest
 	cmd := s.mutate(client.SetUpScheduleCmd(s.deps.ctx, s.lister, name, digest), "setup", name)
 	s.setup.phase, s.setup.err = setupPending, ""
 	return cmd
@@ -103,7 +108,13 @@ func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, b
 	}
 	s.pendingAction, s.pendingName = "", ""
 	s.invalidateReads()
+	// The review owns the result only while the owner is still looking at it;
+	// otherwise the panel reports it.
 	reviewing := s.setup.sched.Spec.Name == r.name && s.setup.phase == setupPending
+	viewing := reviewing && s.view == scheduleSetup
+	if reviewing && !viewing {
+		s.setup.phase = setupReviewing
+	}
 	cmds := []tea.Cmd{s.listCmd()}
 	if result.Err == nil {
 		s.notice = scheduleSetupDoneText(r.name, result.Setup, result.Renewal)
@@ -114,17 +125,18 @@ func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, b
 		var failure string
 		switch client.ClassifyScheduleSetupError(result.Err) {
 		case client.ScheduleSetupStale:
-			if reviewing {
+			if viewing {
+				s.setup.notice = "The server refused the setup (" + result.Err.Error() + "). This is the version it holds now; review it before you set it up."
 				cmds = append(cmds, s.refreshSetupCmd())
 				break
 			}
-			failure = "setup of " + r.name + " was refused: it changed since you reviewed it; press s to review the new version"
+			failure = "setup of " + r.name + " was refused (" + result.Err.Error() + "); press s to review the version the server holds"
 		case client.ScheduleSetupUnavailable:
 			failure = "schedule setup is not available on this server: " + result.Err.Error()
 		default:
 			failure = "setup failed: " + result.Err.Error() + " — the schedule exists; set it up again to retry"
 		}
-		if reviewing && failure != "" {
+		if viewing && failure != "" {
 			s.setup.phase, s.setup.err = setupReviewing, failure
 		} else if failure != "" {
 			s.actionErr = failure
@@ -158,8 +170,10 @@ func (s *scheduleState) handleSetupRefresh(r scheduleResultMsg) {
 		return
 	}
 	s.setup.sched = result.Schedule
-	s.setup.notice = "This schedule changed since you reviewed it. Review the version below before you set it up."
 	s.setup.detail.Reset()
+	if setup := result.Schedule.Setup; setup == nil || setup.Digest == "" {
+		s.setup.err = "the server no longer reports a setup status for this schedule"
+	}
 }
 
 func (s *scheduleState) renderSetup(width, height int) (string, []ClickableRegion) {
@@ -229,15 +243,15 @@ func (s *scheduleState) setupBody() string {
 	var b strings.Builder
 	spec := s.setup.sched.Spec
 	if s.setup.phase == setupDone {
-		b.WriteString(scheduleSetupDoneText(spec.Name, s.setup.result, s.setup.renewal) + "\n\n")
+		b.WriteString(terminaltext.Sanitize(scheduleSetupDoneText(spec.Name, s.setup.result, s.setup.renewal)) + "\n\n")
 		b.WriteString(scheduleLeftOutText(s.setup.result.LeftOut) + "\n")
 		return b.String()
 	}
 	if s.setup.reason != "" {
-		b.WriteString(s.setup.reason + "\n\n")
+		b.WriteString(terminaltext.Sanitize(s.setup.reason) + "\n\n")
 	}
 	if s.setup.notice != "" {
-		b.WriteString(s.setup.notice + "\n\n")
+		b.WriteString(terminaltext.Sanitize(s.setup.notice) + "\n\n")
 	}
 	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
 	b.WriteString("prompt:\n" + terminaltext.Sanitize(spec.Prompt) + "\n\n")
@@ -348,11 +362,13 @@ func scheduleSetupDetailText(sched client.Schedule, available bool) string {
 	if setup.IsSetUp() || setup.State == client.ScheduleSetupExpired {
 		b.WriteString(scheduleLeftOutText(setup.LeftOut) + "\n")
 	}
-	if !available {
+	switch {
+	case !available:
 		b.WriteString(scheduleSetupUnavailableText + "\n")
-	} else if setup.IsSetUp() {
+	case setup.State == client.ScheduleSetupEnded:
+	case setup.IsSetUp():
 		b.WriteString("go back and press s to renew or x to revoke\n")
-	} else {
+	default:
 		b.WriteString("go back and press s to set it up\n")
 	}
 	return b.String()
