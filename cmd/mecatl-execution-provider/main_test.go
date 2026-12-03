@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 func TestKeepaliveGraceOutlastsTheLongestCommand(t *testing.T) {
 	grace := serverKeepalive().MaxConnectionAgeGrace
-	if grace < executioncontroller.MaxCommandDuration+time.Minute {
+	if grace < provider.MaxCommandDuration+time.Minute {
 		t.Fatalf("grace %v cannot finish a %v command started as the connection ages out",
-			grace, executioncontroller.MaxCommandDuration)
+			grace, provider.MaxCommandDuration)
 	}
 }
 

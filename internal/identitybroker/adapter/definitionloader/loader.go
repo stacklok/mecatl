@@ -370,30 +370,29 @@ func builtinCeiling(servers map[string]bool) identitybroker.Ceiling {
 }
 
 // resolveCeiling resolves a global definition's ceiling against the gateway
-// servers, with the harness's meaning (internal/app/agentdefs.go): each
-// server the definition's mcpServers names by reference is granted with all
-// its tools, except each tool its disallowedTools names by its catalog name,
-// mcp__<server>__<tool>. tools cannot select MCP tools in the harness, so it
-// grants none here. An inline server, or a reference to a server the gateway
-// does not route, grants nothing. A disallowed name is matched against every
-// granted server, so one that could belong to two servers is excluded from
-// both: an exclusion only ever narrows.
+// servers with identitybroker.DefinitionTools, the rule the harness applies
+// to the agent's catalogue (internal/app/agentdefs.go). When the definition's
+// tools list names no MCP tool, each server its mcpServers names by reference
+// is granted every tool, minus each tool its disallowedTools names as
+// mcp__<server>__<tool>. When it names any, it lists the only MCP tools the
+// definition may call: each server is granted the tools it names there, minus
+// disallowedTools, and a server none of whose tools it names gets none. A
+// server granted named tools keeps its sign-in tool
+// (identitybroker.GatewaySignInTool) unless disallowedTools names it. An
+// inline server, or a reference to a server the gateway does not route,
+// grants nothing.
 func resolveCeiling(def agentdef.Definition, servers map[string]bool) identitybroker.Ceiling {
-	var grants []identitybroker.CeilingServer
+	var routed []string
 	for _, ref := range def.MCPServers {
 		name := strings.TrimSpace(ref.Name)
-		if !ref.IsReference() || !servers[name] {
-			continue
+		if ref.IsReference() && servers[name] {
+			routed = append(routed, name)
 		}
-		grant := identitybroker.CeilingServer{Server: name}
-		for _, disallowed := range def.DisallowedTools {
-			if tool, ok := strings.CutPrefix(disallowed, "mcp__"+name+"__"); ok {
-				grant.ExceptTools = append(grant.ExceptTools, tool)
-			}
-		}
-		grants = append(grants, grant)
 	}
-	return identitybroker.NewCeiling(grants...)
+	return identitybroker.DefinitionTools{
+		Servers: routed, Tools: def.Tools, DisallowedTools: def.DisallowedTools,
+		SignInTool: identitybroker.GatewaySignInTool,
+	}.Ceiling()
 }
 
 // definitionDigest returns the agentdef digest of d as a broker digest.

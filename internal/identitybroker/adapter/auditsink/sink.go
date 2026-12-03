@@ -56,7 +56,8 @@ type Sink struct {
 }
 
 // New returns a Sink writing to w. When w is a Syncer, each record is synced
-// before it is accepted.
+// before it is accepted. When w is a File, a record written to a file that
+// ended in a partial line when it was opened starts on a new line.
 func New(w io.Writer, origin Origin) *Sink {
 	if w == nil {
 		panic("auditsink: nil destination")
@@ -134,10 +135,21 @@ type destination struct {
 	err error
 	// wrote reports that the logger wrote the record in progress.
 	wrote bool
-	// torn reports that a failed or short write may have left part of a
-	// line at the destination, so the next write starts a new line: the
-	// refusal that supersedes the failed record must not be lost with it.
+	// torn reports that a failed or short write, of this sink or of an
+	// earlier process writing the same file, may have left part of a line at
+	// the destination, so the next write starts a new line: the refusal that
+	// supersedes the failed record must not be lost with it.
 	torn bool
+}
+
+// rotator is a destination that may move to a new file between records,
+// as a File does: beforeWrite readies it for a write of n bytes and reports
+// whether that write is the first to a newly opened file and, if so,
+// whether that file ended in a partial line; writePrepared writes to that
+// file without moving again, so the record composed for it lands there.
+type rotator interface {
+	beforeWrite(n int) (fresh, midLine bool, err error)
+	writePrepared(p []byte) (int, error)
 }
 
 // errNothingWritten is the error of a record the logger did not write at
@@ -165,18 +177,40 @@ func (d *destination) write(log func(), sync bool) error {
 // partial line ends there and this record stays whole.
 func (d *destination) Write(p []byte) (int, error) {
 	d.wrote = true
+	write := d.w.Write
+	if r, ok := d.w.(rotator); ok {
+		write = r.writePrepared
+		// Counted with the newline a torn line needs, so the rotation is
+		// decided for the bytes actually written.
+		fresh, midLine, err := r.beforeWrite(len(p) + 1)
+		if err != nil {
+			if d.err == nil {
+				d.err = err
+			}
+			return 0, err
+		}
+		if fresh {
+			// A file just opened ends in a partial line only when it was
+			// left so before it was opened, by this process or an earlier
+			// one; what this sink wrote to the file it moved from no
+			// longer matters.
+			d.torn = midLine
+		}
+	}
 	buf := p
 	if d.torn {
 		buf = append([]byte{'\n'}, p...)
 	}
-	n, err := d.w.Write(buf)
+	n, err := write(buf)
 	if err == nil && n < len(buf) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		// A write that reached the destination at all may have left a
-		// partial line; one that wrote nothing leaves the line as it was.
-		d.torn = d.torn || n > 0
+		// A write that reached the destination past the newline may have
+		// left a partial line; one that wrote just the newline ended the
+		// partial line, and one that wrote nothing left it as it was.
+		prefix := len(buf) - len(p)
+		d.torn = n > prefix || (n < prefix && d.torn)
 		if d.err == nil {
 			d.err = err
 		}

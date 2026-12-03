@@ -9,7 +9,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"github.com/stacklok/mecatl/internal/adapter/executioncontroller"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
 func main() {
@@ -64,11 +64,11 @@ func run(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var spec executioncontroller.ProfileSpec
+		var spec provider.ProfileSpec
 		if err := yaml.UnmarshalWithOptions(encoded, &spec, yaml.DisallowUnknownField()); err != nil {
 			return err
 		}
-		revision, err := executioncontroller.CanonicalTemplateRevision(spec)
+		revision, err := provider.CanonicalTemplateRevision(spec)
 		if err != nil {
 			return err
 		}
@@ -112,7 +112,7 @@ func checkRetention(id string, fields map[string]any) error {
 }
 
 func validate(path string) error {
-	if _, err := executioncontroller.LoadTemplates(path); err != nil {
+	if _, err := provider.LoadTemplates(path); err != nil {
 		return err
 	}
 	input, err := os.ReadFile(path) // #nosec G703 -- operator-selected values file.
@@ -137,7 +137,7 @@ func validate(path string) error {
 	return nil
 }
 
-func writeTemplates(output []byte, path string) (*executioncontroller.Profiles, error) {
+func writeTemplates(output []byte, path string) (*provider.Profiles, error) {
 	// Validate before publishing; invalid input must not leave a usable-looking output.
 	tmp, err := os.CreateTemp("", "execution-templates-*.yaml")
 	if err != nil {
@@ -151,7 +151,7 @@ func writeTemplates(output []byte, path string) (*executioncontroller.Profiles, 
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	profiles, err := executioncontroller.LoadTemplates(tmp.Name())
+	profiles, err := provider.LoadTemplates(tmp.Name())
 	if err != nil {
 		return nil, err
 	}

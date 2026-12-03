@@ -31,8 +31,8 @@ import (
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
 	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 type renewalTestIdentity struct {
@@ -195,7 +195,7 @@ func TestSameClientReloadProofRejectsNoOpAndWrongClient(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
 	dir := t.TempDir()
-	files := executionclient.TLSFiles{CA: filepath.Join(dir, "ca.crt"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key"), ServerName: "localhost"}
+	files := kubeclient.TLSFiles{CA: filepath.Join(dir, "ca.crt"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key"), ServerName: "localhost"}
 	publish := func(identity renewalTestIdentity) {
 		t.Helper()
 		for path, data := range map[string][]byte{files.CA: ca, files.Cert: identity.certPEM, files.Key: identity.keyPEM} {
@@ -205,12 +205,12 @@ func TestSameClientReloadProofRejectsNoOpAndWrongClient(t *testing.T) {
 		}
 	}
 	publish(firstClient)
-	client, err := executionclient.NewWithTLSFiles(listener.Addr().String(), files)
+	client, err := kubeclient.NewWithTLSFiles(listener.Addr().String(), files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	wrongClient, err := executionclient.NewWithTLSFiles(listener.Addr().String(), files)
+	wrongClient, err := kubeclient.NewWithTLSFiles(listener.Addr().String(), files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestSameClientReloadProofRejectsNoOpAndWrongClient(t *testing.T) {
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
-		_, err := client.Commands(executionenv.RequestContext{}).Run(ctx, "true")
+		_, err := client.Commands(kubernetes.RequestContext{}).Run(ctx, "true")
 		result <- err
 		close(done)
 	}()

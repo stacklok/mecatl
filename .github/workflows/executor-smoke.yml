@@ -8,8 +8,8 @@ on:
     paths:
       - build/execution-workload/**
       - cmd/mecatl-executor/**
-      - internal/executionexecutor/**
-      - internal/executionenv/**
+      - internal/executor/supervisor/**
+      - internal/adapter/kubernetes/*
       - scripts/executor-smoke.sh
       - .github/workflows/executor-smoke.yml
   workflow_dispatch:

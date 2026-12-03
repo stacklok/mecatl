@@ -91,7 +91,10 @@ type mcpBrokerParts struct {
 	// gatewayServers are the servers whose calls the broker sends through the
 	// identity broker's gateway; nil when it sends none.
 	gatewayServers []string
-	closer         func() error
+	// reopenAudit reopens the embedded gateway's audit file at its path; nil
+	// when the broker is not the bundled process.
+	reopenAudit func() error
+	closer      func() error
 }
 
 // mcpBrokerIdentity is what the identity broker gives the MCP broker; the
@@ -230,9 +233,10 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 	config.SigningKeyFile, config.FallbackKeyFiles = declaration.SigningKeyFile, append([]string(nil), declaration.FallbackKeyFiles...)
 	if identity.entry != nil && identity.clientKeySetFile != "" {
 		config.BrokerClient = &mcpbroker.ToolHiveBrokerClient{ID: identitybroker.BrokerClientID, KeySetFile: identity.clientKeySetFile}
-		// The embedded gateway records each call it serves beside the
-		// identity broker's records.
-		config.Audit = &mcpbroker.ToolHiveAudit{LogFile: cfg.IdentityBrokerAuditFile}
+		// The embedded gateway records each call it serves in a file of its
+		// own, which the identity broker's rotation must not move: ToolHive
+		// writes it, and only reopens it on request (reopenAudit).
+		config.Audit = &mcpbroker.ToolHiveAudit{LogFile: identityBrokerGatewayAuditFile(cfg)}
 	}
 	config.AS1Trust = identity.as1Trust
 	config.TestSeam = cfg.MCPBrokerTestSeam
@@ -291,6 +295,7 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 		callbackPath:        process.CallbackPath,
 		as2:                 as2,
 		gatewayServers:      gatewayServers,
+		reopenAudit:         process.ReopenAuditLogFile,
 		// The process closes the Redis client only through its embedded auth
 		// server, which exists only for protected upstreams. Close it here too;
 		// go-redis Close is idempotent.

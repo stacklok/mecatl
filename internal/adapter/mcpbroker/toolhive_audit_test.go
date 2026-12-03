@@ -3,10 +3,16 @@ package mcpbroker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/stacklok/toolhive/pkg/audit"
 	toolhiveauth "github.com/stacklok/toolhive/pkg/auth"
 	"github.com/stacklok/toolhive/pkg/mcp/toolcalldetails"
 )
@@ -125,4 +131,83 @@ func TestGatewayTokenSubjects(t *testing.T) {
 			t.Fatalf("subjects %v, want none", got)
 		}
 	})
+}
+
+// TestReopenAuditLogFile pins that ReopenAuditLogFile puts the vMCP's later
+// audit events in a new file at its path after a rename, keeps the earlier
+// ones in the renamed file, keeps the vMCP writing to that file when the new
+// one cannot be opened, reports a file no auditor has open before Close,
+// and does nothing without an audit log file or once Close closed it.
+func TestReopenAuditLogFile(t *testing.T) {
+	if err := (&Process{}).ReopenAuditLogFile(); err != nil {
+		t.Fatalf("reopen without an audit log file: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit-gateway.jsonl")
+	p := &Process{auditLogFile: path}
+	if err := p.ReopenAuditLogFile(); !errors.Is(err, audit.ErrLogFileNotOpen) {
+		t.Fatalf("reopen of a file no auditor has open before Close = %v, want ErrLogFileNotOpen", err)
+	}
+	w, err := (&audit.Config{LogFile: path}).GetLogWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(w, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("{\"n\":1}\n")
+	moved := path + ".1"
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ReopenAuditLogFile(); err != nil {
+		t.Fatal(err)
+	}
+	write("{\"n\":2}\n")
+	wantFiles := func(files map[string]string) {
+		t.Helper()
+		for file, want := range files {
+			if b, err := os.ReadFile(file); err != nil || string(b) != want {
+				t.Errorf("%s = %q, %v; want %q", file, b, err, want)
+			}
+		}
+	}
+	wantFiles(map[string]string{moved: "{\"n\":1}\n", path: "{\"n\":2}\n"})
+	t.Cleanup(func() {
+		// Close marks the process closed before it closes the vMCP's
+		// auditors, which this writer stands in for.
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := w.(io.Closer).Close(); err != nil {
+			t.Error(err)
+		}
+		if err := p.ReopenAuditLogFile(); err != nil {
+			t.Errorf("reopen once Close closed the file: %v", err)
+		}
+	})
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a read-only directory does not stop this user creating a file")
+	}
+
+	// A new file that cannot be opened leaves the vMCP on the file it has.
+	if err := os.Rename(path, path+".2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := p.ReopenAuditLogFile(); err == nil {
+		t.Fatal("reopen in a read-only directory succeeded")
+	}
+	write("{\"n\":3}\n")
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	wantFiles(map[string]string{path + ".2": "{\"n\":2}\n{\"n\":3}\n"})
 }

@@ -245,9 +245,9 @@ Coverage is split by the regression each layer can establish:
 
 | Evidence | Regressions covered |
 | --- | --- |
-| `executioncontroller/security_rotation_test.go` | Coherent `..data` reads despite projection switches; incomplete or mismatched TLS fails closed; ordinary TLS reload preserves policy. Injected `SecurityManager.now` checks snapshot readiness, TLS admission, and authorization immediately before, at, and after expiry, then recovery without a policy change. |
-| `executionclient/client_test.go` | Invalid or mismatched client reload closes the stale transport and valid material restores a fresh transport. |
-| `executionclient/renewal_test.go` | Verified same-identity RPCs drain across replacement; synctest advances retired-channel expiry and checks reference cleanup; withdrawn trust terminates active RPCs. |
+| `kubernetes/provider/security_rotation_test.go` | Coherent `..data` reads despite projection switches; incomplete or mismatched TLS fails closed; ordinary TLS reload preserves policy. Injected `SecurityManager.now` checks snapshot readiness, TLS admission, and authorization immediately before, at, and after expiry, then recovery without a policy change. |
+| `kubernetes/client/client_test.go` | Invalid or mismatched client reload closes the stale transport and valid material restores a fresh transport. |
+| `kubernetes/client/renewal_test.go` | Verified same-identity RPCs drain across replacement; synctest advances retired-channel expiry and checks reference cleanup; withdrawn trust terminates active RPCs. |
 | `e2e/k8s_execution/production_qualification_test.go` | Real projected Secret/policy updates, invalid-generation denial and recovery, trust withdrawal, durable authorization, and operation fencing across deployed replicas. Included in the unchanged serial suite. |
 | Mandatory in-flight controlled renewal | Real cmctl-triggered issuer/client and projected provider renewal behind an active command barrier; explicit mirrored-client reload before release; known-outcome result, exit status and output, workspace mutation, preserved Pod/PVC, epoch and grant, and a later mutation without fencing. Session continuity is also covered by the serial mock journey. |
 | Explicit natural-expiry renewal | Deployed `mecak8s` automatic client reload across repeated issuer renewals and original expiry; remote-tool session/PVC continuity and unchanged policy. |

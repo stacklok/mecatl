@@ -69,6 +69,13 @@ func serveDelegations(t *testing.T, extraArgs ...string) *delegationServe {
 // serveDelegationsWith serves mecak8s with args as its only further flags.
 func serveDelegationsWith(t *testing.T, args ...string) *delegationServe {
 	t.Helper()
+	return serveDelegationsEditing(t, nil, args...)
+}
+
+// serveDelegationsEditing serves mecak8s with args as its only further
+// flags, and edit, when set, changing its application configuration.
+func serveDelegationsEditing(t *testing.T, edit func(*app.Config), args ...string) *delegationServe {
+	t.Helper()
 	d := &delegationServe{diag: &gatewayCallDiagnostics{}, script: filepath.Join(t.TempDir(), "script.json")}
 	model := newLateScript(d.script)
 	// No workspace: the broker refuses one on this process's filesystem, so
@@ -80,6 +87,9 @@ func serveDelegationsWith(t *testing.T, args ...string) *delegationServe {
 		func(cfg *app.Config) {
 			cfg.MockProvider = model
 			cfg.Diagnostics = d.diag
+			if edit != nil {
+				edit(cfg)
+			}
 		})
 	d.session = createSession(t, d.api, d.alice)
 	return d
@@ -273,7 +283,7 @@ func TestIdentityBrokerRecordsWhoActed(t *testing.T) {
 		wantChains[delegationChainJSON(t, claims["act"])] = true
 	}
 	gatewayCalls := 0
-	for _, ev := range events {
+	for _, ev := range readAuditFile(t, gatewayAuditFile(d.auditFile)) {
 		if ev.Component != "vmcp-server" || ev.Type != "mcp_tool_call" {
 			continue
 		}
@@ -290,6 +300,11 @@ func TestIdentityBrokerRecordsWhoActed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gatewayRaw, err := os.ReadFile(gatewayAuditFile(d.auditFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, gatewayRaw...)
 	credentials := []string{d.alice}
 	for _, r := range d.as1.Requests() {
 		credentials = append(credentials, r.ClientAssertion, r.Assertion, r.ActorToken, r.IssuedToken)
@@ -330,7 +345,7 @@ func TestIdentityBrokerGatewayEventsNameTheirDecision(t *testing.T) {
 	// Close sends the records still queued.
 	d.built.Close()
 
-	events := readAuditFile(t, d.auditFile)
+	events := append(readAuditFile(t, d.auditFile), readAuditFile(t, gatewayAuditFile(d.auditFile))...)
 	decisions := map[string]auditLine{} // by gateway token jti
 	var gateway []auditLine
 	for _, ev := range events {
@@ -361,5 +376,47 @@ func TestIdentityBrokerGatewayEventsNameTheirDecision(t *testing.T) {
 		if got, want := ev.Subjects["operation_id"], decision.extra(auditsink.ExtraOperationID); got != want {
 			t.Fatalf("gateway event with decision %s's token names operation %q, want %q", decision.AuditID, got, want)
 		}
+	}
+}
+
+// TestTheGatewayAuditFileIsUnaffectedByBrokerRotation pins that with the
+// identity broker's audit file rotating at every record, the embedded
+// gateway's events are each whole in its own file, which never rotates, and
+// none reach the broker's files, which mecak8s's own records share.
+func TestTheGatewayAuditFileIsUnaffectedByBrokerRotation(t *testing.T) {
+	d := serveDelegationsEditing(t, func(cfg *app.Config) { cfg.IdentityBrokerAuditFileMaxBytes = 1 }, "--enable-teams")
+	d.writeScript(t, `{"tool_calls":[`+
+		`{"id":"call-a","name":"mcp__calendar__echo","args":{"a":1}},`+
+		`{"id":"call-b","name":"mcp__calendar__echo","args":{"a":1}}]}`)
+	promptApprovingAsks(t, d.api, d.alice, d.session, "go", nil)
+	d.wantHelperGatewayCalls(t, 0)
+	// Close sends the records still queued.
+	d.built.Close()
+
+	dir := filepath.Dir(d.auditFile)
+	rotated, err := filepath.Glob(filepath.Join(dir, "audit-2[0-9][0-9][0-9]-*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rotated) < 2 {
+		t.Fatalf("%d rotated broker files, want the broker's file rotated at its records", len(rotated))
+	}
+	decisions := 0
+	for _, file := range append(rotated, d.auditFile) {
+		for _, ev := range readAuditFile(t, file) {
+			if ev.Component == "vmcp-server" {
+				t.Fatalf("%s holds a gateway event, want the gateway's in its own file", file)
+			}
+			if ev.Type == identitybroker.TypeToolDecision && ev.Outcome == "success" {
+				decisions++
+			}
+		}
+	}
+	gatewayCalls := gatewayToolCalls(readAuditFile(t, gatewayAuditFile(d.auditFile)))
+	if decisions != 2 || gatewayCalls != 2 {
+		t.Fatalf("%d decisions in the broker's files and %d gateway tool-call events in the gateway's, want two of each", decisions, gatewayCalls)
+	}
+	if siblings, _ := filepath.Glob(filepath.Join(dir, "audit-gateway-*")); len(siblings) != 0 {
+		t.Fatalf("gateway file rotated: %v", siblings)
 	}
 }

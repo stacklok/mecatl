@@ -597,8 +597,9 @@ func sha256Value(v string) identitybroker.Digest {
 // against the gateway servers: every built-in gets every server whole; a
 // global definition gets each server it references that the gateway routes,
 // minus the tools its disallowedTools names by catalog name; an inline
-// server, an unrouted reference, and tools, even naming a routed server's
-// tool, grant nothing.
+// server and an unrouted reference grant nothing; and a tools list that
+// names MCP tools only of servers the definition does not reference leaves
+// it with none.
 func TestLoadResolvesCeilings(t *testing.T) {
 	dir := t.TempDir()
 	writeDef(t, dir, "reviewer.md", "---\nname: reviewer\ndescription: Reviews\n"+
@@ -619,7 +620,7 @@ func TestLoadResolvesCeilings(t *testing.T) {
 		"system/explorer": "calendar; github; inline",
 		"system/branch":   "calendar; github; inline",
 		"system/member":   "calendar; github; inline",
-		"global/reviewer": "github except delete_repo,merge_pr",
+		"global/reviewer": "none",
 		"global/plain":    "none",
 	}
 	for name, ceiling := range want {
@@ -654,6 +655,49 @@ func TestLoadResolvesCeilings(t *testing.T) {
 	for _, r := range records {
 		if c := r.Ceiling.String(); c != "none" {
 			t.Errorf("%s ceiling with no gateway servers = %q, want none", r.Ref.Name, c)
+		}
+	}
+}
+
+// TestLoadResolvesNamedTools pins the named form: a definition whose tools
+// names MCP tools gets only those, minus its exclusions, on each referenced
+// server, and nothing on a referenced server none of whose tools it names; a
+// definition that names only built-in tools keeps every server whole; a list
+// whose tools are all excluded, or that names only an empty tool, grants
+// nothing; names of an unreferenced or inline server grant nothing; and a
+// server limited to named tools keeps the gateway's sign-in tool unless
+// disallowedTools names it.
+func TestLoadResolvesNamedTools(t *testing.T) {
+	dir := t.TempDir()
+	writeDef(t, dir, "reader.md", "---\nname: reader\ndescription: Reads\n"+
+		"tools: [Read, mcp__github__pull_request_get, mcp__github__pull_request_list, mcp__github__merge_pr, mcp__slack__post, mcp__inline__x]\n"+
+		"disallowedTools: [mcp__github__merge_pr, mcp__calendar__delete]\n"+
+		"mcpServers:\n  - github\n  - calendar\n  - name: inline\n    url: https://inline.example.com/mcp\n---\n")
+	writeDef(t, dir, "builtins-only.md", "---\nname: builtins-only\ndescription: Built-ins\n"+
+		"tools: [Read, Grep]\nmcpServers: [github]\n---\n")
+	writeDef(t, dir, "all-excluded.md", "---\nname: all-excluded\ndescription: Nothing left\n"+
+		"tools: [mcp__github__merge_pr]\ndisallowedTools: [mcp__github__merge_pr]\nmcpServers: [github, calendar]\n---\n")
+	writeDef(t, dir, "empty-name.md", "---\nname: empty-name\ndescription: Empty name\n"+
+		"tools: [mcp__github__]\nmcpServers: [github]\n---\n")
+	writeDef(t, dir, "no-sign-in.md", "---\nname: no-sign-in\ndescription: No sign-in\n"+
+		"tools: [mcp__github__pull_request_get]\ndisallowedTools: [mcp__github__sign_in]\nmcpServers: [github]\n---\n")
+	records, _, err := definitionloader.Load(t.Context(), definitionloader.Config{Dirs: []string{dir}, Servers: []string{"github", "calendar", "slack", "inline"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range records {
+		got[r.Ref.Name] = r.Ceiling.String()
+	}
+	for name, want := range map[string]string{
+		"reader":        "github only pull_request_get,pull_request_list,sign_in",
+		"builtins-only": "github",
+		"all-excluded":  "none",
+		"empty-name":    "none",
+		"no-sign-in":    "github only pull_request_get",
+	} {
+		if got[name] != want {
+			t.Errorf("%s ceiling = %q, want %q", name, got[name], want)
 		}
 	}
 }

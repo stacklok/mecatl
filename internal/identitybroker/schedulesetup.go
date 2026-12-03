@@ -215,7 +215,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	g.record = rec.AuditID
 	var leftOut []string
 	for _, s := range def.Ceiling.Servers() {
-		if !g.ceiling.allowsServer(s.Server) {
+		if !g.ceiling.GrantsServer(s.Server) {
 			leftOut = append(leftOut, s.Server)
 		}
 	}

@@ -209,7 +209,8 @@ A session created with `execution: {none: {}}` removes
 from the catalog. `WebFetch`, `WebSearch`, memory, and MCP tools remain.
 Children inherit the file-less catalog. A team member that names an agent
 definition still keeps to its tool limits: its `tools` list limits `WebFetch`,
-`WebSearch`, `FetchMcpResource`, and the memory tools; its `disallowedTools`
+`WebSearch`, `FetchMcpResource`, the memory tools, and, when it names MCP
+tools, the MCP and gateway tools; its `disallowedTools`
 removes any tool it names, including its MCP and gateway tools; and its own
 `mcpServers` apply. The rest of the definition does not. Clients choose execution when creating the
 session; the model cannot change it. See

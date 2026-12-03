@@ -71,6 +71,7 @@ jobs:
       studio_relevant: ${{ steps.classify.outputs.studio_relevant }}
       microvm_relevant: ${{ steps.classify.outputs.microvm_relevant }}
       module_publication_relevant: ${{ steps.classify.outputs.module_publication_relevant }}
+      execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +103,7 @@ jobs:
           studio_relevant=true
           microvm_relevant=true
           module_publication_relevant=true
+          execution_shim_relevant=true
           case "$EVENT_NAME" in
             pull_request)
               base="$PR_BASE_SHA"
@@ -158,6 +160,9 @@ jobs:
                 studio_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" studio)" || studio_relevant=true
                 microvm_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" microvm)" || microvm_relevant=true
                 module_publication_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" module_publication)" || module_publication_relevant=true
+                execution_shim_relevant="$(git diff --name-only --no-renames -z \
+                  "$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \
+                  || execution_shim_relevant=true
               fi
             fi
           fi
@@ -172,6 +177,7 @@ jobs:
             echo "studio_relevant=$studio_relevant"
             echo "microvm_relevant=$microvm_relevant"
             echo "module_publication_relevant=$module_publication_relevant"
+            echo "execution_shim_relevant=$execution_shim_relevant"
           } >> "$GITHUB_OUTPUT"
 
       # Validate the path classifiers HERE, in the always-run changes job — never
@@ -1058,6 +1064,11 @@ jobs:
           else
             sh .github/scripts/check-module-publication.sh
           fi
+
+      # Hosts compile execution/ against the published engine, not ./engine.
+      - name: Build an execution shim host against the published engine
+        if: needs.changes.outputs.execution_shim_relevant == 'true'
+        run: task test:execution-consumer
 
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd

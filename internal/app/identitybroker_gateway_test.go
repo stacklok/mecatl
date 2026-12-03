@@ -50,7 +50,8 @@ type gatewayBuild struct {
 	as1   *identityharness.FaultTransport
 	// access is Alice's access token from her sign-in before the build.
 	access identitybroker.Token
-	// auditFile is where the broker's and the gateway's audit events go.
+	// auditFile is where the broker's audit events go; the gateway's go to
+	// its sibling, identityBrokerGatewayAuditFile.
 	auditFile string
 }
 
@@ -515,6 +516,12 @@ func TestIdentityBrokerTokensStayOutOfSessionsAndLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Write(auditRaw)
+	// The gateway writes to a file of its own, beside the broker's.
+	gatewayRaw, err := os.ReadFile(identityBrokerGatewayAuditFile(Config{IdentityBrokerAuditFile: g.auditFile}))
+	if err != nil {
+		t.Fatalf("read the gateway's audit file: %v", err)
+	}
+	out.Write(gatewayRaw)
 	msgs, attrs := diag.snapshot()
 	if len(msgs) == 0 {
 		t.Fatal("captured no diagnostics")

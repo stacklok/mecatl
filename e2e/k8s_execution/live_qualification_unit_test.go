@@ -18,7 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 func TestLivePromptWaitsForLeaseBeforeAcceptedStream(t *testing.T) {
@@ -59,8 +59,8 @@ func TestFixtureKubectlUsesSREToolboxWithExactContext(t *testing.T) {
 }
 
 func TestReplacementProofRequestsUsePostClaimEpochForPositiveRequest(t *testing.T) {
-	ref := executionenv.EnvironmentRef{ID: "fixture", Revision: "revision"}
-	owner := executionenv.Owner{Issuer: "issuer", Subject: "subject"}
+	ref := kubernetes.EnvironmentRef{ID: "fixture", Revision: "revision"}
+	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	staleStatus := executionStatus{Epoch: 4, PodUID: "pod", PVCUID: "pvc"}
 	current := executionStatus{Epoch: 6, PodUID: "pod", PVCUID: "pvc"}
 	stale, wrong, exact := replacementProofRequests(ref, owner, staleStatus, current)
@@ -157,8 +157,8 @@ func TestLiveRestartArtifactDiagnosticsClassifyAndRedact(t *testing.T) {
 				file []byte
 				err  error
 			}{
-				{err: &executionenv.Error{
-					Code:      executionenv.CodeNotReady,
+				{err: &kubernetes.Error{
+					Code:      kubernetes.CodeNotReady,
 					Retryable: true,
 					Message:   private,
 				}},
@@ -171,7 +171,7 @@ func TestLiveRestartArtifactDiagnosticsClassifyAndRedact(t *testing.T) {
 			responses: []struct {
 				file []byte
 				err  error
-			}{{err: &executionenv.Error{Code: executionenv.CodeNotReady, Message: private}}},
+			}{{err: &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: private}}},
 			wantCalls: 1, wantOutcome: "read_error", wantClass: "not_ready",
 		},
 		{
@@ -179,8 +179,8 @@ func TestLiveRestartArtifactDiagnosticsClassifyAndRedact(t *testing.T) {
 			responses: []struct {
 				file []byte
 				err  error
-			}{{err: &executionenv.Error{
-				Code:      executionenv.CodeUnauthenticated,
+			}{{err: &kubernetes.Error{
+				Code:      kubernetes.CodeUnauthenticated,
 				Retryable: true,
 				Message:   private,
 			}}},
@@ -191,7 +191,7 @@ func TestLiveRestartArtifactDiagnosticsClassifyAndRedact(t *testing.T) {
 			responses: []struct {
 				file []byte
 				err  error
-			}{{err: &executionenv.Error{Code: executionenv.CodeInternal, Message: private}}},
+			}{{err: &kubernetes.Error{Code: kubernetes.CodeInternal, Message: private}}},
 			wantCalls: 1, wantOutcome: "read_error", wantClass: "internal",
 		},
 		{
@@ -237,8 +237,8 @@ func TestLiveRestartArtifactDiagnosticsClassifyAndRedact(t *testing.T) {
 
 func TestLiveRestartArtifactRetryTerminationRetainsLastDiagnostic(t *testing.T) {
 	notReady := func() ([]byte, error) {
-		return []byte("partial"), &executionenv.Error{
-			Code:      executionenv.CodeNotReady,
+		return []byte("partial"), &kubernetes.Error{
+			Code:      kubernetes.CodeNotReady,
 			Retryable: true,
 			Message:   "PRIVATE-REMOTE-DETAIL",
 		}
@@ -342,10 +342,10 @@ func TestWriteLiveQualificationFailureSummaryRedactsArtifactData(t *testing.T) {
 	const sentinel = "PRIVATE-ARTIFACT-DETAIL"
 	t.Setenv("MECATL_EXECUTION_TEMPLATE_REVISION", "fixture-revision")
 	state := t.TempDir()
-	rc := executionenv.RequestContext{Environment: executionenv.EnvironmentRef{ID: "environment"}}
+	rc := kubernetes.RequestContext{Environment: kubernetes.EnvironmentRef{ID: "environment"}}
 	read := func(context.Context) ([]byte, error) {
-		remote := &executionenv.Error{
-			Code:      executionenv.CodeNotReady,
+		remote := &kubernetes.Error{
+			Code:      kubernetes.CodeNotReady,
 			Retryable: true,
 			Message:   sentinel,
 		}

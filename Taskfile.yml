@@ -655,6 +655,11 @@ tasks:
     cmds:
       - '{{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}{{if .RACE}}{{.RACE_CGO}} {{end}}go test -mod=readonly {{if .TEST_GOWORK}}-timeout=20m {{end}}{{.RACE}} -tags=microvm_dev ./internal/adapter/microvmmanager ./cmd/mecated ./cmd/mecatui'
 
+  test:execution-consumer:
+    desc: Build a host of the execution shim against the engine version the root go.mod requires.
+    cmds:
+      - sh .github/scripts/execution-consumer.sh
+
   test:microvm-standalone:
     desc: Prove the opt-in microVM module builds and tests with GOWORK=off.
     cmds:

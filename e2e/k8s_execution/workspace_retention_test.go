@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/executionenv"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 const workspaceDeleteTemplate = "workspace-delete"
@@ -27,7 +27,7 @@ func TestKindExecutionProductionWorkspaceRetentionDelete(t *testing.T) {
 	tokenForward.stop()
 	agent := portForward(t, ctx, kubeconfig, "service/mecak8s", 8081)
 	defer agent.stop()
-	owner := executionenv.Owner{
+	owner := kubernetes.Owner{
 		Issuer:  "https://oidc-issuer.execution-qualification.svc.cluster.local:8443",
 		Subject: "alice",
 	}

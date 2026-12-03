@@ -838,12 +838,12 @@ func newNoFSClassifiedChildCatalog(ctx context.Context, cfg Config, a catalogAss
 // that runs def: the file-less core and memory tools def allows (its
 // `tools` allowlist, when set, and not its `disallowedTools`, resolved by
 // scopedToolNamesMode as for a member with a filesystem),
-// def's own MCP tools (defMCPTools: its referenced and inline servers, minus
-// its exclusions) in place of the server-global ones and CallMcpWithQuery,
-// and the session's gateway tools of the servers def references
-// (defGatewayTools). As with a filesystem, `tools` narrows only the core and
-// memory tools; the MCP and gateway tools follow def's server references and
-// exclusions. So the definition narrows the member the same way either way.
+// def's own MCP tools (defMCPTools: its referenced and inline servers, within
+// its MCP tool limit) in place of the server-global ones and CallMcpWithQuery,
+// and the session's gateway tools its limit allows (defGatewayTools). As with
+// a filesystem, `tools` narrows the core and memory tools by name, and the
+// MCP and gateway tools only when it names some MCP tool (defToolLimit). So
+// the definition narrows the member the same way either way.
 // The returned func closes def's inline MCP servers; it may be nil.
 func newNoFSDefinedMemberCatalog(ctx context.Context, cfg Config, a catalogAssets, member string, def agents.AgentDef, mainMgr *mcp.Manager) (*classifiedCatalog, func() error) {
 	base, baseAssets := cfg, a
@@ -886,7 +886,7 @@ func newNoFSDefinedMemberCatalog(ctx context.Context, cfg Config, a catalogAsset
 				"agent", def.Name, "tool", mt.Spec().Name, "err", err)
 		}
 	}
-	registerHelperTools(out, defGatewayTools(def, cfg.helperTools), cfg.diag())
+	registerHelperTools(out, defGatewayTools(ctx, cfg.diag(), def, cfg.helperTools), cfg.diag())
 	return out, closeFn
 }
 

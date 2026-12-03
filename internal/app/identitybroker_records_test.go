@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -278,10 +279,10 @@ func TestIdentityBrokerAuditDestinations(t *testing.T) {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
-	sink, closeAudit, err := openIdentityBrokerAudit(Config{}, config)
+	audit, err := openIdentityBrokerAudit(Config{}, config)
 	if err == nil {
-		err = sink.Record(t.Context(), rec)
-		closeAudit()
+		err = audit.sink.Record(t.Context(), rec)
+		audit.close()
 	}
 	os.Stdout = stdout
 	_ = w.Close()
@@ -297,14 +298,14 @@ func TestIdentityBrokerAuditDestinations(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	sink, closeAudit, err = openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: path}, config)
+	audit, err = openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: path}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sink.Record(t.Context(), rec); err != nil {
+	if err := audit.sink.Record(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
-	closeAudit()
+	audit.close()
 	if got := readAudit(t, path, identitybroker.TypeToolDecision); len(got) != 1 || got[0].str("audit_id") != "rec_stdout" {
 		t.Fatalf("audit file = %v, want the record", got)
 	}
@@ -312,16 +313,51 @@ func TestIdentityBrokerAuditDestinations(t *testing.T) {
 		t.Fatalf("audit file mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 
-	if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: "audit.jsonl"}, config); !errors.Is(err, errIdentityBrokerAuditFileNotAbsolute) {
+	// A restart after a write cut short: the next process's first record
+	// starts on a line of its own, and the partial line stays as it was.
+	const fragment = `{"audit_id":"rec_torn"`
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(fragment); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	audit, err = openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: path}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.sink.Record(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	audit.close()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(got) != 3 || got[1] != fragment {
+		t.Fatalf("audit file has %d lines, want the first record, the fragment as it was, and the record after the restart", len(got))
+	}
+	for _, i := range []int{0, 2} {
+		if !json.Valid([]byte(got[i])) {
+			t.Fatalf("audit line %d %.80q is not one JSON record", i, got[i])
+		}
+	}
+
+	if _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: "audit.jsonl"}, config); !errors.Is(err, errIdentityBrokerAuditFileNotAbsolute) {
 		t.Fatalf("relative audit file = %v, want refused", err)
 	}
 	// A path that is not a regular file cannot be synced, so it fails startup
 	// instead of every record.
-	if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: t.TempDir()}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
+	if _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: t.TempDir()}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
 		t.Fatalf("directory as the audit file = %v, want refused", err)
 	}
 	if _, err := os.Stat(os.DevNull); err == nil {
-		if _, _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: os.DevNull}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
+		if _, err := openIdentityBrokerAudit(Config{IdentityBrokerAuditFile: os.DevNull}, config); !errors.Is(err, errIdentityBrokerAuditFileNotRegular) {
 			t.Fatalf("%s as the audit file = %v, want refused", os.DevNull, err)
 		}
 	}

@@ -249,7 +249,7 @@ identityBroker:
 
 |Value|Flag|Meaning|
 |-|-|-|
-|`identityBroker.enabled`|`--enable-identity-broker`|Starts the identity broker. Requires `trustDomain`, `audience`, and `keys.agentIssuer` below. Also requires `replicaCount: 1`, `oidc.ownerIdentity: sub_id` when OIDC is enabled, an empty `workspace` (see [Keep the broker's keys out of sessions](#keep-the-brokers-keys-out-of-sessions)), and no shell in the process: `--no-shell` in `extraArgs`, or `--shell=` with `execution.enabled` to keep the remote Shell. The chart refuses to render without one. The Deployment rolls out with `Recreate`. This value is the only way to start the broker: the chart refuses `--enable-identity-broker` in `extraArgs`. With protected MCP servers configured, adding or removing a [gateway entry](#declare-the-embedded-gateway) changes the audience of the MCP gateway's tokens, so those servers must be [enrolled](/features/security-and-execution/mcp-oauth-and-credentials.md) again. Each session's main agent gets its own agent identity, and so does each [subagent and team member](/features/agent-behavior/subagents-and-teams.md) it starts. Agents call the MCP gateway's tools under their own identity. A helper that runs no named agent gets all of them. A helper running a named agent, and the main agent of a session created with one (`agent_definition_name`), get the tools of each server its `mcpServers` names by reference, minus each tool its `disallowedTools` names as `mcp__<server>__<tool>`; an inline server entry and the `tools` list add no gateway tools. These agents never get another MCP broker tool, and team members of such a session get no gateway tools. A session created with a named agent cannot [enroll](/features/security-and-execution/mcp-oauth-and-credentials.md), so its main agent gets only the tools a server declares in `mcp.servers[].auth.oauth.tools`. The broker refuses a gateway call outside an agent's limit: the tools its agent allows, as above, narrowed by the limit of the agent that started it. Gateway tools come only from the servers a [gateway entry](#declare-the-embedded-gateway) routes, and calls to them run with the provider accounts each user connected at the gateway; see [Route servers through the gateway](#route-servers-through-the-gateway). The broker accepts only built-in agents or a [named agent](/features/agent-behavior/named-agents.md#choose-where-definitions-are-discovered) from a directory passed with `--agents-dir` in `extraArgs` and mounted with `extraVolumes` and `extraVolumeMounts`. A session that uses a named agent from any other location cannot run, a subagent or team member that names one cannot start, and a `--agents-dir` directory that does not exist stops startup. With an operator [`harness_context`](/operating/settings.md#select-harness-context-sources) policy, which can let another source win an agent name, only built-in agents can run.|
+|`identityBroker.enabled`|`--enable-identity-broker`|Starts the identity broker. Requires `trustDomain`, `audience`, and `keys.agentIssuer` below. Also requires `replicaCount: 1`, `oidc.ownerIdentity: sub_id` when OIDC is enabled, an empty `workspace` (see [Keep the broker's keys out of sessions](#keep-the-brokers-keys-out-of-sessions)), and no shell in the process: `--no-shell` in `extraArgs`, or `--shell=` with `execution.enabled` to keep the remote Shell. The chart refuses to render without one. The Deployment rolls out with `Recreate`. This value is the only way to start the broker: the chart refuses `--enable-identity-broker` in `extraArgs`. With protected MCP servers configured, adding or removing a [gateway entry](#declare-the-embedded-gateway) changes the audience of the MCP gateway's tokens, so those servers must be [enrolled](/features/security-and-execution/mcp-oauth-and-credentials.md) again. Each session's main agent gets its own agent identity, and so does each [subagent and team member](/features/agent-behavior/subagents-and-teams.md) it starts. Agents call the MCP gateway's tools under their own identity. A helper that runs no named agent gets all of them. A helper running a named agent, and the main agent of a session created with one (`agent_definition_name`), get the tools of each server its `mcpServers` names by reference: all of them when its `tools` list names no MCP tool, otherwise only those it names as `mcp__<server>__<tool>`, in both cases minus each tool its `disallowedTools` names the same way (see [Limit MCP tools](/features/agent-behavior/named-agents.md#limit-mcp-tools)). An inline server entry adds no gateway tools. These agents never get another MCP broker tool, and team members of such a session get no gateway tools. A session created with a named agent cannot [enroll](/features/security-and-execution/mcp-oauth-and-credentials.md), so its main agent gets only the tools a server declares in `mcp.servers[].auth.oauth.tools`. The broker refuses a gateway call outside an agent's limit: the tools its agent allows, as above, narrowed by the limit of the agent that started it. Gateway tools come only from the servers a [gateway entry](#declare-the-embedded-gateway) routes, and calls to them run with the provider accounts each user connected at the gateway; see [Route servers through the gateway](#route-servers-through-the-gateway). The broker accepts only built-in agents or a [named agent](/features/agent-behavior/named-agents.md#choose-where-definitions-are-discovered) from a directory passed with `--agents-dir` in `extraArgs` and mounted with `extraVolumes` and `extraVolumeMounts`. A session that uses a named agent from any other location cannot run, a subagent or team member that names one cannot start, and a `--agents-dir` directory that does not exist stops startup. With an operator [`harness_context`](/operating/settings.md#select-harness-context-sources) policy, which can let another source win an agent name, only built-in agents can run.|
 |`identityBroker.trustDomain`|`--identity-broker-config`|The agent trust domain, such as `agents.example.com`. It names every agent the broker vouches for, so keep it once agents act.|
 |`identityBroker.audience`|`--identity-broker-config`|The broker audience every agent credential names.|
 |`identityBroker.keys.agentIssuer`|`--identity-broker-config`|Secret key holding the PEM EC P-256 private key that signs agent credentials.|
@@ -587,7 +587,9 @@ whose approval fails, is skipped, and the sign-in completes without it. The last
 page tells the user to go back and retry. A pending enrollment lists again when
 the client checks it, at most once every 15 seconds. A listed server whose
 provider the user hasn't connected doesn't hold up enrollment: the session gets
-that server's `sign_in` tool in place of its tools. An agent call to `sign_in`
+that server's `sign_in` tool in place of its tools. A named agent whose
+`tools` [lists some of the server's tools](/features/agent-behavior/named-agents.md#limit-mcp-tools)
+gets `sign_in` too, unless its `disallowedTools` excludes it. An agent call to `sign_in`
 returns a connect link for that server's provider only:
 `<AS2_ISSUER>/oauth/connect?provider=<PROVIDER>`. Opening it signs the user in
 at the company IdP, with no consent page, and asks them to approve that one
@@ -766,18 +768,98 @@ aws s3api get-object-retention --bucket <BUCKET> --key <KEY> --version-id <VERSI
 
 To have the broker's records on disk before it acts, write them to a file
 instead: pass `--identity-broker-audit-file=<ABSOLUTE_PATH>` in `extraArgs`
-and mount a volume at that path. The broker syncs each of its records to the
+and mount a writable volume at that file's directory, where the gateway's file
+and rotated files are created too. The broker syncs each of its records to the
 file before it acts, so a call's decision is on disk before the call is sent.
-`mecak8s`'s own records and the embedded MCP gateway's events go to the same
-file without a sync of their own, so a crash can lose the most recent ones.
-`mecak8s` can rewrite or delete any record in the file until a collector has
-shipped it, and nothing detects a rewrite. Ship the file promptly from a
+`mecak8s`'s own records go to the same file without a sync of their own, so a
+crash can lose the most recent ones. The embedded MCP gateway writes its
+events to a file of its own in the same directory, named with `-gateway`
+before the extension: `audit.jsonl` gives `audit-gateway.jsonl`. Set
+`--identity-broker-gateway-audit-file=<ABSOLUTE_PATH>` to choose another path.
+`mecak8s` can rewrite or delete any record in these files until a collector
+has shipped it, and nothing detects a rewrite. Ship both files promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
+:::info[Changed in v0.71.0]
+
+The embedded MCP gateway's events moved out of the
+`--identity-broker-audit-file` file into the gateway's own file. If your
+shipper reads only the broker's file, add the gateway's file to it. The
+gateway's file is created in the broker's file's directory, so that directory
+must be writable. If you mount only the file itself, for example with a
+`subPath` mount, set `--identity-broker-gateway-audit-file` to a path on a
+writable volume.
+
+:::
+
+A write cut short by a full disk or a crash can leave part of a line in the
+file. The broker never rewrites it. The next broker or `mecak8s` record, even
+after a restart or a reopen, starts on a new line. The gateway writes its own
+file and doesn't do this, so a gateway event written first after a crash can
+join a partial line in the gateway's file. The broker's file can also gain
+empty lines: one each time `mecak8s` opens it when it can append to the file
+but not read it, such as at a restart, and one after a failed write that still
+wrote its whole line. Skip lines that are not JSON when you read the files:
+the examples below start with `jq -cR 'fromjson?'`, which keeps only the
+complete events.
+`mecak8s lineage` handles such lines itself.
+
+#### Rotate the audit files
+
+Set `--identity-broker-audit-file-max-size=<MIB>` to rotate the broker's audit
+file by size. Before a record would take the file past that size, the broker
+syncs and closes the file, renames it with the rotation time in UTC before its
+extension, such as `audit-2026-12-02T10-07-18.123.jsonl`, and starts a new
+file at the configured path. A record is never split across two files. When
+the rename or the new file fails, the record is not written, as for any other
+write failure: an operation waiting for it fails with `record_not_accepted`,
+and the next record tries the rotation again.
+
+The broker keeps every rotated file. Deleting a rotated file deletes its
+records, so let the store you ship to enforce retention, and remove a rotated
+file once your shipper has delivered it. To bound disk use instead, set
+`--identity-broker-audit-file-max-backups=<COUNT>`: after each rotation, the
+broker deletes the oldest rotated files beyond that count. That is your own
+retention choice, and it is safe only when the shipper always delivers a file
+before it is deleted.
+
+A shipper that tails the file must follow it through a rename, tracking the
+file rather than its name, as Fluent Bit's `tail` input does. A shipper that
+follows only the name misses the records written just before each rotation.
+Ship rotated files, like the file itself, to
+[storage `mecak8s` cannot change](#deliver-the-records-to-storage-mecak8s-cannot-change).
+
+To rotate the files with an external tool instead, rename them and send
+`mecak8s` a `SIGHUP`. The broker opens its file at its path again before the
+next record, and the embedded MCP gateway opens its own file again at once.
+Events written before a file is reopened stay in the renamed file, later ones
+go to a new file at the path, and no event is split between the two. Don't
+rotate with `copytruncate`, which loses any record written between the copy
+and the truncate.
+
+`--identity-broker-audit-file-max-size` rotates only the broker's file. The
+gateway's file grows until you rename it and send a `SIGHUP`, so size its
+volume for that growth or rotate it on a schedule.
+
+If the gateway cannot open a new file at its path, `mecak8s` logs the warning
+`identity broker gateway audit file`, and the gateway keeps writing to the
+renamed file. It does not try again on its own: the renamed file stays its
+live file until you fix the cause, such as the directory's permissions, and
+send another `SIGHUP`. Until then, don't compress or delete the renamed file.
+`logrotate` doesn't check for this, so set `delaycompress`, and resolve the
+warning before the next rotation compresses or removes the file.
+
 #### Read the records
 
-Each line is one event, and records are never edited. A record whose
+The examples below read every audit file in the directory under the default
+names: `audit-*.jsonl audit.jsonl` matches the broker's rotated files, the
+gateway's `audit-gateway.jsonl`, and the broker's current file. Gateway events
+are only in the gateway's file, so if you set
+`--identity-broker-gateway-audit-file`, add that file to the command. Add the
+files an external rotation tool renamed too, such as `audit.jsonl.1`.
+
+Each complete line is one event, and records are never edited. A record whose
 `metadata.extra["mecatl.supersedes"]` names another record's
 `audit_id` cancels it: the earlier event did not take effect. For
 example, the broker withheld a gateway token because it could not confirm the
@@ -785,8 +867,9 @@ call's decision was written. Leave cancelled records out when you count or
 alert on successes:
 
 ```sh
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s 'map(.metadata.extra["mecatl.supersedes"] // empty) as $cancelled
-       | map(select(.audit_id as $id | $cancelled | index($id) | not))' audit.log
+       | map(select(.audit_id as $id | $cancelled | index($id) | not))'
 ```
 
 Records about the same call attempt share `metadata.extra["mecatl.attempt_id"]`.
@@ -795,8 +878,8 @@ merged or re-sorted.
 
 A `mecatl_tool_decision` with outcome `success` means the broker allowed the
 call and issued its gateway token. It does not mean the call ran. The MCP
-gateway's events (`component` `vmcp-server`) record whether the gateway served
-the request; a tool that failed inside a successful response is still
+gateway's events (`component` `vmcp-server`), in the gateway's own file,
+record whether the gateway served the request; a tool that failed inside a successful response is still
 `success` there.
 
 Each gateway event of a request the gateway admitted names the gateway token it
@@ -817,12 +900,13 @@ its gateway event by operation ID. To pair each gateway event with its
 decision by token ID:
 
 ```sh
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_tool_decision" and .outcome == "success"
                    and .data.gateway_token.jti))
         | INDEX(.data.gateway_token.jti)) as $decision
        | map(select(.component == "vmcp-server" and .subjects.gateway_token_jti))
        | map({decision: $decision[.subjects.gateway_token_jti].audit_id,
-              type, outcome, operation: .subjects.operation_id})' audit.log
+              type, outcome, operation: .subjects.operation_id})'
 ```
 
 The call's result is in `mecatl_tool_outcome`. `mecak8s` reports each
@@ -835,8 +919,9 @@ sent, and `failure` when it never was. An outcome is `success`, `failure`,
 example after the run was cancelled. To list each decision's reported result:
 
 ```sh
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s 'map(select(.type == "mecatl_tool_outcome" and (.data.mismatch // "") == ""))
-       | map({decision: .data.decision_record, outcome, cause: .data.cause})' audit.log
+       | map({decision: .data.decision_record, outcome, cause: .data.cause})'
 ```
 
 These records are what `mecak8s` reported, marked `data.provenance`
@@ -879,10 +964,11 @@ token carry that `source_jti` too, so match only the converting open. One
 token covers many requests, so many requests can match one session open:
 
 ```sh
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_session_open" and .outcome == "success"
                    and .data.kind == "converted")) | INDEX(.data.source_jti)) as $open
        | map(select(.type == "mecatl_api_request" and .outcome == "success"))
-       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})' audit.log
+       | map({request: .audit_id, session_open: $open[.data.access_token.jti].audit_id})'
 ```
 
 A `mecatl_session_ownership_check` records whether the caller of the request
@@ -896,10 +982,11 @@ from one owner across many sessions is worth investigating. To list which
 owner reached each session, and with which request:
 
 ```sh
+jq -cR 'fromjson?' audit-*.jsonl audit.jsonl |
 jq -s '(map(select(.type == "mecatl_api_request")) | INDEX(.audit_id)) as $req
        | map(select(.type == "mecatl_session_ownership_check" and .outcome == "success"))
        | map({session: .target.name, owner: .subjects.owner_id,
-              request: $req[.data.api_request].target})' audit.log
+              request: $req[.data.api_request].target})'
 ```
 
 A `mecatl_instance_registered` record names the agent's creating parent, and
@@ -964,21 +1051,22 @@ delegated from, and the session and its owner. It only reads records: give it
 the audit files, in any order, or pipe them to it.
 
 ```sh
-mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit.log
+mecak8s lineage --record <GATEWAY_EVENT_AUDIT_ID> audit-*.jsonl audit.jsonl
 ```
 
 The `mecak8s` image runs the command too, so you can use it wherever you can
 read the records:
 
 ```sh
-docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
-  lineage --record <GATEWAY_EVENT_AUDIT_ID> < audit.log
+cat audit-*.jsonl audit.jsonl | docker run --rm -i ghcr.io/stacklok/mecatl/mecak8s:<VERSION> \
+  lineage --record <GATEWAY_EVENT_AUDIT_ID>
 ```
 
 The walk trusts the records it reads: any line with the broker's `component`
-counts as a broker record. Run it over the file from
-`--identity-broker-audit-file` once it reaches storage that `mecak8s` cannot
-change, not over the pod's mixed standard output.
+counts as a broker record. Run it over the files from
+`--identity-broker-audit-file`, its rotated files and the gateway's file, as
+[Read the records](#read-the-records) names them, once they reach storage
+that `mecak8s` cannot change, not over the pod's mixed standard output.
 
 From a gateway event, the walk joins the decision that issued the event's
 gateway token, and only an event that names no token by its operation ID. An

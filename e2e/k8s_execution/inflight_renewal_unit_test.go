@@ -27,7 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/stacklok/mecatl/internal/adapter/executionclient"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
 func TestControlledRenewalLiveOrdering(t *testing.T) {
@@ -277,7 +277,7 @@ func TestInFlightHandshakeNegotiatesGRPCAndDrainsBeforeClose(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(certPEM)
 	dir := t.TempDir()
-	files := executionclient.TLSFiles{CA: filepath.Join(dir, "ca.crt"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key"), ServerName: serverName}
+	files := client.TLSFiles{CA: filepath.Join(dir, "ca.crt"), Cert: filepath.Join(dir, "tls.crt"), Key: filepath.Join(dir, "tls.key"), ServerName: serverName}
 	for path, data := range map[string][]byte{files.CA: certPEM, files.Cert: certPEM, files.Key: keyPEM} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)

@@ -596,8 +596,8 @@ type gatewayServe struct {
 	clockOffset atomic.Int64
 	// refusals are the call-binding refusals the vMCP logged.
 	refusals *bindingRefusals
-	// auditFile is where the identity broker's and the embedded gateway's
-	// audit events go.
+	// auditFile is where the identity broker's audit events go; the embedded
+	// gateway's go to gatewayAuditFile(auditFile).
 	auditFile string
 	// calendar serves the calendar route, when the test connects one.
 	calendar *connectedCalendar

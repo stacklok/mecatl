@@ -359,6 +359,9 @@ type identityBrokerParts struct {
 	definitions []identitybroker.DefinitionRecord
 	// audit closes the core's audit destination; nil for an injected core.
 	audit func()
+	// reopenAudit asks the core's audit file to be reopened before the next
+	// record; nil for an injected core or standard output.
+	reopenAudit func()
 	// apiAudit records mecak8s's own audit events, to the core's audit
 	// destination; nil for an injected core.
 	apiAudit *apiaudit.Recorder
@@ -392,6 +395,15 @@ func (p identityBrokerParts) closeAudit() {
 	if p.audit != nil {
 		p.audit()
 	}
+}
+
+// reopenAuditFunc returns the function that reopens the core's audit file,
+// a no-op when it has none.
+func (p identityBrokerParts) reopenAuditFunc() func() {
+	if p.reopenAudit != nil {
+		return p.reopenAudit
+	}
+	return func() {}
 }
 
 // shutdown releases the identity broker. AS-1 stops taking requests first,
@@ -539,6 +551,10 @@ func checkIdentityBrokerOff(cfg Config, as2Key as2SigningKey) error {
 		return errIdentityBrokerConfigFileWithoutBroker
 	case cfg.IdentityBrokerAuditFile != "":
 		return errIdentityBrokerAuditFileWithoutBroker
+	case cfg.IdentityBrokerGatewayAuditFile != "":
+		return errIdentityBrokerGatewayAuditFileWithoutBroker
+	case cfg.IdentityBrokerAuditFileMaxBytes != 0 || cfg.IdentityBrokerAuditFileMaxBackups != 0:
+		return errIdentityBrokerAuditRotationWithoutBroker
 	case as2Key.file != "":
 		return errAS2SigningKeyWithoutEntry
 	}
@@ -676,6 +692,9 @@ type identityBroker struct {
 	clientKeySetFile string
 	// closeAudit closes the core's audit destination.
 	closeAudit func()
+	// reopenAudit asks the core's audit file to be reopened; nil for
+	// standard output.
+	reopenAudit func()
 	// apiAudit records mecak8s's own events to the same destination.
 	apiAudit *apiaudit.Recorder
 	// gatewayEntry is the configuration file's checked embedded gateway
@@ -696,7 +715,7 @@ type identityBroker struct {
 func (b identityBroker) parts() identityBrokerParts {
 	return identityBrokerParts{
 		client: b.client, clientKeySetFile: b.clientKeySetFile, core: b.core, definitions: b.definitions,
-		audit: b.closeAudit, apiAudit: b.apiAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
+		audit: b.closeAudit, reopenAudit: b.reopenAudit, apiAudit: b.apiAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
 		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust,
 	}
 }
@@ -782,17 +801,18 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 			return identityBroker{}, err
 		}
 	}
-	sink, closeAudit, err := openIdentityBrokerAudit(cfg, config)
+	diag := cfg.diag()
+	audit, err := openIdentityBrokerAudit(cfg, config)
 	if err != nil {
 		return identityBroker{}, err
 	}
+	sink := audit.sink
 	built := false
 	defer func() {
 		if !built {
-			closeAudit()
+			audit.close()
 		}
 	}()
-	diag := cfg.diag()
 	// Shortcut: mecak8s's own audit events share the broker's destination, flag, and lifecycle, so they are recorded only with the broker on; removed by #2807 (the broker runs as its own service).
 	apiAudit := apiaudit.New(sink, apiaudit.Origin{Replica: auditReplica(), Deployment: config.Audience}, diag)
 	opts := []identitybroker.Option{
@@ -836,7 +856,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 	built = true
 	return identityBroker{
 		core: core, definitions: definitions, client: client, clientKeySetFile: file.BrokerClientKeySetFile,
-		closeAudit: closeAudit, apiAudit: apiAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
+		closeAudit: audit.close, reopenAudit: audit.reopen, apiAudit: apiAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
 		as2RequestTimeout: file.Limits.AS2RequestTimeout, as1Trust: trust,
 	}, nil
 }
