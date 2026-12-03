@@ -1,17 +1,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 
+	mecatuiclient "github.com/stacklok/mecatl/cmd/mecatui/client"
+	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
@@ -214,5 +218,118 @@ func auditHasWithin(t *testing.T, path, typ string, wait time.Duration, texts ..
 			return false
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// aliceSignIns is a TUI token source that signs Alice in again at AS-1 on
+// every refresh, as the TUI's refresh source would refresh her token.
+type aliceSignIns struct {
+	mu    sync.Mutex
+	token string
+	fresh func() string
+}
+
+func (s *aliceSignIns) Token(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.token, nil
+}
+
+func (s *aliceSignIns) Refresh(context.Context) (string, error) {
+	token := s.fresh()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
+	return token, nil
+}
+
+// TestTUIClientSetsSchedulesUp drives schedule setup through the TUI's own
+// client against mecak8s with the identity broker: the server advertises
+// schedule_setup, a new schedule needs setup, a setup naming a version the
+// server no longer holds is refused as stale so the TUI reads the schedule
+// again, setup and renewal report the horizon and the servers left out,
+// editing what runs do needs setup again, and revoking leaves it revoked.
+//
+// It is not parallel: the protected routes' client secret is read from an
+// environment variable.
+func TestTUIClientSetsSchedulesUp(t *testing.T) {
+	calendar := &connectedCalendar{backend: startCalendarBackend(t, true), provider: as2signin.NewTokenProvider(t, time.Hour)}
+	mr := miniredis.RunT(t)
+	g := serveConnectGatewayOn(t, `{"turns":[{"text":"done"}]}`, calendar, gatewayHost{
+		routes:                   map[string]*connectedCalendar{"tasks": newConnectedCalendar(t)},
+		scheduleGrantMaxLifetime: scheduleGrantLifetime,
+		args:                     []string{"--redis-url", mr.Addr(), "--redis-allow-plaintext", "--redis-filesystem"},
+	})
+	source := &aliceSignIns{token: g.alice, fresh: func() string {
+		return g.as1Server.SignIn(t, as1servertest.SignIn{User: identityharness.Alice}).Value()
+	}}
+	tui, err := mecatuiclient.NewClient(mecatuiclient.DialConfig{Server: g.grpc, TokenSource: source, IdentityBrokerSignIn: true})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = tui.Close() })
+	ctx := t.Context()
+
+	_, caps, _, err := tui.CreateSession(ctx, mecatlv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED, mecatuiclient.ModelSelection{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if !caps.ScheduleSetup {
+		t.Fatal("the server does not advertise schedule_setup to the TUI")
+	}
+
+	created, err := tui.CreateSchedule(ctx, mecatuiclient.ScheduleSpec{Name: "nightly", Prompt: "summarize the open issues", Trigger: mecatuiclient.ScheduleTrigger{Cron: "0 0 1 1 *"}, Mode: "plan", Singleton: true})
+	if err != nil {
+		t.Fatalf("CreateSchedule: %v", err)
+	}
+	if created.Setup == nil || created.Setup.State != mecatuiclient.ScheduleSetupNotSetUp || created.Setup.Digest == "" {
+		t.Fatalf("a new schedule's setup = %+v, want not_set_up with a digest", created.Setup)
+	}
+
+	// The schedule changes after its owner reviewed it: setup is refused as
+	// stale, and reading it again gives the version to show.
+	edited := created.Spec
+	edited.Prompt = "summarize the open issues and the open pull requests"
+	if _, err := tui.UpdateSchedule(ctx, edited); err != nil {
+		t.Fatalf("UpdateSchedule: %v", err)
+	}
+	_, _, err = tui.SetUpSchedule(ctx, "nightly", created.Setup.Digest)
+	if kind := mecatuiclient.ClassifyScheduleSetupError(err); err == nil || kind != mecatuiclient.ScheduleSetupStale {
+		t.Fatalf("setup of a version the server no longer holds = %v (kind %v), want a stale refusal", err, kind)
+	}
+	current, err := tui.GetSchedule(ctx, "nightly")
+	if err != nil || current.Spec.Prompt != edited.Prompt || current.Setup == nil || current.Setup.Digest == created.Setup.Digest {
+		t.Fatalf("reread schedule = %+v, %v; want the edited version with a new digest", current, err)
+	}
+
+	before := time.Now()
+	setup, renewal, err := tui.SetUpSchedule(ctx, "nightly", current.Setup.Digest)
+	if err != nil || !setup.IsSetUp() || renewal || !slices.Equal(setup.LeftOut, []string{"calendar", "tasks"}) {
+		t.Fatalf("setup = %+v, renewal %v, %v; want set_up leaving both servers out", setup, renewal, err)
+	}
+	if setup.Horizon.Before(before.Add(scheduleGrantLifetime-time.Minute)) || setup.Horizon.After(time.Now().Add(scheduleGrantLifetime)) {
+		t.Fatalf("horizon %v, want AS-1's %v cap", setup.Horizon, scheduleGrantLifetime)
+	}
+	if setup, renewal, err = tui.SetUpSchedule(ctx, "nightly", setup.Digest); err != nil || !setup.IsSetUp() || !renewal {
+		t.Fatalf("renewal = %+v, renewal %v, %v; want a set_up renewal", setup, renewal, err)
+	}
+
+	// Editing what runs do needs setup again; editing only when keeps it.
+	retimed := current.Spec
+	retimed.Trigger = mecatuiclient.ScheduleTrigger{Cron: "0 0 2 1 *"}
+	if got, err := tui.UpdateSchedule(ctx, retimed); err != nil || got.Setup == nil || !got.Setup.IsSetUp() {
+		t.Fatalf("schedule after changing its trigger = %+v, %v; want still set up", got.Setup, err)
+	}
+	reprompted := retimed
+	reprompted.Prompt = "list the stale branches"
+	if got, err := tui.UpdateSchedule(ctx, reprompted); err != nil || got.Setup == nil || got.Setup.State != mecatuiclient.ScheduleSetupChangedSinceSetup || !got.Setup.HeldGrant() {
+		t.Fatalf("schedule after changing its prompt = %+v, %v; want changed_since_setup", got.Setup, err)
+	}
+
+	if err := tui.RevokeScheduleGrant(ctx, "nightly"); err != nil {
+		t.Fatalf("RevokeScheduleGrant: %v", err)
+	}
+	if got, err := tui.GetSchedule(ctx, "nightly"); err != nil || got.Setup == nil || got.Setup.State != mecatuiclient.ScheduleSetupRevoked {
+		t.Fatalf("schedule after revoking = %+v, %v; want revoked", got.Setup, err)
 	}
 }

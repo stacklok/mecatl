@@ -105,7 +105,10 @@ Setting up a schedule obtains that grant while you are present, separately from
 creating it. A schedule created any other way, such as by an agent through the
 `Schedule` tool, has no grant until you set it up from your client.
 
-Set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
+In `mecatui`, `/schedule` opens a schedule's setup review right after you
+create it, and sets up, renews, and revokes existing schedules; see
+[Set up a schedule](/mecatui/using-the-tui.md#set-up-a-schedule). Through the
+API, set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
 `SetUpSchedule`, authenticated with a freshly refreshed access token. Setup
 converts that token into the grant, so the token is spent whether or not setup
 succeeds; a token presented again gets `401` with `bearer_rejected`. If setup

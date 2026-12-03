@@ -180,7 +180,7 @@ func TestSurfaceSymbolsLiveInSurfaceFiles(t *testing.T) {
 				return true
 			})
 		}
-		if file != "schedule.go" && file != "schedule_create.go" {
+		if file != "schedule.go" && file != "schedule_create.go" && file != "schedule_setup.go" {
 			ast.Inspect(f, func(node ast.Node) bool {
 				if id, ok := node.(*ast.Ident); ok && id.Name == "scheduleState" {
 					t.Errorf("concrete schedule state referenced outside its surface: %s", fset.Position(id.Pos()))

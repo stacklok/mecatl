@@ -1,0 +1,372 @@
+package ui
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/stacklok/mecatl/cmd/mecatui/client"
+)
+
+var setupHorizon = time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+
+func setupCaps() client.Capabilities {
+	return client.Capabilities{Scheduling: true, ScheduleSetup: true}
+}
+
+func openedSetupSchedule(t *testing.T, fs *fakeScheduleLister, caps client.Capabilities) (Model, *scheduleState) {
+	t.Helper()
+	m := newScheduleModel(t, newScheduleConv(caps), fs, caps)
+	mm, cmd := m.runSchedule()
+	m = feedCmd(t, mm.(Model), cmd)
+	s := m.modal.(*scheduleState)
+	_ = m.View()
+	return m, s
+}
+
+func setupRow(name, state, digest string) client.Schedule {
+	row := sampleSchedule(name)
+	row.Setup = &client.ScheduleSetup{State: state, Digest: digest}
+	if state == client.ScheduleSetupSetUp || state == client.ScheduleSetupExpired {
+		row.Setup.Horizon = setupHorizon
+	}
+	return row
+}
+
+func setupServerErr(code codes.Code, reason string) error {
+	st, err := status.New(code, "refused").WithDetails(&errdetails.ErrorInfo{Domain: "mecatl.stacklok.com", Reason: reason})
+	if err != nil {
+		panic(err)
+	}
+	return st.Err()
+}
+
+func wantBody(t *testing.T, body string, wants ...string) {
+	t.Helper()
+	plain := stripANSIstr(body)
+	flat := strings.Join(strings.Fields(plain), " ")
+	for _, want := range wants {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("body lacks %q:\n%s", want, plain)
+		}
+	}
+}
+
+func enter() tea.KeyPressMsg  { return tea.KeyPressMsg{Code: tea.KeyEnter} }
+func escape() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEscape} }
+
+// fillCreate fills the create form with a valid schedule and submits it.
+func fillCreate(t *testing.T, m Model, s *scheduleState) Model {
+	t.Helper()
+	m = scheduleRune(t, m, "c")
+	s.form.name.Value(new("nightly"))
+	s.form.prompt.Value(new("summarize the open issues"))
+	s.form.trigger.Value(new("0 9 * * *"))
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	return scheduleKey(t, m, enter())
+}
+
+// TestScheduleCreateThenSetUp: creating a schedule opens the review of the
+// version the server saved, which shows what is authorized; confirming sets
+// it up with that version's digest and shows the horizon and left-out servers.
+func TestScheduleCreateThenSetUp(t *testing.T) {
+	fs := &fakeScheduleLister{
+		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:created"},
+		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, LeftOut: []string{"jira"}, Digest: "1:created"},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = fillCreate(t, m, s)
+	if fs.createCalls != 1 || s.view != scheduleSetup || fs.setUpCalls != 0 {
+		t.Fatalf("after create: creates=%d view=%v setups=%d; want the review before any setup", fs.createCalls, s.view, fs.setUpCalls)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40),
+		"set up schedule — nightly", "Created nightly", "You are authorizing", "summarize the open issues",
+		"trigger: cron: 0 9 * * * (UTC)", "permission mode: plan", "runs may change things: no",
+		"the most runs may use: the gateway servers", "currently: not set up", "enter: set up")
+
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 1 || !slices.Equal(fs.setUpDigests, []string{"1:created"}) || s.setup.phase != setupDone {
+		t.Fatalf("setup calls=%d digests=%v phase=%v", fs.setUpCalls, fs.setUpDigests, s.setup.phase)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "set up nightly until 2027-01-31 00:00 UTC", "Left out: jira", "renew to bring them in")
+	m = scheduleKey(t, m, escape())
+	if s.view != schedulePanel || !strings.Contains(s.notice, "set up nightly until") {
+		t.Fatalf("back from the result: view=%v notice=%q", s.view, s.notice)
+	}
+	_ = m
+}
+
+// TestScheduleSetupFailureCanBeRetried: a failed setup keeps the schedule,
+// says it can be retried, and is retried from the review or from the list,
+// never by creating again.
+func TestScheduleSetupFailureCanBeRetried(t *testing.T) {
+	fs := &fakeScheduleLister{
+		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:created"},
+		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:created"},
+		setUpErrs:   []error{errors.New("gateway unreachable"), setupServerErr(codes.Unavailable, "identity_broker_unavailable")},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = fillCreate(t, m, s)
+	m = scheduleKey(t, m, enter())
+	if s.setup.phase != setupReviewing || !strings.Contains(s.setup.err, "gateway unreachable") {
+		t.Fatalf("after a failed setup: phase=%v err=%q", s.setup.phase, s.setup.err)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "setup failed", "set it up again to retry", "enter: retry")
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 2 || s.setup.phase != setupReviewing {
+		t.Fatalf("retry from the review: calls=%d phase=%v", fs.setUpCalls, s.setup.phase)
+	}
+
+	// Leave, then retry from the schedule in the list.
+	m = scheduleKey(t, m, escape())
+	if s.view != schedulePanel || !strings.Contains(stripANSIstr(scheduleBody(t, s, 140, 30)), "needs setup (not set up)") {
+		t.Fatalf("the list does not show the schedule needing setup:\n%s", stripANSIstr(scheduleBody(t, s, 140, 30)))
+	}
+	m = scheduleRune(t, m, "s")
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 3 || fs.createCalls != 1 || s.setup.phase != setupDone {
+		t.Fatalf("retry from the list: setups=%d creates=%d phase=%v", fs.setUpCalls, fs.createCalls, s.setup.phase)
+	}
+	_ = m
+}
+
+// TestScheduleSetupDigestMismatchRefreshes: a setup refused because the
+// schedule changed since its review reads it again and shows the new version
+// instead of retrying; only the owner's next confirmation sets it up.
+func TestScheduleSetupDigestMismatchRefreshes(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupChangedSinceSetup, "1:old")},
+		setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:new"},
+		setUpErrs: []error{setupServerErr(codes.FailedPrecondition, "failed_precondition")},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	wantBody(t, scheduleBody(t, s, 100, 40), "currently: changed since setup", "run the tests")
+
+	changed := setupRow("nightly", client.ScheduleSetupChangedSinceSetup, "1:new")
+	changed.Spec.Prompt = "delete the stale branches"
+	changed.Spec.Mutating = true
+	fs.schedules = []client.Schedule{changed}
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 1 || s.setup.phase != setupReviewing || s.setup.sched.Setup.Digest != "1:new" {
+		t.Fatalf("after a stale refusal: setups=%d phase=%v digest=%q", fs.setUpCalls, s.setup.phase, s.setup.sched.Setup.Digest)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "changed since you reviewed it", "delete the stale branches", "runs may change things: yes")
+	m = scheduleKey(t, m, enter())
+	if !slices.Equal(fs.setUpDigests, []string{"1:old", "1:new"}) || s.setup.phase != setupDone {
+		t.Fatalf("digests=%v phase=%v; want the reviewed new version set up", fs.setUpDigests, s.setup.phase)
+	}
+	_ = m
+}
+
+// TestScheduleRenewAndRevoke: a set-up schedule shows its horizon, renews
+// through the same review, and is revoked after confirmation.
+func TestScheduleRenewAndRevoke(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules:    []client.Schedule{setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")},
+		setUp:        client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon.Add(24 * time.Hour), Digest: "1:abc"},
+		setUpRenewal: true,
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	wantBody(t, scheduleBody(t, s, 160, 30), "set up until 2027-01-31 00:00", "s: set up/renew", "x: revoke", "e: edit")
+	m = scheduleRune(t, m, "s")
+	wantBody(t, scheduleBody(t, s, 100, 40), "renew schedule — nightly", "currently: set up until 2027-01-31 00:00 UTC", "enter: renew")
+	m = scheduleKey(t, m, enter())
+	wantBody(t, scheduleBody(t, s, 100, 40), "renewed nightly until 2027-02-01 00:00 UTC", "No gateway servers were left out")
+	m = scheduleKey(t, m, enter())
+	if s.view != schedulePanel {
+		t.Fatalf("view after the result = %v", s.view)
+	}
+
+	m = scheduleRune(t, m, "x")
+	if s.view != scheduleConfirm {
+		t.Fatalf("x did not ask to confirm: view=%v err=%q", s.view, s.actionErr)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 30), "revoke schedule grant", "revoke the grant of nightly", "enter: revoke")
+	fs.schedules = []client.Schedule{setupRow("nightly", client.ScheduleSetupRevoked, "1:abc")}
+	m = scheduleKey(t, m, enter())
+	if fs.revokeCalls != 1 || fs.lastRevokeName != "nightly" || fs.deleteCalls != 0 || !strings.Contains(s.notice, "revoked the grant of nightly") {
+		t.Fatalf("revoke: calls=%d name=%q deletes=%d notice=%q", fs.revokeCalls, fs.lastRevokeName, fs.deleteCalls, s.notice)
+	}
+
+	// Once revoked, there is nothing left to revoke.
+	wantBody(t, scheduleBody(t, s, 160, 30), "needs setup (revoked)")
+	m = scheduleRune(t, m, "x")
+	if s.view != schedulePanel || fs.revokeCalls != 1 || !strings.Contains(s.notice, "holds no grant to revoke") {
+		t.Fatalf("revoke of a revoked schedule: view=%v calls=%d notice=%q", s.view, fs.revokeCalls, s.notice)
+	}
+	_ = m
+}
+
+// TestScheduleNeedsSetupBadgeAndKey: every state other than set_up, an
+// unknown one included, shows as needing setup with its remedy, and s opens
+// its review.
+func TestScheduleNeedsSetupBadgeAndKey(t *testing.T) {
+	for state, remedy := range map[string]string{
+		client.ScheduleSetupNotSetUp:          "not set up; its runs cannot act for you",
+		client.ScheduleSetupChangedSinceSetup: "changed since setup in what its runs do",
+		client.ScheduleSetupGrantLost:         "grant lost: the identity broker no longer holds it",
+		client.ScheduleSetupExpired:           "expired at 2027-01-31 00:00 UTC",
+		client.ScheduleSetupRevoked:           "revoked; set it up again to restore it",
+		"future_state":                        "future_state: not recognised, so treated as not set up",
+	} {
+		t.Run(state, func(t *testing.T) {
+			fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", state, "1:abc")}}
+			m, s := openedSetupSchedule(t, fs, setupCaps())
+			wantBody(t, scheduleBody(t, s, 160, 30), "needs setup ("+scheduleSetupLabel(state)+")")
+			wantBody(t, scheduleSetupDetailText(s.schedules[0], true), remedy, "press s to set it up")
+			m = scheduleRune(t, m, "s")
+			if s.view != scheduleSetup || s.setup.sched.Spec.Name != "nightly" {
+				t.Fatalf("s did not open the review: view=%v err=%q", s.view, s.actionErr)
+			}
+			_ = m
+		})
+	}
+}
+
+// TestScheduleSetupNeedsTheFeature: without schedule_setup nothing offers
+// setup or revocation, and asking says why.
+func TestScheduleSetupNeedsTheFeature(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules:   []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupNotSetUp, Digest: "1:created"},
+	}
+	m, s := openedSetupSchedule(t, fs, scheduleCaps())
+	body := stripANSIstr(scheduleBody(t, s, 160, 30))
+	if strings.Contains(body, "s: set up") || strings.Contains(body, "x: revoke") {
+		t.Fatalf("setup offered without the feature:\n%s", body)
+	}
+	wantBody(t, scheduleSetupDetailText(s.schedules[0], false), scheduleSetupUnavailableText)
+	for _, k := range []string{"s", "x"} {
+		m = scheduleRune(t, m, k)
+		if s.view != schedulePanel || s.notice != scheduleSetupUnavailableText || s.actionErr != "" {
+			t.Fatalf("%s without the feature: view=%v notice=%q err=%q", k, s.view, s.notice, s.actionErr)
+		}
+	}
+	m = fillCreate(t, m, s)
+	if fs.createCalls != 1 || s.view != schedulePanel || fs.setUpCalls != 0 || fs.revokeCalls != 0 {
+		t.Fatalf("create without the feature: view=%v setups=%d", s.view, fs.setUpCalls)
+	}
+	// A server that reports no setup status shows none.
+	if strings.Contains(scheduleRowText(sampleSchedule("plain")), "setup") || scheduleSetupDetailText(sampleSchedule("plain"), false) != "" {
+		t.Fatal("a schedule without a setup status shows one")
+	}
+	_ = m
+}
+
+// TestScheduleSetupUnavailableRefusal: a server that advertises the feature
+// but refuses with schedule_setup_unavailable says so.
+func TestScheduleSetupUnavailableRefusal(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+		setUpErrs: []error{setupServerErr(codes.FailedPrecondition, "schedule_setup_unavailable")},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	m = scheduleKey(t, m, enter())
+	if fs.setUpCalls != 1 || s.setup.phase != setupReviewing || !strings.Contains(s.setup.err, "not available on this server") {
+		t.Fatalf("unavailable: calls=%d phase=%v err=%q", fs.setUpCalls, s.setup.phase, s.setup.err)
+	}
+	_ = m
+}
+
+// TestScheduleEditSetsUpAgain: editing a set-up schedule keeps the fields
+// the form does not author and, when what its runs do changed, reviews the
+// saved version for setup again; an edit that keeps it set up does not.
+func TestScheduleEditSetsUpAgain(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules:   []client.Schedule{setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")},
+		createSetup: &client.ScheduleSetup{State: client.ScheduleSetupChangedSinceSetup, Digest: "1:edited"},
+		setUp:       client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:edited"},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "e")
+	if s.view != scheduleCreate || s.form.editing == nil || s.form.focusIdx != schedulePrompt || s.form.prompt.GetValue().(string) != "run the tests" || s.form.trigger.GetValue().(string) != "0 9 * * *" {
+		t.Fatalf("edit form: view=%v focus=%d prompt=%q", s.view, s.form.focusIdx, s.form.prompt.GetValue())
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "edit schedule nightly", "[Save]")
+	for range scheduleControlCount * 2 {
+		m = scheduleKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+		if s.form.focusIdx == scheduleName {
+			t.Fatal("an edit's name took focus")
+		}
+	}
+	s.form.prompt.Value(new("delete the stale branches"))
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if fs.updateCalls != 1 || fs.createCalls != 0 || fs.updated.Prompt != "delete the stale branches" || fs.updated.Profile != "no-fs" || fs.updated.Mode != "plan" || !fs.updated.Singleton || fs.updated.Name != "nightly" {
+		t.Fatalf("update: calls=%d creates=%d spec=%+v", fs.updateCalls, fs.createCalls, fs.updated)
+	}
+	if s.view != scheduleSetup {
+		t.Fatalf("view after an edit that needs setup = %v", s.view)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "You changed what nightly's runs do", "delete the stale branches")
+	m = scheduleKey(t, m, enter())
+	if !slices.Equal(fs.setUpDigests, []string{"1:edited"}) {
+		t.Fatalf("setup digests = %v", fs.setUpDigests)
+	}
+	m = scheduleKey(t, m, escape())
+
+	// Changing only when keeps the setup: no review.
+	fs.createSetup = &client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:edited"}
+	m = scheduleRune(t, m, "e")
+	s.form.trigger.Value(new("0 10 * * *"))
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if fs.updateCalls != 2 || fs.updated.Trigger.Cron != "0 10 * * *" || s.view != schedulePanel || fs.setUpCalls != 1 {
+		t.Fatalf("retime: updates=%d cron=%q view=%v setups=%d", fs.updateCalls, fs.updated.Trigger.Cron, s.view, fs.setUpCalls)
+	}
+	_ = m
+}
+
+// TestScheduleEditKeepsOneShotTrigger: a one-shot cannot be written back as
+// a phrase, so an empty When keeps it.
+func TestScheduleEditKeepsOneShotTrigger(t *testing.T) {
+	row := sampleSchedule("once")
+	row.Spec.Trigger = client.ScheduleTrigger{OneShot: time.Now().Add(48 * time.Hour).UTC().Truncate(time.Minute)}
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, scheduleCaps())
+	m = scheduleRune(t, m, "e")
+	if s.form.trigger.GetValue().(string) != "" {
+		t.Fatalf("one-shot prefilled as %q", s.form.trigger.GetValue())
+	}
+	m = scheduleFocus(t, m, s, scheduleSubmit)
+	m = scheduleKey(t, m, enter())
+	if fs.updateCalls != 1 || !fs.updated.Trigger.OneShot.Equal(row.Spec.Trigger.OneShot) || fs.updated.Trigger.Cron != "" {
+		t.Fatalf("one-shot edit: calls=%d trigger=%+v err=%q", fs.updateCalls, fs.updated.Trigger, s.actionErr)
+	}
+	_ = m
+}
+
+// TestScheduleSetupPendingBackKeepsResult: leaving the review while setup is
+// pending does not undo it; the result still reaches the list.
+func TestScheduleSetupPendingBackKeepsResult(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+		setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:abc"},
+	}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	mm, submit := m.Update(enter())
+	m = mm.(Model)
+	if s.setup.phase != setupPending || s.pendingAction != "setup" {
+		t.Fatalf("pending: phase=%v action=%q", s.setup.phase, s.pendingAction)
+	}
+	wantBody(t, scheduleBody(t, s, 100, 40), "setting up", "back (operation continues)")
+	m = scheduleKey(t, m, escape())
+	if s.view != schedulePanel {
+		t.Fatalf("back while pending: view=%v", s.view)
+	}
+	m = feedCmd(t, m, submit)
+	if fs.setUpCalls != 1 || s.pendingAction != "" || !strings.Contains(s.notice, "set up nightly until") {
+		t.Fatalf("late result: calls=%d pending=%q notice=%q", fs.setUpCalls, s.pendingAction, s.notice)
+	}
+	_ = m
+}

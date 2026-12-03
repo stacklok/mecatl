@@ -57,6 +57,10 @@ type Capabilities struct {
 	// carries each model's effort levels and resolved_model the requested level.
 	// Without it an empty level list says nothing, so /effort offers every tier.
 	ModelEffortLevels bool
+	// ScheduleSetup reports the schedule_setup feature: the server can set
+	// schedules up, renew and revoke their grants. Without it the /schedule
+	// overlay offers none of these.
+	ScheduleSetup bool
 	// ProjectTrust is "trusted" or "untrusted" for the server's launch
 	// workspace, CHROME ONLY: the ui's header badge. Empty on an older server.
 	ProjectTrust string
@@ -130,12 +134,17 @@ const SessionPermissionModesFeature = "session_permission_modes"
 // per-model effort levels and the requested effort.
 const ModelEffortLevelsFeature = "model_effort_levels"
 
+// ScheduleSetupFeature is the compatibility feature identifier for schedule
+// setup, renewal and revocation.
+const ScheduleSetupFeature = "schedule_setup"
+
 // compatibilityCapabilitiesFrom maps a compatibility response: the capability
 // message plus the feature bits the ui consumes.
 func compatibilityCapabilitiesFrom(resp *mecatlv1.GetCompatibilityInfoResponse) Capabilities {
 	caps := capabilitiesFrom(resp.GetCapabilities())
 	caps.SessionPermissionModes = slices.Contains(resp.GetFeatures(), SessionPermissionModesFeature)
 	caps.ModelEffortLevels = slices.Contains(resp.GetFeatures(), ModelEffortLevelsFeature)
+	caps.ScheduleSetup = slices.Contains(resp.GetFeatures(), ScheduleSetupFeature)
 	return caps
 }
 

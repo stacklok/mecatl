@@ -1,0 +1,359 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
+	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
+)
+
+// Schedule setup obtains the owner's grant for a schedule's unattended runs.
+// The review shows the server's current version of the schedule and sends
+// back the digest of exactly that version, so a schedule that changes between
+// review and setup is refused and shown again rather than authorized blind.
+
+type scheduleSetupPhase int
+
+const (
+	setupReviewing scheduleSetupPhase = iota
+	setupPending
+	setupRefreshing
+	setupDone
+)
+
+// scheduleSetupView is the setup review of one schedule.
+type scheduleSetupView struct {
+	sched   client.Schedule // the version under review; its digest is sent
+	back    scheduleView
+	phase   scheduleSetupPhase
+	reason  string // why the review opened, such as after create or edit
+	notice  string // the schedule changed since the owner reviewed it
+	err     string // the last attempt's failure
+	result  client.ScheduleSetup
+	renewal bool
+	detail  bounded.Viewport
+	rows    int
+}
+
+// scheduleSetupUnavailableText says why setup is not offered.
+const scheduleSetupUnavailableText = "schedule setup is not available on this server: it needs the identity broker with schedule grants turned on"
+
+// openSetup opens the setup review of row, or explains why it cannot.
+func (s *scheduleState) openSetup(row client.Schedule, reason string) {
+	if !s.deps.caps.ScheduleSetup {
+		s.actionErr, s.notice = "", scheduleSetupUnavailableText
+		return
+	}
+	if row.Setup == nil || row.Setup.Digest == "" {
+		s.actionErr, s.notice = "", "cannot set up "+row.Spec.Name+": the server reported no setup status for it"
+		return
+	}
+	back := s.view
+	if back != scheduleInspect && back != scheduleDetails {
+		back = schedulePanel
+	}
+	s.setup = scheduleSetupView{sched: row, back: back, reason: reason}
+	s.actionErr, s.notice = "", ""
+	s.view = scheduleSetup
+}
+
+func (s *scheduleState) setupKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
+	if move, nav := boundedNavigationMove(msg, s.deps.keys); nav {
+		s.setup.detail.Move(move, s.setup.rows)
+		return nil, true, false
+	}
+	switch {
+	case key.Matches(msg, s.deps.keys.Close):
+		s.view = s.setup.back
+	case key.Matches(msg, s.deps.keys.Choose):
+		switch s.setup.phase {
+		case setupDone:
+			s.view = s.setup.back
+		case setupReviewing:
+			return s.submitSetup(), true, false
+		}
+	}
+	return nil, true, false
+}
+
+// submitSetup sets the reviewed version up; the client refreshes its access
+// token first, since setup spends it.
+func (s *scheduleState) submitSetup() tea.Cmd {
+	if s.pendingAction != "" || s.compact {
+		return nil
+	}
+	name, digest := s.setup.sched.Spec.Name, s.setup.sched.Setup.Digest
+	cmd := s.mutate(client.SetUpScheduleCmd(s.deps.ctx, s.lister, name, digest), "setup", name)
+	s.setup.phase, s.setup.err = setupPending, ""
+	return cmd
+}
+
+// handleSetupResult settles a setup. A refusal because the schedule changed
+// reads it again for review; any other failure leaves it to retry.
+func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, bool) {
+	result, ok := r.result.(client.ScheduleSetupMsg)
+	if !ok || result.Name != r.name {
+		return nil, true, false
+	}
+	s.pendingAction, s.pendingName = "", ""
+	s.invalidateReads()
+	reviewing := s.setup.sched.Spec.Name == r.name && s.setup.phase == setupPending
+	cmds := []tea.Cmd{s.listCmd()}
+	if result.Err == nil {
+		s.notice = scheduleSetupDoneText(r.name, result.Setup, result.Renewal)
+		if reviewing {
+			s.setup.phase, s.setup.result, s.setup.renewal = setupDone, result.Setup, result.Renewal
+		}
+	} else {
+		var failure string
+		switch client.ClassifyScheduleSetupError(result.Err) {
+		case client.ScheduleSetupStale:
+			if reviewing {
+				cmds = append(cmds, s.refreshSetupCmd())
+				break
+			}
+			failure = "setup of " + r.name + " was refused: it changed since you reviewed it; press s to review the new version"
+		case client.ScheduleSetupUnavailable:
+			failure = "schedule setup is not available on this server: " + result.Err.Error()
+		default:
+			failure = "setup failed: " + result.Err.Error() + " — the schedule exists; set it up again to retry"
+		}
+		if reviewing && failure != "" {
+			s.setup.phase, s.setup.err = setupReviewing, failure
+		} else if failure != "" {
+			s.actionErr = failure
+		}
+	}
+	if s.view == scheduleInspect || s.view == scheduleDetails {
+		cmds = append(cmds, s.inspectCmd())
+	}
+	return tea.Batch(cmds...), true, false
+}
+
+func (s *scheduleState) refreshSetupCmd() tea.Cmd {
+	s.setupRequest++
+	s.setup.phase = setupRefreshing
+	name := s.setup.sched.Spec.Name
+	return s.wrap(client.GetScheduleCmd(s.deps.ctx, s.lister, name), "setupRefresh", name, s.setupRequest)
+}
+
+// handleSetupRefresh shows the owner the version the server now holds.
+func (s *scheduleState) handleSetupRefresh(r scheduleResultMsg) {
+	if r.request != s.setupRequest || s.setup.phase != setupRefreshing || s.setup.sched.Spec.Name != r.name {
+		return
+	}
+	result, ok := r.result.(client.ScheduleMsg)
+	if !ok || result.Err == nil && result.Schedule.Spec.Name != r.name {
+		return
+	}
+	s.setup.phase = setupReviewing
+	if result.Err != nil {
+		s.setup.err = "the schedule changed since you reviewed it and could not be read again: " + result.Err.Error()
+		return
+	}
+	s.setup.sched = result.Schedule
+	s.setup.notice = "This schedule changed since you reviewed it. Review the version below before you set it up."
+	s.setup.detail.Reset()
+}
+
+func (s *scheduleState) renderSetup(width, height int) (string, []ClickableRegion) {
+	th := s.deps.theme
+	verb := "set up"
+	if s.setup.sched.Setup != nil && s.setup.sched.Setup.IsSetUp() {
+		verb = "renew"
+	}
+	title := skillsTextLines(th.Style("title"), verb+" schedule — "+terminaltext.SanitizeSingleLine(terminaltext.ExpandTabs(s.setup.sched.Spec.Name, terminaltext.DefaultTabWidth)), width)
+	var status []string
+	if s.setup.err != "" {
+		status = append(status, skillsTextLines(th.Style("errorText"), terminaltext.Sanitize(s.setup.err), width)...)
+	}
+	switch s.setup.phase {
+	case setupPending:
+		status = append(status, skillsTextLines(th.Style("muted"), "setting up… (closing does not undo it)", width)...)
+	case setupRefreshing:
+		status = append(status, skillsTextLines(th.Style("muted"), "the schedule changed; reading it again…", width)...)
+	}
+	foot := skillsTextLines(th.Style("muted"), s.setupHints(verb), width)
+	rows := height - len(title) - len(status) - len(foot) - 1
+	if width < 16 || rows < 3 {
+		return s.renderCompact(width)
+	}
+	lines := skillsTextLines(th.Style("muted"), s.setupBody(), width)
+	s.setup.detail.SetGeometry(width, rows-1, 0, bounded.Clip)
+	s.setup.rows = len(lines)
+	view := s.setup.detail.View(lines)
+	body := append([]string{}, title...)
+	body = append(body, status...)
+	body = append(body, ansi.Cut(fmt.Sprintf("↑ %d · ↓ %d more", view.Above, view.Below), 0, width))
+	body = append(body, view.Rows...)
+	for len(body) < height-len(foot) {
+		body = append(body, "")
+	}
+	s.compact = false
+	return strings.Join(append(body, foot...), "\n"), nil
+}
+
+func (s *scheduleState) setupHints(verb string) string {
+	back := s.deps.marks.closeOnly + ": back"
+	choose := s.chooseKey()
+	switch s.setup.phase {
+	case setupPending:
+		return back + " (operation continues)"
+	case setupDone:
+		if choose != "" {
+			return choose + "/" + back
+		}
+		return back
+	case setupReviewing:
+		hints := s.deps.marks.scroll + ": scroll  "
+		if choose != "" {
+			label := verb
+			if s.setup.err != "" {
+				label = "retry setup"
+			}
+			hints += choose + ": " + label + "  "
+		}
+		return hints + back
+	}
+	return back
+}
+
+// setupBody is what the owner authorizes, or, once set up, what they got.
+func (s *scheduleState) setupBody() string {
+	var b strings.Builder
+	spec := s.setup.sched.Spec
+	if s.setup.phase == setupDone {
+		b.WriteString(scheduleSetupDoneText(spec.Name, s.setup.result, s.setup.renewal) + "\n\n")
+		b.WriteString(scheduleLeftOutText(s.setup.result.LeftOut) + "\n")
+		return b.String()
+	}
+	if s.setup.reason != "" {
+		b.WriteString(s.setup.reason + "\n\n")
+	}
+	if s.setup.notice != "" {
+		b.WriteString(s.setup.notice + "\n\n")
+	}
+	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
+	b.WriteString("prompt:\n" + terminaltext.Sanitize(spec.Prompt) + "\n\n")
+	trigger := triggerSummary(spec)
+	if spec.Timezone != "" {
+		trigger += " (" + spec.Timezone + ")"
+	}
+	b.WriteString("trigger: " + terminaltext.Sanitize(trigger) + "\n")
+	mode := spec.Mode
+	if mode == "" {
+		mode = "server default"
+	}
+	b.WriteString("permission mode: " + terminaltext.Sanitize(mode) + "\n")
+	b.WriteString("runs may change things: " + yesNo(spec.Mutating) + "\n")
+	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
+	if setup := s.setup.sched.Setup; setup != nil {
+		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
+	}
+	return b.String()
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
+}
+
+// scheduleSetupDoneText reports a completed setup with its horizon.
+func scheduleSetupDoneText(name string, setup client.ScheduleSetup, renewal bool) string {
+	verb := "set up "
+	if renewal {
+		verb = "renewed "
+	}
+	return verb + name + " until " + formatScheduleTime(setup.Horizon) + " UTC"
+}
+
+// scheduleLeftOutText names the gateway servers setup left out.
+func scheduleLeftOutText(leftOut []string) string {
+	if len(leftOut) == 0 {
+		return "No gateway servers were left out."
+	}
+	return "Left out: " + terminaltext.Sanitize(strings.Join(leftOut, ", ")) + ". These listed no tools while you were present, usually because you have not connected your account with that provider. Connect it at the gateway, then renew to bring them in."
+}
+
+// scheduleSetupLabel is a short name for a setup state; a state this client
+// does not recognise is shown as the server sent it.
+func scheduleSetupLabel(state string) string {
+	switch state {
+	case client.ScheduleSetupNotSetUp:
+		return "not set up"
+	case client.ScheduleSetupChangedSinceSetup:
+		return "changed since setup"
+	case client.ScheduleSetupGrantLost:
+		return "grant lost"
+	case client.ScheduleSetupSetUp:
+		return "set up"
+	case client.ScheduleSetupExpired:
+		return "expired"
+	case client.ScheduleSetupRevoked:
+		return client.ScheduleSetupRevoked
+	case client.ScheduleSetupEnded:
+		return "ended"
+	default:
+		return terminaltext.SanitizeSingleLine(state)
+	}
+}
+
+// scheduleSetupStateText is a setup state with its remedy.
+func scheduleSetupStateText(setup client.ScheduleSetup) string {
+	switch setup.State {
+	case client.ScheduleSetupSetUp:
+		return "set up until " + formatScheduleTime(setup.Horizon) + " UTC"
+	case client.ScheduleSetupNotSetUp:
+		return "not set up; its runs cannot act for you until you set it up"
+	case client.ScheduleSetupChangedSinceSetup:
+		return "changed since setup in what its runs do; review it and set it up again"
+	case client.ScheduleSetupGrantLost:
+		return "grant lost: the identity broker no longer holds it, for example after a restart; set it up again"
+	case client.ScheduleSetupExpired:
+		return "expired at " + formatScheduleTime(setup.Horizon) + " UTC; set it up again"
+	case client.ScheduleSetupRevoked:
+		return "revoked; set it up again to restore it"
+	case client.ScheduleSetupEnded:
+		return "ended: the identity broker ended its grant because the schedule was deleted"
+	default:
+		return scheduleSetupLabel(setup.State) + ": not recognised, so treated as not set up; set it up"
+	}
+}
+
+// scheduleSetupBadge is the list row's setup cell.
+func scheduleSetupBadge(setup client.ScheduleSetup) string {
+	if setup.IsSetUp() {
+		return "set up until " + formatScheduleTime(setup.Horizon)
+	}
+	return "needs setup (" + scheduleSetupLabel(setup.State) + ")"
+}
+
+// scheduleSetupDetailText is the details view's setup section; empty where
+// the server reports no setup status.
+func scheduleSetupDetailText(sched client.Schedule, available bool) string {
+	setup := sched.Setup
+	if setup == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nsetup\n" + scheduleSetupStateText(*setup) + "\n")
+	if setup.IsSetUp() || setup.State == client.ScheduleSetupExpired {
+		b.WriteString(scheduleLeftOutText(setup.LeftOut) + "\n")
+	}
+	if !available {
+		b.WriteString(scheduleSetupUnavailableText + "\n")
+	} else if setup.IsSetUp() {
+		b.WriteString("go back and press s to renew or x to revoke\n")
+	} else {
+		b.WriteString("go back and press s to set it up\n")
+	}
+	return b.String()
+}

@@ -18,9 +18,9 @@ import (
 // past this file — the ui renders purely from the structs and msgs below, and
 // the mapping is exercised offline against a fake client.
 //
-// Scope: the overlay lists/inspects/pauses/resumes/fires-now/deletes schedules
-// and creates new ones through its Create form (issue #236). UpdateSchedule is
-// intentionally omitted (there is no in-overlay edit-in-place form).
+// Scope: the overlay lists/inspects/pauses/resumes/fires-now/deletes schedules,
+// creates new ones through its Create form (issue #236), edits the fields that
+// form authors (UpdateSchedule), and sets up, renews and revokes their grants.
 
 // ScheduleTrigger is the sum type for a schedule's firing trigger: a cron
 // expression OR a one-shot wall-clock instant. Exactly one is set (a zero OneShot
@@ -106,6 +106,32 @@ type ScheduleSetup struct {
 	Digest string
 }
 
+// The setup states a server reports in ScheduleSetup.State.
+const (
+	ScheduleSetupNotSetUp          = "not_set_up"
+	ScheduleSetupChangedSinceSetup = "changed_since_setup"
+	ScheduleSetupGrantLost         = "grant_lost"
+	ScheduleSetupSetUp             = "set_up"
+	ScheduleSetupExpired           = "expired"
+	ScheduleSetupRevoked           = "revoked"
+	ScheduleSetupEnded             = "ended"
+)
+
+// IsSetUp reports whether the schedule's runs hold their owner's grant. Any
+// other state, including one this client does not recognise, is not set up.
+func (s ScheduleSetup) IsSetUp() bool { return s.State == ScheduleSetupSetUp }
+
+// HeldGrant reports whether the schedule was set up and its grant is neither
+// revoked nor ended, so revoking it has something to revoke.
+func (s ScheduleSetup) HeldGrant() bool {
+	switch s.State {
+	case ScheduleSetupSetUp, ScheduleSetupExpired, ScheduleSetupChangedSinceSetup, ScheduleSetupGrantLost:
+		return true
+	default:
+		return false
+	}
+}
+
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
 // cycle. Mirrors mecatlv1.ScheduleFire.
 type ScheduleFire struct {
@@ -145,8 +171,18 @@ type ScheduleFiresMsg struct {
 	Err   error
 }
 
-// ScheduleActionMsg carries the outcome of a pause/resume/delete/fire-now action.
-// Action is "paused"/"resumed"/"deleted"/"fired"; FireID is set only for "fired"
+// ScheduleSetupMsg carries a SetUpSchedule result. Renewal reports that the
+// setup replaced a grant the schedule held. Err is set on failure; classify it
+// with ClassifyScheduleSetupError.
+type ScheduleSetupMsg struct {
+	Name    string
+	Setup   ScheduleSetup
+	Renewal bool
+	Err     error
+}
+
+// ScheduleActionMsg carries the outcome of a pause/resume/delete/fire-now/revoke
+// action. Action is "paused"/"resumed"/"deleted"/"fired"/"revoked"; FireID is set only for "fired"
 // (the per-fire session id, pollable via GetFire). Err is set on failure.
 type ScheduleActionMsg struct {
 	Name   string
@@ -179,6 +215,16 @@ func (c *Client) GetSchedule(ctx context.Context, name string) (Schedule, error)
 // CreateScheduleCmd wraps it for the /schedule overlay's Create form.
 func (c *Client) CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error) {
 	resp, err := c.scheduleSvc.CreateSchedule(ctx, &mecatlv1.CreateScheduleRequest{Spec: scheduleSpecToProto(spec)})
+	if err != nil {
+		return Schedule{}, err
+	}
+	return mapSchedule(resp.GetSchedule()), nil
+}
+
+// UpdateSchedule replaces the spec of the schedule named spec.Name, keeping its
+// firing state, and returns the updated aggregate.
+func (c *Client) UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error) {
+	resp, err := c.scheduleSvc.UpdateSchedule(ctx, &mecatlv1.UpdateScheduleRequest{Spec: scheduleSpecToProto(spec)})
 	if err != nil {
 		return Schedule{}, err
 	}
@@ -264,11 +310,14 @@ type ScheduleLister interface {
 	ListSchedules(ctx context.Context) ([]Schedule, error)
 	GetSchedule(ctx context.Context, name string) (Schedule, error)
 	CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
+	UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
 	DeleteSchedule(ctx context.Context, name string) error
 	FireNow(ctx context.Context, name string) (fireID, sessionID string, err error)
 	PauseSchedule(ctx context.Context, name string) error
 	ResumeSchedule(ctx context.Context, name string) error
 	ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error)
+	SetUpSchedule(ctx context.Context, name, expectedDigest string) (ScheduleSetup, bool, error)
+	RevokeScheduleGrant(ctx context.Context, name string) error
 }
 
 // compile-time assertion that *Client satisfies ScheduleLister.
@@ -308,6 +357,37 @@ func CreateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec)
 			return ScheduleMsg{Err: err}
 		}
 		return ScheduleMsg{Schedule: sched}
+	}
+}
+
+// UpdateScheduleCmd updates a schedule off the update goroutine; the result
+// arrives as a ScheduleMsg. The /schedule overlay's Edit form calls it.
+func UpdateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec) tea.Cmd {
+	return func() tea.Msg {
+		sched, err := c.UpdateSchedule(ctx, spec)
+		if err != nil {
+			return ScheduleMsg{Err: err}
+		}
+		return ScheduleMsg{Schedule: sched}
+	}
+}
+
+// SetUpScheduleCmd sets up, or renews, a schedule off the update goroutine,
+// naming the digest its owner reviewed; the result arrives as a
+// ScheduleSetupMsg.
+func SetUpScheduleCmd(ctx context.Context, c ScheduleLister, name, expectedDigest string) tea.Cmd {
+	return func() tea.Msg {
+		setup, renewal, err := c.SetUpSchedule(ctx, name, expectedDigest)
+		return ScheduleSetupMsg{Name: name, Setup: setup, Renewal: renewal, Err: err}
+	}
+}
+
+// RevokeScheduleGrantCmd revokes a schedule's grant off the update goroutine;
+// the result arrives as a ScheduleActionMsg{Action:"revoked"}.
+func RevokeScheduleGrantCmd(ctx context.Context, c ScheduleLister, name string) tea.Cmd {
+	return func() tea.Msg {
+		err := c.RevokeScheduleGrant(ctx, name)
+		return ScheduleActionMsg{Name: name, Action: "revoked", Err: err}
 	}
 }
 

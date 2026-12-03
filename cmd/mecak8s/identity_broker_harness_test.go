@@ -582,8 +582,10 @@ const gatewayGrantLifetime = 4 * time.Hour
 // gatewayServe is mecak8s serving the gateway path at the real AS-1, with
 // Alice signed in there.
 type gatewayServe struct {
-	h     *identityharness.Harness
-	api   string
+	h   *identityharness.Harness
+	api string
+	// grpc is the gRPC API's address.
+	grpc  string
 	built *app.Built
 	// as1 is in front of the broker's transport to AS-1.
 	as1 *identityharness.FaultTransport
@@ -946,6 +948,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
+		grpcAddr:  &gw.grpc,
 		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, servers...)},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
@@ -1554,6 +1557,8 @@ type identityBrokerServeOptions struct {
 	// edit, when set, changes the application configuration before the
 	// build.
 	edit func(*app.Config)
+	// grpcAddr, when set, receives the gRPC API's address.
+	grpcAddr *string
 }
 
 // serveIdentityBroker builds and serves mecak8s with the identity broker on,
@@ -1626,6 +1631,9 @@ func serveIdentityBroker(t *testing.T, tokens identityBrokerAS1Tokens, as1 *app.
 	})
 	api := "http://" + cfg.httpAddr
 	waitForHTTPStatus(t, http.DefaultClient, api+"/readyz", http.StatusOK)
+	if opts.grpcAddr != nil {
+		*opts.grpcAddr = cfg.grpcAddr
+	}
 	return api, built
 }
 

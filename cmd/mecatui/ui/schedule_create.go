@@ -87,6 +87,35 @@ func (s *scheduleState) openCreate() {
 	s.focusField()
 }
 
+// openEdit opens the form on row's fields. Its name is fixed, and fields the
+// form does not author keep their values. A one-shot trigger cannot be
+// written back as a phrase, so an empty When keeps the current trigger.
+func (s *scheduleState) openEdit(row client.Schedule) {
+	s.openCreate()
+	f := &s.form
+	editing := row
+	f.editing = &editing
+	f.name.Value(&row.Spec.Name)
+	prompt := row.Spec.Prompt
+	f.prompt.Value(&prompt)
+	trigger := row.Spec.Trigger.Cron
+	f.trigger.Value(&trigger)
+	if !row.Spec.Trigger.OneShot.IsZero() {
+		f.trigger.Placeholder("unchanged: " + triggerSummary(row.Spec))
+	}
+	if row.Spec.Timezone != "" {
+		f.timezone.SetValue(row.Spec.Timezone)
+	}
+	f.mutating = row.Spec.Mutating
+	f.focusIdx = schedulePrompt
+	s.focusField()
+}
+
+// editableControl reports whether idx takes focus: an edit's name is fixed.
+func (f scheduleForm) editableControl(idx int) bool {
+	return f.editing == nil || idx != scheduleName
+}
+
 func (s *scheduleState) focusField() tea.Cmd {
 	s.editorGeneration++
 	f := &s.form
@@ -160,14 +189,14 @@ func (s *scheduleState) createKey(msg tea.KeyPressMsg) tea.Cmd {
 				return s.updateCreateField(msg)
 			}
 		case scheduleName, scheduleTiming:
-			s.form.focusIdx++
+			s.stepFocus(1)
 			return s.focusField()
 		}
 	case msg.String() == "tab":
-		s.form.focusIdx = (s.form.focusIdx + 1) % scheduleControlCount
+		s.stepFocus(1)
 		return s.focusField()
 	case msg.String() == "shift+tab":
-		s.form.focusIdx = (s.form.focusIdx + scheduleControlCount - 1) % scheduleControlCount
+		s.stepFocus(scheduleControlCount - 1)
 		return s.focusField()
 	case s.form.focusIdx == scheduleReadOnly && msg.String() == "space":
 		s.form.mutating = !s.form.mutating
@@ -175,6 +204,15 @@ func (s *scheduleState) createKey(msg tea.KeyPressMsg) tea.Cmd {
 		return s.updateCreateField(msg)
 	}
 	return nil
+}
+
+func (s *scheduleState) stepFocus(step int) {
+	for {
+		s.form.focusIdx = (s.form.focusIdx + step) % scheduleControlCount
+		if s.form.editableControl(s.form.focusIdx) {
+			return
+		}
+	}
 }
 
 func (s *scheduleState) updateCreateField(msg tea.Msg) tea.Cmd {
@@ -213,6 +251,9 @@ func (s *scheduleState) validateCreate() (schedparse.Preview, error) {
 	if strings.TrimSpace(f.prompt.GetValue().(string)) == "" {
 		return schedparse.Preview{}, fmt.Errorf("prompt: prompt is required")
 	}
+	if f.editing != nil && strings.TrimSpace(f.trigger.GetValue().(string)) == "" && !f.editing.Spec.Trigger.OneShot.IsZero() {
+		return schedparse.Preview{Result: schedparse.Result{OneShot: f.editing.Spec.Trigger.OneShot}, Timezone: f.timezone.Value(), Next: f.editing.Spec.Trigger.OneShot}, nil
+	}
 	return schedparse.Validate(f.trigger.GetValue().(string), f.timezone.Value(), s.scheduleNow())
 }
 
@@ -227,6 +268,16 @@ func (s *scheduleState) submitCreate() tea.Cmd {
 	}
 	f := &s.form
 	f.submitted = preview
+	if f.editing != nil {
+		spec := f.editing.Spec
+		spec.Prompt = f.prompt.GetValue().(string)
+		spec.Trigger = client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}
+		spec.Timezone = preview.Timezone
+		if f.mutating != spec.Mutating {
+			spec.Mode, spec.Mutating = f.permissionMode(), f.mutating
+		}
+		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec), "edit", spec.Name)
+	}
 	spec := client.ScheduleSpec{Name: f.name.GetValue().(string), Prompt: f.prompt.GetValue().(string), Trigger: client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}, Timezone: preview.Timezone, Mode: f.permissionMode(), Mutating: f.mutating, Singleton: true}
 	return s.mutate(client.CreateScheduleCmd(s.deps.ctx, s.lister, spec), "create", spec.Name)
 }
@@ -389,18 +440,18 @@ func (s *scheduleState) createFields(width, height, suggestionRows int) (fields 
 func (s *scheduleState) createStatus(width int) []string {
 	f := &s.form
 	preview, err := s.validateCreate()
-	if s.pendingAction == "create" {
+	if s.pendingAction == "create" || s.pendingAction == "edit" {
 		preview, err = f.submitted, nil
 	}
-	button := "[Create]"
+	button := "[" + f.submitLabel() + "]"
 	if err != nil || s.pendingAction != "" {
-		button = "[Create disabled]"
+		button = "[" + f.submitLabel() + " disabled]"
 	}
 	bottom := scheduleCreateLines(width, s.createLabel(scheduleCancel, "[Cancel]")+s.createLabel(scheduleSubmit, button))
 	bottom = append(bottom, "")
 	var information []string
 	if err != nil {
-		field := "Create disabled"
+		field := f.submitLabel() + " disabled"
 		if e, ok := err.(*schedparse.ValidationError); ok {
 			field += " — " + e.Field
 		}
@@ -430,8 +481,12 @@ func (s *scheduleState) renderCreate(width, height int) (string, []ClickableRegi
 		return s.renderCompact(width)
 	}
 	f := &s.form
-	names := []string{"Name", "Prompt", "When", "Timezone", "Read-only", "Cancel", "Create"}
-	top := scheduleCreateLines(width, s.deps.theme.Style("title").Render(fmt.Sprintf("create schedule — %s (%d/%d)", names[f.focusIdx], f.focusIdx+1, scheduleControlCount)))
+	names := []string{"Name", "Prompt", "When", "Timezone", "Read-only", "Cancel", f.submitLabel()}
+	verb := "create schedule"
+	if f.editing != nil {
+		verb = "edit schedule " + terminaltext.SanitizeSingleLine(f.editing.Spec.Name)
+	}
+	top := scheduleCreateLines(width, s.deps.theme.Style("title").Render(fmt.Sprintf("%s — %s (%d/%d)", verb, names[f.focusIdx], f.focusIdx+1, scheduleControlCount)))
 	if height >= 18 {
 		top = append(top, "")
 	}
@@ -521,6 +576,9 @@ func (s *scheduleState) createGuidance() string {
 	case scheduleReadOnly:
 		return "Unchecked: server default permission mode; deployment policy applies.\nModel: server default; read-only may use the configured plan model."
 	case scheduleSubmit:
+		if s.form.editing != nil {
+			return "Review before Save. Changing what a set-up schedule's runs do means setting it up again."
+		}
 		return "Review before Create. Separate run sessions; results in schedule run history."
 	case scheduleCancel:
 		return scheduleChatHint
@@ -529,3 +587,10 @@ func (s *scheduleState) createGuidance() string {
 }
 
 const scheduleChatHint = "Chat can manage schedules too: ‘Schedule a read-only review every weekday at 9am America/Los_Angeles.’"
+
+func (f scheduleForm) submitLabel() string {
+	if f.editing != nil {
+		return "Save"
+	}
+	return "Create"
+}

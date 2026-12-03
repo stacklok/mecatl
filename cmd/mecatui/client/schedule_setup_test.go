@@ -2,12 +2,16 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net"
 	"slices"
 	"testing"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
@@ -132,5 +136,89 @@ func TestSetUpScheduleSendsARefreshedToken(t *testing.T) {
 	}
 	if got := staticFake.tokensFor("SetUpSchedule"); !slices.Equal(got, []string{"static-tok"}) {
 		t.Fatalf("static SetUpSchedule bearers = %v, want [static-tok]", got)
+	}
+}
+
+// updateScheduleClient records the UpdateSchedule request.
+type updateScheduleClient struct {
+	mecatlv1.ScheduleServiceClient
+	last *mecatlv1.UpdateScheduleRequest
+}
+
+func (f *updateScheduleClient) UpdateSchedule(_ context.Context, in *mecatlv1.UpdateScheduleRequest, _ ...grpc.CallOption) (*mecatlv1.UpdateScheduleResponse, error) {
+	f.last = in
+	return &mecatlv1.UpdateScheduleResponse{Schedule: &mecatlv1.Schedule{
+		Spec:  in.GetSpec(),
+		Setup: &mecatlv1.ScheduleSetupStatus{State: ScheduleSetupChangedSinceSetup, Digest: "1:new"},
+	}}, nil
+}
+
+// TestUpdateScheduleSendsTheWholeSpec: an edit sends every field it keeps, not
+// only the ones the form authors, and maps the setup status it returns.
+func TestUpdateScheduleSendsTheWholeSpec(t *testing.T) {
+	fake := &updateScheduleClient{}
+	spec := ScheduleSpec{Name: "nightly", Prompt: "new", Trigger: ScheduleTrigger{Cron: "0 9 * * *"}, Profile: "no-fs", MaxFires: 3, Misfire: "skip", Singleton: true, FireTimeout: time.Minute}
+	got, err := (&Client{scheduleSvc: fake}).UpdateSchedule(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := fake.last.GetSpec()
+	if sent.GetName() != "nightly" || sent.GetPrompt() != "new" || sent.GetProfile() != "no-fs" || sent.GetMaxFires() != 3 || sent.GetMisfire() != mecatlv1.MisfirePolicy_MISFIRE_SKIP || !sent.GetSingleton() || sent.GetFireTimeout().AsDuration() != time.Minute {
+		t.Fatalf("sent spec = %+v", sent)
+	}
+	if got.Setup == nil || got.Setup.State != ScheduleSetupChangedSinceSetup || got.Setup.Digest != "1:new" {
+		t.Fatalf("updated setup = %+v", got.Setup)
+	}
+}
+
+func scheduleStatusErr(code codes.Code, reason string) error {
+	st, err := status.New(code, "refused").WithDetails(&errdetails.ErrorInfo{Domain: "mecatl.stacklok.com", Reason: reason})
+	if err != nil {
+		panic(err)
+	}
+	return st.Err()
+}
+
+// TestClassifyScheduleSetupError trusts the server's reason, not the code
+// alone: both refusals are FAILED_PRECONDITION.
+func TestClassifyScheduleSetupError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want ScheduleSetupErrorKind
+	}{
+		{"unavailable", scheduleStatusErr(codes.FailedPrecondition, "schedule_setup_unavailable"), ScheduleSetupUnavailable},
+		{"changed since read", scheduleStatusErr(codes.FailedPrecondition, "failed_precondition"), ScheduleSetupStale},
+		{"untagged precondition", status.Error(codes.FailedPrecondition, "changed"), ScheduleSetupFailed},
+		{"foreign domain", func() error {
+			st, _ := status.New(codes.FailedPrecondition, "x").WithDetails(&errdetails.ErrorInfo{Domain: "example.com", Reason: "failed_precondition"})
+			return st.Err()
+		}(), ScheduleSetupFailed},
+		{"broker unavailable", scheduleStatusErr(codes.Unavailable, "identity_broker_unavailable"), ScheduleSetupFailed},
+		{"plain error", errors.New("boom"), ScheduleSetupFailed},
+	} {
+		if got := ClassifyScheduleSetupError(tc.err); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestScheduleSetupStates: only set_up is set up, and an unknown state is
+// treated as not set up and holding no grant.
+func TestScheduleSetupStates(t *testing.T) {
+	for state, want := range map[string][2]bool{
+		ScheduleSetupSetUp:             {true, true},
+		ScheduleSetupExpired:           {false, true},
+		ScheduleSetupChangedSinceSetup: {false, true},
+		ScheduleSetupGrantLost:         {false, true},
+		ScheduleSetupNotSetUp:          {false, false},
+		ScheduleSetupRevoked:           {false, false},
+		ScheduleSetupEnded:             {false, false},
+		"future_state":                 {false, false},
+	} {
+		s := ScheduleSetup{State: state}
+		if s.IsSetUp() != want[0] || s.HeldGrant() != want[1] {
+			t.Errorf("%s: IsSetUp=%v HeldGrant=%v, want %v", state, s.IsSetUp(), s.HeldGrant(), want)
+		}
 	}
 }

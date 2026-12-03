@@ -30,6 +30,7 @@ const (
 	scheduleDetails
 	scheduleConfirm
 	scheduleCreate
+	scheduleSetup
 )
 
 // scheduleState owns one open lifetime; raw names and fire IDs address the lists.
@@ -47,6 +48,8 @@ type scheduleState struct {
 	list, runs           bounded.List
 	details              bounded.Viewport
 	confirm, inspect     client.Schedule
+	confirmAction        string // "deleted" or scheduleActionRevoked
+	setup                scheduleSetupView
 	fires                []client.ScheduleFire
 	firesLoading         bool
 	firesErr, inspectErr error
@@ -56,17 +59,21 @@ type scheduleState struct {
 	listRequest                uint64
 	inspectRequest             uint64
 	mutationRequest            uint64
+	setupRequest               uint64
 	editorGeneration           uint64
 	specPending                bool
 	pendingName, pendingAction string
 	intent                     surfaceIntent
 	closed                     bool
 
-	compact    bool                       // view cache: refreshed on every geometry offer
-	offers     [scheduleCreate + 1][2]int // view cache: each view reveals after a hidden resize
-	rowBudgets [scheduleInspect + 1]int   // view cache: capacity before bounded overflow indicators
-	detailRows int                        // view cache: physical detail content rows
+	compact    bool                      // view cache: refreshed on every geometry offer
+	offers     [scheduleSetup + 1][2]int // view cache: each view reveals after a hidden resize
+	rowBudgets [scheduleInspect + 1]int  // view cache: capacity before bounded overflow indicators
+	detailRows int                       // view cache: physical detail content rows
 }
+
+// scheduleActionRevoked names the revoke mutation and its confirmation.
+const scheduleActionRevoked = "revoked"
 
 type scheduleForm struct {
 	name, trigger *huh.Input
@@ -77,6 +84,7 @@ type scheduleForm struct {
 	mutating      bool
 	focusIdx      int
 	submitted     schedparse.Preview
+	editing       *client.Schedule // the schedule an edit started from; nil for a create
 }
 
 const (
@@ -182,6 +190,13 @@ func (s *scheduleState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 		s.handleSpecResult(r)
 	case "fires":
 		s.handleFiresResult(r)
+	case "setupRefresh":
+		s.handleSetupRefresh(r)
+	case "setup":
+		if r.request != s.mutationRequest || r.kind != s.pendingAction || r.name != s.pendingName {
+			return nil, true, false
+		}
+		return s.handleSetupResult(r)
 	default:
 		return s.handleMutationResult(r)
 	}
@@ -294,11 +309,8 @@ func (s *scheduleState) handleMutationResult(r scheduleResultMsg) (tea.Cmd, bool
 		s.actionErr = err.Error()
 	} else {
 		s.actionErr = ""
-		if r.kind == "create" {
-			s.form = scheduleForm{}
-			if s.view == scheduleCreate {
-				s.view = schedulePanel
-			}
+		if saved, ok := r.result.(client.ScheduleMsg); ok {
+			s.afterSave(r.kind, saved.Schedule)
 		}
 	}
 	cmds := []tea.Cmd{s.listCmd()}
@@ -311,11 +323,15 @@ func (s *scheduleState) handleMutationResult(r scheduleResultMsg) (tea.Cmd, bool
 func (s *scheduleState) mutationResultError(r scheduleResultMsg) (bool, error) {
 	switch result := r.result.(type) {
 	case client.ScheduleMsg:
-		if r.kind != "create" || result.Err == nil && result.Schedule.Spec.Name != r.name {
+		if r.kind != "create" && r.kind != "edit" || result.Err == nil && result.Schedule.Spec.Name != r.name {
 			return false, nil
 		}
 		if result.Err == nil {
-			s.notice = "created " + r.name + " — next run (server): " + formatScheduleTime(result.Schedule.State.NextFireAt) + " UTC"
+			verb := "created "
+			if r.kind == "edit" {
+				verb = "updated "
+			}
+			s.notice = verb + r.name + " — next run (server): " + formatScheduleTime(result.Schedule.State.NextFireAt) + " UTC"
 		}
 		return true, result.Err
 	case client.ScheduleActionMsg:
@@ -324,6 +340,9 @@ func (s *scheduleState) mutationResultError(r scheduleResultMsg) (bool, error) {
 		}
 		if result.Err == nil && result.FireID != "" {
 			s.notice = "fired " + result.Name + " — fire id: " + result.FireID
+		}
+		if result.Err == nil && result.Action == scheduleActionRevoked {
+			s.notice = "revoked the grant of " + result.Name + " — its runs can no longer act for you; press s to set it up again"
 		}
 		return true, result.Err
 	default:
@@ -416,6 +435,8 @@ func (s *scheduleState) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 	switch s.view {
 	case scheduleCreate:
 		return s.createKey(msg), true, false
+	case scheduleSetup:
+		return s.setupKey(msg)
 	case scheduleConfirm:
 		return s.confirmKey(msg)
 	case schedulePanel:
@@ -432,7 +453,11 @@ func (s *scheduleState) confirmKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 		s.view = schedulePanel
 	case key.Matches(msg, s.deps.keys.Choose) && s.pendingAction == "":
 		s.view = schedulePanel
-		return s.mutate(client.DeleteScheduleCmd(s.deps.ctx, s.lister, s.confirm.Spec.Name), "deleted", s.confirm.Spec.Name), true, false
+		name := s.confirm.Spec.Name
+		if s.confirmAction == scheduleActionRevoked {
+			return s.mutate(client.RevokeScheduleGrantCmd(s.deps.ctx, s.lister, name), scheduleActionRevoked, name), true, false
+		}
+		return s.mutate(client.DeleteScheduleCmd(s.deps.ctx, s.lister, name), "deleted", name), true, false
 	}
 	return nil, true, false
 }
@@ -541,9 +566,58 @@ func (s *scheduleState) panelAction(msg tea.KeyPressMsg) tea.Cmd {
 	case "f":
 		return s.mutate(client.FireNowCmd(s.deps.ctx, s.lister, name), "fired", name)
 	case "d":
-		s.confirm, s.view = row, scheduleConfirm
+		s.confirm, s.confirmAction, s.view = row, "deleted", scheduleConfirm
+	case "e":
+		s.openEdit(row)
+	case "s":
+		s.openSetup(row, "")
+	case "x":
+		s.openRevoke(row)
 	}
 	return nil
+}
+
+// openRevoke asks to confirm revoking row's grant, or explains why it cannot.
+func (s *scheduleState) openRevoke(row client.Schedule) {
+	switch {
+	case !s.deps.caps.ScheduleSetup:
+		s.actionErr, s.notice = "", scheduleSetupUnavailableText
+	case row.Setup == nil || !row.Setup.HeldGrant():
+		s.actionErr, s.notice = "", row.Spec.Name+" holds no grant to revoke"
+	default:
+		s.confirm, s.confirmAction, s.view = row, scheduleActionRevoked, scheduleConfirm
+	}
+}
+
+// afterSave follows a confirmed create or edit. Setup follows a create right
+// away, and an edit that changed what a set-up schedule's runs do; both review
+// the version the server saved. A user who left the form while it was pending
+// is told instead of being pulled back.
+func (s *scheduleState) afterSave(kind string, saved client.Schedule) {
+	inForm := s.view == scheduleCreate
+	s.form = scheduleForm{}
+	if inForm {
+		s.view = schedulePanel
+	}
+	if !s.deps.caps.ScheduleSetup || saved.Setup == nil || saved.Setup.Digest == "" {
+		return
+	}
+	var reason string
+	switch {
+	case kind == "create":
+		reason = "Created " + saved.Spec.Name + ". Set it up now so its runs can act for you while you are away."
+	case saved.Setup.State == client.ScheduleSetupChangedSinceSetup:
+		reason = "You changed what " + saved.Spec.Name + "'s runs do, so it needs to be set up again."
+	default:
+		return
+	}
+	if !inForm {
+		s.notice += "; press s on it to set it up"
+		return
+	}
+	notice := s.notice
+	s.openSetup(saved, reason)
+	s.notice = notice
 }
 func (s *scheduleState) jumpTranscript() {
 	if !s.transcriptWired {
@@ -569,6 +643,8 @@ func (s *scheduleState) HandleWheel(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 			s.runs.Scroll(move)
 		case scheduleDetails:
 			s.details.Move(move, s.detailRows)
+		case scheduleSetup:
+			s.setup.detail.Move(move, s.setup.rows)
 		}
 	}
 	return nil, true
@@ -585,6 +661,8 @@ func (s *scheduleState) Render(width, height int) (string, []ClickableRegion) {
 	switch s.view {
 	case scheduleConfirm, scheduleCreate:
 		body, regions = s.renderOverlay(width, height)
+	case scheduleSetup:
+		body, regions = s.renderSetup(width, height)
 	default:
 		body, regions = s.renderSurface(width, height, reveal)
 	}
@@ -646,7 +724,12 @@ func (s *scheduleState) surfaceChrome() (string, string) {
 		if choose != "" {
 			hints = append(hints, choose+": runs")
 		}
-		for _, hint := range []struct{ key, label string }{{"c", "create"}, {"p", "pause"}, {"r", "resume"}, {"f", "fire-now"}, {"d", "delete"}, {"/", "filter"}} {
+		actions := []struct{ key, label string }{{"c", "create"}, {"e", "edit"}}
+		if s.deps.caps.ScheduleSetup {
+			actions = append(actions, struct{ key, label string }{"s", "set up/renew"}, struct{ key, label string }{"x", "revoke"})
+		}
+		actions = append(actions, []struct{ key, label string }{{"p", "pause"}, {"r", "resume"}, {"f", "fire-now"}, {"d", "delete"}, {"/", "filter"}}...)
+		for _, hint := range actions {
 			if !s.reservedScheduleKey(hint.key, true) {
 				hints = append(hints, hint.key+": "+hint.label)
 			}
@@ -714,7 +797,7 @@ func (s *scheduleState) renderDetails(th theme.Theme, prefix, foot []string, wid
 	if rows < 2 {
 		return s.renderCompact(width)
 	}
-	lines := skillsTextLines(th.Style("muted"), scheduleDetailText(th, s.inspect), width)
+	lines := skillsTextLines(th.Style("muted"), scheduleDetailText(th, s.inspect)+scheduleSetupDetailText(s.inspect, s.deps.caps.ScheduleSetup), width)
 	s.details.SetGeometry(width, rows-1, 0, bounded.Clip)
 	s.detailRows = len(lines)
 	view := s.details.View(lines)
@@ -807,7 +890,11 @@ func scheduleLifecycle(s client.Schedule) string {
 	return state
 }
 func scheduleRowText(s client.Schedule) string {
-	text := s.Spec.Name + "  " + triggerSummary(s.Spec) + "  " + scheduleLifecycle(s) + "  next:" + formatScheduleTime(s.State.NextFireAt) + "  last:" + formatScheduleTime(s.State.LastFireAt) + "  fires:" + strconv.Itoa(int(s.State.FireCount))
+	text := s.Spec.Name + "  " + triggerSummary(s.Spec) + "  " + scheduleLifecycle(s)
+	if s.Setup != nil {
+		text += "  " + scheduleSetupBadge(*s.Setup)
+	}
+	text += "  next:" + formatScheduleTime(s.State.NextFireAt) + "  last:" + formatScheduleTime(s.State.LastFireAt) + "  fires:" + strconv.Itoa(int(s.State.FireCount))
 	return terminaltext.SanitizeSingleLine(terminaltext.ExpandTabs(text, terminaltext.DefaultTabWidth))
 }
 func scheduleDetailText(th theme.Theme, s client.Schedule) string {
@@ -845,7 +932,11 @@ func filterSchedules(scheds []client.Schedule, q string) []client.Schedule {
 	return out
 }
 func renderScheduleConfirm(th theme.Theme, st scheduleState, hk helpKeys, _, _ int) string {
-	return th.Style("title").Render("delete schedule") + "\n\ndelete " + terminaltext.Sanitize(st.confirm.Spec.Name) + "? This cannot be undone.\n\n" + hk.choose + ": delete  " + hk.closeOnly + ": back"
+	name := terminaltext.Sanitize(st.confirm.Spec.Name)
+	if st.confirmAction == scheduleActionRevoked {
+		return th.Style("title").Render("revoke schedule grant") + "\n\nrevoke the grant of " + name + "? Its runs can no longer act for you until you set it up again.\n\n" + hk.choose + ": revoke  " + hk.closeOnly + ": back"
+	}
+	return th.Style("title").Render("delete schedule") + "\n\ndelete " + name + "? This cannot be undone.\n\n" + hk.choose + ": delete  " + hk.closeOnly + ": back"
 }
 func renderScheduleSpecBlock(b *strings.Builder, muted lipgloss.Style, spec client.ScheduleSpec) {
 	b.WriteString(muted.Render("trigger: ") + terminaltext.Sanitize(triggerSummary(spec)) + "\n")
