@@ -3090,6 +3090,11 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	svcCfg.IdentityDefinitions = identityDefinitionRefs(cfg, ib.definitions)
 	svcCfg.IdentityAgents = agentCredentials
 	svcCfg.IdentityBrokerListings = len(broker.gatewayServers) != 0
+	svcCfg.ScheduleSetup = server.ScheduleSetupConfig{
+		Lister:  broker.scheduleSetupLister,
+		Servers: scheduleSetupServers(ib.definitions),
+		Horizon: ib.scheduleGrantMaxLifetime,
+	}
 	// Workspace enrollment (pre-prompt authenticate-then-discover) applies only
 	// to the bundled ToolHive Process path: a plain Compile-based Runtime has no
 	// live discovery primitive and never satisfies the enrollment boundary.

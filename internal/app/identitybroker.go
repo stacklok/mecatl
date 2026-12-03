@@ -385,6 +385,10 @@ type identityBrokerParts struct {
 	// as1Trust is the AS-1 the AS-2 the MCP broker sets up for gatewayEntry
 	// trusts (IdentityBrokerAS1.AS2Trust); nil trusts none.
 	as1Trust *as1Trust
+	// scheduleGrantMaxLifetime is the hosted AS-1's maximum for schedule
+	// grants (schedule_grant_max_lifetime), the horizon a schedule setup asks
+	// for; zero when AS-1 is not hosted, or issues none.
+	scheduleGrantMaxLifetime time.Duration
 	// release releases the broker and AS-1.
 	release func()
 }
@@ -637,6 +641,7 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 	parts.hosted = newHostedAS1Server(server)
 	parts.hostedServer = server
 	parts.as1HTTPClient = httpClient
+	parts.scheduleGrantMaxLifetime = delegate.ScheduleGrantMaxLifetime
 	return parts, nil
 }
 
@@ -902,6 +907,21 @@ func identityDefinitionRefs(cfg Config, records []identitybroker.DefinitionRecor
 	return slices.DeleteFunc(refs, func(ref identitybroker.DefinitionRef) bool {
 		return ref.Source != identitybroker.SourceSystem
 	})
+}
+
+// scheduleSetupServers are the gateway servers in the ceiling of the built-in
+// main definition, which schedules run: the servers a schedule setup lists.
+func scheduleSetupServers(records []identitybroker.DefinitionRecord) []string {
+	var out []string
+	for _, rec := range records {
+		if rec.Ref.Source != identitybroker.SourceSystem || rec.Ref.Name != identitybroker.BuiltinMain {
+			continue
+		}
+		for _, s := range rec.Ceiling.Servers() {
+			out = append(out, s.Server)
+		}
+	}
+	return out
 }
 
 // definitionRefs returns the references of records.
