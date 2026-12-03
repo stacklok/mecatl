@@ -3,6 +3,7 @@ package identitybroker_test
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,6 +93,87 @@ func TestScheduleHorizonIsRecorded(t *testing.T) {
 				t.Fatalf("records sent %v, want the expiry %s before the refusal %s", sent, rec.AuditID, refusal.AuditID)
 			}
 		})
+	}
+}
+
+// TestScheduleHorizonIsRecordedByTheScheduleCallAfterIt: each call on the
+// schedule records a horizon passed before it first, so a revocation,
+// deletion, or renewal that would replace or drop the grant does not lose its
+// end; a revocation names the grant it dropped after the end.
+func TestScheduleHorizonIsRecordedByTheScheduleCallAfterIt(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		// renew begins a renewal before the horizon, for call to act on.
+		renew bool
+		call  func(t *testing.T, f *scheduleFixture, renewal string)
+		// cause is the revocation's, if call revokes.
+		cause identitybroker.ScheduleEndCause
+	}{
+		"a revocation": {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, false) }, cause: identitybroker.ScheduleEndOwnerRevoked},
+		"a deletion":   {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, true) }, cause: identitybroker.ScheduleEndDeleted},
+		"a renewal's begin": {call: func(t *testing.T, f *scheduleFixture, _ string) {
+			if _, err := f.begin(t, identityharness.Alice, f.clock.Now().Add(time.Hour)); err != nil {
+				t.Fatalf("BeginScheduleSetup: %v", err)
+			}
+		}},
+		"a renewal's completion": {renew: true, call: func(t *testing.T, f *scheduleFixture, renewal string) {
+			if _, err := f.complete(renewal, f.owner(identityharness.Alice), "github"); err != nil {
+				t.Fatalf("CompleteScheduleSetup: %v", err)
+			}
+		}},
+		"a renewal's cancel": {renew: true, call: func(t *testing.T, f *scheduleFixture, renewal string) {
+			if err := f.b.CancelScheduleSetup(ctx, testWorkload, identitybroker.CancelScheduleSetupRequest{ScheduleID: testSchedule, SetupID: renewal}); err != nil {
+				t.Fatalf("CancelScheduleSetup: %v", err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(5*time.Minute))
+			stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+			var renewal string
+			if tc.renew {
+				renewal = f.mustBegin(t, identityharness.Alice).SetupID
+			}
+			f.clock.Set(stored.Horizon.Add(-identitybroker.ClockSkew))
+			tc.call(t, f, renewal)
+			recs := f.sink.expirations()
+			if len(recs) != 1 || recs[0].GrantRecord != done.Record {
+				t.Fatalf("expiry records %+v, want the end of %s", recs, done.Record)
+			}
+			if tc.cause == "" {
+				return
+			}
+			revs := f.sink.ScheduleRevocations()
+			rev := revs[len(revs)-1]
+			if rev.Cause != tc.cause || rev.GrantRecord != done.Record {
+				t.Fatalf("revocation %+v, want %q dropping %s", rev, tc.cause, done.Record)
+			}
+			sent := f.sink.sentOrder()
+			if i, j := slices.Index(sent, recs[0].AuditID), slices.Index(sent, rev.AuditID); i < 0 || j < 0 || i > j {
+				t.Fatalf("records sent %v, want the expiry %s before the revocation %s", sent, recs[0].AuditID, rev.AuditID)
+			}
+		})
+	}
+}
+
+// TestScheduleHorizonIsRecordedOnceByConcurrentSweeps: calls racing past a
+// horizon record it once between them.
+func TestScheduleHorizonIsRecordedOnceByConcurrentSweeps(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	f.clock.Set(stored.Horizon)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, _ = f.b.FindSchedule(context.Background(), testWorkload, identitybroker.FindScheduleRequest{ScheduleID: testSchedule})
+			_, _ = openRun(f.b, testSchedule, f.owner(identityharness.Alice))
+		})
+	}
+	wg.Wait()
+	if recs := f.sink.expirations(); len(recs) != 1 {
+		t.Fatalf("%d expiry records from racing sweeps, want 1", len(recs))
 	}
 }
 
@@ -193,15 +275,46 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 	if err := f.b.ReportDelegation(ctx, testWorkload, invalidDelegation); err == nil {
 		t.Fatal("an invalid delegation report passed")
 	}
+	// And a report cancelled while it waits for the session's report lock.
+	release := identitybroker.HoldReportLock(f.b, s.ID)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	cancelledDelegation := delegation
+	cancelledDelegation.DelegationID = "D2"
+	err = f.b.ReportDelegation(cancelled, testWorkload, cancelledDelegation)
+	release()
+	if err == nil {
+		t.Fatal("a delegation report cancelled waiting for its lock passed")
+	}
 	auth, err := f.authorize(ownerCall(s, root.Credential))
 	if err != nil {
 		t.Fatalf("AuthorizeCall: %v", err)
+	}
+	invalidCall := ownerCall(s, root.Credential)
+	invalidCall.ArgumentsSHA256 = "not-a-digest"
+	if _, err := f.authorize(invalidCall); err == nil {
+		t.Fatal("an invalid call authorization passed")
 	}
 	if err := f.b.ReportCall(ctx, testWorkload, callReport(s.ID, "op-1", auth.AttemptID, success, success)); err != nil {
 		t.Fatalf("ReportCall: %v", err)
 	}
 	if err := f.b.ReportCall(ctx, testWorkload, callReport(s.ID, "op-1", auth.AttemptID, success, "bogus")); err == nil {
 		t.Fatal("a report outside the outcome set passed")
+	}
+	// Another workload's refusals naming the run's session take nothing of
+	// it.
+	intruder := identitybroker.Workload{Name: "system:serviceaccount:other:intruder"}
+	if _, err := f.b.RegisterAgent(ctx, intruder, invalidRegistration); err == nil {
+		t.Fatal("another workload's invalid registration passed")
+	}
+	if err := f.b.ReportDelegation(ctx, intruder, invalidDelegation); err == nil {
+		t.Fatal("another workload's invalid delegation report passed")
+	}
+	if _, err := f.b.AuthorizeCall(ctx, intruder, invalidCall); err == nil {
+		t.Fatal("another workload's invalid call authorization passed")
+	}
+	if err := f.b.ReportCall(ctx, intruder, callReport(s.ID, "op-1", auth.AttemptID, success, "bogus")); err == nil {
+		t.Fatal("another workload's invalid report passed")
 	}
 	if err := f.closeSession(s.ID); err != nil {
 		t.Fatalf("CloseSession: %v", err)
@@ -211,6 +324,18 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 	run := identitybroker.ScheduleMark{ScheduleID: testSchedule, GrantRecord: done.Record}
 	setupMark := identitybroker.ScheduleMark{ScheduleID: testSchedule, SetupID: setup.SetupID}
 	marks := map[string]map[identitybroker.ScheduleMark]int{}
+	intruded := 0
+	// foreign checks a record of intruder's, which must be unmarked.
+	foreign := func(w identitybroker.Workload, typ string, m identitybroker.ScheduleMark) bool {
+		if w != intruder {
+			return false
+		}
+		intruded++
+		if m != (identitybroker.ScheduleMark{}) {
+			t.Errorf("another workload's %s record marked %+v, want none", typ, m)
+		}
+		return true
+	}
 	note := func(typ, session string, m identitybroker.ScheduleMark, outcome identitybroker.DecisionOutcome) {
 		// A validation refusal names no session, only the run's mark.
 		if session == "" && m == run {
@@ -232,35 +357,54 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 		marks[typ][m]++
 	}
 	for _, r := range f.rec.Registrations() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.Delegations() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.Decisions() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.IDJAGs() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.Dispatches() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.Outcomes() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.ReportRejections() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
 	}
 	for _, r := range f.rec.Closes() {
-		note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		if !foreign(r.Workload, r.Header().Type, r.ScheduleMark) {
+			note(r.Header().Type, r.SessionID, r.ScheduleMark, r.Outcome)
+		}
+	}
+	if intruded != 4 {
+		t.Errorf("%d records of another workload's refusals, want 4", intruded)
 	}
 	// Each kind of record was made, accepted and refused, so none passes
 	// for want of a record.
 	for typ, want := range map[string]map[identitybroker.ScheduleMark]int{
 		identitybroker.TypeInstanceRegistered: {setupMark: 1, run: 4},
-		identitybroker.TypeDelegation:         {run: 3},
-		identitybroker.TypeToolDecision:       {run: 1},
+		identitybroker.TypeDelegation:         {run: 4},
+		identitybroker.TypeToolDecision:       {run: 2},
 		identitybroker.TypeIDJAG:              {run: 1},
 		identitybroker.TypeToolDispatch:       {run: 1},
 		identitybroker.TypeToolOutcome:        {run: 1},

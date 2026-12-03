@@ -158,9 +158,9 @@ type scheduleRevokedData struct {
 type scheduleExpiredData struct {
 	common
 	ScheduleID  string     `json:"schedule_id"`
-	GrantRecord string     `json:"grant_record,omitempty"`
+	GrantRecord string     `json:"grant_record"`
 	SourceJTI   string     `json:"source_jti,omitempty"`
-	Horizon     *time.Time `json:"horizon,omitempty"`
+	Horizon     *time.Time `json:"horizon"`
 }
 
 type replacedGrantJS struct {

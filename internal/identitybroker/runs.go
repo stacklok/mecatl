@@ -197,6 +197,9 @@ func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req Re
 	}
 	unlock, err := t.reporting.lock(ctx, req.SessionID, "the delegation report was cancelled")
 	if err != nil {
+		// Refused before the session is read, so the mark is looked up as
+		// for an invalid request.
+		rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
 		return b.refuseDelegation(rec, err)
 	}
 	defer unlock()

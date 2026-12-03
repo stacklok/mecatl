@@ -12,10 +12,14 @@ import (
 
 // AuthorizeCall implements Core, in the order Service.AuthorizeCall
 // documents. An invalid request is recorded as refused, naming only the
-// calling workload, as are refusals after the session lookup.
+// calling workload and the schedule of the session it names, as are
+// refusals after the session lookup.
 func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req AuthorizeCallRequest) (Authorization, error) {
 	if err := checkCall(workload, req); err != nil {
-		return Authorization{}, b.refuseInvalid(&DecisionRecord{RecordHeader: b.newHeader(TypeToolDecision), Workload: workload}, err)
+		return Authorization{}, b.refuseInvalid(&DecisionRecord{
+			RecordHeader: b.newHeader(TypeToolDecision), Workload: workload,
+			ScheduleMark: b.sessionMark(workload, req.SessionID),
+		}, err)
 	}
 	t := b.sessions
 	t.mu.Lock()

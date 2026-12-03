@@ -25,17 +25,13 @@ func (b *Broker) recordExpired() {
 func (b *Broker) recordExpiredLocked() {
 	t := b.sessions
 	expired := b.schedules.expire(t.now().Add(t.skew))
-	if len(expired) == 0 {
-		return
-	}
-	recs := make([]Record, 0, len(expired))
 	for _, e := range expired {
-		g := e.grant
-		recs = append(recs, &ScheduleExpiredRecord{
+		// Queued one by one: the records do not depend on each other, so a
+		// full queue drops only those that do not fit.
+		t.queueRecordLocked(&ScheduleExpiredRecord{
 			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleExpired, At: t.now(), Outcome: OutcomeSuccess},
 			Workload:     e.key.workload, ScheduleID: e.key.id, Owner: e.owner,
-			GrantRecord: g.record, User: g.user, SourceJTI: g.sourceJTI, Horizon: g.horizon,
+			GrantRecord: e.record, User: e.user, SourceJTI: e.sourceJTI, Horizon: e.horizon,
 		})
 	}
-	t.queueRecordLocked(recs...)
 }

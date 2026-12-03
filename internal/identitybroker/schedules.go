@@ -118,16 +118,24 @@ type scheduleStore interface {
 	// expire returns the stored grants whose horizon is not after at, each
 	// once, with the schedule that stores it: a grant is returned only while
 	// it is still its schedule's stored grant, so one a renewal replaced, a
-	// revocation dropped, or a deletion ended first is never returned.
+	// revocation dropped, or a deletion ended first is never returned. A
+	// grant returned is not returned again, though its record is queued
+	// later and may be lost; a durable store keeps that claim with its
+	// records, or claims in two steps. The broker calls it on every session
+	// open, holding the session table's lock.
 	expire(at time.Time) []expiredGrant
 }
 
-// expiredGrant is a stored grant that reached its horizon, with its
-// schedule and the schedule's recorded owner then.
+// expiredGrant is what records a stored grant reaching its horizon: its
+// schedule, the schedule's recorded owner then, and the grant's record, user,
+// source jti, and horizon, but never its refresh token.
 type expiredGrant struct {
-	key   scheduleKey
-	owner Owner
-	grant scheduleGrant
+	key       scheduleKey
+	owner     Owner
+	record    string
+	user      User
+	sourceJTI string
+	horizon   time.Time
 }
 
 // memorySchedules is the in-memory scheduleStore. Expired pending setups and
@@ -200,7 +208,8 @@ func (m *memorySchedules) expire(at time.Time) []expiredGrant {
 		// A grant is known by the record that stored it, which no other
 		// grant shares; a store may hand out copies of the grant itself.
 		if s := m.states[e.key]; s.grant != nil && s.grant.record == e.record {
-			expired = append(expired, expiredGrant{key: e.key, owner: s.owner, grant: *s.grant})
+			g := s.grant
+			expired = append(expired, expiredGrant{key: e.key, owner: s.owner, record: g.record, user: g.user, sourceJTI: g.sourceJTI, horizon: g.horizon})
 		}
 	}
 	return expired

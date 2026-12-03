@@ -633,7 +633,7 @@ func TestSessionRecordsMarkTheirSchedule(t *testing.T) {
 		}
 		// Every type but the open, which carries the consent facts, and the
 		// schedule's own records.
-		if want := len(profileTypes()) - 4; marked != want {
+		if want := len(samples()) - 4; marked != want {
 			t.Fatalf("marked %d record types, want %d", marked, want)
 		}
 	}
@@ -662,15 +662,6 @@ func withMark(rec ib.Record, m ib.ScheduleMark) bool {
 		return false
 	}
 	return true
-}
-
-// profileTypes returns the type of each sample.
-func profileTypes() []string {
-	var types []string
-	for _, rec := range samples() {
-		types = append(types, rec.Header().Type)
-	}
-	return types
 }
 
 // TestScheduleEndsCarryTheirCause pins how the ends of a schedule's
