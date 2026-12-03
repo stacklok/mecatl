@@ -409,7 +409,7 @@ func TestScheduleSetupRefusalsMapAsSessionOpens(t *testing.T) {
 }
 
 // TestScheduleSetupStatusFollowsTheSchedule: a trigger edit keeps the setup,
-// an edit to what a run does needs setup again, a lost grant needs setup, a
+// an edit to what a run does needs setup again but keeps the record, a lost grant needs setup, a
 // passed horizon is expired, and revoking and deleting end the grant at the
 // broker under the schedule's ID.
 func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
@@ -449,19 +449,27 @@ func TestScheduleSetupStatusFollowsTheSchedule(t *testing.T) {
 	}
 	f.now = time.Now()
 
+	before := f.stored(t, "nightly")
 	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues" })
-	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != "" {
-		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record cleared", got, rec)
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupNeedsSetup || rec.Digest != before.Digest || rec.DigestVersion != before.DigestVersion {
+		t.Fatalf("after a prompt edit, status %+v and record %+v; want needs_setup and the record kept as %+v", got, rec, before)
 	}
 
 	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-2"), "nightly"); err != nil {
 		t.Fatal(err)
+	}
+	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupSetUp || rec.Digest == "" || rec.Digest == before.Digest {
+		t.Fatalf("after setting up again, status %+v and record %+v; want set_up and a new digest (old %q)", got, rec, before.Digest)
 	}
 	if err := f.svc.RevokeScheduleGrant(as(t, setupAlice, ""), "nightly"); err != nil {
 		t.Fatalf("RevokeScheduleGrant: %v", err)
 	}
 	if got, rec := f.status(t, "nightly"), f.stored(t, "nightly"); got.State != ScheduleSetupRevoked || !rec.Revoked {
 		t.Fatalf("after revoking, status %+v and record %+v", got, rec)
+	}
+	edit(func(s *port.ScheduleSpec) { s.Prompt = "close the stale issues, then report" })
+	if rec := f.stored(t, "nightly"); !rec.Revoked {
+		t.Fatalf("record after an edit of a revoked schedule = %+v, want the revocation kept", rec)
 	}
 	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
 		t.Fatalf("DeleteSchedule: %v", err)
