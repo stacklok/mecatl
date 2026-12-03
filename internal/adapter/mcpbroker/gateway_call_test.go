@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
@@ -1384,11 +1386,19 @@ func TestGatewayCallThroughCallMcpWithQuery(t *testing.T) {
 	f.wire.rewrite = func(body []byte) []byte {
 		return bytes.ReplaceAll(body, []byte(`"`+gatewayTestResult+`"`), []byte(`"{\"called\":\"`+gatewayTestRouted+`\",\"secret\":\"unprojected\"}"`))
 	}
-	query := &attachmentQueryTool{attachment: f.attachment}
-	call := session.NewToolCall("query-1", "CallMcpWithQuery", json.RawMessage(`{"server":"github","tool":"create","args":{"a":1},"jq_filter":".called"}`))
-	if _, required, err := query.RequestAuthorization(mainAgent(t), call); required || err != nil {
-		t.Fatalf("query RequestAuthorization = required %v, %v", required, err)
+	// The query tool composition gets: every protected route is a gateway
+	// route, so it offers no authorization, which a run that cannot present
+	// one, such as a scheduled run, would refuse. The gateway call projects
+	// its result itself; the broker transport is never used.
+	f.attachment.runtime.queryCaller = func(context.Context, SessionRef, string, session.ToolCall, oauth2.TokenSource, string) (session.ToolResult, error) {
+		t.Fatal("a gateway query used the broker transport")
+		return session.ToolResult{}, nil
 	}
+	query := f.attachment.CallMcpWithQueryTool()
+	if _, ok := query.(tool.AuthorizationRequester); ok {
+		t.Fatalf("the query tool %T offers authorization; want none", query)
+	}
+	call := session.NewToolCall("query-1", "CallMcpWithQuery", json.RawMessage(`{"server":"github","tool":"create","args":{"a":1},"jq_filter":".called"}`))
 	res, err := query.Execute(mainAgent(t), call, tool.Environment{})
 	if err != nil || res.IsError || !strings.Contains(res.Content, gatewayTestRouted) || strings.Contains(res.Content, "unprojected") {
 		t.Fatalf("query result = %+v, %v; want the projected value only", res, err)

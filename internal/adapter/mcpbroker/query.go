@@ -147,7 +147,7 @@ func (r *Runtime) queryNeedsNoAuthorization() bool {
 		return false
 	}
 	for _, rt := range r.catalogue.routes {
-		if rt.oauth != nil && (!rt.broker || !r.gatewayRoutes(rt.backend)) {
+		if rt.oauth != nil && !r.viaGateway(rt) {
 			return false
 		}
 	}
