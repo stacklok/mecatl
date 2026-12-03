@@ -436080,6 +436080,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796300117888,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ffc3705dbdcc37a904d73f6d744e3561246dd2d5",
+          "message": "chore(deps): update go dependencies (#2789)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>\nCo-authored-by: Radoslav Dimitrov <radoslav@stacklok.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-03T07:19:51-05:00",
+          "tree_id": "aeb4bc248ccf5adf6e9c6214241dbc18dfae139c",
+          "url": "https://github.com/stacklok/mecatl/commit/ffc3705dbdcc37a904d73f6d744e3561246dd2d5"
+        },
+        "date": 1796301134724,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -628708,6 +628742,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796301130965,
+  "lastUpdate": 1796301135941,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
