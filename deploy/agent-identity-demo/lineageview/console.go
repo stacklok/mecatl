@@ -92,19 +92,36 @@ func issuerName(iss string) string {
 // filters are the calls list's query parameters.
 type filters struct {
 	Session, Agent, Tool, Decision, Q, Call string
+	// View is viewFlat for the flat list, "" for calls grouped by session
+	// and agent run. Listings shows tool listings as calls in the grouped
+	// view.
+	View     string
+	Listings bool
 }
 
+// viewFlat is the View of the flat calls list.
+const viewFlat = "flat"
+
 func filtersOf(q url.Values) filters {
-	return filters{
+	f := filters{
 		Session: q.Get("session"), Agent: q.Get("agent"), Tool: q.Get("tool"),
 		Decision: q.Get("decision"), Q: strings.TrimSpace(q.Get("q")), Call: q.Get("call"),
+		Listings: q.Get("listings") == "1",
 	}
+	if q.Get("view") == viewFlat {
+		f.View = viewFlat
+	}
+	return f
 }
 
 // url is the calls list with f's filters.
 func (f filters) url() string {
 	q := url.Values{}
-	for k, v := range map[string]string{"session": f.Session, "agent": f.Agent, "tool": f.Tool, "decision": f.Decision, "q": f.Q, "call": f.Call} {
+	listings := ""
+	if f.Listings {
+		listings = "1"
+	}
+	for k, v := range map[string]string{"session": f.Session, "agent": f.Agent, "tool": f.Tool, "decision": f.Decision, "q": f.Q, "call": f.Call, "view": f.View, "listings": listings} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -138,6 +155,9 @@ type callRow struct {
 	Decision, DecisionClass, Outcome, OutcomeClass string
 	URL, ToolURL, AgentURL                         string
 	Selected                                       bool
+
+	// row is the call's latest decision.
+	row *row
 }
 
 type callsPage struct {
@@ -152,6 +172,11 @@ type callsPage struct {
 	Sheet         *trailPage
 	SheetErr      string
 	CloseURL      string
+	// Grouped shows Groups rather than Rows.
+	Grouped                       bool
+	Groups                        []sessionGroup
+	Listings                      bool
+	GroupedURL, FlatURL, ListsURL string
 }
 
 // decisionLabel is the badge label and class of a decision's outcome.
@@ -185,10 +210,16 @@ func titleCase(s string) string {
 	return strings.ToUpper(s[:1]) + strings.ReplaceAll(s[1:], "_", " ")
 }
 
+// methodToolsList is the MCP method that lists a server's tools.
+const methodToolsList = "tools/list"
+
 // toolLabel names the call of decision r.
 func toolLabel(r *row) string {
 	if r.Tool != "" {
 		return r.Tool
+	}
+	if r.rec.Target["method"] == methodToolsList && r.Server != "" {
+		return "Listed " + r.Server + " tools"
 	}
 	if m := r.rec.Target["method"]; m != "" && r.Server != "" {
 		return r.Server + " · " + m
@@ -248,7 +279,7 @@ func (v *view) callRows(f filters) (rows []callRow, total int) {
 }
 
 func (v *view) callRow(r *row, f filters) callRow {
-	cr := callRow{Op: r.OperationID, Tool: toolLabel(r), Agent: who(r), AgentNote: v.agentNote(r.AgentSPIFFEID, r.SessionID), At: clock(r)}
+	cr := callRow{row: r, Op: r.OperationID, Tool: toolLabel(r), Agent: who(r), AgentNote: v.agentNote(r.AgentSPIFFEID, r.SessionID), At: clock(r)}
 	cr.User = short(cmp.Or(r.OwnerID, r.UserID, "unknown"), 14)
 	cr.UserFrom = issuerName(r.rec.Subjects[ib.SubjectOwnerIssuer])
 	cr.Decision, cr.DecisionClass = decisionLabel(r.Outcome)
@@ -288,12 +319,23 @@ func (s *server) calls(w http.ResponseWriter, r *http.Request) {
 	if f.Decision != "" {
 		p.Decision, _ = decisionLabel(f.Decision)
 	}
-	for k, val := range map[string]string{"session": f.Session, "agent": f.Agent, "tool": f.Tool, "decision": f.Decision} {
+	listings := ""
+	if f.Listings {
+		listings = "1"
+	}
+	for k, val := range map[string]string{"session": f.Session, "agent": f.Agent, "tool": f.Tool, "decision": f.Decision, "view": f.View, "listings": listings} {
 		if val != "" {
 			p.Hidden = append(p.Hidden, hidden{k, val})
 		}
 	}
 	slices.SortFunc(p.Hidden, func(a, b hidden) int { return strings.Compare(a.Name, b.Name) })
+	p.Grouped, p.Listings = f.View != viewFlat, f.Listings
+	p.GroupedURL = f.with(func(g *filters) { g.View = "" }).url()
+	p.FlatURL = f.with(func(g *filters) { g.View = viewFlat }).url()
+	p.ListsURL = f.with(func(g *filters) { g.Listings = !g.Listings }).url()
+	if p.Grouped {
+		p.Groups = v.groups(p.Rows, f)
+	}
 	if f.Call != "" {
 		p.CloseURL = f.with(func(*filters) {}).url()
 		sheet, err := s.st.trailPage(lineage.Start{OperationID: f.Call})

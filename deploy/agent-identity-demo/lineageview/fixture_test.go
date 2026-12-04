@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,10 +84,16 @@ type call struct {
 	delegationRecord     string
 	registration         string
 	outcome              ib.DecisionOutcome
+	args, method         string
+	// at, when set, is the decision's time: another call made at once.
+	at time.Time
 }
 
 func (f *fixture) decision(c call) *ib.DecisionRecord {
 	h := f.header()
+	if !c.at.IsZero() {
+		h.At = c.at
+	}
 	if c.outcome != "" {
 		h.Outcome = c.outcome
 	}
@@ -94,7 +101,7 @@ func (f *fixture) decision(c call) *ib.DecisionRecord {
 		RecordHeader: h, SessionID: c.session, UserRecord: c.open, User: c.user, OwnerVerified: true, Owner: c.user.Owner, RunOwner: c.user.Owner,
 		OperationID: c.op, AttemptID: "at-" + c.op, Agent: ib.AgentRef{Subject: spiffe(c.agent)}, AgentID: c.agent,
 		RunID: c.run, DelegationID: c.delegation, DelegationRecord: c.delegationRecord, RegistrationRecord: c.registration,
-		Method: string(ib.MethodToolsCall), Server: "github", Tool: c.tool,
+		Method: cmp.Or(c.method, string(ib.MethodToolsCall)), Server: "github", Tool: c.tool, ArgumentsSHA256: c.args,
 	}
 	if c.jti != "" {
 		d.GatewayToken = ib.CredentialRef{Issuer: "https://as2.example.com", ID: c.jti}
@@ -118,11 +125,13 @@ func report(d *ib.DecisionRecord) ib.CallReport {
 	}
 }
 
-// newFixture writes Alice's session bs_1, where main delegates run R1 to
+// newFixture writes Alice's session bs_1, where main lists the github tools
+// (op-list) and delegates run R1 to
 // repo-reviewer's R2, which is allowed one call (op-allowed: ID-JAG,
 // dispatch, outcome, gateway record), refused another (op-denied), and
 // makes a call whose registration record is missing (op-orphan); and Bob's
-// session bs_2 with one call whose tool name holds markup.
+// session bs_2 with two calls made at once, with different arguments, to a
+// tool whose name holds markup.
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, at: time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)}
 	f.sink = auditsink.New(&f.buf, auditsink.Origin{})
@@ -138,6 +147,8 @@ func newFixture(t *testing.T) *fixture {
 		ReceivingRun: "R2", ReceivingAgent: ib.AgentRef{Subject: spiffe("ag_rev")}, ReceivingRecord: f.reviewerReg,
 		LineageProvenance: ib.ProvenanceReportedByMecak8s,
 	})
+	// main lists the github tools, as each session's main agent does.
+	f.decision(call{session: "bs_1", open: f.open, user: aliceUser, agent: "ag_main", op: "op-list", run: "R1", registration: f.mainReg, method: string(ib.MethodToolsList)})
 	alicesCall := call{session: "bs_1", open: f.open, user: aliceUser, agent: "ag_rev", run: "R2", delegation: "D1", delegationRecord: f.d1, registration: f.reviewerReg}
 
 	c := alicesCall
@@ -184,10 +195,16 @@ func newFixture(t *testing.T) *fixture {
 		RecordHeader: f.header(), HostSessionID: "host-bob", SessionID: "bs_2", NewSession: true, Kind: ib.OpenConverted, User: &bu,
 	})
 	bobReg := f.reg("bs_2", f.bobOpen, bobUser, "ag_bob", "main", "", "")
-	f.bobDecision = f.decision(call{
+	bobs := call{
 		session: "bs_2", open: f.bobOpen, user: bobUser, agent: "ag_bob", op: "op-bob", jti: "gw-bob",
-		tool: "<script>alert(1)</script>", run: "R7", registration: bobReg,
-	}).AuditID
+		tool: "<script>alert(1)</script>", run: "R7", registration: bobReg, args: "aaaa1111aaaa1111",
+	}
+	d := f.decision(bobs)
+	f.bobDecision = d.AuditID
+	// Bob's agent makes a second call to the same tool at once, with other
+	// arguments.
+	bobs.op, bobs.jti, bobs.args, bobs.at = "op-bob-2", "gw-bob-2", "bbbb2222bbbb2222", d.At.Add(40*time.Millisecond)
+	f.decision(bobs)
 	return f
 }
 

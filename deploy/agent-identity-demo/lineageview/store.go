@@ -71,7 +71,8 @@ type recData struct {
 	IDJAG *struct {
 		ID string `json:"jti"`
 	} `json:"id_jag"`
-	Schedule *struct {
+	ArgumentsSHA256 string `json:"arguments_sha256"`
+	Schedule        *struct {
 		ScheduleID string `json:"schedule_id"`
 	} `json:"schedule"`
 	Lineage struct {

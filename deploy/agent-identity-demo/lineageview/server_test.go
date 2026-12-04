@@ -287,28 +287,36 @@ func TestCallsList(t *testing.T) {
 	}
 	rowsOf := func(body string) int { return strings.Count(body, "aria-label=\"Who made this call\">") }
 
-	all := page("")
-	if n := rowsOf(all); n != 4 {
-		t.Fatalf("/ lists %d calls, want 4", n)
+	flat := page("?view=flat")
+	if n := rowsOf(flat); n != 6 {
+		t.Fatalf("flat lists %d calls, want 6", n)
 	}
-	// Newest first; the helper is named for its parent.
-	if strings.Index(all, "&lt;script&gt;") > strings.Index(all, "github.merge_pull_request") || !strings.Contains(all, "helper of main") {
-		t.Fatalf("/ = %s", all)
+	// Newest first; the helper is named for its parent; a tool listing is
+	// labelled as one.
+	if strings.Index(flat, "&lt;script&gt;") > strings.Index(flat, "github.merge_pull_request") || !strings.Contains(flat, "helper of main") || !strings.Contains(flat, "Listed github tools") {
+		t.Fatalf("flat = %s", flat)
 	}
-	if strings.Contains(all, `class="sheet"`) {
-		t.Fatal("/ opens a sheet with no call selected")
+	if strings.Contains(flat, `class="sheet"`) {
+		t.Fatal("flat opens a sheet with no call selected")
 	}
 	for q, want := range map[string]int{
-		"?decision=denied":                            1,
-		"?decision=success":                           3,
-		"?session=bs_2":                               1,
-		"?tool=github.merge_pull_request":             1,
-		"?agent=" + url.QueryEscape(spiffe("ag_rev")): 3,
-		"?q=op-orphan":                                1,
-		"?q=nothing-matches":                          0,
+		"decision=denied":                            1,
+		"decision=success":                           5,
+		"session=bs_2":                               2,
+		"tool=github.merge_pull_request":             1,
+		"agent=" + url.QueryEscape(spiffe("ag_rev")): 3,
+		"q=op-orphan":                                1,
+		"q=nothing-matches":                          0,
 	} {
-		if n := rowsOf(page(q)); n != want {
-			t.Errorf("/%s lists %d calls, want %d", q, n, want)
+		if n := rowsOf(page("?view=flat&" + q)); n != want {
+			t.Errorf("flat ?%s lists %d calls, want %d", q, n, want)
+		}
+		// The grouped view shows the same calls, tool listings folded.
+		if q == "decision=success" {
+			want--
+		}
+		if n := rowsOf(page("?" + q)); n != want {
+			t.Errorf("grouped ?%s lists %d calls, want %d", q, n, want)
 		}
 	}
 	if b := page("?q=nothing-matches"); !strings.Contains(b, "No calls match these filters.") {
@@ -316,8 +324,8 @@ func TestCallsList(t *testing.T) {
 	}
 
 	// A selected call opens its sheet; closing it keeps the filters.
-	sheet := page("?decision=denied&call=op-denied")
-	for _, s := range []string{`class="sheet"`, "Refused call, not reported complete", "Started repo-reviewer", `href="/trail?operation-id=op-denied"`, `class="overlay" href="/?decision=denied"`, `<tr class="sel">`} {
+	sheet := page("?decision=denied&view=flat&call=op-denied")
+	for _, s := range []string{`class="sheet"`, "Refused call, not reported complete", "Started repo-reviewer", `href="/trail?operation-id=op-denied"`, `class="overlay" href="/?decision=denied&amp;view=flat"`, `<tr class="sel">`} {
 		if !strings.Contains(sheet, s) {
 			t.Errorf("sheet lacks %q", s)
 		}
@@ -330,6 +338,45 @@ func TestCallsList(t *testing.T) {
 	defer empty.Close()
 	if status, _, body := get(t, empty.URL+"/"); status != http.StatusOK || !strings.Contains(string(body), "No calls yet.") {
 		t.Fatalf("empty / = %d %s", status, body)
+	}
+}
+
+func TestGroupedCalls(t *testing.T) {
+	f := newFixture(t)
+	srv, _ := serveFixture(t, f)
+	_, _, b := get(t, srv.URL+"/")
+	body := string(b)
+	at := func(s string) int {
+		t.Helper()
+		i := strings.Index(body, s)
+		if i < 0 {
+			t.Fatalf("grouped page lacks %q:\n%s", s, body)
+		}
+		return i
+	}
+	// Sessions newest first; in each, the main agent's run, then its helper's.
+	bob, alice := at(`<span class="sname">host-bob</span>`), at(`<span class="sname">host-main</span>`)
+	if bob > alice || alice > at(`title="R1"`) || at(`title="R1"`) > at("started by main") {
+		t.Fatalf("grouped order:\n%s", body)
+	}
+	// Bob's two calls to one tool were made at once, with different arguments.
+	for _, s := range []string{"2 calls made at once", "different arguments", "args aaaa1111", "args bbbb2222", `class="seg"`, `<a class="on" href="/">Grouped</a>`} {
+		at(s)
+	}
+	// Main's tool listing folds into one line; it shows as a call on request.
+	at("Listed github tools at 02:00:")
+	if strings.Contains(body, `<span class="tool">Listed github tools</span>`) {
+		t.Fatal("listing shown as a call by default")
+	}
+	_, _, b = get(t, srv.URL+"/?listings=1")
+	if !strings.Contains(string(b), `<span class="tool">Listed github tools</span>`) {
+		t.Fatalf("listings=1:\n%s", b)
+	}
+	// A filter keeps only sessions with matching calls; the view switch keeps
+	// the filters.
+	_, _, b = get(t, srv.URL+"/?session=bs_2")
+	if strings.Contains(string(b), "host-main") || !strings.Contains(string(b), `href="/?session=bs_2&amp;view=flat">Flat`) {
+		t.Fatalf("session=bs_2:\n%s", b)
 	}
 }
 

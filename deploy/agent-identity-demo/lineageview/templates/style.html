@@ -63,6 +63,33 @@ tbody tr:hover td{background:color-mix(in oklab,var(--muted) 60%,transparent)}
 tbody tr.sel td{background:var(--muted)}
 tbody tr:last-child td{border-bottom:0}
 td a.row{display:block}
+.tbar-r{margin-left:auto;display:flex;gap:8px;align-items:center}
+.seg{display:inline-flex;gap:2px;border-radius:999px;background:var(--muted);padding:3px;font-size:13px}
+.seg a{border-radius:999px;padding:4px 12px;color:var(--muted-foreground);font-weight:500}
+.seg a:hover{color:var(--foreground)}
+.seg a.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.sgroup{border-bottom:1px solid var(--border)}
+.sgroup:last-child{border-bottom:0}
+.sgroup>summary{display:flex;align-items:center;gap:10px;padding:12px 18px;cursor:pointer;list-style:none}
+.sgroup>summary::-webkit-details-marker{display:none}
+.sgroup>summary:hover{background:color-mix(in oklab,var(--muted) 50%,transparent)}
+.sgroup .tw{color:var(--muted-foreground);display:inline-flex;transition:transform .15s}
+.sgroup[open] .tw{transform:rotate(90deg)}
+.sname{font-weight:600;font-size:15px}
+.smeta{margin-left:auto;font-size:12px;color:var(--muted-foreground);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.run{padding:2px 18px 10px 18px}
+.run.child{padding-left:42px}
+.rh{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:13px;flex-wrap:wrap}
+.rh .an{font-weight:600}
+.chip{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted-foreground);border:1px dashed var(--border);border-radius:6px;padding:0 6px;white-space:nowrap}
+a.c{display:grid;grid-template-columns:72px 1fr auto auto 130px 20px;gap:12px;align-items:center;padding:7px 10px;border-radius:8px}
+a.c:hover{background:color-mix(in oklab,var(--muted) 70%,transparent)}
+a.c.sel{background:var(--muted)}
+a.c .t{color:var(--muted-foreground);font-size:12px;font-variant-numeric:tabular-nums}
+.batch{position:relative;margin:4px 0;padding-left:14px}
+.batch::before{content:"";position:absolute;left:3px;top:8px;bottom:22px;width:3px;border-radius:3px;background:color-mix(in oklab,var(--info) 45%,transparent)}
+.batch .bl{font-size:11.5px;color:var(--info);margin:0 0 0 10px}
+.listing{display:flex;gap:8px;align-items:center;padding:4px 10px 6px;font-size:12.5px;color:var(--muted-foreground)}
 .lnk:hover{text-decoration:underline;text-underline-offset:3px}
 .sub{color:var(--muted-foreground);font-size:12px;margin-left:6px}
 .chev{color:var(--muted-foreground);text-align:center;width:48px}
