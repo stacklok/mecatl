@@ -1883,12 +1883,10 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "v2.20.3"
-          # No --parallelism cap. A cap of 2 was tried and REGRESSED the job into
-          # a 30-minute timeout: the runner has 4 CPUs, so the default is already
-          # 4, and halving it left the build on target 7 of 8 at the deadline.
-          # Peak $WORK usage was the reason to cap, and the reclaim above now
-          # provides 42 GB against a ~10 GB need, so the cap bought nothing.
-          args: release --clean
+          # Capped for memory, not disk: at the default of 4 concurrent builds,
+          # the darwin mecatui links exhausted the 16 GB runner and it was shut
+          # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.
+          args: release --clean --parallelism 2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.homebrew-tap-token.outputs.token }}
