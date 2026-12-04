@@ -118,8 +118,13 @@ export function createMecatlScheduleService(
       if (stored && !sameTrigger(request.trigger, stored)) {
         throw new ScheduleTriggerImmutableError(name);
       }
+      // The edit keeps fields from the read above, so name its version: a
+      // server that checks it refuses the edit if the schedule changed since
+      // (schedule_changed, a conflict) instead of reverting that change. A
+      // server that reports no version leaves it empty and saves as before.
       const response = await client.schedules.update({
         $typeName: "mecatl.v1.UpdateScheduleRequest",
+        expectedVersion: current.schedule?.version ?? "",
         spec: toSdkSpec(name, request, stored),
       });
       return scheduleFromSdk(response.schedule);
