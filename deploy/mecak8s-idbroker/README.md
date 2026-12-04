@@ -121,6 +121,15 @@ with the same values, but its `repo` scope lets the token write.
 editing `agents/`, run `task mecak8s-idbroker:agents-refresh`; the restart
 signs everyone out of AS-1.
 
+## Scheduled runs
+
+The profile turns schedule grants on (`scheduleGrantMaxLifetime: 24h`). In
+`mecatui`, create a schedule in `/schedule` and confirm its setup review: the
+result lists the gateway servers it may use and those left out. Fire it from
+`/schedule`; the run uses the gateway as you, with no one present, until the
+grant ends 24 hours after setup. Schedule grants are held in memory, so any
+`mecak8s` restart loses them: set the schedule up again with `s`.
+
 ## Names and ports
 
 `hosts-add` aliases two names to `127.0.0.1`, marked `# mecatl-idbroker`;

@@ -57,6 +57,10 @@ identityBroker:
     as1Signing:
       secretName: as1-signing-key
       key: signing-key.pem
+  # Turns schedule grants on, so /schedule can set a schedule up and its runs
+  # use the gateway with no one present.
+  settings:
+    scheduleGrantMaxLifetime: 24h
   # Dex's sub is the same for a user across Dex clients.
   subjectClaim: sub
   as1:
