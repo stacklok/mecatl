@@ -39,8 +39,9 @@ type scheduleSetupStatus struct {
 // connect link, skipping calendar's provider, and renews: tasks lists its
 // tools and comes in, calendar lists only its sign-in tool and stays out.
 // Each setup spends the fresh token it carries: one presented again is
-// refused as a spent token. AS-1 caps the far horizon setup asks for. She
-// revokes the grant, and deleting the schedule ends it at the broker.
+// refused as a spent token. Setup asks for the configured maximum as the
+// horizon, and AS-1 grants it; capping a farther horizon is tested at the
+// identity broker. She revokes the grant, and deleting the schedule ends it at the broker.
 //
 // It is not parallel: the protected routes' client secret is read from an
 // environment variable.
@@ -90,7 +91,7 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 		t.Fatalf("setup before signing in at the gateway: status %d: %s; want set_up leaving both servers out", status, body)
 	}
 	if horizon := time.Unix(setup.Horizon.Seconds, 0); horizon.Before(before.Add(scheduleGrantLifetime-time.Minute)) || horizon.After(time.Now().Add(scheduleGrantLifetime)) {
-		t.Fatalf("horizon %v, want AS-1's %v cap", horizon, scheduleGrantLifetime)
+		t.Fatalf("horizon %v, want the configured %v maximum", horizon, scheduleGrantLifetime)
 	}
 
 	// She signs in through the connect link, connecting tasks and skipping
