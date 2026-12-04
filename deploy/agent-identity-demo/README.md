@@ -59,7 +59,7 @@ Each step is also a task of its own.
 
 Open <http://localhost:3000>. In `mecatui`, ask for something that calls a
 tool (the demo server's `echo`, or with GitHub, have `repo-reviewer`
-review a repository). A tool the agent's definition disallows is hidden from
+review a pull request). A tool the agent's definition does not allow is hidden from
 the agent, so the broker's refusal does not happen live yet.
 
 Records appear in Grafana about 5 to 10 seconds after the call: the collector

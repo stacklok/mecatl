@@ -109,15 +109,16 @@ identity broker.
 3. `up` opens the connect link (`gateway-connect`): approve AS-2's consent
    and authorize the GitHub App.
 4. In `mecatui`, run `/mcp-refresh`, then ask the agent to have
-   `repo-reviewer` review a repository.
+   `repo-reviewer` review a pull request, such as `<owner>/<repo>#1`.
 
 The token the gateway gets acts as you, limited to the app's permissions,
 the repositories it is installed on, and what you can access, so GitHub
 refuses writes whatever the agent asks for. A GitHub OAuth App also works
 with the same values, but its `repo` scope lets the token write.
 
-`repo-reviewer`'s limit is the `github` server minus the tools its
-`disallowedTools` names, so a write tool it does not name is allowed. After
+`repo-reviewer` may use only the `github` tools its `tools` list names,
+`pull_request_read` and `get_file_contents`, plus the gateway's `sign_in`; it
+has no built-in tools. After
 editing `agents/`, run `task mecak8s-idbroker:agents-refresh`; the restart
 signs everyone out of AS-1.
 
