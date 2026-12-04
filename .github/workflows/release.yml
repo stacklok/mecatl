@@ -1888,6 +1888,7 @@ jobs:
           # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.
           args: release --clean --parallelism 2
         env:
+          GOFLAGS: ${{ env.GOFLAGS }} -p=2
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.homebrew-tap-token.outputs.token }}
           GORELEASER_CURRENT_TAG: ${{ env.VERSION }}
