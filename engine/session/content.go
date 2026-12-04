@@ -218,7 +218,7 @@ func NewAudioURLContent(mime, rawURL string) (Content, error) {
 // MaxPromptMediaBytes. URL-sourced parts contribute no bytes (the provider
 // fetches those). It is called at the wire→domain choke point after the parts
 // are built via NewContent. It also rejects a non-finite Priority (NaN or
-// infinity): stores encode parts as JSON, which cannot represent one, so it
+// infinity): JSON-encoding stores cannot represent one, so it
 // would otherwise fail at save with an internal error. A nil/empty slice passes.
 func ValidateMediaParts(parts []Content) error {
 	if len(parts) > MaxPromptMediaParts {

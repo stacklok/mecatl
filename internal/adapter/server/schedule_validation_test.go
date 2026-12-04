@@ -203,13 +203,13 @@ func TestCreateScheduleRejectsUnknownSelectorSeam(t *testing.T) {
 
 // TestCreateScheduleRejectsNonFinitePriority pins that a content part with a
 // NaN or infinite Priority is an invalid argument at the create seam, not an
-// internal error when the store encodes it.
+// internal error when the store encodes it. A finite Priority is the control.
 func TestCreateScheduleRejectsNonFinitePriority(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	ctx := context.Background()
 	svc := newValidatedScheduleService(t, now, 0, nil)
 
-	for name, v := range map[string]float64{"nan": math.NaN(), "inf": math.Inf(1)} {
+	for name, v := range map[string]float64{"nan": math.NaN(), "inf": math.Inf(1), "-inf": math.Inf(-1)} {
 		spec := port.ScheduleSpec{
 			Name: "prio-" + name, Trigger: port.TriggerSpec{Cron: "0 9 * * *"}, Mode: session.ModePlan,
 			Parts: []session.Content{{Kind: session.MediaImage, MIMEType: "image/png", URL: "https://media.example.com/x.png", Priority: v}},
@@ -220,5 +220,17 @@ func TestCreateScheduleRejectsNonFinitePriority(t *testing.T) {
 		if _, err := svc.GetSchedule(ctx, spec.Name); !errors.Is(err, port.ErrScheduleNotFound) {
 			t.Fatalf("%s priority: the schedule was saved", name)
 		}
+	}
+}
+
+func TestCreateScheduleAcceptsFinitePriority(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	svc := newValidatedScheduleService(t, now, 0, nil)
+	spec := port.ScheduleSpec{
+		Name: "prio-finite", Trigger: port.TriggerSpec{Cron: "0 9 * * *"}, Mode: session.ModePlan,
+		Parts: []session.Content{{Kind: session.MediaImage, MIMEType: "image/png", URL: "https://media.example.com/x.png", Priority: 0.5}},
+	}
+	if _, err := svc.CreateSchedule(context.Background(), spec); err != nil {
+		t.Fatalf("finite priority: CreateSchedule = %v, want success", err)
 	}
 }
