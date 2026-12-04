@@ -438944,6 +438944,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796390405725,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a0c9d7226b178ca71a2caf18620e237cb32c5dbf",
+          "message": "feat(tui): set up, renew and revoke schedules from /schedule (#3125)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T16:06:33+02:00",
+          "tree_id": "acb31a70d16d89fff4ec2cd5f13e320be8625e3e",
+          "url": "https://github.com/stacklok/mecatl/commit/a0c9d7226b178ca71a2caf18620e237cb32c5dbf"
+        },
+        "date": 1796393981236,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -632796,6 +632830,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796393977370,
+  "lastUpdate": 1796393981861,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
