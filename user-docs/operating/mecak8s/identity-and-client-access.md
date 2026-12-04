@@ -804,7 +804,7 @@ has shipped it, and nothing detects a rewrite. Ship both files promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
-:::info[Changed in v0.71.0]
+:::info[Changed in v0.0.53]
 
 The embedded MCP gateway's events moved out of the
 `--identity-broker-audit-file` file into the gateway's own file. If your
