@@ -486530,6 +486530,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796390411424,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a0c9d7226b178ca71a2caf18620e237cb32c5dbf",
+          "message": "feat(tui): set up, renew and revoke schedules from /schedule (#3125)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T16:06:33+02:00",
+          "tree_id": "acb31a70d16d89fff4ec2cd5f13e320be8625e3e",
+          "url": "https://github.com/stacklok/mecatl/commit/a0c9d7226b178ca71a2caf18620e237cb32c5dbf"
+        },
+        "date": 1796393985966,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12907,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -632830,6 +632869,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796393981861,
+  "lastUpdate": 1796393987802,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
