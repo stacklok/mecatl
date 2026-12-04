@@ -3096,6 +3096,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		Enabled: ib.scheduleGrants,
 		Lister:  broker.scheduleSetupLister,
 		Servers: scheduleSetupServers(ib.definitions),
+		Ceiling: scheduleSetupCeiling(ib.definitions),
 		Horizon: ib.scheduleGrantMaxLifetime,
 	}
 	// Workspace enrollment (pre-prompt authenticate-then-discover) applies only

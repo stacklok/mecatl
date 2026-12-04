@@ -202,6 +202,9 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		// call ResolveScopedRunAsk for guardrail-scoped asks.
 		"ResolveApprovalRun",
 		"ResolveScopedRunAsk",
+		// UpdateScheduleExpecting backs UpdateSchedule on both transports;
+		// UpdateSchedule is its Go convenience without an expected version.
+		"UpdateSchedule",
 		"AdmittedModes",
 		"BindPlacement",
 		"CanProcessSchedule",

@@ -123,6 +123,20 @@ const (
 	// are not turned off); an older server answers the
 	// routes with a generic 404 or Unimplemented.
 	FeatureScheduleSetup = "schedule_setup"
+
+	// FeatureScheduleSetupCeiling reports that every setup status, on both
+	// transports, carries ceiling: the gateway servers and tools the
+	// definition a schedule runs allows. It is advertised with
+	// FeatureScheduleSetup; without it an empty ceiling says nothing.
+	FeatureScheduleSetupCeiling = "schedule_setup_ceiling"
+
+	// FeatureScheduleUpdatePrecondition reports that every Schedule read
+	// carries version, and that UpdateSchedule honours expected_version, a
+	// query parameter of PUT /v1/schedules/{name} over HTTP: it refuses an update of
+	// a spec that changed since it was read with schedule_changed. An older
+	// server ignores both, so a client relying on the check must require
+	// this feature.
+	FeatureScheduleUpdatePrecondition = "schedule_update_precondition"
 )
 
 // FeatureScope is what the DEPLOYMENT permits, as distinct from what the build
@@ -167,6 +181,8 @@ var allFeatures = []string{
 	FeaturePromptFreeControls,
 	FeatureRefusedModeRecovery,
 	FeatureScheduleSetup,
+	FeatureScheduleSetupCeiling,
+	FeatureScheduleUpdatePrecondition,
 	FeatureServerInfo,
 	FeatureSessionActivityInventory,
 	FeatureSessionAgentDefinitions,
@@ -191,7 +207,7 @@ func permittedBy(scope FeatureScope, feature string) bool {
 		return scope.ClientMCPOnCreate
 	case FeatureSessionActivityInventory:
 		return scope.SessionActivityInventory
-	case FeatureScheduleSetup:
+	case FeatureScheduleSetup, FeatureScheduleSetupCeiling:
 		return scope.ScheduleSetup
 	default:
 		return true

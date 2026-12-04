@@ -61,6 +61,14 @@ type Capabilities struct {
 	// schedules up, renew and revoke their grants. Without it the /schedule
 	// overlay offers none of these.
 	ScheduleSetup bool
+	// ScheduleSetupCeiling reports the schedule_setup_ceiling feature: every
+	// setup status carries the definition's ceiling. Without it an empty
+	// ScheduleSetup.Ceiling says nothing.
+	ScheduleSetupCeiling bool
+	// ScheduleUpdatePrecondition reports the schedule_update_precondition
+	// feature: the server refuses an edit of a schedule that changed since it
+	// was read. Without it the client checks that itself before saving.
+	ScheduleUpdatePrecondition bool
 	// ProjectTrust is "trusted" or "untrusted" for the server's launch
 	// workspace, CHROME ONLY: the ui's header badge. Empty on an older server.
 	ProjectTrust string
@@ -138,6 +146,14 @@ const ModelEffortLevelsFeature = "model_effort_levels"
 // setup, renewal and revocation.
 const ScheduleSetupFeature = "schedule_setup"
 
+// ScheduleSetupCeilingFeature is the compatibility feature identifier for
+// the ceiling on every setup status.
+const ScheduleSetupCeilingFeature = "schedule_setup_ceiling"
+
+// ScheduleUpdatePreconditionFeature is the compatibility feature identifier
+// for UpdateSchedule's expected_version.
+const ScheduleUpdatePreconditionFeature = "schedule_update_precondition"
+
 // compatibilityCapabilitiesFrom maps a compatibility response: the capability
 // message plus the feature bits the ui consumes.
 func compatibilityCapabilitiesFrom(resp *mecatlv1.GetCompatibilityInfoResponse) Capabilities {
@@ -145,6 +161,8 @@ func compatibilityCapabilitiesFrom(resp *mecatlv1.GetCompatibilityInfoResponse) 
 	caps.SessionPermissionModes = slices.Contains(resp.GetFeatures(), SessionPermissionModesFeature)
 	caps.ModelEffortLevels = slices.Contains(resp.GetFeatures(), ModelEffortLevelsFeature)
 	caps.ScheduleSetup = slices.Contains(resp.GetFeatures(), ScheduleSetupFeature)
+	caps.ScheduleSetupCeiling = slices.Contains(resp.GetFeatures(), ScheduleSetupCeilingFeature)
+	caps.ScheduleUpdatePrecondition = slices.Contains(resp.GetFeatures(), ScheduleUpdatePreconditionFeature)
 	return caps
 }
 

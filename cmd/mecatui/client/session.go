@@ -146,9 +146,9 @@ func (c *Client) SetMode(ctx context.Context, id, mode string) (string, error) {
 	return snapshotFrom(resp.GetSession()).Mode, nil
 }
 
-// ModeErrorText is the server's reason for a failed SetMode, without the
+// ServerErrorText is the server's reason for a failed call, without the
 // transport framing, falling back to the whole error.
-func ModeErrorText(err error) string {
+func ServerErrorText(err error) string {
 	var se interface{ GRPCStatus() *grpcstatus.Status }
 	if errors.As(err, &se) {
 		return se.GRPCStatus().Message()

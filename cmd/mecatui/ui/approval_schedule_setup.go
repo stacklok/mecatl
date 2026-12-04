@@ -44,6 +44,7 @@ type scheduleSetupAskState struct {
 	phase        scheduleSetupAskPhase
 	sched        client.Schedule
 	read         bool   // sched holds a read of the schedule
+	listed       bool   // the server lists sched's setup ceiling
 	err          string // the last failure, or why approval is blocked
 	request      uint64 // the in-flight read or setup this state awaits
 	setup        client.ScheduleSetup
@@ -88,6 +89,7 @@ func (s *approvalSurface) scheduleSetupReadCmd() tea.Cmd {
 	}
 	s.scheduleSetupRequest++
 	st.request = s.scheduleSetupRequest
+	st.listed = s.deps.caps.ScheduleSetupCeiling
 	askID, request, ctx, lister, name := s.ask.AskID, st.request, s.deps.ctx, s.schedules, st.name
 	return func() tea.Msg {
 		msg, _ := client.GetScheduleCmd(ctx, lister, name)().(client.ScheduleMsg)
@@ -106,7 +108,7 @@ func (s *approvalSurface) handleScheduleSetupAskRead(msg scheduleSetupAskReadMsg
 	defer st.changed()
 	if msg.result.Err != nil {
 		st.phase = scheduleSetupAskBlocked
-		st.err = "The schedule could not be read (" + client.ScheduleSetupErrorText(msg.result.Err) + "). Decline, then set it up later from /schedule."
+		st.err = "The schedule could not be read (" + client.ServerErrorText(msg.result.Err) + "). Decline, then set it up later from /schedule."
 		return
 	}
 	st.sched, st.read = msg.result.Schedule, true
@@ -161,7 +163,7 @@ func (s *approvalSurface) handleScheduleSetupAskDone(msg scheduleSetupAskDoneMsg
 		st.phase, st.setup = scheduleSetupAskSetUp, msg.result.Setup
 		return s.resolveAsk(client.VerdictAllowOnce)
 	}
-	reason := client.ScheduleSetupErrorText(msg.result.Err)
+	reason := client.ServerErrorText(msg.result.Err)
 	switch client.ClassifyScheduleSetupError(msg.result.Err) {
 	case client.ScheduleSetupStale:
 		st.phase = scheduleSetupAskBlocked
@@ -193,7 +195,7 @@ func scheduleSetupAskText(st *scheduleSetupAskState) string {
 		b.WriteString(terminaltext.Sanitize(st.err) + "\n")
 	}
 	if st.read {
-		b.WriteString("\n" + scheduleSetupAuthorizationText(st.sched))
+		b.WriteString("\n" + scheduleSetupAuthorizationText(st.sched, st.listed))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

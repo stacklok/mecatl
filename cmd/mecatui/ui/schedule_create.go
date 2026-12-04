@@ -274,10 +274,10 @@ func (s *scheduleState) submitCreate() tea.Cmd {
 		spec.Trigger = client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}
 		spec.Timezone = preview.Timezone
 		spec.Mode, spec.Mutating = f.permissionMode(), f.mutating
-		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec), "edit", spec.Name)
+		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec, s.deps.caps.ScheduleUpdatePrecondition), scheduleKindEdit, spec.Name)
 	}
 	spec := client.ScheduleSpec{Name: f.name.GetValue().(string), Prompt: f.prompt.GetValue().(string), Trigger: client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}, Timezone: preview.Timezone, Mode: f.permissionMode(), Mutating: f.mutating, Singleton: true}
-	return s.mutate(client.CreateScheduleCmd(s.deps.ctx, s.lister, spec), "create", spec.Name)
+	return s.mutate(client.CreateScheduleCmd(s.deps.ctx, s.lister, spec), scheduleKindCreate, spec.Name)
 }
 
 func (s *scheduleState) createTraversalAvailable(msg tea.KeyPressMsg) bool {
@@ -438,7 +438,7 @@ func (s *scheduleState) createFields(width, height, suggestionRows int) (fields 
 func (s *scheduleState) createStatus(width int) []string {
 	f := &s.form
 	preview, err := s.validateCreate()
-	if s.pendingAction == "create" || s.pendingAction == "edit" {
+	if s.pendingAction == scheduleKindCreate || s.pendingAction == scheduleKindEdit {
 		preview, err = f.submitted, nil
 	}
 	button := "[" + f.submitLabel() + "]"
@@ -461,6 +461,11 @@ func (s *scheduleState) createStatus(width int) []string {
 		}
 		information = append(information, scheduleCreateText(width, "Estimate: "+trigger, 1)...)
 		information = append(information, scheduleCreateText(width, "Next: "+preview.Next.Format("2006-01-02 15:04:05 -07:00")+" · "+preview.Timezone, 1)...)
+	}
+	if f.editing != nil {
+		if kept := scheduleRunSettings(f.editing.Spec); len(kept) > 0 {
+			information = append(information, scheduleCreateText(width, "Kept as is: "+strings.Join(kept, "; "), 2)...)
+		}
 	}
 	information = append(information, scheduleCreateLines(width, s.createGuidance())...)
 	for _, line := range information {

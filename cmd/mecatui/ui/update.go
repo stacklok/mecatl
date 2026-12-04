@@ -2728,7 +2728,7 @@ func (m Model) onModeChanged(msg client.ModeChangedMsg) tea.Model {
 			m.modeCursor = modeCursor{}
 			m.modeRefused = requested
 			m.statusMsg = m.deps.Theme.Style("warning").Render("mode " + requested + " refused, staying in " + m.acceptedModeToken() +
-				": " + client.ModeErrorText(msg.Err) + modeRefusedHint(requested))
+				": " + client.ServerErrorText(msg.Err) + modeRefusedHint(requested))
 			return m
 		}
 		m.pendingMode = requested

@@ -44,6 +44,10 @@ type ScheduleSetupConfig struct {
 	// Servers are the gateway servers in the ceiling of the definition a
 	// schedule runs, the built-in main: the servers setup lists.
 	Servers []string
+	// Ceiling is that definition's ceiling: each server it grants, with the
+	// tools on it the definition allows. Every setup status reports it, so
+	// an owner sees the most a schedule's runs may use before setting it up.
+	Ceiling []identitybroker.CeilingServer
 	// Horizon is how long a setup asks its grant to last: the authorization
 	// server's maximum for schedule grants where it is known, so setup asks
 	// for the longest grant the deployment allows. Zero asks for
@@ -85,6 +89,10 @@ type ScheduleSetupStatus struct {
 	// state (scheduleDigestString). A client sends it back as the digest of
 	// the version its owner reviewed when it sets the schedule up.
 	Digest string
+	// Ceiling is the most the schedule's runs may use: the gateway servers
+	// the definition they run allows, with the tools on each, in every state
+	// (ScheduleSetupConfig.Ceiling).
+	Ceiling []identitybroker.CeilingServer
 }
 
 // ScheduleSetupResult is a completed setup.
@@ -195,7 +203,10 @@ func (s *Service) SetUpSchedule(ctx context.Context, name, expectedDigest string
 		return ScheduleSetupResult{}, scheduleNotFoundErr(err, name)
 	}
 	return ScheduleSetupResult{
-		Status:  ScheduleSetupStatus{State: ScheduleSetupSetUp, Horizon: done.Horizon, LeftOut: done.LeftOut, Digest: scheduleDigestString(digest)},
+		Status: ScheduleSetupStatus{
+			State: ScheduleSetupSetUp, Horizon: done.Horizon, LeftOut: done.LeftOut, Digest: scheduleDigestString(digest),
+			Ceiling: s.cfg.ScheduleSetup.Ceiling,
+		},
 		Renewal: done.Renewal,
 	}, nil
 }
@@ -355,6 +366,7 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 		held = &found
 	}
 	status := scheduleSetupStatusOf(sched.Spec, held, s.cfg.Now())
+	status.Ceiling = s.cfg.ScheduleSetup.Ceiling
 	return &status
 }
 

@@ -440,7 +440,7 @@ func TestScheduleCmdsSuccessMsgs(t *testing.T) {
 	if m, ok := ListFiresCmd(ctx, stub, "a")().(ScheduleFiresMsg); !ok || m.Err != nil || len(m.Fires) != 1 {
 		t.Fatalf("ListFiresCmd msg = %+v", m)
 	}
-	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{Name: "a"})().(ScheduleMsg); !ok || m.Err != nil || m.Schedule.Spec.Name != "a" {
+	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{Name: "a"}, false)().(ScheduleMsg); !ok || m.Err != nil || m.Schedule.Spec.Name != "a" {
 		t.Fatalf("UpdateScheduleCmd msg = %+v", m)
 	}
 	if m, ok := SetUpScheduleCmd(ctx, stub, "a", "1:abc")().(ScheduleSetupMsg); !ok || m.Err != nil || m.Name != "a" || !m.Renewal || !m.Setup.IsSetUp() {
@@ -478,7 +478,7 @@ func TestScheduleCmdsErrorMsgs(t *testing.T) {
 	if m, ok := ListFiresCmd(ctx, stub, "a")().(ScheduleFiresMsg); !ok || m.Err == nil {
 		t.Fatalf("ListFiresCmd error msg = %+v", m)
 	}
-	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{})().(ScheduleMsg); !ok || m.Err == nil {
+	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{}, false)().(ScheduleMsg); !ok || m.Err == nil {
 		t.Fatalf("UpdateScheduleCmd error msg = %+v", m)
 	}
 	if m, ok := SetUpScheduleCmd(ctx, stub, "a", "1:abc")().(ScheduleSetupMsg); !ok || m.Err == nil || m.Name != "a" {

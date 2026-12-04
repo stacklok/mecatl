@@ -124,7 +124,7 @@ func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, b
 		}
 	} else {
 		var failure string
-		reason := client.ScheduleSetupErrorText(result.Err)
+		reason := client.ServerErrorText(result.Err)
 		switch client.ClassifyScheduleSetupError(result.Err) {
 		case client.ScheduleSetupStale:
 			if viewing {
@@ -170,7 +170,7 @@ func (s *scheduleState) handleSetupRefresh(r scheduleResultMsg) {
 	refused := s.setup.refused
 	s.setup.refused = ""
 	if result.Err != nil {
-		s.setup.err = "the server refused the setup (" + refused + ") and the schedule could not be read again: " + client.ScheduleSetupErrorText(result.Err)
+		s.setup.err = "the server refused the setup (" + refused + ") and the schedule could not be read again: " + client.ServerErrorText(result.Err)
 		return
 	}
 	reviewed := ""
@@ -208,7 +208,7 @@ func (s *scheduleState) renderSetup(width, height int) (string, []ClickableRegio
 	case setupPending:
 		status = append(status, skillsTextLines(th.Style("muted"), "setting up… (closing does not undo it)", width)...)
 	case setupRefreshing:
-		status = append(status, skillsTextLines(th.Style("muted"), "the schedule changed; reading it again…", width)...)
+		status = append(status, skillsTextLines(th.Style("muted"), "the server refused the setup; reading the schedule again…", width)...)
 	}
 	foot := skillsTextLines(th.Style("muted"), s.setupHints(verb), width)
 	rows := height - len(title) - len(status) - len(foot) - 1
@@ -261,6 +261,7 @@ func (s *scheduleState) setupBody() string {
 	spec := s.setup.sched.Spec
 	if s.setup.phase == setupDone {
 		b.WriteString(terminaltext.Sanitize(scheduleSetupDoneText(spec.Name, s.setup.result, s.setup.renewal)) + "\n\n")
+		b.WriteString(scheduleCeilingText(s.setup.result, s.deps.caps.ScheduleSetupCeiling) + "\n")
 		b.WriteString(scheduleLeftOutText(s.setup.result.LeftOut) + "\n")
 		return b.String()
 	}
@@ -270,14 +271,15 @@ func (s *scheduleState) setupBody() string {
 	if s.setup.notice != "" {
 		b.WriteString(terminaltext.Sanitize(s.setup.notice) + "\n\n")
 	}
-	b.WriteString(scheduleSetupAuthorizationText(s.setup.sched))
+	b.WriteString(scheduleSetupAuthorizationText(s.setup.sched, s.deps.caps.ScheduleSetupCeiling))
 	return b.String()
 }
 
 // scheduleSetupAuthorizationText is what setting sched up authorizes, and its
 // current setup state. The /schedule setup review and the conversation's
-// schedule-setup ask both show it.
-func scheduleSetupAuthorizationText(sched client.Schedule) string {
+// schedule-setup ask both show it. ceilingListed reports whether the server
+// lists the setup ceiling's servers and tools.
+func scheduleSetupAuthorizationText(sched client.Schedule, ceilingListed bool) string {
 	var b strings.Builder
 	spec := sched.Spec
 	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
@@ -299,11 +301,48 @@ func scheduleSetupAuthorizationText(sched client.Schedule) string {
 	if spec.Profile != "" {
 		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")
 	}
-	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
+	for _, setting := range scheduleRunSettings(spec) {
+		b.WriteString(setting + "\n")
+	}
 	if setup := sched.Setup; setup != nil {
+		b.WriteString(scheduleCeilingText(*setup, ceilingListed) + "\nSetup checks them now and leaves out any you have not connected.\n")
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()
+}
+
+// scheduleRunSettings are the run-defining settings the edit form does not
+// author, one line each, so neither the setup review nor an edit hides what
+// setup binds.
+func scheduleRunSettings(spec client.ScheduleSpec) []string {
+	var out []string
+	if l := spec.Limits; l != (client.ScheduleLimits{}) {
+		var caps []string
+		if l.MaxTurns > 0 {
+			caps = append(caps, fmt.Sprintf("%d model turns", l.MaxTurns))
+		}
+		if l.MaxToolCalls > 0 {
+			caps = append(caps, fmt.Sprintf("%d tool calls", l.MaxToolCalls))
+		}
+		if l.MaxConsecutiveFailures > 0 {
+			caps = append(caps, fmt.Sprintf("%d tool failures in a row", l.MaxConsecutiveFailures))
+		}
+		out = append(out, "limits per run: at most "+strings.Join(caps, ", "))
+	}
+	if spec.CarryContext {
+		out = append(out, "carried context: each run sees the previous run's conversation, as untrusted context")
+	}
+	if spec.Parts > 0 {
+		out = append(out, fmt.Sprintf("attachments: %d image or audio parts sent with the prompt", spec.Parts))
+	}
+	if spec.OneShotRetry && spec.Trigger.Cron == "" {
+		retries := "the server's default number of"
+		if spec.OneShotMaxRetries > 0 {
+			retries = fmt.Sprint(spec.OneShotMaxRetries)
+		}
+		out = append(out, "retries: a failed one-shot run is retried up to "+retries+" times")
+	}
+	return out
 }
 
 func yesNo(v bool) string {
@@ -320,6 +359,31 @@ func scheduleSetupDoneText(name string, setup client.ScheduleSetup, renewal bool
 		verb = "renewed "
 	}
 	return verb + name + " until " + formatScheduleTime(setup.Horizon) + " UTC"
+}
+
+// scheduleCeilingText is the most a schedule's runs may use: the servers and
+// tools its definition allows where the server reports them (listed), and a
+// description of them otherwise.
+func scheduleCeilingText(setup client.ScheduleSetup, listed bool) string {
+	if !listed {
+		return "the most runs may use: the gateway servers this deployment's agent definition allows."
+	}
+	if len(setup.Ceiling) == 0 {
+		return "the most runs may use: no gateway servers; the agent definition allows none."
+	}
+	var b strings.Builder
+	b.WriteString("the most runs may use, as the agent definition allows:")
+	for _, server := range setup.Ceiling {
+		tools := "every tool"
+		switch {
+		case len(server.Tools) > 0:
+			tools = "only " + strings.Join(server.Tools, ", ")
+		case len(server.ExceptTools) > 0:
+			tools = "every tool except " + strings.Join(server.ExceptTools, ", ")
+		}
+		b.WriteString("\n  " + server.Server + ": " + tools)
+	}
+	return terminaltext.Sanitize(b.String())
 }
 
 // scheduleLeftOutText names the gateway servers setup left out.
@@ -385,7 +449,7 @@ func scheduleSetupBadge(setup client.ScheduleSetup) string {
 
 // scheduleSetupDetailText is the details view's setup section; empty where
 // the server reports no setup status.
-func scheduleSetupDetailText(sched client.Schedule, available bool) string {
+func scheduleSetupDetailText(sched client.Schedule, available, ceiling bool) string {
 	setup := sched.Setup
 	if setup == nil {
 		return ""
@@ -393,6 +457,9 @@ func scheduleSetupDetailText(sched client.Schedule, available bool) string {
 	var b strings.Builder
 	b.WriteString("\nsetup\n" + scheduleSetupStateText(*setup) + "\n")
 	if setup.IsSetUp() || setup.State == client.ScheduleSetupExpired {
+		if ceiling {
+			b.WriteString(scheduleCeilingText(*setup, true) + "\n")
+		}
 		b.WriteString(scheduleLeftOutText(setup.LeftOut) + "\n")
 	}
 	switch {
@@ -401,6 +468,8 @@ func scheduleSetupDetailText(sched client.Schedule, available bool) string {
 	case setup.State == client.ScheduleSetupEnded:
 	case setup.IsSetUp():
 		b.WriteString("go back and press s to renew or x to revoke\n")
+	case setup.HeldGrant():
+		b.WriteString("go back and press s to set it up again or x to revoke\n")
 	default:
 		b.WriteString("go back and press s to set it up\n")
 	}

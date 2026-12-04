@@ -93,6 +93,28 @@ The REST routes are under `/v1/schedules`; the gRPC service is
 [schedule proto](https://github.com/stacklok/mecatl/blob/main/contracts/proto/mecatl/v1/schedule.proto)
 for exact request and response fields.
 
+To edit a schedule, send its whole spec with `PUT /v1/schedules/<NAME>` or
+`UpdateSchedule`. Every schedule read returns a `version`, an opaque string
+that clients must not parse. Send it back as `expected_version`, a query
+parameter over HTTP, to save the edit only if the schedule is still the version
+you read. If someone else changed it in the meantime, such as an agent through
+the `Schedule` tool, the edit is refused with `412` (`FAILED_PRECONDITION`) and
+the code `schedule_changed`, and nothing is written; read the schedule again
+and edit the current version. A schedule deleted in the meantime is `404`
+(`NOT_FOUND`). Without `expected_version`, the edit replaces whatever is
+stored. Clients can check for the `schedule_update_precondition` feature before
+relying on the check; an older server ignores `expected_version`.
+
+```sh
+VERSION=$(curl -s http://127.0.0.1:8081/v1/schedules/nightly-report | jq -r '.schedule.version')
+
+curl -X PUT "http://127.0.0.1:8081/v1/schedules/nightly-report?expected_version=$VERSION" \
+  -H 'content-type: application/json' \
+  -d '{"prompt":"summarize commits and open pull requests from today",
+       "mode":"PERMISSION_MODE_PLAN",
+       "trigger":{"cron":"0 9 * * *"}}'
+```
+
 The `mecatui` overlay is available when the connected server advertises a
 reachable schedule store.
 
@@ -138,7 +160,7 @@ between the read and the setup. It is not a credential.
 
 ```sh
 DIGEST=$(curl -s https://<MECAK8S_HOST>/v1/schedules/nightly-report \
-  -H "authorization: Bearer <ACCESS_TOKEN>" | jq -r '.setup.digest')
+  -H "authorization: Bearer <ACCESS_TOKEN>" | jq -r '.schedule.setup.digest')
 
 curl -X POST https://<MECAK8S_HOST>/v1/schedules/nightly-report/setup \
   -H "authorization: Bearer <FRESH_ACCESS_TOKEN>" \
@@ -152,6 +174,14 @@ tool, while you were present, usually because you had not connected your
 account with that provider. Connect those accounts at the gateway, then set
 the schedule up again to bring them in. Setting up a schedule that is already
 set up renews its grant; the response marks it as a `renewal`.
+
+Every setup status also carries `ceiling`: the most the schedule's runs may
+use, which is the gateway servers the agent definition they run allows, each
+with the tools on it the definition allows. A server with an empty `tools` list
+allows every tool except those in `except_tools`. Show the ceiling to the owner
+before setup. It is present where the server advertises the
+`schedule_setup_ceiling` feature; there, an empty ceiling means the definition
+allows no gateway server.
 
 Every schedule read carries a `setup` status:
 

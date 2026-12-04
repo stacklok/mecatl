@@ -81,6 +81,14 @@ func (s *Service) ListSchedules(ctx context.Context) ([]port.Schedule, error) {
 // re-validates the spec (the shared create-seam) and overwrites the Spec half
 // while preserving the State half (firing progress) + the CreatedAt timestamp.
 func (s *Service) UpdateSchedule(ctx context.Context, spec port.ScheduleSpec) (port.Schedule, error) {
+	return s.UpdateScheduleExpecting(ctx, spec, "")
+}
+
+// UpdateScheduleExpecting is UpdateSchedule, refused with ErrScheduleChanged
+// unless the stored spec is still expectedVersion, the Schedule.version the
+// caller read; an empty expectedVersion updates whatever is stored. A
+// schedule that no longer exists is port.ErrScheduleNotFound either way.
+func (s *Service) UpdateScheduleExpecting(ctx context.Context, spec port.ScheduleSpec, expectedVersion string) (port.Schedule, error) {
 	mgr := s.schedMgr
 	if mgr == nil {
 		return port.Schedule{}, ErrNoScheduleStore
@@ -90,7 +98,7 @@ func (s *Service) UpdateSchedule(ctx context.Context, spec port.ScheduleSpec) (p
 			return port.Schedule{}, err
 		}
 	}
-	return mgr.UpdateSchedule(ctx, spec)
+	return mgr.updateSchedule(ctx, spec, expectedVersion)
 }
 
 // DeleteSchedule delegates to the embedded scheduleManager. Idempotent (the
