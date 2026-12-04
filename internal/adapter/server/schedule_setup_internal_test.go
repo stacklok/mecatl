@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +17,11 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
+	"github.com/stacklok/mecatl/engine/adapter/memfs"
+	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
@@ -196,6 +200,31 @@ func newSetupFixture(t *testing.T) *setupFixture {
 // (ScheduleSetupConfig.Enabled), the broker being present either way.
 func newSetupFixtureWith(t *testing.T, grantsEnabled bool) *setupFixture {
 	t.Helper()
+	return newSetupFixtureOn(t, grantsEnabled, brokerPlacementProvider{})
+}
+
+// ownedSetupPlacement gives every session its own exact placement, which a
+// schedule created on it owns, and records the placements it deletes.
+type ownedSetupPlacement struct {
+	brokerPlacementProvider
+	binds   int
+	deleted []session.EnvironmentRef
+}
+
+func (p *ownedSetupPlacement) Bind(_ context.Context, _ PlacementBindRequest) (PlacementBinding, error) {
+	p.binds++
+	ref := session.EnvironmentRef{Kind: "microvm", ID: fmt.Sprintf("setup-%d.logical", p.binds), Revision: "1"}
+	return PlacementBinding{Ref: ref, Environment: tool.MustEnvironment(ref, memfs.NewWorkspace("/workspace"), memledger.New(), nil)}, nil
+}
+
+func (p *ownedSetupPlacement) DeletePlacement(_ context.Context, req PlacementDeleteRequest) (PlacementDeleteResult, error) {
+	p.deleted = append(p.deleted, req.Ref)
+	return PlacementDeleteResult{}, nil
+}
+
+// newSetupFixtureOn is newSetupFixtureWith over placements.
+func newSetupFixtureOn(t *testing.T, grantsEnabled bool, placements PlacementProvider) *setupFixture {
+	t.Helper()
 	store, err := jsonlstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +238,7 @@ func newSetupFixtureWith(t *testing.T, grantsEnabled bool) *setupFixture {
 	f.broker.horizon = f.now.Add(3 * time.Hour)
 	f.svc, err = NewService(Config{
 		Engine: brokerEngineResult().Engine, Store: store,
-		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
+		PlacementProvider: placements, PlacementScope: "test",
 		OwnershipEnforced: true,
 		IdentityBroker:    f.broker, IdentityDefinitions: conformance.DefinitionRefs(),
 		ScheduleSetup: ScheduleSetupConfig{Enabled: grantsEnabled, Lister: f.lister, Servers: []string{"calendar", "github"}, Horizon: 24 * time.Hour},
@@ -648,6 +677,38 @@ func TestDeleteThroughTheServiceEndsTheGrant(t *testing.T) {
 		t.Fatalf("DeleteSchedule: %v", err)
 	}
 	f.wantDeleteRevokes(t, id)
+	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("record after delete: err %v, want not found", err)
+	}
+}
+
+// TestDeleteOfAnOwnedPlacementEndsTheGrant: a schedule that owns its placement
+// is deleted in two steps, a deleting marker and then the removal, and the
+// broker hears of it around them: a plain revoke right after the marker, and
+// the revoke of a deleted schedule once the record is gone.
+func TestDeleteOfAnOwnedPlacementEndsTheGrant(t *testing.T) {
+	placements := &ownedSetupPlacement{}
+	f := newSetupFixtureOn(t, true, placements)
+	sched, err := f.svc.CreateSchedule(as(t, setupAlice, ""), port.ScheduleSpec{
+		Name: "nightly", Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mutating: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sched.Spec.PlacementOwned {
+		t.Fatalf("the schedule does not own its placement: %+v", sched.Spec)
+	}
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	if len(placements.deleted) != 1 {
+		t.Fatalf("placements deleted = %v, want the schedule's one", placements.deleted)
+	}
 	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
 		t.Fatalf("record after delete: err %v, want not found", err)
 	}
