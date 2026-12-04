@@ -439660,6 +439660,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796397431026,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9d25eaebc56f5588fcbb6bf2541776052543e805",
+          "message": "chore(deps): bump the workload brood-box base (#3137)",
+          "timestamp": "2026-12-04T15:36:07Z",
+          "tree_id": "6a2fcd64093aa54ffa9be7162c47c370dd934a9a",
+          "url": "https://github.com/stacklok/mecatl/commit/9d25eaebc56f5588fcbb6bf2541776052543e805"
+        },
+        "date": 1796399284513,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -633818,6 +633852,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796399279933,
+  "lastUpdate": 1796399285454,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
