@@ -335,10 +335,26 @@ const schedulePromptGutter = "│ "
 // padding cannot push text out of view.
 func schedulePromptLines(th theme.Theme, prompt string, width int) []string {
 	out := []string{""}
-	out = append(out, skillsTextLines(th.Style("muted"), "prompt, as the author wrote it (each line marked │):", width)...)
+	out = append(out, skillsTextLines(th.Style("muted"), schedulePromptLabel, width)...)
+	inner := max(1, width-ansi.StringWidth(schedulePromptGutter))
+	for _, line := range schedulePromptRows(prompt) {
+		for _, row := range strings.Split(ansi.Hardwrap(line, inner, true), "\n") {
+			out = append(out, th.Style("border").Render(schedulePromptGutter)+th.Style("muted").Render(row))
+		}
+	}
+	return out
+}
+
+// schedulePromptLabel heads a fenced prompt.
+const schedulePromptLabel = "prompt, as the author wrote it (each line marked │):"
+
+// schedulePromptRows is a schedule's prompt as display rows, before wrapping:
+// terminal controls removed, line separators split, tabs expanded, trailing
+// spaces trimmed and runs of blank lines collapsed to one.
+func schedulePromptRows(prompt string) []string {
 	text := strings.NewReplacer("\u2028", "\n", "\u2029", "\n").Replace(terminaltext.Sanitize(prompt))
 	text = terminaltext.ExpandTabs(text, terminaltext.DefaultTabWidth)
-	inner := max(1, width-ansi.StringWidth(schedulePromptGutter))
+	var out []string
 	blank := false
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, " ")
@@ -350,9 +366,7 @@ func schedulePromptLines(th theme.Theme, prompt string, width int) []string {
 		} else {
 			blank = false
 		}
-		for _, row := range strings.Split(ansi.Hardwrap(line, inner, true), "\n") {
-			out = append(out, th.Style("border").Render(schedulePromptGutter)+th.Style("muted").Render(row))
-		}
+		out = append(out, line)
 	}
 	return out
 }

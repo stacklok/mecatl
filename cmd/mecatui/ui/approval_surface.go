@@ -888,12 +888,18 @@ func wrapAskArgsContinuations(th theme.Theme, s string, w int) string {
 	inner := w - markerW
 	var out []string
 	for _, srcLine := range strings.Split(s, "\n") {
-		segs := strings.Split(wrapAskArgs(srcLine, inner), "\n")
+		// A row behind the schedule prompt fence keeps the fence on its
+		// wrapped rows, so wrapped prompt text cannot pass for a fact.
+		fence := ""
+		if rest, ok := strings.CutPrefix(srcLine, schedulePromptGutter); ok && inner > 2*ansi.StringWidth(schedulePromptGutter) {
+			fence, srcLine = schedulePromptGutter, rest
+		}
+		segs := strings.Split(wrapAskArgs(srcLine, inner-ansi.StringWidth(fence)), "\n")
 		for i, seg := range segs {
 			if i < len(segs)-1 {
 				seg += styledMarker
 			}
-			out = append(out, seg)
+			out = append(out, fence+seg)
 		}
 	}
 	return strings.Join(out, "\n")

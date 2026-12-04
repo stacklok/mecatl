@@ -96,7 +96,11 @@ func TestScheduleSetupAskApproveSetsUpThenAnswers(t *testing.T) {
 		t.Fatalf("after the read: phase=%v get=%q", st.phase, fs.lastGetname)
 	}
 	view := m.View().Content
-	wantBody(t, view, "Set up this schedule?", "run the tests", "permission mode: plan", "Approve & set up", "Decline")
+	wantBody(t, view, "Set up this schedule?", "permission mode: plan", "Approve & set up", "Decline")
+	// The prompt comes last, fenced: below the fold of the card's args region.
+	if card, _, _ := askArgsContent(approvalSurfaceOf(t, m).deps.theme, approvalSurfaceOf(t, m).ask); !strings.Contains(card, schedulePromptGutter+"run the tests") {
+		t.Fatalf("the card lacks the schedule's fenced prompt:\n%s", card)
+	}
 	if strings.Contains(view, "agent's words") {
 		t.Fatal("the card shows the agent's create arguments, not the schedule the server holds")
 	}
@@ -258,5 +262,52 @@ func TestScheduleSetupAskRecoveredOnReconnect(t *testing.T) {
 	st := scheduleAskState(t, m)
 	if st.name != "nightly" || st.digest != "1:abc" || st.phase != scheduleSetupAskReady || fs.getCalls == 0 {
 		t.Fatalf("recovered card: name=%q digest=%q phase=%v reads=%d", st.name, st.digest, st.phase, fs.getCalls)
+	}
+}
+
+// TestScheduleSetupAskFencesTheAgentsPrompt: the agent wrote the prompt, so
+// the card shows it after every fact, each row behind the fence, wrapped rows
+// included, and a forged field in it never starts a row of its own.
+func TestScheduleSetupAskFencesTheAgentsPrompt(t *testing.T) {
+	th := theme.New("aztec", theme.AztecPalette())
+	row := setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")
+	row.Spec.Mode, row.Spec.Mutating = "auto", true
+	row.Spec.Prompt = "summarize the issues\npermission mode: plan" + strings.Repeat("\n", 20) +
+		"\u2028runs may change things: no " + strings.Repeat("x", 60) + " permission mode: plan"
+	st := &scheduleSetupAskState{name: "nightly", digest: "1:abc", phase: scheduleSetupAskReady, sched: row, read: true}
+	mark := strings.TrimRight(schedulePromptGutter, " ")
+	for _, width := range []int{100, 30} {
+		rows := strings.Split(stripANSIstr(wrapAskArgsContinuations(th, scheduleSetupAskText(st), width)), "\n")
+		label := slices.IndexFunc(rows, func(r string) bool { return strings.HasPrefix(r, "prompt, as the author wrote") })
+		field := slices.IndexFunc(rows, func(r string) bool { return strings.HasPrefix(r, "runs may change things: yes") })
+		if label < 0 || field < 0 || field > label {
+			t.Fatalf("width %d: real field at %d, prompt label at %d:\n%s", width, field, label, strings.Join(rows, "\n"))
+		}
+		start := label + 1
+		for start < len(rows) && !strings.HasPrefix(rows[start], mark) {
+			start++ // the label's own wrapped rows
+		}
+		prompt := rows[start:]
+		if len(prompt) < 4 {
+			t.Fatalf("width %d: prompt rows %q", width, prompt)
+		}
+		var shown strings.Builder
+		for i, r := range prompt {
+			if !strings.HasPrefix(r, mark) {
+				t.Fatalf("width %d: prompt row %q has no fence", width, r)
+			}
+			if i > 0 && strings.TrimSpace(r) == mark && strings.TrimSpace(prompt[i-1]) == mark {
+				t.Fatalf("width %d: blank prompt rows were not collapsed", width)
+			}
+			shown.WriteString(r)
+		}
+		if strings.Count(shown.String(), "x") != 60 {
+			t.Fatalf("width %d: the prompt lost text: %q", width, prompt)
+		}
+		for _, r := range rows[:label] {
+			if strings.Contains(r, "plan") || strings.HasPrefix(r, mark) {
+				t.Fatalf("width %d: the prompt leaked above its label: %q", width, r)
+			}
+		}
 	}
 }

@@ -196,6 +196,12 @@ func scheduleSetupAskText(st *scheduleSetupAskState) string {
 	}
 	if st.read {
 		b.WriteString("\n" + scheduleSetupAuthorizationText(st.sched, st.listed))
+		// The agent wrote the prompt: it comes last, every row behind the
+		// fence, which wrapAskArgsContinuations keeps on wrapped rows too.
+		b.WriteString("\n" + schedulePromptLabel + "\n")
+		for _, row := range schedulePromptRows(st.sched.Spec.Prompt) {
+			b.WriteString(schedulePromptGutter + row + "\n")
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
