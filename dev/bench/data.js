@@ -437512,6 +437512,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796339170911,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "02236bd48ec6e57a237c2c1c11285c59008cf53b",
+          "message": "feat(server): open scheduled runs from their schedule grant (#3120)\n\nCo-authored-by: Chris Burns <29541485+ChrisJBurns@users.noreply.github.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Jakub Hrozek <jakub.hrozek@posteo.se>",
+          "timestamp": "2026-12-04T10:23:58+02:00",
+          "tree_id": "fd12e125c7bebea354d3bc900034cbcf44f43859",
+          "url": "https://github.com/stacklok/mecatl/commit/02236bd48ec6e57a237c2c1c11285c59008cf53b"
+        },
+        "date": 1796373400899,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -630752,6 +630786,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796373396720,
+  "lastUpdate": 1796373401911,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
