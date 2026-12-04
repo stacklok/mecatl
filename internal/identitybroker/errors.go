@@ -141,6 +141,11 @@ type Error struct {
 	Code   Code
 	Reason Reason
 	Detail string
+	// ScheduleEnd is why a scheduled run's schedule no longer gives it
+	// authority, on a refused open naming a schedule: what ended it, where
+	// Reason says only what the caller does next, such as
+	// ReasonSetupRequired for several ends; empty otherwise.
+	ScheduleEnd ScheduleEndCause
 }
 
 // NewError returns an *Error. reason may be empty.
@@ -151,6 +156,14 @@ func NewError(code Code, reason Reason, detail string) *Error {
 // ReasonError returns an *Error for reason with the code the design assigns.
 func ReasonError(reason Reason, detail string) *Error {
 	return NewError(reason.Code(), reason, detail)
+}
+
+// scheduleEndError returns ReasonError(reason, detail) marked with cause, the
+// end of a schedule's authority that refused a run.
+func scheduleEndError(reason Reason, cause ScheduleEndCause, detail string) *Error {
+	e := ReasonError(reason, detail)
+	e.ScheduleEnd = cause
+	return e
 }
 
 func (e *Error) Error() string {

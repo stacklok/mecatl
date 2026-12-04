@@ -150,7 +150,11 @@ type Service interface {
 	// CodeFailedPrecondition. AS-1's revocation
 	// of the grant fails with ReasonScheduleEnded after a deletion and
 	// ReasonSetupRequired otherwise, as does a grant AS-1 no longer accepts
-	// once its horizon has passed; other failures are as for an access token. A run's open whose
+	// once its horizon has passed; other failures are as for an access token.
+	// Each refusal by an end of the schedule's authority also names that end
+	// in Error.ScheduleEnd (horizon reached, schedule changed, revoked at
+	// AS-1 or at the broker, deleted), which its record carries, since one
+	// reason covers several of them. A run's open whose
 	// record is not accepted is tried once more, then fails with
 	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)
@@ -366,6 +370,10 @@ type Service interface {
 	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
 	// FindSchedule returns what the broker holds for a schedule: its
 	// recorded owner, stored grant, pending setup, and whether it ended.
+	// Like every session open and schedule call, it first records each
+	// schedule grant that reached its horizon since the last such call
+	// (mecatl_schedule_expired), so a caller that wants that record at the
+	// horizon itself calls it then.
 	FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error)
 }
 

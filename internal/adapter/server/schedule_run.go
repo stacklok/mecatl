@@ -200,7 +200,7 @@ func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session,
 // deleted one ends with ErrScheduleEnded. Anything else maps as
 // identityBrokerFailure maps an open, which logs every refusal.
 func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
-	mapped := r.svc.identityBrokerFailure(ctx, "open", string(r.id), "", err)
+	mapped := r.svc.identityBrokerFailure(ctx, callOpen, string(r.id), "", err)
 	var brokerErr *identitybroker.Error
 	if !errors.As(err, &brokerErr) || ctx.Err() != nil {
 		return mapped

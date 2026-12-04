@@ -136,8 +136,10 @@ The response reports the schedule as `set_up`, the grant's `horizon`, and
 `left_out`: the gateway servers that listed no tools, or only their sign-in
 tool, while you were present, usually because you had not connected your
 account with that provider. Connect those accounts at the gateway, then set
-the schedule up again to bring them in. Setting up a schedule that is already
-set up renews its grant; the response marks it as a `renewal`.
+the schedule up again to bring them in. Setup also records the tools each
+server listed, and the schedule's runs can use only those: set the schedule up
+again to bring in a tool a server adds later. Setting up a schedule that is
+already set up renews its grant; the response marks it as a `renewal`.
 
 Every schedule read carries a `setup` status:
 

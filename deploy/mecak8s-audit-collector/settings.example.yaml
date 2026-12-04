@@ -22,8 +22,9 @@ data:
   MECAK8S_NAMESPACE: mecatl
   # One bucket per retention class, each created with object lock and a
   # default retention in compliance mode (README.md, "Create the store").
-  # broker-routing.yaml alone writes to the session bucket.
+  # broker-routing.yaml alone writes to the session and schedule buckets.
   AUDIT_SESSION_BUCKET: mecatl-audit-session
+  AUDIT_SCHEDULE_BUCKET: mecatl-audit-schedule
   AUDIT_STANDARD_BUCKET: mecatl-audit-standard
   AUDIT_STORE_REGION: us-east-1
   # The store's S3 endpoint: https://s3.<region>.amazonaws.com for AWS S3,
@@ -42,7 +43,7 @@ metadata:
   namespace: mecatl-audit
 type: Opaque
 stringData:
-  # The collector's credential: it may put objects into both buckets and
+  # The collector's credential: it may put objects into the buckets and
   # nothing else.
   AWS_ACCESS_KEY_ID: REPLACE_ME
   AWS_SECRET_ACCESS_KEY: REPLACE_ME

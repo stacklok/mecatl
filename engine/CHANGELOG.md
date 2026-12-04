@@ -523,6 +523,11 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Fixed
 
+- **`session.ValidateMediaParts` rejects a non-finite `Priority`** — a content
+  part whose `Priority` is NaN or infinite now fails with `ErrInvalidContent`
+  instead of failing later at save in a JSON-encoding store. Fixed (patch); no
+  exported signatures changed.
+
 - **A cancelled read batch no longer saves the session without a bound** —
   when a cancelled tool dispatch had results to record, the run saved the
   session with a cancel-detached context, which skipped the

@@ -39,8 +39,9 @@ type scheduleSetupStatus struct {
 // connect link, skipping calendar's provider, and renews: tasks lists its
 // tools and comes in, calendar lists only its sign-in tool and stays out.
 // Each setup spends the fresh token it carries: one presented again is
-// refused as a spent token. AS-1 caps the far horizon setup asks for. She
-// revokes the grant, and deleting the schedule ends it at the broker.
+// refused as a spent token. Setup asks for the configured maximum as the
+// horizon, and AS-1 grants it; capping a farther horizon is tested at the
+// identity broker. She revokes the grant, and deleting the schedule ends it at the broker.
 //
 // It is not parallel: the protected routes' client secret is read from an
 // environment variable.
@@ -90,7 +91,7 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 		t.Fatalf("setup before signing in at the gateway: status %d: %s; want set_up leaving both servers out", status, body)
 	}
 	if horizon := time.Unix(setup.Horizon.Seconds, 0); horizon.Before(before.Add(scheduleGrantLifetime-time.Minute)) || horizon.After(time.Now().Add(scheduleGrantLifetime)) {
-		t.Fatalf("horizon %v, want AS-1's %v cap", horizon, scheduleGrantLifetime)
+		t.Fatalf("horizon %v, want the configured %v maximum", horizon, scheduleGrantLifetime)
 	}
 
 	// She signs in through the connect link, connecting tasks and skipping
@@ -141,6 +142,30 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 	}
 	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRevoked, deletedID, `"deleted":true`) {
 		t.Fatalf("no revocation record marks schedule %s deleted", scheduleID)
+	}
+	// The deletion revokes the schedule first, then marks it deleted: the
+	// first record is the owner's revocation dropping the live grant, and
+	// the deletion names that grant and that revocation, so the grant's
+	// end reads as the deletion.
+	var grant string
+	var revs []auditLine
+	for _, ev := range readAuditFile(t, g.auditFile) {
+		switch {
+		case ev.Type == identitybroker.TypeScheduleSetup && ev.Outcome == string(identitybroker.OutcomeSuccess):
+			grant = ev.AuditID
+		case ev.Type == identitybroker.TypeScheduleRevoked:
+			revs = append(revs, ev)
+		}
+	}
+	if len(revs) < 2 {
+		t.Fatalf("%d revocation records, want the deletion's two", len(revs))
+	}
+	revoke, deleted := revs[len(revs)-2], revs[len(revs)-1]
+	if revoke.Data.Cause != string(identitybroker.ScheduleRevokeOwnerRevoked) || revoke.Data.GrantRecord != grant {
+		t.Fatalf("the deletion's revocation %+v, want owner_revoked dropping %s", revoke.Data, grant)
+	}
+	if deleted.Data.Cause != string(identitybroker.ScheduleRevokeDeleted) || deleted.Data.GrantRecord != grant || deleted.Data.RevokeRecord != revoke.AuditID {
+		t.Fatalf("the deletion's record %+v, want deleted naming %s and revocation %s", deleted.Data, grant, revoke.AuditID)
 	}
 }
 

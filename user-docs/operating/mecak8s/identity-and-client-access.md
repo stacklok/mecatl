@@ -635,8 +635,9 @@ owns a session the request names. When protected MCP servers are served through 
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by token ID, and issuer where recorded, never their values.
-Later events name session-open, registration, and delegation events by their
-`audit_id`, so keep those longer; the
+Later events name session-open, registration, and delegation events, and a
+schedule's setup and renewal events, by their `audit_id`, so keep those
+longer; the
 [retention classes](#deliver-the-records-to-storage-mecak8s-cannot-change)
 say how long.
 
@@ -686,14 +687,20 @@ delivered later, so restrict who can change a bucket's lock configuration:
 |Setting|Records|Default retention|Why|
 |-|-|-|-|
 |`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime` (`mecak8s` applies 12 hours when it is empty)|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
+|`AUDIT_SCHEDULE_BUCKET`|The broker's `mecatl_schedule_setup`, a schedule's setup and renewal records|Your retention period plus `identityBroker.settings.scheduleGrantMaxLifetime`|Every record of a schedule's runs names the setup or renewal record it runs on, until that grant's horizon.|
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
+
+`mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
+standard bucket and can be written long after a grant's horizon, so they can
+outlive the setup record they name. Each carries the schedule's owner, the
+grant's user, and `source_jti` itself, and the expiry record the horizon too.
 
 You choose the retention period and the store enforces it; these are the
 minimums. Object lock counts from the upload, which follows the record's
 `logged_at`. A line on standard output that is not an audit event goes to the
 standard bucket under `unparsed/` rather than being dropped.
 
-Give the collector a credential that can only put objects into both buckets,
+Give the collector a credential that can only put objects into the buckets,
 and give investigators one that can only list and read their versions and locks
 (`s3:ListBucketVersions`, `s3:GetObjectVersion`, and `s3:GetObjectRetention` on
 AWS S3, or your store's equivalents). Copy
@@ -703,8 +710,8 @@ credential, `MECAK8S_FULLNAME`, the chart's fullname
 `MECAK8S_NAMESPACE`, the namespace the release runs in. Take both from the
 running Deployment: with a wrong value the rollout succeeds and the collector
 reads no logs. Then apply the
-collector, its routing of the broker's records to the session bucket
-(`broker-routing.yaml`), and your settings:
+collector, its routing of the broker's records to the session and schedule
+buckets (`broker-routing.yaml`), and your settings:
 
 ```sh
 kubectl apply -f deploy/mecak8s-audit-collector/collector.yaml
@@ -712,6 +719,22 @@ kubectl apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
 kubectl apply -f <SETTINGS_FILE>
 kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 ```
+
+:::info[Changed in v0.71.0]
+
+`broker-routing.yaml` adds the schedule bucket. Before you apply the new file
+to a running collector, create the schedule bucket, add
+`AUDIT_SCHEDULE_BUCKET` to your settings, and apply the settings. After
+applying the new file, restart the collector so its pods read both:
+
+```sh
+kubectl -n mecatl-audit rollout restart daemonset/mecatl-audit-collector
+```
+
+Without the setting, the collector has no bucket for schedule setup and
+renewal records.
+
+:::
 
 A ready DaemonSet does not show that records arrive. Send one call through
 `mecak8s`, then list the object versions in each bucket the record should reach
@@ -781,7 +804,7 @@ has shipped it, and nothing detects a rewrite. Ship both files promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
-:::info[Changed in v0.71.0]
+:::info[Changed in v0.0.53]
 
 The embedded MCP gateway's events moved out of the
 `--identity-broker-audit-file` file into the gateway's own file. If your
@@ -1099,7 +1122,7 @@ The command writes the trail as JSON:
 |`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and the start record was neither cancelled nor refused|
 |`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
 |`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
-|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
+|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for. For a session opened from a schedule, `schedule` names the schedule and, for a run, the `grant_record` it was opened from: the setup record, or a renewal record with `renewal` and the `replaced_record` it replaced. The owner and user then come from that grant record|
 |`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
 
 Each link merges the records written again for the same registration or
