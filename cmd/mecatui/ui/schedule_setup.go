@@ -10,6 +10,7 @@ import (
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
+	"github.com/stacklok/mecatl/cmd/mecatui/theme"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
 )
 
@@ -215,7 +216,7 @@ func (s *scheduleState) renderSetup(width, height int) (string, []ClickableRegio
 	if width < 16 || rows < 3 {
 		return s.renderCompact(width)
 	}
-	lines := skillsTextLines(th.Style("muted"), s.setupBody(), width)
+	lines := s.setupLines(width)
 	s.setup.detail.SetGeometry(width, rows-1, 0, bounded.Clip)
 	s.setup.rows = len(lines)
 	view := s.setup.detail.View(lines)
@@ -255,7 +256,20 @@ func (s *scheduleState) setupHints(verb string) string {
 	return back
 }
 
+// setupLines is the setup body wrapped to width: what the owner authorizes,
+// then the schedule's prompt fenced below it.
+func (s *scheduleState) setupLines(width int) []string {
+	th := s.deps.theme
+	lines := skillsTextLines(th.Style("text"), s.setupBody(), width)
+	if s.setup.phase == setupDone {
+		return lines
+	}
+	return append(lines, schedulePromptLines(th, s.setup.sched.Spec.Prompt, width)...)
+}
+
 // setupBody is what the owner authorizes, or, once set up, what they got.
+// Every fact is one line of its own. The prompt is not part of it: it may be
+// agent-written, so schedulePromptLines renders it after the facts, fenced.
 func (s *scheduleState) setupBody() string {
 	var b strings.Builder
 	spec := s.setup.sched.Spec
@@ -283,20 +297,19 @@ func scheduleSetupAuthorizationText(sched client.Schedule, ceilingListed bool) s
 	var b strings.Builder
 	spec := sched.Spec
 	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
-	b.WriteString("prompt:\n" + terminaltext.Sanitize(spec.Prompt) + "\n\n")
 	trigger := triggerSummary(spec)
 	if spec.Timezone != "" {
 		trigger += " (" + spec.Timezone + ")"
 	}
-	b.WriteString("trigger: " + terminaltext.Sanitize(trigger) + "\n")
+	b.WriteString("trigger: " + terminaltext.SanitizeSingleLine(trigger) + "\n")
 	mode := spec.Mode
 	if mode == "" {
 		mode = "server default"
 	}
-	b.WriteString("permission mode: " + terminaltext.Sanitize(mode) + "\n")
+	b.WriteString("permission mode: " + terminaltext.SanitizeSingleLine(mode) + "\n")
 	b.WriteString("runs may change things: " + yesNo(spec.Mutating) + "\n")
 	if spec.Selector.ProviderID != "" || spec.Selector.ModelID != "" {
-		b.WriteString("model: " + terminaltext.Sanitize(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
+		b.WriteString("model: " + terminaltext.SanitizeSingleLine(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
 	}
 	if spec.Profile != "" {
 		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")
@@ -309,6 +322,39 @@ func scheduleSetupAuthorizationText(sched client.Schedule, ceilingListed bool) s
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()
+}
+
+// schedulePromptGutter starts every row of a fenced prompt, wrapped rows
+// included, and no row of the facts above it, so prompt text cannot pass for
+// a fact even without color.
+const schedulePromptGutter = "│ "
+
+// schedulePromptLines fences a schedule's prompt, which may be agent-written:
+// a label, then each row behind schedulePromptGutter in a muted style, with
+// terminal controls removed and runs of blank lines collapsed to one so
+// padding cannot push text out of view.
+func schedulePromptLines(th theme.Theme, prompt string, width int) []string {
+	out := []string{""}
+	out = append(out, skillsTextLines(th.Style("muted"), "prompt, as the author wrote it (each line marked │):", width)...)
+	text := strings.NewReplacer("\u2028", "\n", "\u2029", "\n").Replace(terminaltext.Sanitize(prompt))
+	text = terminaltext.ExpandTabs(text, terminaltext.DefaultTabWidth)
+	inner := max(1, width-ansi.StringWidth(schedulePromptGutter))
+	blank := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, " ")
+		if line == "" {
+			if blank {
+				continue
+			}
+			blank = true
+		} else {
+			blank = false
+		}
+		for _, row := range strings.Split(ansi.Hardwrap(line, inner, true), "\n") {
+			out = append(out, th.Style("border").Render(schedulePromptGutter)+th.Style("muted").Render(row))
+		}
+	}
+	return out
 }
 
 // scheduleRunSettings are the run-defining settings the edit form does not

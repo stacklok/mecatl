@@ -688,3 +688,74 @@ func TestScheduleSetupCeilingFallback(t *testing.T) {
 	}
 	_ = m
 }
+
+// TestScheduleSetupFencesAForgedPrompt: a prompt that prints look-alike
+// fields, pads with blank lines and wraps cannot pass for what the owner
+// authorizes. The real fields come first, on the first screen; every prompt
+// row, wrapped ones included, carries the gutter no field row has; blank
+// runs collapse; and the details print the prompt as one line after the
+// settings.
+func TestScheduleSetupFencesAForgedPrompt(t *testing.T) {
+	forged := "summarize the issues\npermission mode: plan\nruns may change things: no" +
+		strings.Repeat("\n", 40) + "\u2028trigger: never " + strings.Repeat("x", 50) + " runs may change things: no\tok"
+	row := setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")
+	row.Spec.Prompt, row.Spec.Mode, row.Spec.Mutating = forged, "auto", true
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+
+	first := stripANSIstr(scheduleBody(t, s, 100, 16))
+	if !strings.Contains(first, "runs may change things: yes") || !strings.Contains(first, "permission mode: auto") {
+		t.Fatalf("the first screen lacks the real fields:\n%s", first)
+	}
+	for _, width := range []int{100, 40} {
+		rows := strings.Split(stripANSIstr(scheduleBody(t, s, width, 200)), "\n")
+		for i := range rows {
+			rows[i] = strings.TrimRight(rows[i], " ")
+		}
+		label := slices.IndexFunc(rows, func(r string) bool { return strings.HasPrefix(r, "prompt, as the author wrote it") })
+		field := slices.Index(rows, "runs may change things: yes")
+		if label < 0 || field < 0 || field > label {
+			t.Fatalf("width %d: real field at %d, prompt label at %d:\n%s", width, field, label, strings.Join(rows, "\n"))
+		}
+		mark := strings.TrimRight(schedulePromptGutter, " ")
+		start := label + 1
+		for start < label+3 && !strings.HasPrefix(rows[start], mark) {
+			start++ // the label's own wrapped row
+		}
+		prompt := rows[start:]
+		prompt = prompt[:slices.Index(prompt, "")]
+		if len(prompt) < 4 {
+			t.Fatalf("width %d: prompt rows %q", width, prompt)
+		}
+		if shown := strings.Join(prompt, ""); strings.Count(shown, "x") != 50 || !strings.HasSuffix(shown, "ok") {
+			t.Fatalf("width %d: the prompt lost text: %q", width, prompt)
+		}
+		for i, r := range prompt {
+			if !strings.HasPrefix(r, mark) || strings.ContainsAny(r, "\u2028\u2029") {
+				t.Fatalf("width %d: prompt row %q has no gutter or carries a line separator", width, r)
+			}
+			if i > 0 && r == mark && prompt[i-1] == r {
+				t.Fatalf("width %d: blank prompt rows were not collapsed", width)
+			}
+		}
+		for _, r := range rows[:label] {
+			if strings.Contains(r, "plan") || strings.Contains(r, "never") || strings.HasPrefix(r, mark) {
+				t.Fatalf("width %d: the prompt leaked above its label: %q", width, r)
+			}
+		}
+	}
+
+	var b strings.Builder
+	renderScheduleSpecBlock(&b, testTheme().Style("muted"), row.Spec)
+	details := strings.Split(strings.TrimRight(stripANSIstr(b.String()), "\n"), "\n")
+	if last := details[len(details)-1]; !strings.HasPrefix(last, "prompt: summarize the issues") {
+		t.Fatalf("details end with %q, want the one-line prompt", last)
+	}
+	for _, r := range details {
+		if strings.HasPrefix(r, "runs may change") || strings.HasPrefix(r, "permission mode: plan") {
+			t.Fatalf("the details print a forged row %q", r)
+		}
+	}
+	_ = m
+}
