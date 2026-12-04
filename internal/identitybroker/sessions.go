@@ -346,6 +346,7 @@ func (b *Broker) open(ctx context.Context, workload Workload, req OpenSessionReq
 	// defer, so a panic there still unwinds through this Unlock with t.mu
 	// held.
 	defer t.mu.Unlock()
+	b.recordExpiredLocked()
 	converting := b.as1 != nil && !req.AccessToken.IsZero()
 	s, claims, err := t.checkOpenLocked(workload, req, rec, converting)
 	if err != nil {
@@ -440,6 +441,10 @@ func (b *Broker) refuseOpen(rec *SessionOpenRecord, s *brokerSession, err error)
 		rec.Schedule = &ScheduleConsent{ScheduleID: c.ScheduleID, SetupID: c.SetupID, Trigger: c.Trigger}
 		if c.GrantRecord != "" {
 			rec.Schedule.Owner, rec.Schedule.GrantRecord = c.Owner, c.GrantRecord
+		}
+		var e *Error
+		if errors.As(err, &e) {
+			rec.Schedule.EndCause = e.ScheduleEnd
 		}
 	}
 	t := b.sessions
@@ -576,12 +581,14 @@ func (t *sessionTable) holdCloseLocked(s *brokerSession, reason Reason, cause Cl
 }
 
 // queueRecordLocked queues recs on t.queue, after every record queued before
-// them, whole or not at all. The caller holds t.mu, which orders them with
-// the closes.
-func (t *sessionTable) queueRecordLocked(recs ...Record) {
-	if t.queue != nil {
-		t.queue.push(recs...)
+// them, whole or not at all, and reports whether it did; with no queue it
+// drops them and reports true, as nothing would send them later. The caller
+// holds t.mu, which orders them with the closes.
+func (t *sessionTable) queueRecordLocked(recs ...Record) bool {
+	if t.queue == nil {
+		return true
 	}
+	return t.queue.push(recs...)
 }
 
 // queueRecord is queueRecordLocked for a caller that does not hold t.mu.
@@ -611,7 +618,7 @@ func (t *sessionTable) closeHeldLocked(s *brokerSession, reason Reason, cause Cl
 	sessionRecord := s.openRecord
 	return &SessionCloseRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeSessionClose, At: s.closedAt, Outcome: OutcomeSuccess},
-		SessionID:    s.ID, HostSessionID: s.HostSessionID, Workload: s.workload, Owner: s.Owner,
+		SessionID:    s.ID, HostSessionID: s.HostSessionID, ScheduleMark: s.scheduleMark(), Workload: s.workload, Owner: s.Owner,
 		ClosingReason: reason, Cause: cause, SessionRecord: sessionRecord, UserRecord: userRecord, User: user,
 	}
 }

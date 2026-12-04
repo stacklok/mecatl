@@ -147,16 +147,37 @@ type Session struct {
 	HostSessionID string `json:"host_session_id,omitempty"`
 	// UserRecord is the AuditID of the open that verified the session's
 	// user, as the record the walk started from names it: the user can sign
-	// in after the session opened, or again with a new grant. Empty when the
-	// session had no verified user when that record was made.
+	// in after the session opened, or again with a new grant. For a
+	// scheduled run it is the schedule's grant record, its setup or renewal
+	// record. Empty when the session had no verified user when that record
+	// was made.
 	UserRecord string `json:"user_record,omitempty"`
-	// Owner is the identity sessions belong to, from the open UserRecord
+	// Owner is the identity sessions belong to, from the record UserRecord
 	// names or else from the open that created the session, and User the
-	// signed-in user, from the open UserRecord names.
+	// signed-in user, from the record UserRecord names.
 	Owner *Identity `json:"owner,omitempty"`
 	User  *Identity `json:"user,omitempty"`
+	// Schedule is the schedule the session was opened from; nil for a
+	// session opened for a user.
+	Schedule *Schedule `json:"schedule,omitempty"`
 	// Stop is why the walk could not read the open.
 	Stop *Stop `json:"stop,omitempty"`
+}
+
+// Schedule is the schedule a session was opened from, and the grant record
+// of the owner's consent its records name.
+type Schedule struct {
+	ID string `json:"schedule_id"`
+	// Setup marks a setup's listing session, not a run.
+	Setup bool `json:"setup,omitempty"`
+	// GrantRecord is the schedule's grant record the run was opened from:
+	// its setup record, or the renewal record that replaced it. Empty for a
+	// run opened while the schedule held no grant, or a setup's session.
+	GrantRecord string `json:"grant_record,omitempty"`
+	// Renewal reports that GrantRecord is a renewal, and Replaced the grant
+	// record it replaced, which leads back to the first setup.
+	Renewal  bool   `json:"renewal,omitempty"`
+	Replaced string `json:"replaced_record,omitempty"`
 }
 
 // Identity is an issuer and subject, and how the record knows them.

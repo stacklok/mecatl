@@ -27,6 +27,7 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
@@ -90,6 +91,9 @@ type harnessOptions struct {
 	// idjagLifetime, when set, is the lifetime of the ID-JAGs AS-1 issues,
 	// which caps each gateway token redeemed from one.
 	idjagLifetime time.Duration
+	// audit, when set, also receives every record through the real audit
+	// sink, as an audit file does.
+	audit io.Writer
 }
 
 func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
@@ -165,10 +169,14 @@ func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
 	}
 
 	rec := newDecisionRecorder()
+	var recorder identitybroker.Recorder = rec
+	if opts.audit != nil {
+		recorder = teeRecorder{rec, auditsink.New(opts.audit, auditsink.Origin{})}
+	}
 	b := newBroker(t,
 		identitybroker.WithAuthServer(as1),
 		identitybroker.WithIDJAGIssuer(as1),
-		identitybroker.WithRecorder(rec),
+		identitybroker.WithRecorder(recorder),
 		identitybroker.WithGateway(identitybroker.Gateway{
 			Issuer: as2.Issuer, Resource: as2.Resource,
 			Servers: append([]string{"github"}, opts.servers...),
@@ -185,6 +193,18 @@ func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
 	}
 	f.s, f.cred = f.open(t, openHost, identityharness.Alice)
 	return f
+}
+
+// teeRecorder records to each of its recorders in turn.
+type teeRecorder []identitybroker.Recorder
+
+func (t teeRecorder) Record(ctx context.Context, rec identitybroker.Record) error {
+	for _, r := range t {
+		if err := r.Record(ctx, rec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *harnessFixture) owner(user string) identitybroker.Owner {

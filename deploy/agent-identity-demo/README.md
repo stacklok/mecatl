@@ -19,7 +19,7 @@ the records as JSON for Grafana and as a lineage page per tool call.
 | --- | --- |
 | `namespaces.yaml` | The `mecatl-audit-store` and `agent-identity-demo` namespaces (restricted) |
 | `audit-store.yaml` | SeaweedFS with object lock, S3 on port 8333; its data is an `emptyDir` |
-| `setup-buckets-job.yaml` | `lineageview setup-buckets` with the store's admin credential: both buckets, compliance-mode retention |
+| `setup-buckets-job.yaml` | `lineageview setup-buckets` with the store's admin credential: the three buckets, compliance-mode retention |
 | `collector-demo.yaml` | The collector's settings (`AUDIT_UPLOAD_TIMEOUT=5s`) and its egress to the store |
 | `observe.yaml` | lineageview and Grafana (Infinity data source, anonymous viewer, dashboard as home) |
 | `grafana/dashboard.json` | The "Agent identity: audit trail" dashboard |
@@ -100,7 +100,7 @@ $K -n mecatl-audit-store logs job/setup-buckets                          # bucke
 $K -n agent-identity-demo logs deployment/grafana --tail=50             # plugin install, provisioning
 ```
 
-lineageview's `/healthz` answers 503 until its first poll of both buckets
+lineageview's `/healthz` answers 503 until its first poll of the buckets
 succeeds; a lasting 503 means it cannot list them (credentials or buckets).
 An empty dashboard with a healthy lineageview means no records yet: check
 that the model has a key and that the collector's log shows uploads.

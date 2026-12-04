@@ -13,6 +13,7 @@ data:
   MECAK8S_FULLNAME: mecak8s-mecak8s
   MECAK8S_NAMESPACE: mecatl-idbroker
   AUDIT_SESSION_BUCKET: mecatl-audit-session
+  AUDIT_SCHEDULE_BUCKET: mecatl-audit-schedule
   AUDIT_STANDARD_BUCKET: mecatl-audit-standard
   AUDIT_STORE_REGION: us-east-1
   AUDIT_STORE_ENDPOINT: http://audit-store.mecatl-audit-store.svc.cluster.local:8333

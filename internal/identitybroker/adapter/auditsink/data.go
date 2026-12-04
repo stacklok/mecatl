@@ -91,6 +91,9 @@ type scheduleJS struct {
 	Horizon     *time.Time  `json:"horizon,omitempty"`
 	GrantRecord string      `json:"grant_record,omitempty"`
 	SourceJTI   string      `json:"source_jti,omitempty"`
+	// EndCause is, on a refused open, the end of the schedule's authority
+	// that refused it, such as horizon_reached.
+	EndCause string `json:"end_cause,omitempty"`
 	// Trigger is what started a scheduled run, timer or manual, as mecak8s
 	// reported it.
 	Trigger string `json:"trigger,omitempty"`
@@ -146,10 +149,22 @@ type scheduleRevokedData struct {
 	common
 	ScheduleID   string `json:"schedule_id"`
 	Deleted      bool   `json:"deleted"`
+	Cause        string `json:"cause"`
 	GrantRecord  string `json:"grant_record,omitempty"`
 	SourceJTI    string `json:"source_jti,omitempty"`
+	RevokeRecord string `json:"revoke_record,omitempty"`
 	PendingSetup string `json:"pending_setup_id,omitempty"`
 	PendingJTI   string `json:"pending_source_jti,omitempty"`
+}
+
+// scheduleExpiredData is a schedule grant reaching its horizon: the grant,
+// by the record that stored it, and the horizon.
+type scheduleExpiredData struct {
+	common
+	ScheduleID  string     `json:"schedule_id"`
+	GrantRecord string     `json:"grant_record"`
+	SourceJTI   string     `json:"source_jti,omitempty"`
+	Horizon     *time.Time `json:"horizon"`
 }
 
 type replacedGrantJS struct {
@@ -159,11 +174,12 @@ type replacedGrantJS struct {
 
 type sessionCloseData struct {
 	common
-	SessionID     string `json:"session_id"`
-	HostSessionID string `json:"host_session_id,omitempty"`
-	ClosingReason string `json:"closing_reason,omitempty"`
-	Cause         string `json:"cause"`
-	SessionRecord string `json:"session_record,omitempty"`
+	SessionID     string      `json:"session_id"`
+	HostSessionID string      `json:"host_session_id,omitempty"`
+	Schedule      *scheduleJS `json:"schedule,omitempty"`
+	ClosingReason string      `json:"closing_reason,omitempty"`
+	Cause         string      `json:"cause"`
+	SessionRecord string      `json:"session_record,omitempty"`
 }
 
 // registrationLineage is a registration's place in the creation tree and
@@ -187,6 +203,7 @@ type registrationLineage struct {
 type registrationData struct {
 	common
 	SessionID           string              `json:"session_id,omitempty"`
+	Schedule            *scheduleJS         `json:"schedule,omitempty"`
 	New                 bool                `json:"new"`
 	Moved               bool                `json:"moved"`
 	CredentialExpiresAt *time.Time          `json:"credential_expires_at,omitempty"`
@@ -218,17 +235,18 @@ type delegationLineage struct {
 type delegationData struct {
 	common
 	SessionID string            `json:"session_id,omitempty"`
+	Schedule  *scheduleJS       `json:"schedule,omitempty"`
 	Lineage   delegationLineage `json:"lineage"`
 }
 
-// sessionSchedule returns the schedule a per-call record's session was
-// opened from, marking a setup's listing session; nil for a session opened
-// for a user.
-func sessionSchedule(scheduleID, setupID string) *scheduleJS {
-	if scheduleID == "" {
+// sessionSchedule returns the schedule m names, the one a record's session
+// was opened from, marking a setup's listing session and naming the grant
+// record the session was opened from; nil for a session opened for a user.
+func sessionSchedule(m ib.ScheduleMark) *scheduleJS {
+	if m.ScheduleID == "" {
 		return nil
 	}
-	return &scheduleJS{ScheduleID: scheduleID, Setup: setupID != "", SetupID: setupID}
+	return &scheduleJS{ScheduleID: m.ScheduleID, Setup: m.SetupID != "", SetupID: m.SetupID, GrantRecord: m.GrantRecord}
 }
 
 type idjagData struct {
@@ -290,6 +308,7 @@ func transcriptPoint(method, toolCallID string) *transcriptRef {
 type callReportData struct {
 	common
 	SessionID      string      `json:"session_id,omitempty"`
+	Schedule       *scheduleJS `json:"schedule,omitempty"`
 	DecisionRecord string      `json:"decision_record,omitempty"`
 	Mismatch       string      `json:"mismatch,omitempty"`
 	Cause          string      `json:"cause,omitempty"`
@@ -309,9 +328,10 @@ type outcomeData struct {
 // read of the request, never the refused values.
 type rejectedReportData struct {
 	common
-	SessionID  string `json:"session_id,omitempty"`
-	Mismatch   string `json:"mismatch,omitempty"`
-	Provenance string `json:"provenance"`
+	SessionID  string      `json:"session_id,omitempty"`
+	Schedule   *scheduleJS `json:"schedule,omitempty"`
+	Mismatch   string      `json:"mismatch,omitempty"`
+	Provenance string      `json:"provenance"`
 }
 
 // reportData returns r's Data and sets d's correlation IDs and, for a report
@@ -322,7 +342,7 @@ func reportData(c common, r *ib.CallReport, d *eventData) callReportData {
 		d.target = toolTarget(r.Method, r.Server, r.Tool)
 	}
 	return callReportData{
-		common: c, SessionID: r.SessionID, DecisionRecord: r.DecisionRecord, Mismatch: string(r.Mismatch),
+		common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), DecisionRecord: r.DecisionRecord, Mismatch: string(r.Mismatch),
 		Cause: r.Cause, Provenance: string(r.ReportProvenance),
 		Lineage: callLineage{Run: r.RunID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
 	}
@@ -350,18 +370,18 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 				ScheduleID: sc.ScheduleID, Setup: sc.SetupID != "", SetupID: sc.SetupID,
 				OwnerIssuer: sc.Owner.Issuer, OwnerID: sc.Owner.Subject, Definition: definitionRef(sc.Definition),
 				Ceiling: sc.Ceiling, ToolList: sc.Tools, Horizon: timeRef(sc.Horizon), GrantRecord: sc.GrantRecord,
-				SourceJTI: sc.SourceJTI, Trigger: string(sc.Trigger),
+				SourceJTI: sc.SourceJTI, EndCause: string(sc.EndCause), Trigger: string(sc.Trigger),
 			}
 		}
 		v = od
 	case *ib.SessionCloseRecord:
 		v = sessionCloseData{
-			common: c, SessionID: r.SessionID, HostSessionID: r.HostSessionID, ClosingReason: string(r.ClosingReason),
+			common: c, SessionID: r.SessionID, HostSessionID: r.HostSessionID, Schedule: sessionSchedule(r.ScheduleMark), ClosingReason: string(r.ClosingReason),
 			Cause: string(r.Cause), SessionRecord: r.SessionRecord,
 		}
 	case *ib.RegistrationRecord:
 		v = registrationData{
-			common: c, SessionID: r.SessionID, New: r.New, Moved: r.Moved,
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), New: r.New, Moved: r.Moved,
 			CredentialExpiresAt: timeRef(r.CredentialExpiresAt),
 			Lineage: registrationLineage{
 				Provenance: string(r.LineageProvenance), Definition: definitionRef(r.Definition), SessionRecord: r.SessionRecord, HostSessionID: r.HostSessionID,
@@ -370,7 +390,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			},
 		}
 	case *ib.DelegationRecord:
-		v = delegationData{common: c, SessionID: r.SessionID, Lineage: delegationLineage{
+		v = delegationData{common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), Lineage: delegationLineage{
 			Provenance: string(r.LineageProvenance), Delegation: r.DelegationID,
 			Delegating: delegationParty{
 				Run: r.DelegatingRun, SPIFFEID: r.DelegatingAgent.Subject, ActorID: r.DelegatingAgentID,
@@ -387,13 +407,13 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 	case *ib.IDJAGRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = idjagData{
-			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), IDJAG: credRef(r.IDJAG), ExpiresAt: timeRef(r.ExpiresAt),
 			Lineage: callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
 		}
 	case *ib.DecisionRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
 		v = decisionData{
-			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleID, r.SetupID), RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
+			common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), RejectedAttemptID: r.RejectedAttemptID, ArgumentsSHA256: r.ArgumentsSHA256,
 			CeilingEvaluated: r.Ceiling != "", Ceiling: r.Ceiling, IDJAG: credRef(r.IDJAG), GatewayToken: credRef(r.GatewayToken),
 			GatewayTokenUnreferenced: r.GatewayTokenUnreferenced, CallEntryCheck: string(r.CallEntryCheck),
 			Lineage:         callLineage{Run: r.RunID, Delegation: r.DelegationID, DelegationRecord: r.DelegationRecord, RegistrationRecord: r.RegistrationRecord},
@@ -406,14 +426,16 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		v = outcomeData{callReportData: reportData(c, &r.CallReport, &d), LateResult: r.LateResult, Follows: r.Follows}
 	case *ib.ReportRejectedRecord:
 		d.operationID, d.attemptID = r.OperationID, r.AttemptID
-		v = rejectedReportData{common: c, SessionID: r.SessionID, Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
+		v = rejectedReportData{common: c, SessionID: r.SessionID, Schedule: sessionSchedule(r.ScheduleMark), Mismatch: string(r.Mismatch), Provenance: string(r.ReportProvenance)}
 	case *ib.ScheduleSetupRecord:
 		v = scheduleSetupData{
 			common: c, ScheduleID: r.ScheduleID, SetupID: r.SetupID, Renewal: r.Renewal, ReplacedRecord: r.ReplacedRecord,
 			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
-		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted(), Cause: string(r.Cause), GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, RevokeRecord: r.RevokeRecord, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
+	case *ib.ScheduleExpiredRecord:
+		v = scheduleExpiredData{common: c, ScheduleID: r.ScheduleID, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, Horizon: timeRef(r.Horizon)}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}

@@ -43,11 +43,14 @@ const (
 	auditStorePort          = 8333
 	auditStoreRegion        = "us-east-1"
 	auditSessionBucket      = "mecatl-audit-session"
+	auditScheduleBucket     = "mecatl-audit-schedule"
 	auditStandardBucket     = "mecatl-audit-standard"
 	// The test's retention period is one day. The session class adds a
-	// stand-in for AS-1's maximum hard expiry, one more day.
+	// stand-in for AS-1's maximum hard expiry, one more day, and the
+	// schedule class one for AS-1's horizon cap, two more.
 	auditStandardDays = 1
 	auditSessionDays  = 2
+	auditScheduleDays = 3
 	// auditStoreImage is SeaweedFS 4.52, Apache-2.0.
 	auditStoreImage = "chrislusf/seaweedfs:4.52@sha256:57877e32bb90073b37dc109b438ba66e84fd5ed9ced5f5c04f56444ef243ce59"
 )
@@ -56,6 +59,12 @@ const (
 // class: the records every per-call record of a session references for the
 // session's life (audit.md, "Retention").
 var auditSessionClass = []string{identitybroker.TypeSessionOpen, identitybroker.TypeInstanceRegistered, identitybroker.TypeDelegation}
+
+// auditScheduleClass is the broker's record types of the schedule class: a
+// schedule's grant records, which its runs reference until the grant's
+// horizon. The suite sets no schedule up, so its bucket stays empty; the
+// routing itself is checked offline in deploy/mecak8s-audit-collector.
+var auditScheduleClass = []string{identitybroker.TypeScheduleSetup}
 
 // s3Credential is a store identity's access key pair.
 type s3Credential struct {
@@ -99,7 +108,7 @@ func deployAuditStore(ctx context.Context) (*auditStoreFixture, func()) {
 	store.addr = addr
 
 	ginkgo.By("creating one bucket per retention class, locked in compliance mode")
-	for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditStandardBucket: auditStandardDays} {
+	for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditScheduleBucket: auditScheduleDays, auditStandardBucket: auditStandardDays} {
 		gomega.Eventually(func(g gomega.Gomega) {
 			status, _, body := store.do(ctx, &store.admin, http.MethodPut, "/"+bucket, nil, nil, map[string]string{"x-amz-bucket-object-lock-enabled": "true"})
 			g.Expect(status).To(gomega.Or(gomega.Equal(http.StatusOK), gomega.Equal(http.StatusConflict)), "create bucket %s: %s", bucket, body)
@@ -122,6 +131,7 @@ func deployAuditStore(ctx context.Context) (*auditStoreFixture, func()) {
 			"MECAK8S_FULLNAME":      as1Release, // the release sets fullnameOverride to its name
 			"MECAK8S_NAMESPACE":     as1Namespace,
 			"AUDIT_SESSION_BUCKET":  auditSessionBucket,
+			"AUDIT_SCHEDULE_BUCKET": auditScheduleBucket,
 			"AUDIT_STANDARD_BUCKET": auditStandardBucket,
 			"AUDIT_STORE_REGION":    auditStoreRegion,
 			"AUDIT_STORE_ENDPOINT":  fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", auditStoreName, auditStoreNamespace, auditStorePort),
@@ -181,7 +191,7 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 			g.Expect(writtenComponents).To(gomega.HaveKey("vmcp-server"), "mecak8s's standard output holds no gateway record")
 			delivered := map[string]string{}
 			components := map[string]bool{}
-			for _, bucket := range []string{auditSessionBucket, auditStandardBucket} {
+			for _, bucket := range []string{auditSessionBucket, auditScheduleBucket, auditStandardBucket} {
 				for _, obj := range store.versions(ctx, g, bucket) {
 					g.Expect(obj.Key).To(gomega.HavePrefix("records/"), "a line on mecak8s's standard output was not an audit event: %s/%s", bucket, obj.Key)
 					for line := range strings.Lines(string(store.get(ctx, g, bucket, obj))) {
@@ -190,8 +200,12 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 						g.Expect(json.Unmarshal([]byte(line), &ev)).To(gomega.Succeed(), "%s/%s holds a line that is not one whole event: %q", bucket, obj.Key, line)
 						g.Expect(ev.AuditID).NotTo(gomega.BeEmpty(), "%s/%s: %q", bucket, obj.Key, line)
 						wantBucket := auditStandardBucket
-						if ev.Component == auditsink.Component && slices.Contains(auditSessionClass, ev.Type) {
+						switch {
+						case ev.Component != auditsink.Component:
+						case slices.Contains(auditSessionClass, ev.Type):
 							wantBucket = auditSessionBucket
+						case slices.Contains(auditScheduleClass, ev.Type):
+							wantBucket = auditScheduleBucket
 						}
 						g.Expect(bucket).To(gomega.Equal(wantBucket), "%s record %s", ev.Type, ev.AuditID)
 						delivered[ev.AuditID] = line
@@ -214,6 +228,7 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		ctx, cancel := shortCtx(time.Minute)
 		defer cancel()
 		g := gomega.Default
+		// The schedule bucket holds nothing here (auditScheduleClass).
 		for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditStandardBucket: auditStandardDays} {
 			objs := store.versions(ctx, g, bucket)
 			gomega.Expect(objs).NotTo(gomega.BeEmpty(), "no records in %s", bucket)

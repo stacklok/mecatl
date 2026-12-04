@@ -31,6 +31,8 @@ type trailLog struct {
 	// did.
 	userOpen string
 	verified ib.User
+	// mark is the schedule mark the decisions call writes carry.
+	mark ib.ScheduleMark
 }
 
 func newLog(t *testing.T) *trailLog {
@@ -133,7 +135,7 @@ func (l *trailLog) call(c call) string { return l.write(l.decision(c)) }
 func (l *trailLog) decision(c call) *ib.DecisionRecord {
 	userRecord, user := l.user()
 	return &ib.DecisionRecord{
-		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
+		RecordHeader: l.header(), SessionID: "bs_1", ScheduleMark: l.mark, UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
 		Agent: ib.AgentRef{Subject: spiffe(c.agent)}, AgentID: c.agent,
 		RunID: c.run, DelegationID: c.delegation, DelegationRecord: c.delegationRecord, RegistrationRecord: c.registration,
 		Method: string(ib.MethodToolsCall), Server: "github", Tool: "github.issue_read",
@@ -1383,5 +1385,113 @@ func TestRecoveringAnAppendedRecordIsBounded(t *testing.T) {
 	}
 	if _, err := x.Trace(lineage.Start{Record: "rec_x"}); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("Trace = %v, want the line kept as torn", err)
+	}
+}
+
+// grant writes a completed setup of schedule, or a renewal replacing
+// replaced, that verified Alice; with unverified, it names her as mecak8s
+// reported her instead.
+func (l *trailLog) grant(schedule, replaced string, unverified bool) string {
+	u := aliceUser
+	rec := &ib.ScheduleSetupRecord{
+		RecordHeader: l.header(), ScheduleID: schedule, SetupID: "setup-" + schedule, User: &u, ReportedOwner: alice,
+		Renewal: replaced != "", ReplacedRecord: replaced, Definition: ib.DefinitionRef{Source: "global", Name: "reviewer"},
+	}
+	if unverified {
+		rec.User = nil
+	}
+	return l.write(rec)
+}
+
+// runOpen writes the open of a run of schedule from grant record grant, and
+// has every later record name grantNamed as its user's record.
+func (l *trailLog) runOpen(schedule, grant, grantNamed string) string {
+	u := aliceUser
+	open := l.write(&ib.SessionOpenRecord{
+		RecordHeader: l.header(), HostSessionID: "host-main", SessionID: "bs_1", NewSession: true, Kind: ib.OpenSchedule,
+		User: &u, UserRecord: grant, Schedule: &ib.ScheduleConsent{ScheduleID: schedule, Owner: alice, GrantRecord: grant},
+	})
+	l.userOpen, l.verified = grantNamed, aliceUser
+	return open
+}
+
+// TestAScheduledRunsGrantRecordMustBeItsOwn: a scheduled run's records take
+// their owner from the schedule's grant record they name, which must be a
+// grant record of the run's schedule, the one the run was opened from, and
+// must have verified the owner.
+func TestAScheduledRunsGrantRecordMustBeItsOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		write func(l *trailLog) (open, grantNamed string)
+		stop  string
+		// atCall stops the walk at the call's decision, not the grant
+		// record.
+		atCall bool
+	}{
+		"its own": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			return l.runOpen("nightly", g, g), g
+		}},
+		"of another schedule": {write: func(l *trailLog) (string, string) {
+			g := l.grant("weekly", "", false)
+			return l.runOpen("nightly", g, g), g
+		}, stop: "of schedule \"weekly\""},
+		"its own, which the call's mark names": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			l.mark = ib.ScheduleMark{ScheduleID: "nightly", GrantRecord: g}
+			return l.runOpen("nightly", g, g), g
+		}},
+		"its own, but the call's mark names another": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			l.mark = ib.ScheduleMark{ScheduleID: "nightly", GrantRecord: l.grant("nightly", g, false)}
+			return l.runOpen("nightly", g, g), g
+		}, stop: "the record is marked with schedule", atCall: true},
+		"of another workload": {write: func(l *trailLog) (string, string) {
+			u := aliceUser
+			g := l.write(&ib.ScheduleSetupRecord{
+				RecordHeader: l.header(), Workload: ib.Workload{Name: "other-workload", Verified: true}, ScheduleID: "nightly",
+				SetupID: "setup-nightly", User: &u, ReportedOwner: alice, Definition: ib.DefinitionRef{Source: "global", Name: "reviewer"},
+			})
+			return l.runOpen("nightly", g, g), g
+		}, stop: "the grant record names \"other-workload\""},
+		"not the one the run opened from": {write: func(l *trailLog) (string, string) {
+			first := l.grant("nightly", "", false)
+			renewal := l.grant("nightly", first, false)
+			return l.runOpen("nightly", first, renewal), renewal
+		}, stop: "opened from grant record"},
+		"that did not verify the owner": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", true)
+			open := l.runOpen("nightly", g, g)
+			l.verified = ib.User{Owner: alice}
+			return open, g
+		}, stop: "did not verify the owner"},
+		"a session open": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			open := l.runOpen("nightly", g, g)
+			l.userOpen = open
+			return open, open
+		}, stop: "not a broker \"mecatl_schedule_setup\" record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t)
+			open, grantNamed := tc.write(l)
+			main := l.reg(reg{agent: "ag_main", session: open})
+			dec := l.call(call{agent: "ag_main", op: "op-1", jti: "gw-1", run: "R1", registration: main})
+			trail := l.walk(lineage.Start{Record: dec})
+			s := trail.Session
+			if tc.stop == "" {
+				if !trail.Complete || s.Schedule == nil || s.Schedule.ID != "nightly" || s.Schedule.GrantRecord != grantNamed ||
+					s.Owner.Provenance != ib.ProvenanceVerified || s.User == nil || s.User.ID != aliceUser.Subject {
+					t.Fatalf("trail = %+v, session %+v; want complete, with the schedule and Alice from %s", trail, s, grantNamed)
+				}
+				return
+			}
+			at := grantNamed
+			if tc.atCall {
+				at = dec
+			}
+			if trail.Complete || s.Stop == nil || s.Stop.Reason != lineage.ReasonMalformed || s.Stop.Record != at || !strings.Contains(s.Stop.Detail, tc.stop) {
+				t.Fatalf("session = %+v, stop %+v; want malformed at %s, saying %q", s, s.Stop, at, tc.stop)
+			}
+		})
 	}
 }
