@@ -486133,6 +486133,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796384734212,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d58fbb83bc6b4da1a005025297c9788cb28e843c",
+          "message": "feat(server): scheduled runs list the gateway tools they were set up with (#3129)\n\nCo-authored-by: Chris Burns <29541485+ChrisJBurns@users.noreply.github.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Jakub Hrozek <jakub.hrozek@posteo.se>",
+          "timestamp": "2026-12-04T15:06:51+02:00",
+          "tree_id": "2c18b47995405a723efd59dfcbc0adb5f00b1972",
+          "url": "https://github.com/stacklok/mecatl/commit/d58fbb83bc6b4da1a005025297c9788cb28e843c"
+        },
+        "date": 1796390411424,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13199,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680.5,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -632319,6 +632358,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796390406821,
+  "lastUpdate": 1796390412418,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
