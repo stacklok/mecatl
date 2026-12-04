@@ -38,7 +38,7 @@ var (
 // queued, one at a time, each within recordTimeout. A drainer goroutine runs
 // only while records wait, so an idle broker runs none.
 //
-// Shortcut: the queue is in memory and bounded; a record dropped when it is full, left at Close, or lost with the process is only reported as a delivery failure, and records are not numbered; removed by #2848 (lossless delivery and gap detection).
+// Shortcut: the queue is in memory and bounded; a record dropped when it is full, left at Close, or lost with the process is only reported as a delivery failure, except a schedule expiry dropped by push, which the next sweep queues again; records are not numbered; removed by #2848 (lossless delivery and gap detection).
 type recordQueue struct {
 	// send records one record; failures are reported by send itself.
 	send func(context.Context, Record)
@@ -61,13 +61,14 @@ func newRecordQueue(send func(context.Context, Record), dropped func(Record, err
 }
 
 // push queues recs, in order, and starts a drainer if none runs, or reports
-// every one of them dropped when they do not all fit or the queue is closed:
+// every one of them dropped when they do not all fit or the queue is closed,
+// and reports whether it queued them:
 // a group is queued whole or not at all, so a close that names the refusal
 // queued with it never reaches the sink without it. A group with a close may
 // use closeReserve. push never waits on the sink, so it may be called with
 // the session table's lock held, which keeps records in the order their
 // events took effect.
-func (q *recordQueue) push(recs ...Record) {
+func (q *recordQueue) push(recs ...Record) bool {
 	q.mu.Lock()
 	var err error
 	switch {
@@ -81,7 +82,7 @@ func (q *recordQueue) push(recs ...Record) {
 		for _, rec := range recs {
 			q.dropped(rec, err)
 		}
-		return
+		return false
 	}
 	q.items = append(q.items, recs...)
 	if q.idle == nil {
@@ -89,6 +90,7 @@ func (q *recordQueue) push(recs ...Record) {
 		go q.drain(q.idle)
 	}
 	q.mu.Unlock()
+	return true
 }
 
 // queueLimit returns how many records the queue may hold once recs are

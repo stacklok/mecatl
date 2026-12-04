@@ -209,8 +209,13 @@ func (r *Runtime) checkGateway() error {
 // gatewayRoutes reports whether calls on backend take the gateway path.
 func (r *Runtime) gatewayRoutes(backend string) bool { return r.gatewayServers[backend] }
 
-// gatewayRoute reports whether t's calls are sent through the gateway.
-func (t *sessionTool) gatewayRoute() bool {
-	r := t.attachment.runtime
-	return r.gateway != nil && t.route.broker && r.gatewayRoutes(t.route.backend)
+// viaGateway reports whether calls on rt are sent through the gateway. It is
+// the one rule for it: a call's dispatch, its tool's authorization methods
+// (routeTool), and the query tool's (queryNeedsNoAuthorization) all follow
+// it.
+func (r *Runtime) viaGateway(rt route) bool {
+	return r.gateway != nil && rt.broker && r.gatewayRoutes(rt.backend)
 }
+
+// gatewayRoute reports whether t's calls are sent through the gateway.
+func (t *sessionTool) gatewayRoute() bool { return t.attachment.runtime.viaGateway(t.route) }

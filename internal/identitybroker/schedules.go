@@ -1,6 +1,8 @@
 package identitybroker
 
 import (
+	"cmp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -96,6 +98,16 @@ type scheduleState struct {
 	// completes or the schedule is deleted, so it costs one entry per such
 	// schedule mecak8s still holds.
 	revoked bool
+	// revokedGrant is the grant the revocation that set revoked dropped,
+	// with that revocation's record, so a deletion that follows, as the
+	// server's revokes a schedule before deleting it, names the grant whose
+	// authority it ends; nil when revoked is unset or that revocation
+	// dropped none.
+	revokedGrant *revokedGrant
+	// horizonRecorded is the record of the stored grant whose horizon the
+	// broker recorded (markExpired), so each grant's is recorded once; a
+	// new grant has another record.
+	horizonRecorded string
 }
 
 // empty reports whether s holds nothing, so its entry can be forgotten.
@@ -114,6 +126,40 @@ type scheduleStore interface {
 	// step, and keeps the result; an error from fn keeps the state as it
 	// was and is returned.
 	update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error
+	// expire returns, earliest horizon first, each stored grant whose
+	// horizon is not after at and that markExpired has not marked. Only a
+	// schedule's current grant is returned, so one a renewal replaced or a
+	// revocation or deletion dropped never is. The broker calls it at the
+	// start of every session open and every schedule call, holding the
+	// session table's lock.
+	expire(at time.Time) []expiredGrant
+	// markExpired marks key's grant with record as having its horizon
+	// recorded, so expire no longer returns it; a grant with another record,
+	// such as a renewal's, stays unmarked. The broker calls it, holding the
+	// session table's lock, once the grant's record is queued, so a record
+	// the queue drops is queued again at the next sweep.
+	markExpired(key scheduleKey, record string)
+}
+
+// revokedGrant is what a revocation recorded of the stored grant it
+// dropped: its own record, and the grant's record, user, and source jti.
+type revokedGrant struct {
+	revokeRecord string
+	grantRecord  string
+	user         User
+	sourceJTI    string
+}
+
+// expiredGrant is what records a stored grant reaching its horizon: its
+// schedule, the schedule's recorded owner then, and the grant's record, user,
+// source jti, and horizon, but never its refresh token.
+type expiredGrant struct {
+	key       scheduleKey
+	owner     Owner
+	record    string
+	user      User
+	sourceJTI string
+	horizon   time.Time
 }
 
 // memorySchedules is the in-memory scheduleStore. Expired pending setups and
@@ -167,6 +213,33 @@ func (m *memorySchedules) update(key scheduleKey, now time.Time, fn func(*schedu
 	}
 	m.storeLocked(key, after)
 	return nil
+}
+
+func (m *memorySchedules) expire(at time.Time) []expiredGrant {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var expired []expiredGrant
+	for key, s := range m.states {
+		g := s.grant
+		if g == nil || g.horizon.After(at) || s.horizonRecorded == g.record {
+			continue
+		}
+		expired = append(expired, expiredGrant{key: key, owner: s.owner, record: g.record, user: g.user, sourceJTI: g.sourceJTI, horizon: g.horizon})
+	}
+	slices.SortFunc(expired, func(a, b expiredGrant) int {
+		return cmp.Or(a.horizon.Compare(b.horizon), cmp.Compare(a.key.id, b.key.id))
+	})
+	return expired
+}
+
+func (m *memorySchedules) markExpired(key scheduleKey, record string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// A schedule forgotten since expire is not stored again.
+	if s, ok := m.states[key]; ok {
+		s.horizonRecorded = record
+		m.states[key] = s
+	}
 }
 
 // pruneLocked drops the pending setups and ended markers expired at now. The

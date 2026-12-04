@@ -1,5 +1,5 @@
-# Demo only (README.md). Creates the two audit buckets with object lock and a
-# default COMPLIANCE retention (session 2 days, standard 1 day) with the
+# Demo only (README.md). Creates the three audit buckets with object lock and
+# a default COMPLIANCE retention (session 2 days, schedule 3, standard 1) with the
 # store's admin credential, Secret audit-store-admin, which the Taskfile
 # creates. It runs beside the store, so the admin credential never leaves the
 # store's namespace. A Job is immutable: the Taskfile deletes it before
@@ -38,8 +38,10 @@ spec:
             - {name: S3_ENDPOINT, value: "http://audit-store.mecatl-audit-store.svc.cluster.local:8333"}
             - {name: S3_REGION, value: us-east-1}
             - {name: AUDIT_SESSION_BUCKET, value: mecatl-audit-session}
+            - {name: AUDIT_SCHEDULE_BUCKET, value: mecatl-audit-schedule}
             - {name: AUDIT_STANDARD_BUCKET, value: mecatl-audit-standard}
             - {name: AUDIT_SESSION_RETENTION_DAYS, value: "2"}
+            - {name: AUDIT_SCHEDULE_RETENTION_DAYS, value: "3"}
             - {name: AUDIT_STANDARD_RETENTION_DAYS, value: "1"}
           envFrom:
             - secretRef:

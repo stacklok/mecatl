@@ -56,6 +56,17 @@ type auditLine struct {
 		Mismatch    string `json:"mismatch"`
 		Cause       string `json:"cause"`
 		Provenance  string `json:"provenance"`
+		// GrantRecord and RevokeRecord are a revocation's: the grant it
+		// ended, and the revocation that dropped it before a deletion.
+		GrantRecord  string `json:"grant_record"`
+		RevokeRecord string `json:"revoke_record"`
+		// Schedule is a broker session's schedule; nil for one opened for a
+		// user.
+		Schedule *struct {
+			ScheduleID string `json:"schedule_id"`
+			Setup      bool   `json:"setup"`
+			Trigger    string `json:"trigger"`
+		} `json:"schedule"`
 	} `json:"data"`
 	Delegation json.RawMessage `json:"delegation"`
 }

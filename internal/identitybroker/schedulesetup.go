@@ -29,6 +29,7 @@ func (b *Broker) BeginScheduleSetup(ctx context.Context, workload Workload, req 
 	if err := checkCall(workload, req); err != nil {
 		return ScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
 	}
+	b.recordExpired()
 	setup, err := b.beginScheduleSetup(ctx, workload, req)
 	if err != nil {
 		rec := &ScheduleSetupRecord{
@@ -141,7 +142,7 @@ func (b *Broker) beginScheduleSetup(ctx context.Context, workload Workload, req 
 		return ScheduleSetup{}, err
 	}
 	if replaced != nil {
-		b.dropSetup(workload, req.ScheduleID, req.Owner, replaced)
+		b.dropSetup(workload, req.ScheduleID, req.Owner, replaced, ScheduleRevokeSetupReplaced)
 	}
 	return pendingView(req.ScheduleID, pending, renewal), nil
 }
@@ -186,6 +187,7 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 	if err := checkCall(workload, req); err != nil {
 		return CompletedScheduleSetup{}, b.refuseInvalid(&ScheduleSetupRecord{RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload}, err)
 	}
+	b.recordExpired()
 	key := scheduleKey{workload: workload, id: req.ScheduleID}
 	rec := &ScheduleSetupRecord{
 		RecordHeader: b.newHeader(TypeScheduleSetup), Workload: workload,
@@ -243,7 +245,15 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		rec.RecordHeader = rec.supersede()
 		return refuse(NewError(CodeUnauthenticated, ReasonRecordNotAccepted, "the schedule setup could not be recorded; refresh the access token and set the schedule up again"))
 	}
-	err := b.schedules.update(key, b.sessions.now(), func(s *scheduleState) error {
+	// The grant a renewal replaces may reach its horizon while the record
+	// is sent, after the sweep above. It is checked as it is replaced,
+	// under the session table's lock as a sweep is, so it is recorded once;
+	// a record the queue drops then is only reported, as no later sweep
+	// finds a grant no longer stored.
+	t := b.sessions
+	t.mu.Lock()
+	var expired *expiredGrant
+	err := b.schedules.update(key, t.now(), func(s *scheduleState) error {
 		// The setup may have been replaced, cancelled, or ended while its
 		// record was sent.
 		if s.ended != "" {
@@ -252,9 +262,14 @@ func (b *Broker) CompleteScheduleSetup(ctx context.Context, workload Workload, r
 		if s.pending == nil || s.pending.id != p.id {
 			return NewError(CodeFailedPrecondition, "", "the setup was replaced, cancelled, or lapsed during its completion")
 		}
-		s.grant, s.pending, s.revoked = &g, nil, false
+		expired = replacedExpiry(key, s, t.now().Add(t.skew))
+		s.grant, s.pending, s.revoked, s.revokedGrant = &g, nil, false, nil
 		return nil
 	})
+	if err == nil && expired != nil {
+		t.queueRecordLocked(t.expiredRecord(*expired))
+	}
+	t.mu.Unlock()
 	if err != nil {
 		rec.RecordHeader = rec.supersede()
 		return refuse(err)
@@ -275,6 +290,7 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 	if err := checkCall(workload, req); err != nil {
 		return err
 	}
+	b.recordExpired()
 	var cancelled *pendingSetup
 	var owner Owner
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now(), func(s *scheduleState) error {
@@ -284,18 +300,18 @@ func (b *Broker) CancelScheduleSetup(_ context.Context, workload Workload, req C
 		return nil
 	})
 	if cancelled != nil {
-		b.dropSetup(workload, req.ScheduleID, owner, cancelled)
+		b.dropSetup(workload, req.ScheduleID, owner, cancelled, ScheduleRevokeSetupCancelled)
 	}
 	return err
 }
 
 // dropSetup records the drop of p, workload's schedule id's pending setup,
-// cancelled or replaced, whose begin converted owner's access token at AS-1,
-// not waiting for the record, and closes p's listing session.
-func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pendingSetup) {
+// cancelled or replaced as cause says, whose begin converted owner's access
+// token at AS-1, not waiting for the record, and closes p's listing session.
+func (b *Broker) dropSetup(workload Workload, id string, owner Owner, p *pendingSetup, cause ScheduleRevokeCause) {
 	b.recordAnyway(&ScheduleRevokedRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: b.sessions.now(), Outcome: OutcomeSuccess},
-		Workload:     workload, ScheduleID: id, Owner: owner, PendingSetup: p.id, PendingSourceJTI: p.grant.sourceJTI,
+		Workload:     workload, ScheduleID: id, Cause: cause, Owner: owner, PendingSetup: p.id, PendingSourceJTI: p.grant.sourceJTI,
 	})
 	b.closeSetupSession(workload, p.id)
 }
@@ -314,15 +330,21 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 	if err := checkCall(workload, req); err != nil {
 		return err
 	}
+	b.recordExpired()
 	now := b.sessions.now()
 	rec := &ScheduleRevokedRecord{
 		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleRevoked, At: now, Outcome: OutcomeSuccess},
-		Workload:     workload, ScheduleID: req.ScheduleID, Deleted: req.Deleted,
+		Workload:     workload, ScheduleID: req.ScheduleID,
 	}
 	err := b.schedules.update(scheduleKey{workload: workload, id: req.ScheduleID}, now, func(s *scheduleState) error {
 		rec.Owner = s.owner
-		if g := s.grant; g != nil {
+		dropped := s.grant
+		if g := dropped; g != nil {
 			rec.GrantRecord, rec.User, rec.SourceJTI = g.record, g.user, g.sourceJTI
+		} else if r := s.revokedGrant; r != nil && req.Deleted {
+			// The revocation before this deletion dropped the grant; the
+			// deletion ends its authority, so it names it too.
+			rec.GrantRecord, rec.User, rec.SourceJTI, rec.RevokeRecord = r.grantRecord, r.user, r.sourceJTI, r.revokeRecord
 		}
 		if s.pending != nil {
 			rec.PendingSetup, rec.PendingSourceJTI = s.pending.id, s.pending.grant.sourceJTI
@@ -331,8 +353,20 @@ func (b *Broker) RevokeSchedule(_ context.Context, workload Workload, req Revoke
 		if req.Deleted && s.ended == "" {
 			s.ended, s.endedAt = ReasonScheduleEnded, now
 		}
-		// The ended marker supersedes the revoked one.
+		// The ended marker supersedes the revoked one, and the record names
+		// the end in force: a revocation of a deleted schedule leaves it
+		// deleted.
 		s.revoked = s.ended == ""
+		rec.Cause = ScheduleRevokeOwnerRevoked
+		if s.ended != "" {
+			rec.Cause = ScheduleRevokeDeleted
+		}
+		switch {
+		case !s.revoked:
+			s.revokedGrant = nil
+		case dropped != nil:
+			s.revokedGrant = &revokedGrant{revokeRecord: rec.AuditID, grantRecord: dropped.record, user: dropped.user, sourceJTI: dropped.sourceJTI}
+		}
 		return nil
 	})
 	if err != nil {
@@ -364,6 +398,7 @@ func (b *Broker) FindSchedule(_ context.Context, workload Workload, req FindSche
 	if err := checkCall(workload, req); err != nil {
 		return ScheduleStatus{}, err
 	}
+	b.recordExpired()
 	s := b.schedules.load(scheduleKey{workload: workload, id: req.ScheduleID}, b.sessions.now())
 	status := ScheduleStatus{ScheduleID: req.ScheduleID, Owner: s.owner, Ended: s.ended, Revoked: s.revoked}
 	if g := s.grant; g != nil {

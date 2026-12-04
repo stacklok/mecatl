@@ -12,6 +12,14 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Fire authority**: adds `port.ScheduleFire.Authority` and
+  `port.FireAuthority`, what a scheduled fire's run acted on at the host's
+  identity broker (the schedule's grant, or none) or why it did not start
+  (its owner must set it up again, or it was deleted).
+  Stores round-trip it
+  with the rest of the fire; a record written before it decodes the zero
+  value, unknown. Added (minor).
+
 - **Schedule setup record**: adds `port.ScheduleSpec.Setup` and
   `port.ScheduleSetup`, the host's record that a schedule's owner set up the
   grant its unattended runs act on (its horizon, the digest and digest version
@@ -501,6 +509,11 @@ API snapshots live in [`engine/api/`](./api/).
 - **`agent.WithSubagentReadLedgerFactory`, `agent.WithTeamReadLedgerFactory`, `agent.WithTeamToolReadLedgerFactory`** (repair-wave task 05) — inject factories that mint a fresh ledger for every child environment without importing a concrete adapter into `engine/agent`. **Added = minor**.
 
 ### Fixed
+
+- **`session.ValidateMediaParts` rejects a non-finite `Priority`** — a content
+  part whose `Priority` is NaN or infinite now fails with `ErrInvalidContent`
+  instead of failing later at save in a JSON-encoding store. Fixed (patch); no
+  exported signatures changed.
 
 - **A cancelled read batch no longer saves the session without a bound** —
   when a cancelled tool dispatch had results to record, the run saved the

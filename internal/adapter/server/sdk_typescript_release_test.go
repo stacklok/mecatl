@@ -206,6 +206,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		// UpdateSchedule is its Go convenience without an expected version.
 		"UpdateSchedule",
 		"AdmittedModes",
+		"BeginScheduledRun",
 		"BindPlacement",
 		"CanProcessSchedule",
 		"Cancel",

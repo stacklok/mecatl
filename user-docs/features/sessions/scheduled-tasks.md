@@ -161,8 +161,10 @@ The response reports the schedule as `set_up`, the grant's `horizon`, and
 `left_out`: the gateway servers that listed no tools, or only their sign-in
 tool, while you were present, usually because you had not connected your
 account with that provider. Connect those accounts at the gateway, then set
-the schedule up again to bring them in. Setting up a schedule that is already
-set up renews its grant; the response marks it as a `renewal`.
+the schedule up again to bring them in. Setup also records the tools each
+server listed, and the schedule's runs can use only those: set the schedule up
+again to bring in a tool a server adds later. Setting up a schedule that is
+already set up renews its grant; the response marks it as a `renewal`.
 
 Every setup status also carries `ceiling`: the most the schedule's runs may
 use, which is the gateway servers the agent definition they run allows, each
@@ -204,8 +206,27 @@ setup fails with `schedule_setup_unavailable`. Clients can check for the
 `schedule_setup` feature in the server's compatibility information before
 offering setup; it is advertised only where setup can work.
 
-Scheduled runs do not use the grant yet: their MCP gateway calls fail as they
-do for a schedule that was never set up.
+Each run of a set-up schedule, whether its trigger or a manual fire started it,
+acts on the grant at the MCP gateway as you, subagents included. In plan mode, a
+gateway tool that is not read-only asks for approval. You can answer the ask
+while the fire runs; if nobody does, the fire times out at its deadline. A
+schedule that calls such tools unattended must be mutating, with a mode that
+allows them. Each fire record's `authority` says what the run acted on:
+
+|Authority|Meaning|
+|-|-|
+|`schedule_grant`|The run acted on the schedule's grant.|
+|`no_grant`|The schedule is `not_set_up`. The run ran, but its MCP gateway calls failed.|
+|`needs_owner_action`|The run did not start because the schedule needs setup again: it is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too). `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
+|`schedule_ended`|The run did not start because the schedule was deleted.|
+
+A run that does not start fails its fire. A manual fire of it returns `412` for
+`needs_owner_action` and `404` for `schedule_ended`. An earlier grant never
+authorizes a changed schedule's run.
+
+Where schedule setup is unavailable, runs don't use schedule grants: each one
+opens at the identity broker like any other session, and its fire record has no
+`authority`.
 
 ## Manage schedules in Studio
 
@@ -296,9 +317,10 @@ Each fire creates a top-level session. A durable store preserves its
 conversation, tool calls, usage, and terminal state. Inspect the result with
 `GetFire`, `ListFires`, the REST routes, or the `mecatui` overlay.
 
-Scheduled fires are headless: no person is available to approve a tool call. Use
-a read-leaning mode or explicitly configure the permissions and mutation posture
-the task requires.
+Scheduled fires are headless: a tool call that asks for approval waits for the
+schedule's owner to answer it, and the fire times out at its deadline if nobody
+does. Use a read-leaning mode or explicitly configure the permissions and
+mutation posture the task requires.
 
 ### Missed slots and overlap
 

@@ -12,10 +12,14 @@ import (
 
 // AuthorizeCall implements Core, in the order Service.AuthorizeCall
 // documents. An invalid request is recorded as refused, naming only the
-// calling workload, as are refusals after the session lookup.
+// calling workload and, when the broker knows it as the workload's
+// scheduled session, the session it names and that session's schedule, as
+// are refusals after the session lookup.
 func (b *Broker) AuthorizeCall(ctx context.Context, workload Workload, req AuthorizeCallRequest) (Authorization, error) {
 	if err := checkCall(workload, req); err != nil {
-		return Authorization{}, b.refuseInvalid(&DecisionRecord{RecordHeader: b.newHeader(TypeToolDecision), Workload: workload}, err)
+		rec := &DecisionRecord{RecordHeader: b.newHeader(TypeToolDecision), Workload: workload}
+		rec.SessionID, rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
+		return Authorization{}, b.refuseInvalid(rec, err)
 	}
 	t := b.sessions
 	t.mu.Lock()
@@ -191,7 +195,7 @@ func (b *Broker) authorizeAtGateway(ctx context.Context, as2 GatewayAS2, s *brok
 		rec.IDJAG = claims.ref
 		jag := &IDJAGRecord{
 			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeIDJAG, At: t.now(), Outcome: OutcomeSuccess},
-			SessionID:    s.ID, ScheduleID: rec.ScheduleID, SetupID: rec.SetupID, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
+			SessionID:    s.ID, ScheduleMark: rec.ScheduleMark, Workload: rec.Workload, Agent: rec.Agent, AgentID: rec.AgentID,
 			RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner, Owner: g.owner,
 			UserRecord: g.user.record, User: g.user.User, AgentInstance: rec.AgentInstance,
 			RegistrationRecord: rec.RegistrationRecord, DelegationRecord: rec.DelegationRecord,
@@ -586,7 +590,7 @@ func decisionRecord(now time.Time, workload Workload, s *brokerSession, req Auth
 	userRecord, user := sessionUser(s)
 	return DecisionRecord{
 		RecordHeader: RecordHeader{Type: TypeToolDecision, At: now},
-		SessionID:    s.ID, ScheduleID: s.ScheduleID, SetupID: s.SetupID, Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
+		SessionID:    s.ID, ScheduleMark: s.scheduleMark(), Workload: workload, Owner: owner, OwnerVerified: s.verifiedOwner != nil,
 		UserRecord: userRecord, User: user,
 		RunID: req.RunID, DelegationID: req.DelegationID, RunOwner: req.RunOwner,
 		OperationID: req.OperationID, RejectedAttemptID: req.RejectedAttemptID, ToolCallID: req.ToolCallID,
