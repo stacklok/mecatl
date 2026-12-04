@@ -438228,6 +438228,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796382835616,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d402f2b01f242f015ca6ad3db7e259ca7b8ea936",
+          "message": "fix(server): finish the tests and cleanups left over from schedule setup (#3131)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-04T06:33:05-05:00",
+          "tree_id": "2f9e202ef806709d4886e9d37f97d28bf0153ed6",
+          "url": "https://github.com/stacklok/mecatl/commit/d402f2b01f242f015ca6ad3db7e259ca7b8ea936"
+        },
+        "date": 1796384730014,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -631774,6 +631808,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796384726461,
+  "lastUpdate": 1796384730778,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
