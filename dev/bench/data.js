@@ -437870,6 +437870,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796373400899,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6089b5ca63fe464ce4a2089c8c7e3db031d7dc9f",
+          "message": "feat(identitybroker): mark every scheduled-run record and record each end of a schedule's authority (#3119)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T06:00:54-05:00",
+          "tree_id": "05a50c0da1fe1e0767c0a78b188f2a4b3334e945",
+          "url": "https://github.com/stacklok/mecatl/commit/6089b5ca63fe464ce4a2089c8c7e3db031d7dc9f"
+        },
+        "date": 1796382835616,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -631263,6 +631297,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796382831664,
+  "lastUpdate": 1796382836612,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
