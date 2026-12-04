@@ -487324,6 +487324,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796397436742,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9d25eaebc56f5588fcbb6bf2541776052543e805",
+          "message": "chore(deps): bump the workload brood-box base (#3137)",
+          "timestamp": "2026-12-04T15:36:07Z",
+          "tree_id": "6a2fcd64093aa54ffa9be7162c47c370dd934a9a",
+          "url": "https://github.com/stacklok/mecatl/commit/9d25eaebc56f5588fcbb6bf2541776052543e805"
+        },
+        "date": 1796399290221,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13172.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12883.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -633852,6 +633891,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796399285454,
+  "lastUpdate": 1796399291047,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
