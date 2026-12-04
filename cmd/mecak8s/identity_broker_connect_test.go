@@ -70,6 +70,13 @@ func serveConnectGateway(t *testing.T, script string) *connectGateway {
 // (gatewayHost.routes).
 func serveConnectGatewayWith(t *testing.T, script string, calendar *connectedCalendar, routes map[string]*connectedCalendar) *connectGateway {
 	t.Helper()
+	return serveConnectGatewayOn(t, script, calendar, gatewayHost{routes: routes})
+}
+
+// serveConnectGatewayOn is serveConnectGatewayWith with host's routes,
+// AS-1 settings, and flags; the test serves host's origin.
+func serveConnectGatewayOn(t *testing.T, script string, calendar *connectedCalendar, host gatewayHost) *connectGateway {
+	t.Helper()
 	g := &connectGateway{diag: &gatewayCallDiagnostics{}, provider: calendar.provider}
 
 	// The gateway's host forwards to mecak8s's HTTP listener once mecak8s
@@ -94,7 +101,8 @@ func serveConnectGatewayWith(t *testing.T, script string, calendar *connectedCal
 	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &gatewayHost{origin: g.host.URL, routes: routes}, "", []string{"--mock-script", scriptFile},
+	host.origin = g.host.URL
+	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &host, "", []string{"--mock-script", scriptFile},
 		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, calendar)
 	listener, err := url.Parse(g.api)
 	if err != nil {

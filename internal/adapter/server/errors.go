@@ -246,4 +246,22 @@ var (
 	// to FailedPrecondition / HTTP 412; the message names the current leader
 	// (when known) so a client can redirect.
 	ErrScheduleNotLeader = errors.New("server: not the scheduler leader")
+	// ErrScheduleSetupUnavailable is returned by SetUpSchedule and
+	// RevokeScheduleGrant when this deployment cannot set schedules up: it runs
+	// no identity broker or has schedule grants turned off (both calls), its
+	// authorization server issues no schedule grants (no
+	// schedule_grant_max_lifetime), or the request carries no access token to
+	// convert (SetUpSchedule only). Adapters map it to FailedPrecondition / HTTP 412; retrying
+	// does not help until an operator changes the deployment.
+	ErrScheduleSetupUnavailable = errors.New("server: schedule setup is not available on this deployment")
+	// ErrScheduleNeedsOwnerAction is returned when a scheduled run does not
+	// start because its schedule's owner must set it up again: it changed
+	// since setup, its horizon passed, its grant was revoked, the owner's
+	// sign-in ended or was revoked, or the identity broker no longer holds
+	// the grant of a schedule recorded as set up. It wraps ErrFailedPrecondition, so a
+	// manual fire's adapters map it to FailedPrecondition / HTTP 412.
+	ErrScheduleNeedsOwnerAction = fmt.Errorf("%w: the schedule needs owner action", ErrFailedPrecondition)
+	// ErrScheduleEnded is returned when a scheduled run does not start
+	// because its schedule was deleted. It wraps port.ErrScheduleNotFound.
+	ErrScheduleEnded = fmt.Errorf("%w: the schedule was deleted", port.ErrScheduleNotFound)
 )

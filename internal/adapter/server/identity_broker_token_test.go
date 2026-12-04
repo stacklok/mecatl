@@ -452,10 +452,10 @@ func TestIdentityBrokerOpenWithoutAUserRequestHasNoToken(t *testing.T) {
 		},
 	}
 	cases := map[string]func(*testing.T, *server.Service) error{
-		"scheduled create": func(t *testing.T, svc *server.Service) error {
-			_, err := svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
-				server.WithSessionID("fire-1"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""))
-			return err
+		"scheduled run": func(t *testing.T, svc *server.Service) error {
+			beginScheduledRun(t, svc, "fire-1", nightly, false)
+			sess := createScheduledSession(t.Context(), t, svc, "fire-1")
+			return runScheduled(t.Context(), svc, sess.ID)
 		},
 		"principal without a request": func(t *testing.T, svc *server.Service) error {
 			_, err := svc.CreateSession(aliceContext(t), session.ModeDefault, session.Limits{})
@@ -518,16 +518,18 @@ func TestIdentityBrokerStaticTokenAuthCarriesNoAccessToken(t *testing.T) {
 			})
 		}
 	}
-	// A fire-now request creates the scheduled session inside the user's
-	// request; the scheduled session still opens without the user's token.
+	// A fire-now request creates and runs the scheduled session inside the
+	// user's request; the scheduled run still opens without the user's token,
+	// from its schedule.
 	for _, surface := range []string{"unary", "stream", "http"} {
-		t.Run("scheduled create in a request "+surface, func(t *testing.T) {
+		t.Run("scheduled run in a request "+surface, func(t *testing.T) {
 			broker := newRecordingBroker()
 			svc := newIdentityBrokerService(t, broker, mockllm.New())
 			auth := server.NewAuthenticator(server.SecurityConfig{Validator: brokerTokenValidator()})
+			beginScheduledRun(t, svc, "fire-now-1", nightly, true)
 			withinRequest(t, surface, auth, userBearer, func(ctx context.Context) {
-				if _, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
-					server.WithSessionID("fire-now-1"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", "")); err != nil {
+				sess := createScheduledSession(ctx, t, svc, "fire-now-1")
+				if err := runScheduled(ctx, svc, sess.ID); err != nil {
 					t.Fatal(err)
 				}
 			})

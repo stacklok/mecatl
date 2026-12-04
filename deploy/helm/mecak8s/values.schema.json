@@ -98,6 +98,7 @@
           "additionalProperties": false,
           "properties": {
             "idJAGMaxLifetime": {"$ref": "#/definitions/optionalDuration"},
+            "scheduleGrantMaxLifetime": {"$ref": "#/definitions/optionalDuration"},
             "idJAGLifetime": {"$ref": "#/definitions/optionalDuration"},
             "credentialLifetime": {"$ref": "#/definitions/optionalDuration"},
             "clientAssertionLifetime": {"$ref": "#/definitions/optionalDuration"},

@@ -121,6 +121,7 @@ var errorRegistry = []errorCodeEntry{
 	{Sentinel: ErrDreamDeadline, Code: "dream_deadline", GRPC: codes.DeadlineExceeded, HTTPStatus: http.StatusGatewayTimeout, Title: "Dream plan deadline exceeded"},
 	{Sentinel: ErrDreamRequestFailed, Code: "dream_request_failed", GRPC: codes.Internal, HTTPStatus: http.StatusInternalServerError, Title: "Dream request failed"},
 	{Sentinel: ErrFailedStepRetryIneligible, Code: "failed_step_retry_ineligible", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusConflict, Title: "Failed-step retry is not eligible"},
+	{Sentinel: ErrScheduleNeedsOwnerAction, Code: "schedule_needs_owner_action", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Schedule needs its owner to set it up again"},
 	{Sentinel: errMCPAuthorizationPending, Code: "mcp_authorization_pending", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusConflict, Title: "MCP authorization is pending"},
 	{Sentinel: ErrEnvironmentLogicalRootUnavailable, Code: "environment_logical_root_unavailable", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Repository worktree attachment unavailable"},
 	{Sentinel: ErrFailedPrecondition, Code: "failed_precondition", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Failed precondition"},
@@ -196,6 +197,7 @@ var errorRegistry = []errorCodeEntry{
 	{Sentinel: ErrScheduleExhausted, Code: "schedule_exhausted", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "One-shot schedule already fired"},
 	{Sentinel: ErrFireNowOverlap, Code: "fire_now_overlap", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Fire-now skipped, a prior fire is still running"},
 	{Sentinel: ErrScheduleNotLeader, Code: "schedule_not_leader", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Not the scheduler leader"},
+	{Sentinel: ErrScheduleSetupUnavailable, Code: "schedule_setup_unavailable", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusPreconditionFailed, Title: "Schedule setup is not available on this deployment"},
 	{Sentinel: port.ErrScheduleNotFound, Code: "schedule_not_found", GRPC: codes.NotFound, HTTPStatus: http.StatusNotFound, Title: "Schedule not found"},
 	{Sentinel: port.ErrScheduleUnsupported, Code: "schedule_unsupported", GRPC: codes.Unimplemented, HTTPStatus: http.StatusNotImplemented, Title: "Schedules are not supported by the configured store"},
 	{Sentinel: ErrInternal, Code: "internal", GRPC: codes.Internal, HTTPStatus: http.StatusInternalServerError, Title: "Internal error"}}

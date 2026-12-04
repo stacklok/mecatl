@@ -867,6 +867,9 @@ type Config struct {
 	//
 	// Shortcut: sessions know their definition by name only, so the server looks up the reference the broker loaded; removed by #2548 (sessions record their exact reference).
 	IdentityDefinitions []identitybroker.DefinitionRef
+	// ScheduleSetup is what setting a schedule up needs besides
+	// IdentityBroker; see SetUpSchedule.
+	ScheduleSetup ScheduleSetupConfig
 	// MCPConnectorInspector exposes local-only inventory for the bundled broker.
 	MCPConnectorInspector brokercontract.ConnectorInspector
 	// WorkspaceEnrollment advertises the optional pre-prompt enrollment capability.
@@ -1412,6 +1415,11 @@ type Service struct {
 	// caller (acquireLease/reaffirmLease with bypassTombstone=false) still fails
 	// fast on it forever.
 	lostOwnership map[session.SessionID]struct{}
+
+	// scheduledRuns holds the scheduled runs in flight on this Service, by
+	// their session, so each open of a run's broker session opens it from the
+	// run's schedule (BeginScheduledRun).
+	scheduledRuns scheduledRunRegistry
 
 	// leaseLossMu serializes the THREE writers that touch a session id's
 	// lostOwnership tombstone and the real backend calls around it (issue
@@ -2003,6 +2011,11 @@ func (s *Service) wireScheduleManager(cfg Config) {
 	// creates and reauthorizes an invoking session's exact ref.
 	s.schedMgr.setPlacementForCreate(s.resolveSchedulePlacement)
 	s.schedMgr.setPlacementDeleter(s.deleteSchedulePlacement)
+	// Deleting a schedule calls the broker only where schedule grants can be
+	// issued; elsewhere delete is as it was without a broker.
+	if cfg.IdentityBroker != nil && cfg.ScheduleSetup.Enabled {
+		s.schedMgr.setGrantRevoker(s.revokeScheduleForDelete)
+	}
 }
 
 // SetModels swaps the standalone inventory when Config.ModelInventory is nil.
@@ -3563,6 +3576,7 @@ func (s *Service) featureScope() FeatureScope {
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
+		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 	}
 }
 
@@ -10201,11 +10215,10 @@ func randomID() session.SessionID {
 // under the owner it started with rather than its own caller
 // (docs/drafts/agent-identity/run-owner.md: one initiator per run). A request
 // with no verified caller records no owner, so the run's gateway calls fail
-// closed.
-//
-// Shortcut: a scheduled run's owner is its session's owner, the schedule's
-// captured owner, rather than one taken from its schedule grant; removed by
-// #2569.
+// closed. A scheduled run's owner is its session's, the schedule's captured
+// owner: with an identity broker, its run's broker session opens from the
+// schedule's grant only for the owner recorded with the grant
+// (ScheduledRun.admit).
 func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
 	if purpose == runPurposeScheduler {
 		return sess.Owner

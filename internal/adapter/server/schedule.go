@@ -94,7 +94,8 @@ func (s *Service) UpdateSchedule(ctx context.Context, spec port.ScheduleSpec) (p
 }
 
 // DeleteSchedule delegates to the embedded scheduleManager. Idempotent (the
-// store's Delete discipline).
+// store's Delete discipline). With the identity broker, the manager also ends
+// the schedule's grants there; see scheduleManager.DeleteSchedule.
 func (s *Service) DeleteSchedule(ctx context.Context, name string) error {
 	mgr := s.schedMgr
 	if mgr == nil {

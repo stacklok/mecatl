@@ -298,6 +298,9 @@ type ScheduleConsent struct {
 	// revocation or deletion the schedule holds no grant, so GrantRecord is
 	// empty and the ScheduleRevokedRecord names the grant instead.
 	EndCause ScheduleEndCause
+	// Trigger is what started a run, as mecak8s reported it; empty for a
+	// setup's session, or when mecak8s reported none.
+	Trigger ScheduleTrigger
 }
 
 // ScheduleEndCause is what ended a schedule's authority, or a pending setup's

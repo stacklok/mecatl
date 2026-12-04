@@ -25,6 +25,7 @@ export const ServerFeature = {
   ModelEffortLevels: "model_effort_levels",
   PromptFreeControls: "prompt_free_controls",
   RefusedModeRecovery: "refused_mode_recovery",
+  ScheduleSetup: "schedule_setup",
   ServerInfo: "server_info",
   SessionActivityInventory: "session_activity_inventory",
   SessionAgentDefinitions: "session_agent_definitions",

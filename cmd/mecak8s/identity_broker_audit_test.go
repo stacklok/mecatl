@@ -56,6 +56,13 @@ type auditLine struct {
 		Mismatch    string `json:"mismatch"`
 		Cause       string `json:"cause"`
 		Provenance  string `json:"provenance"`
+		// Schedule is a broker session's schedule; nil for one opened for a
+		// user.
+		Schedule *struct {
+			ScheduleID string `json:"schedule_id"`
+			Setup      bool   `json:"setup"`
+			Trigger    string `json:"trigger"`
+		} `json:"schedule"`
 	} `json:"data"`
 	Delegation json.RawMessage `json:"delegation"`
 }

@@ -12,6 +12,22 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Fire authority**: adds `port.ScheduleFire.Authority` and
+  `port.FireAuthority`, what a scheduled fire's run acted on at the host's
+  identity broker (the schedule's grant, or none) or why it did not start
+  (its owner must set it up again, or it was deleted).
+  Stores round-trip it
+  with the rest of the fire; a record written before it decodes the zero
+  value, unknown. Added (minor).
+
+- **Schedule setup record**: adds `port.ScheduleSpec.Setup` and
+  `port.ScheduleSetup`, the host's record that a schedule's owner set up the
+  grant its unattended runs act on (its horizon, the digest and digest version
+  of the schedule as set up, and the gateway servers left out) or revoked it.
+  Stores round-trip it with the rest of the spec; a record written before it
+  decodes the zero value, a schedule never set up. `memschedulestore` copies
+  `LeftOut` on read and write. Added (minor).
+
 - **Tool call ID check**: adds `session.ValidToolCallID` and
   `session.MaxToolCallIDBytes`. A tool call ID passes when it can name a call
   outside its conversation, as an audit record's transcript point does: it is

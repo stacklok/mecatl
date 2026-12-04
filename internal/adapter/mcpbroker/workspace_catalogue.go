@@ -39,14 +39,22 @@ func cloneRoutes(routes []route) []route {
 func attachmentTools(a *Attachment, routes []route) []tool.Tool {
 	tools := make([]tool.Tool, len(routes))
 	for i, route := range routes {
-		base := &sessionTool{attachment: a, route: route}
-		if route.oauth != nil {
-			tools[i] = &protectedSessionTool{sessionTool: base}
-		} else {
-			tools[i] = base
-		}
+		tools[i] = routeTool(&sessionTool{attachment: a, route: route})
 	}
 	return tools
+}
+
+// routeTool returns base with the MCP broker's authorization methods when
+// its route is OAuth-protected and not sent through the identity broker's
+// gateway. A gateway call never requires the MCP broker's authorization, so
+// its tool offers none, as a helper's does (HelperGatewayTool): the engine
+// refuses a tool that offers authorization in a run that cannot present one,
+// such as a scheduled run.
+func routeTool(base *sessionTool) tool.Tool {
+	if base.route.oauth != nil && !base.gatewayRoute() {
+		return &protectedSessionTool{sessionTool: base}
+	}
+	return base
 }
 
 func (a *Attachment) installCompletedEnrollment(completed *completedWorkspaceEnrollment) (contract.WorkspaceCatalogue, error) {

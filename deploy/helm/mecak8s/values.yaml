@@ -6,7 +6,7 @@ image:
   # Release PRs keep this signed tag aligned with Chart.yaml. A digest overrides
   # it; clearing both selectors falls back to v<chart-version>.
   digest: ""
-  tag: "v0.0.52"
+  tag: "v0.0.53"
   pullPolicy: IfNotPresent
 
 # imagePullSecrets projects Secret(s) of type kubernetes.io/dockerconfigjson
@@ -386,8 +386,18 @@ identityBroker:
   # clockSkew 30s, as1RequestTimeout 10s, as2RequestTimeout 10s. The chart
   # checks only the duration syntax; mecak8s checks each value's bounds at
   # startup. idJAGMaxLifetime and idJAGLifetime require as1.issuer.
+  #
+  # scheduleGrantMaxLifetime is the longest a schedule set up once can run
+  # unattended before its owner renews it: the hosted AS-1's maximum for the
+  # grant a schedule's setup converts the owner's access token into, at most
+  # 720h. It has no default: left empty, AS-1 issues no schedule grants, and
+  # schedule setup is refused (schedule_setup_unavailable). It requires
+  # as1.issuer and is set apart from idJAGMaxLifetime, which bounds sessions.
+  # A leaked broker client key plus one fresh access token can act for this
+  # long.
   settings:
     idJAGMaxLifetime: ""
+    scheduleGrantMaxLifetime: ""
     idJAGLifetime: ""
     credentialLifetime: ""
     clientAssertionLifetime: ""

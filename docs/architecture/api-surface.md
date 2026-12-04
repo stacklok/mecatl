@@ -253,7 +253,8 @@ The in-chat `Schedule` tool, `ScheduleService`, and the REST routes all go throu
 records its origin session from the run context, never from model input; after each
 fire, a fenced result note is queued for that origin (`port.DeliveryQueue`) and drained
 as a new run or at its next turn boundary. Without a store directory the queue is
-in-memory, so notes can be lost on restart. Details are in
+in-memory, so notes can be lost on restart. Setup and revocation of a schedule's
+grant go through the identity broker. Details are in
 [scheduled tasks](../../user-docs/features/sessions/scheduled-tasks.md).
 
 ## Clients

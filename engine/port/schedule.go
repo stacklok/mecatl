@@ -383,6 +383,31 @@ type ScheduleSpec struct {
 	// a fresh deadline from its own start instant. The store stores it inertly
 	// (the store never interprets it); composition reads it at fire-start.
 	FireTimeout time.Duration
+	// Setup records the owner's latest setup of the schedule's grant, or its
+	// revocation. Like PlacementOwned it is trusted durable host metadata:
+	// public schedule mappings never accept it, and the host carries it
+	// across an update. The store round-trips it verbatim; legacy records
+	// decode the zero value, a schedule never set up.
+	Setup ScheduleSetup
+}
+
+// ScheduleSetup is what the host records when a schedule's owner sets up, or
+// revokes, the grant its unattended runs act on. The zero value is a
+// schedule never set up.
+type ScheduleSetup struct {
+	// Horizon is when the grant set up ends; zero when none was set up.
+	Horizon time.Time
+	// DigestVersion and Digest are the host's digest of the schedule's
+	// fields as they were set up, under the digest's version. A schedule
+	// whose fields now digest differently needs setup again.
+	DigestVersion string
+	Digest        string
+	// LeftOut are the gateway servers the setup left out of the grant,
+	// sorted: those that listed no real tools while the owner was present.
+	LeftOut []string
+	// Revoked reports that the owner revoked the grant; the other fields are
+	// then zero.
+	Revoked bool
 }
 
 // ScheduleState is the durable FIRING state of a schedule — the mutable half that
@@ -511,7 +536,37 @@ type ScheduleFire struct {
 	// otherwise. It is a flat string (no structured error crosses the store) so a
 	// consumer can render it without importing the run's error types.
 	Err string
+	// Authority is what the fire's run acted on at the host's identity
+	// broker, or why it did not start: one of the FireAuthority values,
+	// empty when the host issues no schedule grants, for a fire that failed
+	// before its run's broker session opened or for a reason none of them
+	// names, and on a record written before the field existed. A store keeps
+	// it as given.
+	Authority FireAuthority
 }
+
+// FireAuthority is what a scheduled fire's run acted on at the host's
+// identity broker. It is an open string: a consumer treats a value it does
+// not know as unknown.
+type FireAuthority string
+
+// The authorities of a fire's run.
+const (
+	// FireAuthorityScheduleGrant is a run that acted on the grant its
+	// schedule's owner set up.
+	FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
+	// FireAuthorityNoGrant is a run that ran without a grant, as its
+	// schedule was never set up: its gateway calls fail.
+	FireAuthorityNoGrant FireAuthority = "no_grant"
+	// FireAuthorityNeedsOwnerAction is a run that did not start because its
+	// schedule's owner must set it up again: it changed since setup, its
+	// horizon passed, its grant was revoked (as revoking the owner's sign-in
+	// does), or the broker no longer holds it. Err names the cause.
+	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
+	// FireAuthorityScheduleEnded is a run that did not start because its
+	// schedule was deleted.
+	FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+)
 
 // ScheduleStore is the OPTIONAL durable schedule registry port (scheduled tasks)
 // — a peer of port.SessionLease / port.EventLog. It is discovered by type

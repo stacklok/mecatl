@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -742,6 +743,7 @@ func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 		copy(out.Parts, spec.Parts)
 	}
 	out.Owner = spec.Owner.Clone()
+	out.Setup.LeftOut = slices.Clone(spec.Setup.LeftOut)
 	return out
 }
 

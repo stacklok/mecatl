@@ -49,6 +49,17 @@ import (
 // #1).
 type FireFunc func(ctx context.Context, sched port.Schedule, now time.Time) (port.ScheduleFire, error)
 
+// manualFireKey marks the context FireNow hands the FireFunc.
+type manualFireKey struct{}
+
+// ManualFire reports whether the fire whose FireFunc received ctx was started
+// by hand, through FireNow, rather than by its schedule's timer. Both take
+// the same path; the identity broker records which.
+func ManualFire(ctx context.Context) bool {
+	manual, _ := ctx.Value(manualFireKey{}).(bool)
+	return manual
+}
+
 // ErrFireNowOverlap is returned by FireNow when the schedule's singleton
 // overlap check found a prior fire still running (its session lease is held by
 // any replica). The fire was SKIPPED, not claimed — the caller (composition's
@@ -1127,6 +1138,7 @@ func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now 
 			FiredAt:      now,
 			Stop:         session.StopError,
 			Err:          fireErr.Error(),
+			Authority:    fire.Authority,
 		}
 		s.diag.Log(ctx, port.LevelWarn, "scheduler: fire failed",
 			"schedule", claimed.Spec.Name, "err", fireErr.Error())
@@ -1306,7 +1318,7 @@ func (s *Scheduler) FireNow(ctx context.Context, name string, now time.Time) (po
 		return port.ScheduleFire{}, err
 	}
 	// fireClaimed retains the manual admission through recording and delivery.
-	return s.fireClaimed(ctx, claimed, now)
+	return s.fireClaimed(context.WithValue(ctx, manualFireKey{}, true), claimed, now)
 }
 
 // computeNextFire returns the next fire instant strictly after `now` for the

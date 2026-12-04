@@ -571,6 +571,10 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 				SourceJTI: "jti-setup",
 			},
 		}
+		if setupID == "" {
+			// A run's open names what started it; a setup's names nothing.
+			rec.Schedule.Trigger = ib.ScheduleTriggerManual
+		}
 		ev, err := auditsink.Event(rec, origin)
 		if err != nil {
 			t.Fatal(err)
@@ -584,6 +588,11 @@ func TestScheduledOpenCarriesItsConsentFacts(t *testing.T) {
 		want := []string{"schedule_id", "setup", "owner_iss", "owner_id", "definition", "ceiling", "tool_list", "horizon", "grant_record", "source_jti"}
 		if setupID != "" {
 			want = append(want, "setup_id")
+		} else {
+			want = append(want, "trigger")
+			if data.Schedule["trigger"] != "manual" {
+				t.Errorf("trigger %v, want manual", data.Schedule["trigger"])
+			}
 		}
 		if got := slices.Sorted(maps.Keys(data.Schedule)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("schedule keys %v, want %v", got, want)

@@ -109,6 +109,12 @@ func (s *brokerSession) scheduleConsent() *ScheduleConsent {
 // Shortcut: a child grant the broker discards, from a mismatched echo, a refused open, or an open whose record is not accepted, is not revoked at AS-1; removed by #2568 (refresh-token revocation).
 func (b *Broker) openSchedule(ctx context.Context, workload Workload, s *brokerSession, req OpenSessionRequest, rec *SessionOpenRecord) (*brokerSession, *heldGrant, error) {
 	t := b.sessions
+	// Every outcome records what started the run.
+	defer func() {
+		if rec.Schedule != nil {
+			rec.Schedule.Trigger = req.Trigger
+		}
+	}()
 	rec.Schedule = &ScheduleConsent{ScheduleID: req.ScheduleID, SetupID: req.SetupID}
 	if s != nil {
 		// A run repeating its open after the schedule changed would run the

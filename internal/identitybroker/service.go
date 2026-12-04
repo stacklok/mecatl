@@ -454,7 +454,24 @@ type OpenSessionRequest struct {
 	// one whatever the digest. It is zero for a setup's session, whose setup
 	// carries its own.
 	Digest ScheduleDigest
+	// Trigger is what started a scheduled run: its schedule's timer, or a
+	// manual fire such as a retry. Both open through the same checks; the
+	// open records which (ScheduleConsent.Trigger). Only a run's open
+	// carries one, and it may leave it unset.
+	Trigger ScheduleTrigger
 }
+
+// ScheduleTrigger is what started a scheduled run.
+type ScheduleTrigger string
+
+// The triggers of a scheduled run.
+const (
+	// ScheduleTriggerTimer is a run its schedule's timer started.
+	ScheduleTriggerTimer ScheduleTrigger = "timer"
+	// ScheduleTriggerManual is a run started by hand, such as a fire-now
+	// request.
+	ScheduleTriggerManual ScheduleTrigger = "manual"
+)
 
 // ScheduleDigest is mecak8s's digest of the schedule fields that decide what
 // a run does (credentials-and-lifecycle.md, "Schedule setup"). The broker
@@ -500,6 +517,13 @@ func (r OpenSessionRequest) Validate() error {
 		if err := r.Digest.validate(); err != nil {
 			return err
 		}
+	}
+	switch {
+	case r.Trigger == "":
+	case r.ScheduleID == "" || r.SetupID != "":
+		return invalid("only a scheduled run's open carries a trigger")
+	case r.Trigger != ScheduleTriggerTimer && r.Trigger != ScheduleTriggerManual:
+		return invalid("a scheduled run's trigger must be timer or manual")
 	}
 	if r.SetupID != "" {
 		switch {

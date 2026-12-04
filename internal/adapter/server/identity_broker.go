@@ -157,6 +157,15 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 		return identitybroker.Session{}, false, s.identityBrokerFailure(ctx, "find", host, "", err)
 	}
 	matched := found && open.Incarnation == incarnation && open.Owner == owner
+	req := identitybroker.OpenSessionRequest{HostSessionID: host, Incarnation: incarnation, Owner: owner}
+	// A scheduled run opens from its schedule, and only a session opened
+	// from that schedule is its own.
+	run, err := s.scheduledRunFor(sess)
+	if err != nil {
+		return identitybroker.Session{}, false, err
+	}
+	run.request(&req)
+	matched = matched && run.owns(open)
 	var token identitybroker.Token
 	if mayPresent {
 		token = takeRequestAccessToken(ctx)
@@ -165,6 +174,9 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 		token = identitybroker.Token{} // taken, not presented: discarded
 	}
 	if matched && token.IsZero() {
+		if err := run.admit(ctx, open, owner); err != nil {
+			return identitybroker.Session{}, false, err
+		}
 		return open, false, nil
 	}
 	if found && open.Incarnation != incarnation && open.Owner == owner {
@@ -181,9 +193,10 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 	// pairing bug that fails the open. This open runs for a saved session, which
 	// owns its ID; a create naming an explicit ID that another owner's broker
 	// session holds is refused before saving (preOpenIdentityBrokerSession).
-	opened, err := broker.OpenSession(ctx, identitybroker.OpenSessionRequest{HostSessionID: host, Incarnation: incarnation, Owner: owner, AccessToken: token})
+	req.AccessToken = token
+	opened, err := broker.OpenSession(ctx, req)
 	if err != nil {
-		err = s.openFailure(ctx, host, owner, err)
+		err = s.sessionOpenFailure(ctx, run, host, owner, err)
 		if errors.Is(err, errBrokerSessionClosedAfterToken) {
 			return identitybroker.Session{}, false, s.closedOpenFailure(ctx, sess)
 		}
@@ -192,6 +205,9 @@ func (s *Service) openIdentityBrokerSessionOnce(ctx context.Context, sess *sessi
 			// happened"; an open that presented no token cannot mean that.
 			err = fmt.Errorf("%w: identity broker refused an access token this open did not present", ErrInternal)
 		}
+		return identitybroker.Session{}, false, err
+	}
+	if err := run.admit(ctx, opened, owner); err != nil {
 		return identitybroker.Session{}, false, err
 	}
 	s.openRecordRefusals.succeeded(owner)
@@ -444,6 +460,11 @@ func (s *Service) openSavedIdentityBrokerSession(ctx context.Context, id session
 		}
 		return err
 	}
+	if sess.Kind == session.SessionKindScheduled {
+		// A scheduled run's broker session opens at its run's entry, where a
+		// refusal ends the fire, so a refused open is not tried twice.
+		return nil
+	}
 	err = s.openIdentityBrokerSession(ctx, sess)
 	if errors.Is(err, ErrSessionLeasedElsewhere) || errors.Is(err, ErrUnavailable) {
 		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "identity broker registration refused: the session's lease was lost or the server is closing", "session", string(id))
@@ -624,6 +645,8 @@ func (s *Service) closeIdentityBrokerSession(ctx context.Context, sess *session.
 //     answer in time, so the client can retry;
 //   - ErrInternal otherwise.
 //
+// A schedule setup's begin and completion (calls "begin schedule setup" and
+// "complete schedule setup") map the same reasons; see scheduleSetupFailure.
 // Every other call maps to the caller's cancellation,
 // ErrIdentityBrokerUnavailable, or ErrInternal, whatever its reason.
 //
@@ -648,13 +671,14 @@ func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerS
 	}
 	s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "identity broker call failed",
 		"call", call, "session", host, "broker_session", brokerSession, "code", string(code), "reason", string(reason))
-	// The reasons map to client outcomes only for the session open, which this
-	// change owns; other calls, registration among them (#2552), keep the
-	// unavailable-or-internal mapping below.
+	// The reasons map to client outcomes only for the calls that convert the
+	// request's token, session open and schedule setup; other calls,
+	// registration among them (#2552), keep the unavailable-or-internal
+	// mapping below.
 	// The client sees each error's text, so it is fixed: the call and the
 	// broker's reason and code are in the diagnostics record above.
 	switch {
-	case call != "open":
+	case call != "open" && call != "begin schedule setup" && call != "complete schedule setup":
 	case reason == identitybroker.ReasonTokenUsed, reason == identitybroker.ReasonSubjectInvalid,
 		reason == identitybroker.ReasonRecordNotAccepted && code == identitybroker.CodeUnauthenticated:
 		// The last is an open that converted the token but whose record the
