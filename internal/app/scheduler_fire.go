@@ -131,6 +131,21 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 			return err
 		}
 
+		// The run opens its identity broker session from the schedule as
+		// claimed, which is what it runs, so a fire that races an edit runs
+		// the old schedule on its own grant or not at all. Its fire record
+		// says what the run acted on, or why it did not start.
+		scheduledRun, err := svc.BeginScheduledRun(session.SessionID(fireID), sched, scheduler.ManualFire(ctx))
+		failed := func(sessID string, err error) (port.ScheduleFire, error) {
+			fire := fireFailed(sched, now, sessID, err)
+			fire.Authority = scheduledRun.Authority()
+			return fire, err
+		}
+		if err != nil {
+			return failed("", err)
+		}
+		defer scheduledRun.End()
+
 		placement, err := svc.ScheduleFirePlacement(runCtx, sched.Spec, session.SessionID(fireID))
 		if err != nil {
 			err = deadlineLapsed("placement", err)
@@ -206,7 +221,7 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 		if err != nil {
 			// The run never started, so it stays a failed fire.
 			err = deadlineLapsed("run admission", err)
-			return fireFailed(sched, now, string(sess.ID), err), err
+			return failed(string(sess.ID), err)
 		}
 		// Publish the real session only after run admission holds its lease.
 		// A pending claim has no lease oracle and must remain fail-closed.
@@ -300,6 +315,7 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 			Deadline:     deadline,
 			Stop:         stop,
 			Err:          runErr,
+			Authority:    scheduledRun.Authority(),
 		}, nil
 	}
 }

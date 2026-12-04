@@ -291,6 +291,9 @@ type ScheduleConsent struct {
 	// converted from, which joins the session to AS-1's conversion record;
 	// empty when the session was opened from no grant.
 	SourceJTI string
+	// Trigger is what started a run, as mecak8s reported it; empty for a
+	// setup's session, or when mecak8s reported none.
+	Trigger ScheduleTrigger
 }
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:

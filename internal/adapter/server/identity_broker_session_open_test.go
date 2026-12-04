@@ -524,10 +524,10 @@ func TestIdentityBrokerOpenOfAClosedHostSession(t *testing.T) {
 	})
 
 	t.Run("a scheduled run ended and the session is kept", func(t *testing.T) {
-		f := newSessionOpenFixture(t, mockllm.New(mockllm.TextTurn("must not run")))
-		sess, err := f.svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
-			server.WithSessionID("fire-3"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""))
-		if err != nil {
+		f := newSessionOpenFixture(t, mockllm.New(mockllm.TextTurn("the fire's run"), mockllm.TextTurn("must not run")))
+		beginScheduledRun(t, f.svc, "fire-3", nightly, false)
+		sess := createScheduledSession(t.Context(), t, f.svc, "fire-3")
+		if err := runScheduled(t.Context(), f.svc, sess.ID); err != nil {
 			t.Fatal(err)
 		}
 		wantBrokerSession(t, f.broker, sess)

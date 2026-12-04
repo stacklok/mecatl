@@ -297,6 +297,37 @@ func TestScheduledRunWithoutAGrantOpensWithoutOne(t *testing.T) {
 	}
 }
 
+// TestScheduledRunOpenRecordsItsTrigger: a run's open records what started
+// the run, a timer or a manual fire, whether it opens from the grant, opens
+// without one, or is refused; a run of either takes the same checks.
+func TestScheduledRunOpenRecordsItsTrigger(t *testing.T) {
+	open := func(f *scheduleFixture, host string, digest identitybroker.ScheduleDigest, trigger identitybroker.ScheduleTrigger) (identitybroker.SessionOpenRecord, error) {
+		_, err := f.b.OpenSession(context.Background(), testWorkload, identitybroker.OpenSessionRequest{
+			HostSessionID: host, Incarnation: runIncarnation, Owner: f.owner(identityharness.Alice),
+			ScheduleID: testSchedule, Digest: digest, Trigger: trigger,
+		})
+		opens := f.sink.Opens()
+		return opens[len(opens)-1], err
+	}
+	for _, trigger := range []identitybroker.ScheduleTrigger{identitybroker.ScheduleTriggerTimer, identitybroker.ScheduleTriggerManual} {
+		t.Run(string(trigger), func(t *testing.T) {
+			f := newScheduleFixture(t)
+			if rec, err := open(f, "fire-without-grant", testDigest, trigger); err != nil || rec.Kind != identitybroker.OpenScheduleNoGrant || rec.Schedule.Trigger != trigger {
+				t.Fatalf("open without a grant = %v, record %+v (schedule %+v); want it recording the %s trigger", err, rec, rec.Schedule, trigger)
+			}
+			f.setUp(t, identityharness.Alice, time.Now().Add(time.Hour))
+			if rec, err := open(f, "fire-granted", testDigest, trigger); err != nil || rec.Kind != identitybroker.OpenSchedule || rec.Schedule.Trigger != trigger {
+				t.Fatalf("open from the grant = %v, record %+v (schedule %+v); want it recording the %s trigger", err, rec, rec.Schedule, trigger)
+			}
+			rec, err := open(f, "fire-edited", editedDigest, trigger)
+			wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
+			if rec.Schedule == nil || rec.Schedule.Trigger != trigger {
+				t.Fatalf("refusal record %+v (schedule %+v), want it recording the %s trigger", rec, rec.Schedule, trigger)
+			}
+		})
+	}
+}
+
 // TestScheduledRunOpenResendsALostExchange: a lost exchange response is
 // resent once with a new client assertion; the first child is orphaned.
 func TestScheduledRunOpenResendsALostExchange(t *testing.T) {
@@ -732,6 +763,14 @@ func TestOpenSessionScheduleRequestValidation(t *testing.T) {
 		"a digest without a value":   func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = "" },
 		"a spaced digest":            func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = "sha256 abc" },
 		"an overlong digest":         func(r *identitybroker.OpenSessionRequest) { r.Digest.Value = strings.Repeat("a", 257) },
+		"an unknown trigger":         func(r *identitybroker.OpenSessionRequest) { r.Trigger = "cron" },
+		"a trigger without a schedule": func(r *identitybroker.OpenSessionRequest) {
+			r.ScheduleID, r.Digest, r.Trigger = "", identitybroker.ScheduleDigest{}, identitybroker.ScheduleTriggerTimer
+		},
+		"a setup with a trigger": func(r *identitybroker.OpenSessionRequest) {
+			r.HostSessionID, r.Incarnation, r.SetupID, r.Digest = "", "", "su_1", identitybroker.ScheduleDigest{}
+			r.Trigger = identitybroker.ScheduleTriggerManual
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := valid
@@ -748,6 +787,13 @@ func TestOpenSessionScheduleRequestValidation(t *testing.T) {
 	}
 	if err := setup.Validate(); err != nil {
 		t.Fatalf("Validate(setup) = %v", err)
+	}
+	for _, trigger := range []identitybroker.ScheduleTrigger{identitybroker.ScheduleTriggerTimer, identitybroker.ScheduleTriggerManual} {
+		r := valid
+		r.Trigger = trigger
+		if err := r.Validate(); err != nil {
+			t.Fatalf("Validate(run started by %s) = %v", trigger, err)
+		}
 	}
 	// A run of a schedule mecak8s holds no digest for carries none.
 	valid.Digest = identitybroker.ScheduleDigest{}

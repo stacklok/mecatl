@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +26,13 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
+	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -825,11 +828,15 @@ type countingIdentityBroker struct {
 	identitybroker.Service
 	mu            sync.Mutex
 	opens, closes int
+	triggers      []identitybroker.ScheduleTrigger
+	hosts         []string
 }
 
 func (b *countingIdentityBroker) OpenSession(ctx context.Context, req identitybroker.OpenSessionRequest) (identitybroker.Session, error) {
 	b.mu.Lock()
 	b.opens++
+	b.triggers = append(b.triggers, req.Trigger)
+	b.hosts = append(b.hosts, req.HostSessionID)
 	b.mu.Unlock()
 	return b.Service.OpenSession(ctx, req)
 }
@@ -841,7 +848,13 @@ func (b *countingIdentityBroker) CloseSession(ctx context.Context, req identityb
 	return b.Service.CloseSession(ctx, req)
 }
 
-func TestScheduledFireClosesItsBrokerSessionWhenTheRunEnds(t *testing.T) {
+// newBrokeredFireService returns a Service with the real identity broker,
+// behind a counting broker, schedule grants on, llm as its model, and
+// asking in its catalog, each under a configured Ask rule; the fire function
+// the scheduler would call for its schedules; and the event log its runs
+// record to.
+func newBrokeredFireService(t *testing.T, llm *mockllm.Provider, asking ...tool.Tool) (*server.Service, *countingIdentityBroker, scheduler.FireFunc, port.EventLog) {
+	t.Helper()
 	store, err := jsonlstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -851,41 +864,226 @@ func TestScheduledFireClosesItsBrokerSessionWhenTheRunEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	broker := &countingIdentityBroker{Service: identitybroker.NewInProcess(identitybroker.UnverifiedAuthenticator{Name: identityBrokerWorkload}, ib.core)}
-	llm := mockllm.New(mockllm.TextTurn("fire done"))
+	catalog, rules := tool.NewCatalog(), permpolicy.AllowAllFloorRules()
+	for _, tl := range asking {
+		if err := catalog.Register(tl); err != nil {
+			t.Fatal(err)
+		}
+		rules = append(rules, governance.Rule{Scope: governance.ScopeSharedProject, Tool: tl.Spec().Name, Effect: governance.Ask})
+	}
 	engine := agent.NewEngine(agent.Deps{
-		LLM: llm, Catalog: tool.NewCatalog(), Model: "test-model", Store: store,
-		Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
+		LLM: llm, Catalog: catalog, Model: "test-model", Store: store,
+		Policy: permpolicy.NewPolicy(rules, nil),
 	})
 	svc, err := newTestServerService(server.Config{
 		Engine: engine, Store: store, Now: time.Now, DefaultCapabilities: llm.Capabilities(),
 		EventLog: store, Diagnostics: port.NopDiagnostics{}, IdentityBroker: broker, IdentityDefinitions: definitionRefs(ib.definitions),
+		// Schedule grants on, as build wires them for a broker that issues
+		// them, so the fire's run opens from its schedule.
+		ScheduleSetup: server.ScheduleSetupConfig{Enabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return svc, broker, makeFireFunc(svc, store.ScheduleStore(), defaultFireTimeout, nil), store
+}
+
+func TestScheduledFireClosesItsBrokerSessionWhenTheRunEnds(t *testing.T) {
+	_, broker, fire, _ := newBrokeredFireService(t, mockllm.New(mockllm.TextTurn("fire done")))
 	owner := alicePrincipal
 	sched := port.Schedule{Spec: port.ScheduleSpec{
 		Name: "owned-fire", Prompt: "say hi", Mode: session.ModePlan, Owner: &owner,
 		EnvironmentRef: session.EnvironmentRef{Kind: session.EnvKindLocal, ID: t.TempDir(), Revision: "in-tree-v1"},
 		PlacementScope: "legacy-local",
 	}}
-	fire := makeFireFunc(svc, store.ScheduleStore(), defaultFireTimeout, nil)
 	rec, err := fire(syscaller.Context(context.Background(), syscaller.RootScheduler), sched, time.Now())
 	if err != nil {
 		t.Fatalf("fire: %v", err)
 	}
-	if rec.Stop != session.StopEndTurn {
-		t.Fatalf("fire stop = %q, want %q", rec.Stop, session.StopEndTurn)
+	// A schedule never set up runs without a grant, and its fire record says
+	// so.
+	if rec.Stop != session.StopEndTurn || rec.Authority != port.FireAuthorityNoGrant {
+		t.Fatalf("fire = %+v, want a run to its end without a grant", rec)
 	}
 	broker.mu.Lock()
-	opens, closes := broker.opens, broker.closes
+	opens, closes, triggers := broker.opens, broker.closes, broker.triggers
 	broker.mu.Unlock()
 	if opens != 1 || closes != 1 {
 		t.Fatalf("broker sessions opened %d and closed %d, want one of each", opens, closes)
 	}
+	// The scheduler's own fire, on a context FireNow did not mark, opens as
+	// its timer started it.
+	if len(triggers) != 1 || triggers[0] != identitybroker.ScheduleTriggerTimer {
+		t.Fatalf("the fire's open named triggers %q, want [timer]", triggers)
+	}
 	if _, open, err := broker.FindSession(t.Context(), identitybroker.FindSessionRequest{RootHostSessionID: string(rec.SessionID)}); err != nil || open {
 		t.Fatalf("after the fire, FindSession = %v, %v; want none open", open, err)
 	}
+}
+
+// TestScheduledFireOfADeletedScheduleEnds runs the real fire function on a
+// schedule the scheduler claimed before its owner deleted it. Deleting
+// marked the schedule ended at the broker, so the run does not start, its
+// fire record says the schedule ended, and the model is never called.
+func TestScheduledFireOfADeletedScheduleEnds(t *testing.T) {
+	llm := mockllm.New(mockllm.TextTurn("must not run"))
+	svc, broker, fire, _ := newBrokeredFireService(t, llm)
+	ctx := session.WithPrincipal(t.Context(), &alicePrincipal)
+	// Created as a client creates one: the deployment binds its placement.
+	spec := ownedScheduleSpec("doomed", "")
+	spec.EnvironmentRef, spec.PlacementScope = session.EnvironmentRef{}, ""
+	claimed, err := svc.CreateSchedule(ctx, spec)
+	if err != nil {
+		t.Fatalf("CreateSchedule: %v", err)
+	}
+	if err := svc.DeleteSchedule(ctx, "doomed"); err != nil {
+		t.Fatalf("DeleteSchedule: %v", err)
+	}
+	rec, err := fire(syscaller.Context(context.Background(), syscaller.RootScheduler), claimed, time.Now())
+	if !errors.Is(err, server.ErrScheduleEnded) || rec.Authority != port.FireAuthorityScheduleEnded || rec.Stop != session.StopError {
+		t.Fatalf("fire of the deleted schedule = %+v, %v; want a failed fire, schedule_ended", rec, err)
+	}
+	broker.mu.Lock()
+	opens := broker.opens
+	broker.mu.Unlock()
+	if opens != 1 {
+		t.Fatalf("the fire opened %d broker sessions, want its one refused open", opens)
+	}
+	if n := llm.Calls(); n != 0 {
+		t.Fatalf("the model was called %d times, want none", n)
+	}
+}
+
+// noteTool is a tool that writes, which the operator's policy asks for.
+type noteTool struct{ ran atomic.Int32 }
+
+func (*noteTool) Spec() tool.ToolSpec {
+	return tool.ToolSpec{Name: "Note", Description: "Writes a note.", Schema: json.RawMessage(`{"type":"object"}`)}
+}
+
+func (*noteTool) ReadOnly() bool { return false }
+
+func (n *noteTool) Execute(_ context.Context, in session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
+	n.ran.Add(1)
+	return session.ToolResult{CallID: in.ID, Content: "noted"}, nil
+}
+
+// awaitFireAsk waits for the fire's run, the first broker session opened,
+// to ask for approval, and returns its session and the ask's event.
+func awaitFireAsk(t *testing.T, broker *countingIdentityBroker, events port.EventLog) (session.SessionID, session.Event) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		broker.mu.Lock()
+		hosts := slices.Clone(broker.hosts)
+		broker.mu.Unlock()
+		if len(hosts) == 0 {
+			continue
+		}
+		id := session.SessionID(hosts[0])
+		for ev, err := range events.Read(t.Context(), id) {
+			if err != nil {
+				t.Fatalf("read the fire's events: %v", err)
+			}
+			if ev.Type == session.EvPermissionAsk && ev.Ask != nil {
+				return id, ev
+			}
+		}
+	}
+	t.Fatal("the fire's run never asked for approval")
+	return "", session.Event{}
+}
+
+// TestScheduledFireAsksItsOwner pins where a scheduled plan-mode run's
+// approval ask lives: inside its fire, where the schedule's owner can answer
+// it. A fire nobody answers times out without leaving its session awaiting,
+// so a later answer cannot resume the run outside its fire.
+func TestScheduledFireAsksItsOwner(t *testing.T) {
+	ownerCtx := session.WithPrincipal(context.Background(), &alicePrincipal)
+	schedule := func(t *testing.T, timeout time.Duration) port.Schedule {
+		owner := alicePrincipal
+		return port.Schedule{Spec: port.ScheduleSpec{
+			Name: "asking", Prompt: "write a note", Mode: session.ModePlan, Owner: &owner, FireTimeout: timeout,
+			EnvironmentRef: session.EnvironmentRef{Kind: session.EnvKindLocal, ID: t.TempDir(), Revision: "in-tree-v1"},
+			PlacementScope: "legacy-local",
+		}}
+	}
+	type fired struct {
+		rec port.ScheduleFire
+		err error
+	}
+	// start runs the fire in the background. A test that fails before the
+	// fire ends cancels it and waits for it, so it never outlives the test's
+	// stores.
+	start := func(t *testing.T, fire scheduler.FireFunc, sched port.Schedule) <-chan fired {
+		ctx, cancel := context.WithCancel(syscaller.Context(context.Background(), syscaller.RootScheduler))
+		done, finished := make(chan fired, 1), make(chan struct{})
+		go func() {
+			defer close(finished)
+			rec, err := fire(ctx, sched, time.Now())
+			done <- fired{rec, err}
+		}()
+		t.Cleanup(func() {
+			cancel()
+			<-finished
+		})
+		return done
+	}
+	wait := func(t *testing.T, done <-chan fired) fired {
+		t.Helper()
+		select {
+		case got := <-done:
+			return got
+		case <-time.After(20 * time.Second):
+			t.Fatal("the fire did not end")
+			return fired{}
+		}
+	}
+	turns := func() *mockllm.Provider {
+		return mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("n1", "Note", json.RawMessage(`{}`))), mockllm.TextTurn("noted"))
+	}
+
+	t.Run("the owner answers during the fire", func(t *testing.T) {
+		note := &noteTool{}
+		svc, broker, fire, events := newBrokeredFireService(t, turns(), note)
+		done := start(t, fire, schedule(t, 10*time.Second))
+		id, ask := awaitFireAsk(t, broker, events)
+		if _, err := svc.ResolveRunAsk(ownerCtx, id, ask.RunID, ask.Ask.AskID, session.VerdictAllowOnce); err != nil {
+			t.Fatalf("the owner's answer during the fire: %v", err)
+		}
+		got := wait(t, done)
+		if got.err != nil || got.rec.Stop != session.StopEndTurn || note.ran.Load() != 1 {
+			t.Fatalf("fire = %+v, %v, the tool ran %d times; want the approved call run and the fire ended", got.rec, got.err, note.ran.Load())
+		}
+	})
+
+	t.Run("a fire nobody answers times out", func(t *testing.T) {
+		note := &noteTool{}
+		svc, broker, fire, events := newBrokeredFireService(t, turns(), note)
+		done := start(t, fire, schedule(t, time.Second))
+		id, ask := awaitFireAsk(t, broker, events)
+		got := wait(t, done)
+		if got.rec.Stop != session.StopTimeout {
+			t.Fatalf("fire = %+v, %v; want it timed out", got.rec, got.err)
+		}
+		sess, err := svc.GetSession(ownerCtx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, awaiting := sess.PendingAsk(); awaiting || sess.State == session.StateAwaiting {
+			t.Fatalf("after the fire, its session is %s; want it not awaiting", sess.State)
+		}
+		broker.mu.Lock()
+		opens := broker.opens
+		broker.mu.Unlock()
+		if _, err := svc.ResolveRunAsk(ownerCtx, id, ask.RunID, ask.Ask.AskID, session.VerdictAllowOnce); err == nil {
+			t.Fatal("an answer after the fire resumed its run")
+		}
+		broker.mu.Lock()
+		defer broker.mu.Unlock()
+		if broker.opens != opens || note.ran.Load() != 0 {
+			t.Fatalf("the late answer opened %d broker sessions and ran the tool %d times, want neither", broker.opens-opens, note.ran.Load())
+		}
+	})
 }
 
 // builtinMainRef is the reference of the built-in main definition the broker

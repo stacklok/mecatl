@@ -238,7 +238,13 @@ func TestClosingASessionDropsItsHeldCredential(t *testing.T) {
 
 func TestEndingAScheduledRunDropsItsHeldCredential(t *testing.T) {
 	svc, sess := newRegisteringService(t)
+	svc.cfg.ScheduleSetup.Enabled = true // scheduled runs open from their schedule
 	sess.Kind = session.SessionKindScheduled
+	run, err := svc.BeginScheduledRun(sess.ID, port.Schedule{Spec: port.ScheduleSpec{Name: "nightly", Prompt: "summarize", CreatedAt: time.Unix(1_700_000_000, 0)}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.End()
 	if err := svc.openIdentityBrokerSession(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}

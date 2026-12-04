@@ -437,7 +437,7 @@ func (b *Broker) refuseOpen(rec *SessionOpenRecord, s *brokerSession, err error)
 	// recorded with the grant record it ended.
 	rec.Kind, rec.User, rec.UserRecord, rec.HardExpiry, rec.Replaced = "", nil, "", time.Time{}, nil
 	if c := rec.Schedule; c != nil {
-		rec.Schedule = &ScheduleConsent{ScheduleID: c.ScheduleID, SetupID: c.SetupID}
+		rec.Schedule = &ScheduleConsent{ScheduleID: c.ScheduleID, SetupID: c.SetupID, Trigger: c.Trigger}
 		if c.GrantRecord != "" {
 			rec.Schedule.Owner, rec.Schedule.GrantRecord = c.Owner, c.GrantRecord
 		}

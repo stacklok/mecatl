@@ -203,6 +203,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		"ResolveApprovalRun",
 		"ResolveScopedRunAsk",
 		"AdmittedModes",
+		"BeginScheduledRun",
 		"BindPlacement",
 		"CanProcessSchedule",
 		"Cancel",
