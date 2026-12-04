@@ -654,10 +654,10 @@ func (s *Service) closeIdentityBrokerSession(ctx context.Context, sess *session.
 // every such open runs before the request changes anything, so the tagged 401
 // keeps its "nothing happened" meaning. brokerSession is the broker session
 // involved, or empty when none is known yet.
-func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerSession string, err error) error {
+func (s *Service) identityBrokerFailure(ctx context.Context, call brokerCall, host, brokerSession string, err error) error {
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelInfo, "identity broker call cancelled by the caller",
-			"call", call, "session", host, "broker_session", brokerSession)
+			"call", string(call), "session", host, "broker_session", brokerSession)
 		return fmt.Errorf("identity broker %s: %w", call, ctx.Err())
 	}
 	code := identitybroker.CodeInternal
@@ -670,7 +670,7 @@ func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerS
 		code = identitybroker.CodeUnavailable
 	}
 	s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "identity broker call failed",
-		"call", call, "session", host, "broker_session", brokerSession, "code", string(code), "reason", string(reason))
+		"call", string(call), "session", host, "broker_session", brokerSession, "code", string(code), "reason", string(reason))
 	// The reasons map to client outcomes only for the calls that convert the
 	// request's token, session open and schedule setup; other calls,
 	// registration among them (#2552), keep the unavailable-or-internal
@@ -678,9 +678,9 @@ func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerS
 	// The client sees each error's text, so it is fixed: the call and the
 	// broker's reason and code are in the diagnostics record above.
 	switch {
-	case call != "open" && call != "begin schedule setup" && call != "complete schedule setup":
+	case !call.convertsToken():
 	case reason == identitybroker.ReasonTokenUsed, reason == identitybroker.ReasonSubjectInvalid,
-		reason == identitybroker.ReasonRecordNotAccepted && code == identitybroker.CodeUnauthenticated:
+		unrecordedConversion(code, reason):
 		// The last is an open that converted the token but whose record the
 		// broker's audit sink did not accept: the token is spent, so the
 		// client refreshes it, as for token_used.
@@ -702,6 +702,31 @@ func (s *Service) identityBrokerFailure(ctx context.Context, call, host, brokerS
 	return fmt.Errorf("%w: identity broker call failed", ErrInternal)
 }
 
+// brokerCall names an identity broker call in diagnostics and in the error
+// text the client sees. The calls below are the ones that convert the
+// request's token; identityBrokerFailure maps the broker's reasons to client
+// outcomes for them only.
+type brokerCall string
+
+const (
+	callOpen                  brokerCall = "open"
+	callBeginScheduleSetup    brokerCall = "begin schedule setup"
+	callCompleteScheduleSetup brokerCall = "complete schedule setup"
+)
+
+// convertsToken reports whether c converts the request's token.
+func (c brokerCall) convertsToken() bool {
+	return c == callOpen || c == callBeginScheduleSetup || c == callCompleteScheduleSetup
+}
+
+// unrecordedConversion reports whether a broker error says a call converted
+// the request's token but the broker's audit sink did not accept the record.
+// The token is spent, and a repeat of this within openRecordRefusalWindow
+// counts toward the caller's window of refusals (openRecordRefusals).
+func unrecordedConversion(code identitybroker.Code, reason identitybroker.Reason) bool {
+	return reason == identitybroker.ReasonRecordNotAccepted && code == identitybroker.CodeUnauthenticated
+}
+
 // openRecordRefusalWindow is how recent a caller's previous refused open must
 // be for its repeated record_not_accepted to fail as unavailable
 // (credentials-and-lifecycle.md step (3)).
@@ -716,10 +741,9 @@ const openRecordRefusalWindow = time.Minute
 // fresh token after another. The rule keys on the caller alone because a
 // create, fork, or clear opens a new host session on every attempt.
 func (s *Service) openFailure(ctx context.Context, host string, owner identitybroker.Owner, err error) error {
-	mapped := s.identityBrokerFailure(ctx, "open", host, "", err)
+	mapped := s.identityBrokerFailure(ctx, callOpen, host, "", err)
 	var brokerErr *identitybroker.Error
-	if errors.As(err, &brokerErr) && brokerErr.Reason == identitybroker.ReasonRecordNotAccepted &&
-		brokerErr.Code == identitybroker.CodeUnauthenticated &&
+	if errors.As(err, &brokerErr) && unrecordedConversion(brokerErr.Code, brokerErr.Reason) &&
 		s.openRecordRefusals.refused(owner, s.cfg.Now()) {
 		return fmt.Errorf("%w: the identity broker could not record the session open", ErrIdentityBrokerUnavailable)
 	}
