@@ -53,7 +53,7 @@ type ScheduledRun struct {
 	// (MissingTools).
 	missing []string
 	// lapse is the lapse a gateway call found during the run, which ended it
-	// as needing owner action (Lapse); nil while none has.
+	// as needing owner action (Lapse, Ending); nil while none has.
 	lapse error
 }
 
@@ -108,11 +108,24 @@ func (r *ScheduledRun) End() {
 
 // Authority reports what the run acted on at the identity broker, or why it
 // did not start, for its fire record: empty until its broker session opened
-// or was refused, and without an identity broker.
+// or was refused, and without an identity broker. It does not change once
+// the run starts; Ending reports a run that started and ended early.
 func (r *ScheduledRun) Authority() port.FireAuthority {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.authority
+}
+
+// Ending reports why the run, once started, ended early, for its fire
+// record: port.FireEndingNeedsOwnerAction after a gateway call found a lapse
+// its schedule's owner must fix, and empty otherwise.
+func (r *ScheduledRun) Ending() port.FireEnding {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lapse != nil {
+		return port.FireEndingNeedsOwnerAction
+	}
+	return ""
 }
 
 // scheduleGrantsOn reports that this deployment can issue schedule grants,

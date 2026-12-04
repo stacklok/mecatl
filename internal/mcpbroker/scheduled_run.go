@@ -56,12 +56,12 @@ type ScheduledRunCatalogue struct {
 	missingTools []string
 }
 
-// NewScheduledRunCatalogue checks tools as NewWorkspaceCatalogue does, takes
-// their names from one read of each specification, and records
-// missingTools, the tools setup recorded that the listing lacked, each as
-// "<server>.<tool>", sorted.
+// NewScheduledRunCatalogue checks tools as NewWorkspaceCatalogue does,
+// failing with ErrInvalidScheduledRunCatalogue, takes their names from one
+// read of each specification, and records missingTools, the tools setup
+// recorded that the listing lacked, each as "<server>.<tool>", sorted.
 func NewScheduledRunCatalogue(tools []tool.Tool, missingTools []string) (ScheduledRunCatalogue, error) {
-	_, names, err := catalogueSpecs(tools)
+	_, names, err := catalogueSpecs(tools, ErrInvalidScheduledRunCatalogue)
 	if err != nil {
 		return ScheduledRunCatalogue{}, err
 	}

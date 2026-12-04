@@ -15,6 +15,9 @@ import (
 // each listing to the main agent of root, the setup's listing session, in
 // run, the run mecak8s started for the setup. It returns the real tools each
 // server listed, by their names on the server and without its sign-in tool.
+// A tool whose name a session's catalogue would refuse
+// (validDiscoveredToolName) is not recorded, as a scheduled run's listing
+// does not offer it.
 //
 // A server that lists no tools, or only its sign-in tool, or whose listing
 // AS-2 refuses with subject_unknown or consent_required, is left out of the
@@ -48,7 +51,7 @@ func (r *Runtime) ListScheduleSetupTools(ctx context.Context, root string, run a
 		}
 		var names []string
 		for _, t := range tools {
-			if !t.SignIn {
+			if !t.SignIn && validDiscoveredToolName(t.Name) {
 				names = append(names, t.Name)
 			}
 		}

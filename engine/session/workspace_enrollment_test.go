@@ -518,6 +518,8 @@ func TestAdoptBrokerCatalogueRejectsAtomically(t *testing.T) {
 		{"duplicate tool", nil, []string{"Read", "Read"}},
 		{"control in tool", nil, []string{"bad\nname"}},
 		{"running session", func(_ *testing.T, s *Session) { s.State = StateRunning }, []string{"replacement"}},
+		{"pending permission ask", func(_ *testing.T, s *Session) { s.pending = &PendingAsk{AskID: "ask"} }, []string{"replacement"}},
+		{"pending external authorization", func(_ *testing.T, s *Session) { s.pendingAuthorization = &PendingAuthorization{} }, []string{"replacement"}},
 		{"pending enrollment", func(t *testing.T, s *Session) {
 			if err := s.BeginWorkspaceEnrollment(testWorkspaceEnrollment()); err != nil {
 				t.Fatalf("BeginWorkspaceEnrollment: %v", err)

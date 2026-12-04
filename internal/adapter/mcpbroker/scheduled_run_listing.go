@@ -8,6 +8,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
@@ -144,32 +145,12 @@ func (a *Attachment) listScheduledRun(ctx context.Context, l contract.ScheduledR
 			}
 			return nil, nil, 0, err
 		}
-		var offered, kept []GatewayTool
-		listedNames := map[string]bool{}
-		for _, t := range tools {
-			if t.SignIn {
-				continue
-			}
-			offered = append(offered, t)
-			listedNames[t.Name] = true
-			if l.Tools.Allows(server, t.Name) {
-				kept = append(kept, t)
-			}
-		}
-		unrecorded += len(offered) - len(kept)
-		if len(offered) == 0 {
+		kept, offered, serverMissing := recordedTools(server, tools, l.Tools)
+		unrecorded += offered - len(kept)
+		if offered == 0 {
 			return nil, nil, 0, a.scheduledLapsed(ctx, l.Root, server, fmt.Errorf("%w: server %q listed no tools for the schedule's owner, as when their account for it is no longer connected", contract.ErrScheduledRunLapsed, server))
 		}
-		for _, s := range l.Tools.Servers() {
-			if s.Server != server {
-				continue
-			}
-			for _, name := range s.Tools {
-				if !listedNames[name] {
-					missing = append(missing, server+"."+name)
-				}
-			}
-		}
+		missing = append(missing, serverMissing...)
 		if len(kept) == 0 {
 			continue
 		}
@@ -191,14 +172,47 @@ func (a *Attachment) listScheduledRun(ctx context.Context, l contract.ScheduledR
 	return staged, slices.Compact(missing), unrecorded, nil
 }
 
+// recordedTools splits the tools server listed against the tools a
+// schedule's setup recorded. It returns the listed tools setup recorded, how
+// many listed tools could be offered at all, and the recorded tools server did
+// not list, as "<server>.<tool>". A sign-in tool, or a name a session's
+// catalogue would refuse, is never offered, as setup never records one; a
+// recorded name no listing could offer is not reported missing.
+func recordedTools(server string, tools []GatewayTool, recorded *identitybroker.ToolList) ([]GatewayTool, int, []string) {
+	var kept []GatewayTool
+	offered := 0
+	listed := map[string]bool{}
+	for _, t := range tools {
+		if t.SignIn || !validDiscoveredToolName(t.Name) {
+			continue
+		}
+		offered++
+		listed[t.Name] = true
+		if recorded.Allows(server, t.Name) {
+			kept = append(kept, t)
+		}
+	}
+	var missing []string
+	for _, s := range recorded.Servers() {
+		if s.Server != server {
+			continue
+		}
+		for _, name := range s.Tools {
+			if !listed[name] && validDiscoveredToolName(name) {
+				missing = append(missing, server+"."+name)
+			}
+		}
+	}
+	return kept, offered, missing
+}
+
 // lapsedRefusal reports a refusal of a gateway listing that a schedule's
-// owner can fix by connecting their account: AS-2 does not know them
-// (subject_unknown) or wants their approval for Mecatl (consent_required).
-// Setup leaves such a server out, and a scheduled run's listing ends the run
-// on it, so the two agree on what the owner can fix.
+// owner can fix by connecting their account (Reason.RequiresConnection).
+// Setup leaves such a server out, and a scheduled run's listing or gateway
+// call ends the run on it, so all three agree on what the owner can fix.
 func lapsedRefusal(err error) bool {
-	return errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "")) ||
-		errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonConsentRequired, ""))
+	var brokerErr *identitybroker.Error
+	return errors.As(err, &brokerErr) && brokerErr.Reason.RequiresConnection()
 }
 
 // scheduledLapsed logs a lapse a scheduled run's listing found on server
@@ -225,10 +239,19 @@ func outcomeScheduledRunLapsed(server, code string) gatewayOutcome {
 		" account and set the schedule up again; this run ends (code " + code + ")."}
 }
 
-// scheduledLapseCode reports whether code, a gateway call's outcome, is a
-// lapse in a scheduled run: the call was answered with connection_required,
-// which also stands for an AS-2 refusal with subject_unknown, or refused
-// with consent_required.
-func scheduledLapseCode(code string) bool {
-	return code == outcomeConnectionRequired("", "").code || code == outcomeConsentRequired.code
+// ownerMustConnect reports whether the call found a lapse its schedule's
+// owner must fix by connecting an account or approving Mecatl at the
+// gateway: the identity broker refused it for such a reason
+// (Reason.RequiresConnection, as lapsedRefusal does for a listing), or the
+// gateway answered its last attempt with a URL elicitation, the gateway's
+// own request to connect the server's provider.
+func (g *gatewayCall) ownerMustConnect() bool {
+	if g.authErr != nil {
+		return g.authErr.Reason.RequiresConnection()
+	}
+	if len(g.attempts) == 0 {
+		return false
+	}
+	last := g.attempts[len(g.attempts)-1]
+	return last.Rejection == mcpadapter.GatewayRejectionURLElicitation && last.Outcome != mcpadapter.GatewayAttemptUnknown
 }

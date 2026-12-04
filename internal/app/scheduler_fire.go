@@ -139,6 +139,7 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 		failed := func(sessID string, err error) (port.ScheduleFire, error) {
 			fire := fireFailed(sched, now, sessID, err)
 			fire.Authority = scheduledRun.Authority()
+			fire.Ending = scheduledRun.Ending()
 			fire.MissingTools = scheduledRun.MissingTools()
 			return fire, err
 		}
@@ -295,8 +296,8 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 			runErr = fmt.Sprintf("scheduled fire exceeded its wall-clock deadline of %s", timeout)
 		}
 		// A gateway call found a lapse its owner must fix and ended the run,
-		// which the loop recorded as cancelled: the fire failed as needing
-		// owner action (its authority), and its error names the lapse.
+		// which the loop recorded as cancelled: the fire failed, its ending
+		// is needing owner action, and its error names the lapse.
 		if lapse := scheduledRun.Lapse(); lapse != nil {
 			stop, runErr = session.StopError, lapse.Error()
 		}
@@ -323,6 +324,7 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 			Stop:         stop,
 			Err:          runErr,
 			Authority:    scheduledRun.Authority(),
+			Ending:       scheduledRun.Ending(),
 			MissingTools: scheduledRun.MissingTools(),
 		}, nil
 	}

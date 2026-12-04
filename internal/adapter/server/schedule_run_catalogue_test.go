@@ -20,6 +20,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -57,6 +58,7 @@ type scheduledAttachment struct {
 
 func (*scheduledAttachment) Binding() session.ExternalBinding { return "binding" }
 func (*scheduledAttachment) Commit(context.Context) error     { return nil }
+func (*scheduledAttachment) Abort(context.Context) error      { return nil }
 func (*scheduledAttachment) CallMcpWithQueryTool() tool.Tool  { return nil }
 func (*scheduledAttachment) Close(context.Context) (brokercontract.CloseOutcome, error) {
 	return brokercontract.CloseClosed, nil
@@ -158,8 +160,9 @@ func (b *builtTools) last() []string {
 // newScheduledCatalogueService is a service with schedule grants on whose
 // MCP broker is mcpBroker, whose gateway servers are calendar and notes,
 // and whose root authority is bound, as a deployment's is. Its session
-// engines run on llm over the broker tools they are built with.
-func newScheduledCatalogueService(t *testing.T, broker identitybroker.Service, mcpBroker *scheduledBroker, llm *mockllm.Provider) (*server.Service, *builtTools) {
+// engines run on llm over the broker tools they are built with; opts edit
+// its configuration further.
+func newScheduledCatalogueService(t *testing.T, broker identitybroker.Service, mcpBroker *scheduledBroker, llm *mockllm.Provider, opts ...func(*server.Config)) (*server.Service, *builtTools) {
 	t.Helper()
 	built := &builtTools{}
 	svc := newScheduleGrantService(t, broker, llm, func(cfg *server.Config) {
@@ -187,6 +190,9 @@ func newScheduledCatalogueService(t *testing.T, broker identitybroker.Service, m
 				AuthorityEvaluator: localauthority.New(),
 			})
 			return server.SessionEngineResult{Engine: eng, BuiltForMode: mode, BrokerRegistrationKeys: names}, nil
+		}
+		for _, opt := range opts {
+			opt(cfg)
 		}
 	})
 	return svc, built
@@ -259,6 +265,60 @@ func TestScheduledRunWithoutAGrantListsNothing(t *testing.T) {
 	}
 }
 
+// TestScheduledRunOfANamedDefinitionListsNothing: a set-up schedule's run of
+// a named definition lists nothing, as a session created with one, and its
+// definition's engine gets no gateway tools, the static declarations
+// included.
+func TestScheduledRunOfANamedDefinitionListsNothing(t *testing.T) {
+	mcpBroker := newScheduledBroker()
+	llm := mockllm.New(mockllm.TextTurn("done"))
+	var mu sync.Mutex
+	var gateway [][]string
+	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mcpBroker, llm, func(cfg *server.Config) {
+		store := cfg.Store
+		cfg.AgentDefSessionEngine = func(_ context.Context, _ server.ProviderSelector, _ server.SessionProfile, mode session.PermissionMode, _ session.Limits, name string, gatewayTools []tool.Tool) (server.SessionEngineResult, error) {
+			names := make([]string, 0, len(gatewayTools))
+			for _, tl := range gatewayTools {
+				names = append(names, tl.Spec().Name)
+			}
+			mu.Lock()
+			gateway = append(gateway, names)
+			mu.Unlock()
+			eng := agent.NewEngine(agent.Deps{
+				LLM: llm, Catalog: tool.NewCatalog(), Model: "test-model", Store: store,
+				Policy:             permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
+				AuthorityEvaluator: localauthority.New(),
+			})
+			return server.SessionEngineResult{Engine: eng, BuiltForMode: mode, AgentDefinitionName: name, Authority: session.Authority{
+				Provenance:    "agent-def:test",
+				CapabilitySet: governance.CapabilitySet{Tools: []string{"Read"}},
+				Ceiling:       &governance.CapabilitySet{Tools: []string{"Read"}},
+			}}, nil
+		}
+	})
+	run := beginScheduledRun(t, svc, "fire-named", setUpNightly(t), false)
+	sess, err := svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
+		server.WithSessionID("fire-named"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""), server.WithAgentDefinitionName(conformance.ReviewerDefinition.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	listings := mcpBroker.runListings()
+	if len(listings) != 1 || listings[0].Tools != nil || len(listings[0].Servers) != 0 {
+		t.Fatalf("listings = %+v, want one listing nothing", listings)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gateway) == 0 || len(gateway[len(gateway)-1]) != 0 {
+		t.Fatalf("the definition's engines got gateway tools %v, want none for the run", gateway)
+	}
+	if run.Authority() != port.FireAuthorityScheduleGrant || llm.Calls() != 1 {
+		t.Fatalf("authority %q after %d model turns, want a run on the grant", run.Authority(), llm.Calls())
+	}
+}
+
 // TestScheduledRunNamesTheMissingTools: a recorded tool the listing lacked
 // lets the run go on, and the run names it for its fire record.
 func TestScheduledRunNamesTheMissingTools(t *testing.T) {
@@ -277,9 +337,10 @@ func TestScheduledRunNamesTheMissingTools(t *testing.T) {
 }
 
 // TestScheduledRunListingFailures: a lapse the listing finds ends the run as
-// needing owner action, a refusal at AS-1 that the owner's sign-in ended
-// does too, and any other failure fails it without that outcome. None
-// reaches the model.
+// needing owner action, as do a refusal at AS-1 that the owner's sign-in
+// ended and the run's broker session closing during the listing, as when
+// the grant is revoked; any other failure fails it without that outcome.
+// None reaches the model.
 func TestScheduledRunListingFailures(t *testing.T) {
 	for name, tc := range map[string]struct {
 		fail      error
@@ -292,6 +353,10 @@ func TestScheduledRunListingFailures(t *testing.T) {
 		},
 		"a signed-out owner": {
 			fail: identitybroker.ReasonError(identitybroker.ReasonSignedOut, ""),
+			want: server.ErrScheduleNeedsOwnerAction, authority: port.FireAuthorityNeedsOwnerAction,
+		},
+		"a grant revoked during the listing": {
+			fail: fmt.Errorf("list calendar: %w", identitybroker.ReasonError(identitybroker.ReasonSessionClosed, "the broker session's grant was revoked")),
 			want: server.ErrScheduleNeedsOwnerAction, authority: port.FireAuthorityNeedsOwnerAction,
 		},
 		"a configuration fault": {
@@ -355,8 +420,8 @@ func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 	if stop != session.StopCancelled || llm.Calls() != 1 {
 		t.Fatalf("stop %q after %d model turns, want the run cancelled after the first", stop, llm.Calls())
 	}
-	if !errors.Is(run.Lapse(), brokercontract.ErrScheduledRunLapsed) || run.Authority() != port.FireAuthorityNeedsOwnerAction {
-		t.Fatalf("lapse %v, authority %q; want the lapse, needing owner action", run.Lapse(), run.Authority())
+	if !errors.Is(run.Lapse(), brokercontract.ErrScheduledRunLapsed) || run.Authority() != port.FireAuthorityScheduleGrant || run.Ending() != port.FireEndingNeedsOwnerAction {
+		t.Fatalf("lapse %v, authority %q, ending %q; want the lapse, on the grant, ending as needing owner action", run.Lapse(), run.Authority(), run.Ending())
 	}
 }
 

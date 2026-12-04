@@ -77,6 +77,10 @@ func TestReasonsCarryTheDesignCodes(t *testing.T) {
 		if got := reason.RequiresSignIn(); got != signIn {
 			t.Errorf("%s.RequiresSignIn() = %v, want %v", reason, got, signIn)
 		}
+		connection := reason == ReasonSubjectUnknown || reason == ReasonConsentRequired
+		if got := reason.RequiresConnection(); got != connection {
+			t.Errorf("%s.RequiresConnection() = %v, want %v", reason, got, connection)
+		}
 	}
 }
 

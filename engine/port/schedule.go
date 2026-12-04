@@ -540,9 +540,15 @@ type ScheduleFire struct {
 	// broker, or why it did not start: one of the FireAuthority values,
 	// empty when the host issues no schedule grants, for a fire that failed
 	// before its run's broker session opened or for a reason none of them
-	// names, and on a record written before the field existed. A store keeps
-	// it as given.
+	// names, and on a record written before the field existed. It does not
+	// change once the run starts: Ending reports why a run that started
+	// ended early. A store keeps it as given.
 	Authority FireAuthority
+	// Ending is why the fire's run, once started, ended before it finished:
+	// one of the FireEnding values, empty for a run that finished or failed
+	// for a reason none of them names, for a run that did not start, and on
+	// a record written before the field existed. A store keeps it as given.
+	Ending FireEnding
 	// MissingTools names the tools its schedule's setup recorded that the
 	// run's listing of the identity broker's gateway lacked at the run's
 	// start, such as one renamed upstream, each as "<server>.<tool>",
@@ -566,16 +572,31 @@ const (
 	// FireAuthorityNoGrant is a run that ran without a grant, as its
 	// schedule was never set up: it has no gateway tools.
 	FireAuthorityNoGrant FireAuthority = "no_grant"
-	// FireAuthorityNeedsOwnerAction is a run that did not start, or that
-	// ended partway, because its schedule's owner must set it up again: it
-	// changed since setup, its horizon passed, its grant was revoked (as
-	// revoking the owner's sign-in does), the broker no longer holds it, or
-	// the owner's connection to a server it uses lapsed, as the run's
-	// listing at its start or a gateway call found. Err names the cause.
+	// FireAuthorityNeedsOwnerAction is a run that did not start because its
+	// schedule's owner must set it up again: it changed since setup, its
+	// horizon passed, its grant was revoked (as revoking the owner's sign-in
+	// does), the broker no longer holds it, or the run's listing at its
+	// start found the owner's connection to a server it uses lapsed. Err
+	// names the cause. A run that lapses after it started keeps its
+	// authority and ends with FireEndingNeedsOwnerAction.
 	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
 	// FireAuthorityScheduleEnded is a run that did not start because its
 	// schedule was deleted.
 	FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+)
+
+// FireEnding is why a scheduled fire's run, once started, ended before it
+// finished. It is an open string: a consumer treats a value it does not know
+// as unknown.
+type FireEnding string
+
+// The endings of a fire's run.
+const (
+	// FireEndingNeedsOwnerAction is a run that started under its schedule's
+	// grant and ended because its schedule's owner must set it up again: a
+	// gateway call found the owner's connection to a server it uses lapsed.
+	// The run stops with an error, and Err names the cause.
+	FireEndingNeedsOwnerAction FireEnding = "needs_owner_action"
 )
 
 // ScheduleStore is the OPTIONAL durable schedule registry port (scheduled tasks)

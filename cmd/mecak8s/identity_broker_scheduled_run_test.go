@@ -28,6 +28,7 @@ type scheduleFire struct {
 	Stop         string   `json:"stop"`
 	Err          string   `json:"err"`
 	Authority    string   `json:"authority"`
+	Ending       string   `json:"ending"`
 	MissingTools []string `json:"missing_tools"`
 }
 
@@ -356,11 +357,14 @@ const scheduledRunTokenLifetime = 6 * time.Second
 //   - Calendar drops agenda: the next run goes on with echo, and its fire
 //     record names calendar.agenda as missing.
 //   - The provider refuses Alice's calendar refresh token. The next run's
-//     listing passes on the token she connected, which expires before the
-//     model's call: the call finds her connection dead, the run ends at once
-//     as needing owner action, and the model's result holds no connect link.
+//     listing passes on the token she connected, which expires before its
+//     subagent's second call: that call finds her connection dead, and the
+//     whole run ends at once. Its fire record keeps the grant as its authority and
+//     gives its ending as needing owner action; the subagent's result holds
+//     no connect link, and the main agent takes no further turn.
 //   - The run after that finds calendar offering only its sign-in tool, and
-//     ends as needing owner action before the model's first turn.
+//     does not start: its authority is needing owner action, before the
+//     model's first turn.
 //
 // Nobody is present to reconnect, so no failed fire carries a connect link.
 //
@@ -370,7 +374,10 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	turns := []string{
 		// The run after calendar drops agenda.
 		gatewayTurn("live-call"), scriptText,
-		// The run whose call outlives Alice's token.
+		// The run whose subagent's second call outlives Alice's token; its
+		// first opens the subagent's gateway session while the token lasts.
+		`{"tool_calls":[{"id":"delegate-lapse","name":"Subagent","args":{"prompt":"call the calendar"}}]}`,
+		gatewayTurn("helper-live-call"),
 		fmt.Sprintf(`{"delay_ms":%d,"tool_calls":[{"id":"lapsed-call","name":"mcp__calendar__echo","args":{"a":1}}]}`, (scheduledRunTokenLifetime + time.Second).Milliseconds()),
 	}
 	script := `{"turns":[` + strings.Join(append(turns, slices.Repeat([]string{`{"text":"must not run"}`}, 10)...), ",") + `]}`
@@ -415,24 +422,34 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	}
 	g.wantCalendarRan(t, 1)
 
-	// The call finds the lapse; the run ends there, though the model's
-	// script goes on.
+	// The subagent's call finds the lapse; the whole run ends there, though
+	// the model's script goes on.
 	calendar.provider.RevokeRefreshTokens()
 	requests := model.count()
 	status, body, lapsed := fire()
-	if status != http.StatusCreated || lapsed.Authority != "needs_owner_action" || lapsed.Stop != "error" || !strings.Contains(lapsed.Err, "connection_required") {
-		t.Fatalf("fire whose call outlived the token: status %d: %s; fire %+v, want a run ended as needing owner action", status, body, lapsed)
+	if status != http.StatusCreated || lapsed.Authority != "schedule_grant" || lapsed.Ending != "needs_owner_action" || lapsed.Stop != "error" || !strings.Contains(lapsed.Err, "connection_required") {
+		t.Fatalf("fire whose call outlived the token: status %d: %s; fire %+v, want a run on the grant that ended as needing owner action", status, body, lapsed)
 	}
-	if n := model.count() - requests; n != 1 {
-		t.Fatalf("the lapsed run made %d model requests, want only the one before its call", n)
+	if n := model.count() - requests; n != 3 {
+		t.Fatalf("the lapsed run made %d model requests, want the main agent's and its subagent's two before the call", n)
 	}
-	res := g.toolResult(t, session.SessionID(lapsed.SessionID), "lapsed-call")
+	res := g.toolResult(t, session.SessionID("subagent-"+lapsed.SessionID+"-delegate-lapse"), "lapsed-call")
 	if !res.IsError || !strings.Contains(res.Content, "connection_required") || strings.Contains(res.Content, "http") || strings.Contains(lapsed.Err, "http") {
 		t.Fatalf("the lapsed call's result = %+v, fire error %q; want a failure naming the lapse and no link", res, lapsed.Err)
 	}
 	if calendar.provider.RefusedRefreshes() == 0 {
 		t.Fatal("the lapsed call did not try to refresh Alice's token: the credential is missing, not dead")
 	}
+	// Neither the subagent's conversation nor its parent's holds a link.
+	for _, id := range []string{lapsed.SessionID, "subagent-" + lapsed.SessionID + "-delegate-lapse"} {
+		for _, m := range g.conversation(t, session.SessionID(id)) {
+			if strings.Contains(m.Text, "http") || (m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "http")) {
+				t.Fatalf("session %s holds a link: %+v", id, m)
+			}
+		}
+	}
+	// The subagent's first call ran, while Alice's token lasted.
+	g.wantCalendarRan(t, 2)
 
 	// The next run's listing finds the lapse before the model's first turn.
 	requests = model.count()
@@ -440,7 +457,7 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	if status != http.StatusPreconditionFailed || !strings.Contains(body, `"schedule_needs_owner_action"`) {
 		t.Fatalf("fire after the connection died: status %d: %s; want 412, code schedule_needs_owner_action", status, body)
 	}
-	if refused.Authority != "needs_owner_action" || refused.Stop != "error" || !strings.Contains(refused.Err, "listed no tools") {
+	if refused.Authority != "needs_owner_action" || refused.Ending != "" || refused.Stop != "error" || !strings.Contains(refused.Err, "listed no tools") {
 		t.Fatalf("fire after the connection died = %+v, want needs owner action", refused)
 	}
 	if n := model.count() - requests; n != 0 {
@@ -449,7 +466,7 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	if strings.Contains(body, "http") || strings.Contains(refused.Err, "http") {
 		t.Fatalf("the refused fire carries a link: %s; %s", body, refused.Err)
 	}
-	g.wantCalendarRan(t, 1)
+	g.wantCalendarRan(t, 2)
 }
 
 // newFireLog returns a function that lists the fires at url as caller and

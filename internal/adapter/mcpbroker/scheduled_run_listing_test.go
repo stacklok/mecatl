@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -116,6 +118,28 @@ func TestScheduledRunCatalogueNamesTheMissingTools(t *testing.T) {
 	}
 	if got, want := toolNames(a.Tools()), []string{"mcp__anonymous__status", "mcp__github__create_issue"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tools = %v, want %v", got, want)
+	}
+}
+
+// TestScheduledRunCatalogueSkipsToolNamesACatalogueRefuses: a listed tool
+// whose name a catalogue would refuse is never offered, even one setup
+// recorded before it checked names, so it does not fail the run; and such a
+// recorded name is not reported missing, so missing_tools holds only names
+// a server can list.
+func TestScheduledRunCatalogueSkipsToolNamesACatalogueRefuses(t *testing.T) {
+	recorded := identitybroker.NewToolList(identitybroker.ToolListServer{Server: "github", Tools: []string{"bad\x07tool", "create_issue", "gone\nname"}})
+	a := scheduledRunAttachment(t, &fakeAuthorizer{tokenPrefix: "listing-token-"}, func(string, identitybroker.Token) ([]GatewayTool, error) {
+		return []GatewayTool{{Name: "create_issue", InputSchema: objectSchema()}, {Name: "bad\x07tool", InputSchema: objectSchema()}}, nil
+	})
+	listed, err := a.InstallScheduledRunCatalogue(t.Context(), scheduledListing(&recorded, "github"))
+	if err != nil {
+		t.Fatalf("InstallScheduledRunCatalogue: %v", err)
+	}
+	if got, want := toolNames(a.Tools()), []string{"mcp__anonymous__status", "mcp__github__create_issue"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("tools = %v, want %v", got, want)
+	}
+	if got := listed.MissingTools(); len(got) != 0 {
+		t.Fatalf("missing = %q, want none", got)
 	}
 }
 
@@ -310,4 +334,121 @@ func TestScheduledRunCatalogueNeedsItsLapseReport(t *testing.T) {
 	if _, err := a.InstallScheduledRunCatalogue(t.Context(), l); err == nil {
 		t.Fatal("InstallScheduledRunCatalogue without OnLapse succeeded")
 	}
+}
+
+// blockingAuthorizer holds each listing's authorization until its context
+// ends or release is closed, telling started once it holds one.
+type blockingAuthorizer struct {
+	*fakeAuthorizer
+	started chan struct{}
+	once    sync.Once
+	release chan struct{}
+}
+
+func (b *blockingAuthorizer) AuthorizeCall(ctx context.Context, req identitybroker.AuthorizeCallRequest) (identitybroker.Authorization, error) {
+	b.once.Do(func() { close(b.started) })
+	select {
+	case <-ctx.Done():
+		return identitybroker.Authorization{}, ctx.Err()
+	case <-b.release:
+	}
+	return b.fakeAuthorizer.AuthorizeCall(ctx, req)
+}
+
+// blockedScheduledRun starts a scheduled run's listing of calendar on an
+// attachment whose listing blocks, and returns the attachment, its
+// catalogue before the listing, the listing's authorizer, and the listing's
+// result once it returns.
+func blockedScheduledRun(t *testing.T) (*Attachment, *attachmentCatalogue, *blockingAuthorizer, <-chan error) {
+	t.Helper()
+	auth := &blockingAuthorizer{fakeAuthorizer: &fakeAuthorizer{tokenPrefix: "listing-token-"}, started: make(chan struct{}), release: make(chan struct{})}
+	runtime := testAnonymousRuntime(t)
+	WithGatewayCalls(testGateway{endpoint: "https://gateway.example/mcp", resource: "https://gateway.example/mcp", client: &http.Client{},
+		list: func(string, identitybroker.Token) ([]GatewayTool, error) {
+			return []GatewayTool{{Name: "echo", InputSchema: objectSchema()}}, nil
+		}},
+		GatewayCalls{Authorizer: auth, Reporter: auth, Credentials: gatewayListingCredentials(), Servers: []string{"calendar"}})(runtime)
+	runtime.publication = &testPublicationGate{}
+	a := testAttachment(t, runtime)
+	a.mu.RLock()
+	before := a.catalogue
+	a.mu.RUnlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.InstallScheduledRunCatalogue(context.WithoutCancel(t.Context()), scheduledListing(scheduledToolList(), "calendar"))
+		done <- err
+	}()
+	select {
+	case <-auth.started:
+	case err := <-done:
+		t.Fatalf("the listing returned %v before it blocked", err)
+	}
+	return a, before, auth, done
+}
+
+// wantNothingInstalled fails t if a's catalogue is no longer before or a is
+// marked as a scheduled run's.
+func wantNothingInstalled(t *testing.T, a *Attachment, before *attachmentCatalogue) {
+	t.Helper()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.catalogue != before || a.scheduledLapse != nil {
+		t.Fatal("the listing installed its catalogue")
+	}
+}
+
+// TestScheduledRunListingEndsWhenItsSessionIsDeleted: deleting the session
+// while its run's listing is blocked cancels the listing, which installs
+// nothing, and the delete waits for it to end.
+func TestScheduledRunListingEndsWhenItsSessionIsDeleted(t *testing.T) {
+	a, before, auth, done := blockedScheduledRun(t)
+	t.Cleanup(func() {
+		select {
+		case <-auth.release:
+		default:
+			close(auth.release)
+		}
+	})
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := a.runtime.DeleteSession(context.WithoutCancel(t.Context()), "session")
+		deleted <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("InstallScheduledRunCatalogue = %v, want it cancelled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deleting the session did not cancel its run's listing")
+	}
+	if err := <-deleted; err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	wantNothingInstalled(t, a, before)
+}
+
+// TestScheduledRunListingIsNotInstalledOnAClosedAttachment: closing the
+// attachment while its run's listing is blocked waits for the listing, which
+// then installs nothing.
+func TestScheduledRunListingIsNotInstalledOnAClosedAttachment(t *testing.T) {
+	a, before, auth, done := blockedScheduledRun(t)
+	closed := make(chan error, 1)
+	go func() {
+		_, err := a.Close(context.WithoutCancel(t.Context()))
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned %v while the listing ran, want it to wait", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(auth.release)
+	if err := <-done; !errors.Is(err, contract.ErrAttachmentClosed) {
+		t.Fatalf("InstallScheduledRunCatalogue = %v, want ErrAttachmentClosed", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	wantNothingInstalled(t, a, before)
 }

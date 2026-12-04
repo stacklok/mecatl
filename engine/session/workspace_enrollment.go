@@ -169,13 +169,13 @@ func (s *Session) CompleteWorkspaceEnrollment(pending PendingWorkspaceEnrollment
 }
 
 // AdoptBrokerCatalogue replaces only the prior broker registration-key bundle
-// with exactTools, the exact tools of a broker catalogue installed without a
-// workspace enrollment, as a scheduled run's listing installs one. It applies
-// the rules CompleteWorkspaceEnrollment applies to the same replacement: it
-// needs a stable idle session with bound authority, recorded broker-key
-// provenance, and no pending control or enrollment; every tool must be within
+// with exactTools, the exact tools of a broker catalogue the host installed,
+// as a scheduled run's listing at its start installs one. It needs a stable
+// idle session with bound authority, recorded broker-key provenance, and no
+// pending control, authorization, or enrollment; every tool must be within
 // the bound ceiling; authority is cloned from the aggregate; and previously
-// recorded broker keys absent from carried authority remain excluded.
+// recorded broker keys absent from carried authority remain excluded. It
+// rejects atomically, leaving the session as it was.
 func (s *Session) AdoptBrokerCatalogue(exactTools []string) error {
 	if s.State != StateIdle || s.Conversation == nil ||
 		s.pending != nil || s.pendingAuthorization != nil || s.pendingWorkspaceEnrollment != nil {
@@ -188,12 +188,12 @@ func (s *Session) AdoptBrokerCatalogue(exactTools []string) error {
 // exactTools in the session's authority and ledger.
 func (s *Session) replaceBrokerTools(exactTools []string) error {
 	if !s.authorityBound || !s.workspaceEnrollmentBrokerKeysPresent || !ValidWorkspaceEnrollmentToolNames(exactTools) {
-		return fmt.Errorf("%w: invalid workspace enrollment tool set", ErrIllegalTransition)
+		return fmt.Errorf("%w: invalid broker tool set", ErrIllegalTransition)
 	}
 	if ceiling := s.Authority.Ceiling; ceiling != nil {
 		for _, name := range exactTools {
 			if !ceiling.AllowsTool(name) {
-				return fmt.Errorf("%w: workspace enrollment tool %q exceeds bound ceiling", ErrIllegalTransition, name)
+				return fmt.Errorf("%w: broker tool %q exceeds bound ceiling", ErrIllegalTransition, name)
 			}
 		}
 	}

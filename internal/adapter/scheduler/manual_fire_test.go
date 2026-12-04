@@ -3,6 +3,7 @@ package scheduler_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,8 +15,8 @@ import (
 
 // TestManualFireIsMarked pins that the fire FireNow starts tells its
 // FireFunc it was started by hand and the tick loop's does not, through the
-// same fire path, and that a failed fire's record keeps the authority the
-// FireFunc reported.
+// same fire path, and that a failed fire's record keeps the authority,
+// ending, and missing tools the FireFunc reported.
 func TestManualFireIsMarked(t *testing.T) {
 	clk := &fakeClock{t: time.Unix(1_700_000_000, 0)}
 	store := memschedulestore.New()
@@ -25,7 +26,10 @@ func TestManualFireIsMarked(t *testing.T) {
 		Store: store, Clock: clk, TickInterval: time.Hour, MaxConcurrentFires: 4,
 		Fire: func(ctx context.Context, sched port.Schedule, now time.Time) (port.ScheduleFire, error) {
 			manual = append(manual, scheduler.ManualFire(ctx))
-			fire := port.ScheduleFire{ID: "fire-" + now.Format("150405"), ScheduleName: sched.Spec.Name, FiredAt: now, Authority: port.FireAuthorityNeedsOwnerAction}
+			fire := port.ScheduleFire{
+				ID: "fire-" + now.Format("150405"), ScheduleName: sched.Spec.Name, FiredAt: now,
+				Authority: port.FireAuthorityScheduleGrant, Ending: port.FireEndingNeedsOwnerAction, MissingTools: []string{"calendar.agenda"},
+			}
 			return fire, refused
 		},
 	})
@@ -49,7 +53,8 @@ func TestManualFireIsMarked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Stop != session.StopError || got.Authority != port.FireAuthorityNeedsOwnerAction {
-		t.Fatalf("recorded fire = %+v, want a failed fire keeping its authority", got)
+	if got.Stop != session.StopError || got.Authority != port.FireAuthorityScheduleGrant || got.Ending != port.FireEndingNeedsOwnerAction ||
+		!slices.Equal(got.MissingTools, []string{"calendar.agenda"}) {
+		t.Fatalf("recorded fire = %+v, want a failed fire keeping its authority, ending, and missing tools", got)
 	}
 }

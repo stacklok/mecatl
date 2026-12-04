@@ -56,6 +56,7 @@ func (s *Service) prepareScheduledRunCatalogue(ctx context.Context, sess *sessio
 	}
 	// A named definition's run lists nothing, as a session created with one.
 	if sess.AgentDefinitionName == "" {
+		// Shortcut: the servers a run lists are the deployment's schedule-setup servers, not the ceiling the broker recorded for the run's root; removed by #2548 (the harness builds agents from the broker's records).
 		listing.Tools, listing.Servers = run.listed(s.cfg.ScheduleSetup.Servers)
 	}
 	listed, err := installer.InstallScheduledRunCatalogue(ctx, listing)
@@ -124,9 +125,11 @@ func (r *ScheduledRun) listed(gatewayServers []string) (*identitybroker.ToolList
 	return r.tools, servers
 }
 
-// listingFailure maps the failure of the run's listing. A lapse the owner
-// can fix, and a refusal at AS-1 that their sign-in ended, end the run as
-// needing owner action (ErrScheduleNeedsOwnerAction); any other broker
+// listingFailure maps the failure of the run's listing, as openFailure maps
+// a refused open. A lapse the owner can fix, a refusal at AS-1 that their
+// sign-in ended, and the run's broker session closing during the listing, as
+// when the schedule's grant is revoked or the schedule deleted, end the run
+// as needing owner action (ErrScheduleNeedsOwnerAction); any other broker
 // refusal maps as identityBrokerFailure maps it, and a gateway that did not
 // answer is unavailable. Each fails the fire.
 func (r *ScheduledRun) listingFailure(ctx context.Context, err error) error {
@@ -147,6 +150,13 @@ func (r *ScheduledRun) listingFailure(ctx context.Context, err error) error {
 		r.authority = port.FireAuthorityNeedsOwnerAction
 		_ = svc.identityBrokerFailure(ctx, "scheduled run listing", string(r.id), "", err)
 		return fmt.Errorf("%w: the schedule's owner's sign-in ended or was revoked; its owner must sign in and set it up again", ErrScheduleNeedsOwnerAction)
+	case errors.As(err, &brokerErr) && brokerErr.Reason == identitybroker.ReasonSessionClosed:
+		// The broker session opened from the grant moments ago closed before
+		// the run started: the broker drops it when the grant is revoked or
+		// the schedule deleted.
+		r.authority = port.FireAuthorityNeedsOwnerAction
+		_ = svc.identityBrokerFailure(ctx, "scheduled run listing", string(r.id), "", err)
+		return fmt.Errorf("%w: the run's broker session closed before the run started, as when the schedule's grant is revoked; its owner must set it up again", ErrScheduleNeedsOwnerAction)
 	case errors.As(err, &brokerErr):
 		return svc.identityBrokerFailure(ctx, "scheduled run listing", string(r.id), "", err)
 	}
@@ -172,7 +182,8 @@ func (r *ScheduledRun) MissingTools() []string {
 }
 
 // Lapse reports the lapse a gateway call found during the run, which ended
-// it as needing owner action, for its fire record; nil when none did.
+// it as needing owner action (Ending), for its fire record; nil when none
+// did.
 func (r *ScheduledRun) Lapse() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -180,15 +191,15 @@ func (r *ScheduledRun) Lapse() error {
 }
 
 // lapsed ends the run after a gateway call found a lapse its schedule's
-// owner must fix: the fire records it as needing owner action, and the live
-// run is cancelled before the call returns, so the model takes no further
-// turn. Only the first lapse is kept.
+// owner must fix: the run keeps the authority it started under, its fire
+// records the ending as needing owner action (Ending), and the live run is
+// cancelled before the call returns, so the model takes no further turn.
+// Only the first lapse is kept.
 func (r *ScheduledRun) lapsed(ctx context.Context, cause error) {
 	r.mu.Lock()
 	first := r.lapse == nil
 	if first {
 		r.lapse = cause
-		r.authority = port.FireAuthorityNeedsOwnerAction
 	}
 	r.mu.Unlock()
 	if !first {

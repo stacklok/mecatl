@@ -53,8 +53,8 @@ func TestScheduledRunCatalogueRefusesAnInvalidToolSet(t *testing.T) {
 		"a duplicate":     {echo(), echo()},
 		"a plan-only one": {&enrollmentPlanOnlyTool{enrollmentTool{spec: tool.ToolSpec{Name: "plan"}}}},
 	} {
-		if _, err := mcpbroker.NewScheduledRunCatalogue(tools, nil); !errors.Is(err, mcpbroker.ErrInvalidWorkspaceCatalogue) {
-			t.Errorf("%s: err = %v, want ErrInvalidWorkspaceCatalogue", name, err)
+		if _, err := mcpbroker.NewScheduledRunCatalogue(tools, nil); !errors.Is(err, mcpbroker.ErrInvalidScheduledRunCatalogue) {
+			t.Errorf("%s: err = %v, want ErrInvalidScheduledRunCatalogue", name, err)
 		}
 	}
 }

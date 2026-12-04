@@ -546,7 +546,8 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			FiredAt:      now,
 			Stop:         session.StopEndTurn,
 			Authority:    port.FireAuthorityScheduleGrant,
-			MissingTools: []string{"github.list_issues"},
+			Ending:       port.FireEndingNeedsOwnerAction,
+			MissingTools: []string{"github.list_issues", "github.search"},
 		}
 		if err := s.RecordFire(ctx, fire); err != nil {
 			t.Fatalf("RecordFire: %v", err)
@@ -579,8 +580,27 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			t.Fatalf("LoadFire: %v", err)
 		}
 		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn || loaded.Authority != port.FireAuthorityScheduleGrant ||
-			!slices.Equal(loaded.MissingTools, fire.MissingTools) {
+			loaded.Ending != port.FireEndingNeedsOwnerAction || !slices.Equal(loaded.MissingTools, fire.MissingTools) {
 			t.Errorf("LoadFire = %+v, want the original fire (StopCompleted, not the idempotent re-record's StopError)", loaded)
+		}
+		// MissingTools is a slice: neither the recorded fire nor a returned
+		// one may alias the store's.
+		fire.MissingTools[0] = "mallory"
+		loaded.MissingTools[1] = "mallory"
+		listed, err := s.ListFires(ctx, name)
+		if err != nil {
+			t.Fatalf("ListFires: %v", err)
+		}
+		if len(listed) != 1 {
+			t.Fatalf("ListFires = %d fires, want 1", len(listed))
+		}
+		listed[0].MissingTools[0] = "mallory"
+		again, err := s.LoadFire(ctx, fire.ID)
+		if err != nil {
+			t.Fatalf("LoadFire after mutating MissingTools: %v", err)
+		}
+		if want := []string{"github.list_issues", "github.search"}; !slices.Equal(again.MissingTools, want) {
+			t.Errorf("LoadFire after mutating MissingTools = %q, want %q: the store shares the slice", again.MissingTools, want)
 		}
 	})
 
