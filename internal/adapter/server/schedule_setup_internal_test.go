@@ -204,11 +204,13 @@ func newSetupFixtureWith(t *testing.T, grantsEnabled bool) *setupFixture {
 }
 
 // ownedSetupPlacement gives every session its own exact placement, which a
-// schedule created on it owns, and records the placements it deletes.
+// schedule created on it owns, and records the placements it deletes. A test
+// sets onDelete to look at the world at the moment of a delete.
 type ownedSetupPlacement struct {
 	brokerPlacementProvider
-	binds   int
-	deleted []session.EnvironmentRef
+	binds    int
+	deleted  []session.EnvironmentRef
+	onDelete func()
 }
 
 func (p *ownedSetupPlacement) Bind(_ context.Context, _ PlacementBindRequest) (PlacementBinding, error) {
@@ -218,6 +220,9 @@ func (p *ownedSetupPlacement) Bind(_ context.Context, _ PlacementBindRequest) (P
 }
 
 func (p *ownedSetupPlacement) DeletePlacement(_ context.Context, req PlacementDeleteRequest) (PlacementDeleteResult, error) {
+	if p.onDelete != nil {
+		p.onDelete()
+	}
 	p.deleted = append(p.deleted, req.Ref)
 	return PlacementDeleteResult{}, nil
 }
@@ -754,7 +759,9 @@ func TestDeleteThroughTheServiceEndsTheGrant(t *testing.T) {
 // TestDeleteOfAnOwnedPlacementEndsTheGrant: a schedule that owns its placement
 // is deleted in two steps, a deleting marker and then the removal, and the
 // broker hears of it around them: a plain revoke right after the marker, and
-// the revoke of a deleted schedule once the record is gone.
+// the revoke of a deleted schedule once the record is gone. The placement is
+// removed between the two: when it is, the broker has heard only the plain
+// revoke and the record is still stored, carrying its deleting marker.
 func TestDeleteOfAnOwnedPlacementEndsTheGrant(t *testing.T) {
 	placements := &ownedSetupPlacement{}
 	f := newSetupFixtureOn(t, true, placements)
@@ -771,15 +778,71 @@ func TestDeleteOfAnOwnedPlacementEndsTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := f.broker.begins[0].ScheduleID
+	var revokesAtDelete []identitybroker.RevokeScheduleRequest
+	var recordAtDelete port.Schedule
+	var recordErrAtDelete error
+	placements.onDelete = func() {
+		revokesAtDelete = slices.Clone(f.broker.revokes)
+		recordAtDelete, recordErrAtDelete = f.storedRecord(t, "nightly")
+	}
 	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
 		t.Fatalf("DeleteSchedule: %v", err)
 	}
+	if want := []identitybroker.RevokeScheduleRequest{{ScheduleID: id}}; !slices.Equal(revokesAtDelete, want) {
+		t.Fatalf("revocations when the placement was deleted = %+v, want %+v", revokesAtDelete, want)
+	}
+	if recordErrAtDelete != nil || recordAtDelete.State.DeletionID == "" {
+		t.Fatalf("record when the placement was deleted: err %v, DeletionID %q; want it stored and marked", recordErrAtDelete, recordAtDelete.State.DeletionID)
+	}
 	f.wantDeleteRevokes(t, id)
-	if len(placements.deleted) != 1 {
-		t.Fatalf("placements deleted = %v, want the schedule's one", placements.deleted)
+	if want := []session.EnvironmentRef{sched.Spec.EnvironmentRef}; !slices.Equal(placements.deleted, want) {
+		t.Fatalf("placements deleted = %v, want %v", placements.deleted, want)
 	}
 	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
 		t.Fatalf("record after delete: err %v, want not found", err)
+	}
+}
+
+// TestDeleteOfAnOwnedPlacementKeepsItWhenTheBrokerRefusesTheRevoke: the revoke
+// comes before the placement is removed, so a refusal leaves the placement and
+// the marked record, and a retry once the broker answers finishes the delete.
+func TestDeleteOfAnOwnedPlacementKeepsItWhenTheBrokerRefusesTheRevoke(t *testing.T) {
+	placements := &ownedSetupPlacement{}
+	f := newSetupFixtureOn(t, true, placements)
+	sched, err := f.svc.CreateSchedule(as(t, setupAlice, ""), port.ScheduleSpec{
+		Name: "nightly", Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mutating: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sched.Spec.PlacementOwned {
+		t.Fatalf("the schedule does not own its placement: %+v", sched.Spec)
+	}
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); err != nil {
+		t.Fatal(err)
+	}
+	id := f.broker.begins[0].ScheduleID
+	f.broker.revokeErr = errors.New("broker down")
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err == nil {
+		t.Fatal("delete succeeded while the broker refused the revoke")
+	}
+	if len(placements.deleted) != 0 {
+		t.Fatalf("placements deleted = %v after a refused revoke, want none", placements.deleted)
+	}
+	if _, err := f.storedRecord(t, "nightly"); err != nil {
+		t.Fatalf("record after a failed delete: %v, want it kept", err)
+	}
+	f.broker.revokeErr = nil
+	f.broker.revokes = nil
+	if err := f.svc.DeleteSchedule(as(t, setupAlice, ""), "nightly"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	f.wantDeleteRevokes(t, id)
+	if want := []session.EnvironmentRef{sched.Spec.EnvironmentRef}; !slices.Equal(placements.deleted, want) {
+		t.Fatalf("placements deleted after the retry = %v, want %v", placements.deleted, want)
+	}
+	if _, err := f.storedRecord(t, "nightly"); !errors.Is(err, port.ErrScheduleNotFound) {
+		t.Fatalf("record after the retry: err %v, want not found", err)
 	}
 }
 
