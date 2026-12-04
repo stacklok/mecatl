@@ -73,6 +73,22 @@ type callData struct {
 type sessionOpenData struct {
 	Version   string `json:"version"`
 	SessionID string `json:"session_id"`
+	// Schedule is the schedule the open opened the session from; nil for
+	// a session opened for a user.
+	Schedule *struct {
+		ScheduleID  string `json:"schedule_id"`
+		Setup       bool   `json:"setup"`
+		GrantRecord string `json:"grant_record"`
+	} `json:"schedule"`
+}
+
+// scheduleSetupData is the Data a walk reads of a schedule's setup or
+// renewal record.
+type scheduleSetupData struct {
+	Version        string `json:"version"`
+	ScheduleID     string `json:"schedule_id"`
+	Renewal        bool   `json:"renewal"`
+	ReplacedRecord string `json:"replaced_record"`
 }
 
 // callTypes are the record types whose Data carries a call's lineage.

@@ -51,6 +51,16 @@ func HostLockRefs(b *Broker, host string) (int, bool) {
 	return l.refs, true
 }
 
+// HoldReportLock takes the lock delegation reports of session id hold while
+// they are checked and recorded, and returns its release.
+func HoldReportLock(b *Broker, id string) func() {
+	unlock, err := b.sessions.reporting.lock(context.Background(), id, "held by a test")
+	if err != nil {
+		panic(err)
+	}
+	return unlock
+}
+
 // HeldGrant is what a broker session keeps about its refresh token.
 type HeldGrant struct {
 	RefreshToken  Token
@@ -230,8 +240,16 @@ func copySchedule(s scheduleState) scheduleState {
 		p := *s.pending
 		s.pending = &p
 	}
+	if s.revokedGrant != nil {
+		r := *s.revokedGrant
+		s.revokedGrant = &r
+	}
 	return s
 }
+
+func (c copyingSchedules) expire(at time.Time) []expiredGrant { return c.m.expire(at) }
+
+func (c copyingSchedules) markExpired(key scheduleKey, record string) { c.m.markExpired(key, record) }
 
 func (c copyingSchedules) load(key scheduleKey, now time.Time) scheduleState {
 	return copySchedule(c.m.load(key, now))

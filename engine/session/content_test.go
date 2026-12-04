@@ -1,6 +1,8 @@
 package session
 
 import (
+	"errors"
+	"math"
 	"net"
 	"strings"
 	"testing"
@@ -443,6 +445,19 @@ func TestValidateToolResultParts(t *testing.T) {
 	}
 	if err := ValidateToolResultParts(links); err != nil {
 		t.Fatalf("resource links: %v", err)
+	}
+}
+
+func TestValidateMediaPartsRejectsNonFinitePriority(t *testing.T) {
+	for name, v := range map[string]float64{"NaN": math.NaN(), "+Inf": math.Inf(1), "-Inf": math.Inf(-1)} {
+		parts := []Content{{Kind: MediaImage, MIMEType: "image/png", URL: "https://media.example.com/x.png", Priority: v}}
+		if err := ValidateMediaParts(parts); !errors.Is(err, ErrInvalidContent) {
+			t.Errorf("%s: err = %v, want ErrInvalidContent", name, err)
+		}
+	}
+	ok := []Content{{Kind: MediaImage, MIMEType: "image/png", URL: "https://media.example.com/x.png", Priority: 0.5}}
+	if err := ValidateMediaParts(ok); err != nil {
+		t.Fatalf("finite priority: %v", err)
 	}
 }
 

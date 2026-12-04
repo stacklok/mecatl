@@ -18,6 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
@@ -331,6 +332,44 @@ func runToEnd(ctx context.Context, t *testing.T, svc *server.Service, id session
 	return nil
 }
 
+// nightly is a schedule of brokerAlice's never set up, as a fire claims it.
+var nightly = port.Schedule{Spec: port.ScheduleSpec{
+	Name: "nightly", Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"},
+	Owner: brokerAlice, CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
+}}
+
+// beginScheduledRun begins a fire's run of sched under session id, as the
+// fire does before it creates the session, and ends it with the test.
+func beginScheduledRun(t *testing.T, svc *server.Service, id session.SessionID, sched port.Schedule, manual bool) *server.ScheduledRun {
+	t.Helper()
+	run, err := svc.BeginScheduledRun(id, sched, manual)
+	if err != nil {
+		t.Fatalf("BeginScheduledRun: %v", err)
+	}
+	t.Cleanup(run.End)
+	return run
+}
+
+// createScheduledSession creates the scheduled session of a fire of
+// nightly, as the fire does.
+func createScheduledSession(ctx context.Context, t *testing.T, svc *server.Service, id session.SessionID) *session.Session {
+	t.Helper()
+	sess, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
+		server.WithSessionID(id), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// runScheduled starts the scheduled run of session id and drains it,
+// returning the run's start error.
+func runScheduled(ctx context.Context, svc *server.Service, id session.SessionID) error {
+	run, err := svc.StartScheduledRunContent(ctx, id, "summarize the open issues", nil)
+	drain(run)
+	return err
+}
+
 // wantBrokerSession checks host has an open broker session for its saved
 // incarnation and owner.
 func wantBrokerSession(t *testing.T, broker *recordingBroker, sess *session.Session) identitybroker.Session {
@@ -358,18 +397,27 @@ func TestIdentityBrokerOpensOnCreate(t *testing.T) {
 
 func TestIdentityBrokerOpensScheduledSessionsForTheScheduleOwner(t *testing.T) {
 	broker := newRecordingBroker()
-	svc := newIdentityBrokerService(t, broker, mockllm.New())
+	svc := newScheduleGrantService(t, broker, mockllm.New())
 	// The scheduler creates fires with the schedule's captured owner, not its
-	// own system principal.
-	sess, err := svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
-		server.WithSessionID("fire-1"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// own system principal. A fire's broker session opens at its run's entry,
+	// from its schedule.
+	beginScheduledRun(t, svc, "fire-1", nightly, false)
+	sess := createScheduledSession(t.Context(), t, svc, "fire-1")
 	if sess.Kind != session.SessionKindScheduled {
 		t.Fatalf("kind = %s, want scheduled", sess.Kind)
 	}
+	if n := broker.openCount(); n != 0 {
+		t.Fatalf("opens at the fire's create = %d, want none before its run", n)
+	}
+	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
+		t.Fatal(err)
+	}
 	wantBrokerSession(t, broker, sess)
+	opens := broker.openRequests()
+	if req := opens[0]; !strings.HasPrefix(req.ScheduleID, "sch_") || req.Digest.Version != "1" || req.Digest.Value == "" ||
+		req.Trigger != identitybroker.ScheduleTriggerTimer || !req.AccessToken.IsZero() {
+		t.Fatalf("open = %+v, want the run's schedule, digest, and timer trigger, with no token", req)
+	}
 }
 
 func TestIdentityBrokerRetriedCreateOpensOnce(t *testing.T) {
@@ -693,9 +741,9 @@ func TestIdentityBrokerRetentionDeleteCloses(t *testing.T) {
 func TestIdentityBrokerEndScheduledRunCloses(t *testing.T) {
 	broker := newRecordingBroker()
 	svc := newIdentityBrokerService(t, broker, mockllm.New())
-	sess, err := svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault,
-		server.WithSessionID("fire-2"), server.WithOwner(brokerAlice), server.WithScheduledRelationship("nightly", ""))
-	if err != nil {
+	beginScheduledRun(t, svc, "fire-2", nightly, false)
+	sess := createScheduledSession(t.Context(), t, svc, "fire-2")
+	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
 		t.Fatal(err)
 	}
 	wantBrokerSession(t, broker, sess)

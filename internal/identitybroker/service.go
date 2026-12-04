@@ -150,7 +150,11 @@ type Service interface {
 	// CodeFailedPrecondition. AS-1's revocation
 	// of the grant fails with ReasonScheduleEnded after a deletion and
 	// ReasonSetupRequired otherwise, as does a grant AS-1 no longer accepts
-	// once its horizon has passed; other failures are as for an access token. A run's open whose
+	// once its horizon has passed; other failures are as for an access token.
+	// Each refusal by an end of the schedule's authority also names that end
+	// in Error.ScheduleEnd (horizon reached, schedule changed, revoked at
+	// AS-1 or at the broker, deleted), which its record carries, since one
+	// reason covers several of them. A run's open whose
 	// record is not accepted is tried once more, then fails with
 	// CodeUnavailable and ReasonRecordNotAccepted.
 	OpenSession(ctx context.Context, req OpenSessionRequest) (Session, error)
@@ -366,6 +370,10 @@ type Service interface {
 	RevokeSchedule(ctx context.Context, req RevokeScheduleRequest) error
 	// FindSchedule returns what the broker holds for a schedule: its
 	// recorded owner, stored grant, pending setup, and whether it ended.
+	// Like every session open and schedule call, it first records each
+	// schedule grant that reached its horizon since the last such call
+	// (mecatl_schedule_expired), so a caller that wants that record at the
+	// horizon itself calls it then.
 	FindSchedule(ctx context.Context, req FindScheduleRequest) (ScheduleStatus, error)
 }
 
@@ -446,7 +454,24 @@ type OpenSessionRequest struct {
 	// one whatever the digest. It is zero for a setup's session, whose setup
 	// carries its own.
 	Digest ScheduleDigest
+	// Trigger is what started a scheduled run: its schedule's timer, or a
+	// manual fire such as a retry. Both open through the same checks; the
+	// open records which (ScheduleConsent.Trigger). Only a run's open
+	// carries one, and it may leave it unset.
+	Trigger ScheduleTrigger
 }
+
+// ScheduleTrigger is what started a scheduled run.
+type ScheduleTrigger string
+
+// The triggers of a scheduled run.
+const (
+	// ScheduleTriggerTimer is a run its schedule's timer started.
+	ScheduleTriggerTimer ScheduleTrigger = "timer"
+	// ScheduleTriggerManual is a run started by hand, such as a fire-now
+	// request.
+	ScheduleTriggerManual ScheduleTrigger = "manual"
+)
 
 // ScheduleDigest is mecak8s's digest of the schedule fields that decide what
 // a run does (credentials-and-lifecycle.md, "Schedule setup"). The broker
@@ -492,6 +517,13 @@ func (r OpenSessionRequest) Validate() error {
 		if err := r.Digest.validate(); err != nil {
 			return err
 		}
+	}
+	switch {
+	case r.Trigger == "":
+	case r.ScheduleID == "" || r.SetupID != "":
+		return invalid("only a scheduled run's open carries a trigger")
+	case r.Trigger != ScheduleTriggerTimer && r.Trigger != ScheduleTriggerManual:
+		return invalid("a scheduled run's trigger must be timer or manual")
 	}
 	if r.SetupID != "" {
 		switch {

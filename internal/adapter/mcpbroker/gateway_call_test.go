@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
@@ -1384,11 +1386,19 @@ func TestGatewayCallThroughCallMcpWithQuery(t *testing.T) {
 	f.wire.rewrite = func(body []byte) []byte {
 		return bytes.ReplaceAll(body, []byte(`"`+gatewayTestResult+`"`), []byte(`"{\"called\":\"`+gatewayTestRouted+`\",\"secret\":\"unprojected\"}"`))
 	}
-	query := &attachmentQueryTool{attachment: f.attachment}
-	call := session.NewToolCall("query-1", "CallMcpWithQuery", json.RawMessage(`{"server":"github","tool":"create","args":{"a":1},"jq_filter":".called"}`))
-	if _, required, err := query.RequestAuthorization(mainAgent(t), call); required || err != nil {
-		t.Fatalf("query RequestAuthorization = required %v, %v", required, err)
+	// The query tool composition gets: every protected route is a gateway
+	// route, so it offers no authorization, which a run that cannot present
+	// one, such as a scheduled run, would refuse. The gateway call projects
+	// its result itself; the broker transport is never used.
+	f.attachment.runtime.queryCaller = func(context.Context, SessionRef, string, session.ToolCall, oauth2.TokenSource, string) (session.ToolResult, error) {
+		t.Fatal("a gateway query used the broker transport")
+		return session.ToolResult{}, nil
 	}
+	query := f.attachment.CallMcpWithQueryTool()
+	if _, ok := query.(tool.AuthorizationRequester); ok {
+		t.Fatalf("the query tool %T offers authorization; want none", query)
+	}
+	call := session.NewToolCall("query-1", "CallMcpWithQuery", json.RawMessage(`{"server":"github","tool":"create","args":{"a":1},"jq_filter":".called"}`))
 	res, err := query.Execute(mainAgent(t), call, tool.Environment{})
 	if err != nil || res.IsError || !strings.Contains(res.Content, gatewayTestRouted) || strings.Contains(res.Content, "unprojected") {
 		t.Fatalf("query result = %+v, %v; want the projected value only", res, err)
@@ -1399,12 +1409,32 @@ func TestGatewayCallThroughCallMcpWithQuery(t *testing.T) {
 	}
 }
 
+// TestGatewayRouteNeedsNoOAuthAuthorization pins that a gateway route's tool
+// offers no authorization, even on a route the MCP broker protects with
+// OAuth: the engine refuses a tool that offers it in a run that cannot
+// present one, so a scheduled run could not call it. Its call runs without
+// starting an OAuth authorization.
 func TestGatewayRouteNeedsNoOAuthAuthorization(t *testing.T) {
 	f := newGatewayFixture(t, gatewayFixtureOptions{})
-	requester := toolByName(t, f.attachment, gatewayTestTool).(tool.AuthorizationRequester)
-	call := session.NewToolCall("call-1", gatewayTestTool, json.RawMessage(gatewayTestArgs))
-	if auth, required, err := requester.RequestAuthorization(mainAgent(t), call); required || err != nil || auth != (session.ExternalAuthorization{}) {
-		t.Fatalf("RequestAuthorization = %+v, required %v, %v", auth, required, err)
+	if _, ok := toolByName(t, f.attachment, gatewayTestTool).(tool.AuthorizationRequester); ok {
+		t.Fatal("the gateway route's tool offers authorization; want none")
+	}
+	// Nor does the query tool, whose every route is a gateway route.
+	if !f.attachment.runtime.queryNeedsNoAuthorization() {
+		t.Fatal("a runtime whose protected routes are all gateway routes needs authorization for a query")
+	}
+	var query tool.Tool = gatewayQueryTool{query: &attachmentQueryTool{attachment: f.attachment}}
+	if _, ok := query.(tool.AuthorizationRequester); ok {
+		t.Fatal("the gateway query tool offers authorization; want none")
+	}
+	// A protected route outside the gateway, or no gateway, still needs it.
+	r := f.attachment.runtime
+	outside := &Runtime{gateway: r.gateway, gatewayServers: r.gatewayServers, catalogue: &Catalogue{routes: append(slices.Clone(r.catalogue.routes), route{backend: "elsewhere", broker: true, oauth: &oauthRoute{}})}}
+	if outside.queryNeedsNoAuthorization() {
+		t.Fatal("a query reaching a protected route outside the gateway needs no authorization; want it needed")
+	}
+	if (&Runtime{catalogue: &Catalogue{}}).queryNeedsNoAuthorization() {
+		t.Fatal("a runtime without a gateway needs no authorization for a query; want it needed")
 	}
 	f.attachment.logical.mu.Lock()
 	transactions := len(f.attachment.logical.authorizations)

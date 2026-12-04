@@ -622,6 +622,9 @@ func (m *scheduleManager) validateScheduleSpec(ctx context.Context, spec port.Sc
 	if spec.Prompt == "" && len(spec.Parts) == 0 {
 		return fail(fmt.Errorf("%w: prompt or parts is required", ErrInvalidArgument))
 	}
+	if err := session.ValidateMediaParts(spec.Parts); err != nil {
+		return fail(fmt.Errorf("%w: %v", ErrInvalidArgument, err))
+	}
 	if err := spec.Trigger.Validate(); err != nil {
 		return fail(fmt.Errorf("%w: %v", ErrInvalidArgument, err))
 	}
@@ -1057,9 +1060,10 @@ func (m *scheduleManager) revokeBeforeDelete(ctx context.Context, record port.Sc
 // marked incarnation.
 //
 // With an identity broker the schedule's grants are ended there first, before
-// the record is touched, so a failed revoke leaves the record for the owner to
-// delete again; and once more after the record is gone, which marks the
-// schedule ended for good and is best effort.
+// the record is removed, so a failed revoke leaves the record for the owner to
+// delete again (for an owned placement the deleting marker is already written,
+// and the delete resumes from it); and once more after the record is gone,
+// which marks the schedule ended for good and is best effort.
 func (m *scheduleManager) DeleteSchedule(ctx context.Context, name string) error {
 	if !m.requireCaller(ctx) {
 		return nil

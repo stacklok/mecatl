@@ -182,7 +182,9 @@ func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req Re
 	if err := checkCall(workload, req); err != nil {
 		// As for a registration, the refusal records the stand-in mark the
 		// request carried.
-		return b.refuseInvalid(&DelegationRecord{RecordHeader: b.newHeader(TypeDelegation), Workload: workload, StandInDelegatingRun: req.StandInDelegatingRun}, err)
+		rec := &DelegationRecord{RecordHeader: b.newHeader(TypeDelegation), Workload: workload, StandInDelegatingRun: req.StandInDelegatingRun}
+		rec.SessionID, rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
+		return b.refuseInvalid(rec, err)
 	}
 	t := b.sessions
 	rec := DelegationRecord{
@@ -194,6 +196,9 @@ func (b *Broker) ReportDelegation(ctx context.Context, workload Workload, req Re
 	}
 	unlock, err := t.reporting.lock(ctx, req.SessionID, "the delegation report was cancelled")
 	if err != nil {
+		// Refused before the session is read, so the mark is looked up as
+		// for an invalid request.
+		_, rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
 		return b.refuseDelegation(rec, err)
 	}
 	defer unlock()
@@ -330,7 +335,7 @@ func (t *sessionTable) describeDelegationLocked(workload Workload, req ReportDel
 	if !ok || s.workload != workload {
 		return
 	}
-	rec.Owner = s.Owner
+	rec.Owner, rec.ScheduleMark = s.Owner, s.scheduleMark()
 	rec.UserRecord, rec.User = sessionUser(s)
 	rec.PreviousRecord = t.runs.previousLocked(hostIncarnation{workload: workload, host: s.HostSessionID, incarnation: s.Incarnation}, s.ID, req.DelegationID)
 	if a, ok := t.agents[req.DelegatingAgent.Subject]; ok && a.sessionID == s.ID {

@@ -176,7 +176,7 @@ func (s *Service) SetUpSchedule(ctx context.Context, name, expectedDigest string
 		Definition: definition, Digest: digest,
 	})
 	if err != nil {
-		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, "begin schedule setup", id, owner, err)
+		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, callBeginScheduleSetup, id, owner, err)
 	}
 	listed, err := s.listScheduleSetup(ctx, id, setup.SetupID, owner, definition)
 	if err != nil {
@@ -188,7 +188,7 @@ func (s *Service) SetUpSchedule(ctx context.Context, name, expectedDigest string
 	})
 	if err != nil {
 		s.cancelScheduleSetup(ctx, id, setup.SetupID)
-		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, "complete schedule setup", id, owner, err)
+		return ScheduleSetupResult{}, s.scheduleSetupFailure(ctx, callCompleteScheduleSetup, id, owner, err)
 	}
 	s.openRecordRefusals.succeeded(owner)
 	s.logIdentityBroker(ctx, "schedule set up", id, "")
@@ -266,21 +266,21 @@ func (s *Service) cancelScheduleSetup(ctx context.Context, scheduleID, setupID s
 // accept toward owner's window of repeated refusals (openFailure). A begin
 // the broker refuses for want of schedule grants, and a schedule deleted
 // meanwhile, get their own errors.
-func (s *Service) scheduleSetupFailure(ctx context.Context, call, scheduleID string, owner identitybroker.Owner, err error) error {
+func (s *Service) scheduleSetupFailure(ctx context.Context, call brokerCall, scheduleID string, owner identitybroker.Owner, err error) error {
 	mapped := s.identityBrokerFailure(ctx, call, scheduleID, "", err)
 	var brokerErr *identitybroker.Error
 	if !errors.As(err, &brokerErr) || ctx.Err() != nil {
 		return mapped
 	}
 	switch {
-	case brokerErr.Reason == identitybroker.ReasonRecordNotAccepted && brokerErr.Code == identitybroker.CodeUnauthenticated:
+	case unrecordedConversion(brokerErr.Code, brokerErr.Reason):
 		if s.openRecordRefusals.refused(owner, s.cfg.Now()) {
 			return fmt.Errorf("%w: the identity broker could not record the schedule setup", ErrIdentityBrokerUnavailable)
 		}
 	case brokerErr.Reason == identitybroker.ReasonScheduleEnded:
 		return fmt.Errorf("%w: the schedule was deleted during its setup", port.ErrScheduleNotFound)
 	case brokerErr.Code == identitybroker.CodeFailedPrecondition && brokerErr.Reason == "":
-		if call == "begin schedule setup" {
+		if call == callBeginScheduleSetup {
 			return fmt.Errorf("%w: the authorization server issues no schedule grants", ErrScheduleSetupUnavailable)
 		}
 		return fmt.Errorf("%w: the setup was replaced or lapsed; set the schedule up again", ErrFailedPrecondition)

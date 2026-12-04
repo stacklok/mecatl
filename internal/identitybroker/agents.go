@@ -104,7 +104,9 @@ func (b *Broker) RegisterAgent(ctx context.Context, workload Workload, req Regis
 	if err := checkCall(workload, req); err != nil {
 		// The stand-in mark is a boolean, safe to record from any request,
 		// so the refusal records the mark the request carried.
-		return Registration{}, b.refuseInvalid(&RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent}, err)
+		rec := &RegistrationRecord{RecordHeader: b.newHeader(TypeInstanceRegistered), Workload: workload, StandInParent: req.StandInParent}
+		rec.SessionID, rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
+		return Registration{}, b.refuseInvalid(rec, err)
 	}
 	t := b.sessions
 	rec := RegistrationRecord{
@@ -213,7 +215,7 @@ func (b *Broker) registrationIdentity(workload Workload, req RegisterAgentReques
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s, ok := t.byID[req.SessionID]; ok && s.workload == workload {
-		rec.SessionRecord = s.openRecord
+		rec.SessionRecord, rec.ScheduleMark = s.openRecord, s.scheduleMark()
 		rec.UserRecord, rec.User = sessionUser(s)
 	}
 	if parent, ok := t.agents[req.Parent.Subject]; ok && !req.Parent.IsZero() {

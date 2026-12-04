@@ -536,7 +536,37 @@ type ScheduleFire struct {
 	// otherwise. It is a flat string (no structured error crosses the store) so a
 	// consumer can render it without importing the run's error types.
 	Err string
+	// Authority is what the fire's run acted on at the host's identity
+	// broker, or why it did not start: one of the FireAuthority values,
+	// empty when the host issues no schedule grants, for a fire that failed
+	// before its run's broker session opened or for a reason none of them
+	// names, and on a record written before the field existed. A store keeps
+	// it as given.
+	Authority FireAuthority
 }
+
+// FireAuthority is what a scheduled fire's run acted on at the host's
+// identity broker. It is an open string: a consumer treats a value it does
+// not know as unknown.
+type FireAuthority string
+
+// The authorities of a fire's run.
+const (
+	// FireAuthorityScheduleGrant is a run that acted on the grant its
+	// schedule's owner set up.
+	FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
+	// FireAuthorityNoGrant is a run that ran without a grant, as its
+	// schedule was never set up: its gateway calls fail.
+	FireAuthorityNoGrant FireAuthority = "no_grant"
+	// FireAuthorityNeedsOwnerAction is a run that did not start because its
+	// schedule's owner must set it up again: it changed since setup, its
+	// horizon passed, its grant was revoked (as revoking the owner's sign-in
+	// does), or the broker no longer holds it. Err names the cause.
+	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
+	// FireAuthorityScheduleEnded is a run that did not start because its
+	// schedule was deleted.
+	FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+)
 
 // ScheduleStore is the OPTIONAL durable schedule registry port (scheduled tasks)
 // — a peer of port.SessionLease / port.EventLog. It is discovered by type

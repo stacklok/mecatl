@@ -227,6 +227,19 @@ func readClaims(t *testing.T, token identitybroker.Token) accessClaims {
 // jti reads an access token's jti.
 func jti(t *testing.T, token identitybroker.Token) string { return readClaims(t, token).JTI }
 
+// wantScheduleEnd fails t unless err names end as the end of a schedule's
+// authority that refused it; empty for none.
+func wantScheduleEnd(t *testing.T, err error, end identitybroker.ScheduleEndCause) {
+	t.Helper()
+	var e *identitybroker.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("error = %v, want an *identitybroker.Error with the end %q", err, end)
+	}
+	if e.ScheduleEnd != end {
+		t.Fatalf("error = %v (end %q), want the end %q", err, e.ScheduleEnd, end)
+	}
+}
+
 // wantError fails t unless err is an *identitybroker.Error with code and
 // reason, and carries none of secrets and no AS-1 refresh token.
 func wantError(t *testing.T, err error, code identitybroker.Code, reason identitybroker.Reason, secrets ...identitybroker.Token) {

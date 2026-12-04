@@ -26,6 +26,7 @@ type MemoryRecorder struct {
 	rejected      []ReportRejectedRecord
 	setups        []ScheduleSetupRecord
 	revocations   []ScheduleRevokedRecord
+	expirations   []ScheduleExpiredRecord
 }
 
 // NewMemoryRecorder returns an empty MemoryRecorder.
@@ -64,6 +65,8 @@ func (r *MemoryRecorder) Record(_ context.Context, rec Record) error {
 		r.setups = appendBounded(r.setups, c)
 	case *ScheduleRevokedRecord:
 		r.revocations = appendBounded(r.revocations, *rec)
+	case *ScheduleExpiredRecord:
+		r.expirations = appendBounded(r.expirations, *rec)
 	}
 	return nil
 }
@@ -138,6 +141,12 @@ func (r *MemoryRecorder) ScheduleSetups() []ScheduleSetupRecord {
 // oldest first.
 func (r *MemoryRecorder) ScheduleRevocations() []ScheduleRevokedRecord {
 	return cloneLocked(&r.mu, &r.revocations)
+}
+
+// ScheduleExpirations returns a copy of the records of schedule grants
+// reaching their horizon, oldest first.
+func (r *MemoryRecorder) ScheduleExpirations() []ScheduleExpiredRecord {
+	return cloneLocked(&r.mu, &r.expirations)
 }
 
 // cloneLocked returns a copy of *list, read under mu. It takes a pointer so

@@ -1416,6 +1416,11 @@ type Service struct {
 	// fast on it forever.
 	lostOwnership map[session.SessionID]struct{}
 
+	// scheduledRuns holds the scheduled runs in flight on this Service, by
+	// their session, so each open of a run's broker session opens it from the
+	// run's schedule (BeginScheduledRun).
+	scheduledRuns scheduledRunRegistry
+
 	// leaseLossMu serializes the THREE writers that touch a session id's
 	// lostOwnership tombstone and the real backend calls around it (issue
 	// #1334 panel review, two rounds): onLeaseLost's real Release, Reconcile
@@ -10213,11 +10218,10 @@ func randomID() session.SessionID {
 // under the owner it started with rather than its own caller
 // (docs/drafts/agent-identity/run-owner.md: one initiator per run). A request
 // with no verified caller records no owner, so the run's gateway calls fail
-// closed.
-//
-// Shortcut: a scheduled run's owner is its session's owner, the schedule's
-// captured owner, rather than one taken from its schedule grant; removed by
-// #2569.
+// closed. A scheduled run's owner is its session's, the schedule's captured
+// owner: with an identity broker, its run's broker session opens from the
+// schedule's grant only for the owner recorded with the grant
+// (ScheduledRun.admit).
 func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose) *session.Principal {
 	if purpose == runPurposeScheduler {
 		return sess.Owner

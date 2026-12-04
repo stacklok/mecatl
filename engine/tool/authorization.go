@@ -8,7 +8,9 @@ import (
 
 // AuthorizationRequester is an optional Tool capability. The dispatcher asks
 // it only after ordinary permission and PreToolUse gates have allowed the
-// effective call. required=false leaves execution unchanged.
+// effective call. required=false leaves execution unchanged. A run that cannot
+// present authorization refuses any tool that implements it, before asking,
+// so implement it only on a tool that may require authorization.
 type AuthorizationRequester interface {
 	Tool
 	RequestAuthorization(context.Context, session.ToolCall) (authorization session.ExternalAuthorization, required bool, err error)

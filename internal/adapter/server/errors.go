@@ -260,4 +260,14 @@ var (
 	// Adapters map it to FailedPrecondition / HTTP 412 with reason
 	// schedule_changed; read the schedule again before editing it.
 	ErrScheduleChanged = errors.New("server: the schedule changed since it was read")
+	// ErrScheduleNeedsOwnerAction is returned when a scheduled run does not
+	// start because its schedule's owner must set it up again: it changed
+	// since setup, its horizon passed, its grant was revoked, the owner's
+	// sign-in ended or was revoked, or the identity broker no longer holds
+	// the grant of a schedule recorded as set up. It wraps ErrFailedPrecondition, so a
+	// manual fire's adapters map it to FailedPrecondition / HTTP 412.
+	ErrScheduleNeedsOwnerAction = fmt.Errorf("%w: the schedule needs owner action", ErrFailedPrecondition)
+	// ErrScheduleEnded is returned when a scheduled run does not start
+	// because its schedule was deleted. It wraps port.ErrScheduleNotFound.
+	ErrScheduleEnded = fmt.Errorf("%w: the schedule was deleted", port.ErrScheduleNotFound)
 )
