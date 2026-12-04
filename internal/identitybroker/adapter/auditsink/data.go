@@ -152,6 +152,7 @@ type scheduleRevokedData struct {
 	Cause        string `json:"cause"`
 	GrantRecord  string `json:"grant_record,omitempty"`
 	SourceJTI    string `json:"source_jti,omitempty"`
+	RevokeRecord string `json:"revoke_record,omitempty"`
 	PendingSetup string `json:"pending_setup_id,omitempty"`
 	PendingJTI   string `json:"pending_source_jti,omitempty"`
 }
@@ -432,7 +433,7 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 			Definition: definitionRef(r.Definition), Digest: digestRef(r.Digest), Listing: listingOf(r), Horizon: timeRef(r.Horizon), SourceJTI: r.SourceJTI,
 		}
 	case *ib.ScheduleRevokedRecord:
-		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted(), Cause: string(r.Cause), GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
+		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted(), Cause: string(r.Cause), GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, RevokeRecord: r.RevokeRecord, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
 	case *ib.ScheduleExpiredRecord:
 		v = scheduleExpiredData{common: c, ScheduleID: r.ScheduleID, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, Horizon: timeRef(r.Horizon)}
 	default:

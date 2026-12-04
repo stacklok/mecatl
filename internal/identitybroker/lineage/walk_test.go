@@ -31,6 +31,8 @@ type trailLog struct {
 	// did.
 	userOpen string
 	verified ib.User
+	// mark is the schedule mark the decisions call writes carry.
+	mark ib.ScheduleMark
 }
 
 func newLog(t *testing.T) *trailLog {
@@ -133,7 +135,7 @@ func (l *trailLog) call(c call) string { return l.write(l.decision(c)) }
 func (l *trailLog) decision(c call) *ib.DecisionRecord {
 	userRecord, user := l.user()
 	return &ib.DecisionRecord{
-		RecordHeader: l.header(), SessionID: "bs_1", UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
+		RecordHeader: l.header(), SessionID: "bs_1", ScheduleMark: l.mark, UserRecord: userRecord, User: user, OwnerVerified: userRecord != "", Owner: alice, RunOwner: alice, OperationID: c.op, AttemptID: "at-" + c.jti,
 		Agent: ib.AgentRef{Subject: spiffe(c.agent)}, AgentID: c.agent,
 		RunID: c.run, DelegationID: c.delegation, DelegationRecord: c.delegationRecord, RegistrationRecord: c.registration,
 		Method: string(ib.MethodToolsCall), Server: "github", Tool: "github.issue_read",
@@ -1421,6 +1423,9 @@ func TestAScheduledRunsGrantRecordMustBeItsOwn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		write func(l *trailLog) (open, grantNamed string)
 		stop  string
+		// atCall stops the walk at the call's decision, not the grant
+		// record.
+		atCall bool
 	}{
 		"its own": {write: func(l *trailLog) (string, string) {
 			g := l.grant("nightly", "", false)
@@ -1430,6 +1435,16 @@ func TestAScheduledRunsGrantRecordMustBeItsOwn(t *testing.T) {
 			g := l.grant("weekly", "", false)
 			return l.runOpen("nightly", g, g), g
 		}, stop: "of schedule \"weekly\""},
+		"its own, which the call's mark names": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			l.mark = ib.ScheduleMark{ScheduleID: "nightly", GrantRecord: g}
+			return l.runOpen("nightly", g, g), g
+		}},
+		"its own, but the call's mark names another": {write: func(l *trailLog) (string, string) {
+			g := l.grant("nightly", "", false)
+			l.mark = ib.ScheduleMark{ScheduleID: "nightly", GrantRecord: l.grant("nightly", g, false)}
+			return l.runOpen("nightly", g, g), g
+		}, stop: "the record is marked with schedule", atCall: true},
 		"of another workload": {write: func(l *trailLog) (string, string) {
 			u := aliceUser
 			g := l.write(&ib.ScheduleSetupRecord{
@@ -1470,8 +1485,12 @@ func TestAScheduledRunsGrantRecordMustBeItsOwn(t *testing.T) {
 				}
 				return
 			}
-			if trail.Complete || s.Stop == nil || s.Stop.Reason != lineage.ReasonMalformed || s.Stop.Record != grantNamed || !strings.Contains(s.Stop.Detail, tc.stop) {
-				t.Fatalf("session = %+v, stop %+v; want malformed at %s, saying %q", s, s.Stop, grantNamed, tc.stop)
+			at := grantNamed
+			if tc.atCall {
+				at = dec
+			}
+			if trail.Complete || s.Stop == nil || s.Stop.Reason != lineage.ReasonMalformed || s.Stop.Record != at || !strings.Contains(s.Stop.Detail, tc.stop) {
+				t.Fatalf("session = %+v, stop %+v; want malformed at %s, saying %q", s, s.Stop, at, tc.stop)
 			}
 		})
 	}

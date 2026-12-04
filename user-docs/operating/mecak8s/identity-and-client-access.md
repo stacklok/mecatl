@@ -687,8 +687,13 @@ delivered later, so restrict who can change a bucket's lock configuration:
 |Setting|Records|Default retention|Why|
 |-|-|-|-|
 |`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime` (`mecak8s` applies 12 hours when it is empty)|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
-|`AUDIT_SCHEDULE_BUCKET`|The broker's `mecatl_schedule_setup`, a schedule's setup and renewal records|Your retention period plus the broker's `schedule_grant_max_lifetime`|Every record of a schedule's runs names the setup or renewal record it runs on, until that grant's horizon.|
+|`AUDIT_SCHEDULE_BUCKET`|The broker's `mecatl_schedule_setup`, a schedule's setup and renewal records|Your retention period plus `identityBroker.settings.scheduleGrantMaxLifetime`|Every record of a schedule's runs names the setup or renewal record it runs on, until that grant's horizon.|
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
+
+`mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
+standard bucket and can be written long after a grant's horizon, so they can
+outlive the setup record they name. Each carries the schedule's owner, the
+grant's user, and `source_jti` itself, and the expiry record the horizon too.
 
 You choose the retention period and the store enforces it; these are the
 minimums. Object lock counts from the upload, which follows the record's
@@ -719,8 +724,15 @@ kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 
 `broker-routing.yaml` adds the schedule bucket. Before you apply the new file
 to a running collector, create the schedule bucket, add
-`AUDIT_SCHEDULE_BUCKET` to your settings, and apply the settings. Without the
-setting, the collector has no bucket for schedule setup and renewal records.
+`AUDIT_SCHEDULE_BUCKET` to your settings, and apply the settings. After
+applying the new file, restart the collector so its pods read both:
+
+```sh
+kubectl -n mecatl-audit rollout restart daemonset/mecatl-audit-collector
+```
+
+Without the setting, the collector has no bucket for schedule setup and
+renewal records.
 
 :::
 

@@ -478,7 +478,7 @@ var dataKeys = map[string][]string{
 	ib.TypeToolOutcome:        {"version", "code", "reason", "session_id", "schedule", "decision_record", "mismatch", "cause", "provenance", "lineage", "late_result", "follows"},
 	ib.TypeToolReportRejected: {"version", "code", "reason", "session_id", "schedule", "mismatch", "provenance"},
 	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
-	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "cause", "grant_record", "source_jti", "pending_setup_id", "pending_source_jti"},
+	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "cause", "grant_record", "source_jti", "revoke_record", "pending_setup_id", "pending_source_jti"},
 	ib.TypeScheduleExpired:    {"version", "code", "reason", "schedule_id", "grant_record", "source_jti", "horizon"},
 }
 

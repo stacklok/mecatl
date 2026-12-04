@@ -142,6 +142,30 @@ func TestIdentityBrokerScheduleSetupThroughTheAPI(t *testing.T) {
 	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRevoked, deletedID, `"deleted":true`) {
 		t.Fatalf("no revocation record marks schedule %s deleted", scheduleID)
 	}
+	// The deletion revokes the schedule first, then marks it deleted: the
+	// first record is the owner's revocation dropping the live grant, and
+	// the deletion names that grant and that revocation, so the grant's
+	// end reads as the deletion.
+	var grant string
+	var revs []auditLine
+	for _, ev := range readAuditFile(t, g.auditFile) {
+		switch {
+		case ev.Type == identitybroker.TypeScheduleSetup && ev.Outcome == string(identitybroker.OutcomeSuccess):
+			grant = ev.AuditID
+		case ev.Type == identitybroker.TypeScheduleRevoked:
+			revs = append(revs, ev)
+		}
+	}
+	if len(revs) < 2 {
+		t.Fatalf("%d revocation records, want the deletion's two", len(revs))
+	}
+	revoke, deleted := revs[len(revs)-2], revs[len(revs)-1]
+	if revoke.Data.Cause != string(identitybroker.ScheduleRevokeOwnerRevoked) || revoke.Data.GrantRecord != grant {
+		t.Fatalf("the deletion's revocation %+v, want owner_revoked dropping %s", revoke.Data, grant)
+	}
+	if deleted.Data.Cause != string(identitybroker.ScheduleRevokeDeleted) || deleted.Data.GrantRecord != grant || deleted.Data.RevokeRecord != revoke.AuditID {
+		t.Fatalf("the deletion's record %+v, want deleted naming %s and revocation %s", deleted.Data, grant, revoke.AuditID)
+	}
 }
 
 // scheduleIDField matches a record's schedule ID, closing quote included so

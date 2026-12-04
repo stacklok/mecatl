@@ -222,6 +222,34 @@ func TestADroppedHorizonRecordIsQueuedAgain(t *testing.T) {
 	}
 }
 
+// TestARenewalRecordsTheHorizonItsGrantReachedMeanwhile: a renewal's
+// completion sweeps before it sends its record, and the grant it replaces
+// may reach its horizon while the record is sent; that grant is no longer
+// stored at the next sweep, so the completion records its end itself, once.
+func TestARenewalRecordsTheHorizonItsGrantReachedMeanwhile(t *testing.T) {
+	f := newScheduleFixture(t)
+	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(5*time.Minute))
+	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	renewal := f.mustBegin(t, identityharness.Alice)
+	f.sink.mu.Lock()
+	f.sink.refuse = func(rec identitybroker.Record) bool {
+		// The renewal's record takes until past the old grant's horizon.
+		if r, ok := rec.(*identitybroker.ScheduleSetupRecord); ok && r.Renewal {
+			f.clock.Set(stored.Horizon)
+		}
+		return false
+	}
+	f.sink.mu.Unlock()
+	if _, err := f.complete(renewal.SetupID, f.owner(identityharness.Alice), "github"); err != nil {
+		t.Fatalf("CompleteScheduleSetup: %v", err)
+	}
+	f.findSchedule(t, testSchedule)
+	recs := f.sink.expirations()
+	if len(recs) != 1 || recs[0].GrantRecord != done.Record || !recs[0].Horizon.Equal(stored.Horizon) {
+		t.Fatalf("expiry records %+v, want one for the replaced grant %s", recs, done.Record)
+	}
+}
+
 // TestScheduleHorizonIsRecordedOnceByConcurrentSweeps: calls racing past a
 // horizon record it once between them.
 func TestScheduleHorizonIsRecordedOnceByConcurrentSweeps(t *testing.T) {

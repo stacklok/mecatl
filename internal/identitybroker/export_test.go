@@ -240,6 +240,10 @@ func copySchedule(s scheduleState) scheduleState {
 		p := *s.pending
 		s.pending = &p
 	}
+	if s.revokedGrant != nil {
+		r := *s.revokedGrant
+		s.revokedGrant = &r
+	}
 	return s
 }
 

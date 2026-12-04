@@ -31,9 +31,16 @@ store can turn it on later), each with a default retention in compliance mode:
   `identityBroker.settings.idJAGMaxLifetime` (12 hours when it is empty);
 - the schedule bucket (`AUDIT_SCHEDULE_BUCKET`, used by `broker-routing.yaml`),
   for the broker's schedule setup and renewal records
-  (`mecatl_schedule_setup`): your retention period plus AS-1's
-  `schedule_grant_max_lifetime`, the longest a schedule's runs reference one;
+  (`mecatl_schedule_setup`): your retention period plus
+  `identityBroker.settings.scheduleGrantMaxLifetime`, the longest a
+  schedule's runs reference one;
 - the standard bucket (`AUDIT_STANDARD_BUCKET`): your retention period.
+
+`mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
+standard bucket and can be written long after a grant's horizon, so they can
+outlive the setup record they name. Each carries the schedule's owner, the
+grant's user, and `source_jti` itself, and the expiry record the horizon
+too.
 
 Give the collector a credential that may only put objects into the buckets,
 and investigators one that may only read and list their versions and locks. Nothing in the
@@ -56,8 +63,15 @@ records never fall into the shorter class unnoticed.
 
 To upgrade a collector that has only the session bucket, create the schedule
 bucket and add `AUDIT_SCHEDULE_BUCKET` to your settings file, apply the
-settings, then apply the new `broker-routing.yaml`. Without the setting, the
-schedule output has no bucket to deliver schedule setup and renewal records to.
+settings, then apply the new `broker-routing.yaml`, and restart the collector
+so its pods read both:
+
+```sh
+kubectl -n mecatl-audit rollout restart daemonset/mecatl-audit-collector
+```
+
+Without the setting, the schedule output has no bucket to deliver schedule
+setup and renewal records to.
 
 The collector's NetworkPolicy allows egress to DNS and to TCP port 443 on any
 address; narrow it to your store's addresses. A store inside the cluster needs

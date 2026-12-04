@@ -1,5 +1,7 @@
 package identitybroker
 
+import "time"
+
 // The broker runs no timer, so a schedule grant reaching its horizon is
 // recorded by a sweep at the start of the calls that most often follow it:
 // every session open, of a user's session or a run's, and every call on a
@@ -31,12 +33,29 @@ func (b *Broker) recordExpiredLocked() {
 	for _, e := range expired {
 		// Queued one by one: the records do not depend on each other, so a
 		// full queue drops only those that do not fit.
-		if t.queueRecordLocked(&ScheduleExpiredRecord{
-			RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleExpired, At: t.now(), Outcome: OutcomeSuccess},
-			Workload:     e.key.workload, ScheduleID: e.key.id, Owner: e.owner,
-			GrantRecord: e.record, User: e.user, SourceJTI: e.sourceJTI, Horizon: e.horizon,
-		}) {
+		if t.queueRecordLocked(t.expiredRecord(e)) {
 			b.schedules.markExpired(e.key, e.record)
 		}
 	}
+}
+
+// expiredRecord returns the record of e reaching its horizon.
+func (t *sessionTable) expiredRecord(e expiredGrant) *ScheduleExpiredRecord {
+	return &ScheduleExpiredRecord{
+		RecordHeader: RecordHeader{AuditID: newAuditID(), Type: TypeScheduleExpired, At: t.now(), Outcome: OutcomeSuccess},
+		Workload:     e.key.workload, ScheduleID: e.key.id, Owner: e.owner,
+		GrantRecord: e.record, User: e.user, SourceJTI: e.sourceJTI, Horizon: e.horizon,
+	}
+}
+
+// replacedExpiry returns the expiry of s's stored grant, which a renewal is
+// about to replace, when its horizon passed by at and no sweep recorded it:
+// the sweep at the renewal's start ran before the horizon, and the grant
+// will not be current at the next. nil otherwise.
+func replacedExpiry(key scheduleKey, s *scheduleState, at time.Time) *expiredGrant {
+	g := s.grant
+	if g == nil || g.horizon.After(at) || s.horizonRecorded == g.record {
+		return nil
+	}
+	return &expiredGrant{key: key, owner: s.owner, record: g.record, user: g.user, sourceJTI: g.sourceJTI, horizon: g.horizon}
 }

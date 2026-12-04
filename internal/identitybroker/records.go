@@ -627,10 +627,14 @@ type ScheduleRevokedRecord struct {
 	// token it was converted from, which joins the revocation to AS-1's
 	// conversion record; empty when none was dropped. A grant past its
 	// horizon is still stored, so it is named here even when a
-	// ScheduleExpiredRecord already recorded its end.
-	GrantRecord string
-	User        User
-	SourceJTI   string
+	// ScheduleExpiredRecord already recorded its end. A deletion of a
+	// schedule that a revocation left revoked names the grant that
+	// revocation dropped, since the deletion ends its authority, and
+	// RevokeRecord names that revocation's record.
+	GrantRecord  string
+	User         User
+	SourceJTI    string
+	RevokeRecord string
 	// PendingSetup is the setup ID of a pending setup dropped, and
 	// PendingSourceJTI the jti of the access token its begin converted,
 	// which joins the drop to AS-1's conversion record; empty when none was

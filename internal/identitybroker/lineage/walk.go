@@ -736,6 +736,24 @@ func (x *Index) scheduleUser(s *Session, rec *event, id string) {
 		malformed("the grant record verified owner %q of %q, but session record %s was opened for another owner", sub, iss, s.Record)
 		return
 	}
+	// rec's own mark names the schedule and grant record of its session; a
+	// record written before marks has none.
+	var marked struct {
+		Schedule *struct {
+			ScheduleID  string `json:"schedule_id"`
+			GrantRecord string `json:"grant_record"`
+		} `json:"schedule"`
+	}
+	if err := decode(rec, &marked); err != nil {
+		s.Stop = &Stop{Record: rec.AuditID, Reason: ReasonMalformed, Detail: err.Error()}
+		return
+	}
+	if m := marked.Schedule; m != nil && (m.ScheduleID != s.Schedule.ID || m.GrantRecord != s.Schedule.GrantRecord) {
+		s.Stop = &Stop{Record: rec.AuditID, Reason: ReasonMalformed, Detail: fmt.Sprintf(
+			"the record is marked with schedule %q and grant record %q, but session record %s was opened from schedule %q and grant record %q",
+			m.ScheduleID, m.GrantRecord, s.Record, s.Schedule.ID, s.Schedule.GrantRecord)}
+		return
+	}
 	s.Schedule.Renewal, s.Schedule.Replaced = d.Renewal, d.ReplacedRecord
 	s.Owner = &Identity{Issuer: ev.Subjects[ib.SubjectOwnerIssuer], ID: ev.Subjects[ib.SubjectOwnerID], Provenance: ib.ProvenanceVerified}
 	if v := ev.Subjects[ib.SubjectUserID]; v != "" {

@@ -98,6 +98,12 @@ type scheduleState struct {
 	// completes or the schedule is deleted, so it costs one entry per such
 	// schedule mecak8s still holds.
 	revoked bool
+	// revokedGrant is the grant the revocation that set revoked dropped,
+	// with that revocation's record, so a deletion that follows, as the
+	// server's revokes a schedule before deleting it, names the grant whose
+	// authority it ends; nil when revoked is unset or that revocation
+	// dropped none.
+	revokedGrant *revokedGrant
 	// horizonRecorded is the record of the stored grant whose horizon the
 	// broker recorded (markExpired), so each grant's is recorded once; a
 	// new grant has another record.
@@ -133,6 +139,15 @@ type scheduleStore interface {
 	// session table's lock, once the grant's record is queued, so a record
 	// the queue drops is queued again at the next sweep.
 	markExpired(key scheduleKey, record string)
+}
+
+// revokedGrant is what a revocation recorded of the stored grant it
+// dropped: its own record, and the grant's record, user, and source jti.
+type revokedGrant struct {
+	revokeRecord string
+	grantRecord  string
+	user         User
+	sourceJTI    string
 }
 
 // expiredGrant is what records a stored grant reaching its horizon: its

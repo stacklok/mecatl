@@ -352,6 +352,70 @@ func TestRevokingADeletedScheduleRecordsTheDeletion(t *testing.T) {
 	wantScheduleEnd(t, err, identitybroker.ScheduleEndDeleted)
 }
 
+// TestADeletionAfterARevocationNamesTheGrant: the server revokes a
+// schedule before deleting it, so the deletion finds no grant left. Its
+// record still names the grant the revocation dropped, whose authority the
+// deletion ends, and that revocation; a second revocation without a
+// deletion, or a second deletion, names neither, and a setup in between
+// forgets the dropped grant.
+func TestADeletionAfterARevocationNamesTheGrant(t *testing.T) {
+	t.Run("revoke then delete", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+		f.revoke(t, false)
+		f.revoke(t, false)
+		f.revoke(t, true)
+		f.revoke(t, true)
+		f.sink.wait()
+		revs := f.sink.ScheduleRevocations()
+		if len(revs) != 4 {
+			t.Fatalf("%d revocation records, want 4", len(revs))
+		}
+		first, again, deleted := revs[0], revs[1], revs[2]
+		if repeat := revs[3]; repeat.GrantRecord != "" || repeat.RevokeRecord != "" {
+			t.Fatalf("a repeated deletion %+v, want no grant named: the first deletion ended it", repeat)
+		}
+		if first.Cause != identitybroker.ScheduleRevokeOwnerRevoked || first.GrantRecord != done.Record || first.RevokeRecord != "" {
+			t.Fatalf("revocation %+v, want the owner's, dropping %s", first, done.Record)
+		}
+		if again.GrantRecord != "" || again.RevokeRecord != "" {
+			t.Fatalf("second revocation %+v, want no grant named", again)
+		}
+		if deleted.Cause != identitybroker.ScheduleRevokeDeleted || deleted.GrantRecord != done.Record || deleted.RevokeRecord != first.AuditID ||
+			deleted.SourceJTI == "" || deleted.SourceJTI != first.SourceJTI || deleted.User != first.User {
+			t.Fatalf("deletion %+v, want it to name %s and the revocation %s that dropped it", deleted, done.Record, first.AuditID)
+		}
+		if p := deleted.Subjects()[identitybroker.SubjectUserID].Provenance; p != identitybroker.ProvenanceFromRecord(done.Record) {
+			t.Fatalf("deletion user provenance %q, want the grant record", p)
+		}
+	})
+	t.Run("revoke, set up again, revoke, delete", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+		f.revoke(t, false)
+		again := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+		f.revoke(t, false)
+		f.revoke(t, true)
+		f.sink.wait()
+		revs := f.sink.ScheduleRevocations()
+		if deleted := revs[len(revs)-1]; deleted.GrantRecord != again.Record || deleted.RevokeRecord != revs[len(revs)-2].AuditID {
+			t.Fatalf("deletion %+v, want the second grant %s and the revocation before it", deleted, again.Record)
+		}
+	})
+	t.Run("set up again, then delete", func(t *testing.T) {
+		f := newScheduleFixture(t)
+		f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+		f.revoke(t, false)
+		again := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+		f.revoke(t, true)
+		f.sink.wait()
+		revs := f.sink.ScheduleRevocations()
+		if deleted := revs[len(revs)-1]; deleted.GrantRecord != again.Record || deleted.RevokeRecord != "" {
+			t.Fatalf("deletion %+v, want the stored grant %s, with no earlier revocation named", deleted, again.Record)
+		}
+	})
+}
+
 // TestDroppedSetupIsRecorded: a pending setup cancelled, or replaced by a new
 // begin, already converted the owner's token at AS-1, so its drop is
 // recorded, naming the setup and the converted token's jti, and leaving the
