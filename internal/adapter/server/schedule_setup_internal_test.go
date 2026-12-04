@@ -427,6 +427,31 @@ func TestScheduleSetupFailedListingStoresNothing(t *testing.T) {
 	}
 }
 
+// TestScheduleSetupFailedCompletionCancelsThePendingSetup: when the broker
+// fails the completion, the server cancels that setup, so the broker drops its
+// pending grant and closes its listing session, and stores nothing.
+func TestScheduleSetupFailedCompletionCancelsThePendingSetup(t *testing.T) {
+	f := newSetupFixture(t)
+	f.create(t, "nightly")
+	f.broker.completeErr = identitybroker.NewError(identitybroker.CodeUnavailable, "", "down")
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token-1"), "nightly", f.digest(t, "nightly")); !errors.Is(err, ErrIdentityBrokerUnavailable) {
+		t.Fatalf("setup with a failed completion = %v, want the broker unavailable", err)
+	}
+	if len(f.broker.begins) != 1 || len(f.broker.completes) != 1 || len(f.broker.cancels) != 1 {
+		t.Fatalf("begins %d, completes %d, cancels %d; want one of each", len(f.broker.begins), len(f.broker.completes), len(f.broker.cancels))
+	}
+	want := identitybroker.CancelScheduleSetupRequest{ScheduleID: f.broker.completes[0].ScheduleID, SetupID: f.broker.completes[0].SetupID}
+	if got := f.broker.cancels[0]; got != want {
+		t.Fatalf("cancel = %+v, want %+v: the setup whose completion failed", got, want)
+	}
+	if len(f.broker.listings) != 1 || f.broker.listings[0].SetupID != want.SetupID {
+		t.Fatalf("listing sessions %+v, want one, of the setup that was cancelled", f.broker.listings)
+	}
+	if rec := f.stored(t, "nightly"); rec.Digest != "" {
+		t.Fatalf("stored setup after a failed completion = %+v, want none", rec)
+	}
+}
+
 // TestScheduleSetupRefusalsMapAsSessionOpens: setup maps the broker's
 // refusals as session open does, and a setup record the sink refuses counts
 // toward the owner's one-minute window of repeated refusals, which a
