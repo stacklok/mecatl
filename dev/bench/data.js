@@ -485736,6 +485736,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796382842341,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d402f2b01f242f015ca6ad3db7e259ca7b8ea936",
+          "message": "fix(server): finish the tests and cleanups left over from schedule setup (#3131)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-04T06:33:05-05:00",
+          "tree_id": "2f9e202ef806709d4886e9d37f97d28bf0153ed6",
+          "url": "https://github.com/stacklok/mecatl/commit/d402f2b01f242f015ca6ad3db7e259ca7b8ea936"
+        },
+        "date": 1796384734212,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -631808,6 +631847,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796384730778,
+  "lastUpdate": 1796384734777,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
