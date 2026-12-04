@@ -485339,6 +485339,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796373406332,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6089b5ca63fe464ce4a2089c8c7e3db031d7dc9f",
+          "message": "feat(identitybroker): mark every scheduled-run record and record each end of a schedule's authority (#3119)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T06:00:54-05:00",
+          "tree_id": "05a50c0da1fe1e0767c0a78b188f2a4b3334e945",
+          "url": "https://github.com/stacklok/mecatl/commit/6089b5ca63fe464ce4a2089c8c7e3db031d7dc9f"
+        },
+        "date": 1796382842341,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12908,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -631297,6 +631336,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796382836612,
+  "lastUpdate": 1796382843199,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
