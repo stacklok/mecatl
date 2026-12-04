@@ -6202,7 +6202,15 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// this is the one mint site for a new run. The run's owner is recorded with
 	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
-	sess.BeginRunFor(runID, newRunOwner(ctx, sess, purpose))
+	runOwner := newRunOwner(ctx, sess, purpose)
+	// A scheduled run lists its gateway tools as this run, before the model's
+	// first turn, and runs on the engine rebuilt over them.
+	if rebuilt, err := s.prepareScheduledRunCatalogue(ctx, sess, runID, runOwner); err != nil {
+		return nil, err
+	} else if rebuilt != nil {
+		engine = rebuilt
+	}
+	sess.BeginRunFor(runID, runOwner)
 	env, err = s.acquireExecution(ctx, st, sess, runID, env)
 	if err != nil {
 		return nil, err

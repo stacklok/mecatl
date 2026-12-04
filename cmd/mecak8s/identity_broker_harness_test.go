@@ -874,6 +874,9 @@ type gatewayHost struct {
 	scheduleGrantMaxLifetime time.Duration
 	// args are further flags.
 	args []string
+	// offered, when set, records the tools each model request offers,
+	// answering from the scripted model.
+	offered *offeredTools
 }
 
 // gatewayRouteSettings is the settings of a protected route named name,
@@ -1369,14 +1372,16 @@ func promptStreamingResults(t *testing.T, api, token, id, text string, beforeApp
 	return len(asks), results
 }
 
-// gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics.
+// gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics,
+// and those of the scheduled-run catalogues it installs.
 type gatewayCallDiagnostics struct {
-	mu    sync.Mutex
-	calls []map[string]string
+	mu         sync.Mutex
+	calls      []map[string]string
+	catalogues []map[string]string
 }
 
 func (d *gatewayCallDiagnostics) Log(_ context.Context, _ port.Level, msg string, args ...any) {
-	if msg != "mcp broker gateway call" {
+	if msg != "mcp broker gateway call" && msg != "mcp broker scheduled run catalogue" {
 		return
 	}
 	fields := make(map[string]string, len(args)/2)
@@ -1385,7 +1390,28 @@ func (d *gatewayCallDiagnostics) Log(_ context.Context, _ port.Level, msg string
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.calls = append(d.calls, fields)
+	if msg == "mcp broker gateway call" {
+		d.calls = append(d.calls, fields)
+		return
+	}
+	d.catalogues = append(d.catalogues, fields)
+}
+
+// catalogue returns the fields of the one scheduled-run catalogue logged for
+// sessionID, or nil unless exactly one was.
+func (d *gatewayCallDiagnostics) catalogue(sessionID string) map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var found map[string]string
+	for _, c := range d.catalogues {
+		if c["session"] == sessionID {
+			if found != nil {
+				return nil
+			}
+			found = c
+		}
+	}
+	return found
 }
 
 func (d *gatewayCallDiagnostics) With(...any) port.Diagnostics { return d }
@@ -1650,18 +1676,24 @@ func createSession(t *testing.T, api, token string) string {
 // it has none.
 func (gw *gatewayServe) toolResult(t *testing.T, id session.SessionID, call session.ToolCallID) session.ToolResult {
 	t.Helper()
-	owner := session.WithPrincipal(t.Context(), &session.Principal{Issuer: gw.h.IdP.Issuer(), Subject: identityharness.Alice, GrantType: session.GrantTypeUser})
-	sess, err := gw.built.Service.GetSession(owner, id)
-	if err != nil {
-		t.Fatalf("GetSession(%s): %v", id, err)
-	}
-	for _, m := range sess.Conversation.Messages {
+	for _, m := range gw.conversation(t, id) {
 		if m.ToolResult != nil && m.ToolResult.CallID == call {
 			return *m.ToolResult
 		}
 	}
 	t.Fatalf("session %s has no result for %s", id, call)
 	return session.ToolResult{}
+}
+
+// conversation returns the messages of Alice's session id.
+func (gw *gatewayServe) conversation(t *testing.T, id session.SessionID) []session.Message {
+	t.Helper()
+	owner := session.WithPrincipal(t.Context(), &session.Principal{Issuer: gw.h.IdP.Issuer(), Subject: identityharness.Alice, GrantType: session.GrantTypeUser})
+	sess, err := gw.built.Service.GetSession(owner, id)
+	if err != nil {
+		t.Fatalf("GetSession(%s): %v", id, err)
+	}
+	return sess.Conversation.Messages
 }
 
 // listSessionOwners maps each listed session to its owner.

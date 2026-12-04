@@ -28,13 +28,28 @@ API snapshots live in [`engine/api/`](./api/).
   up. A restored ask resolves without running the create again. Managers
   without the reader behave as before. Added (minor).
 
-- **Fire authority**: adds `port.ScheduleFire.Authority` and
+- **Adopting a broker catalogue**: adds `(*session.Session).AdoptBrokerCatalogue`,
+  which replaces an idle, broker-bound session's exact broker-tool authority
+  with the tools of a catalogue its host installed, as a scheduled run's
+  listing at its start does. It applies the ceiling and ledger checks that
+  completing a workspace enrollment applies, and rejects atomically. Added
+  (minor).
+
+- **Missing tools on a fire**: adds `port.ScheduleFire.MissingTools`, the
+  tools a schedule's setup recorded that its run's gateway listing lacked
+  when the run started, each as `<server>.<tool>`, sorted. Stores round-trip
+  it with the rest of the fire; a record written before it decodes empty.
+  Added (minor).
+
+- **Fire authority and ending**: adds `port.ScheduleFire.Authority` and
   `port.FireAuthority`, what a scheduled fire's run acted on at the host's
   identity broker (the schedule's grant, or none) or why it did not start
-  (its owner must set it up again, or it was deleted).
-  Stores round-trip it
-  with the rest of the fire; a record written before it decodes the zero
-  value, unknown. Added (minor).
+  (its owner must set it up again, or it was deleted), and
+  `port.ScheduleFire.Ending` and `port.FireEnding`, why a run that started
+  ended early (its owner must set it up again). A run's authority does not
+  change once it starts. Stores round-trip both with the rest of the fire; a
+  record written before them decodes the zero values, unknown. Added
+  (minor).
 
 - **Schedule setup record**: adds `port.ScheduleSpec.Setup` and
   `port.ScheduleSetup`, the host's record that a schedule's owner set up the

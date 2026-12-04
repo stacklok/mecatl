@@ -103,7 +103,12 @@ func serveConnectGatewayOn(t *testing.T, script string, calendar *connectedCalen
 	}
 	host.origin = g.host.URL
 	g.gatewayServe = serveGatewayIdentityBrokerAt(t, &host, "", []string{"--mock-script", scriptFile},
-		func(cfg *app.Config) { cfg.Diagnostics = g.diag }, calendar)
+		func(cfg *app.Config) {
+			cfg.Diagnostics = g.diag
+			if host.offered != nil {
+				host.offered.inner, cfg.MockProvider = cfg.MockProvider, host.offered
+			}
+		}, calendar)
 	listener, err := url.Parse(g.api)
 	if err != nil {
 		t.Fatal(err)

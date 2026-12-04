@@ -546,9 +546,9 @@ func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 	return out
 }
 
-// cloneFire returns a copy of f (ScheduleFire is a struct of values; this is
-// for symmetry with cloneSpec so a future slice field is isolated by
-// construction).
+// cloneFire returns a copy of f that shares no slice with it, so neither a
+// caller's record nor a returned one aliases the store's.
 func cloneFire(f port.ScheduleFire) port.ScheduleFire {
+	f.MissingTools = slices.Clone(f.MissingTools)
 	return f
 }

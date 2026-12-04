@@ -394,17 +394,35 @@ message ScheduleFire {
   // authority is what the fire's run acted on at the deployment's identity
   // broker, or why it did not start: "schedule_grant" (the grant the
   // schedule's owner set up), "no_grant" (the schedule was never set up, so
-  // the run's gateway calls fail with no_grant), "needs_owner_action" (the run
-  // did not start: the owner must set the schedule up again, and err says
+  // the run has no gateway tools), "needs_owner_action" (the run did not
+  // start because the owner must set the schedule up again, and err says
   // why; a manual fire gets FAILED_PRECONDITION with the code
   // schedule_needs_owner_action), or "schedule_ended" (the run did not start:
-  // the schedule was deleted). It is an open string; a client treats an
-  // unknown value as unknown. Empty where schedule grants are off (no
-  // identity broker, or schedule setup unavailable), for a fire
+  // the schedule was deleted). It does not change once the run starts:
+  // ending reports why a run that started ended early. It is an open string;
+  // a client treats an unknown value as unknown. Empty where schedule grants
+  // are off (no identity broker, or schedule setup unavailable), for a fire
   // that failed before its run's broker session opened or for a reason other
   // than these, such as the broker being unavailable, and on fires recorded
   // before the field existed.
   string authority = 10;
+  // missing_tools names the tools the schedule's setup recorded that the
+  // run's listing of the gateway lacked when the run started, such as one
+  // renamed upstream, each as "<server>.<tool>", sorted. The run went on
+  // without them; setting the schedule up again takes in what the servers
+  // list now. Empty when none was missing, where schedule grants are off, for
+  // a run that listed nothing (one without a grant), and on fires recorded
+  // before the field existed.
+  repeated string missing_tools = 11;
+  // ending is why the fire's run, once started, ended before it finished:
+  // "needs_owner_action" (the run acted on its schedule's grant until a
+  // gateway call found the owner's connection to a server it uses lapsed;
+  // the owner must set the schedule up again, stop is "error", and err says
+  // why). It is an open string; a client treats an unknown value as
+  // unknown. Empty for a run that finished, or failed for another reason,
+  // for a run that did not start, and on fires recorded before the field
+  // existed.
+  string ending = 12;
 }
 
 // --- Request / Response messages --------------------------------------------

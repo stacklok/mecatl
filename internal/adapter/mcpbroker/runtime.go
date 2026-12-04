@@ -467,6 +467,10 @@ type Attachment struct {
 	activeOps      int
 	operationsDone chan struct{}
 	catalogue      *attachmentCatalogue
+	// scheduledLapse, set by InstallScheduledRunCatalogue, marks the
+	// attachment as a scheduled run's: a gateway call that finds a lapse
+	// reports it here instead of showing the model how to fix it.
+	scheduledLapse func(context.Context, error)
 }
 
 var _ contract.Attachment = (*Attachment)(nil)
