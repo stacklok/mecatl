@@ -13,7 +13,8 @@ mecak8s stdout -> reference collector (Fluent Bit, mecatl-audit) -> SeaweedFS, t
 The collector is [`deploy/mecak8s-audit-collector`](../mecak8s-audit-collector/README.md),
 applied unchanged; `collector-demo.yaml` holds its settings and the egress to
 the in-cluster store. `lineageview/` is a small read-only viewer that serves
-the records as JSON for Grafana and as a lineage page per tool call.
+the records as JSON for Grafana and as an audit-trail console: lists of calls,
+sessions, and agents, and a page per tool call with its lineage and records.
 
 | File | What it is |
 | --- | --- |
