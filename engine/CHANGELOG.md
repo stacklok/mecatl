@@ -12,6 +12,19 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Adopting a broker catalogue**: adds `(*session.Session).AdoptBrokerCatalogue`,
+  which replaces an idle, broker-bound session's exact broker-tool authority
+  with the tools of a catalogue its host installed, as a scheduled run's
+  listing at its start does. It applies the ceiling and ledger checks of
+  completing a workspace enrollment, without one pending, and rejects
+  atomically. Added (minor).
+
+- **Missing tools on a fire**: adds `port.ScheduleFire.MissingTools`, the
+  tools a schedule's setup recorded that its run's gateway listing lacked
+  when the run started, each as `<server>.<tool>`, sorted. Stores round-trip
+  it with the rest of the fire; a record written before it decodes empty.
+  Added (minor).
+
 - **Fire authority**: adds `port.ScheduleFire.Authority` and
   `port.FireAuthority`, what a scheduled fire's run acted on at the host's
   identity broker (the schedule's grant, or none) or why it did not start

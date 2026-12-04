@@ -546,6 +546,7 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			FiredAt:      now,
 			Stop:         session.StopEndTurn,
 			Authority:    port.FireAuthorityScheduleGrant,
+			MissingTools: []string{"github.list_issues"},
 		}
 		if err := s.RecordFire(ctx, fire); err != nil {
 			t.Fatalf("RecordFire: %v", err)
@@ -577,7 +578,8 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		if err != nil {
 			t.Fatalf("LoadFire: %v", err)
 		}
-		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn || loaded.Authority != port.FireAuthorityScheduleGrant {
+		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn || loaded.Authority != port.FireAuthorityScheduleGrant ||
+			!slices.Equal(loaded.MissingTools, fire.MissingTools) {
 			t.Errorf("LoadFire = %+v, want the original fire (StopCompleted, not the idempotent re-record's StopError)", loaded)
 		}
 	})

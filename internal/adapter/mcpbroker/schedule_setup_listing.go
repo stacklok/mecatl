@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // ListScheduleSetupTools is a schedule setup's listing (design "Schedule
@@ -41,8 +40,7 @@ func (r *Runtime) ListScheduleSetupTools(ctx context.Context, root string, run a
 			return nil, fmt.Errorf("mcpbroker: the gateway does not route server %q", server)
 		}
 		tools, _, err := listing.list(ctx, server)
-		if errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonSubjectUnknown, "")) ||
-			errors.Is(err, identitybroker.ReasonError(identitybroker.ReasonConsentRequired, "")) {
+		if lapsedRefusal(err) {
 			continue
 		}
 		if err != nil {

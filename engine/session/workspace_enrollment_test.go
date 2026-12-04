@@ -465,3 +465,92 @@ func TestCompleteWorkspaceEnrollmentAllowsEstablishedIdleConversation(t *testing
 		t.Fatalf("CompleteWorkspaceEnrollment: %v", err)
 	}
 }
+
+// sessionAdoptingBrokerCatalogue is sessionWithEnrollmentAuthority without
+// the pending enrollment.
+func sessionAdoptingBrokerCatalogue(t *testing.T) *Session {
+	t.Helper()
+	s, pending := sessionWithEnrollmentAuthority(t)
+	if err := s.AbortWorkspaceEnrollment(pending.ID); err != nil {
+		t.Fatalf("AbortWorkspaceEnrollment: %v", err)
+	}
+	return s
+}
+
+func TestAdoptBrokerCatalogueReplacesExactToolAuthority(t *testing.T) {
+	s := sessionAdoptingBrokerCatalogue(t)
+	before := s.Authority
+	tools := []string{"Read", "mcp__github__issues"}
+	if err := s.AdoptBrokerCatalogue(tools); err != nil {
+		t.Fatalf("AdoptBrokerCatalogue: %v", err)
+	}
+	assertOnlyAuthorityToolsChanged(t, before, s.Authority, []string{"Read", "mcp__github__issues"})
+	if keys, present := s.WorkspaceEnrollmentBrokerKeys(); !present || !reflect.DeepEqual(keys, tools) {
+		t.Fatalf("broker keys = %v, %v; want the adopted tools", keys, present)
+	}
+	tools[0] = "mutated"
+	if got, _ := s.BoundAuthority(); got.CapabilitySet.Tools[0] != "Read" {
+		t.Fatal("tool-name input aliases bound authority")
+	}
+}
+
+func TestAdoptBrokerCatalogueKeepsExcludedBrokerKeysExcluded(t *testing.T) {
+	s := sessionAdoptingBrokerCatalogue(t)
+	// Narrow "stale" out of carried authority: a later catalogue naming it
+	// again must not bring it back.
+	narrowed := s.Authority.Clone()
+	narrowed.CapabilitySet.Tools = []string{"Read"}
+	s.Authority = narrowed
+	if err := s.AdoptBrokerCatalogue([]string{"stale", "mcp__github__issues"}); err != nil {
+		t.Fatalf("AdoptBrokerCatalogue: %v", err)
+	}
+	if got, _ := s.BoundAuthority(); got.CapabilitySet.AllowsTool("stale") || !got.CapabilitySet.AllowsTool("mcp__github__issues") {
+		t.Fatalf("authority tools = %v; want the new tool and never the excluded one", got.CapabilitySet.Tools)
+	}
+}
+
+func TestAdoptBrokerCatalogueRejectsAtomically(t *testing.T) {
+	tests := []struct {
+		name  string
+		edit  func(*testing.T, *Session)
+		tools []string
+	}{
+		{"duplicate tool", nil, []string{"Read", "Read"}},
+		{"control in tool", nil, []string{"bad\nname"}},
+		{"running session", func(_ *testing.T, s *Session) { s.State = StateRunning }, []string{"replacement"}},
+		{"pending enrollment", func(t *testing.T, s *Session) {
+			if err := s.BeginWorkspaceEnrollment(testWorkspaceEnrollment()); err != nil {
+				t.Fatalf("BeginWorkspaceEnrollment: %v", err)
+			}
+		}, []string{"replacement"}},
+		{"beyond the ceiling", func(_ *testing.T, s *Session) {
+			ceiling := governance.CapabilitySet{Tools: []string{"Read"}}
+			s.Authority.Ceiling = &ceiling
+		}, []string{"Read", "mcp__github__issues"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := sessionAdoptingBrokerCatalogue(t)
+			if tc.edit != nil {
+				tc.edit(t, s)
+			}
+			before, _ := s.BoundAuthority()
+			beforeKeys, _ := s.WorkspaceEnrollmentBrokerKeys()
+			if err := s.AdoptBrokerCatalogue(tc.tools); !errors.Is(err, ErrIllegalTransition) {
+				t.Fatalf("AdoptBrokerCatalogue = %v, want ErrIllegalTransition", err)
+			}
+			after, _ := s.BoundAuthority()
+			afterKeys, _ := s.WorkspaceEnrollmentBrokerKeys()
+			if !reflect.DeepEqual(after, before) || !reflect.DeepEqual(afterKeys, beforeKeys) {
+				t.Fatalf("rejected adoption changed authority or keys: %+v %v", after, afterKeys)
+			}
+		})
+	}
+}
+
+func TestAdoptBrokerCatalogueRequiresBoundAuthority(t *testing.T) {
+	s := New("unbound", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: ".", Revision: "in-tree-v1"}, Limits{}, time.Unix(1, 0).UTC())
+	if err := s.AdoptBrokerCatalogue([]string{"Read"}); !errors.Is(err, ErrIllegalTransition) {
+		t.Fatalf("AdoptBrokerCatalogue on unbound authority = %v, want ErrIllegalTransition", err)
+	}
+}

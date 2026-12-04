@@ -543,6 +543,14 @@ type ScheduleFire struct {
 	// names, and on a record written before the field existed. A store keeps
 	// it as given.
 	Authority FireAuthority
+	// MissingTools names the tools its schedule's setup recorded that the
+	// run's listing of the identity broker's gateway lacked at the run's
+	// start, such as one renamed upstream, each as "<server>.<tool>",
+	// sorted. The run went on without them, and the owner can set the
+	// schedule up again to take in what the servers list now. Empty when
+	// none was missing, where no listing ran, and on a record written before
+	// the field existed. A store keeps it as given.
+	MissingTools []string
 }
 
 // FireAuthority is what a scheduled fire's run acted on at the host's
@@ -556,12 +564,14 @@ const (
 	// schedule's owner set up.
 	FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
 	// FireAuthorityNoGrant is a run that ran without a grant, as its
-	// schedule was never set up: its gateway calls fail.
+	// schedule was never set up: it has no gateway tools.
 	FireAuthorityNoGrant FireAuthority = "no_grant"
-	// FireAuthorityNeedsOwnerAction is a run that did not start because its
-	// schedule's owner must set it up again: it changed since setup, its
-	// horizon passed, its grant was revoked (as revoking the owner's sign-in
-	// does), or the broker no longer holds it. Err names the cause.
+	// FireAuthorityNeedsOwnerAction is a run that did not start, or that
+	// ended partway, because its schedule's owner must set it up again: it
+	// changed since setup, its horizon passed, its grant was revoked (as
+	// revoking the owner's sign-in does), the broker no longer holds it, or
+	// the owner's connection to a server it uses lapsed, as the run's
+	// listing at its start or a gateway call found. Err names the cause.
 	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
 	// FireAuthorityScheduleEnded is a run that did not start because its
 	// schedule was deleted.

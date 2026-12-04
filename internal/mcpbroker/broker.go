@@ -31,6 +31,13 @@ var (
 	// ErrInvalidWorkspaceCatalogue means a broker catalogue could not be frozen
 	// into a safe, internally consistent snapshot.
 	ErrInvalidWorkspaceCatalogue = errors.New("mcp broker invalid workspace catalogue")
+	// ErrScheduledRunLapsed means a scheduled run found that something its
+	// schedule's owner set up has lapsed since setup, such as a provider
+	// connection, so the run ends as needing owner action: a gateway server
+	// listed no tools or only its sign-in tool, or a listing or call was
+	// refused with subject_unknown or consent_required, or answered with
+	// connection_required. Nobody is present to fix it during the run.
+	ErrScheduledRunLapsed = errors.New("mcp broker scheduled run lapsed")
 )
 
 // MaxLogicalSessionIDBytes bounds logical session identifiers before registry access.
@@ -174,23 +181,24 @@ func NewWorkspaceCatalogue(ref WorkspaceEnrollmentRef, tools []tool.Tool) (Works
 	if !ref.Valid() {
 		return nil, ErrInvalidWorkspaceCatalogue
 	}
-	frozen := make([]tool.Tool, 0)
-	names := make([]string, 0)
-	for _, candidate := range tools {
-		if nilTool(candidate) {
-			return nil, ErrInvalidWorkspaceCatalogue
-		}
-		if _, planOnly := candidate.(tool.PlanOnly); planOnly {
-			// PlanOnly is a composition-registered, model-visibility marker with
-			// no MCP-protocol equivalent; it cannot legitimately arrive via
-			// discovery. Refuse loudly rather than silently drop the marker.
-			return nil, ErrInvalidWorkspaceCatalogue
-		}
-		spec := cloneToolSpec(candidate.Spec())
-		if !session.ValidWorkspaceEnrollmentToolNames(append(names, spec.Name)) {
-			return nil, ErrInvalidWorkspaceCatalogue
-		}
-		names = append(names, spec.Name)
+	frozen, names, err := freezeTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &workspaceCatalogue{ref: ref, tools: frozen, toolNames: names}, nil
+}
+
+// freezeTools snapshots each tool's specification exactly once and returns
+// executable wrappers whose Spec method serves that frozen value, with their
+// names, a valid exact authority tool-name set.
+func freezeTools(tools []tool.Tool) ([]tool.Tool, []string, error) {
+	specs, names, err := catalogueSpecs(tools)
+	if err != nil {
+		return nil, nil, err
+	}
+	frozen := make([]tool.Tool, 0, len(tools))
+	for i, candidate := range tools {
+		spec := specs[i]
 		_, serial := candidate.(tool.DispatchSerial)
 		if requester, ok := candidate.(tool.AuthorizationRequester); ok {
 			base := frozenAuthorizationTool{AuthorizationRequester: requester, spec: spec}
@@ -208,7 +216,34 @@ func NewWorkspaceCatalogue(ref WorkspaceEnrollmentRef, tools []tool.Tool) (Works
 			}
 		}
 	}
-	return &workspaceCatalogue{ref: ref, tools: frozen, toolNames: names}, nil
+	return frozen, names, nil
+}
+
+// catalogueSpecs snapshots each tool's specification exactly once and
+// returns the snapshots with their names, a valid exact authority tool-name
+// set. A nil or PlanOnly tool, or names that are not such a set, are
+// refused.
+func catalogueSpecs(tools []tool.Tool) ([]tool.ToolSpec, []string, error) {
+	specs := make([]tool.ToolSpec, 0, len(tools))
+	names := make([]string, 0, len(tools))
+	for _, candidate := range tools {
+		if nilTool(candidate) {
+			return nil, nil, ErrInvalidWorkspaceCatalogue
+		}
+		if _, planOnly := candidate.(tool.PlanOnly); planOnly {
+			// PlanOnly is a composition-registered, model-visibility marker with
+			// no MCP-protocol equivalent; it cannot legitimately arrive via
+			// discovery. Refuse loudly rather than silently drop the marker.
+			return nil, nil, ErrInvalidWorkspaceCatalogue
+		}
+		spec := cloneToolSpec(candidate.Spec())
+		if !session.ValidWorkspaceEnrollmentToolNames(append(names, spec.Name)) {
+			return nil, nil, ErrInvalidWorkspaceCatalogue
+		}
+		specs = append(specs, spec)
+		names = append(names, spec.Name)
+	}
+	return specs, names, nil
 }
 
 func (*workspaceCatalogue) workspaceCatalogue() {}

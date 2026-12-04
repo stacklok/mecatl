@@ -6,6 +6,7 @@
     method func (*Session).Abandon() error
     method func (*Session).AbortAuthorization(reason string) ([]ToolResult, error)
     method func (*Session).AbortWorkspaceEnrollment(id WorkspaceEnrollmentID) error
+    method func (*Session).AdoptBrokerCatalogue(exactTools []string) error
     method func (*Session).ApplyTitleGeneration(generation TitleGenerationState, attempts []TitleAttempt)
     method func (*Session).BeginRun(runID string)
     method func (*Session).BeginRunFor(runID string, owner *Principal)

@@ -161,6 +161,32 @@ func (s *Session) CompleteWorkspaceEnrollment(pending PendingWorkspaceEnrollment
 	if s.State != StateIdle || s.Conversation == nil {
 		return fmt.Errorf("%w: workspace enrollment requires an idle session", ErrIllegalTransition)
 	}
+	if err := s.replaceBrokerTools(exactTools); err != nil {
+		return err
+	}
+	s.pendingWorkspaceEnrollment = nil
+	return nil
+}
+
+// AdoptBrokerCatalogue replaces only the prior broker registration-key bundle
+// with exactTools, the exact tools of a broker catalogue installed without a
+// workspace enrollment, as a scheduled run's listing installs one. It applies
+// the rules CompleteWorkspaceEnrollment applies to the same replacement: it
+// needs a stable idle session with bound authority, recorded broker-key
+// provenance, and no pending control or enrollment; every tool must be within
+// the bound ceiling; authority is cloned from the aggregate; and previously
+// recorded broker keys absent from carried authority remain excluded.
+func (s *Session) AdoptBrokerCatalogue(exactTools []string) error {
+	if s.State != StateIdle || s.Conversation == nil ||
+		s.pending != nil || s.pendingAuthorization != nil || s.pendingWorkspaceEnrollment != nil {
+		return fmt.Errorf("%w: adopting a broker catalogue requires an idle session without a pending control", ErrIllegalTransition)
+	}
+	return s.replaceBrokerTools(exactTools)
+}
+
+// replaceBrokerTools replaces the prior broker registration-key bundle with
+// exactTools in the session's authority and ledger.
+func (s *Session) replaceBrokerTools(exactTools []string) error {
 	if !s.authorityBound || !s.workspaceEnrollmentBrokerKeysPresent || !ValidWorkspaceEnrollmentToolNames(exactTools) {
 		return fmt.Errorf("%w: invalid workspace enrollment tool set", ErrIllegalTransition)
 	}
@@ -181,7 +207,6 @@ func (s *Session) CompleteWorkspaceEnrollment(pending PendingWorkspaceEnrollment
 	s.Authority = completedAuthority
 	s.workspaceEnrollmentBrokerKeys = ledger
 	s.workspaceEnrollmentBrokerKeysPresent = true
-	s.pendingWorkspaceEnrollment = nil
 	return nil
 }
 

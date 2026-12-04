@@ -20,6 +20,8 @@ import (
 type grantingBroker struct {
 	*recordingBroker
 	granted identitybroker.Owner
+	// tools, when set, is the grant's tool list in place of calendar's echo.
+	tools *identitybroker.ToolList
 }
 
 func (b grantingBroker) grant(s identitybroker.Session) identitybroker.Session {
@@ -28,6 +30,9 @@ func (b grantingBroker) grant(s identitybroker.Session) identitybroker.Session {
 	}
 	tools := identitybroker.NewToolList(identitybroker.ToolListServer{Server: "calendar", Tools: []string{"echo"}})
 	s.Tools = &tools
+	if b.tools != nil {
+		s.Tools = b.tools
+	}
 	if b.granted != (identitybroker.Owner{}) {
 		s.Owner = b.granted
 	}

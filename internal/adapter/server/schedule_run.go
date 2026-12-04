@@ -46,6 +46,15 @@ type ScheduledRun struct {
 	mu sync.Mutex
 	// authority is what the fire record reports (Authority).
 	authority port.FireAuthority
+	// tools is the schedule's tool list, from the broker session opened from
+	// its grant; nil until then, and for a run without a grant.
+	tools *identitybroker.ToolList
+	// missing names the recorded tools the run's listing lacked
+	// (MissingTools).
+	missing []string
+	// lapse is the lapse a gateway call found during the run, which ended it
+	// as needing owner action (Lapse); nil while none has.
+	lapse error
 }
 
 // BeginScheduledRun starts tracking the run of sched that a fire is about to
@@ -178,6 +187,7 @@ func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session,
 	r.authority = port.FireAuthorityNoGrant
 	if granted {
 		r.authority = port.FireAuthorityScheduleGrant
+		r.tools = opened.Tools
 	}
 	return nil
 }
