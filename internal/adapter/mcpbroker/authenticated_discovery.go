@@ -14,6 +14,8 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp"
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
 	"golang.org/x/oauth2"
+
+	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // ErrAuthenticatedDiscovery reports a provider-scoped capability discovery
@@ -147,6 +149,21 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 	if signIn {
 		listed = []GatewayTool{{Name: listed[0].Name, Description: fmt.Sprintf(signInDescription, backend), InputSchema: listed[0].InputSchema}}
 	}
+	capabilities, err := gatewayCapabilities(backend, listed, token)
+	if err != nil {
+		return AuthenticatedCapabilities{}, err
+	}
+	if signIn {
+		capabilities.Tools[0].SignIn = true
+	}
+	return capabilities, nil
+}
+
+// gatewayCapabilities is listed, the tools the gateway listed for backend
+// with token, as the catalogue's neutral definitions, checked as discovered
+// capabilities are and scrubbed for token. A listed tool the catalogue
+// refuses fails the listing (errGatewayListingFailed).
+func gatewayCapabilities(backend string, listed []GatewayTool, token identitybroker.Token) (AuthenticatedCapabilities, error) {
 	candidates := make([]vmcp.Tool, len(listed))
 	for i, tool := range listed {
 		readOnly := tool.ReadOnly
@@ -156,9 +173,6 @@ func (r *Runtime) discoverBackend(ctx context.Context, credential catalogueCrede
 	capabilities, err := neutralCapabilities(backend, &aggregator.BackendCapabilities{Tools: candidates}, []string{token.Value()})
 	if err != nil {
 		return AuthenticatedCapabilities{}, errGatewayListingFailed
-	}
-	if signIn {
-		capabilities.Tools[0].SignIn = true
 	}
 	return capabilities, nil
 }

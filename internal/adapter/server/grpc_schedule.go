@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -398,6 +399,8 @@ func scheduleFireToProto(in port.ScheduleFire) *mecatlv1.ScheduleFire {
 		Stop:         string(in.Stop),
 		Err:          valid(in.Err),
 		Authority:    string(in.Authority),
+		Ending:       string(in.Ending),
+		MissingTools: slices.Clone(in.MissingTools),
 	}
 	if !in.FiredAt.IsZero() {
 		out.FiredAt = timestamppb.New(in.FiredAt)

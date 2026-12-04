@@ -24,7 +24,8 @@ func setupListingRuntime(t *testing.T, auth *fakeAuthorizer, servers []string, l
 // reports each server's real tools, sorted and without the sign-in tool, as
 // the main agent in setup's run, and leaves out a server that lists none,
 // only its sign-in tool, or whose listing AS-2 refuses with subject_unknown
-// or consent_required.
+// or consent_required. A tool whose name a catalogue would refuse is not
+// recorded.
 func TestScheduleSetupListingLeavesOutUnconnectedServers(t *testing.T) {
 	servers := []string{"github", "calendar", "empty", "tasks", "notes"}
 	auth := &fakeAuthorizer{tokenPrefix: "listing-token-", script: []error{
@@ -35,7 +36,7 @@ func TestScheduleSetupListingLeavesOutUnconnectedServers(t *testing.T) {
 	runtime := setupListingRuntime(t, auth, servers, func(server string, _ identitybroker.Token) ([]GatewayTool, error) {
 		switch server {
 		case "github":
-			return []GatewayTool{{Name: "list_issues"}, {Name: "create_issue"}, {Name: "list_issues"}}, nil
+			return []GatewayTool{{Name: "list_issues"}, {Name: "create_issue"}, {Name: "list_issues"}, {Name: "bad\nname"}}, nil
 		case "calendar":
 			return []GatewayTool{{Name: gatewaySignInTool, SignIn: true}}, nil
 		default:

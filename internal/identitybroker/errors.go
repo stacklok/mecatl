@@ -123,6 +123,22 @@ func (r Reason) Code() Code {
 	}
 }
 
+// RequiresConnection reports whether r is a refusal the user fixes by
+// connecting their account at the gateway or approving Mecatl there: AS-2
+// does not know them (subject_unknown) or wants their approval
+// (consent_required). Nobody is present in a scheduled run to do either, so
+// schedule setup leaves out a server that refuses this way, and a scheduled
+// run's listing or gateway call that meets one ends the run as needing its
+// schedule's owner to act.
+func (r Reason) RequiresConnection() bool {
+	switch r {
+	case ReasonSubjectUnknown, ReasonConsentRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // RequiresSignIn reports whether r is a user-wide revocation of the user's
 // authority (signed_out, upstream_revoked, owner_action_required): a refreshed
 // access token is refused too, so the user signs in again.

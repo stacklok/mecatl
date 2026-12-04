@@ -207,21 +207,42 @@ setup fails with `schedule_setup_unavailable`. Clients can check for the
 offering setup; it is advertised only where setup can work.
 
 Each run of a set-up schedule, whether its trigger or a manual fire started it,
-acts on the grant at the MCP gateway as you, subagents included. In plan mode, a
-gateway tool that is not read-only asks for approval. You can answer the ask
-while the fire runs; if nobody does, the fire times out at its deadline. A
-schedule that calls such tools unattended must be mutating, with a mode that
-allows them. Each fire record's `authority` says what the run acted on:
+acts on the grant at the MCP gateway as you, subagents included. When it starts,
+the run lists the gateway servers setup took in and offers the agent only the
+tools setup recorded for them. A tool a server adds later is offered once you
+set the schedule up again. A recorded tool that a server no longer lists
+doesn't stop the run: it goes on with the rest, and the fire record's
+`missing_tools` names each such tool as `<server>.<tool>`, even if the fire
+later fails.
+
+Nobody is present to sign in during a run, so it never offers a sign-in tool
+or a connect link. When a connection setup relied on has lapsed, the run ends
+as `needs_owner_action`: a server lists none of its tools, or the gateway asks
+you to sign in, connect, or consent again, at the run's start or on a call
+during it, including a subagent's call. A lapse at the start keeps the run
+from starting. A lapse on a call cancels the run before the agent sees the
+result. If the gateway fails to list a server for any other reason, such as
+being unavailable, the fire fails and the schedule stays set up.
+
+In plan mode, a gateway tool that is not read-only asks for approval. You can
+answer the ask while the fire runs; if nobody does, the fire times out at its
+deadline. A schedule that calls such tools unattended must be mutating, with a
+mode that allows them. Each fire record's `authority` says what the run acted
+on, or why it did not start. It doesn't change once the run starts:
 
 |Authority|Meaning|
 |-|-|
 |`schedule_grant`|The run acted on the schedule's grant.|
-|`no_grant`|The schedule is `not_set_up`. The run ran, but its MCP gateway calls failed.|
-|`needs_owner_action`|The run did not start because the schedule needs setup again: it is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too). `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
+|`no_grant`|The schedule is `not_set_up`. The run ran with no MCP gateway tools.|
+|`needs_owner_action`|The run did not start because the schedule needs setup again: the schedule is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too), or a connection lapsed when the run listed its servers. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
 |`schedule_ended`|The run did not start because the schedule was deleted.|
 
 A run that does not start fails its fire. A manual fire of it returns `412` for
-`needs_owner_action` and `404` for `schedule_ended`. An earlier grant never
+`needs_owner_action` and `404` for `schedule_ended`. A run that a lapse ends
+partway also fails its fire, with stop `error`; its `authority` stays
+`schedule_grant` and its `ending` is `needs_owner_action`, which means you
+must set the schedule up again. `ending` is empty for any other fire. A manual
+fire of such a run returns the fire as any other run's. An earlier grant never
 authorizes a changed schedule's run.
 
 Where schedule setup is unavailable, runs don't use schedule grants: each one
