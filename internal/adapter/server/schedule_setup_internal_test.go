@@ -481,6 +481,75 @@ func TestScheduleSetupFailedCompletionCancelsThePendingSetup(t *testing.T) {
 	}
 }
 
+// TestScheduleSetupListingBrokerErrorsMapByCode: a listing that fails with a
+// broker error maps by its code alone, as the broker's other calls do. The
+// token reasons are for the calls that convert the token, so a listing that
+// fails with token_used is an internal error, not a refused token. Each
+// failure cancels the pending setup and stores nothing.
+func TestScheduleSetupListingBrokerErrorsMapByCode(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"unavailable", identitybroker.NewError(identitybroker.CodeUnavailable, "", "down"), ErrIdentityBrokerUnavailable},
+		{"token used", identitybroker.ReasonError(identitybroker.ReasonTokenUsed, ""), ErrInternal},
+		{"internal", identitybroker.NewError(identitybroker.CodeInternal, "", "broken"), ErrInternal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSetupFixture(t)
+			f.create(t, "nightly")
+			f.lister.err = tc.err
+			if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", f.digest(t, "nightly")); !errors.Is(err, tc.want) {
+				t.Fatalf("setup with the listing failing with %v = %v, want %v", tc.err, err, tc.want)
+			}
+			if len(f.broker.completes) != 0 || len(f.broker.cancels) != 1 || f.broker.cancels[0].SetupID != f.broker.listings[0].SetupID {
+				t.Fatalf("completes %v, cancels %v; want the pending setup cancelled", f.broker.completes, f.broker.cancels)
+			}
+			if rec := f.stored(t, "nightly"); rec.Digest != "" {
+				t.Fatalf("stored setup after a failed listing = %+v, want none", rec)
+			}
+		})
+	}
+}
+
+// TestScheduleSetupRecordIsTheHostsNotTheCallers: a create clears a setup
+// record the caller supplies, and an update carries the stored record forward
+// whole whatever the caller supplies, so only a setup records a grant.
+func TestScheduleSetupRecordIsTheHostsNotTheCallers(t *testing.T) {
+	f := newSetupFixture(t)
+	forged := port.ScheduleSetup{DigestVersion: "1", Digest: "sha256-forged", Horizon: f.now.Add(time.Hour), LeftOut: []string{"calendar"}}
+	spec := port.ScheduleSpec{
+		Name: "nightly", Prompt: "summarize the open issues", Trigger: port.TriggerSpec{Cron: "0 3 * * *"}, Mode: session.ModePlan,
+		Setup: forged,
+	}
+	if _, err := f.svc.CreateSchedule(as(t, setupAlice, ""), spec); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.stored(t, "nightly"); rec.Digest != "" || !rec.Horizon.IsZero() || rec.LeftOut != nil {
+		t.Fatalf("stored setup after a create that supplied one = %+v, want none", rec)
+	}
+	if got := f.status(t, "nightly"); got.State != ScheduleSetupNotSetUp {
+		t.Fatalf("status after the create = %+v, want not_set_up", got)
+	}
+
+	if _, err := f.svc.SetUpSchedule(as(t, setupAlice, "fresh-token"), "nightly", f.digest(t, "nightly")); err != nil {
+		t.Fatal(err)
+	}
+	recorded := f.stored(t, "nightly")
+	if recorded.Digest == "" {
+		t.Fatal("setup recorded nothing")
+	}
+	spec.Prompt = "something else"
+	if _, err := f.svc.UpdateSchedule(as(t, setupAlice, ""), spec); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.stored(t, "nightly"); rec.Digest != recorded.Digest || !rec.Horizon.Equal(recorded.Horizon) || !slices.Equal(rec.LeftOut, recorded.LeftOut) {
+		t.Fatalf("stored setup after an update that supplied %+v = %+v, want the one setup recorded, %+v", forged, rec, recorded)
+	}
+}
+
 // TestScheduleSetupRefusalsMapAsSessionOpens: setup maps the broker's
 // refusals as session open does, and a setup record the sink refuses counts
 // toward the owner's one-minute window of repeated refusals, which a
