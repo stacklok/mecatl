@@ -618,6 +618,9 @@ func (m *scheduleManager) validateScheduleSpec(ctx context.Context, spec port.Sc
 	if spec.Prompt == "" && len(spec.Parts) == 0 {
 		return fail(fmt.Errorf("%w: prompt or parts is required", ErrInvalidArgument))
 	}
+	if err := session.ValidateMediaParts(spec.Parts); err != nil {
+		return fail(fmt.Errorf("%w: %v", ErrInvalidArgument, err))
+	}
 	if err := spec.Trigger.Validate(); err != nil {
 		return fail(fmt.Errorf("%w: %v", ErrInvalidArgument, err))
 	}

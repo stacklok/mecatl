@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strings"
@@ -216,13 +217,18 @@ func NewAudioURLContent(mime, rawURL string) (Content, error) {
 // part at most MaxMediaBytes, and the SUM of inline bytes at most
 // MaxPromptMediaBytes. URL-sourced parts contribute no bytes (the provider
 // fetches those). It is called at the wire→domain choke point after the parts
-// are built via NewContent. A nil/empty slice passes.
+// are built via NewContent. It also rejects a non-finite Priority (NaN or
+// infinity): stores encode parts as JSON, which cannot represent one, so it
+// would otherwise fail at save with an internal error. A nil/empty slice passes.
 func ValidateMediaParts(parts []Content) error {
 	if len(parts) > MaxPromptMediaParts {
 		return fmt.Errorf("%w: too many media parts (%d > %d)", ErrInvalidContent, len(parts), MaxPromptMediaParts)
 	}
 	total := 0
 	for i, p := range parts {
+		if math.IsNaN(p.Priority) || math.IsInf(p.Priority, 0) {
+			return fmt.Errorf("%w: part[%d] priority must be a finite number", ErrInvalidContent, i)
+		}
 		n := len(p.Data)
 		if n > MaxMediaBytes {
 			return fmt.Errorf("%w: part[%d] inline data %d bytes exceeds the %d-byte cap", ErrInvalidContent, i, n, MaxMediaBytes)
