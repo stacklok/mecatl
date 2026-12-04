@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"regexp"
@@ -274,8 +275,9 @@ func TestTUIClientSetsSchedulesUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if !caps.ScheduleSetup {
-		t.Fatal("the server does not advertise schedule_setup to the TUI")
+	if !caps.ScheduleSetup || !caps.ScheduleSetupCeiling || !caps.ScheduleUpdatePrecondition {
+		t.Fatalf("the server advertises setup=%v ceiling=%v update precondition=%v to the TUI, want all",
+			caps.ScheduleSetup, caps.ScheduleSetupCeiling, caps.ScheduleUpdatePrecondition)
 	}
 
 	created, err := tui.CreateSchedule(ctx, mecatuiclient.ScheduleSpec{Name: "nightly", Prompt: "summarize the open issues", Trigger: mecatuiclient.ScheduleTrigger{Cron: "0 0 1 1 *"}, Mode: "plan", Singleton: true})
@@ -284,6 +286,11 @@ func TestTUIClientSetsSchedulesUp(t *testing.T) {
 	}
 	if created.Setup == nil || created.Setup.State != mecatuiclient.ScheduleSetupNotSetUp || created.Setup.Digest == "" {
 		t.Fatalf("a new schedule's setup = %+v, want not_set_up with a digest", created.Setup)
+	}
+	// The built-in main, which schedules run, allows every tool of each
+	// gateway server.
+	if got := created.Setup.Ceiling; len(got) != 2 || got[0].Server != "calendar" || got[1].Server != "tasks" || len(got[0].Tools)+len(got[1].Tools) != 0 {
+		t.Fatalf("a new schedule's ceiling = %+v, want calendar and tasks whole", got)
 	}
 
 	// The schedule changes after its owner reviewed it: setup is refused as
@@ -317,10 +324,21 @@ func TestTUIClientSetsSchedulesUp(t *testing.T) {
 	// Editing what runs do needs setup again; editing only when keeps it.
 	retimed := current.Spec
 	retimed.Trigger = mecatuiclient.ScheduleTrigger{Cron: "0 0 2 1 *"}
-	if got, err := tui.UpdateSchedule(ctx, retimed); err != nil || got.Setup == nil || !got.Setup.IsSetUp() {
-		t.Fatalf("schedule after changing its trigger = %+v, %v; want still set up", got.Setup, err)
+	saved, err := tui.UpdateSchedule(ctx, retimed)
+	if err != nil || saved.Setup == nil || !saved.Setup.IsSetUp() {
+		t.Fatalf("schedule after changing its trigger = %+v, %v; want still set up", saved.Setup, err)
 	}
-	reprompted := retimed
+	// An edit of the version read before that change is refused, and the
+	// stored schedule keeps the change.
+	stale := current.Spec
+	stale.Prompt = "an edit of an older version"
+	if _, err := tui.UpdateSchedule(ctx, stale); !errors.Is(err, mecatuiclient.ErrScheduleChanged) {
+		t.Fatalf("update of a stale version = %v, want ErrScheduleChanged", err)
+	}
+	if got, err := tui.GetSchedule(ctx, "nightly"); err != nil || got.Spec.Prompt != current.Spec.Prompt || got.Spec.Trigger.Cron != "0 0 2 1 *" {
+		t.Fatalf("schedule after a refused update = %+v, %v; want the retimed version", got.Spec, err)
+	}
+	reprompted := saved.Spec
 	reprompted.Prompt = "list the stale branches"
 	if got, err := tui.UpdateSchedule(ctx, reprompted); err != nil || got.Setup == nil || got.Setup.State != mecatuiclient.ScheduleSetupChangedSinceSetup || !got.Setup.HeldGrant() {
 		t.Fatalf("schedule after changing its prompt = %+v, %v; want changed_since_setup", got.Setup, err)

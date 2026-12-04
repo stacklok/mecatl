@@ -297,6 +297,11 @@ message Schedule {
   // absent where schedule setup is unavailable: no identity broker, or
   // schedule grants turned off. Feature schedule_setup.
   ScheduleSetupStatus setup = 3;
+  // version names the spec this read returned: an opaque string that changes
+  // whenever the spec changes. Send it back as
+  // UpdateScheduleRequest.expected_version to update only that version.
+  // Clients must not parse it. Feature schedule_update_precondition.
+  string version = 4;
 }
 
 // ScheduleSetupStatus is whether a schedule is set up: its owner set up a
@@ -327,6 +332,27 @@ message ScheduleSetupStatus {
   // fields, set in every state. Send it back as expected_digest when setting
   // the schedule up; clients must not parse it.
   string digest = 4;
+  // ceiling is the most the schedule's runs may use: the gateway servers the
+  // agent definition they run allows, sorted, each with the tools on it that
+  // the definition allows. Set in every state where the server advertises
+  // schedule_setup_ceiling; empty there means the definition allows no
+  // gateway server.
+  repeated ScheduleCeilingServer ceiling = 5;
+}
+
+// ScheduleCeilingServer is one gateway server a schedule's runs may call, and
+// the tools on it they may call. Feature schedule_setup_ceiling.
+message ScheduleCeilingServer {
+  // server is the gateway server's name, as ScheduleSetupStatus.left_out
+  // names it.
+  string server = 1;
+  // tools, when not empty, are the only tools on server the runs may call,
+  // by their name on the server, sorted. Empty means every tool on server
+  // except except_tools, including tools the server adds later.
+  repeated string tools = 2;
+  // except_tools are the tools on server the runs may not call, sorted. Set
+  // only when tools is empty.
+  repeated string except_tools = 3;
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -403,9 +429,17 @@ message ListSchedulesResponse {
 // UpdateScheduleRequest updates an existing schedule's spec. The state half is
 // preserved on overwrite.
 message UpdateScheduleRequest {
-  // spec is the new schedule definition. spec.name names the schedule to update
-  // (an upsert by name).
+  // spec is the new schedule definition. spec.name names the schedule to
+  // update, which must exist.
   ScheduleSpec spec = 1 [(buf.validate.field).required = true];
+  // expected_version, when set, is the Schedule.version the caller read. The
+  // update is refused unless the stored spec is still that version: a
+  // mismatch is FAILED_PRECONDITION with reason schedule_changed, and a
+  // schedule that no longer exists is NOT_FOUND. Empty updates whatever is
+  // stored. Over HTTP it is the expected_version query parameter of PUT
+  // /v1/schedules/{name}.
+  // Feature schedule_update_precondition.
+  string expected_version = 2;
 }
 
 // UpdateScheduleResponse returns the updated schedule.

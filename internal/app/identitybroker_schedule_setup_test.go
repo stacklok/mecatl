@@ -18,11 +18,16 @@ func TestScheduleSetupListsTheBuiltinMainsServers(t *testing.T) {
 	if got := scheduleSetupServers(records); !slices.Equal(got, []string{"calendar", "tasks"}) {
 		t.Fatalf("setup lists %v, want every gateway server", got)
 	}
+	ceiling := scheduleSetupCeiling(records)
+	if len(ceiling) != 2 || ceiling[0].Server != "calendar" || ceiling[1].Server != "tasks" ||
+		len(ceiling[0].OnlyTools)+len(ceiling[1].OnlyTools)+len(ceiling[0].ExceptTools)+len(ceiling[1].ExceptTools) != 0 {
+		t.Fatalf("setup reports the ceiling %+v, want every tool of each gateway server", ceiling)
+	}
 	none, err := loadIdentityBrokerDefinitions(t.Context(), Config{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := scheduleSetupServers(none); len(got) != 0 {
+	if got := scheduleSetupServers(none); len(got) != 0 || len(scheduleSetupCeiling(none)) != 0 {
 		t.Fatalf("setup without a gateway lists %v, want none", got)
 	}
 }

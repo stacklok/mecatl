@@ -102,7 +102,7 @@ func (h *ScheduleServer) UpdateSchedule(ctx context.Context, req *mecatlv1.Updat
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	sched, err := h.svc.UpdateSchedule(ctx, portSpec)
+	sched, err := h.svc.UpdateScheduleExpecting(ctx, portSpec, req.GetExpectedVersion())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -294,6 +294,7 @@ func scheduleToProto(in port.Schedule) *mecatlv1.Schedule {
 // caller's context; see scheduleSetupStatus.
 func (s *Service) scheduleProto(ctx context.Context, sched port.Schedule) *mecatlv1.Schedule {
 	out := scheduleToProto(sched)
+	out.Version = scheduleVersion(sched.Spec)
 	if setup := s.scheduleSetupStatus(ctx, sched); setup != nil {
 		out.Setup = scheduleSetupStatusToProto(*setup)
 	}
@@ -305,6 +306,13 @@ func scheduleSetupStatusToProto(in ScheduleSetupStatus) *mecatlv1.ScheduleSetupS
 	out := &mecatlv1.ScheduleSetupStatus{State: in.State, LeftOut: in.LeftOut, Digest: in.Digest}
 	if !in.Horizon.IsZero() {
 		out.Horizon = timestamppb.New(in.Horizon)
+	}
+	for _, server := range in.Ceiling {
+		// A list's sign-in tool is the server's route to connect, not one of
+		// its tools, so it is not reported as a tool the runs may call.
+		out.Ceiling = append(out.Ceiling, &mecatlv1.ScheduleCeilingServer{
+			Server: server.Server, Tools: server.OnlyTools, ExceptTools: server.ExceptTools,
+		})
 	}
 	return out
 }

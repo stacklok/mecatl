@@ -261,6 +261,7 @@ func (s *scheduleState) setupBody() string {
 	spec := s.setup.sched.Spec
 	if s.setup.phase == setupDone {
 		b.WriteString(terminaltext.Sanitize(scheduleSetupDoneText(spec.Name, s.setup.result, s.setup.renewal)) + "\n\n")
+		b.WriteString(scheduleCeilingText(s.setup.result, s.deps.caps.ScheduleSetupCeiling) + "\n")
 		b.WriteString(scheduleLeftOutText(s.setup.result.LeftOut) + "\n")
 		return b.String()
 	}
@@ -292,8 +293,8 @@ func (s *scheduleState) setupBody() string {
 	for _, setting := range scheduleRunSettings(spec) {
 		b.WriteString(setting + "\n")
 	}
-	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
 	if setup := s.setup.sched.Setup; setup != nil {
+		b.WriteString(scheduleCeilingText(*setup, s.deps.caps.ScheduleSetupCeiling) + "\nSetup checks them now and leaves out any you have not connected.\n")
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()
@@ -347,6 +348,31 @@ func scheduleSetupDoneText(name string, setup client.ScheduleSetup, renewal bool
 		verb = "renewed "
 	}
 	return verb + name + " until " + formatScheduleTime(setup.Horizon) + " UTC"
+}
+
+// scheduleCeilingText is the most a schedule's runs may use: the servers and
+// tools its definition allows where the server reports them (listed), and a
+// description of them otherwise.
+func scheduleCeilingText(setup client.ScheduleSetup, listed bool) string {
+	if !listed {
+		return "the most runs may use: the gateway servers this deployment's agent definition allows."
+	}
+	if len(setup.Ceiling) == 0 {
+		return "the most runs may use: no gateway servers; the agent definition allows none."
+	}
+	var b strings.Builder
+	b.WriteString("the most runs may use, as the agent definition allows:")
+	for _, server := range setup.Ceiling {
+		tools := "every tool"
+		switch {
+		case len(server.Tools) > 0:
+			tools = "only " + strings.Join(server.Tools, ", ")
+		case len(server.ExceptTools) > 0:
+			tools = "every tool except " + strings.Join(server.ExceptTools, ", ")
+		}
+		b.WriteString("\n  " + server.Server + ": " + tools)
+	}
+	return terminaltext.Sanitize(b.String())
 }
 
 // scheduleLeftOutText names the gateway servers setup left out.
@@ -412,7 +438,7 @@ func scheduleSetupBadge(setup client.ScheduleSetup) string {
 
 // scheduleSetupDetailText is the details view's setup section; empty where
 // the server reports no setup status.
-func scheduleSetupDetailText(sched client.Schedule, available bool) string {
+func scheduleSetupDetailText(sched client.Schedule, available, ceiling bool) string {
 	setup := sched.Setup
 	if setup == nil {
 		return ""
@@ -420,6 +446,9 @@ func scheduleSetupDetailText(sched client.Schedule, available bool) string {
 	var b strings.Builder
 	b.WriteString("\nsetup\n" + scheduleSetupStateText(*setup) + "\n")
 	if setup.IsSetUp() || setup.State == client.ScheduleSetupExpired {
+		if ceiling {
+			b.WriteString(scheduleCeilingText(*setup, true) + "\n")
+		}
 		b.WriteString(scheduleLeftOutText(setup.LeftOut) + "\n")
 	}
 	switch {

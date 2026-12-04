@@ -145,10 +145,14 @@ func TestSetUpScheduleSendsARefreshedToken(t *testing.T) {
 type updateScheduleClient struct {
 	mecatlv1.ScheduleServiceClient
 	last *mecatlv1.UpdateScheduleRequest
+	err  error
 }
 
 func (f *updateScheduleClient) UpdateSchedule(_ context.Context, in *mecatlv1.UpdateScheduleRequest, _ ...grpc.CallOption) (*mecatlv1.UpdateScheduleResponse, error) {
 	f.last = in
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &mecatlv1.UpdateScheduleResponse{Schedule: &mecatlv1.Schedule{
 		Spec:  in.GetSpec(),
 		Setup: &mecatlv1.ScheduleSetupStatus{State: ScheduleSetupChangedSinceSetup, Digest: "1:new"},
@@ -276,7 +280,7 @@ func TestUpdateScheduleCmdRefusesAStaleEdit(t *testing.T) {
 		updates := 0
 		current := mapSchedule(&mecatlv1.Schedule{Spec: tc.current})
 		lister := guardScheduleLister{current: &current, getErr: tc.getErr, updated: &updates}
-		msg, _ := UpdateScheduleCmd(t.Context(), lister, tc.spec)().(ScheduleMsg)
+		msg, _ := UpdateScheduleCmd(t.Context(), lister, tc.spec, false)().(ScheduleMsg)
 		switch {
 		case tc.want != nil && !errors.Is(msg.Err, tc.want):
 			t.Errorf("%s: err = %v, want %v", tc.name, msg.Err, tc.want)
@@ -288,6 +292,67 @@ func TestUpdateScheduleCmdRefusesAStaleEdit(t *testing.T) {
 		if updates != tc.updates {
 			t.Errorf("%s: %d updates sent, want %d", tc.name, updates, tc.updates)
 		}
+	}
+}
+
+// TestUpdateScheduleCmdLeavesTheCheckToAServerThatMakesIt: where the server
+// checks the version itself, the edit is sent without reading the schedule
+// first.
+func TestUpdateScheduleCmdLeavesTheCheckToAServerThatMakesIt(t *testing.T) {
+	stored := &mecatlv1.ScheduleSpec{Name: "nightly", Prompt: "old", Trigger: &mecatlv1.TriggerSpec{Cron: "0 9 * * *"}}
+	changed := proto.Clone(stored).(*mecatlv1.ScheduleSpec)
+	changed.Prompt = "someone else's"
+	current := mapSchedule(&mecatlv1.Schedule{Spec: changed})
+	updates := 0
+	lister := guardScheduleLister{current: &current, getErr: errors.New("must not be read"), updated: &updates}
+	msg, _ := UpdateScheduleCmd(t.Context(), lister, mapScheduleSpec(stored), true)().(ScheduleMsg)
+	if msg.Err != nil || updates != 1 {
+		t.Fatalf("server-checked edit: err=%v updates=%d", msg.Err, updates)
+	}
+}
+
+// TestUpdateScheduleSendsTheReadVersion: an edit carries the version it was
+// read at, and the server's refusals map to the stale-edit errors.
+func TestUpdateScheduleSendsTheReadVersion(t *testing.T) {
+	read := mapSchedule(&mecatlv1.Schedule{Spec: &mecatlv1.ScheduleSpec{Name: "nightly", Prompt: "p", Trigger: &mecatlv1.TriggerSpec{Cron: "0 9 * * *"}}, Version: "1:read"})
+	fake := &updateScheduleClient{}
+	c := &Client{scheduleSvc: fake}
+	if _, err := c.UpdateSchedule(t.Context(), read.Spec); err != nil || fake.last.GetExpectedVersion() != "1:read" {
+		t.Fatalf("sent expected_version %q, err %v", fake.last.GetExpectedVersion(), err)
+	}
+	for _, tc := range []struct {
+		err  error
+		want error
+	}{
+		{serverStatus(t, codes.FailedPrecondition, "schedule_changed"), ErrScheduleChanged},
+		{serverStatus(t, codes.NotFound, "schedule_not_found"), ErrScheduleGone},
+	} {
+		fake.err = tc.err
+		if _, err := c.UpdateSchedule(t.Context(), read.Spec); !errors.Is(err, tc.want) {
+			t.Errorf("refusal %v mapped to %v, want %v", tc.err, err, tc.want)
+		}
+	}
+	fake.err = serverStatus(t, codes.FailedPrecondition, "failed_precondition")
+	if _, err := c.UpdateSchedule(t.Context(), read.Spec); errors.Is(err, ErrScheduleChanged) {
+		t.Error("another precondition refusal read as a changed schedule")
+	}
+	fake.err = serverStatus(t, codes.NotFound, "schedule_not_found")
+	if _, err := c.UpdateSchedule(t.Context(), ScheduleSpec{Name: "nightly", Prompt: "p"}); errors.Is(err, ErrScheduleGone) {
+		t.Error("an update with no read version read a missing schedule as deleted since it was read")
+	}
+}
+
+// TestScheduleSetupMapsTheCeiling: a setup status maps the definition's
+// ceiling, each server with its tool limits.
+func TestScheduleSetupMapsTheCeiling(t *testing.T) {
+	got := mapScheduleSetup(&mecatlv1.ScheduleSetupStatus{State: "set_up", Ceiling: []*mecatlv1.ScheduleCeilingServer{
+		{Server: "github", Tools: []string{"list_issues"}}, {Server: "jira", ExceptTools: []string{"delete_project"}},
+	}})
+	want := []ScheduleCeilingServer{{Server: "github", Tools: []string{"list_issues"}}, {Server: "jira", ExceptTools: []string{"delete_project"}}}
+	if !slices.EqualFunc(got.Ceiling, want, func(a, b ScheduleCeilingServer) bool {
+		return a.Server == b.Server && slices.Equal(a.Tools, b.Tools) && slices.Equal(a.ExceptTools, b.ExceptTools)
+	}) {
+		t.Fatalf("ceiling = %+v, want %+v", got.Ceiling, want)
 	}
 }
 

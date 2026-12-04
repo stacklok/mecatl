@@ -1922,7 +1922,8 @@ func (h *HTTPHandler) getSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateSchedule handles PUT /v1/schedules/{name}. The name rides the URL; the
-// body's spec (if any name field) is overridden to the path-borne name.
+// body's spec (if any name field) is overridden to the path-borne name. The
+// expected_version query parameter is UpdateScheduleRequest.expected_version.
 func (h *HTTPHandler) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	body, err := decodeScheduleSpec(r)
@@ -1936,7 +1937,7 @@ func (h *HTTPHandler) updateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sched, err := h.svc.UpdateSchedule(r.Context(), spec)
+	sched, err := h.svc.UpdateScheduleExpecting(r.Context(), spec, r.URL.Query().Get("expected_version"))
 	if err != nil {
 		writeServiceError(w, err)
 		return

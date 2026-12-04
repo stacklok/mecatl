@@ -298,10 +298,11 @@ On a `mecak8s` deployment with the identity broker and schedule grants, a
 schedule's runs can act for you at the MCP gateway only after you set the
 schedule up. Creating a schedule in `/schedule` opens its setup review right
 away. The review shows what you authorize: the prompt, the trigger, the
-permission mode, whether runs may change things, and the most the runs may use,
-which is the gateway servers the deployment's agent definition allows. It also
-shows the model, workspace access, per-run limits, carried context, and
-attachments when the schedule sets them.
+permission mode, whether runs may change things, and the most the runs may use:
+the gateway servers the agent definition allows, with the tools allowed on each.
+A server that does not report them gets a one-line description instead. The
+review also shows the model, workspace access, per-run limits, carried context,
+and attachments when the schedule sets them.
 
 Confirm the review to set the schedule up. `mecatui` refreshes your access
 token first, because setup spends it. The result shows when the grant ends and

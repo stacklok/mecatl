@@ -822,7 +822,7 @@ func (s *scheduleState) renderDetails(th theme.Theme, prefix, foot []string, wid
 	if rows < 2 {
 		return s.renderCompact(width)
 	}
-	lines := skillsTextLines(th.Style("muted"), scheduleDetailText(th, s.inspect)+scheduleSetupDetailText(s.inspect, s.deps.caps.ScheduleSetup), width)
+	lines := skillsTextLines(th.Style("muted"), scheduleDetailText(th, s.inspect)+scheduleSetupDetailText(s.inspect, s.deps.caps.ScheduleSetup, s.deps.caps.ScheduleSetupCeiling), width)
 	s.details.SetGeometry(width, rows-1, 0, bounded.Clip)
 	s.detailRows = len(lines)
 	view := s.details.View(lines)

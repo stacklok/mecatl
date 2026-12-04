@@ -274,7 +274,7 @@ func (s *scheduleState) submitCreate() tea.Cmd {
 		spec.Trigger = client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}
 		spec.Timezone = preview.Timezone
 		spec.Mode, spec.Mutating = f.permissionMode(), f.mutating
-		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec), scheduleKindEdit, spec.Name)
+		return s.mutate(client.UpdateScheduleCmd(s.deps.ctx, s.lister, spec, s.deps.caps.ScheduleUpdatePrecondition), scheduleKindEdit, spec.Name)
 	}
 	spec := client.ScheduleSpec{Name: f.name.GetValue().(string), Prompt: f.prompt.GetValue().(string), Trigger: client.ScheduleTrigger{Cron: preview.Cron, OneShot: preview.OneShot}, Timezone: preview.Timezone, Mode: f.permissionMode(), Mutating: f.mutating, Singleton: true}
 	return s.mutate(client.CreateScheduleCmd(s.deps.ctx, s.lister, spec), scheduleKindCreate, spec.Name)

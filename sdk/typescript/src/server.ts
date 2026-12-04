@@ -26,6 +26,8 @@ export const ServerFeature = {
   PromptFreeControls: "prompt_free_controls",
   RefusedModeRecovery: "refused_mode_recovery",
   ScheduleSetup: "schedule_setup",
+  ScheduleSetupCeiling: "schedule_setup_ceiling",
+  ScheduleUpdatePrecondition: "schedule_update_precondition",
   ServerInfo: "server_info",
   SessionActivityInventory: "session_activity_inventory",
   SessionAgentDefinitions: "session_agent_definitions",

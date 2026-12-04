@@ -878,6 +878,14 @@ func (m *scheduleManager) lockSchedule(physicalName string) func() {
 // Loads the existing schedule, validates the new spec, and Saves with the
 // existing State.
 func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.ScheduleSpec) (port.Schedule, error) {
+	return m.updateSchedule(ctx, spec, "")
+}
+
+// updateSchedule is UpdateSchedule, refused with ErrScheduleChanged when
+// expectedVersion is set and the stored spec is no longer that version
+// (scheduleVersion). The check and the save happen under the schedule's
+// lock, so of two updates naming the same version exactly one is saved.
+func (m *scheduleManager) updateSchedule(ctx context.Context, spec port.ScheduleSpec, expectedVersion string) (port.Schedule, error) {
 	if !m.requireCaller(ctx) {
 		return port.Schedule{}, scheduleNotFoundErr(port.ErrScheduleNotFound, spec.Name)
 	}
@@ -889,16 +897,8 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 	if err != nil {
 		return port.Schedule{}, scheduleNotFoundErr(err, literalName)
 	}
-	if existing.State.DeletionID != "" {
-		return port.Schedule{}, fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
-	}
-	if spec.EnvironmentRef.Valid() && spec.EnvironmentRef != existing.Spec.EnvironmentRef ||
-		spec.PlacementScope != "" && spec.PlacementScope != existing.Spec.PlacementScope ||
-		spec.OriginSessionID != "" && spec.OriginSessionID != existing.Spec.OriginSessionID ||
-		spec.Profile != "" && spec.Profile != existing.Spec.Profile ||
-		spec.PlacementOwned && !existing.Spec.PlacementOwned ||
-		spec.Owner != nil && (existing.Spec.Owner == nil || !spec.Owner.SameIdentity(existing.Spec.Owner)) {
-		return port.Schedule{}, fmt.Errorf("%w: schedule placement and ownership are immutable", ErrInvalidArgument)
+	if err := updateRefusal(existing, spec, literalName, expectedVersion); err != nil {
+		return port.Schedule{}, err
 	}
 	// Preserve the existing State (firing progress) AND the creation timestamp —
 	// only the operator-authored Spec fields change on an Update. CreatedAt is a
@@ -941,6 +941,32 @@ func (m *scheduleManager) UpdateSchedule(ctx context.Context, spec port.Schedule
 	}
 	updated.Spec.Name = literalName
 	return updated, nil
+}
+
+// updateRefusal is why an update of existing, the schedule stored under
+// literalName, to spec is refused, or nil: a pending deletion, a stored spec
+// that is no longer expectedVersion when that is set, or a change to its
+// placement or owner, which are immutable.
+func updateRefusal(existing port.Schedule, spec port.ScheduleSpec, literalName, expectedVersion string) error {
+	if existing.State.DeletionID != "" {
+		return fmt.Errorf("%w: schedule deletion is pending", ErrFailedPrecondition)
+	}
+	if expectedVersion != "" {
+		read := existing.Spec
+		read.Name = literalName
+		if scheduleVersion(read) != expectedVersion {
+			return fmt.Errorf("%w: read it again before editing it", ErrScheduleChanged)
+		}
+	}
+	if spec.EnvironmentRef.Valid() && spec.EnvironmentRef != existing.Spec.EnvironmentRef ||
+		spec.PlacementScope != "" && spec.PlacementScope != existing.Spec.PlacementScope ||
+		spec.OriginSessionID != "" && spec.OriginSessionID != existing.Spec.OriginSessionID ||
+		spec.Profile != "" && spec.Profile != existing.Spec.Profile ||
+		spec.PlacementOwned && !existing.Spec.PlacementOwned ||
+		spec.Owner != nil && (existing.Spec.Owner == nil || !spec.Owner.SameIdentity(existing.Spec.Owner)) {
+		return fmt.Errorf("%w: schedule placement and ownership are immutable", ErrInvalidArgument)
+	}
+	return nil
 }
 
 // recordScheduleSetup records setup on the schedule stored under

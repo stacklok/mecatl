@@ -284,14 +284,14 @@ func TestCreateSessionReadsSessionPermissionModesFeature(t *testing.T) {
 		t.Run(tc.name+"/effort levels and schedule setup", func(t *testing.T) {
 			features := append([]string(nil), tc.features...)
 			if tc.want {
-				features = append(features, ModelEffortLevelsFeature, ScheduleSetupFeature)
+				features = append(features, ModelEffortLevelsFeature, ScheduleSetupFeature, ScheduleSetupCeilingFeature, ScheduleUpdatePreconditionFeature)
 			}
 			fake := &fakeModelsClient{caps: &mecatlv1.ServerCapabilities{}, features: features}
 			_, caps, _, err := newFakeClient(fake).CreateSession(context.Background(), mecatlv1.PermissionMode_PERMISSION_MODE_DEFAULT, ModelSelection{})
 			if err != nil {
 				t.Fatalf("CreateSession: %v", err)
 			}
-			if caps.ModelEffortLevels != tc.want || caps.ScheduleSetup != tc.want {
+			if caps.ModelEffortLevels != tc.want || caps.ScheduleSetup != tc.want || caps.ScheduleSetupCeiling != tc.want || caps.ScheduleUpdatePrecondition != tc.want {
 				t.Fatalf("capabilities modelEffortLevels=%v scheduleSetup=%v, want %v", caps.ModelEffortLevels, caps.ScheduleSetup, tc.want)
 			}
 		})

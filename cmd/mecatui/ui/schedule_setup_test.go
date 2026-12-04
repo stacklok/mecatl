@@ -221,7 +221,7 @@ func TestScheduleNeedsSetupBadgeAndKey(t *testing.T) {
 			fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", state, "1:abc")}}
 			m, s := openedSetupSchedule(t, fs, setupCaps())
 			wantBody(t, scheduleBody(t, s, 160, 30), "needs setup ("+scheduleSetupLabel(state)+")")
-			wantBody(t, scheduleSetupDetailText(s.schedules[0], true), remedy, "press s to set it up")
+			wantBody(t, scheduleSetupDetailText(s.schedules[0], true, false), remedy, "press s to set it up")
 			m = scheduleRune(t, m, "s")
 			if s.view != scheduleSetup || s.setup.sched.Spec.Name != "nightly" {
 				t.Fatalf("s did not open the review: view=%v err=%q", s.view, s.actionErr)
@@ -243,7 +243,7 @@ func TestScheduleSetupNeedsTheFeature(t *testing.T) {
 	if strings.Contains(body, "s: set up") || strings.Contains(body, "x: revoke") {
 		t.Fatalf("setup offered without the feature:\n%s", body)
 	}
-	wantBody(t, scheduleSetupDetailText(s.schedules[0], false), scheduleSetupUnavailableText)
+	wantBody(t, scheduleSetupDetailText(s.schedules[0], false, false), scheduleSetupUnavailableText)
 	for _, k := range []string{"s", "x"} {
 		m = scheduleRune(t, m, k)
 		if s.view != schedulePanel || s.notice != scheduleSetupUnavailableText || s.actionErr != "" {
@@ -255,7 +255,7 @@ func TestScheduleSetupNeedsTheFeature(t *testing.T) {
 		t.Fatalf("create without the feature: view=%v setups=%d", s.view, fs.setUpCalls)
 	}
 	// A server that reports no setup status shows none.
-	if strings.Contains(scheduleRowText(sampleSchedule("plain")), "setup") || scheduleSetupDetailText(sampleSchedule("plain"), false) != "" {
+	if strings.Contains(scheduleRowText(sampleSchedule("plain")), "setup") || scheduleSetupDetailText(sampleSchedule("plain"), false, false) != "" {
 		t.Fatal("a schedule without a setup status shows one")
 	}
 	_ = m
@@ -468,7 +468,7 @@ func TestScheduleEditShowsTheKeptMode(t *testing.T) {
 // TestScheduleEndedOffersNoSetup: an ended schedule's details do not offer
 // setup.
 func TestScheduleEndedOffersNoSetup(t *testing.T) {
-	if text := scheduleSetupDetailText(setupRow("nightly", client.ScheduleSetupEnded, "1:abc"), true); strings.Contains(text, "press s") {
+	if text := scheduleSetupDetailText(setupRow("nightly", client.ScheduleSetupEnded, "1:abc"), true, false); strings.Contains(text, "press s") {
 		t.Fatalf("ended details offer setup: %q", text)
 	}
 }
@@ -611,10 +611,10 @@ func TestScheduleRevokeFailureReadsCleanly(t *testing.T) {
 // so the details say so for every such state, not only set_up.
 func TestScheduleDetailsOfferRevokeWhileAGrantIsHeld(t *testing.T) {
 	for _, state := range []string{client.ScheduleSetupExpired, client.ScheduleSetupChangedSinceSetup, client.ScheduleSetupGrantLost} {
-		wantBody(t, scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true), "press s to set it up again or x to revoke")
+		wantBody(t, scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true, false), "press s to set it up again or x to revoke")
 	}
 	for _, state := range []string{client.ScheduleSetupNotSetUp, client.ScheduleSetupRevoked} {
-		if text := scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true); strings.Contains(text, "x to revoke") {
+		if text := scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true, false); strings.Contains(text, "x to revoke") {
 			t.Fatalf("%s offers revoke: %q", state, text)
 		}
 	}
@@ -632,6 +632,59 @@ func TestScheduleSetupRefreshStatusIsNeutral(t *testing.T) {
 	wantBody(t, body, "the server refused the setup; reading the schedule again")
 	if strings.Contains(body, "the schedule changed") {
 		t.Fatalf("refresh status claims a change:\n%s", body)
+	}
+	_ = m
+}
+
+// TestScheduleSetupListsTheCeiling: where the server reports the
+// definition's ceiling, the review lists each server with its tool limits,
+// and the result and details show it beside the left-out servers; elsewhere
+// the review describes it in one sentence.
+func TestScheduleSetupListsTheCeiling(t *testing.T) {
+	ceiling := []client.ScheduleCeilingServer{
+		{Server: "calendar"},
+		{Server: "github", Tools: []string{"list_issues", "create_issue"}},
+		{Server: "jira", ExceptTools: []string{"delete_project"}},
+	}
+	row := setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")
+	row.Setup.Ceiling = ceiling
+	caps := setupCaps()
+	caps.ScheduleSetupCeiling = true
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{row},
+		setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:abc", LeftOut: []string{"jira"}, Ceiling: ceiling},
+	}
+	m, s := openedSetupSchedule(t, fs, caps)
+	m = scheduleRune(t, m, "s")
+	wantBody(t, scheduleBody(t, s, 120, 50),
+		"the most runs may use, as the agent definition allows:",
+		"calendar: every tool", "github: only list_issues, create_issue", "jira: every tool except delete_project")
+	m = scheduleKey(t, m, enter())
+	wantBody(t, scheduleBody(t, s, 120, 50), "github: only list_issues, create_issue", "Left out: jira")
+
+	setUp := setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")
+	setUp.Setup.Ceiling = ceiling
+	wantBody(t, scheduleSetupDetailText(setUp, true, true), "jira: every tool except delete_project", "No gateway servers were left out")
+	if text := scheduleSetupDetailText(setUp, true, false); strings.Contains(text, "every tool") {
+		t.Fatalf("details list a ceiling the server does not report:\n%s", text)
+	}
+
+	none := client.ScheduleSetup{}
+	wantBody(t, scheduleCeilingText(none, true), "no gateway servers; the agent definition allows none")
+	wantBody(t, scheduleCeilingText(client.ScheduleSetup{Ceiling: ceiling}, false), "the gateway servers this deployment's agent definition allows")
+	_ = m
+}
+
+// TestScheduleSetupCeilingFallback: on a server that does not report the
+// ceiling, the review keeps the generic sentence.
+func TestScheduleSetupCeilingFallback(t *testing.T) {
+	fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")}}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	body := scheduleBody(t, s, 120, 50)
+	wantBody(t, body, "the most runs may use: the gateway servers this deployment's agent definition allows.", "Setup checks them now")
+	if strings.Contains(body, "no gateway servers") {
+		t.Fatalf("the fallback claims the definition allows none:\n%s", body)
 	}
 	_ = m
 }

@@ -78,6 +78,9 @@ type ScheduleSpec struct {
 	Parts int
 	// wire is the spec as the server sent it; nil for a spec built locally.
 	wire *mecatlv1.ScheduleSpec
+	// version is the Schedule.version the spec was read at; an update sends
+	// it as expected_version.
+	version string
 }
 
 // ScheduleLimits are a schedule's per-run budgets. Mirrors mecatlv1.Limits.
@@ -131,6 +134,21 @@ type ScheduleSetup struct {
 	// Digest is an opaque string naming the schedule's current run-defining
 	// fields; send it back to SetUpSchedule as expectedDigest. Do not parse it.
 	Digest string
+	// Ceiling is the most the schedule's runs may use: the gateway servers
+	// the definition they run allows. Meaningful only where the server
+	// advertises schedule_setup_ceiling; there, empty means none.
+	Ceiling []ScheduleCeilingServer
+}
+
+// ScheduleCeilingServer is one gateway server a schedule's runs may call.
+// Mirrors mecatlv1.ScheduleCeilingServer.
+type ScheduleCeilingServer struct {
+	Server string
+	// Tools, when not empty, are the only tools on Server the runs may call.
+	Tools []string
+	// ExceptTools are the tools on Server they may not call, when Tools is
+	// empty.
+	ExceptTools []string
 }
 
 // The setup states a server reports in ScheduleSetup.State.
@@ -252,10 +270,20 @@ func (c *Client) CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedul
 }
 
 // UpdateSchedule replaces the spec of the schedule named spec.Name, keeping its
-// firing state, and returns the updated aggregate.
+// firing state, and returns the updated aggregate. A spec read from the server
+// is sent with the version it was read at: a server with the
+// schedule_update_precondition feature refuses it with ErrScheduleChanged when
+// the schedule changed since, and with ErrScheduleGone when it was deleted. An
+// older server ignores the version.
 func (c *Client) UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error) {
-	resp, err := c.scheduleSvc.UpdateSchedule(ctx, &mecatlv1.UpdateScheduleRequest{Spec: scheduleSpecToProto(spec)})
-	if err != nil {
+	resp, err := c.scheduleSvc.UpdateSchedule(ctx, &mecatlv1.UpdateScheduleRequest{Spec: scheduleSpecToProto(spec), ExpectedVersion: spec.version})
+	switch {
+	case err == nil:
+	case hasServerReason(err, codes.FailedPrecondition, "schedule_changed"):
+		return Schedule{}, ErrScheduleChanged
+	case spec.version != "" && status.Code(err) == codes.NotFound:
+		return Schedule{}, ErrScheduleGone
+	default:
 		return Schedule{}, err
 	}
 	return mapSchedule(resp.GetSchedule()), nil
@@ -400,15 +428,16 @@ var (
 // UpdateScheduleCmd updates a schedule off the update goroutine; the result
 // arrives as a ScheduleMsg. The /schedule overlay's Edit form calls it.
 //
-// UpdateSchedule is an upsert with no version check, so a spec read from the
-// server is first compared with the version the server holds now: an edit of
-// a schedule that changed since is refused with ErrScheduleChanged rather than
-// reverting the change, and one of a deleted schedule with ErrScheduleGone
-// rather than recreating it. This narrows the window to the two calls; only a
-// server-side precondition would close it.
-func UpdateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec) tea.Cmd {
+// An edit of a schedule that changed since it was read is refused with
+// ErrScheduleChanged rather than reverting the change, and one of a deleted
+// schedule with ErrScheduleGone. With serverChecks, the server advertising
+// schedule_update_precondition, the server checks the version under the
+// schedule's lock. Without it, a spec read from the server is first compared
+// with the version the server holds now, which leaves a window between the
+// two calls.
+func UpdateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec, serverChecks bool) tea.Cmd {
 	return func() tea.Msg {
-		if spec.wire != nil {
+		if spec.wire != nil && !serverChecks {
 			current, err := c.GetSchedule(ctx, spec.Name)
 			switch {
 			case status.Code(err) == codes.NotFound:
@@ -499,7 +528,9 @@ func mapSchedule(in *mecatlv1.Schedule) Schedule {
 	if in == nil {
 		return Schedule{}
 	}
-	return Schedule{Spec: mapScheduleSpec(in.GetSpec()), State: mapScheduleState(in.GetState()), Setup: mapScheduleSetup(in.GetSetup())}
+	spec := mapScheduleSpec(in.GetSpec())
+	spec.version = in.GetVersion()
+	return Schedule{Spec: spec, State: mapScheduleState(in.GetState()), Setup: mapScheduleSetup(in.GetSetup())}
 }
 
 // mapScheduleSetup maps a proto ScheduleSetupStatus to the plain struct; nil
@@ -511,6 +542,9 @@ func mapScheduleSetup(in *mecatlv1.ScheduleSetupStatus) *ScheduleSetup {
 	out := &ScheduleSetup{State: in.GetState(), LeftOut: in.GetLeftOut(), Digest: in.GetDigest()}
 	if ts := in.GetHorizon(); ts != nil {
 		out.Horizon = ts.AsTime()
+	}
+	for _, server := range in.GetCeiling() {
+		out.Ceiling = append(out.Ceiling, ScheduleCeilingServer{Server: server.GetServer(), Tools: server.GetTools(), ExceptTools: server.GetExceptTools()})
 	}
 	return out
 }
