@@ -13,8 +13,13 @@ image:
 replicaCount: 1
 extraArgs: [--no-shell]
 # The identity broker refuses a workspace: its key files are in the pod's
-# filesystem. Sessions are file-less.
+# filesystem. Sessions get the shell-less Redis workspace instead, as the
+# mecak8s identity broker tests do: a file-less (no-fs) session cannot
+# delegate to a named agent definition such as repo-reviewer.
 workspace: ""
+redis:
+  filesystem:
+    enabled: true
 
 service:
   type: NodePort

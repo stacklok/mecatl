@@ -163,8 +163,10 @@ and `demo-oauth-client` client secrets, keeping existing ones and
 repairing an `identity-broker-client` Secret that lacks either key;
 cert-manager issues `fixture-ca`, `mecak8s-tls`, `dex-tls`, and
 `gateway-backend-tls`.
-Sessions are file-less: the identity broker refuses a workspace beside its key
-files.
+The identity broker refuses a workspace beside its key files, so sessions use
+the shell-less Redis workspace (`redis.filesystem.enabled`). A file-less
+session could not delegate to a named agent definition such as
+`repo-reviewer`.
 
 ## Poke it
 
