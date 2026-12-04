@@ -245,6 +245,8 @@ func copySchedule(s scheduleState) scheduleState {
 
 func (c copyingSchedules) expire(at time.Time) []expiredGrant { return c.m.expire(at) }
 
+func (c copyingSchedules) markExpired(key scheduleKey, record string) { c.m.markExpired(key, record) }
+
 func (c copyingSchedules) load(key scheduleKey, now time.Time) scheduleState {
 	return copySchedule(c.m.load(key, now))
 }

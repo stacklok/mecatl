@@ -90,7 +90,7 @@ func samples() []ib.Record {
 		},
 		scheduleSetup(),
 		&ib.ScheduleRevokedRecord{
-			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Deleted: true, Cause: ib.ScheduleEndDeleted,
+			RecordHeader: h(ib.TypeScheduleRevoked), Workload: wl, ScheduleID: "sch-nightly-7", Cause: ib.ScheduleRevokeDeleted,
 			Owner: owner, GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", PendingSetup: "su_2", PendingSourceJTI: "jti-2",
 		},
 		&ib.ScheduleExpiredRecord{
@@ -688,7 +688,7 @@ func TestScheduleEndsCarryTheirCause(t *testing.T) {
 	}
 	revoked := &ib.ScheduleRevokedRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_revoked", Type: ib.TypeScheduleRevoked, At: at, Outcome: ib.OutcomeSuccess},
-		Workload:     wl, ScheduleID: "sch-nightly-7", Cause: ib.ScheduleEndOwnerRevoked, Owner: owner, GrantRecord: "rec_renewal", User: user,
+		Workload:     wl, ScheduleID: "sch-nightly-7", Cause: ib.ScheduleRevokeOwnerRevoked, Owner: owner, GrantRecord: "rec_renewal", User: user,
 	}
 	expired := &ib.ScheduleExpiredRecord{
 		RecordHeader: ib.RecordHeader{AuditID: "rec_expired", Type: ib.TypeScheduleExpired, At: at, Outcome: ib.OutcomeSuccess},
@@ -713,6 +713,33 @@ func TestScheduleEndsCarryTheirCause(t *testing.T) {
 		prov := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string)
 		if tc.rec != refused && prov[ib.SubjectUserID] != "record:rec_renewal" {
 			t.Errorf("%s user provenance %q, want the grant record", tc.rec.Header().Type, prov[ib.SubjectUserID])
+		}
+	}
+}
+
+// TestARevocationsDeletedFollowsItsCause pins that the deleted field, kept
+// for the record's first profile, is derived from its cause, so the two
+// never disagree.
+func TestARevocationsDeletedFollowsItsCause(t *testing.T) {
+	for _, cause := range []ib.ScheduleRevokeCause{
+		ib.ScheduleRevokeOwnerRevoked, ib.ScheduleRevokeDeleted, ib.ScheduleRevokeSetupCancelled, ib.ScheduleRevokeSetupReplaced,
+	} {
+		ev, err := auditsink.Event(&ib.ScheduleRevokedRecord{
+			RecordHeader: ib.RecordHeader{AuditID: "rec_revoked", Type: ib.TypeScheduleRevoked, At: at, Outcome: ib.OutcomeSuccess},
+			Workload:     wl, ScheduleID: "sch-nightly-7", Cause: cause, Owner: owner,
+		}, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Deleted bool   `json:"deleted"`
+			Cause   string `json:"cause"`
+		}
+		if err := json.Unmarshal(*ev.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Cause != string(cause) || d.Deleted != (cause == ib.ScheduleRevokeDeleted) {
+			t.Errorf("cause %s: Data deleted %v, cause %q; want deleted only for a deletion", cause, d.Deleted, d.Cause)
 		}
 	}
 }

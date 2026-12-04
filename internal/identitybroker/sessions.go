@@ -581,12 +581,14 @@ func (t *sessionTable) holdCloseLocked(s *brokerSession, reason Reason, cause Cl
 }
 
 // queueRecordLocked queues recs on t.queue, after every record queued before
-// them, whole or not at all. The caller holds t.mu, which orders them with
-// the closes.
-func (t *sessionTable) queueRecordLocked(recs ...Record) {
-	if t.queue != nil {
-		t.queue.push(recs...)
+// them, whole or not at all, and reports whether it did; with no queue it
+// drops them and reports true, as nothing would send them later. The caller
+// holds t.mu, which orders them with the closes.
+func (t *sessionTable) queueRecordLocked(recs ...Record) bool {
+	if t.queue == nil {
+		return true
 	}
+	return t.queue.push(recs...)
 }
 
 // queueRecord is queueRecordLocked for a caller that does not hold t.mu.

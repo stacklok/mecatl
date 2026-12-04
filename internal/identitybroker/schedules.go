@@ -98,9 +98,9 @@ type scheduleState struct {
 	// completes or the schedule is deleted, so it costs one entry per such
 	// schedule mecak8s still holds.
 	revoked bool
-	// horizonRecorded is the record of the stored grant expire last
-	// returned, so each grant is returned once; a new grant has another
-	// record.
+	// horizonRecorded is the record of the stored grant whose horizon the
+	// broker recorded (markExpired), so each grant's is recorded once; a
+	// new grant has another record.
 	horizonRecorded string
 }
 
@@ -121,11 +121,18 @@ type scheduleStore interface {
 	// was and is returned.
 	update(key scheduleKey, now time.Time, fn func(*scheduleState) error) error
 	// expire returns, earliest horizon first, each stored grant whose
-	// horizon is not after at and that it has not returned before. Only a
+	// horizon is not after at and that markExpired has not marked. Only a
 	// schedule's current grant is returned, so one a renewal replaced or a
-	// revocation or deletion dropped never is. The broker calls it on every
-	// session open, holding the session table's lock.
+	// revocation or deletion dropped never is. The broker calls it at the
+	// start of every session open and every schedule call, holding the
+	// session table's lock.
 	expire(at time.Time) []expiredGrant
+	// markExpired marks key's grant with record as having its horizon
+	// recorded, so expire no longer returns it; a grant with another record,
+	// such as a renewal's, stays unmarked. The broker calls it, holding the
+	// session table's lock, once the grant's record is queued, so a record
+	// the queue drops is queued again at the next sweep.
+	markExpired(key scheduleKey, record string)
 }
 
 // expiredGrant is what records a stored grant reaching its horizon: its
@@ -202,14 +209,22 @@ func (m *memorySchedules) expire(at time.Time) []expiredGrant {
 		if g == nil || g.horizon.After(at) || s.horizonRecorded == g.record {
 			continue
 		}
-		s.horizonRecorded = g.record
-		m.states[key] = s
 		expired = append(expired, expiredGrant{key: key, owner: s.owner, record: g.record, user: g.user, sourceJTI: g.sourceJTI, horizon: g.horizon})
 	}
 	slices.SortFunc(expired, func(a, b expiredGrant) int {
 		return cmp.Or(a.horizon.Compare(b.horizon), cmp.Compare(a.key.id, b.key.id))
 	})
 	return expired
+}
+
+func (m *memorySchedules) markExpired(key scheduleKey, record string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// A schedule forgotten since expire is not stored again.
+	if s, ok := m.states[key]; ok {
+		s.horizonRecorded = record
+		m.states[key] = s
+	}
 }
 
 // pruneLocked drops the pending setups and ended markers expired at now. The

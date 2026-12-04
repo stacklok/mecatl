@@ -2,6 +2,7 @@ package identitybroker_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -107,10 +108,10 @@ func TestScheduleHorizonIsRecordedByTheScheduleCallAfterIt(t *testing.T) {
 		renew bool
 		call  func(t *testing.T, f *scheduleFixture, renewal string)
 		// cause is the revocation's, if call revokes.
-		cause identitybroker.ScheduleEndCause
+		cause identitybroker.ScheduleRevokeCause
 	}{
-		"a revocation": {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, false) }, cause: identitybroker.ScheduleEndOwnerRevoked},
-		"a deletion":   {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, true) }, cause: identitybroker.ScheduleEndDeleted},
+		"a revocation": {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, false) }, cause: identitybroker.ScheduleRevokeOwnerRevoked},
+		"a deletion":   {call: func(t *testing.T, f *scheduleFixture, _ string) { f.revoke(t, true) }, cause: identitybroker.ScheduleRevokeDeleted},
 		"a renewal's begin": {call: func(t *testing.T, f *scheduleFixture, _ string) {
 			if _, err := f.begin(t, identityharness.Alice, f.clock.Now().Add(time.Hour)); err != nil {
 				t.Fatalf("BeginScheduleSetup: %v", err)
@@ -154,6 +155,70 @@ func TestScheduleHorizonIsRecordedByTheScheduleCallAfterIt(t *testing.T) {
 				t.Fatalf("records sent %v, want the expiry %s before the revocation %s", sent, recs[0].AuditID, rev.AuditID)
 			}
 		})
+	}
+}
+
+// TestADroppedHorizonRecordIsQueuedAgain: a grant's expiry record that a
+// full queue drops is reported as a delivery failure, and the grant is not
+// marked recorded, so the next sweep after the queue drains records it;
+// later sweeps then record nothing more.
+func TestADroppedHorizonRecordIsQueuedAgain(t *testing.T) {
+	f := newScheduleFixture(t)
+	done := f.setUp(t, identityharness.Alice, f.clock.Now().Add(time.Hour))
+	stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	var stall sync.Once
+	f.sink.mu.Lock()
+	f.sink.refuse = func(rec identitybroker.Record) bool {
+		// The first denied call's refusal holds the drainer, so the others
+		// wait queued.
+		if rec.Header().Type == identitybroker.TypeToolDecision {
+			stall.Do(func() { close(stalled); <-release })
+		}
+		return false
+	}
+	f.sink.mu.Unlock()
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(release)
+		}
+	})
+	denied := func(i int) identitybroker.Record {
+		return &identitybroker.DecisionRecord{RecordHeader: identitybroker.RecordHeader{
+			AuditID: fmt.Sprintf("rec_denied_%04d", i), Type: identitybroker.TypeToolDecision, Outcome: identitybroker.OutcomeDenied,
+		}}
+	}
+	identitybroker.QueueRecords(f.b, denied(0))
+	receive(t, stalled)
+	for i := range identitybroker.MaxQueuedRecords - identitybroker.CloseReserve {
+		identitybroker.QueueRecords(f.b, denied(i+1))
+	}
+
+	f.clock.Set(stored.Horizon)
+	f.findSchedule(t, testSchedule)
+	f.sink.mu.Lock()
+	var dropped []identitybroker.DeliveryFailure
+	for _, failure := range f.sink.failures {
+		if failure.Type == identitybroker.TypeScheduleExpired {
+			dropped = append(dropped, failure)
+		}
+	}
+	f.sink.mu.Unlock()
+	if len(dropped) != 1 {
+		t.Fatalf("expiry delivery failures %+v, want the one the full queue dropped", dropped)
+	}
+
+	close(release)
+	released = true
+	if recs := f.sink.expirations(); len(recs) != 0 {
+		t.Fatalf("expiry records %+v before the next sweep, want none", recs)
+	}
+	f.findSchedule(t, testSchedule)
+	f.findSchedule(t, testSchedule)
+	recs := f.sink.expirations()
+	if len(recs) != 1 || recs[0].GrantRecord != done.Record || recs[0].AuditID == dropped[0].AuditID {
+		t.Fatalf("expiry records %+v, want one, queued again for %s under a new AuditID", recs, done.Record)
 	}
 }
 
@@ -337,9 +402,11 @@ func TestScheduledRunRecordsMarkTheirSchedule(t *testing.T) {
 		return true
 	}
 	note := func(typ, session string, m identitybroker.ScheduleMark, outcome identitybroker.DecisionOutcome) {
-		// A validation refusal names no session, only the run's mark.
-		if session == "" && m == run {
-			session = s.ID
+		// A marked record names its session, a validation refusal's too:
+		// the broker knows the session, so it is no longer unvalidated.
+		if session == "" && m != (identitybroker.ScheduleMark{}) {
+			t.Errorf("%s record (%s) marked %+v names no session", typ, outcome, m)
+			return
 		}
 		// The fixture's own user session records too; it is not a run's.
 		if session != s.ID && session != listing.ID {

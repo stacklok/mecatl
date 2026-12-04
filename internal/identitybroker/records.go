@@ -294,17 +294,18 @@ type ScheduleConsent struct {
 	SourceJTI string
 	// EndCause is, on a refused open, the end of the schedule's authority
 	// that refused it; empty otherwise, as for a refusal of anything else.
-	// With GrantRecord, it records which grant ended and why. After a
-	// revocation or deletion the schedule holds no grant, so GrantRecord is
-	// empty and the ScheduleRevokedRecord names the grant instead.
+	// With GrantRecord, it records which grant ended and why. An open that
+	// finds the schedule already revoked or deleted names no grant, as the
+	// schedule holds none, and the ScheduleRevokedRecord names it instead; a
+	// revocation or deletion while AS-1 exchanged the grant leaves
+	// GrantRecord naming it.
 	EndCause ScheduleEndCause
 	// Trigger is what started a run, as mecak8s reported it; empty for a
 	// setup's session, or when mecak8s reported none.
 	Trigger ScheduleTrigger
 }
 
-// ScheduleEndCause is what ended a schedule's authority, or a pending setup's
-// grant (audit.md, "Delivery, protection, and reconciliation": the broker
+// ScheduleEndCause is what ended a schedule's authority (audit.md, "Delivery, protection, and reconciliation": the broker
 // records each scheduled-run end with its reason). The broker's reason tells
 // the caller what to do next and is the same for several ends,
 // ReasonSetupRequired among them; the cause tells an investigator which end
@@ -327,12 +328,26 @@ const (
 	ScheduleEndOwnerRevoked ScheduleEndCause = "owner_revoked"
 	// ScheduleEndDeleted means the schedule was deleted.
 	ScheduleEndDeleted ScheduleEndCause = "deleted"
-	// ScheduleEndSetupCancelled means a pending setup was cancelled; it does
-	// not end the schedule's stored grant.
-	ScheduleEndSetupCancelled ScheduleEndCause = "setup_cancelled"
-	// ScheduleEndSetupReplaced means a new setup replaced a pending one; it
+)
+
+// ScheduleRevokeCause is why a ScheduleRevokedRecord dropped a schedule's
+// grants: one of the two ends of its authority at the broker, or the drop of
+// a pending setup, which ends nothing.
+type ScheduleRevokeCause string
+
+const (
+	// ScheduleRevokeOwnerRevoked is a revocation without a deletion, as
+	// ScheduleEndOwnerRevoked.
+	ScheduleRevokeOwnerRevoked = ScheduleRevokeCause(ScheduleEndOwnerRevoked)
+	// ScheduleRevokeDeleted is a deletion, or a revocation of a schedule
+	// already deleted, as ScheduleEndDeleted.
+	ScheduleRevokeDeleted = ScheduleRevokeCause(ScheduleEndDeleted)
+	// ScheduleRevokeSetupCancelled means a pending setup was cancelled; it
 	// does not end the schedule's stored grant.
-	ScheduleEndSetupReplaced ScheduleEndCause = "setup_replaced"
+	ScheduleRevokeSetupCancelled ScheduleRevokeCause = "setup_cancelled"
+	// ScheduleRevokeSetupReplaced means a new setup replaced a pending one;
+	// it does not end the schedule's stored grant.
+	ScheduleRevokeSetupReplaced ScheduleRevokeCause = "setup_replaced"
 )
 
 // endedCause returns the cause of a schedule ended with reason: a deletion
@@ -372,18 +387,23 @@ func (s *brokerSession) scheduleMark() ScheduleMark {
 	return m
 }
 
-// sessionMark returns the mark of workload's session id, for the refusal
-// of a request naming it that failed validation: zero unless id is a
-// session of workload the broker knows. The mark is the broker's own, not
-// the request's, so it is recorded although the request was not validated.
-func (b *Broker) sessionMark(workload Workload, id string) ScheduleMark {
+// sessionMark returns the schedule mark of workload's session id, for the
+// refusal of a request naming it that failed validation, and id with it so
+// the marked record names the session the mark is of: zero and empty unless
+// id is a scheduled session of workload the broker knows. Both are the
+// broker's own, not the request's, so they are recorded although the
+// request was not validated; a refusal naming a user's session still names
+// no session.
+func (b *Broker) sessionMark(workload Workload, id string) (string, ScheduleMark) {
 	t := b.sessions
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s, ok := t.byID[id]; ok && s.workload == workload {
-		return s.scheduleMark()
+		if m := s.scheduleMark(); m != (ScheduleMark{}) {
+			return s.ID, m
+		}
 	}
-	return ScheduleMark{}
+	return "", ScheduleMark{}
 }
 
 // ReplacedGrant refers to a refresh token an open replaced, never by value:
@@ -597,12 +617,8 @@ type ScheduleRevokedRecord struct {
 	RecordHeader
 	Workload   Workload
 	ScheduleID string
-	// Deleted reports that the schedule was deleted, so it is marked ended.
-	Deleted bool
-	// Cause is why the grants were dropped: ScheduleEndDeleted,
-	// ScheduleEndOwnerRevoked, ScheduleEndSetupCancelled, or
-	// ScheduleEndSetupReplaced.
-	Cause ScheduleEndCause
+	// Cause is why the grants were dropped; Deleted derives from it.
+	Cause ScheduleRevokeCause
 	// Owner is the schedule's recorded owner; zero when the broker held
 	// nothing for it.
 	Owner Owner
@@ -622,6 +638,11 @@ type ScheduleRevokedRecord struct {
 	PendingSetup     string
 	PendingSourceJTI string
 }
+
+// Deleted reports that the schedule is deleted, so marked ended. It is
+// derived from Cause, the record's one statement of it, and kept for the
+// deleted field consumers of the record's first profile read.
+func (r *ScheduleRevokedRecord) Deleted() bool { return r.Cause == ScheduleRevokeDeleted }
 
 // Header implements Record.
 func (r *ScheduleRevokedRecord) Header() RecordHeader { return r.header(TypeScheduleRevoked) }
@@ -651,7 +672,12 @@ func (*ScheduleRevokedRecord) record() {}
 // horizon that sweeps for it (an open of any session, or a call on any
 // schedule), once per grant, and not for a grant a renewal replaced, a
 // revocation dropped, or a deletion ended first. Its At can precede Horizon
-// by up to the clock skew. It is not waited for, as a close is not.
+// by up to the clock skew. It is not waited for, as a close is not, and is
+// queued again at the next sweep if the queue drops it. It is sent in order
+// with the other queued records, so before the refusal, revocation, or close
+// the end causes; a record the broker sends itself, not through the queue,
+// such as a renewal's setup record or a session's open, may reach the sink
+// first.
 type ScheduleExpiredRecord struct {
 	RecordHeader
 	Workload   Workload
@@ -918,10 +944,10 @@ type invalidRecord interface {
 }
 
 // refuseInvalid records err as the refusal of a request that failed
-// validation and returns err. rec names only the calling workload, and the
-// schedule mark of a session the request names that the broker knows
-// (sessionMark): the request's fields were not validated, so none is
-// recorded (design steps (3) and (4) and "Delegation report", "Evidence":
+// validation and returns err. rec names only the calling workload, and a
+// scheduled session the request names that the broker knows as the
+// workload's, with its schedule mark (sessionMark): the request's fields
+// were not validated, so none of them is recorded (design steps (3) and (4) and "Delegation report", "Evidence":
 // every refusal is recorded).
 func (b *Broker) refuseInvalid(rec invalidRecord, err error) error {
 	rec.refused(err)

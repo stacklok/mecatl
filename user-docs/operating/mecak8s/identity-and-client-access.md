@@ -715,6 +715,15 @@ kubectl apply -f <SETTINGS_FILE>
 kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 ```
 
+:::info[Changed in v0.71.0]
+
+`broker-routing.yaml` adds the schedule bucket. Before you apply the new file
+to a running collector, create the schedule bucket, add
+`AUDIT_SCHEDULE_BUCKET` to your settings, and apply the settings. Without the
+setting, the collector has no bucket for schedule setup and renewal records.
+
+:::
+
 A ready DaemonSet does not show that records arrive. Send one call through
 `mecak8s`, then list the object versions in each bucket the record should reach
 and read one version's lock, as shown below. The version's mode is `COMPLIANCE`
