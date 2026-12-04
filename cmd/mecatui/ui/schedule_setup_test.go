@@ -535,3 +535,103 @@ func TestScheduleEditTogglesReadOnly(t *testing.T) {
 	}
 	_ = m
 }
+
+// TestScheduleSetupShowsRunSettings: what setup binds but the form does not
+// author (limits, carried context, attachments, one-shot retries) shows in the
+// review and, as kept, in the edit form.
+func TestScheduleSetupShowsRunSettings(t *testing.T) {
+	row := setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")
+	row.Spec.Limits = client.ScheduleLimits{MaxTurns: 3, MaxConsecutiveFailures: 2}
+	row.Spec.CarryContext, row.Spec.Parts = true, 2
+	fs := &fakeScheduleLister{schedules: []client.Schedule{row}}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	wantBody(t, scheduleBody(t, s, 120, 50),
+		"limits per run: at most 3 model turns, 2 tool failures in a row",
+		"carried context: each run sees the previous run's conversation",
+		"attachments: 2 image or audio parts")
+	m = scheduleKey(t, m, escape())
+	m = scheduleRune(t, m, "e")
+	wantBody(t, scheduleBody(t, s, 160, 40), "Kept as is: limits per run")
+
+	oneShot := setupRow("once", client.ScheduleSetupNotSetUp, "1:def")
+	oneShot.Spec.Trigger = client.ScheduleTrigger{OneShot: setupHorizon}
+	oneShot.Spec.OneShotRetry, oneShot.Spec.OneShotMaxRetries = true, 4
+	wantBody(t, strings.Join(scheduleRunSettings(oneShot.Spec), "\n"), "a failed one-shot run is retried up to 4 times")
+	if got := scheduleRunSettings(sampleSchedule("plain").Spec); len(got) != 0 {
+		t.Fatalf("a schedule with none of these settings lists %q", got)
+	}
+	_ = m
+}
+
+// TestScheduleEditRefusedWhenStale: an edit of a schedule that changed or
+// was deleted since the form opened saves nothing and says why.
+func TestScheduleEditRefusedWhenStale(t *testing.T) {
+	for refusal, want := range map[error]string{
+		client.ErrScheduleChanged: "nothing saved: nightly changed on the server since you opened it",
+		client.ErrScheduleGone:    "nothing saved: nightly no longer exists on the server",
+	} {
+		fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")}}
+		m, s := openedSetupSchedule(t, fs, setupCaps())
+		m = scheduleRune(t, m, "e")
+		s.form.prompt.Value(new("delete the stale branches"))
+		m = scheduleFocus(t, m, s, scheduleSubmit)
+		fs.err = refusal
+		m = scheduleKey(t, m, enter())
+		if !strings.Contains(s.actionErr, want) {
+			t.Fatalf("%v: actionErr = %q", refusal, s.actionErr)
+		}
+		_ = m
+	}
+}
+
+// TestScheduleRevokeFailureReadsCleanly: a refused revoke shows the server's
+// reason, or why setup is unavailable, without the transport framing.
+func TestScheduleRevokeFailureReadsCleanly(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{setupServerErr(codes.FailedPrecondition, "schedule_setup_unavailable"), scheduleSetupUnavailableText},
+		{status.Error(codes.Unavailable, "the identity broker is down"), "revoke failed: the identity broker is down"},
+	} {
+		fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")}}
+		m, s := openedSetupSchedule(t, fs, setupCaps())
+		m = scheduleRune(t, m, "x")
+		fs.err = tc.err
+		m = scheduleKey(t, m, enter())
+		if s.actionErr != tc.want || strings.Contains(s.actionErr, "rpc error") {
+			t.Fatalf("revoke error = %q, want %q", s.actionErr, tc.want)
+		}
+		_ = m
+	}
+}
+
+// TestScheduleDetailsOfferRevokeWhileAGrantIsHeld: x revokes any held grant,
+// so the details say so for every such state, not only set_up.
+func TestScheduleDetailsOfferRevokeWhileAGrantIsHeld(t *testing.T) {
+	for _, state := range []string{client.ScheduleSetupExpired, client.ScheduleSetupChangedSinceSetup, client.ScheduleSetupGrantLost} {
+		wantBody(t, scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true), "press s to set it up again or x to revoke")
+	}
+	for _, state := range []string{client.ScheduleSetupNotSetUp, client.ScheduleSetupRevoked} {
+		if text := scheduleSetupDetailText(setupRow("nightly", state, "1:abc"), true); strings.Contains(text, "x to revoke") {
+			t.Fatalf("%s offers revoke: %q", state, text)
+		}
+	}
+}
+
+// TestScheduleSetupRefreshStatusIsNeutral: while a refused setup re-reads
+// the schedule, the review does not claim the schedule changed; the reread
+// decides that.
+func TestScheduleSetupRefreshStatusIsNeutral(t *testing.T) {
+	fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")}}
+	m, s := openedSetupSchedule(t, fs, setupCaps())
+	m = scheduleRune(t, m, "s")
+	s.setup.phase = setupRefreshing
+	body := scheduleBody(t, s, 100, 40)
+	wantBody(t, body, "the server refused the setup; reading the schedule again")
+	if strings.Contains(body, "the schedule changed") {
+		t.Fatalf("refresh status claims a change:\n%s", body)
+	}
+	_ = m
+}

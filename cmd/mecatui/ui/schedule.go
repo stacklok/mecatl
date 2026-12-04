@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -308,7 +309,7 @@ func (s *scheduleState) handleMutationResult(r scheduleResultMsg) (tea.Cmd, bool
 	s.pendingAction, s.pendingName = "", ""
 	s.invalidateReads()
 	if err != nil {
-		s.actionErr = err.Error()
+		s.actionErr = scheduleMutationErrorText(r.kind, r.name, err)
 	} else {
 		s.actionErr = ""
 		if saved, ok := r.result.(client.ScheduleMsg); ok {
@@ -322,15 +323,37 @@ func (s *scheduleState) handleMutationResult(r scheduleResultMsg) (tea.Cmd, bool
 	return tea.Batch(cmds...), true, false
 }
 
+// The pending-action kinds of the create and edit forms.
+const (
+	scheduleKindCreate = "create"
+	scheduleKindEdit   = "edit"
+)
+
+// scheduleMutationErrorText explains a failed edit or revoke in the server's
+// words; other actions keep the error as it came.
+func scheduleMutationErrorText(kind, name string, err error) string {
+	switch {
+	case kind == scheduleKindEdit && errors.Is(err, client.ErrScheduleChanged):
+		return "nothing saved: " + name + " changed on the server since you opened it; close the form and press e to edit the current version"
+	case kind == scheduleKindEdit && errors.Is(err, client.ErrScheduleGone):
+		return "nothing saved: " + name + " no longer exists on the server"
+	case kind == client.ScheduleActionRevoked && client.ClassifyScheduleSetupError(err) == client.ScheduleSetupUnavailable:
+		return scheduleSetupUnavailableText
+	case kind == client.ScheduleActionRevoked:
+		return "revoke failed: " + client.ServerErrorText(err)
+	}
+	return err.Error()
+}
+
 func (s *scheduleState) mutationResultError(r scheduleResultMsg) (bool, error) {
 	switch result := r.result.(type) {
 	case client.ScheduleMsg:
-		if r.kind != "create" && r.kind != "edit" || result.Err == nil && result.Schedule.Spec.Name != r.name {
+		if r.kind != scheduleKindCreate && r.kind != scheduleKindEdit || result.Err == nil && result.Schedule.Spec.Name != r.name {
 			return false, nil
 		}
 		if result.Err == nil {
 			verb := "created "
-			if r.kind == "edit" {
+			if r.kind == scheduleKindEdit {
 				verb = "updated "
 			}
 			s.notice = verb + r.name + " — next run (server): " + formatScheduleTime(result.Schedule.State.NextFireAt) + " UTC"
@@ -606,7 +629,7 @@ func (s *scheduleState) afterSave(kind string, saved client.Schedule) {
 	}
 	var reason string
 	switch {
-	case kind == "create":
+	case kind == scheduleKindCreate:
 		reason = "Created " + saved.Spec.Name + ". Set it up now so its runs can act for you while you are away."
 	case saved.Setup.State == client.ScheduleSetupChangedSinceSetup:
 		reason = "You changed what " + saved.Spec.Name + "'s runs do, so it needs to be set up again."

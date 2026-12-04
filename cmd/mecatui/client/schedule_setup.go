@@ -13,15 +13,18 @@ const (
 	// cannot set schedules up, and retrying does not help until an operator
 	// changes it.
 	ScheduleSetupUnavailable
-	// ScheduleSetupStale is a precondition refusal other than the above, such as
-	// a schedule that changed since its owner reviewed it. The server refuses it
-	// before spending the access token, so the client reads the schedule again
-	// and shows its owner the new version instead of retrying.
+	// ScheduleSetupStale is a precondition refusal other than the above. The
+	// server uses one reason for several: a schedule that changed since its
+	// owner reviewed it, which it refuses before spending the access token, and
+	// others such as a pending deletion or a setup that lapsed after the token
+	// was spent. The client reads the schedule again and compares digests to
+	// tell a changed schedule from the rest; it never retries on its own.
 	ScheduleSetupStale
 )
 
-// ClassifyScheduleSetupError trusts only the server's ErrorInfo, never status
-// text.
+// ClassifyScheduleSetupError classifies a SetUpSchedule failure; for
+// RevokeScheduleGrant only ScheduleSetupUnavailable applies. It trusts only
+// the server's ErrorInfo, never status text.
 func ClassifyScheduleSetupError(err error) ScheduleSetupErrorKind {
 	switch {
 	case hasServerReason(err, codes.FailedPrecondition, "schedule_setup_unavailable"):
@@ -31,10 +34,4 @@ func ClassifyScheduleSetupError(err error) ScheduleSetupErrorKind {
 	default:
 		return ScheduleSetupFailed
 	}
-}
-
-// ScheduleSetupErrorText is the server's reason for a failed setup, without
-// the transport framing.
-func ScheduleSetupErrorText(err error) string {
-	return ModeErrorText(err)
 }

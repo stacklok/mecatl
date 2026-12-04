@@ -124,7 +124,7 @@ func (s *scheduleState) handleSetupResult(r scheduleResultMsg) (tea.Cmd, bool, b
 		}
 	} else {
 		var failure string
-		reason := client.ScheduleSetupErrorText(result.Err)
+		reason := client.ServerErrorText(result.Err)
 		switch client.ClassifyScheduleSetupError(result.Err) {
 		case client.ScheduleSetupStale:
 			if viewing {
@@ -170,7 +170,7 @@ func (s *scheduleState) handleSetupRefresh(r scheduleResultMsg) {
 	refused := s.setup.refused
 	s.setup.refused = ""
 	if result.Err != nil {
-		s.setup.err = "the server refused the setup (" + refused + ") and the schedule could not be read again: " + client.ScheduleSetupErrorText(result.Err)
+		s.setup.err = "the server refused the setup (" + refused + ") and the schedule could not be read again: " + client.ServerErrorText(result.Err)
 		return
 	}
 	reviewed := ""
@@ -208,7 +208,7 @@ func (s *scheduleState) renderSetup(width, height int) (string, []ClickableRegio
 	case setupPending:
 		status = append(status, skillsTextLines(th.Style("muted"), "setting up… (closing does not undo it)", width)...)
 	case setupRefreshing:
-		status = append(status, skillsTextLines(th.Style("muted"), "the schedule changed; reading it again…", width)...)
+		status = append(status, skillsTextLines(th.Style("muted"), "the server refused the setup; reading the schedule again…", width)...)
 	}
 	foot := skillsTextLines(th.Style("muted"), s.setupHints(verb), width)
 	rows := height - len(title) - len(status) - len(foot) - 1
@@ -289,11 +289,48 @@ func (s *scheduleState) setupBody() string {
 	if spec.Profile != "" {
 		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")
 	}
+	for _, setting := range scheduleRunSettings(spec) {
+		b.WriteString(setting + "\n")
+	}
 	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
 	if setup := s.setup.sched.Setup; setup != nil {
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()
+}
+
+// scheduleRunSettings are the run-defining settings the edit form does not
+// author, one line each, so neither the setup review nor an edit hides what
+// setup binds.
+func scheduleRunSettings(spec client.ScheduleSpec) []string {
+	var out []string
+	if l := spec.Limits; l != (client.ScheduleLimits{}) {
+		var caps []string
+		if l.MaxTurns > 0 {
+			caps = append(caps, fmt.Sprintf("%d model turns", l.MaxTurns))
+		}
+		if l.MaxToolCalls > 0 {
+			caps = append(caps, fmt.Sprintf("%d tool calls", l.MaxToolCalls))
+		}
+		if l.MaxConsecutiveFailures > 0 {
+			caps = append(caps, fmt.Sprintf("%d tool failures in a row", l.MaxConsecutiveFailures))
+		}
+		out = append(out, "limits per run: at most "+strings.Join(caps, ", "))
+	}
+	if spec.CarryContext {
+		out = append(out, "carried context: each run sees the previous run's conversation, as untrusted context")
+	}
+	if spec.Parts > 0 {
+		out = append(out, fmt.Sprintf("attachments: %d image or audio parts sent with the prompt", spec.Parts))
+	}
+	if spec.OneShotRetry && spec.Trigger.Cron == "" {
+		retries := "the server's default number of"
+		if spec.OneShotMaxRetries > 0 {
+			retries = fmt.Sprint(spec.OneShotMaxRetries)
+		}
+		out = append(out, "retries: a failed one-shot run is retried up to "+retries+" times")
+	}
+	return out
 }
 
 func yesNo(v bool) string {
@@ -391,6 +428,8 @@ func scheduleSetupDetailText(sched client.Schedule, available bool) string {
 	case setup.State == client.ScheduleSetupEnded:
 	case setup.IsSetUp():
 		b.WriteString("go back and press s to renew or x to revoke\n")
+	case setup.HeldGrant():
+		b.WriteString("go back and press s to set it up again or x to revoke\n")
 	default:
 		b.WriteString("go back and press s to set it up\n")
 	}

@@ -285,8 +285,12 @@ conversation when the deployment supports delivery. A schedule created in the
 form keeps its results in its separate run history.
 
 Press `e` in `/schedule` to edit a schedule's prompt, timing, timezone, and
-**Read-only** setting; its other settings keep their values. The form leaves
-**When** empty for a one-shot schedule, and an empty **When** keeps its time.
+**Read-only** setting. Its other settings keep their values, and the form lists
+those that affect its runs, such as limits or carried context. Changing a
+one-shot schedule to recurring timing drops its one-shot retries. The form
+leaves **When** empty for a one-shot schedule, and an empty **When** keeps its
+time. If the schedule changed or was deleted on the server after you opened the
+form, **Save** saves nothing; close the form and edit the current version.
 
 ## Set up a schedule
 
@@ -294,9 +298,10 @@ On a `mecak8s` deployment with the identity broker and schedule grants, a
 schedule's runs can act for you at the MCP gateway only after you set the
 schedule up. Creating a schedule in `/schedule` opens its setup review right
 away. The review shows what you authorize: the prompt, the trigger, the
-permission mode, whether runs may change things, the model and workspace access
-when the schedule sets them, and the most the runs may use, which is the gateway
-servers the deployment's agent definition allows.
+permission mode, whether runs may change things, and the most the runs may use,
+which is the gateway servers the deployment's agent definition allows. It also
+shows the model, workspace access, per-run limits, carried context, and
+attachments when the schedule sets them.
 
 Confirm the review to set the schedule up. `mecatui` refreshes your access
 token first, because setup spends it. The result shows when the grant ends and
