@@ -440018,6 +440018,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796399284513,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7a89e4b82c48c1ee3ce4c69ce988c551babc8dbb",
+          "message": "fix(release): cap each GoReleaser build at `-p=2` (#3138)",
+          "timestamp": "2026-12-04T18:36:18Z",
+          "tree_id": "5f7ecd4423d1d1c9dafc6e6c759b79a8ee055254",
+          "url": "https://github.com/stacklok/mecatl/commit/7a89e4b82c48c1ee3ce4c69ce988c551babc8dbb"
+        },
+        "date": 1796410115065,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -634329,6 +634363,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796410111624,
+  "lastUpdate": 1796410115788,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
