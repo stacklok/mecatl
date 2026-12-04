@@ -965,9 +965,6 @@ func renderScheduleConfirm(th theme.Theme, st scheduleState, hk helpKeys, _, _ i
 }
 func renderScheduleSpecBlock(b *strings.Builder, muted lipgloss.Style, spec client.ScheduleSpec) {
 	b.WriteString(muted.Render("trigger: ") + terminaltext.Sanitize(triggerSummary(spec)) + "\n")
-	if spec.Prompt != "" {
-		b.WriteString(muted.Render("prompt: ") + terminaltext.Sanitize(truncate(spec.Prompt, 120)) + "\n")
-	}
 	if spec.Selector.ProviderID != "" || spec.Selector.ModelID != "" {
 		b.WriteString(muted.Render("model: ") + terminaltext.Sanitize(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
 	}
@@ -975,15 +972,20 @@ func renderScheduleSpecBlock(b *strings.Builder, muted lipgloss.Style, spec clie
 		b.WriteString(muted.Render("workspace access: ") + scheduleWorkspaceAccessText(spec.Profile) + "\n")
 	}
 	if spec.Mode != "" {
-		b.WriteString(muted.Render("permission mode: ") + terminaltext.Sanitize(spec.Mode) + "\n")
+		b.WriteString(muted.Render("permission mode: ") + terminaltext.SanitizeSingleLine(spec.Mode) + "\n")
 	}
 	b.WriteString(muted.Render("may change workspace: ") + boolStr(spec.Mutating) + "  run overlap: " + scheduleOverlapText(spec.Singleton) + "\n")
 	b.WriteString(muted.Render("missed run: ") + scheduleMisfireText(spec.Misfire) + "  run limit: " + scheduleRunLimitText(spec) + "\n")
 	if spec.Timezone != "" {
-		b.WriteString(muted.Render("timezone: ") + terminaltext.Sanitize(spec.Timezone) + "\n")
+		b.WriteString(muted.Render("timezone: ") + terminaltext.SanitizeSingleLine(spec.Timezone) + "\n")
 	}
 	if spec.FireTimeout > 0 {
 		b.WriteString(muted.Render("run timeout: ") + spec.FireTimeout.String() + "\n")
+	}
+	// The prompt may be agent-written: one line, after the settings, so it
+	// cannot print rows that pass for them.
+	if spec.Prompt != "" {
+		b.WriteString(muted.Render("prompt: ") + terminaltext.SanitizeSingleLine(truncate(spec.Prompt, 120)) + "\n")
 	}
 }
 func scheduleWorkspaceAccessText(profile string) string {
