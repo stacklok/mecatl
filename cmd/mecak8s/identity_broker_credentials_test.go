@@ -45,14 +45,15 @@ const calendarResult = "echoed"
 // each call it runs.
 type calendarBackend struct {
 	url     string
+	server  *mcpsdk.Server
 	mu      sync.Mutex
 	bearers []string
 }
 
 func startCalendarBackend(t *testing.T, echo bool) *calendarBackend {
 	t.Helper()
-	b := &calendarBackend{}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "calendar", Version: "v1"}, nil)
+	b := &calendarBackend{server: server}
 	if echo {
 		addCalendarEcho(server, b)
 	}
