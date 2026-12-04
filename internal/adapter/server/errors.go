@@ -254,6 +254,12 @@ var (
 	// convert (SetUpSchedule only). Adapters map it to FailedPrecondition / HTTP 412; retrying
 	// does not help until an operator changes the deployment.
 	ErrScheduleSetupUnavailable = errors.New("server: schedule setup is not available on this deployment")
+	// ErrScheduleChanged is returned by UpdateSchedule when the request names
+	// an expected_version and the stored spec is no longer that version: the
+	// schedule changed since the caller read it, and nothing was written.
+	// Adapters map it to FailedPrecondition / HTTP 412 with reason
+	// schedule_changed; read the schedule again before editing it.
+	ErrScheduleChanged = errors.New("server: the schedule changed since it was read")
 	// ErrScheduleNeedsOwnerAction is returned when a scheduled run does not
 	// start because its schedule's owner must set it up again: it changed
 	// since setup, its horizon passed, its grant was revoked, the owner's

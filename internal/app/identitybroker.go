@@ -923,12 +923,20 @@ func identityDefinitionRefs(cfg Config, records []identitybroker.DefinitionRecor
 // main definition, which schedules run: the servers a schedule setup lists.
 func scheduleSetupServers(records []identitybroker.DefinitionRecord) []string {
 	var out []string
+	for _, s := range scheduleSetupCeiling(records) {
+		out = append(out, s.Server)
+	}
+	return out
+}
+
+// scheduleSetupCeiling is the ceiling of the definition schedules run, the
+// built-in main, as setup statuses report it: each server it grants, sorted,
+// with the tools on it the definition allows.
+func scheduleSetupCeiling(records []identitybroker.DefinitionRecord) []identitybroker.CeilingServer {
+	var out []identitybroker.CeilingServer
 	for _, rec := range records {
-		if rec.Ref.Source != identitybroker.SourceSystem || rec.Ref.Name != identitybroker.BuiltinMain {
-			continue
-		}
-		for _, s := range rec.Ceiling.Servers() {
-			out = append(out, s.Server)
+		if rec.Ref.Source == identitybroker.SourceSystem && rec.Ref.Name == identitybroker.BuiltinMain {
+			out = append(out, rec.Ceiling.Servers()...)
 		}
 	}
 	return out

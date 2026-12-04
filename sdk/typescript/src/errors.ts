@@ -67,6 +67,7 @@ export const MECATL_ERROR_CODES = [
   "reflection_queue_full",
   "request_too_large",
   "resource_exhausted",
+  "schedule_changed",
   "schedule_disabled",
   "schedule_exhausted",
   "schedule_needs_owner_action",

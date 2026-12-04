@@ -747,7 +747,7 @@ func TestScheduleOverlayHintsReflectKeyOverride(t *testing.T) {
 		st := scheduleState{deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk}, view: schedulePanel}
 		body, _ := st.Render(200, 30)
 		got := stripANSIstr(body)
-		if !strings.Contains(got, "ctrl+f17: runs  c: create  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
+		if !strings.Contains(got, "ctrl+f17: runs  c: create  e: edit  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
 			t.Errorf("schedule panel hint should carry live inspect/close + literal c/p/r/f/d: %q", got)
 		}
 		if strings.Contains(got, "enter: inspect") || strings.Contains(got, "esc: close") {

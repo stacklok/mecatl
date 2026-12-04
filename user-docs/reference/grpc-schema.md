@@ -4429,6 +4429,21 @@ State. Mirrors port.Schedule. Load/List return this.
 | `spec` | `ScheduleSpec` |  |  | spec is the immutable definition. |
 | `state` | `ScheduleState` |  |  | state is the durable firing state. |
 | `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up, and why not if it is not; absent where schedule setup is unavailable: no identity broker, or schedule grants turned off. Feature schedule_setup. |
+| `version` | `string` |  |  | version names the spec this read returned: an opaque string that changes whenever the spec changes. Send it back as UpdateScheduleRequest.expected_version to update only that version. Clients must not parse it. Feature schedule_update_precondition. |
+
+
+
+
+#### `mecatl.v1.ScheduleCeilingServer`
+
+ScheduleCeilingServer is one gateway server a schedule&#39;s runs may call, and
+the tools on it they may call. Feature schedule_setup_ceiling.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `server` | `string` |  |  | server is the gateway server&#39;s name, as ScheduleSetupStatus.left_out names it. |
+| `tools` | `string` | repeated |  | tools, when not empty, are the only tools on server the runs may call, by their name on the server, sorted. Empty means every tool on server except except_tools, including tools the server adds later. |
+| `except_tools` | `string` | repeated |  | except_tools are the tools on server the runs may not call, sorted. Set only when tools is empty. |
 
 
 
@@ -4485,6 +4500,7 @@ grant for its runs, held until its horizon. When it is not, state says why.
 | `horizon` | `google.protobuf.Timestamp` |  |  | horizon is when the grant ends; set for set_up and expired. |
 | `left_out` | `string` | repeated |  | left_out are the gateway servers setup left out, sorted: those that listed no tools, or only their sign-in tool, while the owner was present, usually because the owner had not connected their provider. Set for set_up and expired. |
 | `digest` | `string` |  |  | digest is an opaque string naming the schedule&#39;s current run-defining fields, set in every state. Send it back as expected_digest when setting the schedule up; clients must not parse it. |
+| `ceiling` | `ScheduleCeilingServer` | repeated |  | ceiling is the most the schedule&#39;s runs may use: the gateway servers the agent definition they run allows, sorted, each with the tools on it that the definition allows. Set in every state where the server advertises schedule_setup_ceiling; empty there means the definition allows no gateway server. |
 
 
 
@@ -4595,7 +4611,8 @@ preserved on overwrite.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
-| `spec` | `ScheduleSpec` |  |  | spec is the new schedule definition. spec.name names the schedule to update (an upsert by name). |
+| `spec` | `ScheduleSpec` |  |  | spec is the new schedule definition. spec.name names the schedule to update, which must exist. |
+| `expected_version` | `string` |  |  | expected_version, when set, is the Schedule.version the caller read. The update is refused unless the stored spec is still that version: a mismatch is FAILED_PRECONDITION with reason schedule_changed, and a schedule that no longer exists is NOT_FOUND. Empty updates whatever is stored. Over HTTP it is the expected_version query parameter of PUT /v1/schedules/&#123;name&#125;. Feature schedule_update_precondition. |
 
 
 

@@ -281,18 +281,18 @@ func TestCreateSessionReadsSessionPermissionModesFeature(t *testing.T) {
 		{name: "older yolo server without the feature", features: []string{"server_info"}, want: false},
 		{name: "server advertising the feature", features: []string{"server_info", SessionPermissionModesFeature}, want: true},
 	} {
-		t.Run(tc.name+"/effort levels", func(t *testing.T) {
+		t.Run(tc.name+"/effort levels and schedule setup", func(t *testing.T) {
 			features := append([]string(nil), tc.features...)
 			if tc.want {
-				features = append(features, ModelEffortLevelsFeature)
+				features = append(features, ModelEffortLevelsFeature, ScheduleSetupFeature, ScheduleSetupCeilingFeature, ScheduleUpdatePreconditionFeature)
 			}
 			fake := &fakeModelsClient{caps: &mecatlv1.ServerCapabilities{}, features: features}
 			_, caps, _, err := newFakeClient(fake).CreateSession(context.Background(), mecatlv1.PermissionMode_PERMISSION_MODE_DEFAULT, ModelSelection{})
 			if err != nil {
 				t.Fatalf("CreateSession: %v", err)
 			}
-			if caps.ModelEffortLevels != tc.want {
-				t.Fatalf("capabilities modelEffortLevels=%v, want %v", caps.ModelEffortLevels, tc.want)
+			if caps.ModelEffortLevels != tc.want || caps.ScheduleSetup != tc.want || caps.ScheduleSetupCeiling != tc.want || caps.ScheduleUpdatePrecondition != tc.want {
+				t.Fatalf("capabilities modelEffortLevels=%v scheduleSetup=%v, want %v", caps.ModelEffortLevels, caps.ScheduleSetup, tc.want)
 			}
 		})
 		t.Run(tc.name, func(t *testing.T) {

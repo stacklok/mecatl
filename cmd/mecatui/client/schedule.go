@@ -2,9 +2,14 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -18,9 +23,9 @@ import (
 // past this file — the ui renders purely from the structs and msgs below, and
 // the mapping is exercised offline against a fake client.
 //
-// Scope: the overlay lists/inspects/pauses/resumes/fires-now/deletes schedules
-// and creates new ones through its Create form (issue #236). UpdateSchedule is
-// intentionally omitted (there is no in-overlay edit-in-place form).
+// Scope: the overlay lists/inspects/pauses/resumes/fires-now/deletes schedules,
+// creates new ones through its Create form (issue #236), edits the fields that
+// form authors (UpdateSchedule), and sets up, renews and revokes their grants.
 
 // ScheduleTrigger is the sum type for a schedule's firing trigger: a cron
 // expression OR a one-shot wall-clock instant. Exactly one is set (a zero OneShot
@@ -38,9 +43,10 @@ type ScheduleSelector struct {
 }
 
 // ScheduleSpec is the immutable definition of a schedule — the "what to run and
-// when" half. Mirrors mecatlv1.ScheduleSpec. Parts (the OPTIONAL multimodal
-// extension) is OMITTED for v1: the /schedule overlay does not author multimodal
-// prompts, and a future phase that does will add the field here then.
+// when" half. Mirrors mecatlv1.ScheduleSpec, except that it models content
+// parts only as a count. A spec read from the server keeps the server's spec
+// as it was read, so an update sends back the parts, and any field this
+// client does not know, as they were at that read, not as they are now.
 type ScheduleSpec struct {
 	Name      string
 	Prompt    string
@@ -58,6 +64,30 @@ type ScheduleSpec struct {
 	// "use the deployment default" (which may itself be zero for "no explicit
 	// deadline"). Mirrors mecatlv1.ScheduleSpec.fire_timeout.
 	FireTimeout time.Duration
+	// Limits are the per-run budgets; zero means none.
+	Limits ScheduleLimits
+	// CarryContext gives each run the previous run's conversation as fenced,
+	// untrusted context.
+	CarryContext bool
+	// OneShotRetry and OneShotMaxRetries are a one-shot's opt-in retries; a
+	// cron trigger cannot have them, so the request clears them for one.
+	OneShotRetry      bool
+	OneShotMaxRetries int32
+	// Parts counts the content parts (images or audio) sent with the prompt.
+	// Read-only: an update sends back the parts as they were read.
+	Parts int
+	// wire is the spec as the server sent it; nil for a spec built locally.
+	wire *mecatlv1.ScheduleSpec
+	// version is the Schedule.version the spec was read at; an update sends
+	// it as expected_version.
+	version string
+}
+
+// ScheduleLimits are a schedule's per-run budgets. Mirrors mecatlv1.Limits.
+type ScheduleLimits struct {
+	MaxTurns               int32
+	MaxToolCalls           int32
+	MaxConsecutiveFailures int32
 }
 
 // ScheduleState is the durable FIRING state of a schedule — the mutable half that
@@ -104,6 +134,47 @@ type ScheduleSetup struct {
 	// Digest is an opaque string naming the schedule's current run-defining
 	// fields; send it back to SetUpSchedule as expectedDigest. Do not parse it.
 	Digest string
+	// Ceiling is the most the schedule's runs may use: the gateway servers
+	// the definition they run allows. Meaningful only where the server
+	// advertises schedule_setup_ceiling; there, empty means none.
+	Ceiling []ScheduleCeilingServer
+}
+
+// ScheduleCeilingServer is one gateway server a schedule's runs may call.
+// Mirrors mecatlv1.ScheduleCeilingServer.
+type ScheduleCeilingServer struct {
+	Server string
+	// Tools, when not empty, are the only tools on Server the runs may call.
+	Tools []string
+	// ExceptTools are the tools on Server they may not call, when Tools is
+	// empty.
+	ExceptTools []string
+}
+
+// The setup states a server reports in ScheduleSetup.State.
+const (
+	ScheduleSetupNotSetUp          = "not_set_up"
+	ScheduleSetupChangedSinceSetup = "changed_since_setup"
+	ScheduleSetupGrantLost         = "grant_lost"
+	ScheduleSetupSetUp             = "set_up"
+	ScheduleSetupExpired           = "expired"
+	ScheduleSetupRevoked           = "revoked"
+	ScheduleSetupEnded             = "ended"
+)
+
+// IsSetUp reports whether the schedule's runs hold their owner's grant. Any
+// other state, including one this client does not recognise, is not set up.
+func (s ScheduleSetup) IsSetUp() bool { return s.State == ScheduleSetupSetUp }
+
+// HeldGrant reports whether the schedule was set up and its grant is neither
+// revoked nor ended, so revoking it has something to revoke.
+func (s ScheduleSetup) HeldGrant() bool {
+	switch s.State {
+	case ScheduleSetupSetUp, ScheduleSetupExpired, ScheduleSetupChangedSinceSetup, ScheduleSetupGrantLost:
+		return true
+	default:
+		return false
+	}
 }
 
 // ScheduleFire is one fire record: the outcome of a single Claim→run→RecordFire
@@ -131,8 +202,8 @@ type SchedulesMsg struct {
 	Err       error
 }
 
-// ScheduleMsg carries a Get/Create result for the /schedule overlay. Err is set
-// on failure.
+// ScheduleMsg carries a Get/Create/Update result for the /schedule overlay. Err
+// is set on failure.
 type ScheduleMsg struct {
 	Schedule Schedule
 	Err      error
@@ -145,8 +216,21 @@ type ScheduleFiresMsg struct {
 	Err   error
 }
 
-// ScheduleActionMsg carries the outcome of a pause/resume/delete/fire-now action.
-// Action is "paused"/"resumed"/"deleted"/"fired"; FireID is set only for "fired"
+// ScheduleSetupMsg carries a SetUpSchedule result. Renewal reports that the
+// setup replaced a grant the schedule held. Err is set on failure; classify it
+// with ClassifyScheduleSetupError.
+type ScheduleSetupMsg struct {
+	Name    string
+	Setup   ScheduleSetup
+	Renewal bool
+	Err     error
+}
+
+// ScheduleActionRevoked is the ScheduleActionMsg action of a revoked grant.
+const ScheduleActionRevoked = "revoked"
+
+// ScheduleActionMsg carries the outcome of a pause/resume/delete/fire-now/revoke
+// action. Action is "paused"/"resumed"/"deleted"/"fired"/"revoked"; FireID is set only for "fired"
 // (the per-fire session id, pollable via GetFire). Err is set on failure.
 type ScheduleActionMsg struct {
 	Name   string
@@ -180,6 +264,26 @@ func (c *Client) GetSchedule(ctx context.Context, name string) (Schedule, error)
 func (c *Client) CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error) {
 	resp, err := c.scheduleSvc.CreateSchedule(ctx, &mecatlv1.CreateScheduleRequest{Spec: scheduleSpecToProto(spec)})
 	if err != nil {
+		return Schedule{}, err
+	}
+	return mapSchedule(resp.GetSchedule()), nil
+}
+
+// UpdateSchedule replaces the spec of the schedule named spec.Name, keeping its
+// firing state, and returns the updated aggregate. A spec read from the server
+// is sent with the version it was read at: a server with the
+// schedule_update_precondition feature refuses it with ErrScheduleChanged when
+// the schedule changed since, and with ErrScheduleGone when it was deleted. An
+// older server ignores the version.
+func (c *Client) UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error) {
+	resp, err := c.scheduleSvc.UpdateSchedule(ctx, &mecatlv1.UpdateScheduleRequest{Spec: scheduleSpecToProto(spec), ExpectedVersion: spec.version})
+	switch {
+	case err == nil:
+	case hasServerReason(err, codes.FailedPrecondition, "schedule_changed"):
+		return Schedule{}, ErrScheduleChanged
+	case spec.version != "" && status.Code(err) == codes.NotFound:
+		return Schedule{}, ErrScheduleGone
+	default:
 		return Schedule{}, err
 	}
 	return mapSchedule(resp.GetSchedule()), nil
@@ -264,11 +368,14 @@ type ScheduleLister interface {
 	ListSchedules(ctx context.Context) ([]Schedule, error)
 	GetSchedule(ctx context.Context, name string) (Schedule, error)
 	CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
+	UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
 	DeleteSchedule(ctx context.Context, name string) error
 	FireNow(ctx context.Context, name string) (fireID, sessionID string, err error)
 	PauseSchedule(ctx context.Context, name string) error
 	ResumeSchedule(ctx context.Context, name string) error
 	ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error)
+	SetUpSchedule(ctx context.Context, name, expectedDigest string) (ScheduleSetup, bool, error)
+	RevokeScheduleGrant(ctx context.Context, name string) error
 }
 
 // compile-time assertion that *Client satisfies ScheduleLister.
@@ -308,6 +415,63 @@ func CreateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec)
 			return ScheduleMsg{Err: err}
 		}
 		return ScheduleMsg{Schedule: sched}
+	}
+}
+
+// ErrScheduleChanged and ErrScheduleGone refuse an edit whose schedule
+// changed, or was deleted, on the server after it was read.
+var (
+	ErrScheduleChanged = errors.New("the schedule changed on the server since it was read")
+	ErrScheduleGone    = errors.New("the schedule no longer exists on the server")
+)
+
+// UpdateScheduleCmd updates a schedule off the update goroutine; the result
+// arrives as a ScheduleMsg. The /schedule overlay's Edit form calls it.
+//
+// An edit of a schedule that changed since it was read is refused with
+// ErrScheduleChanged rather than reverting the change, and one of a deleted
+// schedule with ErrScheduleGone. With serverChecks, the server advertising
+// schedule_update_precondition, the server checks the version under the
+// schedule's lock. Without it, a spec read from the server is first compared
+// with the version the server holds now, which leaves a window between the
+// two calls.
+func UpdateScheduleCmd(ctx context.Context, c ScheduleLister, spec ScheduleSpec, serverChecks bool) tea.Cmd {
+	return func() tea.Msg {
+		if spec.wire != nil && !serverChecks {
+			current, err := c.GetSchedule(ctx, spec.Name)
+			switch {
+			case status.Code(err) == codes.NotFound:
+				return ScheduleMsg{Err: ErrScheduleGone}
+			case err != nil:
+				return ScheduleMsg{Err: fmt.Errorf("read the schedule before saving: %w", err)}
+			case !proto.Equal(current.Spec.wire, spec.wire):
+				return ScheduleMsg{Err: ErrScheduleChanged}
+			}
+		}
+		sched, err := c.UpdateSchedule(ctx, spec)
+		if err != nil {
+			return ScheduleMsg{Err: err}
+		}
+		return ScheduleMsg{Schedule: sched}
+	}
+}
+
+// SetUpScheduleCmd sets up, or renews, a schedule off the update goroutine,
+// naming the digest its owner reviewed; the result arrives as a
+// ScheduleSetupMsg.
+func SetUpScheduleCmd(ctx context.Context, c ScheduleLister, name, expectedDigest string) tea.Cmd {
+	return func() tea.Msg {
+		setup, renewal, err := c.SetUpSchedule(ctx, name, expectedDigest)
+		return ScheduleSetupMsg{Name: name, Setup: setup, Renewal: renewal, Err: err}
+	}
+}
+
+// RevokeScheduleGrantCmd revokes a schedule's grant off the update goroutine;
+// the result arrives as a ScheduleActionMsg{Action:"revoked"}.
+func RevokeScheduleGrantCmd(ctx context.Context, c ScheduleLister, name string) tea.Cmd {
+	return func() tea.Msg {
+		err := c.RevokeScheduleGrant(ctx, name)
+		return ScheduleActionMsg{Name: name, Action: ScheduleActionRevoked, Err: err}
 	}
 }
 
@@ -364,7 +528,9 @@ func mapSchedule(in *mecatlv1.Schedule) Schedule {
 	if in == nil {
 		return Schedule{}
 	}
-	return Schedule{Spec: mapScheduleSpec(in.GetSpec()), State: mapScheduleState(in.GetState()), Setup: mapScheduleSetup(in.GetSetup())}
+	spec := mapScheduleSpec(in.GetSpec())
+	spec.version = in.GetVersion()
+	return Schedule{Spec: spec, State: mapScheduleState(in.GetState()), Setup: mapScheduleSetup(in.GetSetup())}
 }
 
 // mapScheduleSetup maps a proto ScheduleSetupStatus to the plain struct; nil
@@ -376,6 +542,9 @@ func mapScheduleSetup(in *mecatlv1.ScheduleSetupStatus) *ScheduleSetup {
 	out := &ScheduleSetup{State: in.GetState(), LeftOut: in.GetLeftOut(), Digest: in.GetDigest()}
 	if ts := in.GetHorizon(); ts != nil {
 		out.Horizon = ts.AsTime()
+	}
+	for _, server := range in.GetCeiling() {
+		out.Ceiling = append(out.Ceiling, ScheduleCeilingServer{Server: server.GetServer(), Tools: server.GetTools(), ExceptTools: server.GetExceptTools()})
 	}
 	return out
 }
@@ -404,6 +573,16 @@ func mapScheduleSpec(in *mecatlv1.ScheduleSpec) ScheduleSpec {
 		Misfire:   misfireStringFromProto(in.GetMisfire()),
 		Singleton: in.GetSingleton(),
 		Timezone:  in.GetTimezone(),
+		Limits: ScheduleLimits{
+			MaxTurns:               in.GetLimits().GetMaxTurns(),
+			MaxToolCalls:           in.GetLimits().GetMaxToolCalls(),
+			MaxConsecutiveFailures: in.GetLimits().GetMaxConsecutiveFailures(),
+		},
+		CarryContext:      in.GetCarryContext(),
+		OneShotRetry:      in.GetOneShotRetry(),
+		OneShotMaxRetries: in.GetOneShotMaxRetries(),
+		Parts:             len(in.GetParts()),
+		wire:              in,
 	}
 	if t := in.GetTrigger(); t != nil {
 		out.Trigger = ScheduleTrigger{Cron: t.GetCron()}
@@ -491,19 +670,35 @@ func mapFires(in []*mecatlv1.ScheduleFire) []ScheduleFire {
 // scheduleSpecToProto maps the plain ScheduleSpec to its proto projection — the
 // ONE proto-build point for Create. Trigger is set when either Cron or OneShot is
 // non-zero; Selector when either id is non-empty; CreatedAt when non-zero (the
-// create-seam stamps it itself, so a caller need not set it). Parts are omitted
-// for v1 (see ScheduleSpec doc-comment).
+// create-seam stamps it itself, so a caller need not set it). A spec read from
+// the server keeps its unmodelled fields (see the ScheduleSpec doc comment).
 func scheduleSpecToProto(in ScheduleSpec) *mecatlv1.ScheduleSpec {
-	out := &mecatlv1.ScheduleSpec{
-		Name:      in.Name,
-		Prompt:    in.Prompt,
-		Profile:   in.Profile,
-		Mode:      modeToProtoFromString(in.Mode),
-		Mutating:  in.Mutating,
-		MaxFires:  in.MaxFires,
-		Misfire:   misfireToProtoFromString(in.Misfire),
-		Singleton: in.Singleton,
-		Timezone:  in.Timezone,
+	out := &mecatlv1.ScheduleSpec{}
+	if in.wire != nil {
+		// Start from the server's spec so the parts, and fields this client
+		// does not know, survive an update; every modelled field is
+		// overwritten below.
+		out, _ = proto.Clone(in.wire).(*mecatlv1.ScheduleSpec)
+		out.Trigger, out.Selector, out.CreatedAt, out.FireTimeout, out.Limits = nil, nil, nil, nil, nil
+		out.Owner = nil // the server keeps the owner; the client never authors it
+	}
+	out.Name, out.Prompt, out.Profile = in.Name, in.Prompt, in.Profile
+	out.Mode, out.Mutating = modeToProtoFromString(in.Mode), in.Mutating
+	out.MaxFires, out.Misfire = in.MaxFires, misfireToProtoFromString(in.Misfire)
+	out.Singleton, out.Timezone = in.Singleton, in.Timezone
+	out.CarryContext = in.CarryContext
+	out.OneShotRetry, out.OneShotMaxRetries = in.OneShotRetry, in.OneShotMaxRetries
+	if in.Trigger.Cron != "" {
+		// The server rejects one-shot retries on a cron trigger, so an edit
+		// that turns a one-shot into a cron schedule drops them.
+		out.OneShotRetry, out.OneShotMaxRetries = false, 0
+	}
+	if in.Limits != (ScheduleLimits{}) {
+		out.Limits = &mecatlv1.Limits{
+			MaxTurns:               in.Limits.MaxTurns,
+			MaxToolCalls:           in.Limits.MaxToolCalls,
+			MaxConsecutiveFailures: in.Limits.MaxConsecutiveFailures,
+		}
 	}
 	if in.Trigger.Cron != "" || !in.Trigger.OneShot.IsZero() {
 		out.Trigger = &mecatlv1.TriggerSpec{Cron: in.Trigger.Cron}
