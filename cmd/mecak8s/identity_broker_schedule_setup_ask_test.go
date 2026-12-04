@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,9 +22,16 @@ import (
 )
 
 // scheduleSetupAskScript is a mock model that creates one schedule with the
-// Schedule tool on each of four prompts.
+// Schedule tool on each of four prompts. While its ask is pending, the first
+// schedule runs twice, before and after setup, each run calling the calendar
+// gateway tool; their reports fold into the paused conversation, so the
+// conversation and the runs never take turns from the script at once.
 const scheduleSetupAskScript = `{"turns":[
-  {"tool_calls":[{"id":"call-nightly","name":"Schedule","args":{"verb":"create","name":"nightly","prompt":"summarize the open issues","cron":"0 0 1 1 *"}}]},
+  {"tool_calls":[{"id":"call-nightly","name":"Schedule","args":{"verb":"create","name":"nightly","prompt":"summarize the open issues","cron":"0 0 1 1 *","mutating":true}}]},
+  {"tool_calls":[{"id":"before-setup-call","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"},
+  {"tool_calls":[{"id":"after-setup-call","name":"mcp__calendar__echo","args":{"a":1}}]},
+  {"text":"done"},
   {"text":"done"},
   {"tool_calls":[{"id":"call-weekly","name":"Schedule","args":{"verb":"create","name":"weekly","prompt":"list the stale branches","cron":"0 0 2 1 *"}}]},
   {"text":"done"},
@@ -126,7 +134,7 @@ func resolveAsk(t *testing.T, api, token, id string, ask streamedAsk, verdict st
 
 // TestAgentCreatedScheduleAsksItsOwnerToSetItUp runs the schedule-setup ask
 // end to end through mecak8s with the identity broker, the real AS-1, AS-2,
-// and vMCP, and the Redis schedule store. Alice's agent creates three
+// and vMCP, and the Redis schedule store. Alice's agent creates four
 // schedules in her conversation. Each create asks her, in the conversation,
 // to set the schedule up, naming the digest a read of the schedule shows.
 //   - She approves the first: her client sets it up with her own fresh token
@@ -138,16 +146,38 @@ func resolveAsk(t *testing.T, api, token, id string, ask streamedAsk, verdict st
 //   - She answers allow on the fourth without setting it up: the answer alone
 //     sets nothing up, and the result says so.
 //
+// While the first ask is pending, that schedule runs twice, each run a manual
+// fire, which takes a timer's path. Before setup, a run opens without a grant:
+// the model is offered no gateway tool and its call of one is an unknown tool.
+// Once she sets it up from the ask, a run opens from the schedule's grant, is
+// offered the calendar tool setup recorded, and calls it as Alice.
+//
 // It is not parallel: the protected routes' client secret is read from an
 // environment variable.
 func TestAgentCreatedScheduleAsksItsOwnerToSetItUp(t *testing.T) {
 	calendar := &connectedCalendar{backend: startCalendarBackend(t, true), provider: as2signin.NewTokenProvider(t, time.Hour)}
 	mr := miniredis.RunT(t)
+	model := &offeredTools{}
 	g := serveConnectGatewayOn(t, scheduleSetupAskScript, calendar, gatewayHost{
 		routes:                   map[string]*connectedCalendar{"tasks": newConnectedCalendar(t)},
 		scheduleGrantMaxLifetime: scheduleGrantLifetime,
 		args:                     []string{"--redis-url", mr.Addr(), "--redis-allow-plaintext", "--redis-filesystem"},
+		offered:                  model,
 	})
+	// Alice connects calendar, so setting a schedule up brings it in.
+	status, page, _ := g.open(t, g.host.URL+"/v1/mcp/broker/connect", identityharness.Alice)
+	wantRetryPage(t, status, page)
+	lastFire := newFireLog(t, g.api+"/v1/schedules/nightly/fires", g.alice)
+	// fireNightly runs nightly and returns its fire, and the calendar gateway
+	// tools its run was offered.
+	fireNightly := func() (scheduleFire, []string) {
+		t.Helper()
+		requests := model.count()
+		if status, body := apiCall(t, http.MethodPost, g.api+"/v1/schedules/nightly/fire", g.alice, ""); status != http.StatusCreated {
+			t.Fatalf("fire nightly: status %d: %s", status, body)
+		}
+		return lastFire(), model.calendarSince(requests)
+	}
 	source := &aliceSignIns{token: g.alice, fresh: func() string {
 		return g.as1Server.SignIn(t, as1servertest.SignIn{User: identityharness.Alice}).Value()
 	}}
@@ -174,9 +204,25 @@ func TestAgentCreatedScheduleAsksItsOwnerToSetItUp(t *testing.T) {
 		if read := readScheduleSetup(t, g, ask.ScheduleSetup.Name); read.State != "not_set_up" || read.Digest != ask.ScheduleSetup.Digest {
 			t.Errorf("the schedule while asked = %+v, want not_set_up at the ask's digest %q", read, ask.ScheduleSetup.Digest)
 		}
-		if setup, _, err := owner.SetUpSchedule(ctx, ask.ScheduleSetup.Name, ask.ScheduleSetup.Digest); err != nil || !setup.IsSetUp() {
-			t.Errorf("set up from the ask = %+v, %v; want set_up", setup, err)
+		// Before setup, its run has no grant and no gateway tools.
+		f, offered := fireNightly()
+		if f.Authority != "no_grant" || f.Stop != "end_turn" || len(offered) != 0 {
+			t.Errorf("a run before setup = %+v offered %v, want one without a grant or gateway tools", f, offered)
+		} else if res := g.toolResult(t, session.SessionID(f.SessionID), "before-setup-call"); !res.IsError || !strings.Contains(res.Content, "unknown tool") {
+			t.Errorf("a gateway call before setup = %+v, want an unknown tool", res)
 		}
+		g.wantCalendarRan(t, 0)
+		if setup, _, err := owner.SetUpSchedule(ctx, ask.ScheduleSetup.Name, ask.ScheduleSetup.Digest); err != nil || !setup.IsSetUp() || len(setup.LeftOut) != 0 {
+			t.Errorf("set up from the ask = %+v, %v; want set_up with calendar in", setup, err)
+		}
+		// Set up, its run opens from the grant, is offered the tool setup
+		// recorded, and calls it as Alice.
+		f, offered = fireNightly()
+		if f.Authority != "schedule_grant" || f.Stop != "end_turn" || !slices.Equal(offered, []string{"mcp__calendar__echo"}) {
+			t.Errorf("a run after setup = %+v offered %v, want one on the schedule's grant offered the tool setup recorded", f, offered)
+		}
+		g.wantCalendarRan(t, 1)
+		g.wantCalendarResult(t, session.SessionID(f.SessionID), "after-setup-call")
 		resolveAsk(t, g.api, g.alice, id, ask, session.VerdictStringAllowOnce)
 	})
 	wantAsk(asks, "nightly", results)
