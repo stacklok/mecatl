@@ -439302,6 +439302,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796393981236,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5593621adf423ab17655428d6077ff0439ed2057",
+          "message": "fix(release): cap GoReleaser at two concurrent builds (#3135)",
+          "timestamp": "2026-12-04T16:03:55+01:00",
+          "tree_id": "e50b0cee1d86c2eec3e823d9dddbd9127711f614",
+          "url": "https://github.com/stacklok/mecatl/commit/5593621adf423ab17655428d6077ff0439ed2057"
+        },
+        "date": 1796397431026,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -633307,6 +633341,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796397426784,
+  "lastUpdate": 1796397432396,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
