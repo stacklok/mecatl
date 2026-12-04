@@ -102,8 +102,19 @@ On a `mecak8s` deployment with the
 [identity broker](/operating/mecak8s/identity-and-client-access.md), a schedule
 needs its owner's grant before its runs can act for them at the MCP gateway.
 Setting up a schedule obtains that grant while you are present, separately from
-creating it. A schedule created any other way, such as by an agent through the
-`Schedule` tool, has no grant until you set it up from your client.
+creating it.
+
+When an agent creates a schedule with the `Schedule` tool in your conversation,
+the tool asks you there to set the schedule up and waits for your answer. The
+ask is a permission ask on the `Schedule` call whose `schedule_setup` field
+names the schedule and the `digest` of the version the agent created. To
+approve, your client sets the schedule up with that digest as
+`expected_digest`, as described below, and then answers the ask with allow
+once. To decline, answer deny. The answer alone sets nothing up: the tool reads
+the schedule's setup status again after your answer and tells the agent
+whether the schedule is set up. A schedule you declined, or one created where
+no client could be asked, such as during a scheduled run, stays `not_set_up`
+until you set it up from your client.
 
 In `mecatui`, `/schedule` opens a schedule's setup review right after you
 create it, and sets up, renews, and revokes existing schedules; see

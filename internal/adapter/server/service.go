@@ -2010,6 +2010,9 @@ func (s *Service) wireScheduleManager(cfg Config) {
 	// issued; elsewhere delete is as it was without a broker.
 	if cfg.IdentityBroker != nil && cfg.ScheduleSetup.Enabled {
 		s.schedMgr.setGrantRevoker(s.revokeScheduleForDelete)
+		// The Schedule tool reads a new schedule's setup status to ask its
+		// owner to set it up in the conversation.
+		s.schedMgr.setSetupStatusReader(s.scheduleSetupStatus)
 	}
 }
 
@@ -6391,7 +6394,7 @@ func (s *Service) validatePersistedRunAsk(sess *session.Session, expectedRunID s
 			return err
 		}
 	} else {
-		if pending.Origin != session.ApprovalOriginPermission {
+		if !pending.Origin.Ordinary() {
 			return ErrPlanResolutionRequired
 		}
 		if err := agent.ValidateApprovalResolution(pending, resolution); err != nil {

@@ -106,6 +106,18 @@ export interface GuardrailApprovalScope {
   readonly sessionOnly: boolean;
 }
 
+/**
+ * The schedule a schedule-setup ask is about: the Schedule tool asks the
+ * schedule's owner to set up a schedule the agent just created. To approve,
+ * set the schedule up with `SetUpSchedule`, sending `digest` as
+ * `expected_digest`, then answer the ask with allow once; to decline, answer
+ * deny. The answer alone never sets the schedule up. @public
+ */
+export interface ScheduleSetupApprovalScope {
+  readonly digest: string;
+  readonly name: string;
+}
+
 /** The payload shared by `permission.ask` and `permission.retract`. @public */
 export interface PermissionAskEventPayload {
   readonly args: string;
@@ -114,6 +126,8 @@ export interface PermissionAskEventPayload {
   /** Exact tool-call ID when supplied by the server; presentation correlation only. */
   readonly callId?: string;
   readonly reason: string;
+  /** Set when the ask is a schedule-setup ask; see {@link ScheduleSetupApprovalScope}. */
+  readonly scheduleSetup?: ScheduleSetupApprovalScope | undefined;
   readonly tool: string;
 }
 
@@ -582,6 +596,14 @@ function payload(
                 sessionOnly: guardrail.sessionOnly,
               },
         reason: ask.reason,
+        ...(ask.scheduleSetup
+          ? {
+              scheduleSetup: {
+                digest: ask.scheduleSetup.digest,
+                name: ask.scheduleSetup.name,
+              },
+            }
+          : {}),
         tool: ask.tool,
       };
     }

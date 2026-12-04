@@ -270,6 +270,16 @@ func (s *scheduleState) setupBody() string {
 	if s.setup.notice != "" {
 		b.WriteString(terminaltext.Sanitize(s.setup.notice) + "\n\n")
 	}
+	b.WriteString(scheduleSetupAuthorizationText(s.setup.sched))
+	return b.String()
+}
+
+// scheduleSetupAuthorizationText is what setting sched up authorizes, and its
+// current setup state. The /schedule setup review and the conversation's
+// schedule-setup ask both show it.
+func scheduleSetupAuthorizationText(sched client.Schedule) string {
+	var b strings.Builder
+	spec := sched.Spec
 	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
 	b.WriteString("prompt:\n" + terminaltext.Sanitize(spec.Prompt) + "\n\n")
 	trigger := triggerSummary(spec)
@@ -290,7 +300,7 @@ func (s *scheduleState) setupBody() string {
 		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")
 	}
 	b.WriteString("the most runs may use: the gateway servers this deployment's agent definition allows. Setup checks them now and leaves out any you have not connected.\n")
-	if setup := s.setup.sched.Setup; setup != nil {
+	if setup := sched.Setup; setup != nil {
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()

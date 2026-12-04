@@ -2507,6 +2507,7 @@ Mirrors session.PendingAsk.
 | `reason` | `string` |  |  | reason explains why approval is required. |
 | `guardrail` | `GuardrailApprovalScope` |  |  |  |
 | `call_id` | `string` | optional |  | call_id is the exact durable tool-call ID for presentation correlation. Absence means no tool-row attachment can be proven. |
+| `schedule_setup` | `ScheduleSetupApprovalScope` |  |  | schedule_setup is set when the ask is the Schedule tool asking the schedule&#39;s owner to set up a schedule the agent just created; absent for every other ask. Approving it is two steps, both the client&#39;s: set the schedule up with SetUpSchedule, sending digest as expected_digest, then answer the ask with ALLOW_ONCE. Declining answers DENY and leaves the schedule not set up. The answer only reports the owner&#39;s decision: the tool reports the schedule&#39;s setup status as it reads it after the answer, so an ask answered without setting the schedule up leaves it not set up. Resolve it like an ordinary permission ask (ResumeApproval or ResolveRunAsk); ALLOW_ALWAYS counts as ALLOW_ONCE and learns no rule. Its Approval event carries origin &#34;schedule_setup&#34;. A client that does not recognise the field shows it as an ordinary ask on the Schedule tool. |
 
 
 
@@ -3002,6 +3003,18 @@ the cycle cleanly.
 | `kind` | `string` |  |  | kind is the event kind: &#34;fired&#34; / &#34;skipped&#34; / &#34;failed&#34;. String passthrough, no proto enum. |
 | `stop` | `string` |  |  | stop is the terminal stop reason of the fire&#39;s run (a session.StopReason string passthrough). Empty for a skipped fire. |
 | `err` | `string` |  |  | err is the error string if the fire&#39;s run failed, empty otherwise. |
+
+
+
+
+#### `mecatl.v1.ScheduleSetupApprovalScope`
+
+ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the schedule the agent created, as the owner&#39;s schedule calls name it. |
+| `digest` | `string` |  |  | digest is the schedule&#39;s Schedule.setup.digest when the ask was raised. A client shows the schedule as it reads it, and sets it up only when the read&#39;s digest is this one, so the owner approves what the agent created. |
 
 
 

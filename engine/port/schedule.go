@@ -786,6 +786,37 @@ type ScheduleManager interface {
 	ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error)
 }
 
+// ScheduleSetupSetUp is the ScheduleSetupStatus state of a schedule whose
+// owner set up the grant its runs act on, until its horizon. Any other host
+// state is a schedule that is not set up.
+const ScheduleSetupSetUp = "set_up"
+
+// ScheduleSetupStatus is a schedule's setup status as its host reports it.
+type ScheduleSetupStatus struct {
+	// State is ScheduleSetupSetUp, or any other host state.
+	State string
+	// Digest names the schedule's current run-defining fields. The owner's
+	// client sends it back when it sets the schedule up, and setup is refused
+	// when the schedule has changed since.
+	Digest string
+}
+
+// ScheduleSetupReader is an OPTIONAL seam a ScheduleManager implements when
+// its host can set schedules up for their owners (an identity broker issuing
+// schedule grants). It is discovered by type assertion, like
+// ScheduleOneShotReArmer, so adding it breaks no existing ScheduleManager.
+//
+// The Schedule tool reads it after a create to ask the owner, in the
+// conversation, to set the new schedule up, and again after the owner answers
+// to report what is true. It only reads: setting a schedule up needs its
+// owner's own access token, which only the owner's client holds.
+type ScheduleSetupReader interface {
+	// ScheduleSetupStatus reads the setup status of the schedule name.
+	// available is false where the host cannot set schedules up; status is
+	// then zero. The not-found case wraps ErrScheduleNotFound.
+	ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)
+}
+
 // ScheduleOneShotReArmer is the OPTIONAL at-least-once re-arm seam for one-shot
 // schedules. It is discovered by type assertion on a
 // ScheduleStore exactly like PrunableStore / SessionLease / MetaLister are on a

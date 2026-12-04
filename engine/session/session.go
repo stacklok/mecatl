@@ -284,7 +284,30 @@ const (
 	ApprovalOriginPermission    ApprovalOrigin = "permission"
 	ApprovalOriginHookGuardrail ApprovalOrigin = "hook_guardrail"
 	ApprovalOriginPlan          ApprovalOrigin = "plan"
+	// ApprovalOriginScheduleSetup is an ask the Schedule tool raises after it
+	// creates a schedule, asking the owner to set the schedule up. The verdict
+	// records the owner's answer; it never sets the schedule up itself.
+	ApprovalOriginScheduleSetup ApprovalOrigin = "schedule_setup"
 )
+
+// Ordinary reports whether an ask of origin o is answered through the ordinary
+// ask controls (ResolveRunAsk, ResumeApproval): a permission ask, or a
+// schedule-setup ask, whose verdict only reports the owner's answer. Plan and
+// hook-guardrail asks have their own controls.
+func (o ApprovalOrigin) Ordinary() bool {
+	return o == ApprovalOriginPermission || o == ApprovalOriginScheduleSetup
+}
+
+// ScheduleSetupPendingScope names the schedule a schedule-setup ask is about:
+// the owner's client sets up the schedule Name, as it digests to Digest, and
+// then answers the ask.
+type ScheduleSetupPendingScope struct {
+	// Name is the schedule the agent created.
+	Name string `json:"name"`
+	// Digest is the schedule's setup digest when the ask was raised; the
+	// client sends it as the expected digest when it sets the schedule up.
+	Digest string `json:"digest"`
+}
 
 // PendingAsk describes a permission prompt the loop is blocked on while in
 // StateAwaiting. It is surfaced to the client via a permission.ask Event and
@@ -304,6 +327,9 @@ type PendingAsk struct {
 	Guardrail *GuardrailPendingScope `json:"guardrail,omitempty"`
 	// Origin is serialized approval provenance. Unknown is fail-closed.
 	Origin ApprovalOrigin `json:"origin,omitempty"`
+	// ScheduleSetup names the schedule a schedule-setup ask is about; set
+	// exactly when Origin is ApprovalOriginScheduleSetup.
+	ScheduleSetup *ScheduleSetupPendingScope `json:"schedule_setup,omitempty"`
 	// AskProvenance is the run-local deterministic policy provenance.
 	AskProvenance governance.AskProvenance `json:"-"`
 }

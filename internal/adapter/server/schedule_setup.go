@@ -66,7 +66,7 @@ const (
 	ScheduleSetupNotSetUp          = "not_set_up"
 	ScheduleSetupChangedSinceSetup = "changed_since_setup"
 	ScheduleSetupGrantLost         = "grant_lost"
-	ScheduleSetupSetUp             = "set_up"
+	ScheduleSetupSetUp             = port.ScheduleSetupSetUp
 	ScheduleSetupExpired           = "expired"
 	ScheduleSetupRevoked           = "revoked"
 	ScheduleSetupEnded             = "ended"

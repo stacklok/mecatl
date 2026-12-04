@@ -960,6 +960,7 @@ export interface PermissionAskEventPayload {
     readonly guardrail?: GuardrailApprovalScope | undefined;
     // (undocumented)
     readonly reason: string;
+    readonly scheduleSetup?: ScheduleSetupApprovalScope | undefined;
     // (undocumented)
     readonly tool: string;
 }
@@ -1276,6 +1277,14 @@ export interface Schedules {
     // Warning: (ae-forgotten-export) The symbol "UpdateScheduleRequest" needs to be exported by the entry point deno.d.ts
     // Warning: (ae-forgotten-export) The symbol "UpdateScheduleResponse" needs to be exported by the entry point deno.d.ts
     update(request: UpdateScheduleRequest, options?: RequestOptions): Promise<UpdateScheduleResponse>;
+}
+
+// @public
+export interface ScheduleSetupApprovalScope {
+    // (undocumented)
+    readonly digest: string;
+    // (undocumented)
+    readonly name: string;
 }
 
 // @public
