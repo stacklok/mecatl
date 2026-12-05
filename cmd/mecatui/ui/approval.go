@@ -38,6 +38,7 @@ func openApprovalSurface(m *Model) *approvalSurface {
 		modelID:      m.resolvedSessionModel.ModelID,
 		debugSession: m.deps.DebugTarget != "",
 		render:       newApprovalRender(m.rend),
+		schedules:    m.deps.Sched,
 	}
 	m.modal = s
 	return s
@@ -183,6 +184,7 @@ func (m Model) finishApprovalIntent(advance approvalAdvance, resume phase, cmd t
 		// this the host never learns the main session wants attention.
 		if s := approvalSurfaceFor(&m); s != nil {
 			m.notifyHookPermissionAsk(s.ask.AskID, s.ask.Reason)
+			cmd = tea.Batch(cmd, s.scheduleSetupReadCmd())
 		}
 		return m, cmd, false
 	case approvalQueueDrained:
@@ -271,6 +273,7 @@ func (m Model) applyPermissionAsk(msg client.PermissionAskMsg) (tea.Model, tea.C
 		// Host hook PermissionRequest: this ask became the visible head, so the
 		// agent is now blocked on a human for it.
 		m.notifyHookPermissionAsk(msg.AskID, msg.Reason)
+		detailCmd = tea.Batch(detailCmd, s.scheduleSetupReadCmd())
 	}
 	model, cmd := m.afterEvent()
 	return model, tea.Batch(cmd, detailCmd)

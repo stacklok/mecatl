@@ -136,6 +136,10 @@ type scheduleManager struct {
 	// the owner can retry, and with deleted true once the record is gone,
 	// where nothing is left to retry. nil without an identity broker.
 	revokeGrant func(ctx context.Context, scheduleID string, deleted bool) error
+	// setupStatus reads a schedule's setup status from the identity broker,
+	// through the owning Service; see ScheduleSetupStatus. nil where schedule
+	// setup is unavailable.
+	setupStatus func(ctx context.Context, sched port.Schedule) *ScheduleSetupStatus
 	// diag is the operational diagnostics sink. nil-safe.
 	diag port.Diagnostics
 	// inventory is the pure Build-owned reader. models is used only by
@@ -1009,6 +1013,31 @@ func (m *scheduleManager) setGrantRevoker(f func(ctx context.Context, scheduleID
 	m.revokeGrant = f
 }
 
+// setSetupStatusReader installs the reader ScheduleSetupStatus uses; see
+// scheduleManager.setupStatus. Call it before the manager serves requests.
+func (m *scheduleManager) setSetupStatusReader(f func(ctx context.Context, sched port.Schedule) *ScheduleSetupStatus) {
+	m.setupStatus = f
+}
+
+// ScheduleSetupStatus implements port.ScheduleSetupReader for the Schedule
+// tool: the setup status of the caller's schedule name, as a schedule read
+// reports it. available is false where schedule setup is unavailable (no
+// identity broker, or schedule grants turned off).
+func (m *scheduleManager) ScheduleSetupStatus(ctx context.Context, name string) (port.ScheduleSetupStatus, bool, error) {
+	if m.setupStatus == nil {
+		return port.ScheduleSetupStatus{}, false, nil
+	}
+	sched, err := m.GetSchedule(ctx, name)
+	if err != nil {
+		return port.ScheduleSetupStatus{}, false, err
+	}
+	status := m.setupStatus(ctx, sched)
+	if status == nil {
+		return port.ScheduleSetupStatus{}, false, nil
+	}
+	return port.ScheduleSetupStatus{State: status.State, Digest: status.Digest}, true, nil
+}
+
 // revokeBeforeDelete ends the grants of the schedule stored as record, ahead of
 // its removal. It is one short broker call, so it is bounded. It returns the ID
 // the schedule is known by at the broker, or "" when there is no broker.
@@ -1301,4 +1330,7 @@ func scheduleEventType(kind string) session.EventType {
 // Compile-time assertion that *scheduleManager satisfies port.ScheduleManager
 // (all nine verbs). The Service delegates to this interface; the agent-layer
 // Schedule tool consumes it.
-var _ port.ScheduleManager = (*scheduleManager)(nil)
+var (
+	_ port.ScheduleManager     = (*scheduleManager)(nil)
+	_ port.ScheduleSetupReader = (*scheduleManager)(nil)
+)
