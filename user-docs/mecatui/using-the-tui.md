@@ -203,7 +203,7 @@ automatically.
 
 Each workspace-service request has a 30-second deadline. After a timeout, the
 server's state is uncertain, so `mecatui` stops checking. Run `/clear`, then run
-`/tools-connect` in the replacement session as the displayed message directs.
+`/mcp-refresh` in the replacement session as the displayed message directs.
 
 You can still cancel a pending MCP authorization from its card. Presentation
 links are opened or copied only for that interaction and are not retained in the

@@ -22,7 +22,7 @@ const workspaceEnrollmentPollInterval = 3 * time.Second
 // It is a variable only so tests can exercise the fixed production duration.
 var workspaceEnrollmentTimeout = 30 * time.Second
 
-const workspaceEnrollmentTimeoutNotice = "connecting workspace tools timed out; the result may be uncertain — start a new session with /clear, then run /tools-connect"
+const workspaceEnrollmentTimeoutNotice = "connecting workspace tools timed out; the result may be uncertain — start a new session with /clear, then run /mcp-refresh"
 
 // workspaceEnrollmentPollTickMsg is bound to the session and pending enrollment
 // it observes, so stale timer deliveries cannot affect a replacement session.
@@ -314,11 +314,11 @@ func terminalWorkspaceEnrollmentNotice(status client.WorkspaceEnrollmentStatus) 
 	case client.WorkspaceEnrollmentCancelled:
 		return true, "", "workspace tool connection cancelled"
 	case client.WorkspaceEnrollmentDenied:
-		return true, "", "workspace tool connection was declined — run /tools-connect to try again"
+		return true, "", "workspace tool connection was declined — run /mcp-refresh to try again"
 	case client.WorkspaceEnrollmentExpired:
-		return true, "", "workspace tool connection expired — run /tools-connect to try again"
+		return true, "", "workspace tool connection expired — run /mcp-refresh to try again"
 	case client.WorkspaceEnrollmentFailed:
-		return true, "", "workspace tool connection failed — run /tools-connect to retry"
+		return true, "", "workspace tool connection failed — run /mcp-refresh to retry"
 	default:
 		return false, "", ""
 	}
@@ -361,7 +361,7 @@ func (m Model) finalizeWorkspaceEnrollmentConnected() (tea.Model, tea.Cmd) {
 // rejection with the built-in command that resolves it.
 func friendlyWorkspaceEnrollmentRejection(raw string) string {
 	if isWorkspaceEnrollmentRejection(raw) {
-		return "workspace tools aren't connected — run /tools-connect before sending a prompt to enable protected tools"
+		return "workspace tools aren't connected — run /mcp-refresh before sending a prompt to enable protected tools"
 	}
 	return raw
 }
