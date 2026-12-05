@@ -669,3 +669,31 @@ func TestMapContentStructuredContentPrimitive(t *testing.T) {
 		t.Errorf("structured block Text = %q, want 42", blk.Text)
 	}
 }
+
+func TestNullStructuredContentIsAbsent(t *testing.T) {
+	res := &mcpsdk.CallToolResult{
+		Content:           []mcpsdk.Content{&mcpsdk.TextContent{Text: `{"a":1}`}},
+		StructuredContent: json.RawMessage("null"),
+	}
+	got := mapCallToolResult("call-1", res, nil, "tool", "server")
+	for _, p := range got.Parts {
+		if p.BlockKind == session.BlockStructuredContent {
+			t.Fatalf("JSON null produced a structured block: %+v", got.Parts)
+		}
+	}
+	if raw := rawCallResult("server", "tool", res); raw.StructuredContent != nil {
+		t.Fatalf("StructuredContent = %s, want nil", raw.StructuredContent)
+	}
+}
+
+func TestValidateStructuredContentReadsJSONNumbers(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
+	note := validateStructuredContent(schema, map[string]any{"n": json.Number("42")})
+	if note != "" {
+		t.Fatalf("valid json.Number got %q", note)
+	}
+	note = validateStructuredContent(schema, map[string]any{"n": json.Number("4.5")})
+	if note == "" {
+		t.Fatal("non-integer json.Number got no note")
+	}
+}

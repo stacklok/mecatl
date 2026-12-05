@@ -303,7 +303,7 @@ func (f *harnessFixture) connect(t *testing.T, token identitybroker.Token) (*mcp
 	})
 	cs, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
 		Endpoint: f.as2Resource, HTTPClient: &http.Client{Transport: rec}, MaxRetries: -1, DisableStandaloneSSE: true,
-	}, nil)
+	}, &mcpsdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err == nil {
 		t.Cleanup(func() { _ = cs.Close() })
 	}

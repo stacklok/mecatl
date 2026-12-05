@@ -20,6 +20,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/authserver/runner"
 	"github.com/stacklok/toolhive/pkg/authserver/server/registration"
 	"github.com/stacklok/toolhive/pkg/authserver/storage"
+	"github.com/stacklok/toolhive/pkg/authserver/storage/redisstore"
 	"github.com/stacklok/toolhive/pkg/oauthproto"
 	"github.com/stacklok/toolhive/pkg/vmcp"
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
@@ -306,7 +307,10 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 			if config.AuthRedisClient != nil {
 				// Closing it closes AuthRedisClient, which composition also
 				// closes on failure; go-redis Close is idempotent.
-				authStore = storage.NewRedisStorageWithClient(config.AuthRedisClient, toolHiveAuthStoragePrefix)
+				authStore = redisstore.NewRedisStorageWithClient(
+					config.AuthRedisClient,
+					toolHiveAuthStoragePrefix,
+				)
 			} else {
 				authStore = storage.NewMemoryStorage()
 			}
