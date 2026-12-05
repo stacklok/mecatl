@@ -1,0 +1,82 @@
+{{define "calls.html"}}{{template "begin" .}}
+{{template "tabs" .Tab}}
+<div class="tablecard">
+  <div class="tbar">
+    <form method="get" action="/">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input class="search" name="q" placeholder="Search tool, agent, user or ID" value="{{.Q}}" aria-label="Search calls"></form>
+    <details class="fmenu"><summary class="fbtn{{if .Decision}} set{{end}}">{{if .Decision}}Decision: {{.Decision}}{{else}}⊕ Decision{{end}}</summary>
+      <div class="menu">{{range .DecisionItems}}<a href="{{.URL}}">{{.Label}}{{if .On}}<span>✓</span>{{end}}</a>{{end}}</div></details>
+    {{range .Chips}}<span class="fbtn set">{{.Name}}: {{.Value}} <a class="x" href="{{.ClearURL}}" title="Clear" aria-label="Clear {{.Name}}">✕</a></span>{{end}}
+    <span class="tbar-r">{{if .Grouped}}<a class="fbtn{{if .Listings}} set{{end}}" href="{{.ListsURL}}">{{if .Listings}}✓ {{end}}Tool listings as calls</a>{{end}}
+      <nav class="seg" aria-label="Calls view"><a class="{{if .Grouped}}on{{end}}" href="{{.GroupedURL}}">Grouped</a><a class="{{if not .Grouped}}on{{end}}" href="{{.FlatURL}}">Flat</a></nav></span>
+  </div>
+  {{if .Grouped}}{{if .Groups}}{{range .Groups}}<details class="sgroup"{{if .Open}} open{{end}}>
+    <summary><span class="tw">{{template "icon" "chevron"}}</span><span class="sname">{{.Name}}</span><span class="badge {{.KindClass}}">{{.Kind}}</span>
+      <span class="smeta"><span>{{.Calls}} call{{if ne .Calls 1}}s{{end}} · {{.Agents}} agent{{if ne .Agents 1}}s{{end}}</span>{{if .Owner}}<span>{{.Owner}}{{if .OwnerFrom}} <span class="muted">{{.OwnerFrom}}</span>{{end}}</span>{{end}}{{if .Opened}}<span>opened {{.Opened}}</span>{{end}}<span class="tool">{{.ID}}</span></span></summary>
+    {{range .Runs}}<div class="run{{if .Parent}} child{{end}}">
+      <div class="rh">{{if .Parent}}↳ {{end}}<span class="an">{{.Agent}}</span><span class="muted">{{if .Parent}}started by {{.Parent}}{{else}}main agent of the session{{end}}</span>{{if .Run}}<span class="chip" title="{{.Run}}">run …{{.RunShort}}</span>{{end}}<span class="muted">· {{.Calls}} call{{if ne .Calls 1}}s{{end}}</span></div>
+      {{range .Steps}}{{if gt (len .) 1}}<div class="batch">{{end}}{{range .}}<a class="c{{if .Selected}} sel{{end}}" href="{{.URL}}" aria-label="Who made this call"><span class="t">{{.At}}</span><span><span class="tool">{{.Tool}}</span>{{if .ArgsNote}} <span class="badge {{.ArgsClass}}">{{.ArgsNote}}</span>{{end}}</span><span class="badge {{.DecisionClass}}">{{.Decision}}</span>{{if .OutcomeClass}}<span class="badge {{.OutcomeClass}}">{{.Outcome}}</span>{{else}}<span class="muted">{{.Outcome}}</span>{{end}}<span class="chip" title="Start of the decision's arguments_sha256">{{if .Args}}args {{.Args}}{{else}}no args{{end}}</span><span class="muted">{{template "icon" "chevron"}}</span></a>{{end}}{{if gt (len .) 1}}<div class="bl">{{len .}} calls made at once</div></div>{{end}}{{end}}
+      {{if .Listings}}<div class="listing"><span class="badge muted">listing</span>{{.Listings}}</div>{{end}}
+      {{if not .Steps}}{{if not .Listings}}<div class="listing">No calls.</div>{{end}}{{end}}
+    </div>{{end}}
+  </details>{{end}}{{else if .Total}}<div class="empty">No calls match these filters.</div>{{else}}<div class="empty">No calls yet.</div>{{end}}
+  {{else}}{{if .Rows}}<table>
+    <thead><tr><th>Tool</th><th>Agent</th><th>User</th><th>Time (UTC)</th><th>Decision</th><th>Result</th><th><span class="muted" style="font-weight:400">{{len .Rows}} of {{.Total}}</span></th></tr></thead>
+    <tbody>{{range .Rows}}<tr{{if .Selected}} class="sel"{{end}}>
+      <td class="tool"><a class="lnk" href="{{.ToolURL}}" title="Show only this tool">{{.Tool}}</a></td>
+      <td><a class="lnk" href="{{.AgentURL}}" title="Show only this agent">{{.Agent}}</a>{{if .AgentNote}}<span class="sub">{{.AgentNote}}</span>{{end}}</td>
+      <td>{{.User}}{{if .UserFrom}}<span class="sub">{{.UserFrom}}</span>{{end}}</td>
+      <td class="muted"><a class="row" href="{{.URL}}">{{.At}}</a></td>
+      <td><a class="row" href="{{.URL}}"><span class="badge {{.DecisionClass}}">{{.Decision}}</span></a></td>
+      <td><a class="row" href="{{.URL}}">{{if .OutcomeClass}}<span class="badge {{.OutcomeClass}}">{{.Outcome}}</span>{{else}}<span class="muted">{{.Outcome}}</span>{{end}}</a></td>
+      <td class="chev"><a href="{{.URL}}" aria-label="Who made this call">{{template "icon" "chevron"}}</a></td>
+    </tr>{{end}}</tbody>
+  </table>{{else if .Total}}<div class="empty">No calls match these filters.</div>{{else}}<div class="empty">No calls yet.</div>{{end}}{{end}}
+</div>
+{{if .Grouped}}<div class="foot-note">Calls by session, then by the agent run that made them, oldest first. Select a call for who made it. <b>args</b> is the start of the decision's arguments hash; the arguments themselves are not recorded. <b>Made at once</b> joins a run's calls decided within 100 ms: no record names the model step, so it is a guess from timing.</div>
+{{else}}<div class="foot-note">Select a call's time, badges, or arrow for who made it. Select a tool or agent name to filter by it.</div>{{end}}
+
+{{with .Sheet}}<a class="overlay" href="{{$.CloseURL}}" aria-label="Close"></a>
+<aside class="sheet" aria-label="Who made this call">
+  <div class="hd"><a class="close" href="{{$.CloseURL}}" aria-label="Close">{{template "icon" "x"}}</a>
+    <div class="title"><span class="tool" style="font-size:14px">{{.Title}}</span><span class="badge {{.DecisionClass}}">{{.Decision}}</span></div>
+    <div class="subt">{{.Subtitle}}</div></div>
+  <div class="bd"><h5>Who made this call</h5>{{template "chain" .Chain}}<div class="sep"></div><h5>Checks</h5>{{template "checks" .}}</div>
+  <div class="ft"><a class="btn primary" href="{{.TrailURL}}">Open full trail</a><a class="btn" href="{{.TrailURL}}#records">View records</a><a class="btn" href="{{.LineageURL}}">Trail JSON</a></div>
+</aside>{{end}}
+{{if .SheetErr}}<a class="overlay" href="{{.CloseURL}}" aria-label="Close"></a>
+<aside class="sheet" aria-label="Call not found"><div class="hd"><a class="close" href="{{.CloseURL}}" aria-label="Close">{{template "icon" "x"}}</a><div class="title">Call not found</div></div><div class="bd"><div class="banner">{{.SheetErr}}</div></div></aside>{{end}}
+{{template "end"}}{{end}}
+
+{{define "sessions.html"}}{{template "begin" .}}
+{{template "tabs" .Tab}}
+<div class="tablecard">
+  {{if .Rows}}<table>
+    <thead><tr><th>Session</th><th>Kind</th><th>User</th><th>Opened (UTC)</th><th>Agents</th><th>Calls</th><th></th></tr></thead>
+    <tbody>{{range .Rows}}<tr>
+      <td><a class="lnk" href="{{.URL}}" style="font-weight:500">{{.Name}}</a><div class="tool muted">{{.ID}}</div></td>
+      <td><span class="badge secondary">{{.Kind}}</span>{{if .NoGrant}} <span class="badge warning">No grant</span>{{end}}</td>
+      <td>{{.Owner}}{{if .OwnerFrom}}<span class="sub">{{.OwnerFrom}}</span>{{end}}</td>
+      <td class="muted">{{.Opened}}</td><td>{{.Agents}}</td><td>{{.Calls}}</td>
+      <td class="chev"><a href="{{.URL}}" aria-label="Calls in this session">{{template "icon" "chevron"}}</a></td>
+    </tr>{{end}}</tbody>
+  </table>{{else}}<div class="empty">No sessions yet.</div>{{end}}
+</div>
+<div class="foot-note">Select a session to see its calls.</div>
+{{template "end"}}{{end}}
+
+{{define "agents.html"}}{{template "begin" .}}
+{{template "tabs" .Tab}}
+<div class="tablecard">
+  {{if .Rows}}<table>
+    <thead><tr><th>Agent</th><th>Started by</th><th>Session</th><th>Registered (UTC)</th><th>Calls</th><th></th></tr></thead>
+    <tbody>{{range .Rows}}<tr>
+      <td><a class="lnk" href="{{.URL}}" style="font-weight:500">{{.Name}}</a><div class="tool muted">{{.ID}}</div></td>
+      <td>{{if .Parent}}{{.Parent}}{{else}}<span class="muted">the session</span>{{end}}</td>
+      <td>{{.Session}}{{if .SessionKind}}<span class="sub">{{.SessionKind}}</span>{{end}}</td>
+      <td class="muted">{{.Registered}}</td><td>{{.Calls}}</td>
+      <td class="chev"><a href="{{.URL}}" aria-label="Calls by this agent">{{template "icon" "chevron"}}</a></td>
+    </tr>{{end}}</tbody>
+  </table>{{else}}<div class="empty">No agents registered yet.</div>{{end}}
+</div>
+<div class="foot-note">Select an agent to see its calls.</div>
+{{template "end"}}{{end}}
