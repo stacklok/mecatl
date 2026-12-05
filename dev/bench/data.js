@@ -636767,9 +636767,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796501610667,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "32289757af063b39605effb389bf012c61db280b",
+          "message": "chore(deps): bump `github.com/stacklok/toolhive` to v0.77.0 (#3148)\n\nBump ToolHive from v0.73.0 to v0.77.0 in the root module and as an\nindirect requirement of `integration/microvm`, and sync the workspace.\nIt pulls `toolhive-core` v0.0.64 and `go-sdk` v1.9.0. Modules built\nstandalone with `GOWORK=off` get the `go.sum` entries they need.\n\nToolHive moved Redis auth server storage to\n`pkg/authserver/storage/redisstore`; the MCP broker builds its Redis\nstore from there.\n\n`pkg/workloads` now links the whole workload manager, so ToolHive MCP\ndiscovery lists workloads through the read-only `pkg/workloads/lister`\ninstead of `workloads.NewManager`.\n\nContainer runtimes and 1Password are now registered only by packages\nthat import them. `mecated` and `mecatui`, which enable ToolHive\ndiscovery, blank-import `pkg/container/docker` and\n`pkg/secrets/clients`; `mecatequi` imports only `pkg/secrets/clients`,\nwhich the ToolHive LLM gateway needs for its 1Password secrets\nprovider. `mecak8s` links neither: a pod has no ToolHive config. The\nKubernetes runtime is no longer linked: `mecated` does not talk to\nthe Kubernetes API.\n\n`go-sdk` v1.9.0 decodes structured content numbers as `json.Number`,\nwhich the output-schema validator reads as strings, and a JSON null\nas `json.RawMessage(\"null\")`. Validation now runs on a plain decode,\nand a null structured result stays absent, as before.\n\nThe identity broker's vMCP test client pins MCP 2025-11-25, as the\ngateway paths do: on 2026-07-28 `go-sdk` v1.9.0 runs sessionless\nagainst the vMCP, and the grace test needs a session.",
+          "timestamp": "2026-12-05T20:30:08Z",
+          "tree_id": "1fd52c1dfebcfb69402b9b2fde1f61c9f417715b",
+          "url": "https://github.com/stacklok/mecatl/commit/32289757af063b39605effb389bf012c61db280b"
+        },
+        "date": 1796503328824,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 783.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3103,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2158,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1796503324363,
+  "lastUpdate": 1796503329713,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
