@@ -15,11 +15,11 @@
 // non-empty (many OpenAI-compatible gateways — including the ToolHive LLM
 // gateway proxy — accept a placeholder credential rather than none at all).
 // The response envelope is
-// {"object":"list","data":[{"id","object","created","owned_by","display_name","context_window","input","reasoning"}]}
+// {"object":"list","data":[{"id","object","created","owned_by","display_name","context_window","input","architecture","reasoning"}]}
 // — decode only `id`, `display_name`, `context_window`, the optional per-model
 // `input` modality declaration, and the optional `reasoning.supported_efforts`
 // list (OpenRouter's shape, also used by gateways); everything else is ignored
-// by encoding/json.
+// by encoding/json. `architecture.input_modalities` is read when `input` is absent.
 // Wire shape pinned to stacklok-enterprise-platform#2270 ("New data-plane GET /v1/models intercept...
 // returns an OpenAI-shaped response
 // (`{object:"list", data:[{id, object, created, owned_by, display_name}]}`)"),
@@ -149,11 +149,29 @@ type wireResponse struct {
 }
 
 type wireModel struct {
-	ID            string         `json:"id"`
-	DisplayName   string         `json:"display_name"`
-	ContextWindow int            `json:"context_window"`
-	Input         []string       `json:"input"`
-	Reasoning     *wireReasoning `json:"reasoning"`
+	ID            string   `json:"id"`
+	DisplayName   string   `json:"display_name"`
+	ContextWindow int      `json:"context_window"`
+	Input         []string `json:"input"`
+	// Raw so an unexpected value cannot fail the listing.
+	Architecture json.RawMessage `json:"architecture"`
+	Reasoning    *wireReasoning  `json:"reasoning"`
+}
+
+func (w wireModel) inputModalities() []string {
+	if w.Input != nil {
+		return w.Input
+	}
+	if len(w.Architecture) == 0 {
+		return nil
+	}
+	var arch struct {
+		InputModalities []string `json:"input_modalities"`
+	}
+	if err := json.Unmarshal(w.Architecture, &arch); err != nil {
+		return nil
+	}
+	return arch.InputModalities
 }
 
 type wireReasoning struct {
@@ -206,7 +224,7 @@ func (l *Lister) ListModels(ctx context.Context) ([]Model, error) {
 			ID:              modeltext.TruncateRunes(id, maxIDRunes),
 			DisplayName:     modeltext.TruncateRunes(modeltext.StripControls(w.DisplayName), maxNameRunes),
 			ContextLimit:    w.ContextWindow,
-			InputModalities: w.Input,
+			InputModalities: w.inputModalities(),
 		}
 		if w.Reasoning != nil && w.Reasoning.SupportedEfforts != nil {
 			m.ReasoningEfforts = append([]string{}, (*w.Reasoning.SupportedEfforts)...)
