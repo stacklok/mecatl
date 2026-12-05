@@ -441450,6 +441450,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796476301222,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2bef8f00ee61c93e84228d384a773515caa3018d",
+          "message": "fix(mecatui): point the workspace-services hints at /mcp-refresh (#3147)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-05T20:59:30+01:00",
+          "tree_id": "633356288534cfacebd8a044c21c620276b3371e",
+          "url": "https://github.com/stacklok/mecatl/commit/2bef8f00ee61c93e84228d384a773515caa3018d"
+        },
+        "date": 1796501616814,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -636373,6 +636407,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796501611728,
+  "lastUpdate": 1796501617844,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
