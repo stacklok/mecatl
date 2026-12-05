@@ -27,10 +27,10 @@ func TestWorkspaceEnrollmentIsNonBlocking(t *testing.T) {
 	if m.phase != phaseIdle || m.modal != nil || !m.prompt.Focused() {
 		t.Fatalf("opening an enrollment session must remain promptable: phase=%v modal=%T focused=%t", m.phase, m.modal, m.prompt.Focused())
 	}
-	if !strings.Contains(m.workspaceEnrollmentNotice, "/tools-connect") {
-		t.Fatalf("workspaceEnrollmentNotice = %q, want /tools-connect", m.workspaceEnrollmentNotice)
+	if !strings.Contains(m.workspaceEnrollmentNotice, "/mcp-refresh") {
+		t.Fatalf("workspaceEnrollmentNotice = %q, want /mcp-refresh", m.workspaceEnrollmentNotice)
 	}
-	if got := stripANSIstr(m.idleFooterLeft()); !strings.Contains(got, "/tools-connect") {
+	if got := stripANSIstr(m.idleFooterLeft()); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("footer-left = %q, want enrollment notice", got)
 	}
 
@@ -98,13 +98,13 @@ func TestWorkspaceEnrollmentUserCopy(t *testing.T) {
 		})
 	}
 
-	if terminal, _, got := terminalWorkspaceEnrollmentNotice(client.WorkspaceEnrollmentDenied); !terminal || !strings.Contains(got, "declined") || !strings.Contains(got, "/tools-connect") {
+	if terminal, _, got := terminalWorkspaceEnrollmentNotice(client.WorkspaceEnrollmentDenied); !terminal || !strings.Contains(got, "declined") || !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("denied notice = terminal:%t copy:%q", terminal, got)
 	}
-	if got := friendlyWorkspaceEnrollmentRejection("workspace services must be connected before prompting"); !strings.Contains(got, "enable protected tools") || !strings.Contains(got, "/tools-connect") {
+	if got := friendlyWorkspaceEnrollmentRejection("workspace services must be connected before prompting"); !strings.Contains(got, "enable protected tools") || !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("rejection = %q", got)
 	}
-	for _, phrase := range []string{"timed out", "uncertain", "/clear", "/tools-connect"} {
+	for _, phrase := range []string{"timed out", "uncertain", "/clear", "/mcp-refresh"} {
 		if !strings.Contains(workspaceEnrollmentTimeoutNotice, phrase) {
 			t.Fatalf("timeout notice missing %q: %q", phrase, workspaceEnrollmentTimeoutNotice)
 		}
@@ -253,18 +253,18 @@ func TestPromptRecoveryIsClearedOnSessionReset(t *testing.T) {
 
 func TestWorkspaceEnrollmentRejectionRewriteAppliesAtAllRunEntryPaths(t *testing.T) {
 	raw := "rpc error: code = FailedPrecondition desc = workspace services must be connected before prompting"
-	if got := friendlyWorkspaceEnrollmentRejection(raw); !strings.Contains(got, "/tools-connect") {
+	if got := friendlyWorkspaceEnrollmentRejection(raw); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("friendlyWorkspaceEnrollmentRejection = %q", got)
 	}
 	m, _ := newQueueModel(t)
 	mm, _ := m.Update(client.StreamErrMsg{Err: errors.New(raw)})
 	m = mm.(Model)
-	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/tools-connect") {
+	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("stream error block = %q", got)
 	}
 	mm, _ = m.applyResult(client.ResultMsg{Stop: stopError, Error: raw})
 	m = mm.(Model)
-	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/tools-connect") {
+	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("result error block = %q", got)
 	}
 }
@@ -347,7 +347,7 @@ func TestWorkspaceEnrollmentFailedDoesNotPollOrRetry(t *testing.T) {
 		t.Fatalf("failed enrollment rechecked %d times", control.connectCalls)
 	}
 	terminal, _, guidance := terminalWorkspaceEnrollmentNotice(client.WorkspaceEnrollmentFailed)
-	if !terminal || !strings.Contains(guidance, "failed") || !strings.Contains(guidance, "/tools-connect") || strings.Contains(guidance, "bundle-1") {
+	if !terminal || !strings.Contains(guidance, "failed") || !strings.Contains(guidance, "/mcp-refresh") || strings.Contains(guidance, "bundle-1") {
 		t.Fatalf("terminal conflict copy = terminal:%t %q; want safe retry guidance", terminal, guidance)
 	}
 }
@@ -365,7 +365,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario3_TerminalConflictUX(t *testing.T)
 		t.Fatal("/tools-connect returned no command")
 	}
 	m = applyAll(m, connect())
-	if m.enrollment.Status != client.WorkspaceEnrollmentFailed || !strings.Contains(m.statusMsg, "failed") || !strings.Contains(m.statusMsg, "/tools-connect") {
+	if m.enrollment.Status != client.WorkspaceEnrollmentFailed || !strings.Contains(m.statusMsg, "failed") || !strings.Contains(m.statusMsg, "/mcp-refresh") {
 		t.Fatalf("collision did not show terminal failure and retry: enrollment=%+v status=%q", m.enrollment, m.statusMsg)
 	}
 	if m.pendingInitialPrompt != "list my open pull requests" || len(promptTexts(send)) != 0 {
@@ -420,7 +420,7 @@ func TestWorkspaceEnrollmentAuthority_EmptyKeyConflictUsesSafeRetryUX(t *testing
 	if m.enrollment.Status != client.WorkspaceEnrollmentFailed {
 		t.Fatalf("empty-key collision enrollment = %+v, want failed", m.enrollment)
 	}
-	if !strings.Contains(m.statusMsg, "failed") || !strings.Contains(m.statusMsg, "/tools-connect") {
+	if !strings.Contains(m.statusMsg, "failed") || !strings.Contains(m.statusMsg, "/mcp-refresh") {
 		t.Fatalf("empty-key collision did not show safe retry guidance: %q", m.statusMsg)
 	}
 	if strings.Contains(m.statusMsg, "registration collision") {
