@@ -441092,6 +441092,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796472283729,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a41e9c6147723670da5a38c7ea739ce0b1fe2427",
+          "message": "feat(deploy): run the scheduled repo-reviewer demo in the idbroker Kind profile and show its audit trail (#3136)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-05T12:59:38Z",
+          "tree_id": "d75166acc3f557e1e6aa2a13befb9c3ea438b946",
+          "url": "https://github.com/stacklok/mecatl/commit/a41e9c6147723670da5a38c7ea739ce0b1fe2427"
+        },
+        "date": 1796476301222,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -635862,6 +635896,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796476296938,
+  "lastUpdate": 1796476302183,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
