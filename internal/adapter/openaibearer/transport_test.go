@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	sdkopenai "github.com/openai/openai-go/v3"
+	sdkopenai "github.com/openai/openai-go/v4"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
