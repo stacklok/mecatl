@@ -489309,6 +489309,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796476306366,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2bef8f00ee61c93e84228d384a773515caa3018d",
+          "message": "fix(mecatui): point the workspace-services hints at /mcp-refresh (#3147)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-05T20:59:30+01:00",
+          "tree_id": "633356288534cfacebd8a044c21c620276b3371e",
+          "url": "https://github.com/stacklok/mecatl/commit/2bef8f00ee61c93e84228d384a773515caa3018d"
+        },
+        "date": 1796501622229,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12906.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -636407,6 +636446,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796501617844,
+  "lastUpdate": 1796501623146,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
