@@ -4163,7 +4163,11 @@ func startScheduler(ctx context.Context, cfg Config, store port.SessionStore, se
 	// never disagree about which registry backs scheduling. defaultFireTimeout
 	// is the package var (test-overridable); a future operator-tier Config knob
 	// would thread through here instead.
-	sched.SetFire(makeFireFunc(svc, fireStore, defaultFireTimeout, deliverFireStarted(svc, deliveryQueue)))
+	// Origin notice runs are taken off the fire path (issue #2588). Authorize
+	// and enqueue stay synchronous; only the origin turn is backgrounded, and
+	// each fire's result turn waits for that fire's start turn.
+	originRuns := newOriginNoticeRunner(cfg.diag())
+	sched.SetFire(makeFireFunc(svc, fireStore, defaultFireTimeout, deliverFireStartedWithRunner(svc, deliveryQueue, originRuns)))
 	// Scheduler callbacks keep physical keys for storage. Presentation receives
 	// the authoritative stored schedule so ownerless names remain literal and
 	// owned keys are stripped only against their stored owner provenance.
@@ -4186,7 +4190,7 @@ func startScheduler(ctx context.Context, cfg Config, store port.SessionStore, se
 	// built once in buildEngine). nil DeliveryQueue (no schedule-capable store)
 	// is the byte-identical no-delivery path — the callback is still wired (it
 	// no-ops on a nil queue) so a future queue wiring needs no scheduler change.
-	sched.SetDeliverFireResult(deliverFireResult(svc, deliveryQueue))
+	sched.SetDeliverFireResult(deliverFireResultWithRunner(svc, deliveryQueue, originRuns))
 	// Wire the OPTIONAL emit callback: the scheduler invokes it from
 	// fireClaimed (fired/failed) and fireOne/FireNow (skipped) with a
 	// session.SchedulePayload; composition appends it as an EvSchedule* event to
@@ -4214,7 +4218,13 @@ func startScheduler(ctx context.Context, cfg Config, store port.SessionStore, se
 		schedClose()
 		return noop, fmt.Errorf("start scheduler: %w", err)
 	}
-	return schedClose, nil
+	return func() {
+		schedClose()
+		// The service is still alive here (closeAll runs this before svc.Close).
+		// Wait the same 10s budget as in-flight fires, and do not cancel a slow
+		// origin turn — it is a real turn in the user's chat.
+		originRuns.Wait(originNoticeShutdownBudget)
+	}, nil
 }
 
 // leaseOwnerIdentity builds this Build's lease owner string: hostname-pid-nonce.

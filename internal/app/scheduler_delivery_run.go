@@ -20,7 +20,15 @@ import (
 // and the terminal note are distinct ledger entries (Enqueue mints a fresh seq
 // per call) and exactly-once rides the SAME delivery-queue ledger. A nil queue
 // is the byte-identical no-start-notice path.
+//
+// deliverFireStarted runs the origin turn inline. startScheduler passes
+// deliverFireStartedWithRunner so that turn happens off the fire path (issue
+// #2588): a stalled origin chat must not hold the fire's lease.
 func deliverFireStarted(svc *server.Service, queue port.DeliveryQueue) func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
+	return deliverFireStartedWithRunner(svc, queue, nil)
+}
+
+func deliverFireStartedWithRunner(svc *server.Service, queue port.DeliveryQueue, runner *originNoticeRunner) func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
 	return func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
 		origin := sched.Spec.OriginSessionID
 		if origin == "" {
@@ -68,21 +76,12 @@ func deliverFireStarted(svc *server.Service, queue port.DeliveryQueue) func(ctx 
 			// Enqueued; the loop drains it. Done.
 			return
 		}
-		// idle/completed/cancelled/failed: drive a delivery run.
-		run, err := svc.StartRunContent(ownerCtx, origin, note, nil)
-		if err != nil {
-			diag.Log(ctx, port.LevelWarn, "delivery: drive run failed (start notice stays pull-able)",
-				"schedule", sched.Spec.Name, "fire", fire.ID, "origin", string(origin), "kind", "fire started", "err", err.Error())
-			return
-		}
-		for ev := range run.Events() {
-			svc.PublishSessionEvent(origin, ev)
-		}
-		svc.FinishRun(origin, run)
-		if err := queue.MarkDelivered(ctx, origin, enq.Seq); err != nil {
-			diag.Log(ctx, port.LevelWarn, "delivery: mark-delivered after drive failed (note may double-drain)",
-				"schedule", sched.Spec.Name, "fire", fire.ID, "origin", string(origin), "kind", "fire started", "seq", enq.Seq, "err", err.Error())
-		}
+		// idle/completed/cancelled/failed: drive a delivery run. The scheduler's
+		// runner takes this off the fire path; a nil runner keeps it inline.
+		dispatchOriginDrive(runner, ownerCtx, ctx, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire started", func(runCtx, markCtx context.Context) {
+			driveOriginNotice(runCtx, markCtx, svc, queue, diag, origin, note, enq.Seq, sched, fire,
+				"delivery: drive run failed (start notice stays pull-able)", "fire started")
+		})
 	}
 }
 
@@ -117,7 +116,15 @@ func deliverFireStarted(svc *server.Service, queue port.DeliveryQueue) func(ctx 
 // Trust: the note is fenced-untrusted (renderFireDelivery); delivery into an
 // origin with a STRICTER posture does not loosen it (claims of approval inside
 // the untrusted fence are void — the origin's own policy still applies).
+//
+// deliverFireResult runs the origin turn inline. startScheduler passes
+// deliverFireResultWithRunner so that turn happens off the fire path, after
+// the same fire's start notice when that run is still going (issue #2588).
 func deliverFireResult(svc *server.Service, queue port.DeliveryQueue) func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
+	return deliverFireResultWithRunner(svc, queue, nil)
+}
+
+func deliverFireResultWithRunner(svc *server.Service, queue port.DeliveryQueue, runner *originNoticeRunner) func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
 	return func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire) {
 		origin := sched.Spec.OriginSessionID
 		if origin == "" {
@@ -171,9 +178,12 @@ func deliverFireResult(svc *server.Service, queue port.DeliveryQueue) func(ctx c
 		// past its pending ask / collide with its in-flight run. The note is
 		// already enqueued; the loop's Step 2a drain records it at the origin's
 		// next turn boundary (busy) or the resumeFromAwaiting boundary (awaiting).
+		// This fire's own start notice is the exception: that run is what made
+		// the origin busy, and the result notice has to follow it (issue #2588).
 		if svc.IsLive(origin) || originSess.State == session.StateAwaiting {
-			// Enqueued; the loop drains it. Done.
-			return
+			if runner == nil || !runner.hasInFlight(fire.ID) || originSess.State == session.StateAwaiting {
+				return
+			}
 		}
 		// idle/completed/cancelled/failed: drive a delivery run via the EXISTING
 		// StartRunContent → loadAndReopen funnel. The note IS the prompt (recorded
@@ -194,12 +204,7 @@ func deliverFireResult(svc *server.Service, queue port.DeliveryQueue) func(ctx c
 		// Not pre-marking keeps the common path single-recorded. A drive failure
 		// WARNs and never fails the fire; the note stays pending and drains on a
 		// later run-entry (the durable queue is the recovery).
-		run, err := svc.StartRunContent(ownerCtx, origin, note, nil)
-		if err != nil {
-			diag.Log(ctx, port.LevelWarn, "delivery: drive run failed (fire result stays pull-able)",
-				"schedule", sched.Spec.Name, "fire", fire.ID, "origin", string(origin), "err", err.Error())
-			return
-		}
+		//
 		// Drain the delivery run to channel-close (not first EvResult) so the
 		// drain blocks until the run goroutine's deferred close(r.events) fires
 		// — which is after body() returns, after save() has persisted the
@@ -210,18 +215,14 @@ func deliverFireResult(svc *server.Service, queue port.DeliveryQueue) func(ctx c
 		// settled. Publish each event to the origin session's live subscription
 		// so a connected embedded mecatui renders the
 		// delivery card live (Wave 2); the durable log records the tail regardless.
-		for ev := range run.Events() {
-			svc.PublishSessionEvent(origin, ev)
-		}
-		svc.FinishRun(origin, run)
 		// The drive recorded the note (recordPrompt). Mark it delivered so the
 		// loop's Step 2a drain (on THIS or a later run) does not re-record it —
 		// the session-scoped exactly-once ledger. A mark failure WARNs (the worst
 		// case is a bounded double-record on a later drain); it never fails the fire.
-		if err := queue.MarkDelivered(ctx, origin, enq.Seq); err != nil {
-			diag.Log(ctx, port.LevelWarn, "delivery: mark-delivered after drive failed (note may double-drain)",
-				"schedule", sched.Spec.Name, "fire", fire.ID, "origin", string(origin), "seq", enq.Seq, "err", err.Error())
-		}
+		dispatchOriginDrive(runner, ownerCtx, ctx, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire result", func(runCtx, markCtx context.Context) {
+			driveOriginNotice(runCtx, markCtx, svc, queue, diag, origin, note, enq.Seq, sched, fire,
+				"delivery: drive run failed (fire result stays pull-able)", "")
+		})
 	}
 }
 
