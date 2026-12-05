@@ -440376,6 +440376,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796410115065,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e12ecbde8f489654fe6cf4b1daae5c79310528f",
+          "message": "chore(deps): update tooling dependencies (#3145)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-05T06:38:26-05:00",
+          "tree_id": "cb4f97062f16b54a48ad58b88193da96a9e573bc",
+          "url": "https://github.com/stacklok/mecatl/commit/9e12ecbde8f489654fe6cf4b1daae5c79310528f"
+        },
+        "date": 1796471463022,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -634840,6 +634874,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796471459316,
+  "lastUpdate": 1796471464208,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
