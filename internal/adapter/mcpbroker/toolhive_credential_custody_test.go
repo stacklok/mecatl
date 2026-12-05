@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stacklok/toolhive/pkg/auth/upstreamtoken"
 	"github.com/stacklok/toolhive/pkg/authserver/storage"
+	"github.com/stacklok/toolhive/pkg/authserver/storage/redisstore"
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/sealedauthstorage"
@@ -28,7 +29,7 @@ func TestCredentialCustodyEncryptedLifecycleAcrossRestart(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	const tokenSession = "encrypted-token-session"
-	native := storage.NewRedisStorageWithClient(f.client, toolHiveAuthStoragePrefix)
+	native := redisstore.NewRedisStorageWithClient(f.client, toolHiveAuthStoragePrefix)
 	decorated, err := sealedauthstorage.New(native, testCredentialKeyRing(t), toolHiveAuthStoragePrefix)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +87,7 @@ func TestCredentialCustodyEncryptedLifecycleAcrossRestart(t *testing.T) {
 	checkRecord(custodyCurrent, 2)
 
 	// Reconstruct every reader over the same durable backing data, not live handles.
-	restartedNative := storage.NewRedisStorageWithClient(f.client, toolHiveAuthStoragePrefix)
+	restartedNative := redisstore.NewRedisStorageWithClient(f.client, toolHiveAuthStoragePrefix)
 	restartedStore, err := sealedauthstorage.New(restartedNative, testCredentialKeyRing(t), toolHiveAuthStoragePrefix)
 	if err != nil {
 		t.Fatal(err)

@@ -29,8 +29,7 @@ github.com/shirou/gopsutil/v4 v4.26.11 h1:o1ZqIGUDTc3L0t245IEnQI3Yso8EVFunN/Kb2D
 github.com/shirou/gopsutil/v4 v4.26.11/go.mod h1:hBBe7kP+fLoN6mB78ZXDHZ2sYFI25yHyrErDVCvNb2M=
 github.com/stacklok/mecatl/engine v0.19.0 h1:QAKkKP95oLqLxkBy6Mbz+yJIm2L0McuEFokFe3k86C0=
 github.com/stacklok/mecatl/engine v0.19.0/go.mod h1:ep1aCY8sWLXJlXeYS7ll0rDR//HSt0brSSHizA6NC6w=
-github.com/stacklok/toolhive-core v0.0.62 h1:gUELtmhhQHLJ1aTZ4XcHs8K1nLXStmdv7A9N/94wqtM=
-github.com/stacklok/toolhive-core v0.0.62/go.mod h1:rePqivg0a5u83YEWQwK8+DYxmDwb+8UCakHEVplHjKk=
+github.com/stacklok/toolhive-core v0.0.64 h1:ZK63Mqnlpr4NbiW9MVGSd45d9T8k7TVFPdSLQb6tOl8=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=

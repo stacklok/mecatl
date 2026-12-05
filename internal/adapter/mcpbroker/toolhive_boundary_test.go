@@ -16,6 +16,9 @@ func TestToolHiveImportsStayBehindApprovedAdapterLeaves(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"internal/adapter/mcp/source/toolhive.go": true,
+		"cmd/mecatequi/toolhive_links.go":         true,
+		"cmd/mecated/toolhive_links.go":           true,
+		"cmd/mecatui/toolhive_links.go":           true,
 		// The argument hash is the vMCP's own (callbinding.ArgumentsSHA256).
 		"internal/adapter/mcpbroker/argumenthash.go":                true,
 		"internal/adapter/mcpbroker/authenticated_discovery.go":     true,

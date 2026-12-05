@@ -186,8 +186,8 @@ func mapCallToolResult(id session.ToolCallID, res *mcpsdk.CallToolResult, output
 	// StructuredContent also serializes it as a TextContent block. The harness
 	// honours that by appending the JSON to the model-facing string AND building
 	// a dedicated BlockStructuredContent block (decision #7).
-	if res.StructuredContent != nil {
-		structuredJSON, err := json.Marshal(res.StructuredContent)
+	if sc := structuredContent(res); sc != nil {
+		structuredJSON, err := json.Marshal(sc)
 		if err == nil {
 			blocks = append(blocks, session.NewStructuredContentBlock(string(structuredJSON)))
 			if modelStr != "" {
@@ -199,7 +199,7 @@ func mapCallToolResult(id session.ToolCallID, res *mcpsdk.CallToolResult, output
 			// does NOT validate, so this catches a misbehaving server. A failure
 			// is surfaced as a model-facing NOTE — never a silent drop, never a
 			// hard error (the structured content still rides through as a block).
-			if note := validateStructuredContent(outputSchema, res.StructuredContent); note != "" {
+			if note := validateStructuredContent(outputSchema, sc); note != "" {
 				modelStr += "\n" + note
 			}
 		}
@@ -451,6 +451,14 @@ func derefSize(p *int64) int64 {
 	return *p
 }
 
+// structuredContent returns res.StructuredContent, or nil for a JSON null.
+func structuredContent(res *mcpsdk.CallToolResult) any {
+	if raw, ok := res.StructuredContent.(json.RawMessage); ok && string(raw) == "null" {
+		return nil
+	}
+	return res.StructuredContent
+}
+
 // validateStructuredContent performs the OPTIONAL defense-in-depth validation of
 // a StructuredContent instance against the remote tool's advertised outputSchema.
 // It returns a model-facing NOTE (sans trailing newline) on a validation failure,
@@ -471,6 +479,16 @@ func validateStructuredContent(schemaRaw json.RawMessage, instance any) string {
 	if err != nil {
 		return ""
 	}
+	// The SDK decodes numbers as json.Number, which the validator reads as a string.
+	raw, err := json.Marshal(instance)
+	if err != nil {
+		return ""
+	}
+	var plain any
+	if err := json.Unmarshal(raw, &plain); err != nil {
+		return ""
+	}
+	instance = plain
 	if err := resolved.Validate(instance); err != nil {
 		// Suppress a warning when the failure is SOLELY a top-level type
 		// mismatch between the instance's JSON type and the schema's declared
@@ -673,7 +691,7 @@ func isStructuredResult(outputSchema json.RawMessage, res *mcpsdk.CallToolResult
 		return true
 	}
 	// Signal 2: the result carried StructuredContent.
-	if res != nil && res.StructuredContent != nil {
+	if res != nil && structuredContent(res) != nil {
 		return true
 	}
 	// Signal 3: a content block is JSON by MIME or by content.
