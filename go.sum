@@ -510,8 +510,8 @@ github.com/onsi/ginkgo/v2 v2.35.0 h1:bXLYavpuf1yqS7jK8p2ifQ7D9eN8N0DjQhgD24QPNcE
 github.com/onsi/ginkgo/v2 v2.35.0/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=
 github.com/onsi/gomega v1.44.0/go.mod h1:e/C2HwaZ1DhvjzXXuFhcR7hY7Sh9pl7MmoWKEjzwcdA=
-github.com/openai/openai-go/v3 v3.111.0 h1:RIMqCxOABWIq2ht4QxVELHA/W3YfRGNtJYaRNdStwGI=
-github.com/openai/openai-go/v3 v3.111.0/go.mod h1:KCeYk1MPEj+nMO1zwjdhg04u7OUbBcsTXBKlbF45oHI=
+github.com/openai/openai-go/v4 v4.3.0 h1:h7Cs1FJBUuVFG6kchSZVfaxYVGsuWAZdWOyG+JApiFU=
+github.com/openai/openai-go/v4 v4.3.0/go.mod h1:ZsFaNUt6BnqZfy7eHg8j+PejAiWDRjWpNcJdUHmuEEw=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
 github.com/opencontainers/go-digest v1.0.0/go.mod h1:0JzlMkj0TRzQZfJkVvzbP0HBR3IKzErnv2BNG4W4MAM=
 github.com/opencontainers/image-spec v1.1.1 h1:y0fUlFfIZhPF1W537XOLg0/fcx6zcHCJwooC2xJA040=
