@@ -71,8 +71,13 @@ type recData struct {
 	IDJAG *struct {
 		ID string `json:"jti"`
 	} `json:"id_jag"`
+	ArgumentsSHA256 string `json:"arguments_sha256"`
+	Schedule        *struct {
+		ScheduleID string `json:"schedule_id"`
+	} `json:"schedule"`
 	Lineage struct {
 		Run                string `json:"run"`
+		ParentSPIFFEID     string `json:"parent_spiffe_id"`
 		Delegation         string `json:"delegation"`
 		DelegationRecord   string `json:"delegation_record"`
 		RegistrationRecord string `json:"registration_record"`
@@ -227,6 +232,10 @@ type view struct {
 	sessions []sessionRow
 	// definitions are definition names by registration record and by agent.
 	defByRecord, defByAgent map[string]string
+	// parentByAgent is each agent's creation parent, by SPIFFE ID.
+	parentByAgent map[string]string
+	// sessionByID describes each broker session for the console pages.
+	sessionByID map[string]*sessionInfo
 }
 
 // current returns the view, building it after a change. The caller holds
@@ -235,7 +244,10 @@ func (s *store) current() *view {
 	if s.view != nil {
 		return s.view
 	}
-	v := &view{byID: map[string]*row{}, byOp: map[string][]*row{}, defByRecord: map[string]string{}, defByAgent: map[string]string{}}
+	v := &view{
+		byID: map[string]*row{}, byOp: map[string][]*row{}, defByRecord: map[string]string{}, defByAgent: map[string]string{},
+		parentByAgent: map[string]string{},
+	}
 	recs := slices.Collect(maps.Values(s.records))
 	slices.SortFunc(recs, func(a, b *record) int {
 		return cmp.Or(b.LoggedAt.Compare(a.LoggedAt), strings.Compare(b.AuditID, a.AuditID))
@@ -247,6 +259,9 @@ func (s *store) current() *view {
 			v.defByRecord[r.AuditID] = r.d.Lineage.Definition.Name
 			if a := r.Subjects[ib.SubjectAgentSPIFFEID]; a != "" {
 				v.defByAgent[a] = r.d.Lineage.Definition.Name
+				if p := r.d.Lineage.ParentSPIFFEID; p != "" {
+					v.parentByAgent[a] = p
+				}
 			}
 		}
 	}
@@ -267,6 +282,7 @@ func (s *store) current() *view {
 		}
 	}
 	v.sessions = sessionsOf(recs, v)
+	v.sessionByID = sessionInfoOf(recs)
 	s.view = v
 	return v
 }
