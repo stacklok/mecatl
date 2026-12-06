@@ -50,8 +50,8 @@ task agent-identity-demo:open            # second terminal, once up prints it: G
 `kind-setup`: recreate the cluster, add the store, collector, lineageview, and
 Grafana, then `hosts-add` (sudo when an alias is missing), `build`, `login`
 (browser: AS-1 consent, Dex as dev@example.com / password), `gateway-connect`
-(browser: AS-2 consent; with GitHub, authorize the GitHub App), and `connect`.
-Each step is also a task of its own.
+(browser: no AS-2 consent page, Dex reuses your sign-in; with GitHub,
+authorize the GitHub App), and `connect`. Each step is also a task of its own.
 
 `up` deletes and recreates the `mecatl-idbroker` cluster, as
 `mecak8s-idbroker:kind-setup` does. On a running cluster, `audit-apply` and

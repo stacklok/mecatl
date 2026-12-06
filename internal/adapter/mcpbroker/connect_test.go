@@ -209,31 +209,13 @@ func get(t *testing.T, browser *http.Client, link string) (int, string, http.Hea
 }
 
 // connectAs opens the connect link in a new browser where user signs in at
-// the company IdP, approves ToolHive's consent page, and returns the final
-// status and page.
+// the company IdP, and returns the final status and page. The connect client
+// is exempt from ToolHive's consent page, so there is nothing to approve.
 func (g *servedGateway) connectAs(t *testing.T, user string) (int, string) {
 	t.Helper()
 	g.as1.a.Harness.IdP.SignInNextAs(user)
-	// Approve posts the consent next to the authorization endpoint it is
-	// given, so it follows the link's redirect from there.
-	status, _, header := get(t, g.browser(t, false), g.process.Runtime.connectLink())
-	if status != http.StatusFound {
-		t.Fatalf("connect link: status %d", status)
-	}
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, header.Get("Location"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := oauthbrowser.Approve(g.browser(t, true), request)
-	if err != nil {
-		t.Fatalf("open the connect link as %s: %v", user, err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	page, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response.StatusCode, string(page)
+	status, page, _ := get(t, g.browser(t, true), g.process.Runtime.connectLink())
+	return status, page
 }
 
 // connectRetryHint is what the retry page tells a user who is asked to
@@ -319,11 +301,10 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 // end with the real AS-1 and the real embedded AS-2, at a company IdP that,
 // like Entra ID, gives AS-1's and AS-2's registrations different subs for a
 // user: Alice has never signed in at the gateway, so AS-2 refuses her
-// ID-JAG as subject_unknown. She opens the connect link, approves ToolHive's
-// consent page, signs in through the company IdP and the provider, and the
-// callback asks her to retry. Nothing redeems the sign-in's code: no request
-// reaches AS-2's token endpoint and AS-2 holds no token from it, and the MCP
-// broker keeps nothing. Her retried redemption, resolved by oid, runs her
+// ID-JAG as subject_unknown. She opens the connect link, signs in through the
+// company IdP and the provider, and the callback asks her to retry. Nothing
+// redeems the sign-in's code: no request reaches AS-2's token endpoint and
+// AS-2 holds no token from it, and the MCP broker keeps nothing. Her retried redemption, resolved by oid, runs her
 // gateway call with the provider token she connected.
 func TestConnectLinkConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	as1, g := serveEntraGateway(t)
@@ -338,8 +319,8 @@ func TestConnectLinkConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	}
 
 	wantRetryPage(t, "Alice's connect", http.StatusOK, mustConnect(t, g, identityharness.Alice))
-	if n := g.consentPages.Load(); n != 1 {
-		t.Fatalf("AS-2 served %d consent pages during the connect sign-in, want 1", n)
+	if n := g.consentPages.Load(); n != 0 {
+		t.Fatalf("AS-2 served %d consent pages during the connect sign-in, want 0", n)
 	}
 	connected := g.provider.LastIssued()
 	if connected == "" {
@@ -514,25 +495,25 @@ func redeemEcho(t *testing.T, as1 trustedAS1, broker as2BrokerClient, as2 *AS2, 
 	return status, body, idJAG
 }
 
-// TestConsentPageShownForEveryClient: with AS-2's trust in AS-1, AS-2's
-// authorization endpoint shows ToolHive's consent page to the connect client
-// as to the protected client, and sends neither straight to the company
-// IdP; without the trust there is no connect client or connect link, and the
-// protected client gets the consent page.
-func TestConsentPageShownForEveryClient(t *testing.T) {
+// authorizeLink is the authorization request a client makes at AS-2.
+func authorizeLink(g *servedGateway, clientID, redirectURI string) string {
+	return g.process.AS2.Issuer + "/oauth/authorize?" + url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirectURI},
+		"scope": {"openid"}, "state": {"consent-page-state"}, "resource": {g.process.AS2.Resource},
+		"code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"},
+	}.Encode()
+}
+
+// TestEnrollmentClientShowsConsentPage: with and without AS-2's trust in
+// AS-1, AS-2's authorization endpoint shows ToolHive's consent page to the
+// protected (enrollment) client. Without the trust there is no connect client
+// or connect link.
+func TestEnrollmentClientShowsConsentPage(t *testing.T) {
 	as1 := startTrustedAS1(t)
 	for _, trust := range []bool{true, false} {
 		g := serveGateway(t, as1, trust)
-		consentPage := func(clientID, redirectURI string) bool {
-			link := g.process.AS2.Issuer + "/oauth/authorize?" + url.Values{
-				"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirectURI},
-				"scope": {"openid"}, "state": {"consent-page-state"}, "resource": {g.process.AS2.Resource},
-				"code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"},
-			}.Encode()
-			status, page, _ := get(t, g.browser(t, false), link)
-			return isConsentPage(status, page)
-		}
-		if !consentPage(g.process.protectedTarget.clientID, g.server.URL+"/callback") {
+		status, page, _ := get(t, g.browser(t, false), authorizeLink(g, g.process.protectedTarget.clientID, g.server.URL+"/callback"))
+		if !isConsentPage(status, page) {
 			t.Fatalf("trust %v: the protected client was not shown the consent page", trust)
 		}
 		if !trust {
@@ -542,12 +523,54 @@ func TestConsentPageShownForEveryClient(t *testing.T) {
 			if status, _, _ := get(t, g.browser(t, false), g.server.URL+connectPath); status != http.StatusNotFound {
 				t.Fatalf("without the trust the connect link answered %d, want it not served", status)
 			}
-			continue
 		}
-		connect := g.process.Runtime.connect.route
-		if !consentPage(connect.clientID, connect.callbackURL) {
-			t.Fatal("the connect client was not shown the consent page")
-		}
+	}
+}
+
+// TestConnectClientSkipsConsentPage: the connect client is exempt from
+// ToolHive's consent page, so its authorization request goes straight on to
+// the company IdP, while the enrollment client's, made the same way, still
+// gets the consent page.
+func TestConnectClientSkipsConsentPage(t *testing.T) {
+	g := serveGateway(t, startTrustedAS1(t), true)
+	connect := g.process.Runtime.connect.route
+	status, page, header := get(t, g.browser(t, false), authorizeLink(g, connect.clientID, connect.callbackURL))
+	idp, err := url.Parse(g.as1.a.Harness.IdP.AuthorizationEndpoint())
+	if err != nil {
+		t.Fatalf("parse the company IdP's authorization endpoint: %v", err)
+	}
+	location, err := url.Parse(header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse the connect client's redirect %q: %v", header.Get("Location"), err)
+	}
+	toIdP := location.Scheme == idp.Scheme && location.Host == idp.Host && location.Path == idp.Path
+	if isConsentPage(status, page) || (status != http.StatusFound && status != http.StatusSeeOther) || !toIdP {
+		t.Fatalf("the connect client's authorization request: status %d, consent page %v, location %q; want a redirect to the company IdP", status, isConsentPage(status, page), header.Get("Location"))
+	}
+	if n := g.consentPages.Load(); n != 0 {
+		t.Fatalf("the connect client's request served %d consent pages, want 0", n)
+	}
+	status, page, _ = get(t, g.browser(t, false), authorizeLink(g, g.process.protectedTarget.clientID, g.server.URL+"/callback"))
+	if !isConsentPage(status, page) || g.consentPages.Load() != 1 {
+		t.Fatalf("the enrollment client's request: status %d, %d consent pages; want ToolHive's consent page", status, g.consentPages.Load())
+	}
+}
+
+// TestConsentExemptClientIDs: the exempt list is the connect client's ID and
+// nothing else, and is empty, never a blank ID, without a connect client.
+func TestConsentExemptClientIDs(t *testing.T) {
+	if ids := consentExemptClientIDs(nil); len(ids) != 0 {
+		t.Fatalf("no connect client: exempt %q, want none", ids)
+	}
+	if ids := consentExemptClientIDs(&oauthRoute{}); len(ids) != 0 {
+		t.Fatalf("connect client without an ID: exempt %q, want none", ids)
+	}
+	connect, err := newToolHiveConnectClient("https://as2.example/v1/mcp/broker", "https://as2.example/v1/mcp/broker/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := consentExemptClientIDs(connect); len(ids) != 1 || ids[0] != connect.clientID || connect.clientID == "" {
+		t.Fatalf("exempt %q, want exactly the connect client %q", ids, connect.clientID)
 	}
 }
 

@@ -400,6 +400,11 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 				providerConnect = true
 			}
 		}
+		// Shortcut: the connect client skips ToolHive's consent page, so whoever opens a forwarded or attacker-started connect link signs in and connects their own accounts without a click; removed by #3049 (Mecatl passes the expected identity, sealed, and a sign-in without a valid expected identity no longer skips the consent page), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+		// The exemption preauthorizes whatever registration holds the ID, which is safe only because Mecatl alone writes AS-2's client store: one installation per store, and nothing else registers clients. The enrollment client is never listed.
+		if exempt := consentExemptClientIDs(connectClient); len(exempt) != 0 {
+			authOptions = append(authOptions, runner.WithConsentExemptClientIDs(exempt))
+		}
 		auth, err = runner.NewEmbeddedAuthServerWithStorage(processCtx, runConfig, authStore, authOptions...)
 		if err != nil {
 			_ = authStore.Close()
@@ -748,6 +753,16 @@ func newToolHiveConnectClient(issuer, resource string) (*oauthRoute, error) {
 		scopes:                []string{connectScope},
 		resource:              resource,
 	}, nil
+}
+
+// consentExemptClientIDs is the clients that skip ToolHive's consent page:
+// the connect client, when there is one, and no other. A nil connect client
+// gives no IDs, never an empty one, which ToolHive refuses at start.
+func consentExemptClientIDs(connect *oauthRoute) []string {
+	if connect == nil || connect.clientID == "" {
+		return nil
+	}
+	return []string{connect.clientID}
 }
 
 // registerConnectClient registers the connect client in store with the

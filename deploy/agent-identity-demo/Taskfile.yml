@@ -51,9 +51,9 @@ tasks:
       - silent: true
         cmd: |
           if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
-            printf '\nThe browser opens the gateway connect link: approve AS-2 consent (Dex reuses your sign-in), then authorize the GitHub App.\n\n'
+            printf '\nThe browser opens the gateway connect link: Dex reuses your sign-in, with no AS-2 consent page, then authorize the GitHub App.\n\n'
           else
-            printf '\nThe browser opens the gateway connect link: approve AS-2 consent; Dex reuses your sign-in.\n\n'
+            printf '\nThe browser opens the gateway connect link: Dex reuses your sign-in, with no AS-2 consent page.\n\n'
           fi
       - task: :mecak8s-idbroker:gateway-connect
       - silent: true

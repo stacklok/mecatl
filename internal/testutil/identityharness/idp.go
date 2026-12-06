@@ -84,6 +84,10 @@ func newIdP(t testing.TB) *IdP {
 // Issuer is the IdP's issuer, which AS-1 access tokens carry as sub_id.iss.
 func (p *IdP) Issuer() string { return p.server.URL }
 
+// AuthorizationEndpoint is the IdP's authorization endpoint, the one its
+// discovery document advertises.
+func (p *IdP) AuthorizationEndpoint() string { return p.server.URL + "/authorize" }
+
 // OID is the stable object ID the IdP's ID tokens carry for subject in the
 // oid claim, as Entra ID does. It differs from subject.
 func OID(subject string) string { return "oid-" + subject }
@@ -166,7 +170,7 @@ func (p *IdP) discovery(w http.ResponseWriter, _ *http.Request) {
 	base := p.server.URL
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                base,
-		"authorization_endpoint":                base + "/authorize",
+		"authorization_endpoint":                p.AuthorizationEndpoint(),
 		"token_endpoint":                        base + "/token",
 		"jwks_uri":                              base + "/jwks",
 		"response_types_supported":              []string{responseTypeCode},

@@ -15,14 +15,14 @@ import (
 // there, connecting their accounts (credentials-and-lifecycle.md, "Pauses and
 // restart"). Each open starts a fresh sign-in at AS-2 through the connect
 // client, a client at AS-2 only the connect link uses, asking for openid
-// only. AS-2 runs ToolHive's consent page, the company IdP, and each
-// provider, storing the user and their connections before it returns to the
-// callback, which shows a static page: Mecatl redeems nothing and reads no
-// token. The retried call is the check: AS-2 resolves its user from the
-// ID-JAG, so a sign-in by another account leaves the user who asked unknown,
-// and the retry gets the link again.
+// only. AS-2 runs the company IdP and each provider, with no ToolHive
+// consent page for this client, storing the user and their connections
+// before it returns to the callback, which shows a static page: Mecatl
+// redeems nothing and reads no token. The retried call is the check: AS-2
+// resolves its user from the ID-JAG, so a sign-in by another account leaves
+// the user who asked unknown, and the retry gets the link again.
 //
-// Shortcut: the link is unbound: whoever signs in through it is signed in and connected under their own user, and the user who asked is told only on the retry; removed by #3049 (Mecatl passes the expected identity, sealed, and the consent exemption comes back), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+// Shortcut: the link is unbound and the connect client skips ToolHive's consent page, so whoever signs in through it is signed in and connected under their own user with no click, and the user who asked is told only on the retry; removed by #3049 (Mecatl passes the expected identity, sealed, and a sign-in without a valid expected identity no longer skips the consent page), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
 // Shortcut: AS-2's authorization routes, and the connect link and its callback, are not rate limited; removed by #2772 (rate limits on the embedded gateway's authorization server routes).
 const (
 	// connectPath is the connect link's path, under AS-2's issuer.

@@ -50,7 +50,7 @@ identity in the access token's `sub_id`.
 
 After `login`, `up` runs `gateway-connect`, which opens the embedded gateway's
 connect link (AS-2's issuer plus `/connect`, the same for every user) in the
-default browser. Approve AS-2's consent page. Dex reuses your sign-in for AS-2
+default browser. AS-2 shows no consent page. Dex reuses your sign-in for AS-2
 and for the demo server, with no form, and the page ends asking you to go back.
 In `mecatui`, ask the agent to call the `demo` server's `echo` tool: it
 returns `echoed`, called with your own Dex token for the demo server.
@@ -106,8 +106,8 @@ identity broker.
    and `GITHUB_OAUTH_CLIENT_SECRET`, and run `task mecak8s-idbroker:up`. The
    secret reaches the cluster only as the `github-oauth-client` Secret, from
    standard input.
-3. `up` opens the connect link (`gateway-connect`): approve AS-2's consent
-   and authorize the GitHub App.
+3. `up` opens the connect link (`gateway-connect`): Dex reuses your
+   sign-in with no AS-2 consent page, then authorize the GitHub App.
 4. In `mecatui`, run `/mcp-refresh`, then ask the agent to have
    `repo-reviewer` review a pull request, such as `<owner>/<repo>#1`.
 
