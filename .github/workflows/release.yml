@@ -1882,7 +1882,7 @@ jobs:
       # and the ci.yml validation step.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.20.4"
+          version: "v2.20.5"
           # Capped for memory, not disk: at the default of 4 concurrent builds,
           # the darwin mecatui links exhausted the 16 GB runner and it was shut
           # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.
