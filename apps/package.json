@@ -7,7 +7,7 @@
   "engines": {
     "node": ">=26 <27"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "build": "pnpm generate && pnpm -r --if-present run build",
     "check": "biome check . && pnpm typecheck && pnpm test && pnpm generated:check",
@@ -20,7 +20,7 @@
     "typecheck": "pnpm -r --if-present run typecheck"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.1",
     "@types/node": "26.6.11",
     "typescript": "7.0.2"
