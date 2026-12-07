@@ -491691,6 +491691,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796652591490,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "22fe0ed6eb339e1922be827b7a4b2ed17e4376c8",
+          "message": "test(mcpbroker): make the cancelled-after-write gateway call test deterministic (#3163)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:42:01-05:00",
+          "tree_id": "8c3b8ca5780f895af21246cb21f3688bf11cb1ba",
+          "url": "https://github.com/stacklok/mecatl/commit/22fe0ed6eb339e1922be827b7a4b2ed17e4376c8"
+        },
+        "date": 1796658851639,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -639473,6 +639512,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796658846850,
+  "lastUpdate": 1796658852687,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
