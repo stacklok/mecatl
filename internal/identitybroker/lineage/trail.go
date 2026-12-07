@@ -42,6 +42,12 @@ type Trail struct {
 	// mark on the receiving instance's registration. The broker does not
 	// check that they match, so each chain ends at its own mark.
 	Disagreements []Disagreement `json:"stand_in_disagreements,omitempty"`
+
+	// sessionStart reports a walk from a record of the session itself, a
+	// scheduled run's report, which names no instance or run: it has no
+	// chain to follow, so it is complete once it reaches the session and its
+	// owner.
+	sessionStart bool
 }
 
 // End is how a chain ends.

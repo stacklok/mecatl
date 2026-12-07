@@ -97,6 +97,57 @@ func samples() []ib.Record {
 			RecordHeader: h(ib.TypeScheduleExpired), Workload: wl, ScheduleID: "sch-nightly-7", Owner: owner,
 			GrantRecord: "rec_renewal", User: user, SourceJTI: "jti-1", Horizon: at.Add(7 * 24 * time.Hour),
 		},
+		scheduleRunReport(),
+	}
+}
+
+// scheduleRunReport is a run's report of a lapse found on a call.
+func scheduleRunReport() *ib.ScheduleRunReportRecord {
+	return &ib.ScheduleRunReportRecord{
+		RecordHeader: ib.RecordHeader{AuditID: "rec_" + ib.TypeScheduleRunReport, Type: ib.TypeScheduleRunReport, At: at, Outcome: ib.OutcomeSuccess},
+		Workload:     wl, SessionID: "A57", HostSessionID: "sched--nightly-1", SessionRecord: "rec_open",
+		ScheduleMark: ib.ScheduleMark{ScheduleID: "sch-nightly-7", GrantRecord: "rec_renewal"},
+		Owner:        owner, UserRecord: "rec_renewal", User: user,
+		Stage: ib.ScheduleRunCall, LapsedServer: "github", ReportProvenance: ib.ProvenanceReportedByMecak8s,
+	}
+}
+
+// TestScheduleRunReportsCarryTheirFacts pins a scheduled run's report: its
+// Data names the run's session, its open, its schedule mark, where the run
+// found what it reports, and the lapsed server or the missing tools, all
+// marked as reported by mecak8s; its owner and user are the grant record's.
+func TestScheduleRunReportsCarryTheirFacts(t *testing.T) {
+	lapse := scheduleRunReport()
+	missing := scheduleRunReport()
+	missing.Stage, missing.LapsedServer, missing.MissingTools = ib.ScheduleRunListing, "", []string{"github.list_issues", "github.search"}
+	for _, c := range []struct {
+		rec  *ib.ScheduleRunReportRecord
+		want string
+	}{
+		{lapse, `"session_id":"A57","host_session_id":"sched--nightly-1","session_record":"rec_open","schedule":{"schedule_id":"sch-nightly-7","setup":false,"grant_record":"rec_renewal"},"provenance":"reported:mecak8s","stage":"call","lapsed_server":"github"}`},
+		{missing, `"provenance":"reported:mecak8s","stage":"listing","missing_tools":["github.list_issues","github.search"]}`},
+	} {
+		ev, err := auditsink.Event(c.rec, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(*ev.Data), c.want) {
+			t.Errorf("Data %s, want it to hold %s", *ev.Data, c.want)
+		}
+		prov := ev.Metadata.Extra[auditsink.ExtraProvenance].(map[string]string)
+		if prov[ib.SubjectOwnerID] != "record:rec_renewal" || prov[ib.SubjectUserID] != "record:rec_renewal" {
+			t.Errorf("owner and user provenance %q, %q, want the grant record", prov[ib.SubjectOwnerID], prov[ib.SubjectUserID])
+		}
+	}
+	// A refused report is denied; nothing else fits its profile.
+	refused := scheduleRunReport()
+	refused.Outcome, refused.Code, refused.Reason = ib.OutcomeDenied, ib.CodePermissionDenied, ib.ReasonDenied
+	if _, err := auditsink.Event(refused, origin); err != nil {
+		t.Errorf("Event(refused report) = %v", err)
+	}
+	refused.Outcome = ib.OutcomeError
+	if _, err := auditsink.Event(refused, origin); err == nil {
+		t.Error("Event(report with outcome error) = nil, want a profile error")
 	}
 }
 
@@ -413,6 +464,7 @@ func TestOutcomesOutsideTheTypesSetAreRejected(t *testing.T) {
 		ib.TypeToolReportRejected: {ib.OutcomeDenied},
 		ib.TypeScheduleRevoked:    {ib.OutcomeSuccess},
 		ib.TypeScheduleExpired:    {ib.OutcomeSuccess},
+		ib.TypeScheduleRunReport:  {ib.OutcomeSuccess, ib.OutcomeDenied},
 	}
 	for _, rec := range samples() {
 		allowed, ok := sets[rec.Header().Type]
@@ -463,6 +515,8 @@ func withOutcome(rec ib.Record, o ib.DecisionOutcome) {
 		r.Outcome = o
 	case *ib.ScheduleExpiredRecord:
 		r.Outcome = o
+	case *ib.ScheduleRunReportRecord:
+		r.Outcome = o
 	}
 }
 
@@ -480,6 +534,7 @@ var dataKeys = map[string][]string{
 	ib.TypeScheduleSetup:      {"version", "code", "reason", "schedule_id", "setup_id", "renewal", "replaced_record", "definition", "digest", "listing", "horizon", "source_jti"},
 	ib.TypeScheduleRevoked:    {"version", "code", "reason", "schedule_id", "deleted", "cause", "grant_record", "source_jti", "revoke_record", "pending_setup_id", "pending_source_jti"},
 	ib.TypeScheduleExpired:    {"version", "code", "reason", "schedule_id", "grant_record", "source_jti", "horizon"},
+	ib.TypeScheduleRunReport:  {"version", "code", "reason", "session_id", "host_session_id", "session_record", "schedule", "provenance", "stage", "lapsed_server", "missing_tools"},
 }
 
 // targetTypes are the types whose events may carry a Target.
@@ -497,6 +552,7 @@ var (
 		ib.TypeDelegation: runOwnerKeys, ib.TypeIDJAG: runOwnerKeys, ib.TypeToolDecision: runOwnerKeys,
 		ib.TypeToolDispatch: runOwnerKeys, ib.TypeToolOutcome: runOwnerKeys, ib.TypeToolReportRejected: runOwnerKeys,
 		ib.TypeScheduleSetup: userKeys, ib.TypeScheduleRevoked: userKeys, ib.TypeScheduleExpired: userKeys,
+		ib.TypeScheduleRunReport: userKeys,
 	}
 	lineageKeys = map[string][]string{
 		ib.TypeInstanceRegistered: {"provenance", "definition", "session_record", "host_session_id", "parent_spiffe_id", "parent_host_session_id", "parent_record", "stand_in_parent", "previous_record"},
@@ -666,6 +722,8 @@ func withMark(rec ib.Record, m ib.ScheduleMark) bool {
 	case *ib.OutcomeRecord:
 		r.ScheduleMark = m
 	case *ib.ReportRejectedRecord:
+		r.ScheduleMark = m
+	case *ib.ScheduleRunReportRecord:
 		r.ScheduleMark = m
 	default:
 		return false

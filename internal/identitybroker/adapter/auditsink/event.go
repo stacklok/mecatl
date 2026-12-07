@@ -65,6 +65,7 @@ var (
 	dispatchOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeFailure}
 	observedOutcomes = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeFailure, ib.OutcomeError, ib.OutcomeUnknown}
 	rejectedOutcomes = []ib.DecisionOutcome{ib.OutcomeDenied}
+	reportOutcomes   = []ib.DecisionOutcome{ib.OutcomeSuccess, ib.OutcomeDenied}
 )
 
 // toolTargetKeys are the Target keys of an event about one call.
@@ -100,6 +101,7 @@ var profiles = map[string]profile{
 	ib.TypeScheduleSetup:      {subjects: userSubjects, outcomes: decisionOutcomes, version: ib.TypeScheduleSetup + "/1"},
 	ib.TypeScheduleRevoked:    {subjects: userSubjects, outcomes: closeOutcomes, version: ib.TypeScheduleRevoked + "/1"},
 	ib.TypeScheduleExpired:    {subjects: userSubjects, outcomes: closeOutcomes, version: ib.TypeScheduleExpired + "/1"},
+	ib.TypeScheduleRunReport:  {subjects: userSubjects, outcomes: reportOutcomes, version: ib.TypeScheduleRunReport + "/1"},
 }
 
 // targetKeyServer names the MCP server of a tool target.

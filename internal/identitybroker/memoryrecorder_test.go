@@ -27,6 +27,7 @@ type MemoryRecorder struct {
 	setups        []ScheduleSetupRecord
 	revocations   []ScheduleRevokedRecord
 	expirations   []ScheduleExpiredRecord
+	runReports    []ScheduleRunReportRecord
 }
 
 // NewMemoryRecorder returns an empty MemoryRecorder.
@@ -67,6 +68,10 @@ func (r *MemoryRecorder) Record(_ context.Context, rec Record) error {
 		r.revocations = appendBounded(r.revocations, *rec)
 	case *ScheduleExpiredRecord:
 		r.expirations = appendBounded(r.expirations, *rec)
+	case *ScheduleRunReportRecord:
+		c := *rec
+		c.MissingTools = slices.Clone(c.MissingTools)
+		r.runReports = appendBounded(r.runReports, c)
 	}
 	return nil
 }
@@ -147,6 +152,13 @@ func (r *MemoryRecorder) ScheduleRevocations() []ScheduleRevokedRecord {
 // reaching their horizon, oldest first.
 func (r *MemoryRecorder) ScheduleExpirations() []ScheduleExpiredRecord {
 	return cloneLocked(&r.mu, &r.expirations)
+}
+
+// ScheduleRunReports returns a copy of the scheduled-run report records,
+// oldest first. A record's MissingTools are shared with the recorder, which
+// never changes them.
+func (r *MemoryRecorder) ScheduleRunReports() []ScheduleRunReportRecord {
+	return cloneLocked(&r.mu, &r.runReports)
 }
 
 // cloneLocked returns a copy of *list, read under mu. It takes a pointer so

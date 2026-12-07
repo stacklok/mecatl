@@ -42,6 +42,10 @@ type recordingBroker struct {
 	registers []identitybroker.RegisterAgentRequest
 	// delegations holds every ReportDelegation request.
 	delegations []identitybroker.ReportDelegationRequest
+	// opened holds the broker sessions OpenSession opened.
+	opened []identitybroker.Session
+	// runReports holds every ReportScheduleRun request.
+	runReports []identitybroker.ReportScheduleRunRequest
 	// reportErr, when set, makes ReportDelegation fail with it.
 	reportErr error
 	// registered holds the registrations the broker accepted.
@@ -123,10 +127,22 @@ func (b *recordingBroker) OpenSession(ctx context.Context, req identitybroker.Op
 		return identitybroker.Session{}, openErr
 	}
 	opened, err := b.inner.OpenSession(ctx, req)
+	if err == nil {
+		b.mu.Lock()
+		b.opened = append(b.opened, opened)
+		b.mu.Unlock()
+	}
 	if after != nil {
 		after(req)
 	}
 	return opened, err
+}
+
+// openedSessions returns the broker sessions opened so far, oldest first.
+func (b *recordingBroker) openedSessions() []identitybroker.Session {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.opened)
 }
 
 func (b *recordingBroker) FindSession(ctx context.Context, req identitybroker.FindSessionRequest) (identitybroker.Session, bool, error) {
@@ -240,6 +256,23 @@ func (b *recordingBroker) RevokeSchedule(ctx context.Context, req identitybroker
 
 func (b *recordingBroker) FindSchedule(ctx context.Context, req identitybroker.FindScheduleRequest) (identitybroker.ScheduleStatus, error) {
 	return b.inner.FindSchedule(ctx, req)
+}
+
+func (b *recordingBroker) ReportScheduleRun(ctx context.Context, req identitybroker.ReportScheduleRunRequest) error {
+	if err := b.down(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.runReports = append(b.runReports, req)
+	b.mu.Unlock()
+	return b.inner.ReportScheduleRun(ctx, req)
+}
+
+// scheduleRunReports returns the scheduled-run reports sent so far.
+func (b *recordingBroker) scheduleRunReports() []identitybroker.ReportScheduleRunRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.runReports)
 }
 
 func (b *recordingBroker) ReportDelegation(ctx context.Context, req identitybroker.ReportDelegationRequest) error {

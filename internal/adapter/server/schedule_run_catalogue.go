@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
@@ -61,13 +62,18 @@ func (s *Service) prepareScheduledRunCatalogue(ctx context.Context, sess *sessio
 	}
 	listed, err := installer.InstallScheduledRunCatalogue(ctx, listing)
 	if err != nil {
-		return nil, run.listingFailure(ctx, err)
+		failure := run.listingFailure(ctx, err)
+		if server, ok := brokercontract.LapsedServer(err); ok && ctx.Err() == nil {
+			run.report(ctx, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunListing, LapsedServer: server})
+		}
+		return nil, failure
 	}
 	missing := listed.MissingTools()
 	run.setMissing(missing)
 	if len(missing) > 0 {
 		s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "scheduled run's listing lacks tools its setup recorded; the run goes on without them",
 			"session", string(sess.ID), "schedule", run.scheduleID, "missing", len(missing))
+		run.report(ctx, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunListing, MissingTools: missing})
 	}
 	return s.rebuildScheduledRunEngine(ctx, sess, listed)
 }
@@ -208,8 +214,41 @@ func (r *ScheduledRun) lapsed(ctx context.Context, cause error) {
 	svc := r.svc
 	svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "scheduled run ended: something its schedule's owner set up has lapsed",
 		"session", string(r.id), "schedule", r.scheduleID, "err", cause.Error())
+	if server, ok := brokercontract.LapsedServer(cause); ok {
+		r.report(ctx, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunCall, LapsedServer: server})
+	}
 	svc.mu.Lock()
 	st := svc.runs[r.id]
 	svc.mu.Unlock()
 	svc.cancelRegisteredRunState(r.id, st, nil, false)
+}
+
+// scheduledRunReportTimeout bounds a scheduled run's report to the identity
+// broker, which never waits on the broker's audit sink.
+const scheduledRunReportTimeout = 10 * time.Second
+
+// report sends req, naming the run's broker session, to the identity broker,
+// which records it in the run's audit trail (identitybroker.Service.
+// ReportScheduleRun): a lapse with the server that lapsed, or the tools the
+// run's listing lacked. The fire record and diagnostics carry the same facts,
+// so a failed report is logged and the run goes on as it would. A run with
+// no broker session reports nothing.
+func (r *ScheduledRun) report(ctx context.Context, req identitybroker.ReportScheduleRunRequest) {
+	r.mu.Lock()
+	req.SessionID = r.brokerSession
+	r.mu.Unlock()
+	if req.SessionID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduledRunReportTimeout)
+	defer cancel()
+	if err := r.svc.cfg.IdentityBroker.ReportScheduleRun(ctx, req); err != nil {
+		var code identitybroker.Code
+		var brokerErr *identitybroker.Error
+		if errors.As(err, &brokerErr) {
+			code = brokerErr.Code
+		}
+		r.svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "scheduled run's report to the identity broker failed; its fire record still carries it",
+			"session", string(r.id), "schedule", r.scheduleID, "broker_session", req.SessionID, "stage", string(req.Stage), "code", string(code))
+	}
 }

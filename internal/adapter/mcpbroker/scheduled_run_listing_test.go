@@ -186,8 +186,8 @@ func TestScheduledRunCatalogueLapses(t *testing.T) {
 			a := scheduledRunAttachment(t, auth, func(string, identitybroker.Token) ([]GatewayTool, error) { return tc.listed, nil })
 			before := toolNames(a.Tools())
 			_, err := a.InstallScheduledRunCatalogue(t.Context(), scheduledListing(scheduledToolList(), "github"))
-			if !errors.Is(err, contract.ErrScheduledRunLapsed) {
-				t.Fatalf("InstallScheduledRunCatalogue = %v, want a lapse", err)
+			if server, ok := contract.LapsedServer(err); !errors.Is(err, contract.ErrScheduledRunLapsed) || !ok || server != "github" {
+				t.Fatalf("InstallScheduledRunCatalogue = %v, want a lapse naming github", err)
 			}
 			if got := toolNames(a.Tools()); !reflect.DeepEqual(got, before) {
 				t.Fatalf("tools after a lapse = %v, want the catalogue unchanged", got)
@@ -210,8 +210,9 @@ func TestScheduledRunCatalogueLapsesOnALaterServer(t *testing.T) {
 		return []GatewayTool{{Name: gatewaySignInTool, SignIn: true, InputSchema: objectSchema()}}, nil
 	})
 	before := toolNames(a.Tools())
-	if _, err := a.InstallScheduledRunCatalogue(t.Context(), scheduledListing(scheduledToolList(), "github", "calendar")); !errors.Is(err, contract.ErrScheduledRunLapsed) {
-		t.Fatalf("InstallScheduledRunCatalogue = %v, want a lapse", err)
+	_, err := a.InstallScheduledRunCatalogue(t.Context(), scheduledListing(scheduledToolList(), "github", "calendar"))
+	if server, ok := contract.LapsedServer(err); !errors.Is(err, contract.ErrScheduledRunLapsed) || !ok || server != "calendar" {
+		t.Fatalf("InstallScheduledRunCatalogue = %v, want a lapse naming calendar", err)
 	}
 	if got := toolNames(a.Tools()); !reflect.DeepEqual(got, before) || len(auth.calls()) != 2 {
 		t.Fatalf("tools after a lapse on calendar = %v after %d listings, want %v after both", got, len(auth.calls()), before)
@@ -311,6 +312,9 @@ func TestScheduledRunGatewayCallLapseEndsTheRun(t *testing.T) {
 			defer mu.Unlock()
 			if len(lapses) != 1 || !errors.Is(lapses[0], contract.ErrScheduledRunLapsed) || strings.Contains(lapses[0].Error(), "https://") {
 				t.Fatalf("lapses reported = %v, want one, without a link", lapses)
+			}
+			if server, ok := contract.LapsedServer(lapses[0]); !ok || server != "github" {
+				t.Fatalf("lapse reported %v, want it to name github", lapses[0])
 			}
 		})
 	}

@@ -280,6 +280,25 @@ type Service interface {
 	//     result for an attempt whose outcome was not reported unknown:
 	//     recorded as a mismatch and accepted.
 	ReportCall(ctx context.Context, req ReportCallRequest) error
+	// ReportScheduleRun reports what a scheduled run found at the gateway
+	// that the broker does not observe itself: a lapse that ended the run,
+	// with the server that lapsed and whether the run's listing or a call
+	// found it, or the tools the schedule's setup recorded that the run's
+	// listing lacked. The broker records each report as reported by
+	// mecak8s, marked with the run's schedule and grant record, and never
+	// waits on its sink for it: the report changes nothing the broker
+	// holds. A closed session still takes reports.
+	//
+	// The checks run in order, each failing as shown and recorded as a
+	// refused report:
+	//   - an invalid request: CodeInvalidArgument;
+	//   - a session the workload does not hold: CodePermissionDenied;
+	//   - a session not opened from a schedule's stored grant, such as a
+	//     user's, a setup's, or a run's opened without a grant:
+	//     CodePermissionDenied, ReasonDenied;
+	//   - a lapsed server or missing tool the schedule's tool list does not
+	//     name: CodePermissionDenied, ReasonDenied.
+	ReportScheduleRun(ctx context.Context, req ReportScheduleRunRequest) error
 	// BeginScheduleSetup begins setting up, or renewing, a schedule's grant
 	// while its owner is present (design "Schedule setup"), converting the
 	// owner's access token at AS-1 into a grant that issues only refresh
@@ -847,6 +866,64 @@ func (r AuthorizeCallRequest) Validate() error {
 		}
 	default:
 		return invalid(fmt.Sprintf("method %q is not supported", r.Method))
+	}
+	return nil
+}
+
+// ScheduleRunStage is where a scheduled run found what it reports: the
+// listing at its start, or a gateway call during the run.
+type ScheduleRunStage string
+
+const (
+	// ScheduleRunListing is the listing of the run's gateway servers at its
+	// start, before the model's first turn.
+	ScheduleRunListing ScheduleRunStage = "listing"
+	// ScheduleRunCall is a gateway call, by the main agent or a helper.
+	ScheduleRunCall ScheduleRunStage = "call"
+)
+
+// MaxReportedMissingTools bounds a ReportScheduleRunRequest's MissingTools,
+// which can name at most every tool a schedule's setup recorded.
+const MaxReportedMissingTools = MaxListedServers * MaxListedToolsPerServer
+
+// ReportScheduleRunRequest reports what a scheduled run found at the
+// gateway (Service.ReportScheduleRun): either a lapse, LapsedServer, or the
+// tools the run's listing lacked, MissingTools, never both.
+type ReportScheduleRunRequest struct {
+	// SessionID is the run's broker session.
+	SessionID string
+	// Stage is where the run found it. A lapse is found at either; missing
+	// tools only at the listing.
+	Stage ScheduleRunStage
+	// LapsedServer is the gateway server whose lapse ended the run: one that
+	// listed no tools or only its sign-in tool, or whose listing or call was
+	// refused, or answered, as needing its owner to connect it again.
+	LapsedServer string
+	// MissingTools are the tools the schedule's setup recorded that the
+	// run's listing lacked, each as "<server>.<tool>"; the run went on
+	// without them.
+	MissingTools []string
+}
+
+// Validate reports whether r is well formed. The error is an *Error with
+// CodeInvalidArgument.
+func (r ReportScheduleRunRequest) Validate() error {
+	if err := requireIDs("broker session", r.SessionID); err != nil {
+		return err
+	}
+	switch {
+	case r.Stage != ScheduleRunListing && r.Stage != ScheduleRunCall:
+		return invalid("the stage must be listing or call")
+	case (r.LapsedServer == "") == (len(r.MissingTools) == 0):
+		return invalid("a report names either a lapsed server or missing tools")
+	case r.LapsedServer != "" && !isToken(r.LapsedServer):
+		return invalid("the lapsed server must be non-empty printable text without spaces")
+	case len(r.MissingTools) > 0 && r.Stage != ScheduleRunListing:
+		return invalid("missing tools are found only at the run's listing")
+	case len(r.MissingTools) > MaxReportedMissingTools:
+		return invalid(fmt.Sprintf("at most %d missing tools can be reported", MaxReportedMissingTools))
+	case slices.ContainsFunc(r.MissingTools, func(tool string) bool { return !isToken(tool) }):
+		return invalid("missing tools must be non-empty printable text without spaces")
 	}
 	return nil
 }

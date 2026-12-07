@@ -29,6 +29,7 @@ const (
 	TypeScheduleSetup      = "mecatl_schedule_setup"
 	TypeScheduleRevoked    = "mecatl_schedule_revoked"
 	TypeScheduleExpired    = "mecatl_schedule_expired"
+	TypeScheduleRunReport  = "mecatl_schedule_run_report"
 )
 
 // The AuditEvent profile every Mecatl producer records in (audit.md,
@@ -62,7 +63,8 @@ const ComponentBroker = "mecatl-broker"
 // Record is one of the broker's records: *SessionOpenRecord,
 // *SessionCloseRecord, *RegistrationRecord, *DelegationRecord, *IDJAGRecord,
 // *DecisionRecord, *DispatchRecord, *OutcomeRecord, *ReportRejectedRecord,
-// *ScheduleSetupRecord, *ScheduleRevokedRecord, or *ScheduleExpiredRecord.
+// *ScheduleSetupRecord, *ScheduleRevokedRecord, *ScheduleExpiredRecord, or
+// *ScheduleRunReportRecord.
 type Record interface {
 	// Header returns what every record carries.
 	Header() RecordHeader
@@ -711,6 +713,53 @@ func (r *ScheduleExpiredRecord) Subjects() Subjects {
 }
 
 func (*ScheduleExpiredRecord) record() {}
+
+// ScheduleRunReportRecord records what mecak8s reported of a scheduled
+// run at the gateway (Service.ReportScheduleRun): a lapse that ended the run,
+// with the server that lapsed, or the tools its schedule's setup recorded
+// that its listing lacked. Its facts are reported by mecak8s; an accepted
+// report was checked against the schedule's tool list. Like the run's other
+// records it names its session's open and is marked with the schedule and
+// the grant record the run was opened from, so a lineage walk from it reaches
+// the schedule, its grant record, and the owner.
+type ScheduleRunReportRecord struct {
+	RecordHeader
+	Workload Workload
+	// SessionID is the run's broker session, HostSessionID its host
+	// session, and SessionRecord the AuditID of the open that created it,
+	// when the broker knows the session.
+	SessionID     string
+	HostSessionID string
+	SessionRecord string
+	ScheduleMark
+	// Owner is the broker session's owner, as mecak8s reported it, as in
+	// the other records; UserRecord and User are the schedule's grant record
+	// and the user it verified, empty when none did.
+	Owner      Owner
+	UserRecord string
+	User       User
+	// Stage, LapsedServer, and MissingTools are as reported
+	// (ReportScheduleRunRequest), MissingTools sorted.
+	Stage        ScheduleRunStage
+	LapsedServer string
+	MissingTools []string
+	// ReportProvenance marks the report's facts, which only mecak8s
+	// observes: always reported by mecak8s.
+	ReportProvenance SubjectProvenance
+}
+
+// Header implements Record.
+func (r *ScheduleRunReportRecord) Header() RecordHeader { return r.header(TypeScheduleRunReport) }
+
+// Subjects implements Record.
+func (r *ScheduleRunReportRecord) Subjects() Subjects {
+	s := Subjects{}
+	s.addUser(r.UserRecord != "", r.User, ProvenanceFromRecord(r.UserRecord), r.Owner)
+	s.addWorkload(r.Workload)
+	return s
+}
+
+func (*ScheduleRunReportRecord) record() {}
 
 // RegistrationRecord records a RegisterAgent call as a registration lineage
 // event, or a refused registration with its reason (audit.md, "Lineage";

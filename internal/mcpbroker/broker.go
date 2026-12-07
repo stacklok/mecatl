@@ -43,6 +43,31 @@ var (
 	ErrScheduledRunLapsed = errors.New("mcp broker scheduled run lapsed")
 )
 
+// ScheduledRunLapse is the error of a lapse a scheduled run found: it names
+// the gateway server that lapsed, and wraps ErrScheduledRunLapsed with the
+// cause, so the run's owner and the broker's audit trail learn which server
+// to reconnect.
+type ScheduledRunLapse struct {
+	// Server is the gateway server that lapsed.
+	Server string
+	// Err describes the lapse; it wraps ErrScheduledRunLapsed.
+	Err error
+}
+
+func (e *ScheduledRunLapse) Error() string { return e.Err.Error() }
+
+func (e *ScheduledRunLapse) Unwrap() error { return e.Err }
+
+// LapsedServer returns the gateway server err names as lapsed, and whether
+// err is a ScheduledRunLapse that names one.
+func LapsedServer(err error) (string, bool) {
+	var lapse *ScheduledRunLapse
+	if !errors.As(err, &lapse) || lapse.Server == "" {
+		return "", false
+	}
+	return lapse.Server, true
+}
+
 // MaxLogicalSessionIDBytes bounds logical session identifiers before registry access.
 const MaxLogicalSessionIDBytes = sessionaffinity.MaxValueBytes
 

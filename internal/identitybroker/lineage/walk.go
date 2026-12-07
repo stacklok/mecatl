@@ -12,7 +12,10 @@ import (
 // Start is where a walk starts: exactly one field is set.
 type Start struct {
 	// Record is an AuditID: a gateway event, or a broker ID-JAG, decision,
-	// dispatch, outcome, registration, or delegation record.
+	// dispatch, outcome, registration, delegation, or scheduled-run report
+	// record. A scheduled-run report names its session but no instance or
+	// run, so a walk from it reaches the session, its schedule, the grant
+	// record, and the owner, and follows no chain.
 	Record string
 	// GatewayTokenJTI is a gateway token's jti, which names one decision.
 	GatewayTokenJTI string
@@ -79,7 +82,7 @@ func (x *Index) Trace(s Start) (Trail, error) {
 	}
 	// A rolled-back or refused record took no effect, so its trail is never
 	// complete.
-	t.Complete = t.RolledBackBy == "" && t.StartOutcome == "" && t.Session.Stop == nil && complete(t.Creation) &&
+	t.Complete = t.RolledBackBy == "" && t.StartOutcome == "" && t.Session.Stop == nil && (t.sessionStart || complete(t.Creation)) &&
 		(t.Delegation == nil || t.Delegation.End != EndIncomplete)
 	return t, nil
 }
@@ -89,7 +92,7 @@ func complete(c *Chain) bool { return c != nil && c.End != EndIncomplete }
 // refusable are the record types whose outcome is the broker's own: any
 // outcome but success is a refusal. A dispatch or observed outcome reports
 // what happened to an accepted call, so its failure is not one.
-var refusable = []string{ib.TypeIDJAG, ib.TypeToolDecision, ib.TypeInstanceRegistered, ib.TypeDelegation}
+var refusable = []string{ib.TypeIDJAG, ib.TypeToolDecision, ib.TypeInstanceRegistered, ib.TypeDelegation, ib.TypeScheduleRunReport}
 
 // agentOnly is why a walk from an agent alone reaches no session or run.
 const agentOnly = "an agent's SPIFFE ID matches every registration of the instance, not one session or run"
@@ -140,10 +143,34 @@ func (x *Index) fromRecord(t *Trail, id string) (*event, error) {
 			break
 		}
 		x.fromRegistration(t, receiving, t.Delegation.Links[0].ReceivingAgent, "delegation "+id)
+	case ev.Type == ib.TypeScheduleRunReport:
+		x.fromRunReport(t, ev)
 	default:
 		return nil, fmt.Errorf("%w: a walk does not start from a %q record", ErrStart, ev.Type)
 	}
 	return ev, nil
+}
+
+// fromRunReport walks from ev, a scheduled run's report, to the open of the
+// session it names. The run's owner and user, and the schedule's grant
+// record, follow from the report's own subjects (sessionUser), as for any
+// record of a scheduled run.
+func (x *Index) fromRunReport(t *Trail, ev *event) {
+	t.sessionStart = true
+	var d scheduleRunReportData
+	switch err := decode(ev, &d); {
+	case err != nil:
+		t.Session = &Session{Stop: &Stop{Record: ev.AuditID, Reason: ReasonMalformed, Detail: err.Error()}}
+		return
+	case d.SessionRecord == "":
+		t.Session = &Session{HostSessionID: d.HostSessionID, Stop: &Stop{Record: ev.AuditID, Reason: ReasonUnresolved, Detail: "the report names no session record"}}
+		return
+	}
+	t.Session = x.session(d.SessionRecord, d.HostSessionID, ev, d.SessionID)
+	if t.Session.Stop == nil && t.Session.Schedule == nil {
+		t.Session.Stop = &Stop{Record: d.SessionRecord, Reason: ReasonMalformed,
+			Detail: fmt.Sprintf("scheduled-run report %s names session record %s, which was not opened from a schedule", ev.AuditID, d.SessionRecord)}
+	}
 }
 
 // fromGateway walks from the decision a gateway token's jti names or, when
