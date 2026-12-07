@@ -559,9 +559,11 @@ func (m Model) finishStartupResume() (tea.Model, tea.Cmd) {
 	if m.sessionID != "" && m.deps.Session != nil {
 		cmd = tea.Batch(cmd, client.RefreshStartupResumeCmd(m.deps.Ctx, m.deps.Session, m.sessionID))
 	}
+	// A prompt held for another session's enrollment is never sent to this one.
+	m.releaseHeldEnrollmentPrompt()
 	if m.workspaceEnrollmentActive() {
 		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "workspace services not connected — /mcp-refresh to enable protected tools"
+		m.workspaceEnrollmentNotice = "protected tools missing? run /mcp-refresh to connect workspace services"
 		return m, cmd
 	}
 	if mm, submitCmd, ok := m.startInitialPrompt(); ok {
@@ -582,6 +584,9 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	// A ready message establishes (or re-establishes) the authoritative session
 	// binding. A recovery from any prior binding must never cross it.
 	m.promptRecovery = nil
+	// A prompt held for the enrollment of the session being left (a /models fork
+	// switch reaches here without a reset) is never sent to the new one.
+	m.releaseHeldEnrollmentPrompt()
 	m = m.bindSessionID(msg.SessionID)
 	m.freshSessionBinding = freshBinding
 	if freshBinding {
@@ -612,7 +617,7 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	}
 	if m.workspaceEnrollmentActive() {
 		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "workspace services not connected — /mcp-refresh to enable protected tools"
+		m.workspaceEnrollmentNotice = "protected tools missing? run /mcp-refresh to connect workspace services"
 	}
 	// Now that we are idle + (still) empty, the welcome splash shows: transmit the
 	// Kitty mascot if the terminal supports it (no-op otherwise). The WindowSizeMsg
@@ -1030,14 +1035,10 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, m.armLiveFeed(), true
 		}
 		// A transport error has no semantic commit fact. Restore only an
-		// unmodified text-only draft; a server-confirmed enrollment rejection is
-		// the one case eligible for a later exact-once replay.
-		authoritative := isWorkspaceEnrollmentRejection(msg.Err.Error())
-		m.recoverPrompt(authoritative)
-		if authoritative && m.promptRecovery != nil {
-			m.promptRecovery.autoReplay = true
-		}
-		m.conv.addError("stream error: " + friendlyWorkspaceEnrollmentRejection(msg.Err.Error()))
+		// unmodified text-only draft. The enrollment refusal never arrives here: it
+		// is a run result (applyResult).
+		m.recoverPrompt(false)
+		m.conv.addError("stream error: " + terminaltext.Sanitize(msg.Err.Error()))
 		m.notifyHookFailed(streamErrReason(msg.Err))
 		m = m.endRun(stopError)
 		liveCmd := m.armLiveFeed()
@@ -1809,15 +1810,44 @@ func (m Model) notifyHookFailed(reason string) {
 // totals, surfaces a terminal error, ends the run, and drains any queued prompts.
 // Extracted from updateStreamEvent's switch to keep that dispatcher flat.
 func (m Model) applyResult(msg client.ResultMsg) (tea.Model, tea.Cmd) {
+	mm, cmd := m.applyResultBody(msg)
+	out := mm.(Model)
+	text := out.resendAfterResult
+	if text == "" {
+		return mm, cmd
+	}
+	// The enrollment connected before the refused run's result arrived, so the
+	// refusal is stale: send the prompt again, once.
+	out.resendAfterResult = ""
+	if out.clearPending != nil {
+		// Clear owns the next step and the session is being replaced: sending
+		// now would go into the session being cleared.
+		out.returnHeldPrompt(text, "prompt not sent, the session is being cleared: ")
+		return out, cmd
+	}
+	out.resentRefusedPrompt = true
+	if strings.TrimSpace(out.prompt.Value()) != "" {
+		out.conv.addError("prompt not sent, you started another draft: " + oneLine(terminaltext.Sanitize(text)))
+		return out, cmd
+	}
+	out.prompt.Rewrite(text)
+	sent, submitCmd := out.submitPrompt()
+	return sent, tea.Batch(cmd, submitCmd)
+}
+
+func (m Model) applyResultBody(msg client.ResultMsg) (tea.Model, tea.Cmd) {
 	// A terminal result is a server-side run fact, so this prompt cannot be replayed
-	// by a later unrelated control response.
+	// by a later unrelated control response. Only the enrollment refusal below
+	// keeps it, in the held-prompt slot.
+	recovery := m.promptRecovery
 	m.promptRecovery = nil
 	// ResultMsg.Usage is the run's CUMULATIVE total; fold it into the session
 	// total exactly once here. The per-turn TurnEndMsg feeds only the
 	// context-occupancy meter (m.contextTokens), never m.usage — adding both
 	// would double-count.
 	m.usage = sumUsage(m.usage, msg.Usage)
-	if msg.Stop == stopError && msg.Error != "" {
+	held := m.handleEnrollmentRefusal(msg, recovery)
+	if msg.Stop == stopError && msg.Error != "" && !held && m.resendAfterResult == "" {
 		rejection := friendlyWorkspaceEnrollmentRejection(msg.Error)
 		if msg.Permanent {
 			m.conv.addPermanentError(rejection)
@@ -3749,6 +3779,11 @@ func (m Model) submitPromptText(text string) (tea.Model, tea.Cmd) {
 		m.admissionSubmission.blockID = m.conv.addUserWithMedia(text, media.Descriptors)
 	} else {
 		m.admissionSubmission.blockID = m.conv.addUser(text)
+	}
+	if m.promptRecovery != nil {
+		// SessionInit clears the admission before the engine can refuse the
+		// prompt, so the recovery keeps the block it may have to remove.
+		m.promptRecovery.blockID = m.admissionSubmission.blockID
 	}
 	// Seed the session title set-once from the first genuine prompt (mirrors the
 	// server's session.SetTitle: the FIRST non-empty prompt sticks, later prompts

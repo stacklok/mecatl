@@ -475,6 +475,7 @@ type Attachment struct {
 }
 
 var _ contract.Attachment = (*Attachment)(nil)
+var _ contract.CompletedEnrollmentAttachment = (*Attachment)(nil)
 
 // Commit publishes this attachment's private creation. Reattached attachments
 // have already published the logical session by observing it, so Commit is a

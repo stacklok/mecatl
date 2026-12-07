@@ -57,6 +57,24 @@ func routeTool(base *sessionTool) tool.Tool {
 	return base
 }
 
+// CompletedWorkspaceCatalogue implements contract.CompletedEnrollmentAttachment.
+// Both the logical session's completed enrollment and the frozen catalogue
+// installed on this handle must name the same enrollment.
+func (a *Attachment) CompletedWorkspaceCatalogue() (contract.WorkspaceCatalogue, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.closed || a.catalogue == nil || a.catalogue.frozen == nil {
+		return nil, false
+	}
+	a.logical.mu.RLock()
+	completed := a.logical.completedEnrollment
+	a.logical.mu.RUnlock()
+	if completed == nil || completed.ref != a.catalogue.frozen.Ref() {
+		return nil, false
+	}
+	return a.catalogue.frozen, true
+}
+
 func (a *Attachment) installCompletedEnrollment(completed *completedWorkspaceEnrollment) (contract.WorkspaceCatalogue, error) {
 	if completed == nil {
 		return nil, ErrAuthenticatedDiscovery

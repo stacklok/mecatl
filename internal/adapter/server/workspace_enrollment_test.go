@@ -57,11 +57,26 @@ type enrollmentAttachment struct {
 	releaseBegin  <-chan struct{}
 	// observeNow is the begun presentation's ObserveNow.
 	observeNow bool
+	// completed is the catalogue this attachment reports as its logical
+	// session's completed enrollment; a reset withdraws it.
+	completed brokercontract.WorkspaceCatalogue
+	// brokerRules makes the fake follow the real broker once an enrollment is
+	// completed: its transaction is gone, so cancelling it finds nothing, and
+	// beginning another is refused while the catalogue is held.
+	brokerRules bool
+}
+
+// CompletedWorkspaceCatalogue implements brokercontract.CompletedEnrollmentAttachment.
+func (a *enrollmentAttachment) CompletedWorkspaceCatalogue() (brokercontract.WorkspaceCatalogue, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.completed, a.completed != nil
 }
 
 func (a *enrollmentAttachment) ResetWorkspaceEnrollment(context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.completed = nil
 	return a.resetErr
 }
 
@@ -69,6 +84,10 @@ func (a *enrollmentAttachment) BeginWorkspaceEnrollment(context.Context) (broker
 	a.mu.Lock()
 	a.beginCalls++
 	entered, release := a.beginEntered, a.releaseBegin
+	if a.brokerRules && a.completed != nil {
+		a.mu.Unlock()
+		return brokercontract.WorkspaceEnrollmentPresentation{}, errors.New("mcpbroker: workspace enrollment is already completed")
+	}
 	a.mu.Unlock()
 	if entered != nil {
 		close(entered)
@@ -94,6 +113,9 @@ func (a *enrollmentAttachment) CancelWorkspaceEnrollment(ctx context.Context, re
 	a.lastCancelRef = ref
 	cancelWait := a.cancelWait
 	cancelErr := a.cancelErr
+	if a.brokerRules && a.completed != nil && a.completed.Ref() == ref {
+		cancelErr = brokercontract.ErrAuthorizationNotFound
+	}
 	a.mu.Unlock()
 	if cancelWait {
 		<-ctx.Done()
@@ -920,8 +942,21 @@ func TestWorkspaceEnrollmentAuthority_Scenario2_RestartDoesNotResurrectBrokerRun
 	for range run2.Events() {
 	}
 	svcB.FinishRun(created.ID, run2)
-	if countingBrokerB.calls.Load() != 0 {
-		t.Fatalf("ordinary run rehydration called AttachSession %d times, want 0", countingBrokerB.calls.Load())
+	// Rehydration attaches for the recorded binding to look for a completed
+	// catalogue; the lost binding mismatches, so the attempt is rolled back and
+	// leaves no provisional logical session in the new broker process.
+	if got := countingBrokerB.calls.Load(); got > 1 {
+		t.Fatalf("ordinary run rehydration called AttachSession %d times, want at most 1", got)
+	}
+	probe, outcome, err := runtimeB.AttachSession(t.Context(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome != brokercontract.AttachCreated {
+		t.Fatalf("attach after rehydration = %q, want %q: rehydration left a logical session behind", outcome, brokercontract.AttachCreated)
+	}
+	if err := probe.Abort(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 
 	afterOrdinaryRun, err := store.Load(t.Context(), created.ID)

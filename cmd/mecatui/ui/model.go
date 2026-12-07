@@ -543,10 +543,10 @@ func (m Model) workspaceEnrollmentActive() bool {
 // promptRecovery is a text-only prompt that can safely be restored after a run
 // transport outcome. It is tied to the source session and stream generation.
 type promptRecovery struct {
-	text       string
-	sessionID  string
-	streamGen  uint64
-	autoReplay bool
+	text      string
+	sessionID string
+	streamGen uint64
+	blockID   scrollback.BlockID
 }
 
 // Model is the root Elm model. It owns the conversation, the bubbles widgets, the
@@ -904,12 +904,21 @@ type Model struct {
 	// applySessionReady but the field is already empty, so the seed never
 	// re-fires. Empty = no seed (the default).
 	pendingInitialPrompt string
+	// promptHeldForEnrollment marks pendingInitialPrompt as a prompt the server
+	// refused while the workspace enrollment was pending, not a -p seed: the
+	// enrollment connecting sends it, and ending without connecting returns it
+	// to the draft.
+	promptHeldForEnrollment bool
+	// resendAfterResult is a refused prompt applyResult asks its caller to send
+	// again, because the enrollment had already connected; resentRefusedPrompt
+	// marks that it was, so a second refusal is reported instead of looping.
+	resendAfterResult   string
+	resentRefusedPrompt bool
 
 	// promptRecovery retains a text-only prompt across a transport outcome. It is
 	// bound to the source session and stream generation so a stale failure cannot
-	// restore or replay text into a successor session. autoReplay is reserved for
-	// the authoritative workspace-enrollment pre-commit rejection; ordinary
-	// transport failures restore a draft and clear the record instead.
+	// restore text into a successor session. The workspace-enrollment refusal
+	// moves the prompt to pendingInitialPrompt instead (promptHeldForEnrollment).
 	promptRecovery *promptRecovery
 
 	// admissionSubmission owns one validated prepared send until SessionInit or disposal.
@@ -1282,6 +1291,10 @@ func (m Model) resetSessionDerived() Model {
 	}
 	m.enrollment = workspaceEnrollmentState{}
 	m.workspaceEnrollmentNotice = ""
+	if m.promptHeldForEnrollment {
+		// The held prompt belongs to the session being left.
+		m.pendingInitialPrompt, m.promptHeldForEnrollment = "", false
+	}
 	m.promptRecovery = nil
 	m.providerRoute = ""
 	m.statusContextRoot = ""

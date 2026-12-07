@@ -283,3 +283,50 @@ func TestGatewayEnrollmentListsEachServerWithAFreshToken(t *testing.T) {
 		t.Fatalf("listings were sent with %v, want %v", f.bearers, want)
 	}
 }
+
+// TestCompletedWorkspaceCatalogueReportsWhatTheLogicalSessionHolds: a handle
+// attached after an enrollment completed carries that frozen catalogue; a reset
+// withdraws it, and a closed handle reports none.
+func TestCompletedWorkspaceCatalogueReportsWhatTheLogicalSessionHolds(t *testing.T) {
+	f := newGatewayEnrollment(t, &fakeAuthorizer{tokenPrefix: "listing-token-"})
+	if _, ok := f.attachment.CompletedWorkspaceCatalogue(); ok {
+		t.Fatal("a session that never enrolled reports a completed catalogue")
+	}
+	done := f.observe(t, f.begin(t).Ref)
+	if done.Status != contract.WorkspaceEnrollmentConnected || done.Catalogue == nil {
+		t.Fatalf("observe = %+v, want connected", done)
+	}
+
+	reattached, _, err := f.attachment.runtime.AttachSession(t.Context(), "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reattached.(*Attachment).CompletedWorkspaceCatalogue()
+	if !ok || got.Ref() != done.Catalogue.Ref() || !slices.Equal(got.ToolNames(), done.Catalogue.ToolNames()) {
+		t.Fatalf("reattached catalogue = %v, %v; want ref %+v and names %v", got, ok, done.Catalogue.Ref(), done.Catalogue.ToolNames())
+	}
+
+	if err := f.attachment.ResetWorkspaceEnrollment(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.attachment.CompletedWorkspaceCatalogue(); ok {
+		t.Fatal("a reset session still reports a completed catalogue")
+	}
+	if _, ok := reattached.(*Attachment).CompletedWorkspaceCatalogue(); ok {
+		t.Fatal("a handle of a reset logical session still reports a completed catalogue")
+	}
+
+	again := f.observe(t, f.begin(t).Ref)
+	if again.Status != contract.WorkspaceEnrollmentConnected {
+		t.Fatalf("enrolling again = %+v", again)
+	}
+	if _, ok := f.attachment.CompletedWorkspaceCatalogue(); !ok {
+		t.Fatal("the re-enrolled handle reports no catalogue")
+	}
+	if _, err := f.attachment.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.attachment.CompletedWorkspaceCatalogue(); ok {
+		t.Fatal("a closed handle reports a completed catalogue")
+	}
+}
