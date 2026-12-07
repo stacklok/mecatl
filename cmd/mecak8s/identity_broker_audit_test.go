@@ -30,6 +30,7 @@ type auditLine struct {
 			ParentRecord       string `json:"parent_record"`
 			Parent             string `json:"parent_spiffe_id"`
 			Run                string `json:"run"`
+			Delegation         string `json:"delegation"`
 			RegistrationRecord string `json:"registration_record"`
 			DelegationRecord   string `json:"delegation_record"`
 			HostSessionID      string `json:"host_session_id"`
@@ -56,6 +57,9 @@ type auditLine struct {
 		Mismatch    string `json:"mismatch"`
 		Cause       string `json:"cause"`
 		Provenance  string `json:"provenance"`
+		// Ceiling is a tool decision's: the ceiling the call was checked
+		// against.
+		Ceiling string `json:"ceiling"`
 		// GrantRecord and RevokeRecord are a revocation's: the grant it
 		// ended, and the revocation that dropped it before a deletion.
 		GrantRecord  string `json:"grant_record"`

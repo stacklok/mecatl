@@ -29,6 +29,9 @@ type offeredTools struct {
 	inner    port.LLMProvider
 	mu       sync.Mutex
 	requests [][]string
+	// before, when set, sees each request after it is recorded and before
+	// inner answers it; blocking in it pauses the run that sent it.
+	before func(context.Context, port.LLMRequest)
 }
 
 func (o *offeredTools) Capabilities() port.ProviderCapabilities { return o.inner.Capabilities() }
@@ -41,6 +44,9 @@ func (o *offeredTools) Stream(ctx context.Context, req port.LLMRequest) (iter.Se
 	o.mu.Lock()
 	o.requests = append(o.requests, names)
 	o.mu.Unlock()
+	if o.before != nil {
+		o.before(ctx, req)
+	}
 	return o.inner.Stream(ctx, req)
 }
 
