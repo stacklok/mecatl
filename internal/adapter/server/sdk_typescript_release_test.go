@@ -253,6 +253,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		"ReattachPlacementForBinding",
 		"ReattachPlacementInScope",
 		"ReconcileLeaseLossTombstone",
+		"RecordScheduleHorizon",
 		"RecoverNotice",
 		"RegisterHelper",
 		"RegisterResumedHelper",

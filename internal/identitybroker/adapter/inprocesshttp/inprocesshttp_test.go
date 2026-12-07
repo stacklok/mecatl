@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -76,6 +77,43 @@ func TestClientServesTheHandler(t *testing.T) {
 	case <-body.closed:
 	default:
 		t.Error("request body not closed")
+	}
+}
+
+// TestClientsHideTheCallersListener: a call made while serving a request
+// that arrived over loopback does not carry that connection's listener to
+// the handler, which would take it for its own.
+func TestClientsHideTheCallersListener(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+		srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
+		if local != nil || srv != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	admit := func(*url.URL) error { return nil }
+	for name, client := range map[string]*http.Client{
+		"buffered":  NewClient(handler, admit),
+		"streaming": NewStreamingClient(handler, admit),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8081}))
+			ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{})
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, testServed, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("Do: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Errorf("status %d: the handler saw the caller's listener", resp.StatusCode)
+			}
+		})
 	}
 }
 

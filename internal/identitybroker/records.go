@@ -677,8 +677,10 @@ func (*ScheduleRevokedRecord) record() {}
 // runs no timer: it records the end at the first of its calls after the
 // horizon that sweeps for it (an open of any session, or a call on any
 // schedule), once per grant, and not for a grant a renewal replaced, a
-// revocation dropped, or a deletion ended first. Its At can precede Horizon
-// by up to the clock skew. It is not waited for, as a close is not, and is
+// revocation dropped, or a deletion ended first; a host's scheduler calls
+// FindSchedule at each stored setup horizon, within a tick of it, so the
+// record is not left to unrelated traffic. Its At can precede Horizon by up
+// to the clock skew. It is not waited for, as a close is not, and is
 // queued again at the next sweep if the queue drops it. It is sent in order
 // with the other queued records, so before the refusal, revocation, or close
 // the end causes; a record the broker sends itself, not through the queue,

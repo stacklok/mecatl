@@ -150,6 +150,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		gwListToken   string
 		gwListSession string
 		gwEnrollment  string
+		// scheduleDigest is the digest of alice's schedule as she set it up.
+		scheduleDigest string
 
 		// auditStore is the store the reference audit collector delivers
 		// the release's records to.
@@ -329,16 +331,17 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		raw := runCmd(ctx, "kubectl", "get", "configmap", as1Release+"-identity-broker", "-n", as1Namespace,
 			"-o", `jsonpath={.data.identity-broker\.json}`)
 		var file struct {
-			IDJAGMaxLifetime        string           `json:"id_jag_max_lifetime"`
-			IDJAGLifetime           string           `json:"id_jag_lifetime"`
-			CredentialLifetime      string           `json:"credential_lifetime"`
-			ClientAssertionLifetime string           `json:"client_assertion_lifetime"`
-			ClockSkew               string           `json:"clock_skew"`
-			Gateways                []map[string]any `json:"gateways"`
+			IDJAGMaxLifetime         string           `json:"id_jag_max_lifetime"`
+			ScheduleGrantMaxLifetime string           `json:"schedule_grant_max_lifetime"`
+			IDJAGLifetime            string           `json:"id_jag_lifetime"`
+			CredentialLifetime       string           `json:"credential_lifetime"`
+			ClientAssertionLifetime  string           `json:"client_assertion_lifetime"`
+			ClockSkew                string           `json:"clock_skew"`
+			Gateways                 []map[string]any `json:"gateways"`
 		}
 		gomega.Expect(json.Unmarshal([]byte(raw), &file)).To(gomega.Succeed(), "decode the identity broker configuration file: %s", raw)
-		gomega.Expect([]string{file.IDJAGMaxLifetime, file.IDJAGLifetime, file.CredentialLifetime, file.ClientAssertionLifetime, file.ClockSkew}).
-			To(gomega.Equal([]string{"8h", "2m", "30m", "45s", "10s"}))
+		gomega.Expect([]string{file.IDJAGMaxLifetime, file.ScheduleGrantMaxLifetime, file.IDJAGLifetime, file.CredentialLifetime, file.ClientAssertionLifetime, file.ClockSkew}).
+			To(gomega.Equal([]string{"8h", "24h", "2m", "30m", "45s", "10s"}))
 		gomega.Expect(file.Gateways).To(gomega.Equal([]map[string]any{{
 			"kind": "embedded", "as2_issuer": as2Issuer, "token_endpoint": as2Issuer + "/oauth/token",
 			"resource": as2Issuer + "/mcp", "servers": []any{"calendar"},
@@ -587,9 +590,55 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		}, 30*time.Second, 2*time.Second).Should(gomega.Succeed())
 	})
 
+	// Setting a schedule up writes the broker's record of the schedule class,
+	// which the audit store specs below find in its own bucket. Its listing
+	// runs with alice's grant, after she connected the calendar.
+	ginkgo.It("schedule: sets alice's schedule up with a fresh sign-in, taking in the calendar she connected", func() {
+		ctx, cancel := shortCtx(2 * time.Minute)
+		defer cancel()
+		// Setup converts its access token, so it takes a sign-in of its own,
+		// which Dex grants from alice's browser session.
+		tok, err := clientauth.Login(ctx, clientauth.LoginConfig{Identity: identity, Presenter: gwBrowser.presenter(), HTTPClient: client, IdentityBrokerSignIn: true})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "clientauth.Login as alice for setup")
+		const name = "audit-nightly"
+		schedules := as1Resource + "/v1/schedules"
+		body, err := json.Marshal(map[string]any{"name": name, "prompt": "noop", "trigger": map[string]any{"cron": "0 0 1 1 *"}, "mutating": true})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		status, raw := as1Do(ctx, client, http.MethodPost, schedules, tok.AccessToken, body)
+		gomega.Expect(status).To(gomega.Equal(http.StatusCreated), "create the schedule: %s", formatBody(raw))
+		// Paused, so the scheduler never runs it through the mock model's
+		// script. Pausing leaves the digest as it is.
+		status, raw = as1Do(ctx, client, http.MethodPost, schedules+"/"+name+"/pause", tok.AccessToken, nil)
+		gomega.Expect(status).To(gomega.Equal(http.StatusNoContent), "pause the schedule: %s", formatBody(raw))
+
+		var read struct {
+			Schedule struct {
+				Setup as1ScheduleSetup `json:"setup"`
+			} `json:"schedule"`
+		}
+		status, raw = as1Do(ctx, client, http.MethodGet, schedules+"/"+name, tok.AccessToken, nil)
+		gomega.Expect(status).To(gomega.Equal(http.StatusOK), "read the schedule: %s", formatBody(raw))
+		gomega.Expect(json.Unmarshal(raw, &read)).To(gomega.Succeed(), "decode %s", formatBody(raw))
+		gomega.Expect(read.Schedule.Setup.State).To(gomega.Equal("not_set_up"), "read = %s", formatBody(raw))
+		gomega.Expect(read.Schedule.Setup.Digest).NotTo(gomega.BeEmpty(), "read = %s", formatBody(raw))
+
+		body, err = json.Marshal(map[string]string{"expected_digest": read.Schedule.Setup.Digest})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		status, raw = as1Do(ctx, client, http.MethodPost, schedules+"/"+name+"/setup", tok.AccessToken, body)
+		gomega.Expect(status).To(gomega.Equal(http.StatusOK), "set the schedule up: %s", formatBody(raw))
+		var setUp struct {
+			Setup as1ScheduleSetup `json:"setup"`
+		}
+		gomega.Expect(json.Unmarshal(raw, &setUp)).To(gomega.Succeed(), "decode %s", formatBody(raw))
+		gomega.Expect(setUp.Setup.State).To(gomega.Equal("set_up"), "setup = %s", formatBody(raw))
+		gomega.Expect(setUp.Setup.Digest).To(gomega.Equal(read.Schedule.Setup.Digest), "setup = %s", formatBody(raw))
+		gomega.Expect(setUp.Setup.LeftOut).To(gomega.BeEmpty(), "setup left the connected calendar out: %s", formatBody(raw))
+		scheduleDigest = setUp.Setup.Digest
+	})
+
 	// The broker's, mecak8s's, and the gateway's records now exist, and the
 	// release has not restarted, so its standard output holds them all.
-	auditStoreSpecs(func() *auditStoreFixture { return auditStore })
+	auditStoreSpecs(func() *auditStoreFixture { return auditStore }, func() string { return scheduleDigest })
 
 	ginkgo.It("gateway: refuses MCP requests at the gateway's vMCP endpoint without a gateway token, with an AS-1 token, or with a wrongly signed one", func() {
 		ctx, cancel := shortCtx(60 * time.Second)
@@ -1065,6 +1114,7 @@ func as1ReleaseValues() string {
 	return fmt.Sprintf(`identityBroker:
   settings:
     idJAGMaxLifetime: 8h
+    scheduleGrantMaxLifetime: 24h
     idJAGLifetime: 2m
     credentialLifetime: 30m
     clientAssertionLifetime: 45s
@@ -1375,6 +1425,13 @@ func as1Prompt(ctx context.Context, client *http.Client, bearer, sessionID, text
 	}
 	gomega.Expect(scanner.Err()).NotTo(gomega.HaveOccurred(), "read the prompt's event stream")
 	return results
+}
+
+// as1ScheduleSetup is the API's schedule setup status.
+type as1ScheduleSetup struct {
+	State   string   `json:"state"`
+	Digest  string   `json:"digest"`
+	LeftOut []string `json:"left_out"`
 }
 
 // as1Enrollment is the API's workspace enrollment projection.

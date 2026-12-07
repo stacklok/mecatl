@@ -1030,6 +1030,10 @@ type Config struct {
 	// on the hosted AS-1 path, so tests can move past a session's hard
 	// expiry. It is test-only; nil selects time.Now.
 	identityBrokerNow func() time.Time
+	// schedulerClock replaces the scheduler's wall clock, so tests can move
+	// the tick loop past a schedule's horizon. It is test-only; nil selects
+	// the wall clock.
+	schedulerClock port.Clock
 	// MCPBrokerTestSeam holds the bundled MCP broker's test-only settings,
 	// such as mcpbrokertest.SignInSeam. It is test-only: production leaves it
 	// zero and cannot build another.
@@ -4098,13 +4102,17 @@ func buildScheduler(cfg Config, store port.SessionStore, sessionLease port.Sessi
 		// absent — NOT a startup error.
 		return nil, nil, noop, nil
 	}
+	var clock port.Clock = wallclock.Clock{}
+	if cfg.schedulerClock != nil {
+		clock = cfg.schedulerClock
+	}
 	scfg := scheduler.Config{
 		Store:              schedStore,
 		Lease:              sessionLease, // same backend, different id — no contention
 		LeaseOwner:         leaseOwner,
 		LeaseTTL:           cfg.SessionLeaseTTL,
 		LeaseRenewInterval: cfg.SessionLeaseRenewInterval,
-		Clock:              wallclock.Clock{},
+		Clock:              clock,
 		Diagnostics:        cfg.diag(),
 		TickInterval:       cfg.SchedulerTickInterval,
 		MinInterval:        cfg.SchedulerMinInterval,
@@ -4179,6 +4187,9 @@ func startScheduler(ctx context.Context, cfg Config, store port.SessionStore, se
 	// layering rule), so it is composition-injected, mirroring Fire/
 	// DeliverFireResult. nil store = the no-reconcile path.
 	sched.SetReconcileStaleFire(makeReconcileStaleFire(svc, fireStore, store))
+	// The identity broker records a schedule grant's expiry only when called;
+	// the tick calls it at each stored setup horizon.
+	sched.SetScheduleHorizonReached(svc.RecordScheduleHorizon)
 	// Fire-result delivery: wire the composition-injected
 	// DeliverFireResult callback the scheduler invokes from fireClaimed AFTER
 	// RecordFire. It closes over the Service + the SAME durable DeliveryQueue

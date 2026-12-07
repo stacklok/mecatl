@@ -37,10 +37,12 @@ store can turn it on later), each with a default retention in compliance mode:
 - the standard bucket (`AUDIT_STANDARD_BUCKET`): your retention period.
 
 `mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
-standard bucket and can be written long after a grant's horizon, so they can
-outlive the setup record they name. Each carries the schedule's owner, the
-grant's user, and `source_jti` itself, and the expiry record the horizon
-too.
+standard bucket. The mecak8s scheduler records a grant's expiry within one
+`--scheduler-tick-interval` of its horizon. An expiry recorded later, because
+the scheduler was not running at the horizon, or a revocation after the
+horizon can outlive the setup record it names. Each carries the schedule's
+owner, the grant's user, and `source_jti` itself, and the expiry record the
+horizon too.
 
 Give the collector a credential that may only put objects into the buckets,
 and investigators one that may only read and list their versions and locks. Nothing in the

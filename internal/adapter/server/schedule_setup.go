@@ -370,6 +370,24 @@ func (s *Service) scheduleSetupStatus(ctx context.Context, sched port.Schedule) 
 	return &status
 }
 
+// RecordScheduleHorizon asks the identity broker about stored, a schedule as
+// the store holds it whose setup grant reached its horizon, so the broker,
+// which runs no timer, records the grant's expiry now. It reports whether
+// the broker answered; with no identity broker or schedule grants off there
+// is nothing to record and it reports true.
+func (s *Service) RecordScheduleHorizon(ctx context.Context, stored port.Schedule) bool {
+	broker := s.cfg.IdentityBroker
+	if broker == nil || !s.cfg.ScheduleSetup.Enabled {
+		return true
+	}
+	id := storedScheduleGrantID(stored)
+	if _, err := broker.FindSchedule(ctx, identitybroker.FindScheduleRequest{ScheduleID: id}); err != nil {
+		_ = s.identityBrokerFailure(ctx, "find schedule", id, "", err)
+		return false
+	}
+	return true
+}
+
 // scheduleSetupStatusOf derives a schedule's setup status from its stored
 // spec and held, what the identity broker holds for it, or nil when that is
 // not known. A schedule recorded as set up reads as changed_since_setup when

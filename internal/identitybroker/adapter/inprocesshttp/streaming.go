@@ -49,7 +49,7 @@ func (t streamingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return nil, err
 	}
 	ctx := req.Context()
-	handlerCtx, cancel := context.WithCancel(ctx)
+	handlerCtx, cancel := context.WithCancel(withoutListener(ctx))
 	inner := req.Clone(handlerCtx)
 	inner.RequestURI = req.URL.RequestURI()
 	inner.Host = req.URL.Host

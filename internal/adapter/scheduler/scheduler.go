@@ -223,6 +223,15 @@ type Config struct {
 	// store.RecordFire (reusing settleFireTerminalSnapshot from #388 for the
 	// session-settle).
 	ReconcileStaleFire func(ctx context.Context, sched port.Schedule)
+	// ScheduleHorizonReached is the OPTIONAL composition-injected callback the
+	// tick loop invokes once for each schedule whose setup grant reached its
+	// horizon (Spec.Setup.Horizon, not revoked), at the first tick at or after
+	// it, so the identity broker, which runs no timer, records the grant's
+	// expiry then rather than at its next unrelated call. It reports whether
+	// it handled the schedule; false retries it at the next tick. A renewal
+	// that moves the horizon makes the new horizon due in turn. nil skips the
+	// scan.
+	ScheduleHorizonReached func(ctx context.Context, sched port.Schedule) bool
 }
 
 // Defaults. The leader-lease defaults mirror the run-entry lease defaults
@@ -259,6 +268,9 @@ const (
 	// errgroup slot for longer than this. Mirrors the leader-lease acquire
 	// timeout's "bounded so a wedged backend cannot stall" discipline.
 	singletonTrialTimeout = 5 * time.Second
+	// horizonCheckTimeout bounds one ScheduleHorizonReached call, which runs
+	// on the tick goroutine, so a wedged broker cannot stall the tick loop.
+	horizonCheckTimeout = 5 * time.Second
 )
 
 // leaderStandbyBackoff is how long a non-leader (standby) replica waits
@@ -388,6 +400,13 @@ type Scheduler struct {
 	// fireMu fences the full lifetime of each schedule's admitted work. Busy
 	// names are skipped without queuing workers or consuming another slot.
 	fireMu sync.Map
+
+	// horizonsMu guards horizonsHandled: schedule name → the setup horizon
+	// ScheduleHorizonReached already handled. It is in memory only: a new
+	// leader calls once more for each reached horizon, which the broker
+	// records once regardless.
+	horizonsMu      sync.Mutex
+	horizonsHandled map[string]time.Time
 }
 
 func (s *Scheduler) fireNameMutex(name string) *sync.Mutex {
@@ -580,6 +599,17 @@ func (s *Scheduler) SetReconcileStaleFire(cb func(ctx context.Context, sched por
 		panic("scheduler: SetReconcileStaleFire after Start")
 	}
 	s.cfg.ReconcileStaleFire = cb
+}
+
+// SetScheduleHorizonReached wires the OPTIONAL composition-injected
+// ScheduleHorizonReached callback before Start. nil skips the horizon scan.
+func (s *Scheduler) SetScheduleHorizonReached(cb func(ctx context.Context, sched port.Schedule) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started.Load() {
+		panic("scheduler: SetScheduleHorizonReached after Start")
+	}
+	s.cfg.ScheduleHorizonReached = cb
 }
 
 // New constructs a Scheduler. It applies Config defaults (TTLs, intervals,
@@ -1046,7 +1076,49 @@ func (s *Scheduler) tickOnce(ctx context.Context) (batch *sync.WaitGroup) {
 	}
 	s.reconcileStaleFires(ctx, now, batch)
 	s.maybeReArmOneShots(ctx, now, batch)
+	s.checkSetupHorizons(ctx, now)
 	return
+}
+
+// checkSetupHorizons calls ScheduleHorizonReached once for each schedule
+// whose setup horizon is at or before now and was not handled yet. Handled
+// entries are kept only while the schedule still carries that horizon, so a
+// deleted, revoked, or renewed schedule drops its entry.
+func (s *Scheduler) checkSetupHorizons(ctx context.Context, now time.Time) {
+	if s.cfg.ScheduleHorizonReached == nil {
+		return
+	}
+	all, err := s.cfg.Store.List(ctx)
+	if err != nil {
+		if !errors.Is(err, port.ErrScheduleUnsupported) {
+			s.diag.Log(ctx, port.LevelWarn, "scheduler: List for setup horizons failed", "err", err.Error())
+		}
+		return
+	}
+	s.horizonsMu.Lock()
+	defer s.horizonsMu.Unlock()
+	handled := make(map[string]time.Time)
+	for _, sched := range all {
+		setup := sched.Spec.Setup
+		if setup.Revoked || setup.Horizon.IsZero() || now.Before(setup.Horizon) {
+			continue
+		}
+		name := sched.Spec.Name
+		if h, ok := s.horizonsHandled[name]; ok && h.Equal(setup.Horizon) {
+			handled[name] = h
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		callCtx, cancel := context.WithTimeout(ctx, horizonCheckTimeout)
+		ok := s.cfg.ScheduleHorizonReached(callCtx, sched)
+		cancel()
+		if ok {
+			handled[name] = setup.Horizon
+		}
+	}
+	s.horizonsHandled = handled
 }
 
 func (s *Scheduler) loadDueSchedule(ctx context.Context, name string, now time.Time) (port.Schedule, bool) {
