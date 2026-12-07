@@ -493676,6 +493676,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796670828252,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ad5261758b1dcc73edcf80dc719e5dc16a4e19e7",
+          "message": "test(identitybroker): read setup's open record by outcome, not position (#3172)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T17:48:33-05:00",
+          "tree_id": "523db88a0208183646e4480453315f0d5bac4ee6",
+          "url": "https://github.com/stacklok/mecatl/commit/ad5261758b1dcc73edcf80dc719e5dc16a4e19e7"
+        },
+        "date": 1796684443278,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12908,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -642028,6 +642067,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796684437910,
+  "lastUpdate": 1796684444350,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
