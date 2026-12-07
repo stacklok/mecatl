@@ -354,6 +354,19 @@ type WorkspaceEnrollmentAttachment interface {
 	CancelWorkspaceEnrollment(context.Context, WorkspaceEnrollmentRef) (WorkspaceEnrollmentResult, error)
 }
 
+// CompletedEnrollmentAttachment is implemented by an Attachment that can report
+// the completed workspace enrollment its logical session holds. An attachment
+// opened for a session whose enrollment completed is already carrying that
+// frozen catalogue, so the host can rebuild the session's engine over it
+// without enrolling again. Attachments of a broker that cannot report it do
+// not implement the interface, and the host restores nothing.
+type CompletedEnrollmentAttachment interface {
+	// CompletedWorkspaceCatalogue returns the frozen catalogue of the logical
+	// session's completed enrollment, or false when none is installed on this
+	// attachment: never completed, reset, or the handle is closed.
+	CompletedWorkspaceCatalogue() (WorkspaceCatalogue, bool)
+}
+
 // Service attaches consumers to broker state keyed by the stable mecatl session
 // identity. AttachSession does not transfer ownership: multiple process-local
 // session handles may refer to the same logical state. DeleteSession, unlike Close,

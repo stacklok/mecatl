@@ -50,6 +50,9 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	// broker presents again on any observation.
 	var presentURL string
 	if !exists {
+		if projection, handled, err := s.connectCompleted(ctx, sess, enroller, &release); handled {
+			return projection, err
+		}
 		begun, observeNow, err := s.beginWorkspaceEnrollment(ctx, id, sess, enroller)
 		if err != nil || !observeNow {
 			return begun, err
@@ -80,11 +83,12 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 	release()
 	release = func() {}
 	sel := ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}
-	_, err = s.buildAndRegisterSessionEngineWithBrokerTools(ctx, sess, sel, profileForSession(sess), sess.Mode, true, exactTools, toolNames, true)
+	se, err := s.buildAndRegisterSessionEngineWithBrokerTools(ctx, sess, sel, profileForSession(sess), sess.Mode, true, exactTools, toolNames, true)
 	if err != nil {
 		s.withdrawBrokerEngine(sess.ID)
 		var collision *WorkspaceEnrollmentCollisionError
 		if errors.As(err, &collision) {
+			s.resetBrokerEnrollmentDetached(ctx, enroller)
 			if _, settleErr := s.settleTerminalWorkspaceEnrollment(ctx, sess, brokercontract.WorkspaceEnrollmentFailed); settleErr != nil {
 				return WorkspaceEnrollmentProjection{}, settleErr
 			}
@@ -92,8 +96,10 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 		}
 		return WorkspaceEnrollmentProjection{}, err
 	}
+	s.setEngineCompletedRef(sess.ID, se, result.Ref)
 	if err := sess.CompleteWorkspaceEnrollment(pending, toolNames); err != nil {
 		s.withdrawBrokerEngine(sess.ID)
+		s.resetBrokerEnrollmentDetached(ctx, enroller)
 		if _, settleErr := s.settleTerminalWorkspaceEnrollment(ctx, sess, brokercontract.WorkspaceEnrollmentFailed); settleErr != nil {
 			return WorkspaceEnrollmentProjection{}, settleErr
 		}
@@ -104,6 +110,77 @@ func (s *Service) connectWorkspaceServicesLocked(ctx context.Context, id session
 		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: persist workspace enrollment completion", ErrInternal)
 	}
 	return WorkspaceEnrollmentProjection{Ref: result.Ref, Status: result.Status}, nil
+}
+
+// connectCompleted answers a connect for a session with no messages whose
+// broker already holds its completed catalogue: nothing has run, so there is
+// nothing to refresh, and it is connected once the engine carries that
+// catalogue. With messages, connect re-enrolls on purpose (/mcp-refresh).
+// handled reports that the connect is answered. When the engine lacks the tools
+// (none registered, or a restore that hit a collision), it is built over the
+// catalogue here, so a collision surfaces instead of hiding behind "connected".
+// release is the caller's brokerMu release, called before the build.
+func (s *Service) connectCompleted(ctx context.Context, sess *session.Session, enroller brokercontract.WorkspaceEnrollmentAttachment, release *func()) (WorkspaceEnrollmentProjection, bool, error) {
+	completed, done := completedEnrollmentCatalogue(sess, enroller)
+	if !done {
+		return WorkspaceEnrollmentProjection{}, false, nil
+	}
+	connected := WorkspaceEnrollmentProjection{Ref: completed.Ref(), Status: brokercontract.WorkspaceEnrollmentConnected}
+	if s.engineHasCompleted(sess.ID, completed.Ref()) {
+		return connected, true, nil
+	}
+	(*release)()
+	*release = func() {}
+	if err := s.rebuildOverCompleted(ctx, sess, completed); err != nil {
+		return WorkspaceEnrollmentProjection{}, true, err
+	}
+	return connected, true, nil
+}
+
+// completedEnrollmentCatalogue is the completed enrollment catalogue enroller
+// holds for sess, when sess has no messages and the catalogue's tool names
+// equal the session's recorded broker keys, the rule rehydration restores by.
+func completedEnrollmentCatalogue(sess *session.Session, enroller brokercontract.WorkspaceEnrollmentAttachment) (brokercontract.WorkspaceCatalogue, bool) {
+	if len(sess.Conversation.Messages) != 0 {
+		return nil, false
+	}
+	reporter, ok := enroller.(brokercontract.CompletedEnrollmentAttachment)
+	if !ok {
+		return nil, false
+	}
+	catalogue, completed := reporter.CompletedWorkspaceCatalogue()
+	if !completed || !catalogue.Valid() {
+		return nil, false
+	}
+	recorded, present := sess.WorkspaceEnrollmentBrokerKeys()
+	if !present || !sameWorkspaceEnrollmentToolKeys(catalogue.ToolNames(), recorded) {
+		return nil, false
+	}
+	return catalogue, true
+}
+
+// engineHasCompleted reports whether the engine registered for id was built
+// with the completed enrollment ref.
+func (s *Service) engineHasCompleted(id session.SessionID, ref brokercontract.WorkspaceEnrollmentRef) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	se, ok := s.sessionEngines[id]
+	return ok && se.completedRef == ref
+}
+
+// rebuildOverCompleted replaces sess's engine with one built over the completed
+// catalogue the broker holds. A tool-name collision withdraws the engine and
+// is returned, as completing an enrollment reports it. The caller holds no
+// brokerMu.
+func (s *Service) rebuildOverCompleted(ctx context.Context, sess *session.Session, completed brokercontract.WorkspaceCatalogue) error {
+	sel := ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}
+	se, err := s.buildAndRegisterSessionEngineWithBrokerTools(ctx, sess, sel, profileForSession(sess), sess.Mode, true, completed.Tools(), completed.ToolNames(), true)
+	if err != nil {
+		s.withdrawBrokerEngine(sess.ID)
+		return err
+	}
+	s.setEngineCompletedRef(sess.ID, se, completed.Ref())
+	return nil
 }
 
 // presentAgain is the browser address of the pending enrollment ref, when
@@ -221,6 +298,7 @@ func (s *Service) cancelWorkspaceEnrollmentLocked(ctx context.Context, id sessio
 			// aggregate's own pending record must still be cleared, or this
 			// session stays wedged behind a cancel that can never succeed on the
 			// broker side again.
+			s.resetCompletedEnrollment(ctx, enroller, expectedRef)
 			return s.settleTerminalWorkspaceEnrollment(ctx, sess, brokercontract.WorkspaceEnrollmentCancelled)
 		}
 		return WorkspaceEnrollmentProjection{}, fmt.Errorf("%w: cancel workspace enrollment", ErrFailedPrecondition)
@@ -268,10 +346,26 @@ const (
 	enrollmentCancel
 )
 
-// begins reports whether step begins an enrollment for sess.
-func (step enrollmentStep) begins(sess *session.Session) bool {
-	_, pending := sess.PendingWorkspaceEnrollment()
-	return step == enrollmentRetry || step == enrollmentConnect && !pending
+// begins reports whether step begins an enrollment for sess. A pending record
+// this process cannot observe counts as none: with no live local attachment
+// for sess, or one whose binding differs from the session's, the broker
+// incarnation that issued it is gone, and the rebind below clears it, so the
+// connect begins a new one. That is decided here, before anything is saved,
+// because the identity broker session must open ahead of the rebind's save.
+func (s *Service) begins(step enrollmentStep, sess *session.Session) bool {
+	if step == enrollmentRetry {
+		return true
+	}
+	if step != enrollmentConnect {
+		return false
+	}
+	if _, pending := sess.PendingWorkspaceEnrollment(); !pending {
+		return true
+	}
+	s.mu.Lock()
+	live := s.brokerAttachments[sess.ID]
+	s.mu.Unlock()
+	return live == nil || live.Binding() != sess.ExternalBinding
 }
 
 func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.SessionID, step enrollmentStep) (*session.Session, brokercontract.WorkspaceEnrollmentAttachment, func(), error) {
@@ -289,7 +383,7 @@ func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.Sess
 	// registered in its broker session, so one that begins opens it, before
 	// anything is saved (requireEarlierOpen): a retry's cancel saves first.
 	// Observing or cancelling needs no broker.
-	if s.cfg.IdentityBrokerListings && step.begins(sess) {
+	if s.cfg.IdentityBrokerListings && s.begins(step, sess) {
 		if err := s.openIdentityBrokerSession(ctx, sess); err != nil {
 			return nil, nil, nil, err
 		}
@@ -309,23 +403,39 @@ func (s *Service) workspaceEnrollmentTarget(ctx context.Context, id session.Sess
 		return nil, nil, nil, fmt.Errorf("%w: session has an active run", ErrFailedPrecondition)
 	}
 	brokerUnlock := s.brokerMu.lock(id)
-	local, err := s.openBrokerAttachment(ctx, id, sess.ExternalBinding, true)
+	local, err := s.attachForEnrollment(ctx, sess)
+	if err != nil {
+		brokerUnlock()
+		return sess, nil, nil, err
+	}
+	return sess, local.attachment, brokerUnlock, nil
+}
+
+// attachForEnrollment opens sess's broker attachment for an enrollment control
+// and records it as live in this process, as the rebind does: with it recorded,
+// a pending enrollment is seen as live on the next poll. The caller holds
+// brokerMu.
+func (s *Service) attachForEnrollment(ctx context.Context, sess *session.Session) (*localBrokerAttachment, error) {
+	local, err := s.openBrokerAttachment(ctx, sess.ID, sess.ExternalBinding, true)
 	if err != nil {
 		if !errors.Is(err, ErrBrokerBindingMismatch) {
-			brokerUnlock()
-			return sess, nil, nil, err
+			return nil, err
 		}
 		// This seam is reached only from an explicit refresh:
 		// a binding lost to broker-process restart can never match again, so
 		// adopt a fresh live attachment rather than strand the session behind it.
 		// Ordinary run rehydration never calls rebind — a restored session with a
 		// mismatched binding simply builds its engine without broker tools.
-		if local, err = s.rebindBrokerAttachment(ctx, sess); err != nil {
-			brokerUnlock()
-			return sess, nil, nil, err
-		}
+		return s.rebindBrokerAttachment(ctx, sess)
 	}
-	return sess, local.attachment, brokerUnlock, nil
+	commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
+	commitErr := s.commitBrokerAttachment(commitCtx, sess.ID, local)
+	cancelCommit()
+	if commitErr != nil {
+		s.rollbackBrokerAttachment(context.Background(), local)
+		return nil, fmt.Errorf("%w: %v", ErrInternal, commitErr)
+	}
+	return local, nil
 }
 
 // withdrawBrokerEngine removes only the broker-bearing session engine. It is
@@ -342,6 +452,37 @@ func (s *Service) withdrawBrokerEngine(id session.SessionID) {
 		}
 	}
 }
+
+// resetBrokerEnrollmentDetached withdraws the completed catalogue the broker
+// kept for an enrollment the server settled as failed. Left in place, the
+// broker refuses a new begin as already completed. A failed save of the
+// completion does not use it: the pending record is still stored, and the
+// catalogue lets the next connect observe the same enrollment again and finish
+// without a new consent. A failure is logged; the caller's error stands.
+func (s *Service) resetBrokerEnrollmentDetached(ctx context.Context, enroller brokercontract.WorkspaceEnrollmentAttachment) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
+	defer cancel()
+	if err := enroller.ResetWorkspaceEnrollment(cleanupCtx); err != nil {
+		s.cfg.Diagnostics.Log(context.Background(), port.LevelWarn, "workspace enrollment reset after a failed completion failed")
+	}
+}
+
+// resetCompletedEnrollment resets the broker when its completed enrollment is
+// ref. A broker that published ref's catalogue has dropped the transaction, so
+// a cancel of ref finds nothing to cancel; but the catalogue stays, and after
+// the session settles ref as cancelled it would block a new begin, or be
+// restored on a later reload. It runs under the same brokerMu hold as the
+// cancel, like the reset before a re-enrollment.
+func (s *Service) resetCompletedEnrollment(ctx context.Context, enroller brokercontract.WorkspaceEnrollmentAttachment, ref brokercontract.WorkspaceEnrollmentRef) {
+	reporter, ok := enroller.(brokercontract.CompletedEnrollmentAttachment)
+	if !ok {
+		return
+	}
+	if catalogue, completed := reporter.CompletedWorkspaceCatalogue(); completed && catalogue.Valid() && sameWorkspaceEnrollmentRef(catalogue.Ref(), ref) {
+		s.resetBrokerEnrollmentDetached(ctx, enroller)
+	}
+}
+
 func cancelWorkspaceEnrollmentDetached(ctx context.Context, enroller brokercontract.WorkspaceEnrollmentAttachment, ref brokercontract.WorkspaceEnrollmentRef) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
 	defer cancel()

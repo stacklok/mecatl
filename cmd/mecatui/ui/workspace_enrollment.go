@@ -16,6 +16,9 @@ import (
 // connectAction is the workspace-enrollment action used by /tools-connect.
 const connectAction = "connect"
 
+// checkAction is the background observation of a pending enrollment.
+const checkAction = "check"
+
 const workspaceEnrollmentPollInterval = 3 * time.Second
 
 // workspaceEnrollmentTimeout bounds each cooperative unary enrollment action.
@@ -43,7 +46,7 @@ func (m Model) applyWorkspaceEnrollmentPollTick(msg workspaceEnrollmentPollTickM
 		return m, nil
 	}
 	m.enrollment.busy = true
-	return m.startWorkspaceEnrollmentControl("check")
+	return m.startWorkspaceEnrollmentControl(checkAction)
 }
 
 // workspaceEnrollmentState is distinct from permission approval and per-tool MCP
@@ -113,7 +116,7 @@ func (m Model) applyWorkspaceEnrollmentPresentation(msg workspaceEnrollmentPrese
 	}
 	m.enrollment.presentationDelivered = true
 	m.enrollment.err = ""
-	m.workspaceEnrollmentNotice = "waiting for browser consent — you'll be notified when connected"
+	m.workspaceEnrollmentNotice = m.waitingForEnrollmentNotice()
 	return m, workspaceEnrollmentPollTickCmd(msg.sessionID, msg.enrollmentID, msg.gen)
 }
 
@@ -122,7 +125,7 @@ func workspaceEnrollmentCmd(ctx context.Context, control client.WorkspaceEnrollm
 		var result client.WorkspaceEnrollment
 		var err error
 		switch action {
-		case connectCommand, "check":
+		case connectCommand, checkAction:
 			result, err = control.ConnectWorkspaceServices(ctx, sessionID)
 		case "retry":
 			result, err = control.RetryWorkspaceEnrollment(ctx, sessionID, enrollmentID)
@@ -186,7 +189,7 @@ func (m Model) runToolsConnect() (tea.Model, tea.Cmd) {
 	case m.enrollment.ID != "" && m.enrollment.err != "":
 		action = "retry"
 	case m.enrollment.ID != "":
-		action = "check"
+		action = checkAction
 	}
 	m.enrollment.busy = true
 	m.enrollment.err = ""
@@ -227,7 +230,19 @@ func (m Model) applyWorkspaceEnrollment(msg workspaceEnrollmentMsg) (tea.Model, 
 	} else {
 		current = current && msg.targetEnrollmentID != "" && msg.targetEnrollmentID == m.enrollment.ID
 	}
-	if !current || msg.err == nil && msg.action != connectAction && msg.result.ID != msg.targetEnrollmentID {
+	if !current {
+		return m, nil
+	}
+	// A reply naming another enrollment than the one asked about is the server
+	// answering with a replacement it began, for example after a restart.
+	replacement := msg.err == nil && msg.action != connectAction && msg.result.ID != msg.targetEnrollmentID
+	if replacement && (msg.action == "cancel" || msg.result.ID == "") {
+		// Nothing is adopted, but the reply is current, so the control is done.
+		m.enrollment.busy = false
+		if m.enrollment.controlCancel != nil {
+			m.enrollment.controlCancel()
+			m.enrollment.controlCancel = nil
+		}
 		return m, nil
 	}
 	m.enrollment.busy = false
@@ -255,18 +270,26 @@ func (m Model) applyWorkspaceEnrollment(msg workspaceEnrollmentMsg) (tea.Model, 
 			m.enrollment = workspaceEnrollmentState{Status: client.WorkspaceEnrollmentFailed, controlGen: m.enrollment.controlGen}
 			m.workspaceEnrollmentNotice = notice
 			m.statusMsg = statusMsg
+			m.releaseHeldEnrollmentPrompt()
 			return m, nil
 		default:
 			m.enrollment.err = oneLine(terminaltext.Sanitize(msg.err.Error()))
 			m.workspaceEnrollmentNotice = m.enrollment.err
-			if msg.action == "check" && m.enrollment.Status == client.WorkspaceEnrollmentPending && m.enrollment.presentationDelivered {
+			if msg.action == checkAction && m.enrollment.Status == client.WorkspaceEnrollmentPending && m.enrollment.presentationDelivered {
 				return m, workspaceEnrollmentPollTickCmd(m.sessionID, m.enrollment.ID, m.enrollment.controlGen)
 			}
 			return m, nil
 		}
 	}
+	if replacement && msg.action == checkAction && msg.result.Status == client.WorkspaceEnrollmentPending {
+		return m.holdReplacementEnrollment(msg.result), nil
+	}
 	// Presentation data is ephemeral: open it but never retain, render, or log it.
 	presentationURL := msg.result.PresentationURL
+	if msg.result.ID != m.enrollment.ID {
+		// Consent given for the previous enrollment does not cover this one.
+		m.enrollment.presentationDelivered = false
+	}
 	m.enrollment.ID = msg.result.ID
 	m.enrollment.Status = msg.result.Status
 	m.enrollment.RequiredServices = msg.result.RequiredServices
@@ -283,15 +306,16 @@ func (m Model) applyWorkspaceEnrollment(msg workspaceEnrollmentMsg) (tea.Model, 
 		m.enrollment = workspaceEnrollmentState{Status: msg.result.Status, controlGen: m.enrollment.controlGen}
 		m.workspaceEnrollmentNotice = notice
 		m.statusMsg = statusMsg
+		m.releaseHeldEnrollmentPrompt()
 		return m, nil
 	}
 	if m.enrollment.presentationDelivered {
-		m.workspaceEnrollmentNotice = "waiting for browser consent — you'll be notified when connected"
+		m.workspaceEnrollmentNotice = m.waitingForEnrollmentNotice()
 		return m, workspaceEnrollmentPollTickCmd(m.sessionID, m.enrollment.ID, m.enrollment.controlGen)
 	}
 	// Presentation data is available only for an interactive connect/retry, never
 	// a background observation; it is opened and immediately discarded.
-	if presentationURL != "" && msg.action != "check" && m.deps.OpenURL != nil {
+	if presentationURL != "" && msg.action != checkAction && m.deps.OpenURL != nil {
 		return m.startWorkspaceEnrollmentPresentation(presentationURL)
 	}
 	if m.deps.OpenURL == nil {
@@ -299,6 +323,24 @@ func (m Model) applyWorkspaceEnrollment(msg workspaceEnrollmentMsg) (tea.Model, 
 		m.workspaceEnrollmentNotice = m.enrollment.err
 	}
 	return m, nil
+}
+
+// holdReplacementEnrollment records a pending enrollment the server began in
+// place of the one being polled. A background poll must not open a browser, so
+// it only tells the user; the err it sets makes the next /mcp-refresh retry,
+// which opens the consent page for a fresh enrollment. A held prompt stays held.
+func (m Model) holdReplacementEnrollment(result client.WorkspaceEnrollment) Model {
+	m.enrollment.ID = result.ID
+	m.enrollment.Status = result.Status
+	m.enrollment.RequiredServices = result.RequiredServices
+	m.enrollment.presentationDelivered = false
+	notice := "workspace connection restarted — run /mcp-refresh to continue"
+	if m.promptHeldForEnrollment {
+		notice += " (your prompt is kept)"
+	}
+	m.enrollment.err = notice
+	m.workspaceEnrollmentNotice = notice
+	return m
 }
 
 // terminalWorkspaceEnrollmentNotice reports whether status is a terminal,
@@ -324,9 +366,98 @@ func terminalWorkspaceEnrollmentNotice(status client.WorkspaceEnrollmentStatus) 
 	}
 }
 
-// finalizeWorkspaceEnrollmentConnected is the shared completion path. It consumes
-// a matching recovery before resubmitting, so either a later connected response or
-// a replacement draft cannot replay the rejected prompt twice.
+// holdPromptForEnrollment takes back the prompt the server refused because
+// the workspace enrollment is still pending: its transcript block is removed
+// and its text goes into the held-prompt slot a -p prompt waits in, to be sent
+// when the enrollment connects. It reports whether the prompt is held. A
+// prompt is held only while this client tracks a pending enrollment, which
+// will release it, and only for an unmodified text prompt of this session with
+// the slot free; otherwise the caller reports the refusal as an error.
+func (m *Model) holdPromptForEnrollment(r *promptRecovery) bool {
+	if r == nil || r.sessionID != m.sessionID || r.streamGen != m.streamGen ||
+		m.enrollment.Status != client.WorkspaceEnrollmentPending || strings.TrimSpace(m.pendingInitialPrompt) != "" {
+		return false
+	}
+	m.conv.scrollback.Messages().RemoveUser(r.blockID)
+	m.pendingInitialPrompt = r.text
+	m.promptHeldForEnrollment = true
+	// The notice, not statusMsg: the run's end overwrites statusMsg.
+	m.workspaceEnrollmentNotice = heldPromptNotice
+	return true
+}
+
+// handleEnrollmentRefusal handles a run result that is the engine's refusal of
+// a prompt while the enrollment is pending: the prompt is held, or taken back
+// (resendAfterResult, the draft). It reports whether the prompt is held. Any
+// other result clears the resent mark, so a later refusal is a new one.
+func (m *Model) handleEnrollmentRefusal(msg client.ResultMsg, recovery *promptRecovery) bool {
+	refused := msg.Stop == stopError && isWorkspaceEnrollmentRejection(msg.Error)
+	resent := m.resentRefusedPrompt
+	if !refused {
+		m.resentRefusedPrompt = false
+		return false
+	}
+	if m.holdPromptForEnrollment(recovery) {
+		return true
+	}
+	m.resendAfterResult = m.takeBackRefusedPrompt(recovery, resent)
+	return false
+}
+
+// takeBackRefusedPrompt handles the enrollment refusal of a prompt that is not
+// held: the enrollment is no longer pending here (a poll's connected reply
+// landed first) or nothing tracks it. The prompt's transcript block is removed.
+// When the enrollment is connected, and this prompt was not already sent again,
+// its text is returned to be sent once; otherwise it goes back to the draft
+// when the draft is empty, so the prompt is never lost.
+func (m *Model) takeBackRefusedPrompt(r *promptRecovery, alreadyResent bool) string {
+	if r == nil || r.sessionID != m.sessionID || r.streamGen != m.streamGen {
+		return ""
+	}
+	m.conv.scrollback.Messages().RemoveUser(r.blockID)
+	if m.enrollment.Status == client.WorkspaceEnrollmentConnected && !alreadyResent {
+		return r.text
+	}
+	if strings.TrimSpace(m.prompt.Value()) == "" {
+		m.prompt.Rewrite(r.text)
+	} else {
+		// A draft typed since is the newer composition; the prompt is reported,
+		// never dropped.
+		m.conv.addError("prompt not sent, workspace tools are not connected: " + oneLine(terminaltext.Sanitize(r.text)))
+	}
+	return ""
+}
+
+// waitingForEnrollmentNotice is the ambient notice while a pending enrollment
+// is observed; a held prompt keeps its own wording.
+func (m Model) waitingForEnrollmentNotice() string {
+	if m.promptHeldForEnrollment {
+		return heldPromptNotice
+	}
+	return "waiting for browser consent — you'll be notified when connected"
+}
+
+const heldPromptNotice = "waiting for workspace tools to connect — your prompt will be sent when they are"
+
+// releaseHeldEnrollmentPrompt returns a prompt held for the enrollment to the
+// draft when the enrollment ends without connecting, so cancelling it never
+// sends the prompt and never loses it. A draft typed since is kept; the held
+// text is then reported, not dropped silently.
+func (m *Model) releaseHeldEnrollmentPrompt() {
+	if !m.promptHeldForEnrollment {
+		return
+	}
+	held := m.pendingInitialPrompt
+	m.pendingInitialPrompt, m.promptHeldForEnrollment = "", false
+	if strings.TrimSpace(m.prompt.Value()) == "" {
+		m.prompt.Rewrite(held)
+		return
+	}
+	m.conv.addError("prompt not sent, workspace tools did not connect: " + oneLine(terminaltext.Sanitize(held)))
+}
+
+// finalizeWorkspaceEnrollmentConnected is the shared completion path. It sends
+// the held prompt, if any, so it is sent exactly once.
 func (m Model) finalizeWorkspaceEnrollmentConnected() (tea.Model, tea.Cmd) {
 	if m.enrollment.controlCancel != nil {
 		m.enrollment.controlCancel()
@@ -339,22 +470,36 @@ func (m Model) finalizeWorkspaceEnrollmentConnected() (tea.Model, tea.Cmd) {
 	focusCmd := m.prompt.Focus()
 	m.statusMsg = "workspace tools connected"
 	cmd := tea.Batch(focusCmd, (&m).armLiveFeed())
-	if r := m.promptRecovery; r != nil {
-		// The recovered draft must still be the source-session draft. A changed
-		// textarea is a replacement composition and is deliberately never replayed.
-		m.promptRecovery = nil
-		if r.autoReplay && r.sessionID == m.sessionID && strings.TrimSpace(m.prompt.Value()) == r.text {
-			mm, submitCmd := m.submitPrompt()
-			return mm, tea.Batch(cmd, submitCmd)
-		}
-	}
 	if p := strings.TrimSpace(m.pendingInitialPrompt); p != "" {
-		m.pendingInitialPrompt = ""
+		held := m.promptHeldForEnrollment
+		m.pendingInitialPrompt, m.promptHeldForEnrollment = "", false
+		if held && (m.phase != phaseIdle || m.clearPending != nil) {
+			// The user sent a newer prompt while this one waited, or is
+			// clearing the session. Sending now would open a second stream over
+			// the live run, or into a session about to be replaced.
+			m.returnHeldPrompt(p, "prompt not sent, the session is busy: ")
+			return m, cmd
+		}
+		if held && strings.TrimSpace(m.prompt.Value()) != "" {
+			// A draft typed while waiting is the user's newer composition.
+			m.conv.addError("prompt not sent, you started another draft: " + oneLine(terminaltext.Sanitize(p)))
+			return m, cmd
+		}
 		m.prompt.Rewrite(p)
 		mm, submitCmd := m.submitPrompt()
 		return mm, tea.Batch(cmd, submitCmd)
 	}
 	return m, cmd
+}
+
+// returnHeldPrompt puts text back in an empty draft, or reports it with the
+// given prefix when a newer draft exists, so it is never lost.
+func (m *Model) returnHeldPrompt(text, reportPrefix string) {
+	if strings.TrimSpace(m.prompt.Value()) == "" {
+		m.prompt.Rewrite(text)
+		return
+	}
+	m.conv.addError(reportPrefix + oneLine(terminaltext.Sanitize(text)))
 }
 
 // friendlyWorkspaceEnrollmentRejection replaces the one pre-prompt server gate
@@ -373,6 +518,11 @@ func isWorkspaceEnrollmentCollision(raw string) bool {
 		strings.Contains(raw, "correct the broker configuration and retry")
 }
 
+// workspaceEnrollmentPendingMarker is the text of the engine's refusal of a
+// prompt while the session's workspace enrollment is pending. The ui package
+// cannot import the engine; a server test pins this text against a real run.
+const workspaceEnrollmentPendingMarker = "while workspace enrollment is pending"
+
 func isWorkspaceEnrollmentRejection(raw string) bool {
-	return strings.Contains(raw, "workspace services must be connected before prompting")
+	return strings.Contains(raw, workspaceEnrollmentPendingMarker)
 }

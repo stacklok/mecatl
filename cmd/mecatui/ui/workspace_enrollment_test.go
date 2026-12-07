@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/scrollback"
 )
 
 func TestWorkspaceEnrollmentIsNonBlocking(t *testing.T) {
@@ -101,7 +102,7 @@ func TestWorkspaceEnrollmentUserCopy(t *testing.T) {
 	if terminal, _, got := terminalWorkspaceEnrollmentNotice(client.WorkspaceEnrollmentDenied); !terminal || !strings.Contains(got, "declined") || !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("denied notice = terminal:%t copy:%q", terminal, got)
 	}
-	if got := friendlyWorkspaceEnrollmentRejection("workspace services must be connected before prompting"); !strings.Contains(got, "enable protected tools") || !strings.Contains(got, "/mcp-refresh") {
+	if got := friendlyWorkspaceEnrollmentRejection(enginePendingRefusal); !strings.Contains(got, "enable protected tools") || !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("rejection = %q", got)
 	}
 	for _, phrase := range []string{"timed out", "uncertain", "/clear", "/mcp-refresh"} {
@@ -161,33 +162,208 @@ func TestWorkspaceEnrollmentConnectedRechecksAndResubmitsOnce(t *testing.T) {
 	}
 }
 
-func TestWorkspaceEnrollmentRejectionAutoResubmits(t *testing.T) {
+// enginePendingRefusal is the engine's refusal of a prompt while the workspace
+// enrollment is pending, as a run result carries it. internal/adapter/server's
+// TestPromptWhileEnrollmentIsPendingIsRefusedWithTheTextTheTUIMatches pins the
+// text against a real run.
+const enginePendingRefusal = "agent: record user prompt: session: illegal transition: RecordUserPrompt while workspace enrollment is pending"
+
+// submitWhilePending submits text in a session whose enrollment this client
+// tracks as pending, and delivers the engine's refusal as the run result.
+func submitWhilePending(t *testing.T, text string) (Model, *fakeSender) {
+	t.Helper()
 	m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
-	m = typeText(t, m, "list PRs")
+	m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending}
+	m = typeText(t, m, text)
 	mm, _ := m.submitPrompt()
 	m = mm.(Model)
-	if m.promptRecovery == nil || m.promptRecovery.text != "list PRs" || m.promptRecovery.autoReplay {
-		t.Fatalf("initial recovery = %#v", m.promptRecovery)
-	}
+	mm, _ = m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	return mm.(Model), send
+}
 
-	mm, _ = m.Update(client.StreamErrMsg{Err: errors.New("rpc error: code = FailedPrecondition desc = workspace services must be connected before prompting")})
-	m = mm.(Model)
-	if m.promptRecovery == nil || !m.promptRecovery.autoReplay || m.prompt.Value() != "list PRs" {
-		t.Fatalf("rejection recovery = %#v, draft=%q", m.promptRecovery, m.prompt.Value())
-	}
-
-	m.enrollment.ID = "bundle-1"
+func connectedEnrollment(m Model) (Model, tea.Cmd) {
 	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
 		action: "check", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
 		result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentConnected},
 	})
-	m = mm.(Model)
-	if cmd == nil || m.pendingInitialPrompt != "" {
-		t.Fatalf("connected completion did not consume rejected prompt: cmd=%v pending=%q", cmd != nil, m.pendingInitialPrompt)
+	return mm.(Model), cmd
+}
+
+func TestPromptRefusedWhilePendingIsHeldAndSentOnConnect(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	if got := m.pendingInitialPrompt; got != "list PRs" || !m.promptHeldForEnrollment {
+		t.Fatalf("held prompt = %q (held %t)", got, m.promptHeldForEnrollment)
 	}
+	if !strings.Contains(m.workspaceEnrollmentNotice, "waiting for workspace tools to connect") {
+		t.Fatalf("notice = %q", m.workspaceEnrollmentNotice)
+	}
+	for _, block := range m.conv.testBlocks() {
+		if got := testCardText(block); strings.Contains(got, "illegal transition") || strings.Contains(got, "list PRs") {
+			t.Fatalf("transcript still shows the refused prompt or the raw engine error: %q", got)
+		}
+	}
+
+	m, cmd := connectedEnrollment(m)
+	runBatchLeaves(cmd)
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("held prompt not consumed: %q", m.pendingInitialPrompt)
+	}
+	if got := promptTexts(send); len(got) != 1 || got[0] != "list PRs" {
+		t.Fatalf("sent prompts = %v, want the held prompt once", got)
+	}
+}
+
+func TestHeldPromptIsReleasedToTheDraftWhenTheEnrollmentIsCancelled(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+		action: "cancel", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
+		result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentCancelled},
+	})
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("cancel kept the held prompt: %q", m.pendingInitialPrompt)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the released prompt", got)
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("cancel sent the prompt: %v", got)
+	}
+}
+
+func TestHeldPromptDoesNotOverwriteANewerDraft(t *testing.T) {
+	m, send := submitWhilePending(t, "original")
+	m.prompt.Rewrite("newer draft")
+	m, cmd := connectedEnrollment(m)
+	runBatchLeaves(cmd)
+	if got := m.prompt.Value(); got != "newer draft" {
+		t.Fatalf("draft = %q", got)
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("a held prompt replaced the draft and was sent: %v", got)
+	}
+	blocks := m.conv.testBlocks()
+	if got := testCardText(blocks[len(blocks)-1]); !strings.Contains(got, "prompt not sent") || !strings.Contains(got, "original") {
+		t.Fatalf("error block = %q, want the held text reported", got)
+	}
+}
+
+func TestPromptRefusedWithoutATrackedEnrollmentIsReportedNotHeld(t *testing.T) {
+	m, _ := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+	m = typeText(t, m, "list PRs")
+	mm, _ := m.submitPrompt()
+	m = mm.(Model)
+	mm, _ = m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	m = mm.(Model)
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("held a prompt nothing would release: %q", m.pendingInitialPrompt)
+	}
+	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/mcp-refresh") {
+		t.Fatalf("error block = %q, want the /mcp-refresh hint", got)
+	}
+}
+
+// The poll's connected reply can land before the refused run's result.
+func TestRefusalAfterTheEnrollmentConnectedSendsThePromptOnce(t *testing.T) {
+	m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+	m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending}
+	m = typeText(t, m, "list PRs")
+	mm, _ := m.submitPrompt()
+	m = mm.(Model)
+	m, cmd := connectedEnrollment(m)
+	runBatchLeaves(cmd)
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("sent before the refusal: %v", got)
+	}
+
+	mm, cmd = m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	m = mm.(Model)
 	runBatchLeaves(cmd)
 	if got := promptTexts(send); len(got) != 1 || got[0] != "list PRs" {
-		t.Fatalf("sent prompts = %v, want one resubmission", got)
+		t.Fatalf("sent prompts = %v, want the prompt once", got)
+	}
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("a held prompt is left: %q", m.pendingInitialPrompt)
+	}
+
+	// A second refusal of the resent prompt is reported and the prompt kept in
+	// the draft, not sent again.
+	mm, cmd = m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if got := promptTexts(send); len(got) != 1 {
+		t.Fatalf("a second refusal sent again: %v", got)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the prompt kept", got)
+	}
+}
+
+func TestHeldPromptNoticeSurvivesTheNextPoll(t *testing.T) {
+	m, _ := submitWhilePending(t, "list PRs")
+	m.enrollment.presentationDelivered = true
+	mm, _ := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+		action: "check", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
+		result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending},
+	})
+	m = mm.(Model)
+	if !strings.Contains(m.workspaceEnrollmentNotice, "waiting for workspace tools to connect") {
+		t.Fatalf("notice = %q, want the held-prompt wording", m.workspaceEnrollmentNotice)
+	}
+}
+
+// A refusal that cannot be held or resent never drops the prompt, even with a
+// newer draft in the textarea.
+func TestRefusedPromptIsReportedWhenANewerDraftExists(t *testing.T) {
+	m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+	m = typeText(t, m, "original prompt")
+	mm, _ := m.submitPrompt()
+	m = mm.(Model)
+	m.prompt.Rewrite("newer draft")
+	mm, cmd := m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if got := m.prompt.Value(); got != "newer draft" {
+		t.Fatalf("draft = %q", got)
+	}
+	found := false
+	for _, block := range m.conv.testBlocks() {
+		if strings.Contains(testCardText(block), "original prompt") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the refused prompt's text is nowhere in the transcript")
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("sent: %v", got)
+	}
+}
+
+// A /models fork switch rebinds through SessionReadyMsg without a reset: the
+// prompt held for the old session's enrollment must not be sent to the new one.
+func TestHeldPromptIsNotSentToASwitchedSession(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	mm, cmd := m.Update(client.SessionReadyMsg{SessionID: "sess-forked-0002", Capabilities: client.Capabilities{}})
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("held prompt survived the switch: %q", m.pendingInitialPrompt)
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("the old session's held prompt was sent to the successor: %v", got)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the released prompt", got)
+	}
+}
+
+func TestHeldPromptIsDroppedOnSessionReset(t *testing.T) {
+	m, _ := submitWhilePending(t, "original")
+	m = m.resetSession()
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("reset kept the held prompt: %q", m.pendingInitialPrompt)
 	}
 }
 
@@ -210,59 +386,12 @@ func TestPromptTransportFailureRestoresDraftWithoutReplay(t *testing.T) {
 	}
 }
 
-func TestWorkspaceEnrollmentRecoveryDoesNotCrossReplacementDraft(t *testing.T) {
-	m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
-	m = typeText(t, m, "original")
-	mm, _ := m.submitPrompt()
-	m = mm.(Model)
-	mm, _ = m.Update(client.StreamErrMsg{Err: errors.New("workspace services must be connected before prompting")})
-	m = mm.(Model)
-	m.prompt.Rewrite("replacement")
-	m.enrollment.ID = "bundle-1"
-
-	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
-		action: "check", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
-		result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentConnected},
-	})
-	m = mm.(Model)
-	runBatchLeaves(cmd)
-	if got := m.prompt.Value(); got != "replacement" {
-		t.Fatalf("replacement draft = %q", got)
-	}
-	if got := promptTexts(send); len(got) != 0 {
-		t.Fatalf("replacement draft was replayed: %v", got)
-	}
-}
-
-func TestPromptRecoveryIsClearedOnSessionReset(t *testing.T) {
-	m, _ := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
-	m = typeText(t, m, "original")
-	mm, _ := m.submitPrompt()
-	m = mm.(Model)
-	mm, _ = m.Update(client.StreamErrMsg{Err: errors.New("workspace services must be connected before prompting")})
-	m = mm.(Model)
-	if m.promptRecovery == nil {
-		t.Fatal("expected enrollment recovery before reset")
-	}
-
-	m = m.resetSession()
-	if m.promptRecovery != nil {
-		t.Fatalf("reset retained recovery: %#v", m.promptRecovery)
-	}
-}
-
-func TestWorkspaceEnrollmentRejectionRewriteAppliesAtAllRunEntryPaths(t *testing.T) {
-	raw := "rpc error: code = FailedPrecondition desc = workspace services must be connected before prompting"
-	if got := friendlyWorkspaceEnrollmentRejection(raw); !strings.Contains(got, "/mcp-refresh") {
+func TestWorkspaceEnrollmentRejectionRewriteAppliesToResultErrors(t *testing.T) {
+	if got := friendlyWorkspaceEnrollmentRejection(enginePendingRefusal); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("friendlyWorkspaceEnrollmentRejection = %q", got)
 	}
 	m, _ := newQueueModel(t)
-	mm, _ := m.Update(client.StreamErrMsg{Err: errors.New(raw)})
-	m = mm.(Model)
-	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/mcp-refresh") {
-		t.Fatalf("stream error block = %q", got)
-	}
-	mm, _ = m.applyResult(client.ResultMsg{Stop: stopError, Error: raw})
+	mm, _ := m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
 	m = mm.(Model)
 	if got := testCardText(m.conv.testBlocks()[len(m.conv.testBlocks())-1]); !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("result error block = %q", got)
@@ -320,7 +449,8 @@ func TestWorkspaceEnrollmentStaleResultAndBrowserFailureAreCorrelated(t *testing
 		{action: "check", sessionID: "session-old", targetEnrollmentID: "bundle-current", gen: 4, result: client.WorkspaceEnrollment{ID: "bundle-current", Status: client.WorkspaceEnrollmentConnected}},
 		{action: "check", sessionID: "session-current", targetEnrollmentID: "bundle-old", gen: 4, result: client.WorkspaceEnrollment{ID: "bundle-old", Status: client.WorkspaceEnrollmentConnected}},
 		{action: "check", sessionID: "session-current", targetEnrollmentID: "bundle-current", gen: 3, result: client.WorkspaceEnrollment{ID: "bundle-current", Status: client.WorkspaceEnrollmentConnected}},
-		{action: "check", sessionID: "session-current", targetEnrollmentID: "bundle-current", gen: 4, result: client.WorkspaceEnrollment{ID: "bundle-other", Status: client.WorkspaceEnrollmentConnected}},
+		{action: "check", sessionID: "session-old", targetEnrollmentID: "bundle-current", gen: 4, result: client.WorkspaceEnrollment{ID: "bundle-other", Status: client.WorkspaceEnrollmentConnected}},
+		{action: "check", sessionID: "session-current", targetEnrollmentID: "bundle-current", gen: 3, result: client.WorkspaceEnrollment{ID: "bundle-other", Status: client.WorkspaceEnrollmentConnected}},
 	} {
 		m = applyAll(m, msg)
 	}
@@ -531,6 +661,11 @@ type workspaceEnrollmentControlFake struct {
 	connectErr   error
 	connectCalls int
 	cancelCalls  int
+
+	retry      client.WorkspaceEnrollment
+	retryErr   error
+	retryCalls int
+	retriedID  string
 }
 
 func (f *workspaceEnrollmentControlFake) ConnectWorkspaceServices(context.Context, string) (client.WorkspaceEnrollment, error) {
@@ -538,11 +673,325 @@ func (f *workspaceEnrollmentControlFake) ConnectWorkspaceServices(context.Contex
 	return f.connect, f.connectErr
 }
 
-func (*workspaceEnrollmentControlFake) RetryWorkspaceEnrollment(context.Context, string, string) (client.WorkspaceEnrollment, error) {
-	return client.WorkspaceEnrollment{}, nil
+func (f *workspaceEnrollmentControlFake) RetryWorkspaceEnrollment(_ context.Context, _ string, id string) (client.WorkspaceEnrollment, error) {
+	f.retryCalls++
+	f.retriedID = id
+	return f.retry, f.retryErr
 }
 
 func (f *workspaceEnrollmentControlFake) CancelWorkspaceEnrollment(_ context.Context, _ string, id string) (client.WorkspaceEnrollment, error) {
 	f.cancelCalls++
 	return client.WorkspaceEnrollment{ID: id, Status: client.WorkspaceEnrollmentCancelled}, nil
+}
+
+// replacementModel is a session whose enrollment B was being polled when the
+// server restarted and began a replacement. It holds a refused prompt.
+func replacementModel(t *testing.T, control *workspaceEnrollmentControlFake, opened *[]string) Model {
+	t.Helper()
+	m, _ := submitWhilePending(t, "list PRs")
+	m.deps.WorkspaceEnrollment = control
+	m.deps.OpenURL = func(_ context.Context, u string) error { *opened = append(*opened, u); return nil }
+	m.enrollment.presentationDelivered = true
+	m.enrollment.busy = true
+	return m
+}
+
+func checkReply(m Model, result client.WorkspaceEnrollment) (Model, tea.Cmd) {
+	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+		action: "check", sessionID: m.sessionID, targetEnrollmentID: "bundle-1", gen: m.enrollment.controlGen, result: result,
+	})
+	return mm.(Model), cmd
+}
+
+func TestReplacementPendingEnrollmentOnPollAsksTheUserAndKeepsThePrompt(t *testing.T) {
+	var opened []string
+	m := replacementModel(t, &workspaceEnrollmentControlFake{}, &opened)
+	m, cmd := checkReply(m, client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentPending, PresentationURL: "https://consent.example/b"})
+	if cmd != nil {
+		t.Fatal("a replacement enrollment scheduled work (poll or browser)")
+	}
+	if m.enrollment.ID != "bundle-2" || m.enrollment.Status != client.WorkspaceEnrollmentPending || m.enrollment.busy || m.enrollment.presentationDelivered {
+		t.Fatalf("enrollment = %+v", m.enrollment)
+	}
+	for _, got := range []string{m.workspaceEnrollmentNotice, m.enrollment.err} {
+		if !strings.Contains(got, "restarted") || !strings.Contains(got, "/mcp-refresh") || !strings.Contains(got, "your prompt is kept") {
+			t.Fatalf("notice = %q", got)
+		}
+	}
+	if len(opened) != 0 {
+		t.Fatalf("a background poll opened the browser: %v", opened)
+	}
+	if m.pendingInitialPrompt != "list PRs" || !m.promptHeldForEnrollment {
+		t.Fatalf("held prompt = %q (held %t)", m.pendingInitialPrompt, m.promptHeldForEnrollment)
+	}
+}
+
+func TestRefreshAfterAReplacementEnrollmentRetriesAndOpensTheNewConsent(t *testing.T) {
+	control := &workspaceEnrollmentControlFake{retry: client.WorkspaceEnrollment{
+		ID: "bundle-3", Status: client.WorkspaceEnrollmentPending, PresentationURL: "https://consent.example/c",
+	}}
+	var opened []string
+	m := replacementModel(t, control, &opened)
+	m, _ = checkReply(m, client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentPending})
+
+	mm, cmd := m.runToolsConnect()
+	m = mm.(Model)
+	if cmd == nil {
+		t.Fatal("/mcp-refresh returned no command")
+	}
+	reply := cmd()
+	if control.retryCalls != 1 || control.retriedID != "bundle-2" || control.connectCalls != 0 {
+		t.Fatalf("retry/connect calls = %d/%d, retried %q; want one retry of bundle-2", control.retryCalls, control.connectCalls, control.retriedID)
+	}
+	mm, presentation := m.Update(reply)
+	m = mm.(Model)
+	if m.enrollment.ID != "bundle-3" || m.enrollment.busy || presentation == nil {
+		t.Fatalf("retry reply was not adopted: %+v cmd=%v", m.enrollment, presentation != nil)
+	}
+	mm, tick := m.Update(presentation())
+	m = mm.(Model)
+	if len(opened) != 1 || opened[0] != "https://consent.example/c" {
+		t.Fatalf("opened = %v, want the new consent page once", opened)
+	}
+	if !m.enrollment.presentationDelivered || tick == nil {
+		t.Fatalf("no poll armed after opening: %+v", m.enrollment)
+	}
+	if got, ok := tick().(workspaceEnrollmentPollTickMsg); !ok || got.enrollmentID != "bundle-3" {
+		t.Fatalf("poll tick = %+v, want one tied to bundle-3", got)
+	}
+	if m.pendingInitialPrompt != "list PRs" {
+		t.Fatalf("held prompt lost: %q", m.pendingInitialPrompt)
+	}
+}
+
+func TestReplacementConnectedEnrollmentOnPollSendsTheHeldPromptOnce(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	m.enrollment.busy = true
+	m, cmd := checkReply(m, client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentConnected})
+	runBatchLeaves(cmd)
+	if m.enrollment.busy || m.enrollment.Status != client.WorkspaceEnrollmentConnected || m.pendingInitialPrompt != "" {
+		t.Fatalf("not finalized: %+v pending=%q", m.enrollment, m.pendingInitialPrompt)
+	}
+	if got := promptTexts(send); len(got) != 1 || got[0] != "list PRs" {
+		t.Fatalf("sent prompts = %v, want the held prompt once", got)
+	}
+}
+
+func TestReplacementTerminalEnrollmentOnPollReleasesTheHeldPrompt(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	m.enrollment.busy = true
+	m, cmd := checkReply(m, client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentDenied})
+	runBatchLeaves(cmd)
+	if m.enrollment.busy || m.promptHeldForEnrollment || m.pendingInitialPrompt != "" {
+		t.Fatalf("held prompt not released: %+v", m.enrollment)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the released prompt", got)
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("sent: %v", got)
+	}
+}
+
+func TestCancelReplyNamingAnotherEnrollmentClearsBusyAndAdoptsNothing(t *testing.T) {
+	m, _ := submitWhilePending(t, "list PRs")
+	m.enrollment.busy = true
+	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+		action: "cancel", sessionID: m.sessionID, targetEnrollmentID: "bundle-1", gen: m.enrollment.controlGen,
+		result: client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentCancelled},
+	})
+	m = mm.(Model)
+	if cmd != nil || m.enrollment.busy {
+		t.Fatalf("busy = %t, cmd = %v", m.enrollment.busy, cmd != nil)
+	}
+	if m.enrollment.ID != "bundle-1" || m.enrollment.Status != client.WorkspaceEnrollmentPending || !m.promptHeldForEnrollment {
+		t.Fatalf("a stale cancel reply changed state: %+v held=%t", m.enrollment, m.promptHeldForEnrollment)
+	}
+}
+
+func TestRetryReplyWithANewIDIsAdoptedAndOpensTheBrowser(t *testing.T) {
+	m := New(Deps{Ctx: context.Background(), WorkspaceEnrollment: &workspaceEnrollmentControlFake{}, OpenURL: func(context.Context, string) error { return nil }})
+	m.sessionID = "session-1"
+	m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending, controlGen: 2, busy: true, err: "boom", presentationDelivered: true}
+	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+		action: "retry", sessionID: "session-1", targetEnrollmentID: "bundle-1", gen: 2,
+		result: client.WorkspaceEnrollment{ID: "bundle-2", Status: client.WorkspaceEnrollmentPending, PresentationURL: "https://consent.example/"},
+	})
+	m = mm.(Model)
+	if m.enrollment.ID != "bundle-2" || m.enrollment.busy || m.enrollment.presentationDelivered || cmd == nil {
+		t.Fatalf("retry reply not adopted for presentation: %+v cmd=%v", m.enrollment, cmd != nil)
+	}
+}
+
+// A held prompt must not start a second run over one the user started since.
+func TestHeldPromptIsNotSentWhileANewerRunIsActive(t *testing.T) {
+	m, send := submitWhilePending(t, "prompt A")
+	m = typeText(t, m, "prompt B")
+	mm, cmd := m.submitPrompt()
+	m = mm.(Model)
+	_ = cmd
+	if m.phase != phaseRunning {
+		t.Fatalf("phase = %v, want B running", m.phase)
+	}
+	stream, recovery := m.stream, m.promptRecovery
+	if stream == nil || recovery == nil {
+		t.Fatalf("B's run state missing: stream=%v recovery=%v", stream, recovery)
+	}
+
+	m, cmd = connectedEnrollment(m)
+	runBatchLeaves(cmd)
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("a second run was opened: %v", got)
+	}
+	if m.stream != stream || m.promptRecovery != recovery || m.phase != phaseRunning {
+		t.Fatal("B's run state was overwritten")
+	}
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("held state not cleared: %q", m.pendingInitialPrompt)
+	}
+	if got := m.prompt.Value(); got != "prompt A" {
+		t.Fatalf("draft = %q, want the returned prompt A", got)
+	}
+}
+
+func TestHeldPromptIsReportedWhenANewerRunAndADraftExist(t *testing.T) {
+	m, _ := submitWhilePending(t, "prompt A")
+	m = typeText(t, m, "prompt B")
+	mm, _ := m.submitPrompt()
+	m = mm.(Model)
+	m.prompt.Rewrite("typing C")
+	m, _ = connectedEnrollment(m)
+	if got := m.prompt.Value(); got != "typing C" {
+		t.Fatalf("draft = %q", got)
+	}
+	blocks := m.conv.testBlocks()
+	if got := testCardText(blocks[len(blocks)-1]); !strings.Contains(got, "session is busy") || !strings.Contains(got, "prompt A") {
+		t.Fatalf("error block = %q", got)
+	}
+}
+
+// A refusal that arrives after /clear began must not resend into the session
+// being cleared.
+func TestRefusalDuringClearDoesNotResend(t *testing.T) {
+	m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+	m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending}
+	m = typeText(t, m, "list PRs")
+	mm, _ := m.submitPrompt()
+	m = mm.(Model)
+	m, cmd := connectedEnrollment(m)
+	runBatchLeaves(cmd)
+	m.clearPending = &clearHandoff{sourceID: m.sessionID, sourcePhase: m.phase}
+
+	mm, cmd = m.applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("resent into the session being cleared: %v", got)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the prompt returned", got)
+	}
+	if m.resendAfterResult != "" {
+		t.Fatalf("resendAfterResult = %q", m.resendAfterResult)
+	}
+}
+
+func countUserBlocks(m Model, text string) int {
+	n := 0
+	for _, block := range m.conv.testBlocks() {
+		if _, ok := block.Payload.(scrollback.UserCardSnapshot); ok && strings.Contains(testCardText(block), text) {
+			n++
+		}
+	}
+	return n
+}
+
+// The engine emits SessionInit before it refuses the prompt, which clears the
+// admission; the refused prompt's block must still go.
+func TestRefusedPromptBlockIsRemovedAfterSessionInit(t *testing.T) {
+	refuse := func(m Model) Model {
+		mm, _ := m.Update(client.SessionInitMsg{Seq: 1})
+		mm, _ = mm.(Model).applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+		return mm.(Model)
+	}
+	t.Run("held", func(t *testing.T) {
+		m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+		m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending}
+		m = typeText(t, m, "list PRs")
+		mm, _ := m.submitPrompt()
+		m = refuse(mm.(Model))
+		if !m.promptHeldForEnrollment || countUserBlocks(m, "list PRs") != 0 {
+			t.Fatalf("held=%t, user blocks=%d", m.promptHeldForEnrollment, countUserBlocks(m, "list PRs"))
+		}
+		m, cmd := connectedEnrollment(m)
+		runBatchLeaves(cmd)
+		if got := promptTexts(send); len(got) != 1 || countUserBlocks(m, "list PRs") != 1 {
+			t.Fatalf("sent=%v, user blocks=%d, want one each", got, countUserBlocks(m, "list PRs"))
+		}
+	})
+	t.Run("take back and resend", func(t *testing.T) {
+		m, send := builtinDispatchModel(t, client.Capabilities{WorkspaceEnrollment: true}, false)
+		m.enrollment = workspaceEnrollmentState{ID: "bundle-1", Status: client.WorkspaceEnrollmentPending}
+		m = typeText(t, m, "list PRs")
+		mm, _ := m.submitPrompt()
+		m, cmd := connectedEnrollment(mm.(Model))
+		runBatchLeaves(cmd)
+		mm, _ = m.Update(client.SessionInitMsg{Seq: 1})
+		mm, cmd = mm.(Model).applyResult(client.ResultMsg{Stop: stopError, Error: enginePendingRefusal})
+		m = mm.(Model)
+		runBatchLeaves(cmd)
+		if got := promptTexts(send); len(got) != 1 || countUserBlocks(m, "list PRs") != 1 {
+			t.Fatalf("sent=%v, user blocks=%d, want one each", got, countUserBlocks(m, "list PRs"))
+		}
+	})
+}
+
+func TestHeldPromptIsReleasedNotSentOnStartupResume(t *testing.T) {
+	m, send := submitWhilePending(t, "list PRs")
+	mm, cmd := m.finishStartupResume()
+	m = mm.(Model)
+	runBatchLeaves(cmd)
+	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+		t.Fatalf("held prompt survived the resume: %q", m.pendingInitialPrompt)
+	}
+	if got := promptTexts(send); len(got) != 0 {
+		t.Fatalf("held prompt sent on resume: %v", got)
+	}
+	if got := m.prompt.Value(); got != "list PRs" {
+		t.Fatalf("draft = %q, want the released prompt", got)
+	}
+}
+
+// /clear keeps the old session's ID until its successor is ready, so a poll can
+// still deliver Connected for it; the held prompt must not be sent there.
+func TestHeldPromptIsNotSentWhileTheSessionIsBeingCleared(t *testing.T) {
+	for _, withDraft := range []bool{false, true} {
+		t.Run(fmt.Sprintf("draft=%t", withDraft), func(t *testing.T) {
+			m, send := submitWhilePending(t, "list PRs")
+			m.phase = phaseConnecting
+			m.clearPending = &clearHandoff{sourceID: m.sessionID, sourcePhase: phaseIdle}
+			if withDraft {
+				m.prompt.Rewrite("typing")
+			}
+
+			m, cmd := connectedEnrollment(m)
+			runBatchLeaves(cmd)
+			if got := promptTexts(send); len(got) != 0 {
+				t.Fatalf("sent into the session being cleared: %v", got)
+			}
+			if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+				t.Fatalf("held state not cleared: %q", m.pendingInitialPrompt)
+			}
+			if !withDraft {
+				if got := m.prompt.Value(); got != "list PRs" {
+					t.Fatalf("draft = %q, want the returned prompt", got)
+				}
+				return
+			}
+			blocks := m.conv.testBlocks()
+			if got := testCardText(blocks[len(blocks)-1]); !strings.Contains(got, "list PRs") {
+				t.Fatalf("error block = %q, want the held text", got)
+			}
+		})
+	}
 }

@@ -1615,6 +1615,10 @@ type sessionEngine struct {
 	runtimeRevision uint64
 	builtForMode    session.PermissionMode
 	close           func() error
+	// completedRef names the completed workspace enrollment whose frozen
+	// catalogue this engine was built with; zero when it was built with any
+	// other tools. Guarded by Service.mu.
+	completedRef brokercontract.WorkspaceEnrollmentRef
 }
 
 // runState couples an in-flight *agent.Run with the live *session.Session the
@@ -7327,13 +7331,82 @@ func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (
 	// snapshot that predates the profile label still rehydrates as no-fs.
 	profile := profileForSession(sess)
 	// Rehydration reads the PERSISTED mode (sess.Mode) so a session that switched to
-	// plan before the restart rebuilds on the plan model. It deliberately does not
-	// resurrect broker authority from the persisted binding: the broker process owns
-	// the live attachment and its wrappers; after a restart the binding is only an
-	// upper-bound capability record until the owner explicitly starts a new
-	// enrollment. Exact-tool mode with no tools keeps ordinary prompts usable while
-	// making persisted broker names non-executable.
-	return s.buildAndRegisterSessionEngineWithBrokerTools(ctx, sess, sel, profile, sess.Mode, false, nil, nil, true)
+	// plan before the restart rebuilds on the plan model.
+	//
+	// Broker tools come back only when this process's broker still holds the
+	// session's completed enrollment: the attachment opened for the recorded
+	// binding carries that frozen catalogue, and its tool names equal the
+	// session's recorded broker keys. That is the same session ID rebuilt in the
+	// same process, as after a local close or an eviction, and it needs no new
+	// listing. After a broker-process restart the recorded binding can never match,
+	// so nothing is restored: exact-tool mode with no tools keeps ordinary prompts
+	// usable while making the persisted broker names non-executable, until the
+	// owner enrolls again. Rehydration never rebinds. The check and the install
+	// share one brokerMu hold.
+	unlock := s.brokerMu.lock(sess.ID)
+	defer unlock()
+	var tools []tool.Tool
+	var names []string
+	var adopt *localBrokerAttachment
+	var ref brokercontract.WorkspaceEnrollmentRef
+	if sess.Kind != session.SessionKindDebug {
+		tools, names, ref, adopt = s.completedEnrollmentForRehydrate(ctx, sess)
+	}
+	se, err := s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, tools, names, true, adopt)
+	if err == nil && adopt != nil {
+		s.setEngineCompletedRef(sess.ID, se, ref)
+	}
+	var collision *WorkspaceEnrollmentCollisionError
+	if adopt != nil && errors.As(err, &collision) {
+		// A restored catalogue that collides with the session's other tools must
+		// not stop the session from resuming; it resumes without broker tools.
+		return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, nil, nil, true, nil)
+	}
+	return se, err
+}
+
+// setEngineCompletedRef records on se the completed enrollment it was built with.
+func (s *Service) setEngineCompletedRef(id session.SessionID, se *sessionEngine, ref brokercontract.WorkspaceEnrollmentRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionEngines[id] == se {
+		se.completedRef = ref
+	}
+}
+
+// completedEnrollmentForRehydrate returns the completed enrollment catalogue
+// the session's broker attachment still holds, with that attachment for the
+// caller to commit, or nothing. The caller holds brokerMu for sess. Any
+// attachment it does not return is rolled back, so a mismatch leaves no
+// logical session behind.
+func (s *Service) completedEnrollmentForRehydrate(ctx context.Context, sess *session.Session) ([]tool.Tool, []string, brokercontract.WorkspaceEnrollmentRef, *localBrokerAttachment) {
+	if s.cfg.MCPBroker == nil || sess.ExternalBinding == "" || sess.AgentDefinitionName != "" {
+		return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
+	}
+	if _, pending := sess.PendingWorkspaceEnrollment(); pending {
+		return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
+	}
+	recorded, present := sess.WorkspaceEnrollmentBrokerKeys()
+	if !present {
+		return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
+	}
+	local, err := s.openBrokerAttachment(ctx, sess.ID, sess.ExternalBinding, true)
+	if err != nil {
+		if !errors.Is(err, ErrBrokerBindingMismatch) {
+			s.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "MCP broker attachment unavailable while rehydrating a session; its broker tools are not restored", "session", string(sess.ID))
+		}
+		return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
+	}
+	if local == nil {
+		return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
+	}
+	if reporter, ok := local.attachment.(brokercontract.CompletedEnrollmentAttachment); ok {
+		if catalogue, completed := reporter.CompletedWorkspaceCatalogue(); completed && catalogue.Valid() && sameWorkspaceEnrollmentToolKeys(catalogue.ToolNames(), recorded) {
+			return catalogue.Tools(), catalogue.ToolNames(), catalogue.Ref(), local
+		}
+	}
+	s.rollbackBrokerAttachment(context.Background(), local)
+	return nil, nil, brokercontract.WorkspaceEnrollmentRef{}, nil
 }
 
 // buildAndRegisterSessionEngine is the ONE shared build+cap-check+register+teardown
@@ -7364,12 +7437,28 @@ func (s *Service) buildAndRegisterSessionEngine(ctx context.Context, sess *sessi
 	return s.buildAndRegisterSessionEngineWithBrokerTools(ctx, sess, sel, profile, mode, replace, nil, nil, false, forkSource...)
 }
 
-//nolint:gocyclo // rehydration keeps validation, factory selection, broker, capacity, and rollback gates ordered; inherent.
 func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Context, sess *session.Session, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode, replace bool, exactTools []tool.Tool, exactToolNames []string, useExactTools bool, forkSource ...session.SessionID) (*sessionEngine, error) {
+	unlockBroker := s.brokerMu.lock(sess.ID)
+	defer unlockBroker()
+	return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, mode, replace, exactTools, exactToolNames, useExactTools, nil, forkSource...)
+}
+
+// buildAndRegisterSessionEngineBrokerLocked is
+// buildAndRegisterSessionEngineWithBrokerTools for a caller that already holds
+// brokerMu for sess. adopt, when set, is an attachment the caller opened for
+// the exact tools it passes; it is committed with the engine, or rolled back
+// when the build does not register it.
+//
+//nolint:gocyclo // rehydration keeps validation, factory selection, broker, capacity, and rollback gates ordered; inherent.
+func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context, sess *session.Session, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode, replace bool, exactTools []tool.Tool, exactToolNames []string, useExactTools bool, adopt *localBrokerAttachment, forkSource ...session.SessionID) (*sessionEngine, error) {
 	id := sess.ID
 	ctx = withExecutionCapabilities(ctx, s.enforcedCapabilities(sess))
-	unlockBroker := s.brokerMu.lock(id)
-	defer unlockBroker()
+	var brokerCommitted bool
+	if adopt != nil {
+		// Whatever returns before the engine registers must not leak the
+		// attachment the caller opened.
+		defer s.finalizeBrokerAttachment(adopt, &brokerCommitted)
+	}
 	// On replace we are swapping an existing registration, so the cap is not exceeded
 	// (the slot is already counted); on a first build the pre-check rejects when full.
 	if !replace {
@@ -7388,7 +7477,6 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 	var res SessionEngineResult
 	var err error
 	var broker *localBrokerAttachment
-	var brokerCommitted bool
 	// The session's original client-supplied MCP specs, if any: a rebuild must
 	// carry them forward or client-provided MCP tools silently disappear (they
 	// are otherwise threaded through only once, at session creation/load).
@@ -7450,6 +7538,7 @@ func (s *Service) buildAndRegisterSessionEngineWithBrokerTools(ctx context.Conte
 		}
 		res, err = s.cfg.DebugSessionEngine(ctx, sel, profile, mode, sess.Relationship.DebugTargetID, sess.DebugTargetFingerprint, target.Owner, sess.DebugMCPServers, sess.DebugMCPTools)
 	} else if useExactTools {
+		broker = adopt
 		workspace, workspaceErr := s.privateGovernanceRoot(ctx, sess)
 		if workspaceErr != nil {
 			return nil, workspaceErr
