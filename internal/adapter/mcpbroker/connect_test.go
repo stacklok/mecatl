@@ -304,8 +304,9 @@ func TestConnectLinkStartsAFreshSignInAtAS2(t *testing.T) {
 // ID-JAG as subject_unknown. She opens the connect link, signs in through the
 // company IdP and the provider, and the callback asks her to retry. Nothing
 // redeems the sign-in's code: no request reaches AS-2's token endpoint and
-// AS-2 holds no token from it, and the MCP broker keeps nothing. Her retried redemption, resolved by oid, runs her
-// gateway call with the provider token she connected.
+// AS-2 holds no token from it, and the MCP broker keeps nothing. Her retried
+// redemption, resolved by oid, runs her gateway call with the provider token
+// she connected.
 func TestConnectLinkConnectsAUserWhoNeverSignedIn(t *testing.T) {
 	as1, g := serveEntraGateway(t)
 	as2 := g.process.AS2

@@ -485,10 +485,10 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		ginkgo.GinkgoWriter.Printf("alice's connect steps: %s\n", strings.Join(steps, " -> "))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open the connect link")
 		expectRetryPage(status, page)
-		// She approves ToolHive's consent page once, Dex signs her in from
-		// its session without its password form, and she answers the
-		// provider's form.
-		gomega.Expect(steps).To(gomega.Equal([]string{"as2 consent", "provider login"}))
+		// Dex signs her in from its session without its password form, she
+		// answers the provider's form, and AS-2 shows no consent page for
+		// the connect client.
+		gomega.Expect(steps).To(gomega.Equal([]string{"provider login"}))
 		gomega.Expect(gatewayProviderIssued(ctx, client, "alice")).NotTo(gomega.BeEmpty(), "the provider issued alice no token")
 	})
 
@@ -640,7 +640,8 @@ var _ = ginkgo.Describe("hosted AS-1 signs mecatui in through Dex", ginkgo.Seria
 		ginkgo.GinkgoWriter.Printf("bob's connect steps: %s\n", strings.Join(bob.steps, " -> "))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open alice's connect link as bob")
 		expectRetryPage(status, page)
-		gomega.Expect(bob.steps).To(gomega.ContainElements("as2 consent", "dex login", "provider login"))
+		gomega.Expect(bob.steps).To(gomega.ContainElements("dex login", "provider login"))
+		gomega.Expect(bob.steps).NotTo(gomega.ContainElement("as2 consent"), "AS-2 showed the connect client a consent page")
 		gomega.Expect(gatewayProviderIssued(ctx, client, "bob")).NotTo(gomega.BeEmpty(), "the provider issued bob no token")
 		// Bob makes no call, so the backend runs none.
 		gomega.Expect(gatewayBackendCalls(ctx, client)).To(gomega.Equal(before))
