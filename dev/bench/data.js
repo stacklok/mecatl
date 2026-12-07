@@ -492882,6 +492882,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796660414371,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9b0940cec3807ce09d0854d3bc1a46178bb0a34f",
+          "message": "fix: keep workspace tools across restart and reload (#3165)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-07T17:51:00+01:00",
+          "tree_id": "e9968a6bda24dd08629e0fb9d2c8a0b37a2a7b29",
+          "url": "https://github.com/stacklok/mecatl/commit/9b0940cec3807ce09d0854d3bc1a46178bb0a34f"
+        },
+        "date": 1796663003533,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -641006,6 +641045,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796662999068,
+  "lastUpdate": 1796663004332,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
