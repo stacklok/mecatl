@@ -490897,6 +490897,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796649859665,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f59f99acc918dcad57bc39dd490cd02ecc0c277c",
+          "message": "feat(schedule): ask the owner in the conversation to set up an agent-created schedule (#3130)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:42:46+02:00",
+          "tree_id": "106dbfd9a0629dccd8bfd20e3bc07518eb131ba2",
+          "url": "https://github.com/stacklok/mecatl/commit/f59f99acc918dcad57bc39dd490cd02ecc0c277c"
+        },
+        "date": 1796651782931,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12906.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -638451,6 +638490,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796651778152,
+  "lastUpdate": 1796651783970,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
