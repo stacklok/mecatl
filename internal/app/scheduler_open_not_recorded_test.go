@@ -250,7 +250,8 @@ func TestScheduledFireWhoseOpenIsNotRecordedIsNotRetriedWhen(t *testing.T) {
 // TestScheduledFireRetryHoldsItsSlot: while the retry waits, the slot's
 // claim stays unresolved, held by the first attempt as in flight, so the
 // schedule cannot be claimed again. A schedule deleted or paused during the
-// wait is not retried, and one whose fire is cancelled during it ends with the
+// wait is not retried, nor is one whose in-flight first attempt was settled
+// meanwhile, and one whose fire is cancelled during it ends with the
 // first attempt, its claim still held by it, as a crash would leave it for
 // stale-fire reconciliation to settle without running the slot again.
 func TestScheduledFireRetryHoldsItsSlot(t *testing.T) {
@@ -265,6 +266,24 @@ func TestScheduledFireRetryHoldsItsSlot(t *testing.T) {
 			return true
 		}},
 		"its fire is cancelled": {during: func(*testing.T, *openNotRecordedFixture) bool { return false }},
+		// Stale-fire reconciliation settles the in-flight first attempt,
+		// as it does once its session's lease is free past the stale
+		// window: the slot is resolved, and nothing runs it again.
+		"its in-flight fire is settled": {during: func(t *testing.T, f *openNotRecordedFixture) bool {
+			fires := f.fires(t)
+			if len(fires) != 1 {
+				t.Fatalf("fires during the wait = %+v, want the first attempt in flight", fires)
+			}
+			var settled port.ScheduleFire
+			for _, fire := range fires {
+				settled = fire
+			}
+			settled.Stop, settled.Err = session.StopError, "stale fire settled by reconciliation"
+			if err := f.store.RecordFire(t.Context(), settled); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}},
 		"its schedule is paused": {during: func(t *testing.T, f *openNotRecordedFixture) bool {
 			if err := f.store.SetEnabled(t.Context(), f.name, false); err != nil {
 				t.Fatal(err)

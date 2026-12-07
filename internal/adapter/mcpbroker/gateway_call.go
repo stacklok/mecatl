@@ -130,10 +130,12 @@ func (t *sessionTool) executeGateway(ctx context.Context, scope gatewayScope, ca
 	}
 	// In a scheduled run nobody is present to connect an account or approve
 	// Mecatl, so a lapse ends the run, reported before the result returns,
-	// and the model never sees the connect link.
+	// and the model never sees the connect link. Reporting it cancels the
+	// run, and with it ctx, so the lapse's result is returned as decided:
+	// the cancellation it caused never replaces it.
 	if onLapse := t.attachment.scheduledRunLapse(); onLapse != nil && g.ownerMustConnect() {
 		onLapse(ctx, &contract.ScheduledRunLapse{Server: g.server, Err: fmt.Errorf("%w: a call to server %q was answered with %s: the schedule's owner must reconnect it and set the schedule up again", contract.ErrScheduledRunLapsed, g.server, code)})
-		result = outcomeScheduledRunLapsed(g.server, code).result(call.ID)
+		return outcomeScheduledRunLapsed(g.server, code).result(call.ID), nil
 	}
 	if code != diagnosticCodeCompleted && ctx.Err() != nil {
 		return session.ToolResult{}, ctx.Err()
