@@ -443598,6 +443598,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796652586472,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "22fe0ed6eb339e1922be827b7a4b2ed17e4376c8",
+          "message": "test(mcpbroker): make the cancelled-after-write gateway call test deterministic (#3163)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:42:01-05:00",
+          "tree_id": "8c3b8ca5780f895af21246cb21f3688bf11cb1ba",
+          "url": "https://github.com/stacklok/mecatl/commit/22fe0ed6eb339e1922be827b7a4b2ed17e4376c8"
+        },
+        "date": 1796658845824,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -639439,6 +639473,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796658841387,
+  "lastUpdate": 1796658846850,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
