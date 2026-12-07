@@ -643,8 +643,7 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	if held, _ := identitybroker.SessionGrant(f.b, s.ID); held.ExpiresAt.After(setup.ExpiresAt) {
 		t.Fatalf("setup's session grant expires %v, after the setup lapses at %v", held.ExpiresAt, setup.ExpiresAt)
 	}
-	opens := f.sink.Opens()
-	rec := opens[len(opens)-1]
+	rec := lastSuccessfulOpen(t, f.sink)
 	want := identitybroker.ScheduleConsent{
 		ScheduleID: testSchedule, SetupID: setup.SetupID, Owner: alice, Definition: conformance.MainDefinition, Horizon: pending.Horizon,
 		SourceJTI: pending.SourceJTI,
@@ -662,8 +661,8 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	if err != nil || !conformance.SameSession(again, s) || f.called().conversions != exchanged {
 		t.Fatalf("second open = %+v, %v; want the same session %+v and no exchange", again, err, s)
 	}
-	if last := f.sink.Opens(); last[len(last)-1].Kind != identitybroker.OpenScheduleAlreadyOpen || *last[len(last)-1].Schedule != want {
-		t.Fatalf("repeated open record %+v, want it already open with the same facts", last[len(last)-1])
+	if last := lastSuccessfulOpen(t, f.sink); last.Kind != identitybroker.OpenScheduleAlreadyOpen || last.Schedule == nil || *last.Schedule != want {
+		t.Fatalf("repeated open record %+v, want it already open with the same facts", last)
 	}
 	_, err = f.openSetup(setup.SetupID, f.owner(identityharness.Bob))
 	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonSessionOwned)
@@ -677,6 +676,22 @@ func TestSetupListingSessionOpensFromThePendingGrant(t *testing.T) {
 	if _, ok := identitybroker.SessionGrant(f.b, s.ID); ok {
 		t.Fatal("the closed setup session still holds its refresh token")
 	}
+}
+
+// lastSuccessfulOpen returns the last open record s holds whose open
+// succeeded. A refused open's record is queued, not waited for, so it can
+// reach the sink after a later open's record: the last record is not
+// necessarily the last open's.
+func lastSuccessfulOpen(t *testing.T, s *sink) identitybroker.SessionOpenRecord {
+	t.Helper()
+	opens := s.Opens()
+	for i := len(opens) - 1; i >= 0; i-- {
+		if opens[i].Outcome == identitybroker.OutcomeSuccess {
+			return opens[i]
+		}
+	}
+	t.Fatalf("open records %+v, want a successful open", opens)
+	return identitybroker.SessionOpenRecord{}
 }
 
 // listCall is a tools/list of github by s's root, whose credential is
