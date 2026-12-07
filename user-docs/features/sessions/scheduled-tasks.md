@@ -266,7 +266,8 @@ A run that does not start fails its fire. A manual fire of it returns `412` for
 to the conversation that created the schedule. When the scheduler's own fire
 fails that way and the schedule uses the default misfire policy, the scheduler
 tries the same run once more after about 30 seconds, as a new fire with its
-own session whose `retry_of` names the first. A schedule with misfire policy
+own session whose `retry_of` names the first. If you pause or delete the
+schedule before then, it is not retried. A schedule with misfire policy
 `skip`, and a manual fire, are not retried. A run that a lapse ends
 partway also fails its fire, with stop `error`; its `authority` stays
 `schedule_grant` and its `ending` is `needs_owner_action`, which means you

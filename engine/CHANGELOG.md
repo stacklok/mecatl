@@ -583,6 +583,17 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Changed
 
+- **Only an in-flight fire's own record settles its slot**:
+  `ScheduleStore.RecordFire` now settles a schedule's state only when no fire
+  is in flight (`LastFireStartedAt` zero) or the record is of the in-flight
+  fire's session (`ScheduleFire.SessionID == LastFireSessionID`), on top of
+  the existing check on the claimed slot. A terminal record of another
+  attempt of the same slot goes to history only, so a fire handed to a retry
+  stays claimed until the retry's own record arrives. Callers that record
+  only the fire they claimed see no difference. Implementations outside this
+  module must apply the same rule; `scheduleconformance` checks it. Changed
+  (breaking, pre-v1 minor); no wire or stored-data change.
+
 - **Minimum Go toolchain**: the engine now requires Go 1.27.3, inherited from
   Atmos v0.8.0. This minimum applies to every engine consumer, including those
   that do not import the isolated history codec. Consumers using older

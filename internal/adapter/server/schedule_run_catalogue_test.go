@@ -92,7 +92,12 @@ func (a *scheduledAttachment) InstallScheduledRunCatalogue(ctx context.Context, 
 			for _, name := range s.Tools {
 				t := scheduledTool{name: "mcp__" + s.Server + "__" + name}
 				if b.lapseOnCall {
-					t.lapse = l.OnLapse
+					t.lapse = func(ctx context.Context, err error) {
+						b.mu.Lock()
+						b.lapseCtx = ctx
+						b.mu.Unlock()
+						l.OnLapse(ctx, err)
+					}
 				}
 				b.tools = append(b.tools, t)
 			}
@@ -116,6 +121,8 @@ type scheduledBroker struct {
 	fail        error
 	missing     []string
 	lapseOnCall bool
+	// lapseCtx is the context of the call that last reported a lapse.
+	lapseCtx context.Context
 	// cancel, when set, is called by the listing, which then fails with its
 	// context's error, as a run cancelled during its listing.
 	cancel func()
@@ -426,7 +433,8 @@ func TestScheduledRunListingFailures(t *testing.T) {
 
 // TestScheduledRunLapseDuringTheRunEndsIt: a gateway call that finds a
 // lapse during the run ends it before the model's next turn, as needing
-// owner action, with the lapse for its fire record.
+// owner action, with the lapse for its fire record. The run is cancelled
+// before the lapse is reported to the identity broker.
 func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 	mcpBroker := newScheduledBroker()
 	mcpBroker.lapseOnCall = true
@@ -435,6 +443,14 @@ func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 		mockllm.TextTurn("must not run"),
 	)
 	broker := newRecordingBroker()
+	// The run is cancelled before its report, so a slow broker does not
+	// keep it running.
+	var cancelledBeforeReport bool
+	broker.beforeRunReport = func(identitybroker.ReportScheduleRunRequest) {
+		mcpBroker.mu.Lock()
+		cancelledBeforeReport = mcpBroker.lapseCtx != nil && mcpBroker.lapseCtx.Err() != nil
+		mcpBroker.mu.Unlock()
+	}
 	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: broker}, mcpBroker, llm)
 	run := beginScheduledRun(t, svc, "fire-lapsed", setUpNightly(t), false)
 	sess := createScheduledSession(t.Context(), t, svc, "fire-lapsed")
@@ -456,6 +472,9 @@ func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 		t.Fatalf("lapse %v, authority %q, ending %q; want the lapse, on the grant, ending as needing owner action", run.Lapse(), run.Authority(), run.Ending())
 	}
 	assertRunReports(t, broker, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunCall, LapsedServer: "calendar"})
+	if !cancelledBeforeReport {
+		t.Fatal("the run was still running when it reported its lapse, want it cancelled first")
+	}
 }
 
 // TestScheduledRunListsOnlyTheServersInItsCeiling: a server the tool list

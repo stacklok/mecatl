@@ -56,8 +56,9 @@ func makeFireFunc(svc *server.Service, store port.ScheduleStore, defaultTimeout 
 //nolint:gocyclo // Fire lifecycle must keep each placement, claim, and terminal failure path explicit.
 func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defaultTimeout time.Duration, deliverStarted func(ctx context.Context, sched port.Schedule, fire port.ScheduleFire), cancelRun func(context.Context, session.SessionID, string) error) scheduler.FireFunc {
 	// attempt runs the claimed slot now once, as a run starting at
-	// startedAt. retryOf is the ID of the attempt it retries, or empty.
-	attempt := func(ctx context.Context, sched port.Schedule, now, startedAt time.Time, retryOf string) (port.ScheduleFire, error) {
+	// startedAt, under fireID, or a new ID when empty. retryOf is the ID of
+	// the attempt it retries, or empty.
+	attempt := func(ctx context.Context, sched port.Schedule, now, startedAt time.Time, fireID, retryOf string) (port.ScheduleFire, error) {
 		// The scheduler passes the physical store key so RecordFire* remains in the
 		// correct owner namespace. Presentation also receives the authoritative
 		// stored owner, so an ownerless physical-looking literal stays literal while
@@ -104,7 +105,9 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 		// A native borrowed schedule needs its own durable reference, not a
 		// binding-less reattachment of the origin's reference. Mint the ID first
 		// so reservation and session publication use the same identity.
-		fireID := newFireID(literalName, startedAt)
+		if fireID == "" {
+			fireID = newFireID(literalName, startedAt)
+		}
 
 		deadline := effectiveFireDeadline(sched.Spec.FireTimeout, defaultTimeout, startedAt)
 		// The deadline bounds the whole fire from its claim: placement, session
@@ -331,8 +334,8 @@ func makeFireFuncWithCancel(svc *server.Service, store port.ScheduleStore, defau
 		}, nil
 	}
 	return func(ctx context.Context, sched port.Schedule, now time.Time) (port.ScheduleFire, error) {
-		fire, err := attempt(ctx, sched, now, now, "")
-		return retryOpenNotRecorded(ctx, svc.Diagnostics(), store, sched, now, fire, err, attempt)
+		fire, err := attempt(ctx, sched, now, now, "", "")
+		return retryOpenNotRecorded(ctx, svc.Diagnostics(), store, sched, now, defaultTimeout, fire, err, attempt)
 	}
 }
 
@@ -358,50 +361,80 @@ var openNotRecordedRetryWait = func(ctx context.Context) bool {
 // of its session open (port.FireAuthorityOpenNotRecorded), when its
 // schedule's misfire policy fires a missed slot (MisfireFireOnceNow). It
 // returns the fire and error the scheduler records: the first attempt's
-// when there is no retry, and the retry's otherwise, after recording the
-// first. A manual fire is not retried: its caller sees the failure and can
-// fire again.
+// when there is no retry, and the retry's otherwise. A manual fire is not
+// retried: its caller sees the failure and can fire again.
 //
 // The retry is a second attempt of the slot the scheduler claimed, never a
-// second claim. Before the delay, the first attempt is recorded as the
-// slot's in-flight fire, so the claim stays unresolved and no replica claims
-// the schedule again; the retry runs only if, after the delay, the schedule
-// still exists, is not being deleted, and still holds that in-flight fire.
-// Its own run records it in flight in turn, and the scheduler records it
-// terminal. A crash during the delay leaves the first attempt in flight with
-// a closed session, which stale-fire reconciliation settles without running
-// the slot again. The retry has its own fire ID and session: the broker
-// refuses for a while to open a session again whose open it did not record.
-func retryOpenNotRecorded(ctx context.Context, diag port.Diagnostics, store port.ScheduleStore, sched port.Schedule, now time.Time,
-	first port.ScheduleFire, firstErr error, attempt func(context.Context, port.Schedule, time.Time, time.Time, string) (port.ScheduleFire, error)) (port.ScheduleFire, error) {
+// second claim, and the slot stays held from the claim to the retry's
+// record:
+//
+//   - Before the delay, the first attempt is recorded as the slot's
+//     in-flight fire, so no replica claims the schedule again. A crash
+//     during the delay leaves it in flight with a closed session, which
+//     stale-fire reconciliation settles without running the slot again.
+//   - The delay gives the fire's capacity back to the scheduler
+//     (scheduler.YieldFireCapacity), so an audit sink outage does not hold
+//     capacity other due schedules need; the retry takes it back first.
+//   - The retry runs only if, after the delay, the schedule still exists, is
+//     neither being deleted nor paused, and still holds the first attempt.
+//     A pause shows as a recurring schedule's Enabled cleared with a next
+//     fire still set; a one-shot's claim already disabled it and cleared its
+//     next fire, and its retry is the one fire it has.
+//   - The retry, under an ID and session minted here, is recorded as the
+//     slot's in-flight fire before it starts, and only then is the first
+//     attempt recorded terminal: a store settles the slot only on its
+//     in-flight fire's own record, so the first stays in history and the
+//     retry keeps the slot until the scheduler records it. A crash during the
+//     retry leaves it in flight, for reconciliation to settle.
+//
+// The retry has its own session because the broker refuses, for a while, to
+// open again a session whose open it did not record.
+func retryOpenNotRecorded(ctx context.Context, diag port.Diagnostics, store port.ScheduleStore, sched port.Schedule, now time.Time, defaultTimeout time.Duration,
+	first port.ScheduleFire, firstErr error, attempt func(context.Context, port.Schedule, time.Time, time.Time, string, string) (port.ScheduleFire, error)) (port.ScheduleFire, error) {
 	if first.Authority != port.FireAuthorityOpenNotRecorded || sched.Spec.Misfire != port.MisfireFireOnceNow ||
 		scheduler.ManualFire(ctx) || first.SessionID == "" || store == nil {
 		return first, firstErr
 	}
+	name := sched.Spec.Name
 	logCtx := context.WithoutCancel(ctx)
-	inFlight := port.ScheduleFire{ID: first.ID, ScheduleName: sched.Spec.Name, SessionID: first.SessionID, FiredAt: now, StartedAt: now}
-	if err := store.RecordFireStart(ctx, sched.Spec.Name, inFlight); err != nil {
+	inFlight := port.ScheduleFire{ID: first.ID, ScheduleName: name, SessionID: first.SessionID, FiredAt: now, StartedAt: now}
+	if err := store.RecordFireStart(ctx, name, inFlight); err != nil {
 		diag.Log(logCtx, port.LevelWarn, "scheduled fire whose open was not recorded is not retried: its slot could not be held",
-			"schedule", sched.Spec.Name, "fire", first.ID, "err", err.Error())
+			"schedule", name, "fire", first.ID, "err", err.Error())
 		return first, firstErr
 	}
 	diag.Log(logCtx, port.LevelWarn, "scheduled fire whose open was not recorded is retried once",
-		"schedule", sched.Spec.Name, "fire", first.ID, "delay", openNotRecordedRetryDelay.String())
-	if !openNotRecordedRetryWait(ctx) {
+		"schedule", name, "fire", first.ID, "delay", openNotRecordedRetryDelay.String())
+	if !scheduler.YieldFireCapacity(ctx, openNotRecordedRetryWait) {
 		return first, firstErr
 	}
-	current, err := store.Load(ctx, sched.Spec.Name)
-	if err != nil || current.State.DeletionID != "" || !current.State.LastFireAt.Equal(now) || current.State.LastFireSessionID != first.SessionID {
-		diag.Log(logCtx, port.LevelInfo, "scheduled fire whose open was not recorded is not retried: its schedule was deleted or its slot moved on",
-			"schedule", sched.Spec.Name, "fire", first.ID)
+	current, err := store.Load(ctx, name)
+	if err != nil || current.State.DeletionID != "" || !current.State.LastFireAt.Equal(now) || current.State.LastFireSessionID != first.SessionID ||
+		(!current.State.Enabled && !current.State.NextFireAt.IsZero()) {
+		diag.Log(logCtx, port.LevelInfo, "scheduled fire whose open was not recorded is not retried: its schedule was deleted or paused, or its slot moved on",
+			"schedule", name, "fire", first.ID)
 		return first, firstErr
 	}
-	retry, retryErr := attempt(ctx, sched, now, time.Now(), first.ID)
-	retry.RetryOf = first.ID
+	startedAt := time.Now()
+	retryID := newFireID(server.PresentScheduleName(sched), startedAt)
+	retryInFlight := port.ScheduleFire{
+		ID: retryID, ScheduleName: name, SessionID: session.SessionID(retryID), FiredAt: now, StartedAt: startedAt,
+		Deadline: effectiveFireDeadline(sched.Spec.FireTimeout, defaultTimeout, startedAt), RetryOf: first.ID,
+	}
+	if err := store.RecordFireStart(ctx, name, retryInFlight); err != nil {
+		diag.Log(logCtx, port.LevelWarn, "scheduled fire whose open was not recorded is not retried: its slot could not be handed to the retry",
+			"schedule", name, "fire", first.ID, "err", err.Error())
+		return first, firstErr
+	}
 	if err := store.RecordFire(logCtx, first); err != nil && !errors.Is(err, port.ErrScheduleNotFound) {
 		diag.Log(logCtx, port.LevelWarn, "recording the first attempt of a retried scheduled fire failed",
-			"schedule", sched.Spec.Name, "fire", first.ID, "err", err.Error())
+			"schedule", name, "fire", first.ID, "err", err.Error())
 	}
+	retry, retryErr := attempt(ctx, sched, now, startedAt, retryID, first.ID)
+	// A retry that failed before its session was created is still the fire
+	// recorded in flight above, and only a record of that fire settles the
+	// slot.
+	retry.ID, retry.SessionID, retry.RetryOf = retryID, retryInFlight.SessionID, first.ID
 	return retry, retryErr
 }
 

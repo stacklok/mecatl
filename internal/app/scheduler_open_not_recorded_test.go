@@ -34,10 +34,35 @@ type openNotRecordedFixture struct {
 	name   string
 }
 
+// ownedSchedule is a schedule of Alice's under literal, due a moment ago,
+// stored under its owner's namespace as the schedule manager stores it.
+func ownedSchedule(t *testing.T, literal string, misfire port.MisfirePolicy) port.Schedule {
+	t.Helper()
+	owner := alicePrincipal
+	digest := sha256.Sum256([]byte(owner.Issuer + "\x00" + owner.Subject))
+	return port.Schedule{
+		Spec: port.ScheduleSpec{
+			Name: fmt.Sprintf("schedule/%x\x00%s", digest[:], literal), Prompt: "say hi", Mode: session.ModePlan, Owner: &owner, Misfire: misfire,
+			Trigger:        port.TriggerSpec{Cron: "0 0 1 1 *"},
+			EnvironmentRef: session.EnvironmentRef{Kind: session.EnvKindLocal, ID: t.TempDir(), Revision: "in-tree-v1"},
+			PlacementScope: "legacy-local",
+		},
+		State: port.ScheduleState{Enabled: true, NextFireAt: time.Now().Add(-time.Second)},
+	}
+}
+
 // newOpenNotRecordedFixture saves a schedule with misfire policy misfire,
 // due a moment ago, whose first len(openErrs) run opens fail with them in
 // turn. waits stands in for the delay before a retry; nil waits not at all.
 func newOpenNotRecordedFixture(t *testing.T, misfire port.MisfirePolicy, wait func(context.Context) bool, openErrs ...error) *openNotRecordedFixture {
+	t.Helper()
+	return newOpenNotRecordedFixtureWith(t, scheduler.Config{}, misfire, wait, openErrs...)
+}
+
+// newOpenNotRecordedFixtureWith is newOpenNotRecordedFixture with a
+// scheduler configured from cfg, in which it sets the store, clock, fire
+// function, diagnostics, and tick interval.
+func newOpenNotRecordedFixtureWith(t *testing.T, cfg scheduler.Config, misfire port.MisfirePolicy, wait func(context.Context) bool, openErrs ...error) *openNotRecordedFixture {
 	t.Helper()
 	llm := mockllm.New(mockllm.TextTurn("fire done"), mockllm.TextTurn("must not run"))
 	_, broker, fire, events := newBrokeredFireService(t, llm)
@@ -49,21 +74,13 @@ func newOpenNotRecordedFixture(t *testing.T, misfire port.MisfirePolicy, wait fu
 	openNotRecordedRetryWait = wait
 	t.Cleanup(func() { openNotRecordedRetryWait = prev })
 	store := events.(*jsonlstore.Store).ScheduleStore()
-	owner := alicePrincipal
-	digest := sha256.Sum256([]byte(owner.Issuer + "\x00" + owner.Subject))
-	name := fmt.Sprintf("schedule/%x\x00nightly", digest[:])
-	if err := store.Save(t.Context(), port.Schedule{
-		Spec: port.ScheduleSpec{
-			Name: name, Prompt: "say hi", Mode: session.ModePlan, Owner: &owner, Misfire: misfire,
-			Trigger:        port.TriggerSpec{Cron: "0 0 1 1 *"},
-			EnvironmentRef: session.EnvironmentRef{Kind: session.EnvKindLocal, ID: t.TempDir(), Revision: "in-tree-v1"},
-			PlacementScope: "legacy-local",
-		},
-		State: port.ScheduleState{Enabled: true, NextFireAt: time.Now().Add(-time.Second)},
-	}); err != nil {
+	sched := ownedSchedule(t, "nightly", misfire)
+	name := sched.Spec.Name
+	if err := store.Save(t.Context(), sched); err != nil {
 		t.Fatal(err)
 	}
-	s := scheduler.New(scheduler.Config{Store: store, Clock: wallclock.Clock{}, Fire: fire, Diagnostics: port.NopDiagnostics{}, TickInterval: time.Hour})
+	cfg.Store, cfg.Clock, cfg.Fire, cfg.Diagnostics, cfg.TickInterval = store, wallclock.Clock{}, fire, port.NopDiagnostics{}, time.Hour
+	s := scheduler.New(cfg)
 	t.Cleanup(func() { _ = s.Stop() })
 	return &openNotRecordedFixture{broker: broker, store: store, sched: s, llm: llm, name: name}
 }
@@ -98,7 +115,38 @@ func (f *openNotRecordedFixture) hosts() []string {
 func TestScheduledFireWhoseOpenIsNotRecordedIsRetriedOnce(t *testing.T) {
 	f := newOpenNotRecordedFixture(t, port.MisfireFireOnceNow, nil, openNotRecorded())
 	ctx := t.Context()
+	// While the retry runs, the first attempt is already final, and the
+	// retry holds the slot, so the schedule cannot be claimed again.
+	var duringRetry struct {
+		first    port.ScheduleFire
+		state    port.ScheduleState
+		host     string
+		claimErr error
+	}
+	f.broker.onOpen = func(opens int, req identitybroker.OpenSessionRequest) {
+		if opens != 2 {
+			return
+		}
+		for _, fire := range f.fires(t) {
+			if fire.RetryOf == "" {
+				duringRetry.first = fire
+			}
+		}
+		s, err := f.store.Load(ctx, f.name)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		duringRetry.state, duringRetry.host = s.State, req.HostSessionID
+		_, duringRetry.claimErr = f.store.ClaimNow(ctx, f.name, time.Now().Add(time.Minute), time.Time{})
+	}
 	f.sched.RunOnceForTest(ctx)
+	if duringRetry.first.Stop != session.StopError || duringRetry.first.Authority != port.FireAuthorityOpenNotRecorded {
+		t.Fatalf("during the retry the first attempt was %+v, want its final record", duringRetry.first)
+	}
+	if string(duringRetry.state.LastFireSessionID) != duringRetry.host || duringRetry.state.LastFireStartedAt.IsZero() || duringRetry.claimErr == nil {
+		t.Fatalf("during the retry the state was %+v (claim %v), want the slot held in flight by the retry's session %s", duringRetry.state, duringRetry.claimErr, duringRetry.host)
+	}
 
 	fires := f.fires(t)
 	if len(fires) != 2 {
@@ -146,10 +194,21 @@ func TestScheduledFireIsRetriedOnlyOnce(t *testing.T) {
 	if len(fires) != 2 || len(f.hosts()) != 2 || f.llm.Calls() != 0 {
 		t.Fatalf("fires = %+v after %d opens and %d model turns, want two attempts and no run", fires, len(f.hosts()), f.llm.Calls())
 	}
+	var retry port.ScheduleFire
 	for _, fire := range fires {
 		if fire.Authority != port.FireAuthorityOpenNotRecorded || fire.Stop != session.StopError {
 			t.Fatalf("fire = %+v, want both attempts failed as not recorded", fire)
 		}
+		if fire.RetryOf != "" {
+			retry = fire
+		}
+	}
+	state, err := f.store.Load(t.Context(), f.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry.SessionID == "" || state.State.LastFireSessionID != retry.SessionID || !state.State.LastFireStartedAt.IsZero() {
+		t.Fatalf("state = %+v, want the slot settled on the retry %+v", state.State, retry)
 	}
 }
 
@@ -190,8 +249,8 @@ func TestScheduledFireWhoseOpenIsNotRecordedIsNotRetriedWhen(t *testing.T) {
 
 // TestScheduledFireRetryHoldsItsSlot: while the retry waits, the slot's
 // claim stays unresolved, held by the first attempt as in flight, so the
-// schedule cannot be claimed again. A schedule deleted during the wait is
-// not retried, and one whose fire is cancelled during it ends with the
+// schedule cannot be claimed again. A schedule deleted or paused during the
+// wait is not retried, and one whose fire is cancelled during it ends with the
 // first attempt, its claim still held by it, as a crash would leave it for
 // stale-fire reconciliation to settle without running the slot again.
 func TestScheduledFireRetryHoldsItsSlot(t *testing.T) {
@@ -206,6 +265,12 @@ func TestScheduledFireRetryHoldsItsSlot(t *testing.T) {
 			return true
 		}},
 		"its fire is cancelled": {during: func(*testing.T, *openNotRecordedFixture) bool { return false }},
+		"its schedule is paused": {during: func(t *testing.T, f *openNotRecordedFixture) bool {
+			if err := f.store.SetEnabled(t.Context(), f.name, false); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var f *openNotRecordedFixture
@@ -233,6 +298,36 @@ func TestScheduledFireRetryHoldsItsSlot(t *testing.T) {
 				t.Fatal("the schedule was claimed again during the wait")
 			}
 		})
+	}
+}
+
+// TestScheduledFireRetryWaitGivesBackItsCapacity: a fire waiting to retry
+// does not hold the scheduler's fire capacity, so another schedule due
+// meanwhile fires, on a scheduler that runs one fire at a time; the retry
+// then runs.
+func TestScheduledFireRetryWaitGivesBackItsCapacity(t *testing.T) {
+	var f *openNotRecordedFixture
+	other := ownedSchedule(t, "hourly", port.MisfireSkip)
+	var otherFires []port.ScheduleFire
+	f = newOpenNotRecordedFixtureWith(t, scheduler.Config{MaxConcurrentFires: 1}, port.MisfireFireOnceNow, func(ctx context.Context) bool {
+		if err := f.store.Save(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		f.sched.RunOnceForTest(ctx)
+		fires, err := f.store.ListFires(ctx, other.Spec.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherFires = fires
+		return true
+	}, openNotRecorded())
+	f.sched.RunOnceForTest(t.Context())
+	if len(otherFires) != 1 || otherFires[0].Stop != session.StopEndTurn {
+		t.Fatalf("the other schedule's fires during the wait = %+v, want one that ran", otherFires)
+	}
+	fires := f.fires(t)
+	if len(fires) != 2 || len(f.hosts()) != 3 {
+		t.Fatalf("fires = %+v after %d opens, want the first attempt and its retry, and the other's run", fires, len(f.hosts()))
 	}
 }
 

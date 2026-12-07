@@ -1077,7 +1077,10 @@ if redis.call('HEXISTS', KEYS[1], 'spec') == 0 then
 end
 redis.call('SET', KEYS[2], ARGV[1])
 local claimedAt = redis.call('HGET', KEYS[1], 'last_fire_at')
-if claimedAt == false or claimedAt == '0' or claimedAt == ARGV[2] then
+local started = redis.call('HGET', KEYS[1], 'last_fire_started_at')
+local inFlight = started ~= false and started ~= '' and started ~= '0'
+if (claimedAt == false or claimedAt == '0' or claimedAt == ARGV[2]) and
+  (not inFlight or redis.call('HGET', KEYS[1], 'last_fire_session_id') == ARGV[3]) then
   local preserve = false
   local outcomeID = redis.call('HGET', KEYS[1], 'last_fire_outcome_id')
   if outcomeID ~= false and outcomeID ~= '' then

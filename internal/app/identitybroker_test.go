@@ -833,6 +833,9 @@ type countingIdentityBroker struct {
 	// openErrs, while any remain, fail the opens in turn, each with the
 	// next, before they reach the broker.
 	openErrs []error
+	// onOpen, when set, runs at each open, with the opens so far, this one
+	// included.
+	onOpen func(opens int, req identitybroker.OpenSessionRequest)
 }
 
 func (b *countingIdentityBroker) OpenSession(ctx context.Context, req identitybroker.OpenSessionRequest) (identitybroker.Session, error) {
@@ -844,7 +847,11 @@ func (b *countingIdentityBroker) OpenSession(ctx context.Context, req identitybr
 	if len(b.openErrs) > 0 {
 		openErr, b.openErrs = b.openErrs[0], b.openErrs[1:]
 	}
+	opens, onOpen := b.opens, b.onOpen
 	b.mu.Unlock()
+	if onOpen != nil {
+		onOpen(opens, req)
+	}
 	if openErr != nil {
 		return identitybroker.Session{}, openErr
 	}

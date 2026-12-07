@@ -1013,6 +1013,61 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		}
 	})
 
+	t.Run("record fire of another attempt of the slot keeps the in-flight fire's ownership", func(t *testing.T) {
+		s := newStore(t)
+		now := time.Unix(1_700_000_000, 0)
+		const name = "conf-sched-sibling"
+		next, err := cronparse.NextFire(sampleCron, now, time.UTC)
+		if err != nil {
+			t.Fatalf("cronparse.NextFire: %v", err)
+		}
+		if err := s.Save(ctx, port.Schedule{
+			Spec:  port.ScheduleSpec{Name: name, Prompt: "p", Trigger: port.TriggerSpec{Cron: sampleCron}},
+			State: port.ScheduleState{NextFireAt: now, Enabled: true},
+		}); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if _, err := s.Claim(ctx, name, now, next); err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		// The slot's second attempt is in flight when its first is recorded
+		// terminal: the first stays in history, and the second keeps the slot.
+		start := now.Add(time.Minute)
+		if err := s.RecordFireStart(ctx, name, port.ScheduleFire{
+			ID: "fire-second", ScheduleName: name, SessionID: "session-second", FiredAt: now, StartedAt: start, RetryOf: "fire-first",
+		}); err != nil {
+			t.Fatalf("RecordFireStart: %v", err)
+		}
+		first := port.ScheduleFire{ID: "fire-first", ScheduleName: name, SessionID: "session-first", FiredAt: now, Stop: session.StopError, Err: "not started"}
+		if err := s.RecordFire(ctx, first); err != nil {
+			t.Fatalf("RecordFire(first): %v", err)
+		}
+		got, err := s.Load(ctx, name)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.State.LastFireSessionID != "session-second" || !got.State.LastFireStartedAt.Equal(start) {
+			t.Fatalf("state after the first attempt's record = %+v, want the second attempt still in flight", got.State)
+		}
+		if _, err := s.ClaimNow(ctx, name, now.Add(2*time.Minute), next); !errors.Is(err, port.ErrScheduleNotFound) {
+			t.Fatalf("ClaimNow while the second attempt is in flight = %v, want it refused", err)
+		}
+		if loaded, err := s.LoadFire(ctx, "fire-first"); err != nil || loaded.Stop != session.StopError {
+			t.Fatalf("LoadFire(first) = %+v, %v; want the terminal record in history", loaded, err)
+		}
+		// The second attempt's own record settles the slot.
+		if err := s.RecordFire(ctx, port.ScheduleFire{ID: "fire-second", ScheduleName: name, SessionID: "session-second", FiredAt: now, Stop: session.StopEndTurn, RetryOf: "fire-first"}); err != nil {
+			t.Fatalf("RecordFire(second): %v", err)
+		}
+		got, err = s.Load(ctx, name)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.State.LastFireSessionID != "session-second" || !got.State.LastFireStartedAt.IsZero() {
+			t.Fatalf("state after the second attempt's record = %+v, want it settled on the second", got.State)
+		}
+	})
+
 	t.Run("claim alone leaves last fire started at zero (crash after claim)", func(t *testing.T) {
 		// The crash-after-Claim state: Claim advanced the slot and stamped the
 		// pending sentinel, but RecordFireStart never ran (the process died

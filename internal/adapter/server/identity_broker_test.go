@@ -46,6 +46,9 @@ type recordingBroker struct {
 	opened []identitybroker.Session
 	// runReports holds every ReportScheduleRun request.
 	runReports []identitybroker.ReportScheduleRunRequest
+	// beforeRunReport, when set, runs before each ReportScheduleRun reaches
+	// the broker.
+	beforeRunReport func(identitybroker.ReportScheduleRunRequest)
 	// reportErr, when set, makes ReportDelegation fail with it.
 	reportErr error
 	// registered holds the registrations the broker accepted.
@@ -264,7 +267,11 @@ func (b *recordingBroker) ReportScheduleRun(ctx context.Context, req identitybro
 	}
 	b.mu.Lock()
 	b.runReports = append(b.runReports, req)
+	before := b.beforeRunReport
 	b.mu.Unlock()
+	if before != nil {
+		before(req)
+	}
 	return b.inner.ReportScheduleRun(ctx, req)
 }
 

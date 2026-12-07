@@ -745,6 +745,10 @@ type ScheduleStore interface {
 	// Schedule-state settlement is atomic with respect to claims and conditional
 	// on LastFireAt == f.FiredAt (or zero for legacy unclaimed records). A late
 	// outcome is retained in history but cannot clear a successor's ownership.
+	// Nor can another fire of the same slot: while a fire is in flight
+	// (LastFireStartedAt set), only a record of its session (f.SessionID ==
+	// LastFireSessionID) settles the state, so an earlier attempt of the slot
+	// recorded terminal during a later attempt's run stays in history only.
 	// An intentionally skipped claim may record StopCancelled with no SessionID
 	// and a policy explanation; no execution session existed.
 	RecordFire(ctx context.Context, f ScheduleFire) error

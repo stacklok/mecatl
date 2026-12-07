@@ -237,7 +237,10 @@ func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 	case reason == identitybroker.ReasonRecordNotAccepted:
 		// Only the operator can fix the broker's audit sink: the fire record
 		// and this diagnostic name the reason, and the owner has nothing to
-		// do.
+		// do. The diagnostic is error level on purpose, beside the generic
+		// warning every failed broker call logs (identityBrokerFailure): it
+		// is the line an operator alerts on, because no scheduled run starts
+		// until the sink accepts records again.
 		r.authority = port.FireAuthorityOpenNotRecorded
 		r.svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelError, "scheduled run did not start: the identity broker's audit sink did not accept the record of its session open",
 			"session", string(r.id), "schedule", r.scheduleID)

@@ -214,13 +214,14 @@ func (r *ScheduledRun) lapsed(ctx context.Context, cause error) {
 	svc := r.svc
 	svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelWarn, "scheduled run ended: something its schedule's owner set up has lapsed",
 		"session", string(r.id), "schedule", r.scheduleID, "err", cause.Error())
-	if server, ok := brokercontract.LapsedServer(cause); ok {
-		r.report(ctx, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunCall, LapsedServer: server})
-	}
 	svc.mu.Lock()
 	st := svc.runs[r.id]
 	svc.mu.Unlock()
 	svc.cancelRegisteredRunState(r.id, st, nil, false)
+	// The run is cancelled first, so a slow broker never keeps it running.
+	if server, ok := brokercontract.LapsedServer(cause); ok {
+		r.report(ctx, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunCall, LapsedServer: server})
+	}
 }
 
 // scheduledRunReportTimeout bounds a scheduled run's report to the identity
