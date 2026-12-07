@@ -442524,6 +442524,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796510118617,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "23e9927c0809e30db905dda09e044ab57d401202",
+          "message": "feat(mcpbroker): no consent page on connect link (#3152)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T14:11:07+01:00",
+          "tree_id": "b09bee1daa0db46f48c03340c15db111fe7d63c7",
+          "url": "https://github.com/stacklok/mecatl/commit/23e9927c0809e30db905dda09e044ab57d401202"
+        },
+        "date": 1796649854365,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -637906,6 +637940,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796649850102,
+  "lastUpdate": 1796649855251,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
