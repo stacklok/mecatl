@@ -165,7 +165,7 @@ func TestGuardrailRefusedSendRestoresAskWithoutRemovingOtherReceipts(t *testing.
 	m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	firstReceipt := m.conv.scrollback.SnapshotAt(0)
 	m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if !m.restoreControlRefused(client.ControlRefusedMsg{AskID: "second", Text: "rejected"}) {
+	if _, restored := m.restoreControlRefused(client.ControlRefusedMsg{AskID: "second", Text: "rejected"}); !restored {
 		t.Fatal("rejected approval was not restored")
 	}
 	if m.conv.scrollback.Len() != 1 || m.conv.scrollback.SnapshotAt(0) != firstReceipt || approvalSurfaceOf(t, m).ask.AskID != "second" {

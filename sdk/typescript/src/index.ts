@@ -81,6 +81,7 @@ export type {
   ResultEventPayload,
   RoutingDecisionEventPayload,
   ScheduleEventPayload,
+  ScheduleSetupApprovalScope,
   SessionTitleEventPayload,
   SteerEventPayload,
   SteerOutcomeEventPayload,

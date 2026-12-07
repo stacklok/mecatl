@@ -152,6 +152,7 @@ For entry points and runtime support, see the [SDK API overview](./index.md).
 | [`RunSteerOptions`](#api-runsteeroptions-interface) | Interface |
 | [`ScheduleEventPayload`](#api-scheduleeventpayload-interface) | Interface |
 | [`Schedules`](#api-schedules-interface) | Interface |
+| [`ScheduleSetupApprovalScope`](#api-schedulesetupapprovalscope-interface) | Interface |
 | [`SdkCursor`](#api-sdkcursor-typealias) | Type alias |
 | [`SDKErrorCode`](#api-sdkerrorcode-typealias) | Type alias |
 | [`Server`](#api-server-interface) | Interface |
@@ -3387,6 +3388,14 @@ readonly guardrail?: GuardrailApprovalScope | undefined;
 readonly reason: string;
 ```
 
+<Heading as="h4" id="api-permissionaskeventpayload-schedulesetup-propertysignature"><code>PermissionAskEventPayload.scheduleSetup</code></Heading>
+
+Set when the ask is a schedule-setup ask; see `ScheduleSetupApprovalScope`.
+
+```ts
+readonly scheduleSetup?: ScheduleSetupApprovalScope | undefined;
+```
+
 <Heading as="h4" id="api-permissionaskeventpayload-tool-propertysignature"><code>PermissionAskEventPayload.tool</code></Heading>
 
 ```ts
@@ -4323,6 +4332,26 @@ Parameters:
 - `options` (`RequestOptions`, optional)
 
 Returns: `Promise<UpdateScheduleResponse>`
+
+<Heading as="h3" id="api-schedulesetupapprovalscope-interface"><code>ScheduleSetupApprovalScope</code></Heading>
+
+The schedule a schedule-setup ask is about: the Schedule tool asks the schedule's owner to set up a schedule the agent just created. To approve, set the schedule up with `client.schedules.setUp({ name, expectedDigest })`, passing `digest` as `expectedDigest`, then answer the ask with allow once; to decline, answer deny. The answer alone never sets the schedule up.
+
+```ts
+export interface ScheduleSetupApprovalScope
+```
+
+<Heading as="h4" id="api-schedulesetupapprovalscope-digest-propertysignature"><code>ScheduleSetupApprovalScope.digest</code></Heading>
+
+```ts
+readonly digest: string;
+```
+
+<Heading as="h4" id="api-schedulesetupapprovalscope-name-propertysignature"><code>ScheduleSetupApprovalScope.name</code></Heading>
+
+```ts
+readonly name: string;
+```
 
 <Heading as="h3" id="api-server-interface"><code>Server</code></Heading>
 

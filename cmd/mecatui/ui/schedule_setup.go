@@ -285,6 +285,17 @@ func (s *scheduleState) setupBody() string {
 	if s.setup.notice != "" {
 		b.WriteString(terminaltext.Sanitize(s.setup.notice) + "\n\n")
 	}
+	b.WriteString(scheduleSetupAuthorizationText(s.setup.sched, s.deps.caps.ScheduleSetupCeiling))
+	return b.String()
+}
+
+// scheduleSetupAuthorizationText is what setting sched up authorizes, and its
+// current setup state. The /schedule setup review and the conversation's
+// schedule-setup ask both show it. ceilingListed reports whether the server
+// lists the setup ceiling's servers and tools.
+func scheduleSetupAuthorizationText(sched client.Schedule, ceilingListed bool) string {
+	var b strings.Builder
+	spec := sched.Spec
 	b.WriteString("Setting up lets this schedule's runs act for you at the MCP gateway while you are away, until the grant ends. You are authorizing:\n\n")
 	trigger := triggerSummary(spec)
 	if spec.Timezone != "" {
@@ -306,8 +317,8 @@ func (s *scheduleState) setupBody() string {
 	for _, setting := range scheduleRunSettings(spec) {
 		b.WriteString(setting + "\n")
 	}
-	if setup := s.setup.sched.Setup; setup != nil {
-		b.WriteString(scheduleCeilingText(*setup, s.deps.caps.ScheduleSetupCeiling) + "\nSetup checks them now and leaves out any you have not connected.\n")
+	if setup := sched.Setup; setup != nil {
+		b.WriteString(scheduleCeilingText(*setup, ceilingListed) + "\nSetup checks them now and leaves out any you have not connected.\n")
 		b.WriteString("\ncurrently: " + scheduleSetupStateText(*setup) + "\n")
 	}
 	return b.String()
@@ -324,10 +335,26 @@ const schedulePromptGutter = "│ "
 // padding cannot push text out of view.
 func schedulePromptLines(th theme.Theme, prompt string, width int) []string {
 	out := []string{""}
-	out = append(out, skillsTextLines(th.Style("muted"), "prompt, as the author wrote it (each line marked │):", width)...)
+	out = append(out, skillsTextLines(th.Style("muted"), schedulePromptLabel, width)...)
+	inner := max(1, width-ansi.StringWidth(schedulePromptGutter))
+	for _, line := range schedulePromptRows(prompt) {
+		for _, row := range strings.Split(ansi.Hardwrap(line, inner, true), "\n") {
+			out = append(out, th.Style("border").Render(schedulePromptGutter)+th.Style("muted").Render(row))
+		}
+	}
+	return out
+}
+
+// schedulePromptLabel heads a fenced prompt.
+const schedulePromptLabel = "prompt, as the author wrote it (each line marked │):"
+
+// schedulePromptRows is a schedule's prompt as display rows, before wrapping:
+// terminal controls removed, line separators split, tabs expanded, trailing
+// spaces trimmed and runs of blank lines collapsed to one.
+func schedulePromptRows(prompt string) []string {
 	text := strings.NewReplacer("\u2028", "\n", "\u2029", "\n").Replace(terminaltext.Sanitize(prompt))
 	text = terminaltext.ExpandTabs(text, terminaltext.DefaultTabWidth)
-	inner := max(1, width-ansi.StringWidth(schedulePromptGutter))
+	var out []string
 	blank := false
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, " ")
@@ -339,9 +366,7 @@ func schedulePromptLines(th theme.Theme, prompt string, width int) []string {
 		} else {
 			blank = false
 		}
-		for _, row := range strings.Split(ansi.Hardwrap(line, inner, true), "\n") {
-			out = append(out, th.Style("border").Render(schedulePromptGutter)+th.Style("muted").Render(row))
-		}
+		out = append(out, line)
 	}
 	return out
 }

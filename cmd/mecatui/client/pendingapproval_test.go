@@ -467,3 +467,33 @@ func TestCancelPendingRunChecksAckPayloadAndAffinity(t *testing.T) {
 		t.Fatalf("ack mismatch error = %v", err)
 	}
 }
+
+// TestDiscoverPendingApprovalAcrossScheduleSetupAsks: a session whose history
+// holds an answered schedule-setup ask still recovers a later ask, and a
+// pending schedule-setup ask is recovered with its schedule.
+func TestDiscoverPendingApprovalAcrossScheduleSetupAsks(t *testing.T) {
+	setupAsk := func(runID, askID string) *mecatlv1.Event {
+		return &mecatlv1.Event{Type: "permission.ask", RunId: runID, Ask: &mecatlv1.PermissionAsk{
+			AskId: askID, Tool: "Schedule", Args: `{"verb":"create","name":"nightly"}`, Reason: "set it up?",
+			ScheduleSetup: &mecatlv1.ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"},
+		}}
+	}
+	answered := &mecatlv1.Event{Type: "approval", RunId: "run-1", Approval: &mecatlv1.Approval{AskId: "ask-1", Verdict: mecatlv1.ApprovalVerdict_APPROVAL_VERDICT_DENY, Origin: "schedule_setup"}}
+	got, err := newPendingApprovalWireClient(t, &pendingApprovalWireServer{frames: []*mecatlv1.WatchSessionEventsResponse{
+		watchFrame("c1", "replay", setupAsk("run-1", "ask-1")),
+		watchFrame("c2", "replay", answered),
+		watchFrame("c3", "replay", ordinaryAsk("run-1", "ask-2")),
+		watchFrame("c3", "live", nil),
+	}}).DiscoverPendingApproval(t.Context(), "session-1")
+	if err != nil || got.AskID != "ask-2" || got.ScheduleSetup != nil {
+		t.Fatalf("after an answered schedule-setup ask: %#v, %v", got, err)
+	}
+
+	got, err = newPendingApprovalWireClient(t, &pendingApprovalWireServer{frames: []*mecatlv1.WatchSessionEventsResponse{
+		watchFrame("c1", "replay", setupAsk("run-1", "ask-1")),
+		watchFrame("c1", "live", nil),
+	}}).DiscoverPendingApproval(t.Context(), "session-1")
+	if err != nil || got.AskID != "ask-1" || got.ScheduleSetup == nil || *got.ScheduleSetup != (ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"}) {
+		t.Fatalf("pending schedule-setup ask: %#v, %v", got, err)
+	}
+}

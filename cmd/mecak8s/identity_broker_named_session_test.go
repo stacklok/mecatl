@@ -57,6 +57,21 @@ func (o *offeredTools) count() int {
 	return len(o.requests)
 }
 
+// calendarSince returns the calendar gateway tools the requests after the
+// first n offered, each once, sorted.
+func (o *offeredTools) calendarSince(n int) []string {
+	var tools []string
+	for _, req := range o.since(n) {
+		for _, name := range req {
+			if strings.HasPrefix(name, "mcp__calendar__") && !slices.Contains(tools, name) {
+				tools = append(tools, name)
+			}
+		}
+	}
+	slices.Sort(tools)
+	return tools
+}
+
 // TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools runs sessions
 // created with a named agent definition through mecak8s's startup, the real
 // AS-1 and AS-2, and the embedded vMCP (#2938). The main agent of a session

@@ -159,7 +159,18 @@ type PermissionAskMsg struct {
 	Reason        string
 	ExpectedRunID string
 	Guardrail     *GuardrailApprovalScope
+	// ScheduleSetup is set when the ask is the Schedule tool asking the owner
+	// to set up a schedule the agent created; see ScheduleSetupApprovalScope.
+	ScheduleSetup *ScheduleSetupApprovalScope
 	Recovery      bool
+}
+
+// ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about. To
+// approve, the client sets Name up with Digest as the expected digest, then
+// answers the ask with allow once; to decline, it answers deny. The answer
+// alone never sets the schedule up.
+type ScheduleSetupApprovalScope struct {
+	Name, Digest string
 }
 
 // GuardrailApprovalScope distinguishes an outbound action approval from release
@@ -1278,7 +1289,17 @@ func permissionAskMsg(ev *mecatlv1.Event) PermissionAskMsg {
 		}
 		msg.Guardrail = &GuardrailApprovalScope{ReviewID: scope.GetReviewId(), Kind: kind, GrantDigest: scope.GetGrantDigest(), SessionOnly: scope.GetSessionOnly(), RepeatAvailable: scope.GetRepeatAvailable()}
 	}
+	msg.ScheduleSetup = scheduleSetupScope(a.GetScheduleSetup())
 	return msg
+}
+
+// scheduleSetupScope maps a schedule-setup ask's schedule, or nil when the ask is
+// not one or names no schedule.
+func scheduleSetupScope(ask *mecatlv1.ScheduleSetupApprovalScope) *ScheduleSetupApprovalScope {
+	if ask == nil || ask.GetName() == "" || ask.GetDigest() == "" {
+		return nil
+	}
+	return &ScheduleSetupApprovalScope{Name: ask.GetName(), Digest: ask.GetDigest()}
 }
 
 func hookMsg(ev *mecatlv1.Event) HookMsg {
