@@ -493279,6 +493279,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796663003533,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a066c5d2f396c5661245a02d7c18a4b7be832b98",
+          "message": "feat(schedule): record a grant's expiry at its horizon; Kind checks the schedule bucket (#3170)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-07T19:00:55Z",
+          "tree_id": "6722ba34f40d929efb460f11b9cf1707e3a9e56d",
+          "url": "https://github.com/stacklok/mecatl/commit/a066c5d2f396c5661245a02d7c18a4b7be832b98"
+        },
+        "date": 1796670828252,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13171.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12882,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -641517,6 +641556,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796670824071,
+  "lastUpdate": 1796670829085,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
