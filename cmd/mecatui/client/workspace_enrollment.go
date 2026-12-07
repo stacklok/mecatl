@@ -2,8 +2,13 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"strings"
 
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 )
 
@@ -78,4 +83,41 @@ func workspaceEnrollmentFrom(response *mecatlv1.WorkspaceEnrollment) WorkspaceEn
 		ID: response.GetEnrollmentId(), Status: WorkspaceEnrollmentStatus(response.GetStatus()),
 		RequiredServices: response.GetRequiredServices(), PresentationURL: response.GetPresentationUrl(),
 	}
+}
+
+// ValidateBrowserURL reports whether raw is safe to hand to the system browser
+// launcher or to show as a link. It must be https, or plain http only for a
+// loopback host, and it must name a host. A leading '-' is refused so the
+// launcher can never read the URL as an option. Every caller that opens or
+// displays a server-supplied URL goes through it.
+func ValidateBrowserURL(raw string) error {
+	if raw == "" || strings.HasPrefix(raw, "-") || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '\u2028' || r == '\u2029' }) ||
+		terminaltext.Sanitize(raw) != raw {
+		// A link the footer would render differently (C1 controls, format
+		// characters, invalid UTF-8) must not be copied as something else.
+		return errInvalidBrowserURL
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" {
+		return errInvalidBrowserURL
+	}
+	switch parsed.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if isLoopbackHost(parsed.Hostname()) {
+			return nil
+		}
+	}
+	return errInvalidBrowserURL
+}
+
+var errInvalidBrowserURL = errors.New("server returned an invalid link: it must be https (or http on loopback) and name a host")
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }

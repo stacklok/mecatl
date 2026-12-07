@@ -202,6 +202,10 @@ type Deps struct {
 	// OpenURL opens a presentation URL obtained only through MCPAuthorization.
 	// Composition owns the OS integration; nil leaves the action unavailable.
 	OpenURL func(context.Context, string) error
+	// NoBrowserDisplay is true when a browser cannot usefully be opened (SSH, or
+	// Linux without a display). Enrollment then shows the link (the copy key
+	// copies it) instead of calling OpenURL. The zero value means a display is available.
+	NoBrowserDisplay bool
 	// SelectionStore persists the picked model (last-used). nil disables persistence
 	// (the pick still applies to the next create this run, just isn't remembered).
 	SelectionStore SelectionStore
@@ -631,6 +635,11 @@ type Model struct {
 	// enrollment is a separate pre-prompt bundle gate. It never enters the
 	// permission approval queue or per-tool authorization stream.
 	enrollment workspaceEnrollmentState
+	// launch is the per-process memory of automatic enrollment (browser opens,
+	// declined latch). It is a pointer so it survives every session reset.
+	launch *enrollmentLaunchState
+	// launchGen is bumped at every launch bind so stale reads and retry ticks drop.
+	launchGen uint64
 	// authorizationEvents is the active recheck/cancel stream. It is distinct
 	// from the converse stream so browser controls cannot consume approval frames.
 	authorizationEvents <-chan tea.Msg
@@ -1150,6 +1159,7 @@ func New(deps Deps) Model {
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.
 		pendingInitialPrompt: deps.InitialPrompt,
+		launch:               &enrollmentLaunchState{},
 		// Detect emoji-presentation capability ONCE at construction (conservative,
 		// env-based) so the header hot path reads a bool, never os.Environ().
 		emojiOK: deps.emojiCapable(),
@@ -1289,12 +1299,11 @@ func (m Model) resetSessionDerived() Model {
 	if m.enrollment.presentationCancel != nil {
 		m.enrollment.presentationCancel()
 	}
-	m.enrollment = workspaceEnrollmentState{}
+	m.enrollment = workspaceEnrollmentState{controlGen: m.enrollment.controlGen}
 	m.workspaceEnrollmentNotice = ""
-	if m.promptHeldForEnrollment {
-		// The held prompt belongs to the session being left.
-		m.pendingInitialPrompt, m.promptHeldForEnrollment = "", false
-	}
+	// A prompt held for the session being left goes back to the draft: it is
+	// never sent to either session, and never lost.
+	(&m).releaseHeldEnrollmentPrompt()
 	m.promptRecovery = nil
 	m.providerRoute = ""
 	m.statusContextRoot = ""

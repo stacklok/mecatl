@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"fmt"
-	"net/url"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -39,9 +38,8 @@ func (c *Client) MCPAuthorizationPresentation(ctx context.Context, sessionID, au
 		return "", fmt.Errorf("get MCP authorization presentation: %w", err)
 	}
 	presentationURL := response.GetUrl()
-	parsed, parseErr := url.Parse(presentationURL)
-	if parseErr != nil || parsed.Host == "" || parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return "", fmt.Errorf("get MCP authorization presentation: server returned an invalid HTTP(S) URL")
+	if err := ValidateBrowserURL(presentationURL); err != nil {
+		return "", fmt.Errorf("get MCP authorization presentation: %w", err)
 	}
 	return presentationURL, nil
 }

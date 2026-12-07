@@ -52,6 +52,9 @@ After `login`, `up` runs `gateway-connect`, which opens the embedded gateway's
 connect link (AS-2's issuer plus `/connect`, the same for every user) in the
 default browser. AS-2 shows no consent page. Dex reuses your sign-in for AS-2
 and for the demo server, with no form, and the page ends asking you to go back.
+`mecatui` also opens this link itself when a session starts for a user who has
+not connected, so `gateway-connect` is a shortcut that runs the sign-in ahead of
+time, not a requirement.
 In `mecatui`, ask the agent to call the `demo` server's `echo` tool: it
 returns `echoed`, called with your own Dex token for the demo server.
 
@@ -61,9 +64,11 @@ again. Whoever opens the link connects their own account; if the call returns
 the link again, you signed in as someone else. Dex asks for the password again
 only when its session has lapsed (after an hour unused) or in another
 browser. Tool listing shows the values
-file's static `echo` definition until you run `/mcp-refresh`, which lists the
-gateway's tools with your sign-in at AS-1. If you have not signed in at the
-gateway yet, it opens the connect link first and lists once you have.
+file's static `echo` definition until the session connects, which lists the
+gateway's tools with your sign-in at AS-1. `mecatui` does this when a session
+starts and after `/clear`; run `/mcp-refresh` to do it again. If you have not
+signed in at the gateway yet, it opens the connect link first and lists once you
+have.
 
 To see a server's sign-in tool, skip the demo provider when you connect at
 the gateway. Dex connects it without a page, so stop it first: run the steps
@@ -71,7 +76,7 @@ on their own and, before `gateway-connect`, block requests whose URL contains
 `client_id=demo-client` in the browser's developer tools. The browser stops on
 Dex's `/auth` URL; open its decoded `redirect_uri` with
 `?error=access_denied&state=<STATE>`, taking `<STATE>` from the same URL, then
-remove the block. `/mcp-refresh` still completes, with the `demo` server's
+remove the block. The connection still completes, with the `demo` server's
 `sign_in` tool in place of `echo`. Calling it returns `sign_in_required` with
 AS-2's link for that provider alone,
 `/v1/mcp/broker/oauth/connect?provider=demo` on AS-2's host. Open it, and run
@@ -108,7 +113,7 @@ identity broker.
    standard input.
 3. `up` opens the connect link (`gateway-connect`): Dex reuses your
    sign-in with no AS-2 consent page, then authorize the GitHub App.
-4. In `mecatui`, run `/mcp-refresh`, then ask the agent to have
+4. In `mecatui`, ask the agent to have
    `repo-reviewer` review a pull request, such as `<owner>/<repo>#1`.
 
 The token the gateway gets acts as you, limited to the app's permissions,

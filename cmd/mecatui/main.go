@@ -492,6 +492,7 @@ func runWithOptions(argv []string, options runOptions) error {
 	deps.MCPAuthorization = cl
 	deps.WorkspaceEnrollment = cl
 	deps.OpenURL = openBrowserURL
+	deps.NoBrowserDisplay = noBrowserDisplay(runtime.GOOS, os.Getenv)
 	applyClientPresentationSettings(settings, &deps)
 
 	// Apply keymap overrides (client YAML settings merged with CLI --keymap).
@@ -893,9 +894,23 @@ func emitDebugPrivacyWarning(w io.Writer, target string, servers ...string) {
 	}
 }
 
+// noBrowserDisplay reports that a browser cannot usefully be opened from this
+// process: an SSH session on any OS (the browser would open on the remote host),
+// or Linux with neither an X11 nor a Wayland display.
+func noBrowserDisplay(goos string, getenv func(string) string) bool {
+	if getenv("SSH_CONNECTION") != "" {
+		return true
+	}
+	return goos == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == ""
+}
+
 // openBrowserURL opens only a presentation URL obtained from the authenticated
-// server control surface. The URL is an argument, never a shell fragment.
+// server control surface. The URL is checked here for every caller and is an
+// argument, never a shell fragment or a launcher option.
 func openBrowserURL(_ context.Context, url string) error {
+	if err := client.ValidateBrowserURL(url); err != nil {
+		return err
+	}
 	var name string
 	switch runtime.GOOS {
 	case "darwin":
