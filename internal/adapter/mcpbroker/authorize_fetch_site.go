@@ -31,7 +31,10 @@ const maxAuthorizeFormBytes = 1 << 20
 // Requests for other clients are never touched. The Fetch Metadata
 // specification computes the value over the whole redirect chain, so the check
 // should hold when a page sends the victim to /connect, not only straight to
-// the authorization endpoint; this is not tested in a real browser.
+// the authorization endpoint. Chrome 158 behaved so in a manual check against
+// the Kind demo: a link opened from outside a page arrived as "none" at both
+// /connect and the authorization endpoint, and a link clicked on a page of
+// another site arrived as "cross-site". Other browsers were not checked.
 //
 // note, when not nil, is called once for each request that gets the prompt,
 // with "cross-site", "same-site" or "unknown".
