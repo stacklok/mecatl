@@ -442882,6 +442882,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796649854365,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f59f99acc918dcad57bc39dd490cd02ecc0c277c",
+          "message": "feat(schedule): ask the owner in the conversation to set up an agent-created schedule (#3130)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:42:46+02:00",
+          "tree_id": "106dbfd9a0629dccd8bfd20e3bc07518eb131ba2",
+          "url": "https://github.com/stacklok/mecatl/commit/f59f99acc918dcad57bc39dd490cd02ecc0c277c"
+        },
+        "date": 1796651777122,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -638417,6 +638451,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796651772756,
+  "lastUpdate": 1796651778152,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
