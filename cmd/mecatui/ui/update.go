@@ -550,7 +550,7 @@ func (m Model) finishStartupResume() (tea.Model, tea.Cmd) {
 	}
 	if m.workspaceEnrollmentActive() {
 		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "workspace services not connected — /tools-connect to enable protected tools"
+		m.workspaceEnrollmentNotice = "workspace services not connected — /mcp-refresh to enable protected tools"
 		return m, cmd
 	}
 	if mm, submitCmd, ok := m.startInitialPrompt(); ok {
@@ -601,7 +601,7 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	}
 	if m.workspaceEnrollmentActive() {
 		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "workspace services not connected — /tools-connect to enable protected tools"
+		m.workspaceEnrollmentNotice = "workspace services not connected — /mcp-refresh to enable protected tools"
 	}
 	// Now that we are idle + (still) empty, the welcome splash shows: transmit the
 	// Kitty mascot if the terminal supports it (no-op otherwise). The WindowSizeMsg

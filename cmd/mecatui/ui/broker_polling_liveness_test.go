@@ -296,7 +296,7 @@ func TestMecatuiBrokerPollingLiveness_Scenario1_TimeoutRequiresFreshSessionRecov
 				t.Fatalf("%s timeout made %d calls, want no automatic follow-up", action, control.callCount())
 			}
 			message := stripANSIstr(m.workspaceEnrollmentNotice)
-			if !strings.Contains(message, "/clear") || !strings.Contains(message, "/tools-connect") || !strings.Contains(message, "new session") {
+			if !strings.Contains(message, "/clear") || !strings.Contains(message, "/mcp-refresh") || !strings.Contains(message, "new session") {
 				t.Fatalf("%s timeout notice is not actionable: %q", action, message)
 			}
 		})

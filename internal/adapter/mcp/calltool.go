@@ -89,15 +89,15 @@ func (s *Server) callTool(ctx context.Context, tool string, args json.RawMessage
 
 func rawCallResult(server, tool string, res *mcpsdk.CallToolResult) CallResult {
 	var structured json.RawMessage
-	if res.StructuredContent != nil {
+	if sc := structuredContent(res); sc != nil {
 		// The SDK unmarshals structuredContent into an any; re-marshal to a
 		// stable json.RawMessage so the caller (CallMcpWithQuery) can feed it
 		// to jq without re-decoding. A marshal failure is unexpected (the SDK
 		// already unmarshaled it); leave structured nil rather than inventing a
 		// noisy error — the Content blocks still carry the data.
-		if raw, ok := res.StructuredContent.(json.RawMessage); ok {
+		if raw, ok := sc.(json.RawMessage); ok {
 			structured = raw
-		} else if b, mErr := json.Marshal(res.StructuredContent); mErr == nil {
+		} else if b, mErr := json.Marshal(sc); mErr == nil {
 			structured = b
 		}
 	}

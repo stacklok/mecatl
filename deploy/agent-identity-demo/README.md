@@ -13,7 +13,8 @@ mecak8s stdout -> reference collector (Fluent Bit, mecatl-audit) -> SeaweedFS, t
 The collector is [`deploy/mecak8s-audit-collector`](../mecak8s-audit-collector/README.md),
 applied unchanged; `collector-demo.yaml` holds its settings and the egress to
 the in-cluster store. `lineageview/` is a small read-only viewer that serves
-the records as JSON for Grafana and as a lineage page per tool call.
+the records as JSON for Grafana and as an audit-trail console: lists of calls,
+sessions, and agents, and a page per tool call with its lineage and records.
 
 | File | What it is |
 | --- | --- |
@@ -58,7 +59,7 @@ Each step is also a task of its own.
 
 Open <http://localhost:3000>. In `mecatui`, ask for something that calls a
 tool (the demo server's `echo`, or with GitHub, have `repo-reviewer`
-review a repository). A tool the agent's definition disallows is hidden from
+review a pull request). A tool the agent's definition does not allow is hidden from
 the agent, so the broker's refusal does not happen live yet.
 
 Records appear in Grafana about 5 to 10 seconds after the call: the collector

@@ -44,7 +44,7 @@ github.com/stacklok/mecatl/engine v0.19.0 h1:QAKkKP95oLqLxkBy6Mbz+yJIm2L0McuEFok
 github.com/stacklok/mecatl/engine v0.19.0/go.mod h1:ep1aCY8sWLXJlXeYS7ll0rDR//HSt0brSSHizA6NC6w=
 github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 h1:PCMTFrLYGBghpPOB9025qFKgKqNFjEggXEZ0cU1NGDk=
 github.com/stacklok/mecatl/internal/adaptersupport v0.1.1/go.mod h1:kRGtH4uRNeYIBpDSdPJegadk0z3mNvpZUIIlVW4wuLw=
-github.com/stacklok/toolhive-core/redisconn v0.0.62 h1:iJ2nRJPp3l3LAtTno/gAtf8+v6f/dMU9hZSAjfyv2EQ=
+github.com/stacklok/toolhive-core/redisconn v0.0.64 h1:9fPHCNDZEYhgSlDhsLQdtvoQM54VYfYll1pb+qZK43U=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/yuin/gopher-lua v1.1.2 h1:yF/FjE3hD65tBbt0VXLE13HWS9h34fdzJmrWRXwobGA=

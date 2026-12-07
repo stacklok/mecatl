@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,10 +32,10 @@ func serveFixture(t *testing.T, f *fixture) (*httptest.Server, *store) {
 	return srv, st
 }
 
-func get(t *testing.T, url string) (int, http.Header, []byte) {
+func get(t *testing.T, u string) (int, http.Header, []byte) {
 	t.Helper()
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Get(url)
+	resp, err := c.Get(u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,28 +242,30 @@ func TestTrailPages(t *testing.T) {
 		}
 	}
 
+	complete := `<span class="badge success">Complete</span>`
 	allowed := page("operation-id=op-allowed")
 	want("allowed", allowed, []string{
-		"github.pull_request_read", "ALLOWED by broker", "Chain complete", "repo-reviewer", "acting agent", "root agent",
-		"u-alice", "Broker session bs_1", "delegation D1", "run R1 → run R2", "reported:mecak8s", "gateway token gw-1",
-		f.gateway, f.allowed, f.open, "mecatl_tool_dispatch", "mecatl_id_jag", "op-denied", // the session's other call, left
-	}, []string{"Chain incomplete", "Call refused"})
+		"github.pull_request_read", `<span class="badge success">Allowed</span>`, complete, "Started repo-reviewer",
+		"u-alice", "alice-204", "Broker session bs_1", "D1 · run R1 → run R2", "Reported by mecak8s", "gw-1",
+		"Issued · the gateway served the call", f.gateway, f.allowed, f.open, "mecatl_tool_dispatch", "mecatl_id_jag",
+		`href="/trail?operation-id=op-denied">Later call`, // the next call, across sessions
+	}, []string{"Incomplete", "Refused call"})
 
 	denied := page("operation-id=op-denied")
 	want("denied", denied, []string{
-		"github.merge_pull_request", "DENIED by broker", "Call refused", "reason: denied", "no gateway token referenced",
-		"No ID-JAG, dispatch, outcome, or gateway record names this operation.", f.denied,
-	}, []string{"Chain complete"})
+		"github.merge_pull_request", `<span class="badge destructive">Denied</span>`, "Refused call, not reported complete",
+		"Why refused", "the broker refused this call", "Not issued", f.denied,
+	}, []string{complete})
 
 	orphan := page("operation-id=op-orphan")
-	want("orphan", orphan, []string{"Chain incomplete", "rec_missing", "unresolved", "no record has this AuditID"}, []string{"Chain complete"})
+	want("orphan", orphan, []string{">Incomplete<", "Unknown parent", "rec_missing", "unresolved", "no record has this AuditID"}, []string{complete})
 
 	// Data is escaped.
 	bob := page("operation-id=op-bob")
 	want("bob", bob, []string{"&lt;script&gt;alert(1)&lt;/script&gt;"}, []string{"<script>"})
 
 	// Other starts render too; a gateway record leads to its decision.
-	want("gateway", page("record="+f.gateway), []string{"ALLOWED by broker", "Chain complete"}, nil)
+	want("gateway", page("record="+f.gateway), []string{"github.pull_request_read", complete}, nil)
 
 	for q, code := range map[string]int{"": http.StatusBadRequest, "operation-id=op-none": http.StatusNotFound, "record=rec_nope": http.StatusNotFound} {
 		if status, _, _ := get(t, srv.URL+"/trail?"+q); status != code {
@@ -271,17 +274,126 @@ func TestTrailPages(t *testing.T) {
 	}
 }
 
-func TestIndexRedirectsToTheLatestCall(t *testing.T) {
+func TestCallsList(t *testing.T) {
 	f := newFixture(t)
 	srv, _ := serveFixture(t, f)
-	status, h, _ := get(t, srv.URL+"/")
-	if status != http.StatusFound || h.Get("Location") != "/trail?operation-id=op-bob" {
-		t.Fatalf("/ = %d to %q", status, h.Get("Location"))
+	page := func(q string) string {
+		t.Helper()
+		status, _, body := get(t, srv.URL+"/"+q)
+		if status != http.StatusOK {
+			t.Fatalf("/%s: %d %s", q, status, body)
+		}
+		return string(body)
 	}
+	rowsOf := func(body string) int { return strings.Count(body, "aria-label=\"Who made this call\">") }
+
+	flat := page("?view=flat")
+	if n := rowsOf(flat); n != 6 {
+		t.Fatalf("flat lists %d calls, want 6", n)
+	}
+	// Newest first; the helper is named for its parent; a tool listing is
+	// labelled as one.
+	if strings.Index(flat, "&lt;script&gt;") > strings.Index(flat, "github.merge_pull_request") || !strings.Contains(flat, "helper of main") || !strings.Contains(flat, "Listed github tools") {
+		t.Fatalf("flat = %s", flat)
+	}
+	if strings.Contains(flat, `class="sheet"`) {
+		t.Fatal("flat opens a sheet with no call selected")
+	}
+	for q, want := range map[string]int{
+		"decision=denied":                            1,
+		"decision=success":                           5,
+		"session=bs_2":                               2,
+		"tool=github.merge_pull_request":             1,
+		"agent=" + url.QueryEscape(spiffe("ag_rev")): 3,
+		"q=op-orphan":                                1,
+		"q=nothing-matches":                          0,
+	} {
+		if n := rowsOf(page("?view=flat&" + q)); n != want {
+			t.Errorf("flat ?%s lists %d calls, want %d", q, n, want)
+		}
+		// The grouped view shows the same calls, tool listings folded.
+		if q == "decision=success" {
+			want--
+		}
+		if n := rowsOf(page("?" + q)); n != want {
+			t.Errorf("grouped ?%s lists %d calls, want %d", q, n, want)
+		}
+	}
+	if b := page("?q=nothing-matches"); !strings.Contains(b, "No calls match these filters.") {
+		t.Errorf("no match = %s", b)
+	}
+
+	// A selected call opens its sheet; closing it keeps the filters.
+	sheet := page("?decision=denied&view=flat&call=op-denied")
+	for _, s := range []string{`class="sheet"`, "Refused call, not reported complete", "Started repo-reviewer", `href="/trail?operation-id=op-denied"`, `class="overlay" href="/?decision=denied&amp;view=flat"`, `<tr class="sel">`} {
+		if !strings.Contains(sheet, s) {
+			t.Errorf("sheet lacks %q", s)
+		}
+	}
+	if b := page("?call=op-none"); !strings.Contains(b, "Call not found") {
+		t.Errorf("unknown call = %s", b)
+	}
+
 	empty := httptest.NewServer(newServer(newStore()).routes())
 	defer empty.Close()
-	if status, _, body := get(t, empty.URL+"/"); status != http.StatusOK || !strings.Contains(string(body), "No sessions yet") {
+	if status, _, body := get(t, empty.URL+"/"); status != http.StatusOK || !strings.Contains(string(body), "No calls yet.") {
 		t.Fatalf("empty / = %d %s", status, body)
+	}
+}
+
+func TestGroupedCalls(t *testing.T) {
+	f := newFixture(t)
+	srv, _ := serveFixture(t, f)
+	_, _, b := get(t, srv.URL+"/")
+	body := string(b)
+	at := func(s string) int {
+		t.Helper()
+		i := strings.Index(body, s)
+		if i < 0 {
+			t.Fatalf("grouped page lacks %q:\n%s", s, body)
+		}
+		return i
+	}
+	// Sessions newest first; in each, the main agent's run, then its helper's.
+	bob, alice := at(`<span class="sname">host-bob</span>`), at(`<span class="sname">host-main</span>`)
+	if bob > alice || alice > at(`title="R1"`) || at(`title="R1"`) > at("started by main") {
+		t.Fatalf("grouped order:\n%s", body)
+	}
+	// Bob's two calls to one tool were made at once, with different arguments.
+	for _, s := range []string{"2 calls made at once", "different arguments", "args aaaa1111", "args bbbb2222", `class="seg"`, `<a class="on" href="/">Grouped</a>`} {
+		at(s)
+	}
+	// Main's tool listing folds into one line; it shows as a call on request.
+	at("Listed github tools at 02:00:")
+	if strings.Contains(body, `<span class="tool">Listed github tools</span>`) {
+		t.Fatal("listing shown as a call by default")
+	}
+	_, _, b = get(t, srv.URL+"/?listings=1")
+	if !strings.Contains(string(b), `<span class="tool">Listed github tools</span>`) {
+		t.Fatalf("listings=1:\n%s", b)
+	}
+	// A filter keeps only sessions with matching calls; the view switch keeps
+	// the filters.
+	_, _, b = get(t, srv.URL+"/?session=bs_2")
+	if strings.Contains(string(b), "host-main") || !strings.Contains(string(b), `href="/?session=bs_2&amp;view=flat">Flat`) {
+		t.Fatalf("session=bs_2:\n%s", b)
+	}
+}
+
+func TestSessionsAndAgentsPages(t *testing.T) {
+	f := newFixture(t)
+	srv, _ := serveFixture(t, f)
+	_, _, sessions := get(t, srv.URL+"/sessions")
+	for _, s := range []string{`href="/?session=bs_1"`, `href="/?session=bs_2"`, "host-main", "Interactive", "alice-204"} {
+		if !strings.Contains(string(sessions), s) {
+			t.Errorf("sessions page lacks %q", s)
+		}
+	}
+	_, _, agents := get(t, srv.URL+"/agents")
+	for _, s := range []string{"repo-reviewer", `href="/?agent=` + url.QueryEscape(spiffe("ag_rev")) + `"`, "<td>main</td>"} {
+		if !strings.Contains(string(agents), s) {
+			t.Errorf("agents page lacks %q", s)
+		}
 	}
 }
 
@@ -303,5 +415,60 @@ func TestHealthzWaitsForTheFirstPoll(t *testing.T) {
 	}
 	if status, _, body := get(t, srv.URL+"/healthz"); status != http.StatusOK || string(body) != "ok" {
 		t.Fatalf("healthz after poll = %d %q", status, body)
+	}
+}
+
+func TestThemeSwitch(t *testing.T) {
+	f := newFixture(t)
+	srv, _ := serveFixture(t, f)
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	set := func(q string) *http.Response {
+		t.Helper()
+		resp, err := c.Get(srv.URL + "/theme?" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	resp := set("mode=light&back=" + url.QueryEscape("/sessions?x=1"))
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/sessions?x=1" {
+		t.Fatalf("light = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	ck := resp.Cookies()
+	if len(ck) != 1 || ck[0].Value != "light" || !ck[0].HttpOnly {
+		t.Fatalf("cookie = %v", ck)
+	}
+
+	// Pages render the chosen theme; an unknown value follows the browser.
+	page := func(cookie string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/agents", nil)
+		req.AddCookie(&http.Cookie{Name: themeCookie, Value: cookie})
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	if b := page("dark"); !strings.Contains(b, `<html lang="en" class="dark">`) || !strings.Contains(b, `back=%2fagents">System`) {
+		t.Errorf("dark page head = %.200s", b)
+	}
+	if b := page(`x"><script>`); !strings.Contains(b, `<html lang="en"><head>`) {
+		t.Errorf("unknown theme head = %.200s", b)
+	}
+
+	if ck := set("mode=system").Cookies(); len(ck) != 1 || ck[0].MaxAge >= 0 {
+		t.Fatalf("system cookie = %v", ck)
+	}
+	for _, back := range []string{"//evil.example", "/\\evil.example", "https://evil.example", ""} {
+		if loc := set("mode=dark&back=" + url.QueryEscape(back)).Header.Get("Location"); loc != "/" {
+			t.Errorf("back %q went to %q", back, loc)
+		}
+	}
+	if resp := set("mode=blue"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("mode=blue = %d", resp.StatusCode)
 	}
 }

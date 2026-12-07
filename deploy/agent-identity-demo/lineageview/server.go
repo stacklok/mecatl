@@ -19,11 +19,7 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-var templates = template.Must(template.New("").Funcs(template.FuncMap{
-	"prov":     provClass,
-	"outcome":  outcomeClass,
-	"trailURL": trailURL,
-}).ParseFS(templateFS, "templates/*.html"))
+var templates = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
 type server struct {
 	st *store
@@ -38,7 +34,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/lineage", s.lineage)
 	mux.HandleFunc("GET /trail", s.trail)
-	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /sessions", s.sessionsList)
+	mux.HandleFunc("GET /agents", s.agentsList)
+	mux.HandleFunc("GET /{$}", s.calls)
+	mux.HandleFunc("GET /theme", setTheme)
 	return mux
 }
 
@@ -142,7 +141,8 @@ func (s *server) lineage(w http.ResponseWriter, r *http.Request) {
 func (s *server) trail(w http.ResponseWriter, r *http.Request) {
 	start := startOf(r.URL.Query())
 	s.st.mu.Lock()
-	h := s.headerOf(cmp.Or(start.OperationID, start.Record, start.GatewayTokenJTI, start.Agent))
+	h := s.headerOf(r, cmp.Or(start.OperationID, start.Record, start.GatewayTokenJTI, start.Agent))
+	h.Tab, h.PageTitle = "calls", "Call not found"
 	var p *trailPage
 	err := start.Validate()
 	if err == nil {
@@ -160,39 +160,20 @@ func (s *server) trail(w http.ResponseWriter, r *http.Request) {
 		render(w, status, "error.html", errorPage{header: h, Message: err.Error()})
 		return
 	}
+	h.PageTitle = p.Title
 	p.header = h
 	render(w, http.StatusOK, "trail.html", p)
-}
-
-// index redirects to the latest call's lineage, or lists the sessions.
-func (s *server) index(w http.ResponseWriter, r *http.Request) {
-	s.st.mu.Lock()
-	v := s.st.current()
-	latest := ""
-	for _, rw := range v.rows {
-		if rw.Type == typeDecision && rw.OperationID != "" {
-			latest = rw.OperationID
-			break
-		}
-	}
-	p := indexPage{header: s.headerOf(""), Sessions: v.sessions}
-	s.st.mu.Unlock()
-	if latest != "" {
-		http.Redirect(w, r, trailURL(latest), http.StatusFound)
-		return
-	}
-	render(w, http.StatusOK, "index.html", p)
 }
 
 // header is what every page's top bar shows.
 type header struct {
 	Source, Query     string
 	Records, Unparsed int
-}
-
-type indexPage struct {
-	header
-	Sessions []sessionRow
+	// Tab is the sidebar entry the page is under; PageTitle its title.
+	Tab, PageTitle string
+	// Theme is the chosen colour theme, "" to follow the browser; Here is
+	// the page's own URL, for the theme switch to return to.
+	Theme, Here string
 }
 
 type errorPage struct {
@@ -200,9 +181,55 @@ type errorPage struct {
 	Message string
 }
 
-// headerOf returns the top bar for query. The caller holds s.st.mu.
-func (s *server) headerOf(query string) header {
-	return header{Source: s.st.source, Query: query, Records: len(s.st.current().rows), Unparsed: s.st.unparsed}
+// headerOf returns the top bar of r's page for query. The caller holds
+// s.st.mu.
+func (s *server) headerOf(r *http.Request, query string) header {
+	return header{
+		Source: s.st.source, Query: query, Records: len(s.st.current().rows), Unparsed: s.st.unparsed,
+		Theme: themeOf(r), Here: r.URL.RequestURI(),
+	}
+}
+
+// themeCookie holds the colour theme a reader chose.
+const themeCookie = "theme"
+
+// themeOf is the theme r's cookie chose: "light", "dark", or "" to follow
+// the browser.
+func themeOf(r *http.Request) string {
+	c, err := r.Cookie(themeCookie)
+	if err != nil {
+		return ""
+	}
+	switch c.Value {
+	case "light", "dark":
+		return c.Value
+	}
+	return ""
+}
+
+// setTheme stores the theme ?mode= names ("system" clears it) and returns to
+// ?back=, a path on this server.
+func setTheme(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	// #nosec G124 -- a display preference, not a credential; Secure would
+	// drop it over the plain-HTTP port-forward the demo is read through.
+	c := &http.Cookie{Name: themeCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	switch mode := q.Get("mode"); mode {
+	case "light", "dark":
+		c.Value, c.MaxAge = mode, 365*24*60*60
+	case "system":
+		c.MaxAge = -1
+	default:
+		http.Error(w, "mode is light, dark, or system", http.StatusBadRequest)
+		return
+	}
+	http.SetCookie(w, c)
+	back := q.Get("back")
+	// Only a path on this server: not //host, /\host, or a scheme.
+	if !strings.HasPrefix(back, "/") || strings.HasPrefix(back, "//") || strings.HasPrefix(back, "/\\") {
+		back = "/"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is checked to be a local path above.
 }
 
 func render(w http.ResponseWriter, status int, name string, data any) {
@@ -235,27 +262,3 @@ func nonNil[T any](s []T) []T {
 }
 
 func trailURL(op string) string { return "/trail?operation-id=" + url.QueryEscape(op) }
-
-// provClass is the badge class of a provenance mark.
-func provClass(p string) string {
-	switch {
-	case p == "verified" || p == "credential-verified":
-		return "ver"
-	case strings.HasPrefix(p, "reported:"):
-		return "rep"
-	default:
-		return "grey"
-	}
-}
-
-// outcomeClass is the badge class of an outcome.
-func outcomeClass(o string) string {
-	switch o {
-	case "success":
-		return "ok"
-	case "denied", "error", "failure":
-		return "den"
-	default:
-		return "grey"
-	}
-}

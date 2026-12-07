@@ -105,7 +105,7 @@ tasks:
       - silent: true
         cmd: |
           if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
-            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>".\n\n'
+            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>#<number>".\n\n'
           else
             printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
           fi

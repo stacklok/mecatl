@@ -1368,7 +1368,7 @@ and profiles remain non-secret ConfigMap data.
 
 A session snapshot without workspace broker provenance cannot identify which
 broker tools its authority covered. Mecatl cannot infer or repair that provenance.
-Start a fresh session before using `/tools-connect`.
+Start a fresh session before using `/mcp-refresh`.
 
 :::
 

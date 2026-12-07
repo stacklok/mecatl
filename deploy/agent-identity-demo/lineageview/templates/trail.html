@@ -1,73 +1,23 @@
-{{define "trail.html"}}<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>{{.Title}} · lineage</title>{{template "style"}}</head><body>
-{{template "top" .}}
-<div class="wrap">
-  <nav class="side" aria-label="calls">
-    <h3>{{.SessionLabel}}</h3>
-    {{range .Ops}}<a class="op{{if .Selected}} sel{{end}}" href="{{trailURL .Op}}"><div class="t">{{.Tool}}</div><div class="m"><span class="b {{outcome .Outcome}}">{{if eq .Outcome "success"}}allowed{{else}}{{.Outcome}}{{end}}</span>{{.Who}} · {{.At}}</div></a>
-    {{else}}<div class="muted">No tool-call decisions in this session.</div>{{end}}
-    {{if .Others}}<h3 style="margin-top:20px">Other sessions</h3>
-    {{range .Others}}{{if .Op}}<a class="op" href="{{trailURL .Op}}">{{else}}<div class="op">{{end}}<div class="t">{{.SessionID}}</div><div class="m">{{or .Who "owner unknown"}} · opened {{.At}}</div>{{if .Op}}</a>{{else}}</div>{{end}}
-    {{end}}{{end}}
-  </nav>
-
-  <main class="main">
-    <div class="hdr"><h1>{{.Title}}</h1>{{if .OutcomeLabel}}<span class="b {{outcome .Outcome}}" style="font-size:12px">{{.OutcomeLabel}}</span>{{end}}</div>
-    <div class="sub">{{range $i, $f := .Facts}}{{if $i}} · {{end}}{{$f}}{{end}} · <a href="{{.LineageURL}}" style="color:#7aa2ff">trail JSON</a></div>
-    <div class="banner {{.Banner.Class}}">{{.Banner.Text}}{{if .Banner.Problems}}<ul>{{range .Banner.Problems}}<li>{{.}}</li>{{end}}</ul>{{end}}</div>
-
-    <div class="node"><div class="ic" style="background:#16283d">👤</div>
-      <div class="card{{if .User.Unavailable}}{{if not .User.OwnerID}} missing{{end}}{{end}}">
-        {{with .User}}{{if .UserID}}<div class="n">{{.UserID}} <span class="b {{prov .UserProv}}">{{.UserProv}}</span></div>
-        <div class="k"><i>user</i> {{.UserID}}{{if .UserIss}} · <i>iss</i> {{.UserIss}}{{end}}</div>
-        {{else}}<div class="n">User <span class="b grey">{{.Unavailable}}</span></div>{{end}}
-        {{if .OwnerID}}<div class="k"><i>owner</i> {{.OwnerID}}{{if .OwnerIss}} · <i>iss</i> {{.OwnerIss}}{{end}} <span class="b {{prov .OwnerProv}}">{{.OwnerProv}}</span></div>{{else}}<div class="k"><i>owner</i> unavailable</div>{{end}}{{end}}
-      </div></div>
-
-    <div class="node" style="margin-left:28px"><div class="ic" style="background:#232b38">🗂</div>
-      <div class="card{{if .Session.Unavailable}} missing{{end}}">{{with .Session}}
-        <div class="n">Broker session {{or .SessionID "unavailable"}}</div>
-        <div class="k">{{if .Record}}<i>open</i> {{.Record}}{{end}}{{if .HostSessionID}} · <i>host session</i> {{.HostSessionID}}{{end}}{{if .UserRecord}} · <i>user verified by</i> {{.UserRecord}}{{end}}</div>
-        {{if .Unavailable}}<div class="k" style="color:#ff9aa0">{{.Unavailable}}</div>{{end}}{{end}}
-      </div></div>
-
-    <div style="margin-left:56px">
-    {{range .Agents}}
-      {{if .Edge}}<div class="edge">{{.Edge}}</div>{{end}}
-      <div class="node"><div class="ic" style="background:#2a2246">🤖</div>
-        <div class="card"><div class="n">{{.Name}} {{if .Role}}<span class="b grey">{{.Role}}</span>{{end}} <span class="b {{prov .Provenance}}">{{.Provenance}}</span>{{if .StandIn}} <span class="b rep">stand-in parent</span>{{end}}</div>
-          <div class="k"><i>spiffe</i> {{.SPIFFE}}</div>
-          <div class="k"><i>actor</i> {{or .ActorID "unavailable"}}{{if .Run}} · <i>run</i> {{.Run}}{{end}} · <i>registered</i> {{.FirstLoggedAt}}</div>
-          <div class="k"><i>registration</i> {{.Record}}{{range .Previous}} · <i>earlier</i> {{.}}{{end}}</div>
-        </div></div>
-    {{end}}
-    <div class="end"><span class="b {{.Creation.Class}}">creation</span>{{.Creation.Text}}</div>
-    <div class="end" style="margin-top:-8px"><span class="b {{.Delegation.Class}}">delegation</span>{{.Delegation.Text}}</div>
-    {{range .Disagreements}}<div class="end" style="margin-top:-8px"><span class="b rep">stand-in marks disagree</span>delegation {{.Delegation}} ({{.DelegationStandIn}}) vs registration {{.Registration}} ({{.RegistrationStandIn}})</div>{{end}}
-    </div>
-
-    {{if .Calls}}<h4 style="margin-left:46px">Calls by the acting agent</h4>
-    <div class="calls">
-      {{range .Calls}}<a class="call {{outcome .Outcome}}{{if .Selected}} sel{{end}}" href="{{trailURL .Op}}"><div class="n">{{.Tool}} {{if eq .Outcome "success"}}✔{{else}}✖{{end}}</div>
-        {{range .Steps}}<div class="k"><span class="b {{outcome .Outcome}}">{{.Outcome}}</span>{{.Type}}: {{.Text}}</div>{{end}}
-        {{if .Note}}<div class="k"><b>{{.Note}}</b></div>{{end}}</a>
-      {{end}}
-    </div>{{end}}
-  </main>
-
-  <aside class="right" aria-label="records">
-    <h3>Records for {{or .Op "this start"}} and its lineage</h3>
-    {{range .Raw}}<div class="ev{{if .Focus}} hl{{end}}"><div class="ts">{{.At}}</div><div>
-      <div class="ty">{{.Type}} <span class="b {{outcome .Outcome}}">{{.Outcome}}</span></div>
-      <div class="w">{{.Summary}}</div>
-      <details><summary>{{.AuditID}} · {{.Bucket}}</summary><pre>{{.JSON}}</pre></details>
-    </div></div>
-    {{else}}<div class="muted">No records.</div>{{end}}
-    <div class="legend">
-      <div><span class="b ver">verified</span> the recorder checked a credential</div>
-      <div><span class="b rep">reported:mecak8s</span> mecak8s reported it (lineage), unverified</div>
-      <div>Ordered by logged time (UTC).</div>
-    </div>
-  </aside>
+{{define "trail.html"}}{{template "begin" .}}
+<div class="crumb"><a href="/">Audit trail</a>{{if .SessionURL}} / <a href="{{.SessionURL}}">{{.SessionName}}</a>{{end}} / <span style="color:var(--foreground)">{{.Title}}</span></div>
+<div style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h1 class="pt" style="margin:0">{{.Title}}</h1><span class="badge {{.DecisionClass}}">{{.Decision}}</span>{{if .ResultClass}}<span class="badge {{.ResultClass}}">{{.Result}}</span>{{end}}</div>
+  <div style="display:flex;gap:8px"><a class="btn{{if not .EarlierURL}} off{{end}}" href="{{or .EarlierURL "#"}}">‹ Earlier call</a><a class="btn{{if not .LaterURL}} off{{end}}" href="{{or .LaterURL "#"}}">Later call ›</a></div>
 </div>
-</body></html>{{end}}
+<div class="desc" style="margin-top:4px">{{.Subtitle}}</div>
+<div class="grid2">
+  <div class="col">
+    <div class="cardx"><div class="h">Who made this call</div><div class="b">{{template "chain" .Chain}}</div></div>
+    <div class="cardx" id="records"><div class="h">Records <span class="badge secondary">{{len .Raw}}</span></div>
+      {{range .Raw}}<details class="rec{{if .Focus}} focus{{end}}"><summary><span class="when">{{.At}}</span><span class="what">{{.Summary}}<small>{{.Type}} · {{.AuditID}}{{if .Bucket}} · {{.Bucket}}{{end}}</small></span><span class="badge {{if eq .Group "This call"}}info{{else}}muted{{end}}">{{.Group}}</span><span class="tw">{{template "icon" "chevron"}}</span></summary><pre>{{.JSON}}</pre></details>
+      {{else}}<div class="empty">No records.</div>{{end}}
+    </div>
+  </div>
+  <div class="col">
+    <div class="cardx"><div class="h">Checks</div><div class="b" style="padding-top:6px;padding-bottom:10px">{{template "checks" .}}</div></div>
+    <div class="cardx"><div class="h">Identifiers</div><div class="b"><div class="idgrid">{{range .IDs}}<span class="k">{{.Label}}</span><span class="v">{{.Value}}</span>{{end}}</div>
+      <div class="foot-note"><a class="lnk" href="{{.LineageURL}}">Trail JSON</a>, as <span class="tool">mecak8s lineage</span> prints it</div></div></div>
+  </div>
+</div>
+<div class="legend"><span><span class="badge info">This call</span> records written for this call</span><span><span class="badge muted">Lineage</span> how the agent came to exist and whom it acts for</span><span><span class="badge warning">Reported by mecak8s</span> no credential proves it</span><span>Times are UTC</span></div>
+{{template "end"}}{{end}}
