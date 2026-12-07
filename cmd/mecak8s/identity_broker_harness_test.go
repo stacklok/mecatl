@@ -1414,6 +1414,18 @@ func (d *gatewayCallDiagnostics) catalogue(sessionID string) map[string]string {
 	return found
 }
 
+// catalogueSessions is the session of each scheduled-run catalogue logged,
+// oldest first.
+func (d *gatewayCallDiagnostics) catalogueSessions() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sessions := make([]string, 0, len(d.catalogues))
+	for _, c := range d.catalogues {
+		sessions = append(sessions, c["session"])
+	}
+	return sessions
+}
+
 func (d *gatewayCallDiagnostics) With(...any) port.Diagnostics { return d }
 
 // call returns the fields of the one gateway call logged for operation, or
