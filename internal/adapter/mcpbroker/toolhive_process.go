@@ -400,7 +400,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 				providerConnect = true
 			}
 		}
-		// Shortcut: the connect client skips ToolHive's consent page, so whoever opens a forwarded or attacker-started connect link signs in and connects their own accounts, with no action at all when their company IdP session is live and they approved the providers before; removed by #3049 (Mecatl passes the expected identity, sealed; a sign-in without a valid expected identity is then refused or loses the exemption), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+		// Shortcut: the connect client skips ToolHive's consent page, so whoever opens a forwarded or attacker-started connect link signs in and connects their own accounts, with no action at all when their company IdP session is live, they approved the providers before and the browser does not mark the request as coming from another site; removed by #3049 (Mecatl passes the expected identity, sealed; a sign-in without a valid expected identity is then refused or loses the exemption), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
 		// The exemption preauthorizes whatever registration holds the ID, which is safe only because Mecatl alone writes AS-2's client store: one installation per store, and nothing else registers clients. The enrollment client is never listed.
 		if exempt := consentExemptClientIDs(connectClient); len(exempt) != 0 {
 			authOptions = append(authOptions, runner.WithConsentExemptClientIDs(exempt))
@@ -527,7 +527,20 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 	}
 	if auth != nil {
 		embedded := http.StripPrefix(toolHiveBasePath, auth.Handler())
-		process.Handlers.Authorization = embedded
+		authorization := embedded
+		if connectClient != nil {
+			// The consent exemption belongs to the connect client at the
+			// authorization endpoint, not to /connect: a web page of another
+			// site can send the browser straight there. The browser sets
+			// Sec-Fetch-Site, which the Fetch Metadata specification computes
+			// over the whole redirect chain; "none" is a link opened from
+			// outside a page (the TUI, a terminal, the address bar). A missing header is allowed, so a browser that does not
+			// send it, or a proxy that strips Sec-* headers, is unprotected.
+			authorization = requireConsentForCrossSite(embedded, connectClient.clientID, func(ctx context.Context, site string) {
+				runtime.logAuthorization(ctx, "", diagnosticEventConnect, diagnosticReasonConnectCrossSite, port.LevelInfo, "", "fetch_site", site)
+			})
+		}
+		process.Handlers.Authorization = authorization
 		process.Handlers.Token = embedded
 		process.Handlers.UpstreamCallback = embedded
 		process.Handlers.Discovery = embedded

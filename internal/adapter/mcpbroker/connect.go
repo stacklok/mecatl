@@ -22,7 +22,7 @@ import (
 // resolves its user from the ID-JAG, so a sign-in by another account leaves
 // the user who asked unknown, and the retry gets the link again.
 //
-// Shortcut: the link is unbound and the connect client skips ToolHive's consent page, so whoever signs in through it is signed in and connected under their own user, with no action at all when their company IdP session is live and they approved the providers before, and the user who asked is told only on the retry; removed by #3049 (Mecatl passes the expected identity, sealed; a sign-in without a valid expected identity is then refused or loses the exemption), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+// Shortcut: the link is unbound and the connect client skips ToolHive's consent page, so whoever signs in through it is signed in and connected under their own user, with no action at all when their company IdP session is live, they approved the providers before and the browser does not mark the request as coming from another site, and the user who asked is told only on the retry; removed by #3049 (Mecatl passes the expected identity, sealed; a sign-in without a valid expected identity is then refused or loses the exemption), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
 // Shortcut: AS-2's authorization routes, and the connect link and its callback, are not rate limited; removed by #2772 (rate limits on the embedded gateway's authorization server routes).
 const (
 	// connectPath is the connect link's path, under AS-2's issuer.
