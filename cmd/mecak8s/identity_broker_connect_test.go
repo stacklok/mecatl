@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
@@ -24,7 +25,6 @@ import (
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
 	"github.com/stacklok/mecatl/internal/testutil/identityharness"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
 )
 
 // connectCallScript is a mock model that calls the gateway route's echo
@@ -187,15 +187,21 @@ func (g *connectGateway) promptForConnectLink(t *testing.T, token, user, id, tex
 }
 
 // open opens link in a new browser where user signs in at the company IdP,
-// approving ToolHive's consent page, and returns the final status and page,
-// and the consent pages the browser was shown.
+// following every redirect, and returns the final status and page, and the
+// consent pages the browser was shown.
 func (g *connectGateway) open(t *testing.T, link, user string) (int, string, *consentPageWatch) {
 	t.Helper()
 	consent := &consentPageWatch{base: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: g.browserRoots, MinVersion: tls.VersionTLS12}}}
-	browser := &http.Client{Timeout: 30 * time.Second, Transport: consent}
+	// ToolHive binds the sign-in to the browser with a cookie.
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: consent}
 	g.h.IdP.SignInNextAs(user)
-	// The link redirects to AS-2's authorization endpoint, next to which
-	// Approve posts the consent.
+	defer g.h.IdP.ClearSignInNextAs()
+	// The link redirects to AS-2's authorization endpoint; checking it keeps
+	// a count of no consent pages from passing because the link led elsewhere.
 	start := *browser
 	start.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
@@ -210,10 +216,14 @@ func (g *connectGateway) open(t *testing.T, link, user string) (int, string, *co
 	if redirect.StatusCode != http.StatusFound {
 		t.Fatalf("the connect link answered %d, want a redirect to AS-2", redirect.StatusCode)
 	}
-	if request, err = http.NewRequestWithContext(t.Context(), http.MethodGet, redirect.Header.Get("Location"), nil); err != nil {
+	location, err := url.Parse(redirect.Header.Get("Location"))
+	if err != nil || !strings.HasSuffix(location.Path, "/oauth/authorize") {
+		t.Fatalf("the connect link redirected to %q (%v), want AS-2's authorization endpoint", redirect.Header.Get("Location"), err)
+	}
+	if request, err = http.NewRequestWithContext(t.Context(), http.MethodGet, location.String(), nil); err != nil {
 		t.Fatal(err)
 	}
-	response, err := oauthbrowser.Approve(browser, request)
+	response, err := browser.Do(request)
 	if err != nil {
 		t.Fatalf("sign in through the connect link: %v", err)
 	}
@@ -230,11 +240,11 @@ func (g *connectGateway) open(t *testing.T, link, user string) (int, string, *co
 // the real embedded AS-2: Alice has never signed in at the gateway, so her
 // session's gateway call ends with connection_required, worded for signing
 // in and carrying the connect link. She opens the link in a browser,
-// approves ToolHive's consent page, signs in through the company IdP and the
-// calendar's provider, and the callback's page asks her to retry; nothing
-// redeems the sign-in's code. Her retry runs with the provider token she
-// connected: AS-2 finds her under oid, though the company IdP gave AS-2 a sub
-// for her that is not her session owner's.
+// signs in through the company IdP and the calendar's provider (AS-2 shows
+// no consent page to the connect client), and the callback's page asks her
+// to retry; nothing redeems the sign-in's code. Her retry runs with the
+// provider token she connected: AS-2 finds her under oid, though the company
+// IdP gave AS-2 a sub for her that is not her session owner's.
 //
 // It is not parallel: the protected route's client secret is read from an
 // environment variable.
@@ -253,13 +263,12 @@ func TestIdentityBrokerGatewayCallConnectsAUserWhoNeverSignedIn(t *testing.T) {
 		t.Fatalf("gateway call %s diagnostics %v; want connection_required for subject_unknown with no attempt", ops[0], got)
 	}
 
-	// Alice opens the link: ToolHive's consent page, then the company IdP
-	// and the calendar's provider sign her in, and the page asks her to
-	// retry.
+	// Alice opens the link: the company IdP and the calendar's provider sign
+	// her in, without a consent page, and the page asks her to retry.
 	status, page, consent := g.open(t, link, identityharness.Alice)
 	wantRetryPage(t, status, page)
-	if n := consent.pages.Load(); n != 1 {
-		t.Fatalf("AS-2 showed ToolHive's consent page %d times during the connect sign-in, want once", n)
+	if n := consent.pages.Load(); n != 0 {
+		t.Fatalf("AS-2 showed ToolHive's consent page %d times during the connect sign-in, want none: the connect client is exempt", n)
 	}
 	if n := g.tokenRequests.Load(); n != 0 {
 		t.Fatalf("AS-2's token endpoint got %d requests during the connect sign-in, want none", n)
