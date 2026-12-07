@@ -376,7 +376,8 @@ var openNotRecordedRetryWait = func(ctx context.Context) bool {
 //     (scheduler.YieldFireCapacity), so an audit sink outage does not hold
 //     capacity other due schedules need; the retry takes it back first.
 //   - The retry runs only if, after the delay, the schedule still exists, is
-//     neither being deleted nor paused, and still holds the first attempt.
+//     neither being deleted nor paused, and still holds the first attempt
+//     in flight: one that reconciliation settled meanwhile is not retried.
 //     A pause shows as a recurring schedule's Enabled cleared with a next
 //     fire still set; a one-shot's claim already disabled it and cleared its
 //     next fire, and its retry is the one fire it has.
@@ -409,9 +410,14 @@ func retryOpenNotRecorded(ctx context.Context, diag port.Diagnostics, store port
 		return first, firstErr
 	}
 	current, err := store.Load(ctx, name)
-	if err != nil || current.State.DeletionID != "" || !current.State.LastFireAt.Equal(now) || current.State.LastFireSessionID != first.SessionID ||
+	// The first attempt must still be the slot's in-flight fire: the same
+	// slot, the same session, and still in flight, not settled meanwhile
+	// (as stale-fire reconciliation settles it).
+	stillInFlight := current.State.LastFireAt.Equal(now) && current.State.LastFireSessionID == first.SessionID &&
+		current.State.LastFireStartedAt.Equal(now)
+	if err != nil || current.State.DeletionID != "" || !stillInFlight ||
 		(!current.State.Enabled && !current.State.NextFireAt.IsZero()) {
-		diag.Log(logCtx, port.LevelInfo, "scheduled fire whose open was not recorded is not retried: its schedule was deleted or paused, or its slot moved on",
+		diag.Log(logCtx, port.LevelInfo, "scheduled fire whose open was not recorded is not retried: its schedule was deleted or paused, or its slot was settled or moved on",
 			"schedule", name, "fire", first.ID)
 		return first, firstErr
 	}

@@ -318,6 +318,23 @@ func TestScheduledRunGatewayCallLapseEndsTheRun(t *testing.T) {
 			}
 		})
 	}
+	// Reporting the lapse cancels the run, and with it the call's context,
+	// before the report returns; the call still returns the lapse, not the
+	// cancellation.
+	t.Run("the report cancels the run", func(t *testing.T) {
+		f := newGatewayFixture(t, gatewayFixtureOptions{connectLink: link})
+		f.g.MissingConnection("github", "https://gateway.example/connect/github")
+		ctx, cancel := context.WithCancel(mainAgent(t))
+		defer cancel()
+		f.attachment.mu.Lock()
+		f.attachment.scheduledLapse = func(callCtx context.Context, _ error) {
+			cancel()
+			<-callCtx.Done()
+		}
+		f.attachment.mu.Unlock()
+		res, err := f.execute(ctx, t, "call-1", gatewayTestArgs)
+		wantRow(t, res, err, outcomeScheduledRunLapsed("github", "connection_required"))
+	})
 	// A call that completes, or fails some other way, is no lapse.
 	f := newGatewayFixture(t, gatewayFixtureOptions{connectLink: link})
 	f.auth.script = []error{identitybroker.ReasonError(identitybroker.ReasonDenied, "")}
