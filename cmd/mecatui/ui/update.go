@@ -963,8 +963,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.refreshView()
 		return m, nil, true
 	case client.StreamErrMsg:
-		if m.restoreRefusedApproval(msg.Err) {
-			return m, nil, true
+		if cmd, restored := m.restoreRefusedApproval(msg.Err); restored {
+			return m, cmd, true
 		}
 		if m.phase == phaseAuthorizing && m.authorization.authorizationID != "" && client.IsMCPAuthorizationPending(msg.Err) {
 			// The parked authorization remains authoritative. The original Converse
@@ -1252,8 +1252,8 @@ func mcpAuthorizationNotice(msg client.MCPAuthorizationMsg) string {
 //nolint:gocyclo // the explicit event reducer preserves refusal-before-settlement ordering.
 func (m Model) updateStreamEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if refused, ok := msg.(client.ControlRefusedMsg); ok {
-		(&m).restoreControlRefused(refused)
-		return m, nil
+		cmd, _ := (&m).restoreControlRefused(refused)
+		return m, cmd
 	}
 	m.settleApprovalOnEvent(msg)
 	switch msg := msg.(type) {

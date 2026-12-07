@@ -93,23 +93,26 @@ func (m *Model) settleApprovalOnEvent(msg tea.Msg) {
 	}
 }
 
-func (m *Model) restoreControlRefused(msg client.ControlRefusedMsg) bool {
+func (m *Model) restoreControlRefused(msg client.ControlRefusedMsg) (tea.Cmd, bool) {
 	intent := m.pendingApproval
 	if intent == nil || msg.AskID == "" || msg.AskID != intent.askID {
-		return false
+		return nil, false
 	}
 	return m.restoreApprovalIntent(intent, errors.New(msg.Text))
 }
 
-func (m *Model) restoreRefusedApproval(err error) bool {
+func (m *Model) restoreRefusedApproval(err error) (tea.Cmd, bool) {
 	intent := m.pendingApproval
 	if intent == nil {
-		return false
+		return nil, false
 	}
 	return m.restoreApprovalIntent(intent, err)
 }
 
-func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error) bool {
+// restoreApprovalIntent puts a refused answer's ask back on top. Its command
+// re-reads a restored schedule-setup ask whose read or setup reply may have
+// been dropped while it was not visible.
+func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error) (tea.Cmd, bool) {
 	m.pendingApproval = nil
 	if intent.ask.review != nil {
 		intent.ask.review.handoffToApproval(&m.conv)
@@ -138,7 +141,7 @@ func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error)
 	}
 	m.statusMsg = m.deps.Theme.Style("errorText").Render("approval was refused: " + errText)
 	m.refreshView()
-	return true
+	return s.scheduleSetupReadCmd(), true
 }
 
 // applyApprovalSurfaceIntent handles the approval intent family while keeping

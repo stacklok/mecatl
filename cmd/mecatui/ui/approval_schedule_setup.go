@@ -47,11 +47,21 @@ type scheduleSetupAskState struct {
 	listed       bool   // the server lists sched's setup ceiling
 	err          string // the last failure, or why approval is blocked
 	request      uint64 // the in-flight read or setup this state awaits
+	requests     uint64 // numbers this state's reads and setups
 	setup        client.ScheduleSetup
 	version      uint64 // bumped on every change, for view caches
 }
 
 func (st *scheduleSetupAskState) changed() { st.version++ }
+
+// begin numbers a new read or setup and awaits it. The numbers belong to the
+// state, not the surface, so a reopened surface never reuses one an old reply
+// still carries.
+func (st *scheduleSetupAskState) begin() uint64 {
+	st.requests++
+	st.request = st.requests
+	return st.request
+}
 
 // scheduleSetupAskReadMsg is the read of a schedule-setup ask's schedule.
 type scheduleSetupAskReadMsg struct {
@@ -74,11 +84,24 @@ func newScheduleSetupAskState(ask client.ScheduleSetupApprovalScope) *scheduleSe
 }
 
 // scheduleSetupReadCmd reads the visible ask's schedule when it is a
-// schedule-setup ask that has not been read. Model calls it whenever an ask
-// becomes the visible head.
+// schedule-setup ask that has not been read, or whose read or setup reply may
+// have been lost. Model calls it whenever an ask becomes the visible head:
+// opened, promoted from the queue, or restored after a refused answer.
+//
+// Replies are taken only for the visible ask, so one that arrived while
+// another ask was visible, or while the surface was closed, was dropped. The
+// ask then reads its schedule again: a setup that went through reads as set up
+// at the ask's digest, where approving only sends the answer.
 func (s *approvalSurface) scheduleSetupReadCmd() tea.Cmd {
 	st := s.ask.scheduleSetup
-	if st == nil || st.phase != scheduleSetupAskLoading || st.request != 0 {
+	if st == nil {
+		return nil
+	}
+	if st.request != 0 && (st.phase == scheduleSetupAskLoading || st.phase == scheduleSetupAskSettingUp) {
+		st.phase, st.request, st.err = scheduleSetupAskLoading, 0, ""
+		st.changed()
+	}
+	if st.phase != scheduleSetupAskLoading || st.request != 0 {
 		return nil
 	}
 	if s.schedules == nil || !s.deps.caps.ScheduleSetup {
@@ -87,10 +110,8 @@ func (s *approvalSurface) scheduleSetupReadCmd() tea.Cmd {
 		st.changed()
 		return nil
 	}
-	s.scheduleSetupRequest++
-	st.request = s.scheduleSetupRequest
 	st.listed = s.deps.caps.ScheduleSetupCeiling
-	askID, request, ctx, lister, name := s.ask.AskID, st.request, s.deps.ctx, s.schedules, st.name
+	askID, request, ctx, lister, name := s.ask.AskID, st.begin(), s.deps.ctx, s.schedules, st.name
 	return func() tea.Msg {
 		msg, _ := client.GetScheduleCmd(ctx, lister, name)().(client.ScheduleMsg)
 		return scheduleSetupAskReadMsg{askID: askID, request: request, result: msg}
@@ -139,11 +160,9 @@ func (s *approvalSurface) approveScheduleSetup() (tea.Cmd, surfaceIntent) {
 	default:
 		return nil, nil
 	}
-	s.scheduleSetupRequest++
-	st.request = s.scheduleSetupRequest
 	st.phase, st.err = scheduleSetupAskSettingUp, ""
 	st.changed()
-	askID, request, ctx, lister, name, digest := s.ask.AskID, st.request, s.deps.ctx, s.schedules, st.name, st.digest
+	askID, request, ctx, lister, name, digest := s.ask.AskID, st.begin(), s.deps.ctx, s.schedules, st.name, st.digest
 	return func() tea.Msg {
 		msg, _ := client.SetUpScheduleCmd(ctx, lister, name, digest)().(client.ScheduleSetupMsg)
 		return scheduleSetupAskDoneMsg{askID: askID, request: request, result: msg}
@@ -189,7 +208,7 @@ func scheduleSetupAskText(st *scheduleSetupAskState) string {
 	case scheduleSetupAskSettingUp:
 		b.WriteString("setting up… (it continues if you close the card)\n")
 	case scheduleSetupAskSetUp:
-		b.WriteString(terminaltext.Sanitize(scheduleSetupDoneText(st.name, st.setup, false)) + "; sending your answer\n")
+		b.WriteString(terminaltext.Sanitize(scheduleSetupDoneText(st.name, st.setup, false)) + "; approve sends your answer\n")
 	}
 	if st.err != "" {
 		b.WriteString(terminaltext.Sanitize(st.err) + "\n")

@@ -77,10 +77,8 @@ type approvalSurface struct {
 	hits map[HitID]client.Verdict
 
 	// schedules sets up the schedule of a schedule-setup ask; nil when the
-	// client has no schedule surface. scheduleSetupRequest numbers its reads
-	// and setups so a stale reply is dropped.
-	schedules            client.ScheduleLister
-	scheduleSetupRequest uint64
+	// client has no schedule surface.
+	schedules client.ScheduleLister
 }
 
 func (s *approvalSurface) Render(width, height int) (string, []ClickableRegion) {

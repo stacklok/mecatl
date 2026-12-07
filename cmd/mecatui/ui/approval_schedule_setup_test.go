@@ -311,3 +311,180 @@ func TestScheduleSetupAskFencesTheAgentsPrompt(t *testing.T) {
 		}
 	}
 }
+
+// holdScheduleAsk runs cmd and returns the schedule-setup ask replies it
+// produced without feeding them, so a test can deliver them late.
+func holdScheduleAsk(t *testing.T, cmd tea.Cmd) []tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		return nil
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-done:
+	case <-time.After(200 * time.Millisecond):
+		return nil
+	}
+	switch msg := msg.(type) {
+	case tea.BatchMsg:
+		var out []tea.Msg
+		for _, c := range msg {
+			out = append(out, holdScheduleAsk(t, c)...)
+		}
+		return out
+	case scheduleSetupAskReadMsg, scheduleSetupAskDoneMsg:
+		return []tea.Msg{msg}
+	}
+	return nil
+}
+
+// deliverLate feeds held replies into m.
+func deliverLate(t *testing.T, m Model, held []tea.Msg) Model {
+	t.Helper()
+	if len(held) == 0 {
+		t.Fatal("no reply was held")
+	}
+	for _, msg := range held {
+		mm, cmd := m.Update(msg)
+		m = feedScheduleAsk(t, mm.(Model), cmd)
+	}
+	return m
+}
+
+const shellAskID = "active-chat:1:call-shell"
+
+// scheduleAskBehindShell is a conversation with a Shell ask visible and the
+// schedule-setup ask for nightly queued behind it.
+func scheduleAskBehindShell(t *testing.T, fs *fakeScheduleLister) (Model, *fakeSender) {
+	t.Helper()
+	m := newScheduleModel(t, newScheduleConv(setupCaps()), fs, setupCaps())
+	send := &fakeSender{}
+	m.sessionID = "active-chat"
+	m.stream = client.NewStream(&fakeRecver{}, send)
+	m.phase = phaseRunning
+	mm, cmd := m.Update(client.PermissionAskMsg{AskID: shellAskID, Tool: "Shell", Args: `{"command":"ls"}`})
+	m = feedScheduleAsk(t, mm.(Model), cmd)
+	mm, cmd = m.Update(client.PermissionAskMsg{
+		AskID: scheduleAskID, Tool: "Schedule", Args: `{"verb":"create","name":"nightly"}`,
+		ScheduleSetup: &client.ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"},
+	})
+	m = feedScheduleAsk(t, mm.(Model), cmd)
+	if got := approvalSurfaceOf(t, m).ask.AskID; got != shellAskID {
+		t.Fatalf("visible ask = %q, want the Shell ask", got)
+	}
+	return m, send
+}
+
+// refuseShell has the server refuse the Shell ask's answer, which puts it
+// back on top of the schedule-setup ask.
+func refuseShell(t *testing.T, m Model) Model {
+	t.Helper()
+	mm, cmd := m.Update(client.ControlRefusedMsg{AskID: shellAskID, Text: "rejected"})
+	m = feedScheduleAsk(t, mm.(Model), cmd)
+	if got := approvalSurfaceOf(t, m).ask.AskID; got != shellAskID {
+		t.Fatalf("after the refusal the visible ask = %q, want the Shell ask restored", got)
+	}
+	return m
+}
+
+// TestScheduleSetupAskRereadsAReadLostToAReorder: the schedule's read is in
+// flight when a refused answer puts another ask back on top, so its reply is
+// dropped. Shown again, the card reads the schedule again instead of reading
+// it forever.
+func TestScheduleSetupAskRereadsAReadLostToAReorder(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+		setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:abc"},
+	}
+	m, send := scheduleAskBehindShell(t, fs)
+	mm, cmd := m.Update(navigationTestKey("a"))
+	m = mm.(Model)
+	held := holdScheduleAsk(t, cmd)
+	if st := scheduleAskState(t, m); st.phase != scheduleSetupAskLoading || st.request == 0 {
+		t.Fatalf("the promoted card: phase=%v request=%d, want its read in flight", st.phase, st.request)
+	}
+	m = refuseShell(t, m)
+	m = deliverLate(t, m, held) // dropped: the Shell ask is visible
+
+	m = scheduleAskKey(t, m, "a")
+	st := scheduleAskState(t, m)
+	if st.phase != scheduleSetupAskReady || st.request != 0 || fs.getCalls != 2 {
+		t.Fatalf("shown again: phase=%v request=%d reads=%d, want it read again and ready", st.phase, st.request, fs.getCalls)
+	}
+	scheduleAskKey(t, m, "a")
+	if fs.setUpCalls != 1 || !slices.Contains(approvalVerdicts(send), mecatlv1.ApprovalVerdict_APPROVAL_VERDICT_ALLOW_ONCE) {
+		t.Fatalf("approving after the re-read: setups=%d answers=%v", fs.setUpCalls, approvalVerdicts(send))
+	}
+}
+
+// TestScheduleSetupAskRechecksASetupLostToAReorder: setup is in flight when a
+// refused answer puts another ask back on top, and its reply is dropped. Shown
+// again, the card reads the schedule: set up at the ask's digest, approving
+// only answers, without a second setup, and declining still works.
+func TestScheduleSetupAskRechecksASetupLostToAReorder(t *testing.T) {
+	for _, verdict := range []string{"a", "d"} {
+		t.Run(verdict, func(t *testing.T) {
+			fs := &fakeScheduleLister{
+				schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+				setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:abc"},
+			}
+			m, send := scheduleAskBehindShell(t, fs)
+			m = scheduleAskKey(t, m, "a") // answer the Shell ask; the card reads nightly
+			if st := scheduleAskState(t, m); st.phase != scheduleSetupAskReady {
+				t.Fatalf("the promoted card: phase=%v, want ready", st.phase)
+			}
+			mm, cmd := m.Update(navigationTestKey("a"))
+			m = mm.(Model)
+			held := holdScheduleAsk(t, cmd)
+			m = refuseShell(t, m)
+			// The setup went through; its reply is dropped, the Shell ask being
+			// visible.
+			fs.schedules[0] = setupRow("nightly", client.ScheduleSetupSetUp, "1:abc")
+			m = deliverLate(t, m, held)
+
+			m = scheduleAskKey(t, m, "a")
+			if st := scheduleAskState(t, m); st.phase != scheduleSetupAskSetUp || st.request != 0 {
+				t.Fatalf("shown again: phase=%v request=%d, want it re-read as set up", st.phase, st.request)
+			}
+			m = scheduleAskKey(t, m, verdict)
+			want := map[string]mecatlv1.ApprovalVerdict{"a": mecatlv1.ApprovalVerdict_APPROVAL_VERDICT_ALLOW_ONCE, "d": mecatlv1.ApprovalVerdict_APPROVAL_VERDICT_DENY}[verdict]
+			if got := approvalVerdicts(send); fs.setUpCalls != 1 || len(got) == 0 || got[len(got)-1] != want {
+				t.Fatalf("answering %q: setups=%d answers=%v, want one setup and the answer %v", verdict, fs.setUpCalls, got, want)
+			}
+			if notice := lastNotice(m); !strings.Contains(notice, "set up nightly") {
+				t.Fatalf("notice = %q, want the schedule reported set up", notice)
+			}
+		})
+	}
+}
+
+// TestScheduleSetupAskRereadsAfterARefusedDecline: the owner declines while
+// the schedule is being read, the card closes and the read's reply is
+// dropped; the server refuses the decline, and the restored card reads the
+// schedule again.
+func TestScheduleSetupAskRereadsAfterARefusedDecline(t *testing.T) {
+	fs := &fakeScheduleLister{schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")}}
+	m := newScheduleModel(t, newScheduleConv(setupCaps()), fs, setupCaps())
+	m.sessionID = "active-chat"
+	m.stream = client.NewStream(&fakeRecver{}, &fakeSender{})
+	m.phase = phaseRunning
+	mm, cmd := m.Update(client.PermissionAskMsg{
+		AskID: scheduleAskID, Tool: "Schedule", Args: `{"verb":"create","name":"nightly"}`,
+		ScheduleSetup: &client.ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"},
+	})
+	m = mm.(Model)
+	held := holdScheduleAsk(t, cmd)
+	m = scheduleAskKey(t, m, "d")
+	if s := approvalSurfaceFor(&m); s != nil && s.ask.AskID != "" {
+		t.Fatalf("after declining, ask %q is still visible", s.ask.AskID)
+	}
+	m = deliverLate(t, m, held) // dropped: no ask is visible
+
+	mm, cmd = m.Update(client.ControlRefusedMsg{AskID: scheduleAskID, Text: "rejected"})
+	m = feedScheduleAsk(t, mm.(Model), cmd)
+	if st := scheduleAskState(t, m); st.phase != scheduleSetupAskReady || st.request != 0 || fs.getCalls != 2 {
+		t.Fatalf("restored: phase=%v request=%d reads=%d, want it read again and ready", st.phase, st.request, fs.getCalls)
+	}
+}
