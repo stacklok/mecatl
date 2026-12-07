@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -17,7 +16,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1365,67 +1363,13 @@ type streamedToolResult struct {
 // and the tool results the prompt's stream carried, by call id.
 func promptStreamingResults(t *testing.T, api, token, id, text string, beforeApprove func()) (int, map[session.ToolCallID]streamedToolResult) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/v1/sessions/"+id+"/prompt", strings.NewReader(`{"text":`+strconv.Quote(text)+`}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("prompt: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("prompt: status %d: %s", resp.StatusCode, raw)
-	}
-	asks, results := 0, map[session.ToolCallID]streamedToolResult{}
-	scanner := bufio.NewScanner(resp.Body)
-	// An event carries a tool call's arguments, up to a few MiB for a
-	// gateway call at the MCP broker's cap.
-	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
-	for scanner.Scan() {
-		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
-		if !ok {
-			continue
-		}
-		var ev struct {
-			Type  string `json:"type"`
-			RunID string `json:"run_id"`
-			Ask   struct {
-				AskID string `json:"ask_id"`
-			} `json:"ask"`
-			ToolResult *streamedToolResult `json:"tool_result"`
-		}
-		if json.Unmarshal([]byte(data), &ev) != nil {
-			continue
-		}
-		if ev.Type == string(session.EvToolResult) && ev.ToolResult != nil {
-			results[ev.ToolResult.CallID] = *ev.ToolResult
-			continue
-		}
-		if ev.Type != string(session.EvPermissionAsk) {
-			continue
-		}
-		asks++
+	asks, results := promptAnsweringAsks(t, api, token, id, text, func(ask streamedAsk) {
 		if beforeApprove != nil {
 			beforeApprove()
 		}
-		resolve, err := json.Marshal(map[string]string{"expected_run_id": ev.RunID, "ask_id": ev.Ask.AskID, "verdict": session.VerdictStringAllowOnce})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status, body := apiCall(t, http.MethodPost, api+"/v1/sessions/"+id+"/controls/resolve-ask", token, string(resolve)); status != http.StatusOK {
-			t.Fatalf("resolve the ask: status %d: %s", status, body)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("read the prompt's events: %v", err)
-	}
-	return asks, results
+		resolveAsk(t, api, token, id, ask, session.VerdictStringAllowOnce)
+	})
+	return len(asks), results
 }
 
 // gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics,
@@ -1468,6 +1412,18 @@ func (d *gatewayCallDiagnostics) catalogue(sessionID string) map[string]string {
 		}
 	}
 	return found
+}
+
+// catalogueSessions is the session of each scheduled-run catalogue logged,
+// oldest first.
+func (d *gatewayCallDiagnostics) catalogueSessions() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sessions := make([]string, 0, len(d.catalogues))
+	for _, c := range d.catalogues {
+		sessions = append(sessions, c["session"])
+	}
+	return sessions
 }
 
 func (d *gatewayCallDiagnostics) With(...any) port.Diagnostics { return d }

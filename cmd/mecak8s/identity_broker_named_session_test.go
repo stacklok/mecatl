@@ -29,6 +29,9 @@ type offeredTools struct {
 	inner    port.LLMProvider
 	mu       sync.Mutex
 	requests [][]string
+	// before, when set, sees each request after it is recorded and before
+	// inner answers it; blocking in it pauses the run that sent it.
+	before func(context.Context, port.LLMRequest)
 }
 
 func (o *offeredTools) Capabilities() port.ProviderCapabilities { return o.inner.Capabilities() }
@@ -41,6 +44,9 @@ func (o *offeredTools) Stream(ctx context.Context, req port.LLMRequest) (iter.Se
 	o.mu.Lock()
 	o.requests = append(o.requests, names)
 	o.mu.Unlock()
+	if o.before != nil {
+		o.before(ctx, req)
+	}
 	return o.inner.Stream(ctx, req)
 }
 
@@ -55,6 +61,21 @@ func (o *offeredTools) count() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return len(o.requests)
+}
+
+// calendarSince returns the calendar gateway tools the requests after the
+// first n offered, each once, sorted.
+func (o *offeredTools) calendarSince(n int) []string {
+	var tools []string
+	for _, req := range o.since(n) {
+		for _, name := range req {
+			if strings.HasPrefix(name, "mcp__calendar__") && !slices.Contains(tools, name) {
+				tools = append(tools, name)
+			}
+		}
+	}
+	slices.Sort(tools)
+	return tools
 }
 
 // TestIdentityBrokerNamedSessionGetsItsDefinitionsGatewayTools runs sessions

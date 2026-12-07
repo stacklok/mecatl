@@ -75,6 +75,10 @@ type approvalSurface struct {
 
 	// hits is the current render frame's verdict hit map.
 	hits map[HitID]client.Verdict
+
+	// schedules sets up the schedule of a schedule-setup ask; nil when the
+	// client has no schedule surface.
+	schedules client.ScheduleLister
 }
 
 func (s *approvalSurface) Render(width, height int) (string, []ClickableRegion) {
@@ -118,7 +122,7 @@ func (s *approvalSurface) Render(width, height int) (string, []ClickableRegion) 
 func (s *approvalSurface) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 	if s.regionW <= 0 || s.regionH <= 0 {
 		if key.Matches(msg, s.deps.keys.Deny) {
-			s.intent = s.resolveAsk(client.VerdictDeny)
+			_, s.intent = s.answer(client.VerdictDeny)
 		}
 		return nil, true, false
 	}
@@ -156,6 +160,18 @@ func (s *approvalSurface) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 		}
 		return nil, false, false
 	}
+	switch msg := msg.(type) {
+	case scheduleSetupAskReadMsg:
+		msg.st.settleRead(msg)
+		s.argsVPReady = false
+		return nil, true, false
+	case scheduleSetupAskDoneMsg:
+		if intent := s.handleScheduleSetupAskDone(msg); intent != nil {
+			s.intent = intent
+		}
+		s.argsVPReady = false
+		return nil, true, false
+	}
 	hit, ok := msg.(surfaceHitMsg)
 	if !ok {
 		return nil, false, false
@@ -164,8 +180,11 @@ func (s *approvalSurface) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 	if !ok {
 		return nil, true, false
 	}
-	s.intent = s.resolveAsk(verdict)
-	return nil, true, false
+	cmd, intent := s.answer(verdict)
+	if intent != nil {
+		s.intent = intent
+	}
+	return cmd, true, false
 }
 
 func (s *approvalSurface) applyGuardrailHook(msg client.HookMsg) *guardrailPresentation {
@@ -304,10 +323,16 @@ func (s *approvalSurface) applyPermissionAsk(msg client.PermissionAskMsg, open b
 	if msg.Guardrail != nil {
 		offerAlways = msg.Guardrail.Kind == "action" && msg.Guardrail.RepeatAvailable
 	}
+	var scheduleSetup *scheduleSetupAskState
+	if msg.ScheduleSetup != nil && msg.Guardrail == nil {
+		// Setup is per schedule, so there is nothing to allow always.
+		offerAlways = false
+		scheduleSetup = newScheduleSetupAskState(*msg.ScheduleSetup)
+	}
 	next := pendingAsk{
 		AskID: msg.AskID, Tool: msg.Tool, Args: msg.Args, Reason: msg.Reason, expectedRunID: msg.ExpectedRunID,
 		focusedVerdict: client.VerdictAllowOnce, offerAlways: offerAlways, guardrail: msg.Guardrail, review: review,
-		guardrailDetailState: guardrailDetailState{requestID: detailRequest},
+		guardrailDetailState: guardrailDetailState{requestID: detailRequest}, scheduleSetup: scheduleSetup,
 	}
 	if open {
 		s.enqueue(next)
@@ -392,10 +417,28 @@ func (s *approvalSurface) resolveAsk(v client.Verdict) approvalResolvedIntent {
 			notice = "permission denied"
 		}
 	}
+	if ask.scheduleSetup != nil {
+		notice = scheduleSetupAskNotice(ask.scheduleSetup)
+	}
 	return approvalResolvedIntent{
 		ask: ask, askID: askID, verdict: v, guardrail: ask.guardrail, expectedRunID: ask.expectedRunID, notice: notice,
 		advance: s.advance(), resume: s.restoredPhase(),
 	}
+}
+
+// answer is the owner's choice of verdict on the visible ask. A schedule-setup
+// ask's approval first sets the schedule up (approveScheduleSetup); every other
+// verdict answers at once.
+func (s *approvalSurface) answer(v client.Verdict) (tea.Cmd, surfaceIntent) {
+	if st := s.ask.scheduleSetup; st != nil {
+		if st.phase == scheduleSetupAskSettingUp {
+			return nil, nil // answer once the setup settles
+		}
+		if v != client.VerdictDeny {
+			return s.approveScheduleSetup()
+		}
+	}
+	return nil, s.resolveAsk(v)
 }
 
 // onApprovalKey is the pure surface half of the approval key handler. It
@@ -441,19 +484,22 @@ func (s *approvalSurface) onApprovalKey(msg tea.KeyPressMsg) (cmd tea.Cmd, inten
 		s.ask.focusedVerdict = verdicts[(idx-1+len(verdicts))%len(verdicts)]
 		return nil, nil
 	case "enter":
-		return nil, s.resolveAsk(s.ask.focusedVerdict)
+		return s.answer(s.ask.focusedVerdict)
 	}
 	if key.Matches(msg, s.deps.keys.AllowAlways) {
 		if s.ask.offerAlways {
-			return nil, s.resolveAsk(client.VerdictAllowAlways)
+			return s.answer(client.VerdictAllowAlways)
 		}
 		return nil, nil
 	}
 	if key.Matches(msg, s.deps.keys.Allow) {
-		return nil, s.resolveAsk(client.VerdictAllowOnce)
+		if slices.Contains(verdicts, client.VerdictAllowOnce) {
+			return s.answer(client.VerdictAllowOnce)
+		}
+		return nil, nil
 	}
 	if key.Matches(msg, s.deps.keys.Deny) {
-		return nil, s.resolveAsk(client.VerdictDeny)
+		return s.answer(client.VerdictDeny)
 	}
 	return nil, nil
 }
@@ -462,6 +508,10 @@ func (s *approvalSurface) onApprovalKey(msg tea.KeyPressMsg) (cmd tea.Cmd, inten
 // hit geometry, and keyboard focus traversal all consume it, so child asks can
 // withhold Allow Always without positional coupling.
 func visibleApprovalVerdicts(ask pendingAsk) []client.Verdict {
+	if ask.scheduleSetup != nil && ask.scheduleSetup.phase == scheduleSetupAskBlocked {
+		// The owner cannot approve here (blocked): only decline.
+		return []client.Verdict{client.VerdictDeny}
+	}
 	verdicts := []client.Verdict{client.VerdictAllowOnce, client.VerdictDeny}
 	if ask.offerAlways {
 		return []client.Verdict{client.VerdictAllowOnce, client.VerdictAllowAlways, client.VerdictDeny}
@@ -551,6 +601,9 @@ type pendingAsk struct {
 	guardrail      *client.GuardrailApprovalScope
 	review         *guardrailPresentation
 	expectedRunID  string
+	// scheduleSetup is set for a schedule-setup ask; see
+	// approval_schedule_setup.go.
+	scheduleSetup *scheduleSetupAskState
 	guardrailDetailState
 }
 
@@ -750,6 +803,11 @@ func askArgsContent(th theme.Theme, ask pendingAsk) (pretty string, raw string, 
 		return "", "", false
 	}
 	raw = terminaltext.Sanitize(strings.TrimSpace(ask.Args))
+	if ask.scheduleSetup != nil {
+		// The owner approves the schedule as the server holds it, not the
+		// agent's create arguments.
+		return scheduleSetupAskText(ask.scheduleSetup), raw, true
+	}
 	pretty = prettyJSON(ask.Args)
 	if ask.Tool == "Shell" {
 		var args shellAskArgs
@@ -828,12 +886,18 @@ func wrapAskArgsContinuations(th theme.Theme, s string, w int) string {
 	inner := w - markerW
 	var out []string
 	for _, srcLine := range strings.Split(s, "\n") {
-		segs := strings.Split(wrapAskArgs(srcLine, inner), "\n")
+		// A row behind the schedule prompt fence keeps the fence on its
+		// wrapped rows, so wrapped prompt text cannot pass for a fact.
+		fence := ""
+		if rest, ok := strings.CutPrefix(srcLine, schedulePromptGutter); ok && inner > 2*ansi.StringWidth(schedulePromptGutter) {
+			fence, srcLine = schedulePromptGutter, rest
+		}
+		segs := strings.Split(wrapAskArgs(srcLine, inner-ansi.StringWidth(fence)), "\n")
 		for i, seg := range segs {
 			if i < len(segs)-1 {
 				seg += styledMarker
 			}
-			out = append(out, seg)
+			out = append(out, fence+seg)
 		}
 	}
 	return strings.Join(out, "\n")
@@ -950,6 +1014,9 @@ func (s *approvalSurface) permissionModalBodyParts(width, height int) (body stri
 	queued := len(s.queue)
 	argsOffset := s.askVPOffset
 	titleText := "Permission required"
+	if ask.scheduleSetup != nil {
+		titleText = "Set up this schedule?"
+	}
 	if ask.guardrail != nil {
 		if ask.guardrail.Kind == guardrailResultRelease {
 			titleText = "Share this tool result?"
@@ -1170,6 +1237,12 @@ func approvalButtons(th theme.Theme, hk helpKeys, ask pendingAsk, plan bool) []a
 			default:
 				return planApprovalButtonLabel(hk.deny, "Deny", "iterate")
 			}
+		}
+		if ask.scheduleSetup != nil {
+			if verdict == client.VerdictAllowOnce {
+				return "[" + approvalMnemonic(hk.allow) + "] Approve & set up"
+			}
+			return "[" + approvalMnemonic(hk.deny) + "] Decline"
 		}
 		if ask.guardrail != nil {
 			switch verdict {
@@ -1395,8 +1468,12 @@ func argsAskFingerprint(ask pendingAsk, queued int, raw bool) string {
 	if raw {
 		rawBit = "1"
 	}
+	setup := ""
+	if ask.scheduleSetup != nil {
+		setup = fmt.Sprintf("%d", ask.scheduleSetup.version)
+	}
 	return ask.Tool + "\x00" + ask.Args + "\x00" + ask.Reason + "\x00" +
-		fmt.Sprintf("%d", queued) + "\x00" + rawBit
+		fmt.Sprintf("%d", queued) + "\x00" + rawBit + "\x00" + setup
 }
 
 // argsReviewLayout is the rendered ask-args view body and the action button

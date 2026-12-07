@@ -83,6 +83,7 @@
     method func (*Session).UsageFor(kind UsageKind) Usage
     method func (*Session).ValidateAuthorizationState() error
     method func (*Session).WorkspaceEnrollmentBrokerKeys() ([]string, bool)
+    method func (ApprovalOrigin).Ordinary() bool
     method func (Authority).Clone() Authority
     method func (Authority).Valid() bool
     method func (AuthorizationPayload).Valid() bool
@@ -111,6 +112,7 @@ const AppliedReasoningEffortNone untyped string = "auto"
 const ApprovalOriginHookGuardrail ApprovalOrigin = "hook_guardrail"
 const ApprovalOriginPermission ApprovalOrigin = "permission"
 const ApprovalOriginPlan ApprovalOrigin = "plan"
+const ApprovalOriginScheduleSetup ApprovalOrigin = "schedule_setup"
 const ApprovalOriginUnknown ApprovalOrigin = ""
 const AuthorizationCancelled AuthorizationStatus = "cancelled"
 const AuthorizationClosed AuthorizationStatus = "closed"
@@ -395,7 +397,7 @@ type ModelRetryPayload struct{Disposition RetryDisposition; Progress StreamProgr
 type NetworkAttemptPayload struct{SessionID SessionID "json:\"session_id\""; RunSerial int64 "json:\"run_serial\""; Turn int "json:\"turn\""; Attempt int "json:\"attempt\""; MaxAttempts int "json:\"max_attempts\""; ElapsedMs int64 "json:\"elapsed_ms\""; RetryDisposition string "json:\"retry_disposition\""; StreamProgress string "json:\"stream_progress\""; Decision string "json:\"decision\""; SuppressionReason string "json:\"suppression_reason,omitempty\""; BackoffMs int64 "json:\"backoff_ms\""; FailureClass string "json:\"failure_class\""; HTTPStatus int "json:\"http_status,omitempty\""; InBandStatus int "json:\"in_band_status,omitempty\""; CorrelationKind string "json:\"correlation_kind,omitempty\""; CorrelationDigest string "json:\"correlation_digest,omitempty\""}
 type ParallelEventKind string
 type ParallelPayload struct{ParentCallID string; Kind ParallelEventKind; Join string; BranchCount int; BranchIndex int; ChildID string; ChildIncarnation IncarnationID; BranchLabel string; Goal string; RoutedCategory string; RoutedModel string; RoutingReason string; RoutingDecision *RoutingDecision; Model string; Provider string; ExplicitRouterCategory string; ToolName string; ChildToolCallID ToolCallID; IsError bool; ToolCount int; Text string; Detail string; InnerKind EventType; Failed bool; Stop StopReason; Usage Usage; DurationMs int64; Winner int}
-type PendingAsk struct{AskID string; Tool string; Args json.RawMessage; Reason string; Call ToolCallID "json:\"call,omitempty\""; Guardrail *GuardrailPendingScope "json:\"guardrail,omitempty\""; Origin ApprovalOrigin "json:\"origin,omitempty\""; AskProvenance governance.AskProvenance "json:\"-\""}
+type PendingAsk struct{AskID string; Tool string; Args json.RawMessage; Reason string; Call ToolCallID "json:\"call,omitempty\""; Guardrail *GuardrailPendingScope "json:\"guardrail,omitempty\""; Origin ApprovalOrigin "json:\"origin,omitempty\""; ScheduleSetup *ScheduleSetupPendingScope "json:\"schedule_setup,omitempty\""; AskProvenance governance.AskProvenance "json:\"-\""}
 type PendingAuthorization struct{Authorization ExternalAuthorization; Call ToolCall; Deferred []ToolCall}
 type PendingWorkspaceEnrollment struct{ID WorkspaceEnrollmentID; RequiredServices uint32; ExpiresAt time.Time}
 type PermissionMode string
@@ -412,6 +414,7 @@ type RetryMetadata struct{Disposition RetryDisposition; Progress StreamProgress}
 type Role string
 type RoutingDecision struct{Backend string; ClassifierModel string; CandidateCategory string; CandidateModel string; Confidence *float64; MinimumConfidence *float64; Outcome string; ConsecutiveMisses int; MissLimit int; BreakerOpen bool}
 type SchedulePayload struct{ScheduleName string; FireID string; SessionID SessionID; Kind string; Stop StopReason; Err string}
+type ScheduleSetupPendingScope struct{Name string "json:\"name\""; Digest string "json:\"digest\""}
 type Session struct{ID SessionID; State State; Mode PermissionMode; Conversation *Conversation; Limits Limits; Counters Counters; EnvironmentRef EnvironmentRef; ExecutionCapabilities *ExecutionCapabilities; Placement PlacementMetadata; ExternalBinding ExternalBinding; Profile string; ExecutionTemplateID string; ExecutionTemplateRevision string; AgentDefinitionName string; AgentCreateIntent string; ProviderID string; ModelID string; ReasoningEffort string; DebugMCPServers []string; DebugMCPTools []string; DebugTargetFingerprint string; Title string; TitleProvenance TitleProvenance; TitleGeneration TitleGenerationState; TitleRevision uint64; Owner *Principal; Authority Authority; Kind SessionKind; Relationship SessionRelationship; CreatedAt time.Time}
 type SessionID string
 type SessionKind string

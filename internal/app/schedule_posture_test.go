@@ -283,6 +283,13 @@ func TestFireDelivery_ScheduleToolNoteLands(t *testing.T) {
 		t.Errorf("StablePrefix missing the fire-result-delivery reports-back instruction\ngot StablePrefix (first 800):\n%s",
 			firstN(captured.StablePrefix, 800))
 	}
+	// The schedule-setup instruction (#3116) rides the same Role-layer note:
+	// the model must learn that only the owner approves a schedule, and that
+	// it may not call one ready before the create's setup line says so.
+	if !strings.Contains(captured.StablePrefix, scheduleSetupNote) {
+		t.Errorf("StablePrefix missing the schedule-setup instruction\ngot StablePrefix (first 1200):\n%s",
+			firstN(captured.StablePrefix, 1200))
+	}
 }
 
 // TestScheduleTool_MutatingCreateGatedByPlanMode pins AC4.3 end-to-end at the

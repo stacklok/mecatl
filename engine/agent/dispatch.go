@@ -770,9 +770,11 @@ func pendingCallID(ask session.PendingAsk, calls []session.ToolCall) string {
 // pending tool call within it for the awaiting re-entry. It returns the trailing
 // assistant message index, the pending call's index in that message's ToolCalls, and
 // ok=false when there is no trailing assistant message or no call matching the ask.
-// It prefers the call-id heuristic (a single same-named call is authoritative) and
-// falls back to the first Tool match (a benign ambiguity for multiple same-named
-// calls; the gate test parks on a uniquely-named call, the real shape).
+// The ask's recorded call ID is authoritative when it names a call there; an ask
+// that records none falls back to the call-id heuristic (a single same-named call
+// is authoritative), then to the first Tool match. That last fallback is
+// ambiguous for several same-named calls, such as two Schedule creates in one
+// message, so asks that can share a message with same-named calls record Call.
 func locatePendingCall(msgs []session.Message, ask session.PendingAsk) (lastAssistant, pendingIdx int, ok bool) {
 	lastAssistant = -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -786,6 +788,13 @@ func locatePendingCall(msgs []session.Message, ask session.PendingAsk) (lastAssi
 	}
 	calls := msgs[lastAssistant].ToolCalls
 	pendingIdx = -1
+	if ask.Call != "" {
+		for i, c := range calls {
+			if c.ID == ask.Call {
+				return lastAssistant, i, true
+			}
+		}
+	}
 	if id := pendingCallID(ask, calls); id != "" {
 		for i, c := range calls {
 			if string(c.ID) == id {
@@ -814,10 +823,24 @@ func validatePendingApproval(ask session.PendingAsk) error {
 		if ask.Guardrail != nil {
 			return fmt.Errorf("origin %q cannot carry guardrail scope", ask.Origin)
 		}
+		if ask.ScheduleSetup != nil {
+			return fmt.Errorf("origin %q cannot carry schedule setup scope", ask.Origin)
+		}
+		return nil
+	case session.ApprovalOriginScheduleSetup:
+		if ask.Guardrail != nil {
+			return fmt.Errorf("origin %q cannot carry guardrail scope", ask.Origin)
+		}
+		if ask.ScheduleSetup == nil || ask.ScheduleSetup.Name == "" || ask.ScheduleSetup.Digest == "" {
+			return errors.New("schedule setup approval is missing its schedule")
+		}
 		return nil
 	case session.ApprovalOriginHookGuardrail:
 		if ask.Guardrail == nil {
 			return errors.New("hook guardrail approval is missing its scope")
+		}
+		if ask.ScheduleSetup != nil {
+			return fmt.Errorf("origin %q cannot carry schedule setup scope", ask.Origin)
 		}
 		if ask.Guardrail.Kind != session.GuardrailApprovalAction && ask.Guardrail.Kind != session.GuardrailApprovalResultRelease {
 			return fmt.Errorf("unsupported guardrail approval kind %q", ask.Guardrail.Kind)
@@ -876,6 +899,9 @@ func (e *Engine) resolvePendingCall(ctx context.Context, r *Run, sess *session.S
 		Origin:      ask.Origin,
 	}})
 	recordValidatedApproval(r, sess.ID, ask, verdict)
+	if ask.Origin == session.ApprovalOriginScheduleSetup {
+		return e.resumeScheduleSetupCall(ctx, r, sess, turnIdx, pendingCall, ask, verdict), nil, false
+	}
 	if verdict == session.VerdictDeny {
 		// PLAN-ORIGINATED resume deny (issue #206): a cross-process resumed plan ask
 		// denied via ResumeApproval must ALSO set r.planIterateRequested so the
@@ -989,6 +1015,33 @@ func (e *Engine) resolvePendingCall(ctx context.Context, r *Run, sess *session.S
 		return res, park, cancelled
 	}
 	return e.postPreToolUse(ctx, r, sess, env, turnIdx, pre.effective, t, &auth, enqueue)
+}
+
+// resumeScheduleSetupCall settles a schedule-setup ask restored after a
+// restart. The ask was raised after the Schedule tool created the schedule, so
+// the call is never executed again, whatever the verdict: its result is the
+// schedule's setup status now (scheduleSetupResumer). The result takes the
+// live call's tail: the PostToolUse hook, repair, the tool-call recorder, and
+// the result events.
+func (e *Engine) resumeScheduleSetupCall(ctx context.Context, r *Run, sess *session.Session, turnIdx int, call session.ToolCall, ask session.PendingAsk, verdict session.ApprovalVerdict) session.ToolResult {
+	e.openCard(r, turnIdx, call)
+	var res session.ToolResult
+	t, known := e.lookupTool(r, call.Name)
+	if resumer, ok := t.(scheduleSetupResumer); known && ok {
+		// The owner answered, so, as on the live path, a cancelled run still
+		// reads and reports the setup status rather than an error.
+		res = resumer.resumeScheduleSetup(context.WithoutCancel(ctx), call, *ask.ScheduleSetup, verdict)
+	} else {
+		res = session.NewToolError(call.ID, fmt.Sprintf("Schedule %q was created, but its setup cannot be reported after the restart; it may not be set up. Its owner can check it in the schedule list.", ask.ScheduleSetup.Name))
+	}
+	res, postEvents := e.postHook(ctx, sess, turnIdx, call, res)
+	res = session.RepairToolResult(res)
+	// Inbound assessment and background review are left out on purpose: they
+	// screen untrusted tool output, and this result is engine-written text
+	// around the schedule name the model's own create named, read from the
+	// host's schedule store, never content from outside the harness.
+	e.finalizeToolResult(r, sess, turnIdx, call, executionRecord{result: res, postEvents: postEvents}, res, ctx.Err() == nil, true, true)
+	return res
 }
 
 func unavailableOrUnknownToolResult(sess *session.Session, call session.ToolCall) session.ToolResult {
@@ -1187,6 +1240,8 @@ func recordValidatedApproval(r *Run, sessionID session.SessionID, ask session.Pe
 		dataClass = "permission_approval"
 	case session.ApprovalOriginPlan:
 		dataClass = "plan_approval"
+	case session.ApprovalOriginScheduleSetup:
+		dataClass = "schedule_setup_approval"
 	case session.ApprovalOriginHookGuardrail:
 		if ask.Guardrail != nil && ask.Guardrail.Kind == session.GuardrailApprovalResultRelease {
 			dataClass = "result_release"
@@ -2067,6 +2122,11 @@ func (e *Engine) timeExecute(ctx context.Context, r *Run, sess *session.Session,
 		// Read at execution, like parentCaps' parentMode, so a schedule created
 		// after a mid-session mode change records the mode it was created under.
 		ctx = withSessionMode(ctx, sess.Mode)
+	}
+	if _, asks := t.(scheduleSetupAsking); asks {
+		if asker := e.scheduleSetupAskerFor(r, sess, turnIdx, c); asker != nil {
+			ctx = withScheduleSetupAsker(ctx, asker)
+		}
 	}
 	switch ct := t.(type) {
 	case childCapableTool:

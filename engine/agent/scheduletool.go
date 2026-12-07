@@ -164,6 +164,8 @@ func (*ScheduleTool) Spec() tool.ToolSpec {
 			"fire triggers an immediate run and returns the fire id + session id. " +
 			"A schedule created here reports its fire's result back into THIS conversation when it fires — " +
 			"tell the user to expect the outcome to arrive in this chat, not a separate session. " +
+			"create may wait for the owner to approve the new schedule; only the owner can approve or set it up, " +
+			"so never call a schedule ready unless the result's setup line says it is set up. " +
 			"The read-only list/inspect verbs live on the ScheduleQuery tool; use ScheduleQuery list " +
 			"to discover existing schedules before creating a duplicate.",
 		Schema: scheduleSchema,
@@ -432,7 +434,13 @@ func (t *ScheduleTool) create(ctx context.Context, call session.ToolCall, args s
 	if err != nil {
 		return session.NewToolError(call.ID, "Schedule create: "+err.Error())
 	}
-	return session.NewToolResult(call.ID, renderScheduleCreated(sched))
+	out := renderScheduleCreated(sched)
+	// Where the host sets schedules up, a new schedule is not set up until its
+	// owner approves it: ask the owner now, and report what is true after.
+	if line := t.scheduleSetupLine(ctx, sched.Spec.Name); line != "" {
+		out += "\n" + line
+	}
+	return session.NewToolResult(call.ID, out)
 }
 
 // list renders every schedule (name, trigger, next fire, enabled, last-fire

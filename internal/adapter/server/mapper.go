@@ -839,6 +839,9 @@ func toProtoAsk(a session.PendingAsk) *mecatlv1.PermissionAsk {
 		callID := valid(string(a.Call))
 		out.CallId = &callID
 	}
+	if a.Origin == session.ApprovalOriginScheduleSetup && a.ScheduleSetup != nil {
+		out.ScheduleSetup = &mecatlv1.ScheduleSetupApprovalScope{Name: valid(a.ScheduleSetup.Name), Digest: valid(a.ScheduleSetup.Digest)}
+	}
 	return out
 }
 

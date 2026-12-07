@@ -2881,6 +2881,30 @@ message PermissionAsk {
   // call_id is the exact durable tool-call ID for presentation correlation.
   // Absence means no tool-row attachment can be proven.
   optional string call_id = 6;
+  // schedule_setup is set when the ask is the Schedule tool asking the
+  // schedule's owner to set up a schedule the agent just created; absent for
+  // every other ask. Approving it is two steps, both the client's: set the
+  // schedule up with SetUpSchedule, sending digest as expected_digest, then
+  // answer the ask with ALLOW_ONCE. Declining answers DENY and leaves the
+  // schedule not set up. The answer only reports the owner's decision: the
+  // tool reports the schedule's setup status as it reads it after the answer,
+  // so an ask answered without setting the schedule up leaves it not set up.
+  // Resolve it like an ordinary permission ask (ResumeApproval or
+  // ResolveRunAsk); ALLOW_ALWAYS counts as ALLOW_ONCE and learns no rule. Its
+  // Approval event carries origin "schedule_setup". A client that does not
+  // recognise the field shows it as an ordinary ask on the Schedule tool.
+  ScheduleSetupApprovalScope schedule_setup = 7;
+}
+
+// ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
+message ScheduleSetupApprovalScope {
+  // name is the name of the schedule the agent created, the name the owner's
+  // schedule calls use for it.
+  string name = 1;
+  // digest is the schedule's Schedule.setup.digest when the ask was raised.
+  // A client shows the schedule as it reads it, and sets it up only when the
+  // read's digest is this one, so the owner approves what the agent created.
+  string digest = 2;
 }
 
 // RetryDisposition is the neutral causal retry classification of a failed model
