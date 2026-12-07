@@ -230,8 +230,13 @@ func scheduleSetupAskText(st *scheduleSetupAskState) string {
 func scheduleSetupAskNotice(st *scheduleSetupAskState) string {
 	name := terminaltext.SanitizeSingleLine(st.name)
 	if st.phase == scheduleSetupAskSetUp {
-		// Setup succeeded, so the schedule is set up whatever the answer.
-		return terminaltext.SanitizeSingleLine(scheduleSetupDoneText(st.name, st.setup, false))
+		// Setup succeeded, so the schedule is set up whatever the answer. Its
+		// runs act only on the servers setup brought in.
+		notice := scheduleSetupDoneText(st.name, st.setup, false)
+		if len(st.setup.LeftOut) > 0 {
+			notice += ". " + scheduleLeftOutText(st.setup.LeftOut)
+		}
+		return terminaltext.SanitizeSingleLine(notice)
 	}
 	return fmt.Sprintf("schedule %s not set up: you declined; set it up later from /schedule", name)
 }

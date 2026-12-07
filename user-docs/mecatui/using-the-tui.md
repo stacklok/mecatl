@@ -319,7 +319,13 @@ server holds it, with the same details as the setup review. **Approve & set
 up** sets the schedule up, then lets the agent continue. **Decline** leaves it
 not set up, to set up later from `/schedule`. If the schedule changed after
 the agent created it, the card offers only **Decline**; review the new version
-in `/schedule`.
+in `/schedule`. Not every run asks: a schedule created in a scheduled run, by
+a delegated agent, in the run that continues after you approve a plan, or in a
+run started from a message you sent while the agent was busy waits in
+`/schedule` with `needs setup (not set up)`. See
+[which runs ask](/features/sessions/scheduled-tasks.md#set-up-a-schedule-to-act-for-you).
+Upgrade `mecatui` together with the server: older releases cannot recover a
+session that is waiting on this card.
 
 The schedule list marks each schedule that needs setup with its reason, such as
 `needs setup (not set up)` for a schedule an agent created through chat. Press

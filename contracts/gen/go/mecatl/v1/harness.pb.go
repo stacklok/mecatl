@@ -11499,8 +11499,8 @@ func (x *PermissionAsk) GetScheduleSetup() *ScheduleSetupApprovalScope {
 // ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
 type ScheduleSetupApprovalScope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// name is the schedule the agent created, as the owner's schedule calls
-	// name it.
+	// name is the name of the schedule the agent created, the name the owner's
+	// schedule calls use for it.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// digest is the schedule's Schedule.setup.digest when the ask was raised.
 	// A client shows the schedule as it reads it, and sets it up only when the

@@ -2898,8 +2898,8 @@ message PermissionAsk {
 
 // ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
 message ScheduleSetupApprovalScope {
-  // name is the schedule the agent created, as the owner's schedule calls
-  // name it.
+  // name is the name of the schedule the agent created, the name the owner's
+  // schedule calls use for it.
   string name = 1;
   // digest is the schedule's Schedule.setup.digest when the ask was raised.
   // A client shows the schedule as it reads it, and sets it up only when the

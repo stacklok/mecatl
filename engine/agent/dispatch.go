@@ -770,9 +770,11 @@ func pendingCallID(ask session.PendingAsk, calls []session.ToolCall) string {
 // pending tool call within it for the awaiting re-entry. It returns the trailing
 // assistant message index, the pending call's index in that message's ToolCalls, and
 // ok=false when there is no trailing assistant message or no call matching the ask.
-// It prefers the call-id heuristic (a single same-named call is authoritative) and
-// falls back to the first Tool match (a benign ambiguity for multiple same-named
-// calls; the gate test parks on a uniquely-named call, the real shape).
+// The ask's recorded call ID is authoritative when it names a call there; an ask
+// that records none falls back to the call-id heuristic (a single same-named call
+// is authoritative), then to the first Tool match. That last fallback is
+// ambiguous for several same-named calls, such as two Schedule creates in one
+// message, so asks that can share a message with same-named calls record Call.
 func locatePendingCall(msgs []session.Message, ask session.PendingAsk) (lastAssistant, pendingIdx int, ok bool) {
 	lastAssistant = -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -786,6 +788,13 @@ func locatePendingCall(msgs []session.Message, ask session.PendingAsk) (lastAssi
 	}
 	calls := msgs[lastAssistant].ToolCalls
 	pendingIdx = -1
+	if ask.Call != "" {
+		for i, c := range calls {
+			if c.ID == ask.Call {
+				return lastAssistant, i, true
+			}
+		}
+	}
 	if id := pendingCallID(ask, calls); id != "" {
 		for i, c := range calls {
 			if string(c.ID) == id {
@@ -1019,12 +1028,18 @@ func (e *Engine) resumeScheduleSetupCall(ctx context.Context, r *Run, sess *sess
 	var res session.ToolResult
 	t, known := e.lookupTool(r, call.Name)
 	if resumer, ok := t.(scheduleSetupResumer); known && ok {
-		res = resumer.resumeScheduleSetup(ctx, call, *ask.ScheduleSetup, verdict)
+		// The owner answered, so, as on the live path, a cancelled run still
+		// reads and reports the setup status rather than an error.
+		res = resumer.resumeScheduleSetup(context.WithoutCancel(ctx), call, *ask.ScheduleSetup, verdict)
 	} else {
 		res = session.NewToolError(call.ID, fmt.Sprintf("Schedule %q was created, but its setup cannot be reported after the restart; it may not be set up. Its owner can check it in the schedule list.", ask.ScheduleSetup.Name))
 	}
 	res, postEvents := e.postHook(ctx, sess, turnIdx, call, res)
 	res = session.RepairToolResult(res)
+	// Inbound assessment and background review are left out on purpose: they
+	// screen untrusted tool output, and this result is engine-written text
+	// around the schedule name the model's own create named, read from the
+	// host's schedule store, never content from outside the harness.
 	e.finalizeToolResult(r, sess, turnIdx, call, executionRecord{result: res, postEvents: postEvents}, res, ctx.Err() == nil, true, true)
 	return res
 }

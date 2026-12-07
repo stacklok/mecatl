@@ -134,9 +134,20 @@ approve, your client sets the schedule up with that digest as
 `expected_digest`, as described below, and then answers the ask with allow
 once. To decline, answer deny. The answer alone sets nothing up: the tool reads
 the schedule's setup status again after your answer and tells the agent
-whether the schedule is set up. A schedule you declined, or one created where
-no client could be asked, such as during a scheduled run, stays `not_set_up`
+whether the schedule is set up. A schedule you declined stays `not_set_up`
 until you set it up from your client.
+
+Only a run started from your message in a client that can present
+authorization asks, the same runs that can ask you to sign in at the gateway.
+Other runs create the schedule without asking, and it stays `not_set_up` until
+you set it up from your client: scheduled runs, delegated agents, the run that
+continues after you approve a plan, and the run started from a message you
+sent while an earlier run was still working.
+
+A client must understand this ask to recover a session that is waiting on it.
+`mecatui` releases older than the server's schedule-setup ask refuse to
+recover pending asks in such a session, so upgrade `mecatui` together with the
+server.
 
 In `mecatui`, `/schedule` opens a schedule's setup review right after you
 create it, and sets up, renews, and revokes existing schedules; see

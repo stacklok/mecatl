@@ -428,6 +428,57 @@ func TestScheduleSetupAsk_ResumeAfterRestart(t *testing.T) {
 	}
 }
 
+// TestScheduleSetupAsk_ResumeMatchesTheAsksCall pins that a restored ask
+// settles the call it was raised for when one assistant message holds two
+// Schedule creates: weekly's result lands on weekly's call, never on
+// nightly's, which shares the tool name.
+func TestScheduleSetupAsk_ResumeMatchesTheAsksCall(t *testing.T) {
+	t.Parallel()
+	mgr := newSetupScheduleManager(true)
+	for _, name := range []string{"nightly", "weekly"} {
+		if _, err := mgr.CreateSchedule(context.Background(), port.ScheduleSpec{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr.created = nil
+	mgr.setUp("weekly", "digest-1-weekly")
+	nightly := toolCall("c1", agent.ScheduleToolName, setupCreateArgs)
+	weekly := toolCall("c2", agent.ScheduleToolName, `{"verb":"create","name":"weekly","prompt":"report","cron":"0 9 * * 1"}`)
+	env := agent.MemEnv("/ws")
+	sess := session.New("restored", session.ModeDefault, env.Ref(), session.Limits{MaxTurns: 3}, time.Now())
+	if err := sess.BeginTurn(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.RecordAssistant(session.NewAssistantMessage("", "", []session.ToolCall{nightly, weekly})); err != nil {
+		t.Fatal(err)
+	}
+	const askID = "restored:1:c2:r1"
+	if err := sess.PauseForApproval(session.PendingAsk{
+		AskID: askID, Tool: weekly.Name, Args: weekly.Args, Call: weekly.ID, Origin: session.ApprovalOriginScheduleSetup,
+		ScheduleSetup: &session.ScheduleSetupPendingScope{Name: "weekly", Digest: "digest-1-weekly"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cat := tool.NewCatalog()
+	cat.MustRegister(agent.NewScheduleTool(mgr))
+	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: cat, Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Interactive: true})
+	results := map[session.ToolCallID]session.ToolResult{}
+	for ev := range eng.ResumeApproval(context.Background(), sess, env, askID, session.VerdictAllowOnce).Events() {
+		if ev.Type == session.EvToolResult && ev.ToolResult != nil {
+			results[ev.ToolResult.CallID] = *ev.ToolResult
+		}
+	}
+	if got := results["c2"]; got.IsError || !strings.Contains(got.Content, `"weekly"`) || !strings.Contains(got.Content, "setup: set up; its owner approved it") {
+		t.Fatalf("weekly's call = %+v, want its own set-up result", got)
+	}
+	if got := results["c1"]; strings.Contains(got.Content, "weekly") {
+		t.Fatalf("nightly's call = %+v, carries weekly's result", got)
+	}
+	if len(mgr.created) != 0 {
+		t.Fatalf("resume created %d schedules, want none", len(mgr.created))
+	}
+}
+
 // TestScheduleSetupAsk_ScopeRequired pins that a restored schedule-setup ask
 // without its schedule fails closed rather than resolving.
 func TestScheduleSetupAsk_ScopeRequired(t *testing.T) {

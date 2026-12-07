@@ -526,3 +526,18 @@ func TestScheduleSetupAskSettlesAReadAfterARefusedDecline(t *testing.T) {
 		t.Fatalf("restored: phase=%v request=%d reads=%d, want ready from the one read", st.phase, st.request, fs.getCalls)
 	}
 }
+
+// TestScheduleSetupAskNoticeNamesLeftOutServers: a setup that left out a
+// server the owner has not connected says so, since the schedule's runs will
+// not have that server's tools.
+func TestScheduleSetupAskNoticeNamesLeftOutServers(t *testing.T) {
+	fs := &fakeScheduleLister{
+		schedules: []client.Schedule{setupRow("nightly", client.ScheduleSetupNotSetUp, "1:abc")},
+		setUp:     client.ScheduleSetup{State: client.ScheduleSetupSetUp, Horizon: setupHorizon, Digest: "1:abc", LeftOut: []string{"github"}},
+	}
+	m, _ := scheduleAskModel(t, fs, setupCaps(), "1:abc")
+	m = scheduleAskKey(t, m, "a")
+	if notice := lastNotice(m); !strings.Contains(notice, "set up nightly until") || !strings.Contains(notice, "Left out: github") {
+		t.Fatalf("notice = %q, want the setup and the server it left out", notice)
+	}
+}

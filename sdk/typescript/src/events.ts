@@ -109,9 +109,9 @@ export interface GuardrailApprovalScope {
 /**
  * The schedule a schedule-setup ask is about: the Schedule tool asks the
  * schedule's owner to set up a schedule the agent just created. To approve,
- * set the schedule up with `SetUpSchedule`, sending `digest` as
- * `expected_digest`, then answer the ask with allow once; to decline, answer
- * deny. The answer alone never sets the schedule up. @public
+ * set the schedule up with `client.schedules.setUp({ name, expectedDigest })`,
+ * passing `digest` as `expectedDigest`, then answer the ask with allow once; to
+ * decline, answer deny. The answer alone never sets the schedule up. @public
  */
 export interface ScheduleSetupApprovalScope {
   readonly digest: string;

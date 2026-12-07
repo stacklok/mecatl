@@ -158,7 +158,7 @@ func (t *ScheduleTool) scheduleSetupOutcome(ctx context.Context, name, digest st
 	case !available:
 		return "setup: unknown; this server no longer reports schedule setup. " + scheduleSetupNotReadyAdvice
 	case after.State == port.ScheduleSetupSetUp && after.Digest == digest:
-		return "setup: set up; its owner approved it, so its runs act for its owner with their gateway tools."
+		return "setup: set up; its owner approved it, so its runs act for its owner with the gateway tools of the servers the owner had connected at setup. A server the owner had not connected is left out until they renew it."
 	case after.State == port.ScheduleSetupSetUp:
 		return "setup: set up, but the schedule changed after its owner was asked; it is set up as it is now."
 	case verdict == session.VerdictDeny:

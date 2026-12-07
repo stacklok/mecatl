@@ -3013,7 +3013,7 @@ ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
-| `name` | `string` |  |  | name is the schedule the agent created, as the owner&#39;s schedule calls name it. |
+| `name` | `string` |  |  | name is the name of the schedule the agent created, the name the owner&#39;s schedule calls use for it. |
 | `digest` | `string` |  |  | digest is the schedule&#39;s Schedule.setup.digest when the ask was raised. A client shows the schedule as it reads it, and sets it up only when the read&#39;s digest is this one, so the owner approves what the agent created. |
 
 

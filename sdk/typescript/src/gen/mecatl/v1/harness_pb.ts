@@ -6294,8 +6294,8 @@ export const PermissionAskSchema: GenMessage<PermissionAsk> = /*@__PURE__*/
  */
 export type ScheduleSetupApprovalScope = Message<"mecatl.v1.ScheduleSetupApprovalScope"> & {
   /**
-   * name is the schedule the agent created, as the owner's schedule calls
-   * name it.
+   * name is the name of the schedule the agent created, the name the owner's
+   * schedule calls use for it.
    *
    * @generated from field: string name = 1;
    */
