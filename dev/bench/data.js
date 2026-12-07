@@ -490500,6 +490500,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796510123787,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jakub@stacklok.com",
+            "name": "Jakub Hrozek",
+            "username": "jhrozek"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "23e9927c0809e30db905dda09e044ab57d401202",
+          "message": "feat(mcpbroker): no consent page on connect link (#3152)\n\nCo-authored-by: mecatl <noreply@mecatl.dev>\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T14:11:07+01:00",
+          "tree_id": "b09bee1daa0db46f48c03340c15db111fe7d63c7",
+          "url": "https://github.com/stacklok/mecatl/commit/23e9927c0809e30db905dda09e044ab57d401202"
+        },
+        "date": 1796649859665,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -637940,6 +637979,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796649855251,
+  "lastUpdate": 1796649860685,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
