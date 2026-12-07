@@ -400,7 +400,7 @@ func newToolHiveProcess(ctx context.Context, config ToolHiveConfig, options tool
 				providerConnect = true
 			}
 		}
-		// Shortcut: the connect client skips ToolHive's consent page, so whoever opens a forwarded or attacker-started connect link signs in and connects their own accounts without a click; removed by #3049 (Mecatl passes the expected identity, sealed, and a sign-in without a valid expected identity no longer skips the consent page), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
+		// Shortcut: the connect client skips ToolHive's consent page, so whoever opens a forwarded or attacker-started connect link signs in and connects their own accounts, with no action at all when their company IdP session is live and they approved the providers before; removed by #3049 (Mecatl passes the expected identity, sealed; a sign-in without a valid expected identity is then refused or loses the exemption), after stacklok/toolhive#7411 (AS-2 refuses a sign-in by someone other than the expected user).
 		// The exemption preauthorizes whatever registration holds the ID, which is safe only because Mecatl alone writes AS-2's client store: one installation per store, and nothing else registers clients. The enrollment client is never listed.
 		if exempt := consentExemptClientIDs(connectClient); len(exempt) != 0 {
 			authOptions = append(authOptions, runner.WithConsentExemptClientIDs(exempt))
