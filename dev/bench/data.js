@@ -443956,6 +443956,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796658845824,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0759dc11b07384aa9e9682d235016887abeff128",
+          "message": "feat(identitybroker): record scheduled-run lapses and retry a fire whose open was not recorded (#3162)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:42:15-05:00",
+          "tree_id": "55ed2e6e49608e05700d991be514787e865596b7",
+          "url": "https://github.com/stacklok/mecatl/commit/0759dc11b07384aa9e9682d235016887abeff128"
+        },
+        "date": 1796659658286,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -639950,6 +639984,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796659652167,
+  "lastUpdate": 1796659658959,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
