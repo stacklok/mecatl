@@ -4,6 +4,7 @@ package inprocesshttp
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,7 +44,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	ctx := req.Context()
-	inner := req.Clone(ctx)
+	inner := req.Clone(withoutListener(ctx))
 	inner.RequestURI = req.URL.RequestURI()
 	inner.Host = req.URL.Host
 	if inner.Body == nil {
@@ -89,6 +90,16 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		ContentLength: int64(len(body)),
 		Request:       req,
 	}, nil
+}
+
+// withoutListener hides the listener of a server request ctx may descend
+// from, so the handler does not see the caller's connection as its own: a
+// call made while serving a request that arrived over loopback, such as one
+// through a port-forward, would otherwise fail a handler's loopback Host
+// check.
+func withoutListener(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, http.LocalAddrContextKey, nil)
+	return context.WithValue(ctx, http.ServerContextKey, nil)
 }
 
 // Recorder collects a handler's response in memory. The first status written

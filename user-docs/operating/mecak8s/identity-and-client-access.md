@@ -693,9 +693,12 @@ delivered later, so restrict who can change a bucket's lock configuration:
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
 
 `mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
-standard bucket and can be written long after a grant's horizon, so they can
-outlive the setup record they name. Each carries the schedule's owner, the
-grant's user, and `source_jti` itself, and the expiry record the horizon too.
+standard bucket. The `mecak8s` scheduler records a grant's expiry within one
+`--scheduler-tick-interval` of its horizon. An expiry recorded later, because
+the scheduler was not running at the horizon, or a revocation after the
+horizon can outlive the setup record it names. Each carries the schedule's
+owner, the grant's user, and `source_jti` itself, and the expiry record the
+horizon too.
 
 You choose the retention period and the store enforces it; these are the
 minimums. Object lock counts from the upload, which follows the record's

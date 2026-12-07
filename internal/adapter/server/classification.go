@@ -362,6 +362,7 @@ var serviceAccessTable = map[string]ClassificationEntry{
 	"BeginScheduledRun":            {KindDerived, "scheduler-only: tracks the run of the schedule the scheduler just claimed, under the fire session it is about to create with the schedule's captured owner, so that session's broker opens name the schedule; decides nothing for a caller and changes no session bytes"},
 	"EmitScheduleEvent":            {KindDerived, "stamps the fire's ALREADY-established actor (the scheduler's system principal for a tick fire, or FireNow's caller) captured at fire time; makes no independent ownership decision"},
 	"CanProcessSchedule":           {KindDerived, "scheduler-only pre-claim deployment-authority check over an already-loaded durable schedule; no caller-facing ownership decision"},
+	"RecordScheduleHorizon":        {KindDerived, "scheduler-only: asks the identity broker about a stored schedule whose grant reached its horizon, so the broker records the expiry; returns nothing to a caller and changes no session or schedule bytes"},
 	"MaybeAutoApprovePlan":         {KindDerived, "invoked from relayEvent only for an id the SAME request's already-authorized StartRunContent/ApprovePlan call is streaming"},
 
 	// --- shared infrastructure: process-wide catalog/config, same for every caller by design ---

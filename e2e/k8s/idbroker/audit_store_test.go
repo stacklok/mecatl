@@ -62,8 +62,7 @@ var auditSessionClass = []string{identitybroker.TypeSessionOpen, identitybroker.
 
 // auditScheduleClass is the broker's record types of the schedule class: a
 // schedule's grant records, which its runs reference until the grant's
-// horizon. The suite sets no schedule up, so its bucket stays empty; the
-// routing itself is checked offline in deploy/mecak8s-audit-collector.
+// horizon.
 var auditScheduleClass = []string{identitybroker.TypeScheduleSetup}
 
 // s3Credential is a store identity's access key pair.
@@ -172,8 +171,9 @@ func auditStoreIdentity(name string, cred s3Credential, actions ...string) map[s
 
 // auditStoreSpecs checks the records the hosted AS-1 release wrote so far,
 // the broker's, mecak8s's, and the embedded gateway's, against the store.
-// Called inside the hosted AS-1 container after the gateway journey's call.
-func auditStoreSpecs(fixture func() *auditStoreFixture) {
+// Called inside the hosted AS-1 container after the gateway journey's call
+// and the setup of the schedule whose digest scheduleDigest returns.
+func auditStoreSpecs(fixture func() *auditStoreFixture, scheduleDigest func() string) {
 	ginkgo.It("audit store: delivers the broker's, mecak8s's, and the gateway's records byte for byte, each line one whole event, in its retention class's bucket", func() {
 		store := fixture()
 		ctx, cancel := shortCtx(3 * time.Minute)
@@ -223,13 +223,46 @@ func auditStoreSpecs(fixture func() *auditStoreFixture) {
 		}, 2*time.Minute, 5*time.Second).Should(gomega.Succeed())
 	})
 
+	ginkgo.It("audit store: delivers the broker's record of the schedule's setup to the schedule bucket, not the standard one", func() {
+		store := fixture()
+		digest := scheduleDigest()
+		gomega.Expect(digest).NotTo(gomega.BeEmpty(), "no schedule was set up")
+		ctx, cancel := shortCtx(3 * time.Minute)
+		defer cancel()
+		gomega.Eventually(func(g gomega.Gomega) {
+			found := map[string]int{}
+			for _, bucket := range []string{auditScheduleBucket, auditStandardBucket} {
+				for _, obj := range store.versions(ctx, g, bucket) {
+					for line := range strings.Lines(string(store.get(ctx, g, bucket, obj))) {
+						var ev struct {
+							Type      string `json:"type"`
+							Outcome   string `json:"outcome"`
+							Component string `json:"component"`
+							Data      struct {
+								Digest struct {
+									Version string `json:"version"`
+									Value   string `json:"value"`
+								} `json:"digest"`
+							} `json:"data"`
+						}
+						if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == identitybroker.TypeScheduleSetup &&
+							ev.Component == auditsink.Component && ev.Outcome == "success" && ev.Data.Digest.Version+":"+ev.Data.Digest.Value == digest {
+							found[bucket]++
+						}
+					}
+				}
+			}
+			g.Expect(found[auditScheduleBucket]).To(gomega.BeNumerically(">=", 1), "no %s record of the setup in %s", identitybroker.TypeScheduleSetup, auditScheduleBucket)
+			g.Expect(found[auditStandardBucket]).To(gomega.BeZero(), "the %s record of the setup reached %s", identitybroker.TypeScheduleSetup, auditStandardBucket)
+		}, 2*time.Minute, 5*time.Second).Should(gomega.Succeed())
+	})
+
 	ginkgo.It("audit store: locks each delivered record in compliance mode for its class's retention", func() {
 		store := fixture()
 		ctx, cancel := shortCtx(time.Minute)
 		defer cancel()
 		g := gomega.Default
-		// The schedule bucket holds nothing here (auditScheduleClass).
-		for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditStandardBucket: auditStandardDays} {
+		for bucket, days := range map[string]int{auditSessionBucket: auditSessionDays, auditScheduleBucket: auditScheduleDays, auditStandardBucket: auditStandardDays} {
 			objs := store.versions(ctx, g, bucket)
 			gomega.Expect(objs).NotTo(gomega.BeEmpty(), "no records in %s", bucket)
 			for _, obj := range objs {
