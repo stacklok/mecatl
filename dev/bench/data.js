@@ -492485,6 +492485,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796659664069,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "083ee5bb8fb9895d491562b66172fa8795844b31",
+          "message": "fix(mcpbroker): fix the lapsed-call result regression after a lapse cancels the run (#3166)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:57:21-05:00",
+          "tree_id": "1a49153233f713e9a00bfd5b2a2378ec1d839739",
+          "url": "https://github.com/stacklok/mecatl/commit/083ee5bb8fb9895d491562b66172fa8795844b31"
+        },
+        "date": 1796660414371,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -640495,6 +640534,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796660408837,
+  "lastUpdate": 1796660415549,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
