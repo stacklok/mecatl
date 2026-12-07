@@ -445388,6 +445388,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796670823108,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ad5261758b1dcc73edcf80dc719e5dc16a4e19e7",
+          "message": "test(identitybroker): read setup's open record by outcome, not position (#3172)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T17:48:33-05:00",
+          "tree_id": "523db88a0208183646e4480453315f0d5bac4ee6",
+          "url": "https://github.com/stacklok/mecatl/commit/ad5261758b1dcc73edcf80dc719e5dc16a4e19e7"
+        },
+        "date": 1796684436582,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -641994,6 +642028,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796684431245,
+  "lastUpdate": 1796684437910,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
