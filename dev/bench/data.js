@@ -443240,6 +443240,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796651777122,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b92664cd0591c8ea368d993124b5e9a9d69c51f3",
+          "message": "test(mecak8s): run an unattended scheduled review under its own identities end to end (#3160)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-07T13:49:25Z",
+          "tree_id": "0ca111add4ede6804ca99a9fa2d72ead85496577",
+          "url": "https://github.com/stacklok/mecatl/commit/b92664cd0591c8ea368d993124b5e9a9d69c51f3"
+        },
+        "date": 1796652586472,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -638928,6 +638962,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796652582415,
+  "lastUpdate": 1796652587271,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
