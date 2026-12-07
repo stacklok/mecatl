@@ -162,7 +162,7 @@ func (s *approvalSurface) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 	}
 	switch msg := msg.(type) {
 	case scheduleSetupAskReadMsg:
-		s.handleScheduleSetupAskRead(msg)
+		msg.st.settleRead(msg)
 		s.argsVPReady = false
 		return nil, true, false
 	case scheduleSetupAskDoneMsg:

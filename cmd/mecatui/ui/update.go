@@ -468,6 +468,17 @@ func (m Model) dispatchNonInputMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if mm, cmd, handled := m.dispatchSurfaceMsg(msg); handled {
 		return mm, cmd
 	}
+	// A schedule-setup ask's read or setup reply that no open approval card
+	// took still settles its own ask, which a refused answer may restore. Only
+	// the visible card answers an ask, so nothing is answered here.
+	switch msg := msg.(type) {
+	case scheduleSetupAskReadMsg:
+		msg.st.settleRead(msg)
+		return m, nil
+	case scheduleSetupAskDoneMsg:
+		msg.st.settleSetup(msg)
+		return m, nil
+	}
 	// /models owns list responses only while its surface is open. Once a ModelsMsg
 	// falls through, Model is the owner and rejects only results older than its
 	// last synchronized token; a different modal must not hide a current result.

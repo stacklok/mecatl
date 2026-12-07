@@ -63,17 +63,19 @@ func (st *scheduleSetupAskState) begin() uint64 {
 	return st.request
 }
 
-// scheduleSetupAskReadMsg is the read of a schedule-setup ask's schedule.
+// scheduleSetupAskReadMsg is the read of a schedule-setup ask's schedule. It
+// carries the ask's state, so it settles that ask wherever the ask is: the
+// visible card, the queue, or a refused answer restored later.
 type scheduleSetupAskReadMsg struct {
-	askID   string
+	st      *scheduleSetupAskState
 	request uint64
 	result  client.ScheduleMsg
 }
 
 // scheduleSetupAskDoneMsg is the outcome of setting a schedule-setup ask's
-// schedule up.
+// schedule up. Like a read, it settles its own ask's state.
 type scheduleSetupAskDoneMsg struct {
-	askID   string
+	st      *scheduleSetupAskState
 	request uint64
 	result  client.ScheduleSetupMsg
 }
@@ -84,24 +86,13 @@ func newScheduleSetupAskState(ask client.ScheduleSetupApprovalScope) *scheduleSe
 }
 
 // scheduleSetupReadCmd reads the visible ask's schedule when it is a
-// schedule-setup ask that has not been read, or whose read or setup reply may
-// have been lost. Model calls it whenever an ask becomes the visible head:
-// opened, promoted from the queue, or restored after a refused answer.
-//
-// Replies are taken only for the visible ask, so one that arrived while
-// another ask was visible, or while the surface was closed, was dropped. The
-// ask then reads its schedule again: a setup that went through reads as set up
-// at the ask's digest, where approving only sends the answer.
+// schedule-setup ask that has not been read. Model calls it whenever an ask
+// becomes the visible head: opened, promoted from the queue, or restored after
+// a refused answer. A read or setup already in flight is left to finish: its
+// reply settles the ask wherever it is when the reply arrives.
 func (s *approvalSurface) scheduleSetupReadCmd() tea.Cmd {
 	st := s.ask.scheduleSetup
-	if st == nil {
-		return nil
-	}
-	if st.request != 0 && (st.phase == scheduleSetupAskLoading || st.phase == scheduleSetupAskSettingUp) {
-		st.phase, st.request, st.err = scheduleSetupAskLoading, 0, ""
-		st.changed()
-	}
-	if st.phase != scheduleSetupAskLoading || st.request != 0 {
+	if st == nil || st.phase != scheduleSetupAskLoading || st.request != 0 {
 		return nil
 	}
 	if s.schedules == nil || !s.deps.caps.ScheduleSetup {
@@ -111,18 +102,17 @@ func (s *approvalSurface) scheduleSetupReadCmd() tea.Cmd {
 		return nil
 	}
 	st.listed = s.deps.caps.ScheduleSetupCeiling
-	askID, request, ctx, lister, name := s.ask.AskID, st.begin(), s.deps.ctx, s.schedules, st.name
+	request, ctx, lister, name := st.begin(), s.deps.ctx, s.schedules, st.name
 	return func() tea.Msg {
 		msg, _ := client.GetScheduleCmd(ctx, lister, name)().(client.ScheduleMsg)
-		return scheduleSetupAskReadMsg{askID: askID, request: request, result: msg}
+		return scheduleSetupAskReadMsg{st: st, request: request, result: msg}
 	}
 }
 
-// handleScheduleSetupAskRead settles the read of the visible ask's schedule.
-// The owner may approve only the version the agent's ask named.
-func (s *approvalSurface) handleScheduleSetupAskRead(msg scheduleSetupAskReadMsg) {
-	st := s.ask.scheduleSetup
-	if st == nil || s.ask.AskID != msg.askID || st.request != msg.request || st.phase != scheduleSetupAskLoading {
+// settleRead settles the read the state awaits. The owner may approve only the
+// version the agent's ask named.
+func (st *scheduleSetupAskState) settleRead(msg scheduleSetupAskReadMsg) {
+	if st.request != msg.request || st.phase != scheduleSetupAskLoading {
 		return
 	}
 	st.request = 0
@@ -162,25 +152,25 @@ func (s *approvalSurface) approveScheduleSetup() (tea.Cmd, surfaceIntent) {
 	}
 	st.phase, st.err = scheduleSetupAskSettingUp, ""
 	st.changed()
-	askID, request, ctx, lister, name, digest := s.ask.AskID, st.begin(), s.deps.ctx, s.schedules, st.name, st.digest
+	request, ctx, lister, name, digest := st.begin(), s.deps.ctx, s.schedules, st.name, st.digest
 	return func() tea.Msg {
 		msg, _ := client.SetUpScheduleCmd(ctx, lister, name, digest)().(client.ScheduleSetupMsg)
-		return scheduleSetupAskDoneMsg{askID: askID, request: request, result: msg}
+		return scheduleSetupAskDoneMsg{st: st, request: request, result: msg}
 	}, nil
 }
 
-// handleScheduleSetupAskDone settles a setup. Success answers the ask; a
-// failure stays on the card so the owner can retry or decline.
-func (s *approvalSurface) handleScheduleSetupAskDone(msg scheduleSetupAskDoneMsg) surfaceIntent {
-	st := s.ask.scheduleSetup
-	if st == nil || s.ask.AskID != msg.askID || st.request != msg.request || st.phase != scheduleSetupAskSettingUp {
-		return nil
+// settleSetup settles the setup the state awaits and reports whether it set
+// the schedule up. A failure stays on the card so the owner can retry or
+// decline.
+func (st *scheduleSetupAskState) settleSetup(msg scheduleSetupAskDoneMsg) (setUp bool) {
+	if st.request != msg.request || st.phase != scheduleSetupAskSettingUp {
+		return false
 	}
 	st.request = 0
 	defer st.changed()
 	if msg.result.Err == nil {
 		st.phase, st.setup = scheduleSetupAskSetUp, msg.result.Setup
-		return s.resolveAsk(client.VerdictAllowOnce)
+		return true
 	}
 	reason := client.ServerErrorText(msg.result.Err)
 	switch client.ClassifyScheduleSetupError(msg.result.Err) {
@@ -193,6 +183,16 @@ func (s *approvalSurface) handleScheduleSetupAskDone(msg scheduleSetupAskDoneMsg
 	default:
 		st.phase = scheduleSetupAskReady
 		st.err = "Setup failed (" + reason + "). Approve to retry, or decline."
+	}
+	return false
+}
+
+// handleScheduleSetupAskDone settles a setup. If it set the visible ask's
+// schedule up, it answers that ask; an ask that is not visible keeps its
+// outcome, and approving it once it is shown again only sends the answer.
+func (s *approvalSurface) handleScheduleSetupAskDone(msg scheduleSetupAskDoneMsg) surfaceIntent {
+	if msg.st.settleSetup(msg) && s.ask.scheduleSetup == msg.st {
+		return s.resolveAsk(client.VerdictAllowOnce)
 	}
 	return nil
 }
