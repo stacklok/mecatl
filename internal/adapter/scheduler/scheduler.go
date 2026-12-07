@@ -45,8 +45,10 @@ import (
 // record (stop reason + err). The scheduler records the fire outcome via
 // ScheduleStore.RecordFire. A non-nil error from FireFunc is recorded as a
 // failed fire (StopError); the at-most-once Claim already advanced
-// NextFireAt, so a failed fire is NOT retried (the slot is gone — decision
-// #1).
+// NextFireAt, so the scheduler does NOT retry a failed fire (the slot is
+// gone — decision #1). A FireFunc may attempt its claimed slot again before
+// it returns, recording each attempt itself; it gives its fire capacity back
+// while it waits between attempts (YieldFireCapacity).
 type FireFunc func(ctx context.Context, sched port.Schedule, now time.Time) (port.ScheduleFire, error)
 
 // manualFireKey marks the context FireNow hands the FireFunc.
@@ -370,6 +372,10 @@ type Scheduler struct {
 	firesWG     sync.WaitGroup
 	admissionMu sync.Mutex // orders admission Add against Stop's Wait
 	activeFires int
+	// capacityFreed is closed, and replaced, each time a fire gives back
+	// its capacity, waking fires waiting to take capacity back
+	// (YieldFireCapacity). Guarded by admissionMu; nil until first needed.
+	capacityFreed chan struct{}
 
 	// done is closed when Stop completes (all goroutines joined, lease
 	// released). Tests may wait on it to assert clean shutdown.
@@ -410,7 +416,72 @@ func (s *Scheduler) releaseFire() {
 	s.admissionMu.Lock()
 	s.activeFires--
 	s.firesWG.Done()
+	s.capacityFreedLocked()
 	s.admissionMu.Unlock()
+}
+
+// capacityFreedLocked wakes the fires waiting to take capacity back. The
+// caller holds admissionMu.
+func (s *Scheduler) capacityFreedLocked() {
+	if s.capacityFreed != nil {
+		close(s.capacityFreed)
+		s.capacityFreed = nil
+	}
+}
+
+// fireCapacityKey carries, on the context fireClaimed hands the FireFunc,
+// the scheduler whose fire capacity the fire holds.
+type fireCapacityKey struct{}
+
+// YieldFireCapacity runs wait with the fire capacity held by the fire whose
+// FireFunc received ctx given back, so other due schedules can fire while it
+// waits, then takes the capacity back, waiting for a fire to end if none is
+// free. The fire stays admitted throughout: Stop and Drain still wait for
+// it. It reports whether wait reported true and the capacity was taken back
+// before ctx ended or the scheduler began stopping or draining; when false,
+// the fire holds its capacity again all the same, and should end without
+// running anything more. On a context no scheduler fire handed out, it just
+// runs wait.
+func YieldFireCapacity(ctx context.Context, wait func(context.Context) bool) bool {
+	s, _ := ctx.Value(fireCapacityKey{}).(*Scheduler)
+	if s == nil {
+		return wait(ctx)
+	}
+	s.admissionMu.Lock()
+	s.activeFires--
+	s.capacityFreedLocked()
+	s.admissionMu.Unlock()
+	ok := wait(ctx)
+	return s.reclaimFire(ctx) && ok
+}
+
+// reclaimFire takes back the capacity a yielding fire gave up. When ctx
+// ends or the scheduler begins stopping or draining first, it takes it back
+// regardless, over the limit if need be, since the fire is about to end and
+// release it, and reports false.
+func (s *Scheduler) reclaimFire(ctx context.Context) bool {
+	for {
+		s.admissionMu.Lock()
+		if ctx.Err() != nil || s.stopped.Load() || s.draining.Load() {
+			s.activeFires++
+			s.admissionMu.Unlock()
+			return false
+		}
+		if s.activeFires < s.cfg.MaxConcurrentFires {
+			s.activeFires++
+			s.admissionMu.Unlock()
+			return true
+		}
+		if s.capacityFreed == nil {
+			s.capacityFreed = make(chan struct{})
+		}
+		freed := s.capacityFreed
+		s.admissionMu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-freed:
+		}
+	}
 }
 
 // SetFire sets the composition-supplied FireFunc. It MUST be called before
@@ -1125,7 +1196,7 @@ func (s *Scheduler) fireOne(ctx context.Context, sched port.Schedule, now time.T
 // on a completed fire (any non-Error stop). By the time fireClaimed returns,
 // fire.Stop is populated (the FireFunc drives the run to terminal).
 func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now time.Time) (port.ScheduleFire, error) {
-	fire, fireErr := s.cfg.Fire(ctx, claimed, now)
+	fire, fireErr := s.cfg.Fire(context.WithValue(ctx, fireCapacityKey{}, s), claimed, now)
 	ctx = context.WithoutCancel(ctx) // terminal reporting must survive shutdown/deadline cancellation
 	if fireErr != nil {
 		// A failed fire is recorded as StopError; the at-most-once Claim
@@ -1141,6 +1212,7 @@ func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now 
 			Authority:    fire.Authority,
 			Ending:       fire.Ending,
 			MissingTools: fire.MissingTools,
+			RetryOf:      fire.RetryOf,
 		}
 		s.diag.Log(ctx, port.LevelWarn, "scheduler: fire failed",
 			"schedule", claimed.Spec.Name, "err", fireErr.Error())

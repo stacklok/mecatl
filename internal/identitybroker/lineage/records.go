@@ -91,6 +91,15 @@ type scheduleSetupData struct {
 	ReplacedRecord string `json:"replaced_record"`
 }
 
+// scheduleRunReportData is the Data a walk reads of a scheduled run's
+// report, which names its session's open as a registration does.
+type scheduleRunReportData struct {
+	Version       string `json:"version"`
+	SessionID     string `json:"session_id"`
+	HostSessionID string `json:"host_session_id"`
+	SessionRecord string `json:"session_record"`
+}
+
 // callTypes are the record types whose Data carries a call's lineage.
 var callTypes = []string{ib.TypeIDJAG, ib.TypeToolDecision, ib.TypeToolDispatch, ib.TypeToolOutcome}
 

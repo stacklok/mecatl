@@ -401,6 +401,7 @@ func scheduleFireToProto(in port.ScheduleFire) *mecatlv1.ScheduleFire {
 		Authority:    string(in.Authority),
 		Ending:       string(in.Ending),
 		MissingTools: slices.Clone(in.MissingTools),
+		RetryOf:      in.RetryOf,
 	}
 	if !in.FiredAt.IsZero() {
 		out.FiredAt = timestamppb.New(in.FiredAt)

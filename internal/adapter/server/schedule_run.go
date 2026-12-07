@@ -55,6 +55,9 @@ type ScheduledRun struct {
 	// lapse is the lapse a gateway call found during the run, which ended it
 	// as needing owner action (Lapse, Ending); nil while none has.
 	lapse error
+	// brokerSession is the run's broker session, which its reports to the
+	// broker name (report); empty until admit took one.
+	brokerSession string
 }
 
 // BeginScheduledRun starts tracking the run of sched that a fire is about to
@@ -197,6 +200,7 @@ func (r *ScheduledRun) admit(ctx context.Context, opened identitybroker.Session,
 			"session", string(r.id), "broker_session", opened.ID, "schedule", r.scheduleID)
 		return fmt.Errorf("%w: the identity broker no longer holds the schedule's grant; its owner must set it up again", ErrScheduleNeedsOwnerAction)
 	}
+	r.brokerSession = opened.ID
 	r.authority = port.FireAuthorityNoGrant
 	if granted {
 		r.authority = port.FireAuthorityScheduleGrant
@@ -230,6 +234,17 @@ func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 	case reason.RequiresSignIn():
 		r.authority = port.FireAuthorityNeedsOwnerAction
 		return fmt.Errorf("%w: the schedule's owner's sign-in ended or was revoked; its owner must sign in and set it up again", ErrScheduleNeedsOwnerAction)
+	case reason == identitybroker.ReasonRecordNotAccepted:
+		// Only the operator can fix the broker's audit sink: the fire record
+		// and this diagnostic name the reason, and the owner has nothing to
+		// do. The diagnostic is error level on purpose, beside the generic
+		// warning every failed broker call logs (identityBrokerFailure): it
+		// is the line an operator alerts on, because no scheduled run starts
+		// until the sink accepts records again.
+		r.authority = port.FireAuthorityOpenNotRecorded
+		r.svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelError, "scheduled run did not start: the identity broker's audit sink did not accept the record of its session open",
+			"session", string(r.id), "schedule", r.scheduleID)
+		return fmt.Errorf("%w: the identity broker's audit sink did not accept the record of the run's session open", ErrIdentityBrokerUnavailable)
 	}
 	return mapped
 }

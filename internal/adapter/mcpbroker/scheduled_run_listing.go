@@ -216,11 +216,12 @@ func lapsedRefusal(err error) bool {
 }
 
 // scheduledLapsed logs a lapse a scheduled run's listing found on server
-// and returns err.
+// and returns err, which wraps contract.ErrScheduledRunLapsed, as the
+// contract.ScheduledRunLapse naming server.
 func (a *Attachment) scheduledLapsed(ctx context.Context, root session.SessionID, server string, err error) error {
 	a.runtime.diag.Log(ctx, port.LevelWarn, "mcp broker scheduled run lapsed", diagnosticKeyEvent, diagnosticEventScheduledRunCatalogue,
 		"reason", diagnosticReasonScheduledRunLapsed, "session", string(root), "server", server)
-	return err
+	return &contract.ScheduledRunLapse{Server: server, Err: err}
 }
 
 // scheduledRunLapse returns the lapse report of a scheduled run's

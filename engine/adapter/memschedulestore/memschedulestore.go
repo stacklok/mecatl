@@ -377,7 +377,8 @@ func (s *Store) RecordFire(_ context.Context, f port.ScheduleFire) error {
 	if !ok {
 		return ErrNotFound
 	}
-	if rec.state.LastFireAt.IsZero() || rec.state.LastFireAt.Equal(f.FiredAt) {
+	if (rec.state.LastFireAt.IsZero() || rec.state.LastFireAt.Equal(f.FiredAt)) &&
+		(rec.state.LastFireStartedAt.IsZero() || rec.state.LastFireSessionID == f.SessionID) {
 		rec.state.LastFireSessionID = f.SessionID
 		rec.state.LastFireStartedAt = time.Time{}
 		rec.state.LastFireProgressAt = time.Time{}

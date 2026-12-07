@@ -124,6 +124,11 @@ func (c *recordingCore) ReportCall(_ context.Context, workload Workload, _ Repor
 	return nil
 }
 
+func (c *recordingCore) ReportScheduleRun(_ context.Context, workload Workload, _ ReportScheduleRunRequest) error {
+	c.workloads = append(c.workloads, workload)
+	return nil
+}
+
 func (c *recordingCore) BeginScheduleSetup(_ context.Context, workload Workload, _ BeginScheduleSetupRequest) (ScheduleSetup, error) {
 	c.workloads = append(c.workloads, workload)
 	return ScheduleSetup{}, nil
@@ -159,12 +164,13 @@ func callAll(svc Service) []error {
 	_, authorizeErr := svc.AuthorizeCall(ctx, AuthorizeCallRequest{})
 	reportErr := svc.ReportDelegation(ctx, ReportDelegationRequest{})
 	callReportErr := svc.ReportCall(ctx, ReportCallRequest{})
+	runReportErr := svc.ReportScheduleRun(ctx, ReportScheduleRunRequest{})
 	_, beginErr := svc.BeginScheduleSetup(ctx, BeginScheduleSetupRequest{})
 	_, completeErr := svc.CompleteScheduleSetup(ctx, CompleteScheduleSetupRequest{})
 	cancelErr := svc.CancelScheduleSetup(ctx, CancelScheduleSetupRequest{})
 	revokeErr := svc.RevokeSchedule(ctx, RevokeScheduleRequest{})
 	_, findScheduleErr := svc.FindSchedule(ctx, FindScheduleRequest{})
-	return []error{openErr, findErr, closeErr, registerErr, authorizeErr, reportErr, callReportErr, beginErr, completeErr, cancelErr, revokeErr, findScheduleErr}
+	return []error{openErr, findErr, closeErr, registerErr, authorizeErr, reportErr, callReportErr, runReportErr, beginErr, completeErr, cancelErr, revokeErr, findScheduleErr}
 }
 
 type authenticatorFunc func(context.Context) (Workload, error)
@@ -180,8 +186,8 @@ func TestInProcessPassesTheAuthenticatedWorkloadToEveryCall(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	if len(core.workloads) != 12 {
-		t.Fatalf("core received %d calls, want 12", len(core.workloads))
+	if len(core.workloads) != 13 {
+		t.Fatalf("core received %d calls, want 13", len(core.workloads))
 	}
 	for i, got := range core.workloads {
 		if got != want {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,7 +39,8 @@ func (t scheduledTool) Spec() tool.ToolSpec {
 func (scheduledTool) ReadOnly() bool { return false }
 func (t scheduledTool) Execute(ctx context.Context, call session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
 	if t.lapse != nil {
-		t.lapse(ctx, fmt.Errorf("%w: connection_required", brokercontract.ErrScheduledRunLapsed))
+		lapsed, _, _ := strings.Cut(strings.TrimPrefix(t.name, "mcp__"), "__")
+		t.lapse(ctx, &brokercontract.ScheduledRunLapse{Server: lapsed, Err: fmt.Errorf("%w: connection_required", brokercontract.ErrScheduledRunLapsed)})
 		if err := ctx.Err(); err != nil {
 			return session.ToolResult{}, err
 		}
@@ -90,7 +92,12 @@ func (a *scheduledAttachment) InstallScheduledRunCatalogue(ctx context.Context, 
 			for _, name := range s.Tools {
 				t := scheduledTool{name: "mcp__" + s.Server + "__" + name}
 				if b.lapseOnCall {
-					t.lapse = l.OnLapse
+					t.lapse = func(ctx context.Context, err error) {
+						b.mu.Lock()
+						b.lapseCtx = ctx
+						b.mu.Unlock()
+						l.OnLapse(ctx, err)
+					}
 				}
 				b.tools = append(b.tools, t)
 			}
@@ -114,6 +121,8 @@ type scheduledBroker struct {
 	fail        error
 	missing     []string
 	lapseOnCall bool
+	// lapseCtx is the context of the call that last reported a lapse.
+	lapseCtx context.Context
 	// cancel, when set, is called by the listing, which then fails with its
 	// context's error, as a run cancelled during its listing.
 	cancel func()
@@ -325,7 +334,8 @@ func TestScheduledRunNamesTheMissingTools(t *testing.T) {
 	mcpBroker := newScheduledBroker()
 	mcpBroker.missing = []string{"calendar.list_events"}
 	llm := mockllm.New(mockllm.TextTurn("done"))
-	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mcpBroker, llm)
+	broker := newRecordingBroker()
+	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: broker}, mcpBroker, llm)
 	run := beginScheduledRun(t, svc, "fire-missing", setUpNightly(t), false)
 	sess := createScheduledSession(t.Context(), t, svc, "fire-missing")
 	if err := runScheduled(t.Context(), svc, sess.ID); err != nil {
@@ -333,6 +343,25 @@ func TestScheduledRunNamesTheMissingTools(t *testing.T) {
 	}
 	if got := run.MissingTools(); !slices.Equal(got, []string{"calendar.list_events"}) || llm.Calls() != 1 {
 		t.Fatalf("missing = %v after %d model turns, want calendar.list_events and the run going on", got, llm.Calls())
+	}
+	assertRunReports(t, broker, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunListing, MissingTools: []string{"calendar.list_events"}})
+}
+
+// assertRunReports checks that the run reported exactly want to the
+// identity broker, each naming the run's broker session, so the broker
+// records them in the run's audit trail.
+func assertRunReports(t *testing.T, broker *recordingBroker, want ...identitybroker.ReportScheduleRunRequest) {
+	t.Helper()
+	opened := broker.openedSessions()
+	got := broker.scheduleRunReports()
+	if len(got) != len(want) {
+		t.Fatalf("reports = %+v, want %+v", got, want)
+	}
+	for i, r := range got {
+		w := want[i]
+		if len(opened) == 0 || r.SessionID != opened[len(opened)-1].ID || r.Stage != w.Stage || r.LapsedServer != w.LapsedServer || !slices.Equal(r.MissingTools, w.MissingTools) {
+			t.Fatalf("report %d = %+v, want %+v naming the run's broker session", i, r, w)
+		}
 	}
 }
 
@@ -346,10 +375,13 @@ func TestScheduledRunListingFailures(t *testing.T) {
 		fail      error
 		want      error
 		authority port.FireAuthority
+		// reported is the server whose lapse the run reports to the
+		// identity broker; empty when it reports none.
+		reported string
 	}{
 		"a lapse": {
-			fail: fmt.Errorf("%w: server calendar listed no tools", brokercontract.ErrScheduledRunLapsed),
-			want: server.ErrScheduleNeedsOwnerAction, authority: port.FireAuthorityNeedsOwnerAction,
+			fail: &brokercontract.ScheduledRunLapse{Server: "calendar", Err: fmt.Errorf("%w: server calendar listed no tools", brokercontract.ErrScheduledRunLapsed)},
+			want: server.ErrScheduleNeedsOwnerAction, authority: port.FireAuthorityNeedsOwnerAction, reported: "calendar",
 		},
 		"a signed-out owner": {
 			fail: identitybroker.ReasonError(identitybroker.ReasonSignedOut, ""),
@@ -376,7 +408,8 @@ func TestScheduledRunListingFailures(t *testing.T) {
 			mcpBroker := newScheduledBroker()
 			mcpBroker.fail = tc.fail
 			llm := mockllm.New(mockllm.TextTurn("must not run"))
-			svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mcpBroker, llm)
+			broker := newRecordingBroker()
+			svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: broker}, mcpBroker, llm)
 			run := beginScheduledRun(t, svc, "fire-failed", setUpNightly(t), false)
 			sess := createScheduledSession(t.Context(), t, svc, "fire-failed")
 			err := runScheduled(t.Context(), svc, sess.ID)
@@ -389,13 +422,19 @@ func TestScheduledRunListingFailures(t *testing.T) {
 			if run.Authority() != tc.authority || llm.Calls() != 0 {
 				t.Fatalf("authority %q after %d model turns, want %q and none", run.Authority(), llm.Calls(), tc.authority)
 			}
+			if tc.reported == "" {
+				assertRunReports(t, broker)
+			} else {
+				assertRunReports(t, broker, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunListing, LapsedServer: tc.reported})
+			}
 		})
 	}
 }
 
 // TestScheduledRunLapseDuringTheRunEndsIt: a gateway call that finds a
 // lapse during the run ends it before the model's next turn, as needing
-// owner action, with the lapse for its fire record.
+// owner action, with the lapse for its fire record. The run is cancelled
+// before the lapse is reported to the identity broker.
 func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 	mcpBroker := newScheduledBroker()
 	mcpBroker.lapseOnCall = true
@@ -403,7 +442,16 @@ func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 		mockllm.ToolCallTurn(session.NewToolCall("call-1", "mcp__calendar__echo", json.RawMessage(`{}`))),
 		mockllm.TextTurn("must not run"),
 	)
-	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: newRecordingBroker()}, mcpBroker, llm)
+	broker := newRecordingBroker()
+	// The run is cancelled before its report, so a slow broker does not
+	// keep it running.
+	var cancelledBeforeReport bool
+	broker.beforeRunReport = func(identitybroker.ReportScheduleRunRequest) {
+		mcpBroker.mu.Lock()
+		cancelledBeforeReport = mcpBroker.lapseCtx != nil && mcpBroker.lapseCtx.Err() != nil
+		mcpBroker.mu.Unlock()
+	}
+	svc, _ := newScheduledCatalogueService(t, grantingBroker{recordingBroker: broker}, mcpBroker, llm)
 	run := beginScheduledRun(t, svc, "fire-lapsed", setUpNightly(t), false)
 	sess := createScheduledSession(t.Context(), t, svc, "fire-lapsed")
 	started, err := svc.StartScheduledRunContent(t.Context(), sess.ID, "summarize the open issues", nil)
@@ -422,6 +470,10 @@ func TestScheduledRunLapseDuringTheRunEndsIt(t *testing.T) {
 	}
 	if !errors.Is(run.Lapse(), brokercontract.ErrScheduledRunLapsed) || run.Authority() != port.FireAuthorityScheduleGrant || run.Ending() != port.FireEndingNeedsOwnerAction {
 		t.Fatalf("lapse %v, authority %q, ending %q; want the lapse, on the grant, ending as needing owner action", run.Lapse(), run.Authority(), run.Ending())
+	}
+	assertRunReports(t, broker, identitybroker.ReportScheduleRunRequest{Stage: identitybroker.ScheduleRunCall, LapsedServer: "calendar"})
+	if !cancelledBeforeReport {
+		t.Fatal("the run was still running when it reported its lapse, want it cancelled first")
 	}
 }
 

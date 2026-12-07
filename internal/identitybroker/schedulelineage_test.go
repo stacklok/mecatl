@@ -1,6 +1,7 @@
 package identitybroker_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -107,5 +108,83 @@ func TestAuditWalkReachesAScheduledRunsOwner(t *testing.T) {
 			s.User == nil || s.User.ID != f.subjects[identityharness.Alice] || s.User.Provenance != identitybroker.ProvenanceVerified {
 			t.Fatalf("%s's session owner %+v and user %+v, want Alice as the grant record verified her", c.op, s.Owner, s.User)
 		}
+	}
+}
+
+// runReportRecord returns the AuditID of the scheduled-run report of
+// session in lines that names server as lapsed.
+func runReportRecord(t *testing.T, lines []byte, session, server string) string {
+	t.Helper()
+	for line := range bytes.Lines(lines) {
+		var ev struct {
+			AuditID string `json:"audit_id"`
+			Type    string `json:"type"`
+			Data    struct {
+				SessionID    string `json:"session_id"`
+				LapsedServer string `json:"lapsed_server"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Type == identitybroker.TypeScheduleRunReport &&
+			ev.Data.SessionID == session && ev.Data.LapsedServer == server {
+			return ev.AuditID
+		}
+	}
+	t.Fatalf("no report of session %s naming %s lapsed", session, server)
+	return ""
+}
+
+// TestAuditWalkFromAScheduledRunsReport: from the record of a run's lapse
+// alone, the walk reaches the run's session, its schedule, the grant record
+// the run was opened from, and the owner who consented there, before and
+// after a renewal; it follows no chain, as the report names no instance. A
+// refused report's walk is never complete.
+func TestAuditWalkFromAScheduledRunsReport(t *testing.T) {
+	audit := &auditLines{}
+	f := newHarnessFixtureWith(t, harnessOptions{audit: audit})
+	ctx := context.Background()
+	alice := f.owner(identityharness.Alice)
+	setup := f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
+	report := func(s identitybroker.Session, server string) error {
+		return f.b.ReportScheduleRun(ctx, testWorkload, identitybroker.ReportScheduleRunRequest{
+			SessionID: s.ID, Stage: identitybroker.ScheduleRunCall, LapsedServer: server,
+		})
+	}
+	before, _ := f.startRun(t, "hostRun57")
+	if err := report(before, "github"); err != nil {
+		t.Fatalf("ReportScheduleRun: %v", err)
+	}
+	renewal := f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
+	after, _ := f.startRun(t, "hostRun58")
+	if err := report(after, "github"); err != nil {
+		t.Fatalf("ReportScheduleRun: %v", err)
+	}
+	if err := report(after, "calendar"); err == nil {
+		t.Fatal("a report naming a server off the tool list passed")
+	}
+	identitybroker.WaitRecords(f.b)
+	lines := audit.bytes()
+
+	for _, c := range []struct {
+		s    identitybroker.Session
+		want lineage.Schedule
+	}{
+		{before, lineage.Schedule{ID: testSchedule, GrantRecord: setup.Record}},
+		{after, lineage.Schedule{ID: testSchedule, GrantRecord: renewal.Record, Renewal: true, Replaced: setup.Record}},
+	} {
+		trail := walk(t, lines, lineage.Start{Record: runReportRecord(t, lines, c.s.ID, "github")})
+		if !trail.Complete || trail.Creation != nil || trail.Delegation != nil {
+			t.Fatalf("trail from %s's report = %+v, want a complete one with no chain", c.s.HostSessionID, trail)
+		}
+		s := trail.Session
+		if s.SessionID != c.s.ID || s.HostSessionID != c.s.HostSessionID || s.Schedule == nil || *s.Schedule != c.want || s.UserRecord != c.want.GrantRecord {
+			t.Fatalf("%s's session %+v, schedule %+v; want %+v", c.s.HostSessionID, s, s.Schedule, c.want)
+		}
+		if s.Owner == nil || s.Owner.ID != alice.Subject || s.Owner.Provenance != identitybroker.ProvenanceVerified ||
+			s.User == nil || s.User.ID != f.subjects[identityharness.Alice] || s.User.Provenance != identitybroker.ProvenanceVerified {
+			t.Fatalf("%s's owner %+v and user %+v, want Alice as the grant record verified her", c.s.HostSessionID, s.Owner, s.User)
+		}
+	}
+	if refused := walk(t, lines, lineage.Start{Record: runReportRecord(t, lines, after.ID, "calendar")}); refused.Complete || refused.StartOutcome == "" {
+		t.Fatalf("trail from a refused report = %+v, want it incomplete", refused)
 	}
 }

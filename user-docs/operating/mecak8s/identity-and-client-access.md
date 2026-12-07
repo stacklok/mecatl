@@ -628,8 +628,10 @@ then file-less. To give them files, use the
 per line in the toolhive-core audit format, which your log collector picks up
 with the pod's other output. The identity broker's records say who acted and
 for whom: session opens and closes, agent registrations, delegations from one
-agent to another, ID-JAG issuance, each gateway call's decision, and the
-dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
+agent to another, ID-JAG issuance, each gateway call's decision, the
+dispatch and result `mecak8s` reports for each call attempt, and, in a
+`mecatl_schedule_run_report`, a scheduled run's lapse, naming the server that
+lapsed, or the tools its setup recorded that the run's listing lacked. `mecak8s` adds
 its own records of each API request, and of each check that a request's caller
 owns a session the request names. When protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds

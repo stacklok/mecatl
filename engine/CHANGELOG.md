@@ -12,6 +12,13 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Retrying a fire whose open was not recorded**: adds
+  `port.FireAuthorityOpenNotRecorded`, a scheduled fire's run that did not
+  start because the identity broker's audit sink did not accept the record of
+  its session open, and `port.ScheduleFire.RetryOf`, the ID of the fire whose
+  slot a fire attempts again. Stores round-trip it with the rest of the fire;
+  a record written before it decodes empty. Added (minor).
+
 - **Schedule-setup asks**: adds `session.ApprovalOriginScheduleSetup`,
   `session.ScheduleSetupPendingScope` and `session.PendingAsk.ScheduleSetup`
   (persisted under the optional `"schedule_setup"` key),
@@ -575,6 +582,17 @@ API snapshots live in [`engine/api/`](./api/).
 - **`port.SessionLease.Renew` doc comment narrowed (issue #1333)** — clarifies that bare expiry of the caller's own owner/token, with nothing else having taken the lease over, is not by itself one of the definitive-loss conditions `ErrLeaseHeld` documents; loss is specifically a holder or token change. An implementation that can prove no one else could have raced it (e.g. a single-host backend re-checking its own durable record under its stable transition lock) may reclaim instead of declaring loss — `internal/adapter/flocklease.Lease.Renew` now does exactly this. This narrows, never widens, when `ErrLeaseHeld` may be returned, so it is a documentation clarification, not a contract change; no exported signature changed. No `task api:update` needed.
 
 ### Changed
+
+- **Only an in-flight fire's own record settles its slot**:
+  `ScheduleStore.RecordFire` now settles a schedule's state only when no fire
+  is in flight (`LastFireStartedAt` zero) or the record is of the in-flight
+  fire's session (`ScheduleFire.SessionID == LastFireSessionID`), on top of
+  the existing check on the claimed slot. A terminal record of another
+  attempt of the same slot goes to history only, so a fire handed to a retry
+  stays claimed until the retry's own record arrives. Callers that record
+  only the fire they claimed see no difference. Implementations outside this
+  module must apply the same rule; `scheduleconformance` checks it. Changed
+  (breaking, pre-v1 minor); no wire or stored-data change.
 
 - **Minimum Go toolchain**: the engine now requires Go 1.27.3, inherited from
   Atmos v0.8.0. This minimum applies to every engine consumer, including those

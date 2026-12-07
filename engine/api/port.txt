@@ -103,6 +103,7 @@ const ChunkToolCall ChunkKind = 3
 const ChunkUsage ChunkKind = 4
 const FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
 const FireAuthorityNoGrant FireAuthority = "no_grant"
+const FireAuthorityOpenNotRecorded FireAuthority = "open_not_recorded"
 const FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
 const FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
 const FireEndingNeedsOwnerAction FireEnding = "needs_owner_action"
@@ -201,7 +202,7 @@ type RunAwareToolCallRecorder interface{ToolCallForRun(runID string, id session.
 type Schedule struct{Spec ScheduleSpec; State ScheduleState}
 type ScheduleCreator interface{Create(ctx context.Context, s Schedule) error}
 type ScheduleDeletionStore interface{BeginDelete(ctx context.Context, name string, deletionID string) (Schedule, error); CompleteDelete(ctx context.Context, name string, deletionID string) error}
-type ScheduleFire struct{ID string; ScheduleName string; SessionID session.SessionID; FiredAt time.Time; StartedAt time.Time; ProgressAt time.Time; Deadline time.Time; Stop session.StopReason; Err string; Authority FireAuthority; Ending FireEnding; MissingTools []string}
+type ScheduleFire struct{ID string; ScheduleName string; SessionID session.SessionID; FiredAt time.Time; StartedAt time.Time; ProgressAt time.Time; Deadline time.Time; Stop session.StopReason; Err string; Authority FireAuthority; Ending FireEnding; MissingTools []string; RetryOf string}
 type ScheduleManager interface{CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error); DeleteSchedule(ctx context.Context, name string) error; FireNow(ctx context.Context, name string) (ScheduleFire, error); GetSchedule(ctx context.Context, name string) (Schedule, error); ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error); ListSchedules(ctx context.Context) ([]Schedule, error); PauseSchedule(ctx context.Context, name string) error; ResumeSchedule(ctx context.Context, name string) error; UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)}
 type ScheduleOneShotReArmer interface{ReArmOneShot(ctx context.Context, name string, nextFire time.Time) error}
 type ScheduleProviderSelector struct{ProviderID string; ModelID string}

@@ -19,8 +19,8 @@ import (
 type ScheduledRunAttachment interface {
 	// InstallScheduledRunCatalogue lists l.Servers and installs the run's
 	// catalogue, in place of the attachment's static declarations of gateway
-	// routes. A lapse its schedule's owner can fix is an error wrapping
-	// ErrScheduledRunLapsed; any other failure is returned as it is. Either
+	// routes. A lapse its schedule's owner can fix is a *ScheduledRunLapse
+	// naming the server, which wraps ErrScheduledRunLapsed; any other failure is returned as it is. Either
 	// way nothing is installed.
 	InstallScheduledRunCatalogue(context.Context, ScheduledRunListing) (ScheduledRunCatalogue, error)
 }
@@ -38,8 +38,9 @@ type ScheduledRunListing struct {
 	// Servers are the gateway servers in the run's root's ceiling that the
 	// tool list names: the servers listed.
 	Servers []string
-	// OnLapse is told of a lapse a gateway call finds during the run, with an
-	// error wrapping ErrScheduledRunLapsed. It is called before the call
+	// OnLapse is told of a lapse a gateway call finds during the run, with a
+	// *ScheduledRunLapse naming the server, which wraps
+	// ErrScheduledRunLapsed. It is called before the call
 	// returns, so it can end the run before the model sees the result.
 	OnLapse func(context.Context, error)
 }

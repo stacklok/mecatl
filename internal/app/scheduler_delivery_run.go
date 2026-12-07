@@ -123,6 +123,12 @@ func deliverFireResult(svc *server.Service, queue port.DeliveryQueue) func(ctx c
 		if origin == "" {
 			return // no delivery — the pull-only posture
 		}
+		// The identity broker did not record the run's session open: only
+		// the operator can fix that, so the owner is not notified. The fire
+		// record and the operator's diagnostics name the reason.
+		if fire.Authority == port.FireAuthorityOpenNotRecorded {
+			return
+		}
 		// A nil queue is the byte-identical no-delivery path and needs no owner
 		// lookup.
 		if queue == nil {

@@ -167,6 +167,21 @@ type scheduleExpiredData struct {
 	Horizon     *time.Time `json:"horizon"`
 }
 
+// scheduleRunReportData is what mecak8s reported of a scheduled run at the
+// gateway: where it found it, and the server that lapsed or the recorded
+// tools its listing lacked, all marked by Provenance.
+type scheduleRunReportData struct {
+	common
+	SessionID     string      `json:"session_id,omitempty"`
+	HostSessionID string      `json:"host_session_id,omitempty"`
+	SessionRecord string      `json:"session_record,omitempty"`
+	Schedule      *scheduleJS `json:"schedule,omitempty"`
+	Provenance    string      `json:"provenance"`
+	Stage         string      `json:"stage,omitempty"`
+	LapsedServer  string      `json:"lapsed_server,omitempty"`
+	MissingTools  []string    `json:"missing_tools,omitempty"`
+}
+
 type replacedGrantJS struct {
 	OpenRecord string `json:"open_record"`
 	SourceJTI  string `json:"source_jti,omitempty"`
@@ -436,6 +451,12 @@ func dataOf(rec ib.Record, version string) (eventData, error) {
 		v = scheduleRevokedData{common: c, ScheduleID: r.ScheduleID, Deleted: r.Deleted(), Cause: string(r.Cause), GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, RevokeRecord: r.RevokeRecord, PendingSetup: r.PendingSetup, PendingJTI: r.PendingSourceJTI}
 	case *ib.ScheduleExpiredRecord:
 		v = scheduleExpiredData{common: c, ScheduleID: r.ScheduleID, GrantRecord: r.GrantRecord, SourceJTI: r.SourceJTI, Horizon: timeRef(r.Horizon)}
+	case *ib.ScheduleRunReportRecord:
+		v = scheduleRunReportData{
+			common: c, SessionID: r.SessionID, HostSessionID: r.HostSessionID, SessionRecord: r.SessionRecord,
+			Schedule: sessionSchedule(r.ScheduleMark), Provenance: string(r.ReportProvenance), Stage: string(r.Stage),
+			LapsedServer: r.LapsedServer, MissingTools: r.MissingTools,
+		}
 	default:
 		return eventData{}, fmt.Errorf("%w: no Data structure for %T", errProfile, rec)
 	}
@@ -469,6 +490,8 @@ func sessionOf(rec ib.Record) string {
 	case *ib.OutcomeRecord:
 		return r.SessionID
 	case *ib.ReportRejectedRecord:
+		return r.SessionID
+	case *ib.ScheduleRunReportRecord:
 		return r.SessionID
 	}
 	return ""

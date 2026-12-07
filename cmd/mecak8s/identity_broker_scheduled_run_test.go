@@ -403,8 +403,12 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	}
 
 	calendar.backend.server.RemoveTools("agenda")
-	if status, body, f := fire(); status != http.StatusCreated || f.Authority != "schedule_grant" || f.Stop != "end_turn" || !slices.Equal(f.MissingTools, []string{"calendar.agenda"}) {
+	status, body, f := fire()
+	if status != http.StatusCreated || f.Authority != "schedule_grant" || f.Stop != "end_turn" || !slices.Equal(f.MissingTools, []string{"calendar.agenda"}) {
 		t.Fatalf("fire after calendar dropped agenda: status %d: %s; fire %+v, want a run on the grant naming calendar.agenda missing", status, body, f)
+	}
+	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRunReport, `"outcome":"success"`, `"stage":"listing"`, `"missing_tools":["calendar.agenda"]`, `"host_session_id":"`+f.SessionID+`"`) {
+		t.Fatal("the broker recorded no report of the run's missing tool")
 	}
 	g.wantCalendarRan(t, 1)
 
@@ -415,6 +419,9 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	status, body, lapsed := fire()
 	if status != http.StatusCreated || lapsed.Authority != "schedule_grant" || lapsed.Ending != "needs_owner_action" || lapsed.Stop != "error" || !strings.Contains(lapsed.Err, "connection_required") {
 		t.Fatalf("fire whose call outlived the token: status %d: %s; fire %+v, want a run on the grant that ended as needing owner action", status, body, lapsed)
+	}
+	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRunReport, `"outcome":"success"`, `"stage":"call"`, `"lapsed_server":"calendar"`, `"host_session_id":"`+lapsed.SessionID+`"`) {
+		t.Fatal("the broker recorded no report of the lapse the run's call found")
 	}
 	if n := model.count() - requests; n != 3 {
 		t.Fatalf("the lapsed run made %d model requests, want the main agent's and its subagent's two before the call", n)
@@ -448,6 +455,9 @@ func TestIdentityBrokerScheduledRunListsWhatChangedSinceSetup(t *testing.T) {
 	}
 	if n := model.count() - requests; n != 0 {
 		t.Fatalf("the model got %d requests, want none", n)
+	}
+	if !auditHas(t, g.auditFile, identitybroker.TypeScheduleRunReport, `"outcome":"success"`, `"stage":"listing"`, `"lapsed_server":"calendar"`, `"host_session_id":"`+refused.SessionID+`"`) {
+		t.Fatal("the broker recorded no report of the lapse the run's listing found")
 	}
 	if strings.Contains(body, "http") || strings.Contains(refused.Err, "http") {
 		t.Fatalf("the refused fire carries a link: %s; %s", body, refused.Err)

@@ -557,6 +557,13 @@ type ScheduleFire struct {
 	// none was missing, where no listing ran, and on a record written before
 	// the field existed. A store keeps it as given.
 	MissingTools []string
+	// RetryOf is the ID of the fire whose slot this fire attempts again:
+	// set on the one retry of a scheduled fire whose run did not start
+	// because the identity broker did not record its session open
+	// (FireAuthorityOpenNotRecorded). The retry has the same FiredAt and
+	// its own ID, session, and StartedAt. Empty on every other fire, and on
+	// a record written before the field existed. A store keeps it as given.
+	RetryOf string
 }
 
 // FireAuthority is what a scheduled fire's run acted on at the host's
@@ -583,6 +590,13 @@ const (
 	// FireAuthorityScheduleEnded is a run that did not start because its
 	// schedule was deleted.
 	FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+	// FireAuthorityOpenNotRecorded is a run that did not start because the
+	// identity broker's audit sink did not accept the record of its session
+	// open. Only the operator can fix the sink, so the schedule's owner is
+	// not notified. A scheduled fire of a schedule whose misfire policy is
+	// MisfireFireOnceNow is retried once after a short delay, as a fire
+	// whose RetryOf names this one; a manual fire is not.
+	FireAuthorityOpenNotRecorded FireAuthority = "open_not_recorded"
 )
 
 // FireEnding is why a scheduled fire's run, once started, ended before it
@@ -731,6 +745,10 @@ type ScheduleStore interface {
 	// Schedule-state settlement is atomic with respect to claims and conditional
 	// on LastFireAt == f.FiredAt (or zero for legacy unclaimed records). A late
 	// outcome is retained in history but cannot clear a successor's ownership.
+	// Nor can another fire of the same slot: while a fire is in flight
+	// (LastFireStartedAt set), only a record of its session (f.SessionID ==
+	// LastFireSessionID) settles the state, so an earlier attempt of the slot
+	// recorded terminal during a later attempt's run stays in history only.
 	// An intentionally skipped claim may record StopCancelled with no SessionID
 	// and a policy explanation; no execution session existed.
 	RecordFire(ctx context.Context, f ScheduleFire) error

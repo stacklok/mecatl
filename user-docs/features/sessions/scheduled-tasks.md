@@ -258,9 +258,17 @@ on, or why it did not start. It doesn't change once the run starts:
 |`no_grant`|The schedule is `not_set_up`. The run ran with no MCP gateway tools.|
 |`needs_owner_action`|The run did not start because the schedule needs setup again: the schedule is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too), or a connection lapsed when the run listed its servers. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
 |`schedule_ended`|The run did not start because the schedule was deleted.|
+|`open_not_recorded`|The run did not start because the identity broker could not write the audit record of its start. Only the operator can fix this; the schedule needs nothing from you.|
 
 A run that does not start fails its fire. A manual fire of it returns `412` for
-`needs_owner_action` and `404` for `schedule_ended`. A run that a lapse ends
+`needs_owner_action`, `404` for `schedule_ended`, and `503` for
+`open_not_recorded`. A fire that fails as `open_not_recorded` isn't delivered
+to the conversation that created the schedule. When the scheduler's own fire
+fails that way and the schedule uses the default misfire policy, the scheduler
+tries the same run once more after about 30 seconds, as a new fire with its
+own session whose `retry_of` names the first. If you pause or delete the
+schedule before then, it is not retried. A schedule with misfire policy
+`skip`, and a manual fire, are not retried. A run that a lapse ends
 partway also fails its fire, with stop `error`; its `authority` stays
 `schedule_grant` and its `ending` is `needs_owner_action`, which means you
 must set the schedule up again. `ending` is empty for any other fire. A manual
