@@ -491294,6 +491294,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796651782931,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b92664cd0591c8ea368d993124b5e9a9d69c51f3",
+          "message": "test(mecak8s): run an unattended scheduled review under its own identities end to end (#3160)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-07T13:49:25Z",
+          "tree_id": "0ca111add4ede6804ca99a9fa2d72ead85496577",
+          "url": "https://github.com/stacklok/mecatl/commit/b92664cd0591c8ea368d993124b5e9a9d69c51f3"
+        },
+        "date": 1796652591490,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12907,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -638962,6 +639001,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796652587271,
+  "lastUpdate": 1796652592279,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
