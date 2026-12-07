@@ -12,6 +12,13 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Retrying a fire whose open was not recorded**: adds
+  `port.FireAuthorityOpenNotRecorded`, a scheduled fire's run that did not
+  start because the identity broker's audit sink did not accept the record of
+  its session open, and `port.ScheduleFire.RetryOf`, the ID of the fire whose
+  slot a fire attempts again. Stores round-trip it with the rest of the fire;
+  a record written before it decodes empty. Added (minor).
+
 - **Adopting a broker catalogue**: adds `(*session.Session).AdoptBrokerCatalogue`,
   which replaces an idle, broker-bound session's exact broker-tool authority
   with the tools of a catalogue its host installed, as a scheduled run's

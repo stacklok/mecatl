@@ -234,6 +234,14 @@ func (r *ScheduledRun) openFailure(ctx context.Context, err error) error {
 	case reason.RequiresSignIn():
 		r.authority = port.FireAuthorityNeedsOwnerAction
 		return fmt.Errorf("%w: the schedule's owner's sign-in ended or was revoked; its owner must sign in and set it up again", ErrScheduleNeedsOwnerAction)
+	case reason == identitybroker.ReasonRecordNotAccepted:
+		// Only the operator can fix the broker's audit sink: the fire record
+		// and this diagnostic name the reason, and the owner has nothing to
+		// do.
+		r.authority = port.FireAuthorityOpenNotRecorded
+		r.svc.cfg.Diagnostics.Log(context.WithoutCancel(ctx), port.LevelError, "scheduled run did not start: the identity broker's audit sink did not accept the record of its session open",
+			"session", string(r.id), "schedule", r.scheduleID)
+		return fmt.Errorf("%w: the identity broker's audit sink did not accept the record of the run's session open", ErrIdentityBrokerUnavailable)
 	}
 	return mapped
 }

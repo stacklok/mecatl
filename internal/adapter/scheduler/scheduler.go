@@ -1141,6 +1141,7 @@ func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now 
 			Authority:    fire.Authority,
 			Ending:       fire.Ending,
 			MissingTools: fire.MissingTools,
+			RetryOf:      fire.RetryOf,
 		}
 		s.diag.Log(ctx, port.LevelWarn, "scheduler: fire failed",
 			"schedule", claimed.Spec.Name, "err", fireErr.Error())

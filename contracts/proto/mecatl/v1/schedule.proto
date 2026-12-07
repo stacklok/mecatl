@@ -397,8 +397,12 @@ message ScheduleFire {
   // the run has no gateway tools), "needs_owner_action" (the run did not
   // start because the owner must set the schedule up again, and err says
   // why; a manual fire gets FAILED_PRECONDITION with the code
-  // schedule_needs_owner_action), or "schedule_ended" (the run did not start:
-  // the schedule was deleted). It does not change once the run starts:
+  // schedule_needs_owner_action), "schedule_ended" (the run did not start:
+  // the schedule was deleted), or "open_not_recorded" (the run did not start
+  // because the identity broker's audit sink did not accept the record of its
+  // session open; the operator must fix the sink, and a scheduled fire whose
+  // misfire policy fires a missed slot is retried once, see retry_of). It
+  // does not change once the run starts:
   // ending reports why a run that started ended early. It is an open string;
   // a client treats an unknown value as unknown. Empty where schedule grants
   // are off (no identity broker, or schedule setup unavailable), for a fire
@@ -423,6 +427,12 @@ message ScheduleFire {
   // for a run that did not start, and on fires recorded before the field
   // existed.
   string ending = 12;
+  // retry_of is the id of the fire whose slot this fire attempts again: set
+  // on the one retry of a scheduled fire whose authority is
+  // "open_not_recorded", which has the same fired_at and its own id, session,
+  // and started_at. Empty on every other fire, and on fires recorded before
+  // the field existed.
+  string retry_of = 13;
 }
 
 // --- Request / Response messages --------------------------------------------

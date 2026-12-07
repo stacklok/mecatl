@@ -39,8 +39,8 @@ func (t scheduledTool) Spec() tool.ToolSpec {
 func (scheduledTool) ReadOnly() bool { return false }
 func (t scheduledTool) Execute(ctx context.Context, call session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
 	if t.lapse != nil {
-		server, _, _ := strings.Cut(strings.TrimPrefix(t.name, "mcp__"), "__")
-		t.lapse(ctx, &brokercontract.ScheduledRunLapse{Server: server, Err: fmt.Errorf("%w: connection_required", brokercontract.ErrScheduledRunLapsed)})
+		lapsed, _, _ := strings.Cut(strings.TrimPrefix(t.name, "mcp__"), "__")
+		t.lapse(ctx, &brokercontract.ScheduledRunLapse{Server: lapsed, Err: fmt.Errorf("%w: connection_required", brokercontract.ErrScheduledRunLapsed)})
 		if err := ctx.Err(); err != nil {
 			return session.ToolResult{}, err
 		}

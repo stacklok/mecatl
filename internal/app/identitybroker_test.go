@@ -830,6 +830,9 @@ type countingIdentityBroker struct {
 	opens, closes int
 	triggers      []identitybroker.ScheduleTrigger
 	hosts         []string
+	// openErrs, while any remain, fail the opens in turn, each with the
+	// next, before they reach the broker.
+	openErrs []error
 }
 
 func (b *countingIdentityBroker) OpenSession(ctx context.Context, req identitybroker.OpenSessionRequest) (identitybroker.Session, error) {
@@ -837,7 +840,14 @@ func (b *countingIdentityBroker) OpenSession(ctx context.Context, req identitybr
 	b.opens++
 	b.triggers = append(b.triggers, req.Trigger)
 	b.hosts = append(b.hosts, req.HostSessionID)
+	var openErr error
+	if len(b.openErrs) > 0 {
+		openErr, b.openErrs = b.openErrs[0], b.openErrs[1:]
+	}
 	b.mu.Unlock()
+	if openErr != nil {
+		return identitybroker.Session{}, openErr
+	}
 	return b.Service.OpenSession(ctx, req)
 }
 

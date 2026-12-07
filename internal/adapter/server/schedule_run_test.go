@@ -203,8 +203,9 @@ func TestScheduledRunFailsClosed(t *testing.T) {
 			want:   server.ErrIdentityBrokerSessionRefused,
 		},
 		"open record not accepted": {
-			refuse: refused(identitybroker.ReasonRecordNotAccepted, identitybroker.CodeUnavailable),
-			want:   server.ErrIdentityBrokerUnavailable,
+			refuse:    refused(identitybroker.ReasonRecordNotAccepted, identitybroker.CodeUnavailable),
+			want:      server.ErrIdentityBrokerUnavailable,
+			authority: port.FireAuthorityOpenNotRecorded,
 		},
 		"set up, but the broker lost the grant": {
 			sched: setUpNightly, want: server.ErrScheduleNeedsOwnerAction, authority: port.FireAuthorityNeedsOwnerAction,

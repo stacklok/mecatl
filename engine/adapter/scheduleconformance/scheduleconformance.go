@@ -548,6 +548,7 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			Authority:    port.FireAuthorityScheduleGrant,
 			Ending:       port.FireEndingNeedsOwnerAction,
 			MissingTools: []string{"github.list_issues", "github.search"},
+			RetryOf:      "fire-0",
 		}
 		if err := s.RecordFire(ctx, fire); err != nil {
 			t.Fatalf("RecordFire: %v", err)
@@ -580,7 +581,7 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			t.Fatalf("LoadFire: %v", err)
 		}
 		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn || loaded.Authority != port.FireAuthorityScheduleGrant ||
-			loaded.Ending != port.FireEndingNeedsOwnerAction || !slices.Equal(loaded.MissingTools, fire.MissingTools) {
+			loaded.Ending != port.FireEndingNeedsOwnerAction || !slices.Equal(loaded.MissingTools, fire.MissingTools) || loaded.RetryOf != fire.RetryOf {
 			t.Errorf("LoadFire = %+v, want the original fire (StopCompleted, not the idempotent re-record's StopError)", loaded)
 		}
 		// MissingTools is a slice: neither the recorded fire nor a returned
