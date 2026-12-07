@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -100,7 +101,9 @@ func TestGatewayCallCancelledReportsByWhetherItsToolsCallWasWritten(t *testing.T
 	}{
 		"after the write": {
 			// Cancelled once the gateway has the tools/call, before its
-			// answer is read.
+			// answer is read: the answer's body fails as a cancelled
+			// request's does, so the call cannot complete however soon
+			// the client notices the cancellation.
 			cancelOn: func(t *testing.T, f *gatewayFixture, cancel context.CancelFunc) {
 				f.wire.respond = func(req *http.Request, body []byte) *http.Response {
 					if !strings.Contains(string(body), `"method":"tools/call"`) {
@@ -112,6 +115,7 @@ func TestGatewayCallCancelledReportsByWhetherItsToolsCallWasWritten(t *testing.T
 						t.Errorf("tools/call: %v", err)
 						return nil
 					}
+					resp.Body = cancelledBody{resp.Body}
 					return resp
 				}
 			},
@@ -149,6 +153,17 @@ func TestGatewayCallCancelledReportsByWhetherItsToolsCallWasWritten(t *testing.T
 		})
 	}
 }
+
+// cancelledBody is a response body whose request was cancelled before it
+// was read: every read fails, as an HTTP transport's body does once it
+// observes the request's cancellation. Its error is not the cancellation,
+// so a call that returns context.Canceled does so because it checked its
+// own context, not because the read error passed through.
+type cancelledBody struct{ io.ReadCloser }
+
+var errBodyAfterCancel = errors.New("response body read after its request was cancelled")
+
+func (cancelledBody) Read([]byte) (int, error) { return 0, errBodyAfterCancel }
 
 func TestGatewayCallReportFailureNeverFailsTheCall(t *testing.T) {
 	unavailable := identitybroker.NewError(identitybroker.CodeUnavailable, "", "broker down")
