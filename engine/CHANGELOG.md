@@ -19,6 +19,22 @@ API snapshots live in [`engine/api/`](./api/).
   slot a fire attempts again. Stores round-trip it with the rest of the fire;
   a record written before it decodes empty. Added (minor).
 
+- **Schedule-setup asks**: adds `session.ApprovalOriginScheduleSetup`,
+  `session.ScheduleSetupPendingScope` and `session.PendingAsk.ScheduleSetup`
+  (persisted under the optional `"schedule_setup"` key),
+  `session.ApprovalOrigin.Ordinary` (whether an origin is answered through the
+  ordinary ask controls: permission and schedule-setup asks), and the optional
+  `port.ScheduleSetupReader` seam with `port.ScheduleSetupStatus` and
+  `port.ScheduleSetupSetUp`. When a `ScheduleManager` implements the reader
+  and reports setup available, the Schedule tool's create asks the owner,
+  through the ordinary ask controls, to set the new schedule up, waits for the
+  answer, and reports the schedule's setup status as it reads it afterwards.
+  The verdict never sets anything up. Only a main run with
+  `RunRequest.CanPresentAuthorization` asks, on a headless engine too; a child
+  or another run does not ask, and the result says the schedule is not set
+  up. A restored ask resolves without running the create again. Managers
+  without the reader behave as before. Added (minor).
+
 - **Adopting a broker catalogue**: adds `(*session.Session).AdoptBrokerCatalogue`,
   which replaces an idle, broker-bound session's exact broker-tool authority
   with the tools of a catalogue its host installed, as a scheduled run's

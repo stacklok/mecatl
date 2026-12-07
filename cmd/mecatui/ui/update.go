@@ -468,6 +468,17 @@ func (m Model) dispatchNonInputMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if mm, cmd, handled := m.dispatchSurfaceMsg(msg); handled {
 		return mm, cmd
 	}
+	// A schedule-setup ask's read or setup reply that no open approval card
+	// took still settles its own ask, which a refused answer may restore. Only
+	// the visible card answers an ask, so nothing is answered here.
+	switch msg := msg.(type) {
+	case scheduleSetupAskReadMsg:
+		msg.st.settleRead(msg)
+		return m, nil
+	case scheduleSetupAskDoneMsg:
+		msg.st.settleSetup(msg)
+		return m, nil
+	}
 	// /models owns list responses only while its surface is open. Once a ModelsMsg
 	// falls through, Model is the owner and rejects only results older than its
 	// last synchronized token; a different modal must not hide a current result.
@@ -963,8 +974,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.refreshView()
 		return m, nil, true
 	case client.StreamErrMsg:
-		if m.restoreRefusedApproval(msg.Err) {
-			return m, nil, true
+		if cmd, restored := m.restoreRefusedApproval(msg.Err); restored {
+			return m, cmd, true
 		}
 		if m.phase == phaseAuthorizing && m.authorization.authorizationID != "" && client.IsMCPAuthorizationPending(msg.Err) {
 			// The parked authorization remains authoritative. The original Converse
@@ -1252,8 +1263,8 @@ func mcpAuthorizationNotice(msg client.MCPAuthorizationMsg) string {
 //nolint:gocyclo // the explicit event reducer preserves refusal-before-settlement ordering.
 func (m Model) updateStreamEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if refused, ok := msg.(client.ControlRefusedMsg); ok {
-		(&m).restoreControlRefused(refused)
-		return m, nil
+		cmd, _ := (&m).restoreControlRefused(refused)
+		return m, cmd
 	}
 	m.settleApprovalOnEvent(msg)
 	switch msg := msg.(type) {

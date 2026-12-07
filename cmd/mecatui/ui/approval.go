@@ -38,6 +38,7 @@ func openApprovalSurface(m *Model) *approvalSurface {
 		modelID:      m.resolvedSessionModel.ModelID,
 		debugSession: m.deps.DebugTarget != "",
 		render:       newApprovalRender(m.rend),
+		schedules:    m.deps.Sched,
 	}
 	m.modal = s
 	return s
@@ -92,23 +93,26 @@ func (m *Model) settleApprovalOnEvent(msg tea.Msg) {
 	}
 }
 
-func (m *Model) restoreControlRefused(msg client.ControlRefusedMsg) bool {
+func (m *Model) restoreControlRefused(msg client.ControlRefusedMsg) (tea.Cmd, bool) {
 	intent := m.pendingApproval
 	if intent == nil || msg.AskID == "" || msg.AskID != intent.askID {
-		return false
+		return nil, false
 	}
 	return m.restoreApprovalIntent(intent, errors.New(msg.Text))
 }
 
-func (m *Model) restoreRefusedApproval(err error) bool {
+func (m *Model) restoreRefusedApproval(err error) (tea.Cmd, bool) {
 	intent := m.pendingApproval
 	if intent == nil {
-		return false
+		return nil, false
 	}
 	return m.restoreApprovalIntent(intent, err)
 }
 
-func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error) bool {
+// restoreApprovalIntent puts a refused answer's ask back on top. Its command
+// re-reads a restored schedule-setup ask whose read or setup reply may have
+// been dropped while it was not visible.
+func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error) (tea.Cmd, bool) {
 	m.pendingApproval = nil
 	if intent.ask.review != nil {
 		intent.ask.review.handoffToApproval(&m.conv)
@@ -137,7 +141,7 @@ func (m *Model) restoreApprovalIntent(intent *approvalResolvedIntent, err error)
 	}
 	m.statusMsg = m.deps.Theme.Style("errorText").Render("approval was refused: " + errText)
 	m.refreshView()
-	return true
+	return s.scheduleSetupReadCmd(), true
 }
 
 // applyApprovalSurfaceIntent handles the approval intent family while keeping
@@ -183,6 +187,7 @@ func (m Model) finishApprovalIntent(advance approvalAdvance, resume phase, cmd t
 		// this the host never learns the main session wants attention.
 		if s := approvalSurfaceFor(&m); s != nil {
 			m.notifyHookPermissionAsk(s.ask.AskID, s.ask.Reason)
+			cmd = tea.Batch(cmd, s.scheduleSetupReadCmd())
 		}
 		return m, cmd, false
 	case approvalQueueDrained:
@@ -271,6 +276,7 @@ func (m Model) applyPermissionAsk(msg client.PermissionAskMsg) (tea.Model, tea.C
 		// Host hook PermissionRequest: this ask became the visible head, so the
 		// agent is now blocked on a human for it.
 		m.notifyHookPermissionAsk(msg.AskID, msg.Reason)
+		detailCmd = tea.Batch(detailCmd, s.scheduleSetupReadCmd())
 	}
 	model, cmd := m.afterEvent()
 	return model, tea.Batch(cmd, detailCmd)

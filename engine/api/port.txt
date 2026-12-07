@@ -46,6 +46,7 @@
     ifacemethod func (ScheduleManager).ResumeSchedule(ctx context.Context, name string) error
     ifacemethod func (ScheduleManager).UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
     ifacemethod func (ScheduleOneShotReArmer).ReArmOneShot(ctx context.Context, name string, nextFire time.Time) error
+    ifacemethod func (ScheduleSetupReader).ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)
     ifacemethod func (ScheduleStore).Claim(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error)
     ifacemethod func (ScheduleStore).ClaimNow(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error)
     ifacemethod func (ScheduleStore).Delete(ctx context.Context, name string) error
@@ -116,6 +117,7 @@ const MaxSessionLineageRecords untyped int = 256
 const MisfireFireOnceNow MisfirePolicy = 0
 const MisfireSkip MisfirePolicy = 1
 const PendingFireSessionID session.SessionID = "pending"
+const ScheduleSetupSetUp untyped string = "set_up"
 const SchedulerLeaderLeaseID session.SessionID = "__scheduler__"
 const SessionLineagePruned SessionLineageState = "pruned"
 const SessionLineageRetained SessionLineageState = "retained"
@@ -205,6 +207,8 @@ type ScheduleManager interface{CreateSchedule(ctx context.Context, spec Schedule
 type ScheduleOneShotReArmer interface{ReArmOneShot(ctx context.Context, name string, nextFire time.Time) error}
 type ScheduleProviderSelector struct{ProviderID string; ModelID string}
 type ScheduleSetup struct{Horizon time.Time; DigestVersion string; Digest string; LeftOut []string; Revoked bool}
+type ScheduleSetupReader interface{ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)}
+type ScheduleSetupStatus struct{State string; Digest string}
 type ScheduleSpec struct{Name string; Prompt string; Parts []session.Content; Trigger TriggerSpec; Selector ScheduleProviderSelector; Profile string; EnvironmentRef session.EnvironmentRef; PlacementScope string; PlacementOwned bool; Mode session.PermissionMode; Limits session.Limits; Mutating bool; MaxFires int; Misfire MisfirePolicy; Singleton bool; Timezone string; CreatedAt time.Time; OneShotRetry bool; OneShotMaxRetries int; CarryContext bool; OriginSessionID session.SessionID; Owner *session.Principal; FireTimeout time.Duration; Setup ScheduleSetup}
 type ScheduleState struct{NextFireAt time.Time; LastFireAt time.Time; FireCount int; Enabled bool; DeletionID string; LastFireSessionID session.SessionID; OneShotRetryCount int; LastFireStartedAt time.Time; LastFireProgressAt time.Time; FireDeadline time.Time}
 type ScheduleStore interface{Claim(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error); ClaimNow(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error); Delete(ctx context.Context, name string) error; Due(ctx context.Context, now time.Time) ([]Schedule, error); List(ctx context.Context) ([]Schedule, error); ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error); Load(ctx context.Context, name string) (Schedule, error); LoadFire(ctx context.Context, fireID string) (ScheduleFire, error); RecordFire(ctx context.Context, f ScheduleFire) error; RecordFireProgress(ctx context.Context, name string, fireID string, at time.Time) error; RecordFireStart(ctx context.Context, name string, fire ScheduleFire) error; Save(ctx context.Context, s Schedule) error; SetEnabled(ctx context.Context, name string, enabled bool) error}

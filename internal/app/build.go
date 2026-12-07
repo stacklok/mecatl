@@ -9146,7 +9146,16 @@ const schedulePostureNote = "You have a Schedule tool for managing scheduled tas
 	"delete removes it; fire triggers an immediate run and returns the sched-- session id + stop reason. " +
 	"A schedule you create reports its fire's result back into THIS conversation when it fires — tell the " +
 	"user to expect the outcome to arrive here, in this chat, not in a separate session. " +
-	"In plan mode a mutating create is denied — create read-leaning schedules and present the plan instead."
+	"In plan mode a mutating create is denied — create read-leaning schedules and present the plan instead. " +
+	scheduleSetupNote
+
+// scheduleSetupNote is the part of schedulePostureNote about a new schedule's
+// setup: the owner, not the model, approves and sets a schedule up, and the
+// create's result says whether that happened.
+const scheduleSetupNote = "Where the server sets schedules up for their owners, a new schedule's runs have no gateway tools " +
+	"until its owner approves it: create asks the owner in this conversation and waits, and its result's setup line " +
+	"says whether the schedule is set up. You cannot approve or set up a schedule yourself; never tell the user a " +
+	"schedule is ready unless its setup line says it is set up."
 
 // applySchedulePosture appends the Schedule tool's model-visible instruction to
 // a session's Role (DefaultRole fallback first — the applyNoFSPosture idiom)

@@ -91,20 +91,6 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 		args:                     []string{"--redis-url", mr.Addr(), "--redis-allow-plaintext", "--redis-filesystem"},
 		offered:                  model,
 	})
-	// offeredSince returns the gateway tools the model's requests offered
-	// since the first n, each once, sorted.
-	offeredSince := func(n int) []string {
-		var tools []string
-		for _, req := range model.since(n) {
-			for _, name := range req {
-				if strings.HasPrefix(name, "mcp__calendar__") && !slices.Contains(tools, name) {
-					tools = append(tools, name)
-				}
-			}
-		}
-		slices.Sort(tools)
-		return tools
-	}
 	fresh := func() string { return g.as1Server.SignIn(t, as1servertest.SignIn{User: identityharness.Alice}).Value() }
 	schedules := g.api + "/v1/schedules"
 	if status, body := apiCall(t, http.MethodPost, schedules, g.alice,
@@ -146,7 +132,7 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if ungranted.Authority != "no_grant" || ungranted.Stop != "end_turn" {
 		t.Fatalf("fire before setup = %+v, want a run without a grant", ungranted)
 	}
-	if got := offeredSince(requests); len(got) != 0 {
+	if got := model.calendarSince(requests); len(got) != 0 {
 		t.Fatalf("a run without a grant offered %v, want no gateway tool", got)
 	}
 	if res := g.toolResult(t, session.SessionID(ungranted.SessionID), "ungranted-call"); !res.IsError || !strings.Contains(res.Content, "unknown tool") {
@@ -176,7 +162,7 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if granted.Authority != "schedule_grant" || granted.Stop != "end_turn" {
 		t.Fatalf("fire after setup = %+v, want a run on the schedule's grant", granted)
 	}
-	if got := offeredSince(requests); !slices.Equal(got, []string{"mcp__calendar__echo"}) {
+	if got := model.calendarSince(requests); !slices.Equal(got, []string{"mcp__calendar__echo"}) {
 		t.Fatalf("a run on the grant offered %v, want only the tool setup recorded", got)
 	}
 	if c := g.diag.catalogue(granted.SessionID); c["servers"] != "1" || c["missing"] != "0" || c["unrecorded"] != "0" {
@@ -245,7 +231,7 @@ func TestIdentityBrokerScheduledRunsOpenFromTheirGrant(t *testing.T) {
 	if c := g.diag.catalogue(retimed.SessionID); c["unrecorded"] != "1" {
 		t.Fatalf("the retimed run's catalogue = %v, want the added tool listed and left out", c)
 	}
-	if got := offeredSince(requests); !slices.Equal(got, []string{"mcp__calendar__echo"}) {
+	if got := model.calendarSince(requests); !slices.Equal(got, []string{"mcp__calendar__echo"}) {
 		t.Fatalf("a run after calendar added a tool offered %v, want only the tool setup recorded", got)
 	}
 	if res := g.toolResult(t, session.SessionID(retimed.SessionID), "added-call"); !res.IsError || !strings.Contains(res.Content, "unknown tool") {
