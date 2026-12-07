@@ -580,8 +580,8 @@ lists the servers' tools with the user's sign-in at AS-1, with no sign-in at the
 gateway. A user who has never signed in at the gateway gets a connect link
 instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
 presents it and stays pending, and an agent call to a listed server returns it
-in the tool error. Opening it first shows the gateway's own consent page, then
-signs the user in at the company IdP and asks them to approve each provider.
+in the tool error. Opening it signs the user in at the company IdP, with no consent
+page, and asks them to approve each provider.
 Canceling at the company IdP fails the sign-in. A provider the user cancels, or
 whose approval fails, is skipped, and the sign-in completes without it. The last
 page tells the user to go back and retry. A pending enrollment lists again when
