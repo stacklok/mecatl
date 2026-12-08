@@ -317,9 +317,9 @@ type Deps struct {
 	// PresentPlan gate — a non-plan ask (policy/hook) is still headless-auto-denied.
 	// DEFAULT false (fail-safe: a headless plan ask is auto-denied like every other ask).
 	// It is a plain bool — NOT a port.LLMRequest field and never reaches the model.
-	// Child engines inherit it from the parent (so a Subagent/team child's plan ask also
-	// parks rather than auto-denies), allowing composition to auto-approve at the Service
-	// layer.
+	// Child engines inherit the value but never present a plan: a delegated child
+	// cannot leave plan mode, so its PresentPlan is withheld and refused like a
+	// headless engine's (see planApprovalAvailable).
 	PlanModeAutoApprove bool
 
 	// ChildAskReviewer, when non-nil, reviews a child agent's (subagent / team

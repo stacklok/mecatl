@@ -213,7 +213,8 @@ func WithParallelChildLimits(l session.Limits) ParallelOption {
 // WithParallelChildMode sets the permission mode each child branch session runs under.
 // Without it a branch inherits an auto or yolo parent's mode and otherwise runs in
 // session.ModeDefault (see effectiveChildMode); an explicit session.ModeDefault keeps
-// default even under an auto or yolo parent.
+// default even under an auto or yolo parent. A plan-mode parent's branches run in
+// plan mode regardless.
 func WithParallelChildMode(m session.PermissionMode) ParallelOption {
 	return func(t *ParallelTool) { t.childMode = m }
 }

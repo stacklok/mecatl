@@ -558,6 +558,18 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Fixed
 
+- **Delegation can no longer get around plan mode** — a child of a plan-mode
+  parent (`Subagent`, `Parallel` branches, resumed children, and team members,
+  including a member whose agent definition pins a wider mode) now runs in
+  plan mode, where it previously ran in default. While the parent is in plan
+  mode, a call that would write to the parent workspace through a delegate (a
+  `Subagent` `mode:"read-write"` call, or a `Parallel` call that merges its
+  branch back) is refused with a plan-mode tool error. A child engine
+  (`Deps.Role` set) is never offered `PresentPlan`, even when it inherits
+  `Deps.PlanModeAutoApprove`, so a delegated child cannot leave plan mode. The
+  per-request tool manifest reports a withheld `PresentPlan` as
+  `mode_filtered`. Fixed (patch); no exported signatures changed.
+
 - **`session.ValidateMediaParts` rejects a non-finite `Priority`** — a content
   part whose `Priority` is NaN or infinite now fails with `ErrInvalidContent`
   instead of failing later at save in a JSON-encoding store. Fixed (patch); no

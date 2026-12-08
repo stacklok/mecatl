@@ -307,8 +307,10 @@ type Supervisor struct {
 	// caps.owner is authoritative there. Same split as rootAuthority.
 	directOwner *session.Principal
 
-	limits      session.Limits
-	mode        session.PermissionMode
+	limits session.Limits
+	mode   session.PermissionMode
+	// modeCeiling, when set, caps every member's mode (withTeamModeCeiling).
+	modeCeiling session.PermissionMode
 	maxRounds   int
 	concurrency int
 	turnBudget  int
@@ -567,6 +569,13 @@ func WithTeamLimits(l session.Limits) SupervisorOption {
 // session.ModeDefault).
 func WithTeamMode(m session.PermissionMode) SupervisorOption {
 	return func(s *Supervisor) { s.mode = m }
+}
+
+// withTeamModeCeiling caps every member's permission mode at m, including a mode
+// pinned by the member's agent definition. The Team tool sets it to plan under a
+// plan-mode parent.
+func withTeamModeCeiling(m session.PermissionMode) SupervisorOption {
+	return func(s *Supervisor) { s.modeCeiling = m }
 }
 
 // WithMaxRounds caps the number of scheduling rounds (default defaultMaxRounds). A
@@ -921,6 +930,11 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	mode := s.mode
 	if build.Mode != "" {
 		mode = build.Mode
+	}
+	// A plan-mode parent's team caps every member at plan (withTeamModeCeiling):
+	// a member definition can narrow its mode, never widen it past the parent.
+	if s.modeCeiling != "" && (mode.Rank() == 0 || mode.Rank() > s.modeCeiling.Rank()) {
+		mode = s.modeCeiling
 	}
 	// Per-member limits: a member's agent definition may pin per-round stop conditions
 	// (maxTurns/maxToolCalls) via build.Limits. Each ZERO field falls back to the

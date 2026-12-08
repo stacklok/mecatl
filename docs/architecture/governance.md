@@ -88,10 +88,13 @@ settles the parked call without a continuation, so it ends idle and can switch. 
 warning, and `auto` or `yolo` are refused as root without a declared sandbox.
 
 Delegated children receive the parent session's mode through `parentCaps.parentMode`:
-`effectiveChildMode` (`engine/agent/subagent.go`) runs a default-configured Subagent
+`effectiveChildMode` (`engine/agent/subagent.go`) runs every child of a `plan` parent in
+`plan` (a Team caps member definitions there too), runs a default-configured Subagent
 child, Parallel branch, or Team member in its parent's mode when that mode is `auto` or
-`yolo`, and keeps an explicitly configured child mode or a member definition's
-`permissionMode`. `Service.AdmittedModes` lists the modes `admitMode` accepts, which the
+`yolo`, and otherwise keeps an explicitly configured child mode or a member definition's
+`permissionMode`. Under a `plan` parent, dispatch also refuses a call whose
+`MutatesParent` reports a write to the parent workspace, since `Subagent` and `Parallel`
+report `ReadOnly()` and pass plan mode's catalogue filter. `Service.AdmittedModes` lists the modes `admitMode` accepts, which the
 ACP adapter offers as its mode picker.
 
 A mode change is a session-aggregate transition that `session.SetMode` refuses while the

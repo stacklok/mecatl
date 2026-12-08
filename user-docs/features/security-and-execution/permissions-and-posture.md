@@ -224,8 +224,9 @@ withheld; tools are still allowed without asking. The deprecated
 
 Subagents, `Parallel` branches, and team members started from an `auto` or
 `yolo` session run in that same mode. A team member whose agent definition sets
-`permissionMode` keeps that mode instead. Children of a `plan`, `default`, or `accept-edits` session
-run in `default` mode.
+`permissionMode` keeps that mode instead. Children of a `plan` session run in
+`plan` mode, whatever their agent definition sets. Children of a `default` or
+`accept-edits` session run in `default` mode.
 
 Under `auto`, the main agent and subagents keep the command-substitution guard.
 A Shell command containing `$(...)`, backticks, or a subshell that Mecatl cannot
@@ -325,7 +326,10 @@ before starting work.
 
 Plan mode denies `Edit`, `Write`, and mutating Shell commands. Read-only
 exploration remains available so the model can inspect the workspace and prepare
-a plan. For each current presentation, the model calls `PresentPlan` once and
+a plan. Delegation stays read-only too, so handing work to a child doesn't get
+around reviewing the plan: subagents, `Parallel` branches, and team members run
+in plan mode, and a `Subagent` call with `mode: "read-write"` or a `Parallel`
+call that merges its branch back is refused. For each current presentation, the model calls `PresentPlan` once and
 stops for review before leaving plan mode. Choosing iterate/deny ends that run;
 your next prompt supplies feedback, and a revised or unchanged plan requires a
 new `PresentPlan` call and fresh approval. Later chat assent never starts

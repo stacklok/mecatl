@@ -77,7 +77,9 @@ interrupted child can leave partial edits, so use Git to inspect or recover
 them.
 
 Direct-write calls run serially and never overlap sibling tool calls. They work
-with `fork`, `resume`, and `output_schema`, but not `background`. See
+with `fork`, `resume`, and `output_schema`, but not `background`. A session in
+plan mode can't make them: the call is refused until the session leaves plan
+mode. See
 [Agent definitions](/building/go/extension-points/agent-definitions.md) for
 routing restrictions on explicit agent and model combinations.
 

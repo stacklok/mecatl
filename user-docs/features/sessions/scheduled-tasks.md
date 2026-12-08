@@ -65,7 +65,8 @@ A read-leaning schedule must set `mode` to plan, so its fire sees only
 read-only tools. Where nobody can approve a plan, as on a headless server
 without plan auto-approval, the fire is not offered `PresentPlan`. It does the
 read-only work, including delegating to read-only subagents, and ends with its
-findings.
+findings. Its subagents also run in plan mode, and a `read-write` subagent call
+is refused.
 
 For a mutating schedule, the fire's permission mode depends on how you created
 it:
