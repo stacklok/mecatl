@@ -301,6 +301,26 @@ func (t *frozenTool) Advertised() tool.ToolSpec {
 	return cloneToolSpec(t.spec)
 }
 
+// HelperGatewayTool forwards to the wrapped tool, so the freeze boundary does
+// not hide a gateway route from the helpers and named-definition agents that
+// call it with their own credential; a wrapped tool that is no gateway route
+// offers none.
+func (t *frozenTool) HelperGatewayTool() (tool.Tool, bool) {
+	if g, ok := t.Tool.(interface{ HelperGatewayTool() (tool.Tool, bool) }); ok {
+		return g.HelperGatewayTool()
+	}
+	return nil, false
+}
+
+// GatewayServer forwards to the wrapped tool: the backend its calls are routed
+// to, or "", which no definition's limit grants, when it names none.
+func (t *frozenTool) GatewayServer() string {
+	if g, ok := t.Tool.(interface{ GatewayServer() string }); ok {
+		return g.GatewayServer()
+	}
+	return ""
+}
+
 type frozenAuthorizationTool struct {
 	tool.AuthorizationRequester
 	spec tool.ToolSpec
