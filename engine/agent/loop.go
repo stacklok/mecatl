@@ -724,11 +724,12 @@ type Run struct {
 	// extraToolNames is the snapshot of overlay registration keys captured at the
 	// same advertisement boundary that builds the provider request.
 	extraToolNames []string
-	// advertisedTools is the set of tool names the latest provider request
-	// advertised, captured by buildRequest. ToolSearch is scoped to it, so a
-	// search never returns a tool the turn withheld. nil before the first
-	// request of this run (a resumed continuation), which leaves it unscoped.
-	advertisedTools map[string]struct{}
+	// advertisedTools is the tool list the latest provider request advertised,
+	// captured by buildRequest (the request's own slice, so capturing it costs no
+	// allocation). ToolSearch is scoped to it, so a search never returns a tool
+	// the turn withheld. nil before the first request of this run (a resumed
+	// continuation), which leaves it unscoped.
+	advertisedTools []tool.ToolSpec
 	// budgetBaseline is the immutable cumulative main usage captured when this run
 	// starts. Ordinary runs use zero; privileged package-private continuations
 	// (team synthesis and a budget-stopped child cleanup) capture the session's
@@ -3080,10 +3081,7 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 		cfg.PlanApprovalUnavailable = true
 		cfg.Tools = slices.DeleteFunc(cfg.Tools, func(ts tool.ToolSpec) bool { return ts.Name == presentPlanToolName })
 	}
-	r.advertisedTools = make(map[string]struct{}, len(cfg.Tools))
-	for _, ts := range cfg.Tools {
-		r.advertisedTools[ts.Name] = struct{}{}
-	}
+	r.advertisedTools = cfg.Tools
 	cfg.Env.Model = e.deps.Model
 	cfg.Env.Mode = string(sess.Mode)
 	if cfg.Env.Cwd == "" {

@@ -2173,8 +2173,7 @@ func (e *Engine) timeExecute(ctx context.Context, r *Run, sess *session.Session,
 	if _, search := t.(*tool.Search); search && r.advertisedTools != nil {
 		advertised := r.advertisedTools
 		ctx = tool.WithToolSearchScope(ctx, func(name string) bool {
-			_, ok := advertised[name]
-			return ok
+			return slices.ContainsFunc(advertised, func(ts tool.ToolSpec) bool { return ts.Name == name })
 		})
 	}
 	if _, asks := t.(scheduleSetupAsking); asks {
