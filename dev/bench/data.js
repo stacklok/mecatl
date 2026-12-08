@@ -494073,6 +494073,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796684443278,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "013358e5d1358e65aea052947210bdb7e086ffa6",
+          "message": "fix(mcpbroker): keep gateway routes visible through the frozen workspace catalogue (#3174)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T07:45:41-05:00",
+          "tree_id": "bb5bc392641851a0549bc8224bb0a9e3a065e604",
+          "url": "https://github.com/stacklok/mecatl/commit/013358e5d1358e65aea052947210bdb7e086ffa6"
+        },
+        "date": 1796734709435,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -642539,6 +642578,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796734705590,
+  "lastUpdate": 1796734710213,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
