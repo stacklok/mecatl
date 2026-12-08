@@ -286,7 +286,9 @@ func TestOpenAICodexRemintAndInheritance(t *testing.T) {
 			defaultID: providerOpenAICodex,
 			meta:      newMetadataFixture(),
 		}
-		factory2 := sessionEngineFactory(Config{Model: "codex-image", NoSoul: true}, reg2, noFSProvider,
+		// Interactive, so the plan-mode session can approve a plan and keeps
+		// PresentPlan; a headless engine without plan auto-approval withholds it.
+		factory2 := sessionEngineFactory(Config{Model: "codex-image", NoSoul: true, Interactive: true}, reg2, noFSProvider,
 			memstore.New(), permpolicy.NewPolicy(defaultRules(), nil), hookexec.New(nil), nil,
 			prompt.RootAssembler{}, catalogAssets{}, nil)
 		res, err := factory2(ctx, server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "codex-image"},

@@ -229,7 +229,9 @@ func TestMCPSourceReconciliation_Scenario2_ProductionEngineRevisionMatrix(t *tes
 		t.Fatal("publish first runtime")
 	}
 	assets := catalogAssets{mcpRuntimes: runtimes}
-	factory := sessionEngineFactory(Config{Model: "test-model"}, reg, provider, store, policy, hookexec.New(nil), runtimes, prompt.RootAssembler{}, assets, nil)
+	// Interactive, so the plan-mode row can approve a plan and advertises
+	// PresentPlan; a headless engine without plan auto-approval withholds it.
+	factory := sessionEngineFactory(Config{Model: "test-model", Interactive: true}, reg, provider, store, policy, hookexec.New(nil), runtimes, prompt.RootAssembler{}, assets, nil)
 
 	ctx, release, err := runtimes.pin(context.Background())
 	if err != nil {

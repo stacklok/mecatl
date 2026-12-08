@@ -61,8 +61,14 @@ not reinterpret it in the stored timezone. Schedules default to read-leaning
 behavior. A schedule that may use `Edit`, `Write`, or `Shell` must explicitly
 set `mutating: true`; this is not an implicit allow-all mode.
 
-A read-leaning schedule must set `mode` to plan. For a mutating schedule, the
-fire's permission mode depends on how you created it:
+A read-leaning schedule must set `mode` to plan, so its fire sees only
+read-only tools. Where nobody can approve a plan, as on a headless server
+without plan auto-approval, the fire is not offered `PresentPlan`. It does the
+read-only work, including delegating to read-only subagents, and ends with its
+findings.
+
+For a mutating schedule, the fire's permission mode depends on how you created
+it:
 
 - The in-chat `Schedule` tool records the mode its creating session had.
 - A gRPC or REST request uses its `mode` field. When `mode` is unspecified, as

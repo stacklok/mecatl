@@ -338,7 +338,8 @@ which remains in plan mode, before a fresh plan review can be presented. Hiding
 a client review does not itself clear an ask that remains pending on the server.
 Headless plan approval is denied by default; `--plan-mode-auto-approve` is an
 explicit operator opt-in and should be treated as an autonomous approval
-capability.
+capability. Without it, a headless plan-mode run is not offered `PresentPlan`.
+It is told to do its read-only work and report its findings instead.
 
 ## Configure permission rules
 

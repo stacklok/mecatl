@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3064,6 +3065,15 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 			filtered = append(filtered, ts)
 		}
 		cfg.Tools = filtered
+	}
+	// Plan mode with no plan approver (a headless engine without plan
+	// auto-approval): surfacePlanAsk would refuse every PresentPlan call, so
+	// withhold the tool and have prompt.Build swap the plan-approval reminder
+	// for an unattended read-only one. The read-only catalogue projection above
+	// is unchanged; only the approval affordance goes.
+	if sess.Mode == session.ModePlan && !e.planApprovalAvailable() {
+		cfg.PlanApprovalUnavailable = true
+		cfg.Tools = slices.DeleteFunc(cfg.Tools, func(ts tool.ToolSpec) bool { return ts.Name == presentPlanToolName })
 	}
 	cfg.Env.Model = e.deps.Model
 	cfg.Env.Mode = string(sess.Mode)

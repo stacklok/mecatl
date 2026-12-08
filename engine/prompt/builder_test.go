@@ -550,3 +550,35 @@ func TestBuildSatisfiesBuilder(t *testing.T) {
 		t.Fatalf("Builder holding Build diverged from direct prompt.Build call")
 	}
 }
+
+// TestBuildUnattendedPlanModeReminder pins PlanApprovalUnavailable: in plan mode
+// it swaps the plan-approval reminder for the unattended read-only one, in the
+// volatile suffix only, and leaves the StablePrefix byte-identical; outside plan
+// mode it changes nothing.
+func TestBuildUnattendedPlanModeReminder(t *testing.T) {
+	attended := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "plan"}})
+	unattended := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "plan"}, PlanApprovalUnavailable: true})
+	if unattended.StablePrefix != attended.StablePrefix {
+		t.Error("PlanApprovalUnavailable changed the StablePrefix")
+	}
+	for _, clause := range []string{
+		"Plan mode is active and this run is unattended: no operator is present",
+		"PresentPlan is not available",
+		"do not modify files, run mutating commands, or make outward-facing changes",
+		"report your findings in your final message",
+		"Do not ask for plan approval or wait for input",
+	} {
+		if !strings.Contains(unattended.VolatileSuffix, clause) {
+			t.Errorf("unattended plan mode: clause %q missing from VolatileSuffix\ngot=%q", clause, unattended.VolatileSuffix)
+		}
+	}
+	if strings.Contains(unattended.VolatileSuffix, "call the PresentPlan tool") {
+		t.Errorf("unattended plan mode still asks for PresentPlan\ngot=%q", unattended.VolatileSuffix)
+	}
+
+	plain := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "default"}})
+	flagged := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "default"}, PlanApprovalUnavailable: true})
+	if plain != flagged {
+		t.Error("PlanApprovalUnavailable changed a non-plan prompt")
+	}
+}

@@ -12,6 +12,16 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Unattended plan mode**: adds `prompt.Config.PlanApprovalUnavailable`. When
+  set in plan mode, `prompt.Build` replaces the plan-approval reminder in the
+  volatile suffix with an unattended read-only instruction: do the read-only
+  work and report, without asking for approval. The engine sets it, and
+  withholds `PresentPlan` from the request's tools, when a plan-mode run has no
+  approver (`Deps.Interactive` and `Deps.PlanModeAutoApprove` both false), the
+  case in which it already refuses every `PresentPlan` call. Plan mode's
+  read-only tool projection is unchanged. A host-supplied `PromptBuilder`
+  receives the field and may ignore it. Added (minor).
+
 - **Retrying a fire whose open was not recorded**: adds
   `port.FireAuthorityOpenNotRecorded`, a scheduled fire's run that did not
   start because the identity broker's audit sink did not accept the record of

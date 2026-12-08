@@ -1642,6 +1642,15 @@ func (e *Engine) askHookApproval(ctx context.Context, r *Run, sess *session.Sess
 	}
 }
 
+// planApprovalAvailable reports whether a PresentPlan call can reach an
+// approver: a human on an interactive engine, or the Service's plan
+// auto-approval. surfacePlanAsk refuses the call otherwise, and buildRequest
+// then withholds PresentPlan and tells the model to finish its read-only work
+// instead, so the prompt never asks for an approval the gate must refuse.
+func (e *Engine) planApprovalAvailable() bool {
+	return e.deps.Interactive || e.deps.PlanModeAutoApprove
+}
+
 // surfacePlanAsk surfaces a plan-approval ask (the operator is asked to approve a
 // presented plan) to the human, mirroring askHookApproval but keyed on the
 // PresentPlan signalling tool rather than a PreToolUse hook block. It mints an
@@ -1686,7 +1695,7 @@ func (e *Engine) surfacePlanAsk(ctx context.Context, r *Run, sess *session.Sessi
 	// (an operator deployment decision). A non-plan ask is still headless-auto-
 	// denied — this gate ONLY opens for PresentPlan. DEFAULT false keeps the
 	// existing headless deny behaviour byte-identical.
-	if !e.deps.Interactive && !e.deps.PlanModeAutoApprove {
+	if !e.planApprovalAvailable() {
 		res := session.NewToolError(c.ID, "plan not approved: plan approval requires an interactive operator")
 		e.publishToolResult(r, session.Event{Type: resultEvent, Turn: turnIdx, ToolResult: ptr(res)})
 		return res, false
