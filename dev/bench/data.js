@@ -446104,6 +446104,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796734704807,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "30dcabc5d15a5472f6b07f53cbf1be13ee1224bf",
+          "message": "fix(plan): let read-only schedules finish unattended without plan approval (#3176)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T09:36:15-05:00",
+          "tree_id": "2b47c5413e43c7001cac7262158c484dbbc8a150",
+          "url": "https://github.com/stacklok/mecatl/commit/30dcabc5d15a5472f6b07f53cbf1be13ee1224bf"
+        },
+        "date": 1796741314365,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -643016,6 +643050,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796741309936,
+  "lastUpdate": 1796741315596,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
