@@ -494470,6 +494470,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796734709435,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "30dcabc5d15a5472f6b07f53cbf1be13ee1224bf",
+          "message": "fix(plan): let read-only schedules finish unattended without plan approval (#3176)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T09:36:15-05:00",
+          "tree_id": "2b47c5413e43c7001cac7262158c484dbbc8a150",
+          "url": "https://github.com/stacklok/mecatl/commit/30dcabc5d15a5472f6b07f53cbf1be13ee1224bf"
+        },
+        "date": 1796741319510,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -643050,6 +643089,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796741315596,
+  "lastUpdate": 1796741320800,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
