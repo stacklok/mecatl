@@ -494867,6 +494867,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796741319510,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0e6d436b5f63fb6edbb5b9ea960efbc9845888f4",
+          "message": "fix(app): raise the session-lease client's rate limits (#3178)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T10:23:00-05:00",
+          "tree_id": "953effde8587062add887eb678ea51dc04f0f52e",
+          "url": "https://github.com/stacklok/mecatl/commit/0e6d436b5f63fb6edbb5b9ea960efbc9845888f4"
+        },
+        "date": 1796744184809,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13200.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -643561,6 +643600,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796744180495,
+  "lastUpdate": 1796744185767,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
