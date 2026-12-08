@@ -12,6 +12,25 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Scoped ToolSearch results**: adds `tool.WithToolSearchScope`, a context
+  helper that limits `ToolSearch` results to the tool names a predicate
+  accepts, filtering by registration key before reading any specification.
+  The engine scopes each `ToolSearch` call to the tools its latest request
+  advertised, so with progressive disclosure on, a search no longer returns a
+  tool the turn withheld: one filtered out by plan mode or authority, or
+  `PresentPlan` when no one can approve a plan. Without a scope, results are
+  unchanged. Added (minor).
+
+- **Unattended plan mode**: adds `prompt.Config.PlanApprovalUnavailable`. When
+  set in plan mode, `prompt.Build` replaces the plan-approval reminder in the
+  volatile suffix with an unattended read-only instruction: do the read-only
+  work and report, without asking for approval. The engine sets it, and
+  withholds `PresentPlan` from the request's tools, when a plan-mode run has no
+  approver (`Deps.Interactive` and `Deps.PlanModeAutoApprove` both false), the
+  case in which it already refuses every `PresentPlan` call. Plan mode's
+  read-only tool projection is unchanged. A host-supplied `PromptBuilder`
+  receives the field and may ignore it. Added (minor).
+
 - **Retrying a fire whose open was not recorded**: adds
   `port.FireAuthorityOpenNotRecorded`, a scheduled fire's run that did not
   start because the identity broker's audit sink did not accept the record of
@@ -547,6 +566,18 @@ API snapshots live in [`engine/api/`](./api/).
 - **`agent.WithSubagentReadLedgerFactory`, `agent.WithTeamReadLedgerFactory`, `agent.WithTeamToolReadLedgerFactory`** (repair-wave task 05) — inject factories that mint a fresh ledger for every child environment without importing a concrete adapter into `engine/agent`. **Added = minor**.
 
 ### Fixed
+
+- **Delegation can no longer get around plan mode** — a child of a plan-mode
+  parent (`Subagent`, `Parallel` branches, resumed children, and team members,
+  including a member whose agent definition pins a wider mode) now runs in
+  plan mode, where it previously ran in default. While the parent is in plan
+  mode, a call that would write to the parent workspace through a delegate (a
+  `Subagent` `mode:"read-write"` call, or a `Parallel` call that merges its
+  branch back) is refused with a plan-mode tool error. A child engine
+  (`Deps.Role` set) is never offered `PresentPlan`, even when it inherits
+  `Deps.PlanModeAutoApprove`, so a delegated child cannot leave plan mode. The
+  per-request tool manifest reports a withheld `PresentPlan` as
+  `mode_filtered`. Fixed (patch); no exported signatures changed.
 
 - **`session.ValidateMediaParts` rejects a non-finite `Priority`** — a content
   part whose `Priority` is NaN or infinite now fails with `ErrInvalidContent`

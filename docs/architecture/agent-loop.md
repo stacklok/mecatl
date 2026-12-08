@@ -125,7 +125,9 @@ The mode flips only once the session is terminal, because the aggregate rejects 
 changes mid-run. The ask records its plan origin, so a cross-process resume applies
 the same mapping. The server's `ApprovePlan` operation resolves a parked plan ask
 and, on approval, starts a fresh run with `agent.PlanApprovedProceedText`. A
-headless engine denies the plan unless the operator opted into auto-approval.
+headless engine denies the plan unless the operator opted into auto-approval; such an
+engine also withholds `PresentPlan` from plan-mode requests and swaps the approval
+instruction for an unattended read-only one, so the model reports instead of asking.
 
 ## Steering a running run
 

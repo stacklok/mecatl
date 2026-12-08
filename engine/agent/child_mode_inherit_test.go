@@ -17,8 +17,9 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 )
 
-// TestEffectiveChildMode pins the inheritance table: an unconfigured child
-// inherits an auto or yolo parent and otherwise runs in default; every
+// TestEffectiveChildMode pins the inheritance table: a plan parent's child runs
+// in plan whatever its configured mode; otherwise an unconfigured child inherits
+// an auto or yolo parent and runs in default under any other parent, and every
 // explicitly configured child mode, default included, is kept.
 func TestEffectiveChildMode(t *testing.T) {
 	for _, tc := range []struct {
@@ -27,7 +28,10 @@ func TestEffectiveChildMode(t *testing.T) {
 		{"", session.ModeYolo, session.ModeYolo},
 		{"", session.ModeAuto, session.ModeAuto},
 		{"", session.ModeAccept, session.ModeDefault},
-		{"", session.ModePlan, session.ModeDefault},
+		{"", session.ModePlan, session.ModePlan},
+		{session.ModeDefault, session.ModePlan, session.ModePlan},
+		{session.ModeAccept, session.ModePlan, session.ModePlan},
+		{session.ModeYolo, session.ModePlan, session.ModePlan},
 		{"", "", session.ModeDefault},
 		{session.ModeDefault, session.ModeYolo, session.ModeDefault},
 		{session.ModeDefault, session.ModeAuto, session.ModeDefault},
@@ -251,6 +255,8 @@ func TestResumedChildMode(t *testing.T) {
 		{session.ModeDefault, "", session.ModeYolo, session.ModeDefault},
 		{session.ModePlan, "", session.ModeYolo, session.ModePlan},
 		{session.ModeYolo, session.ModeAccept, session.ModeYolo, session.ModeAccept},
+		{session.ModeDefault, "", session.ModePlan, session.ModePlan},
+		{session.ModeYolo, session.ModeYolo, session.ModePlan, session.ModePlan},
 	} {
 		if got := agent.ResumedChildModeForTest(tc.stored, tc.configured, tc.parent); got != tc.want {
 			t.Errorf("resumedChildMode(stored %q, configured %q, parent %q) = %q, want %q", tc.stored, tc.configured, tc.parent, got, tc.want)

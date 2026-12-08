@@ -82,7 +82,8 @@ type observableTool interface {
 type parentCaps struct {
 	// parentMode is the parent session's permission mode at dispatch. A child of
 	// an auto or yolo parent inherits that mode (effectiveChildMode) so the
-	// parent's mode-driven authority carries to its delegates.
+	// parent's mode-driven authority carries to its delegates, and a child of a
+	// plan parent runs in plan.
 	parentMode session.PermissionMode
 	// reviewRoot shares only harness-owned trajectory/reviewer state with workers.
 	// It never carries a parent conversation or model-authored summary.
@@ -1019,19 +1020,25 @@ func WithChildLimits(l session.Limits) SubagentOption {
 // WithChildMode sets the permission mode the child session runs under. Without
 // it the child inherits an auto or yolo parent's mode and otherwise runs in
 // session.ModeDefault (see effectiveChildMode); an explicit session.ModeDefault
-// keeps default even under an auto or yolo parent. session.ModePlan additionally
-// hides any non-read-only tools from the child at the catalog level.
+// keeps default even under an auto or yolo parent. A plan-mode parent's child
+// runs in plan mode regardless. session.ModePlan additionally hides any
+// non-read-only tools from the child at the catalog level.
 func WithChildMode(m session.PermissionMode) SubagentOption {
 	return func(t *SubagentTool) { t.childMode = m }
 }
 
-// effectiveChildMode is the mode a delegated child session runs in. A child
-// with no configured mode ("") inherits an auto or yolo parent's mode, so the
-// parent's mode-driven authority (allow-all, and in yolo the loosened
-// substitution floor) carries to its delegates, and runs in session.ModeDefault
-// under any other parent. Any explicitly configured mode, session.ModeDefault
-// included, is kept.
+// effectiveChildMode is the mode a delegated child session runs in. A child of
+// a plan-mode parent runs in plan mode whatever its configured mode, since plan
+// is the narrowest mode: handing work to a child must not get around plan mode's
+// read-only gate. Otherwise a child with no configured mode ("") inherits an
+// auto or yolo parent's mode, so the parent's mode-driven authority (allow-all,
+// and in yolo the loosened substitution floor) carries to its delegates, and
+// runs in session.ModeDefault under any other parent. Any explicitly configured
+// mode, session.ModeDefault included, is kept.
 func effectiveChildMode(configured, parent session.PermissionMode) session.PermissionMode {
+	if parent == session.ModePlan {
+		return session.ModePlan
+	}
 	if configured != "" {
 		return configured
 	}

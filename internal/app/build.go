@@ -3713,7 +3713,7 @@ func sessionEngineFactoryWithTools(
 		// like applyNoFSPosture does for the no-FS profile. Fires on creation AND
 		// on the CASE-1 rebuild when the session flips into plan mode. When mode
 		// is not ModePlan the helper returns the Config unchanged.
-		deps.PromptConfig = applyPlanModePosture(deps.PromptConfig, mode)
+		deps.PromptConfig = applyPlanModePosture(deps.PromptConfig, mode, planApprovalAvailable(cfg))
 		// MODEL-VISIBLE Schedule affordance (the model-visible affordance gate): when
 		// this session's catalog carries the Schedule tool (a scheduleManager
 		// resolves non-nil — the SAME gate registerScheduleTool uses), tell the
@@ -9090,20 +9090,43 @@ const planModePostureNote = "You are in PLAN MODE: explore, read, and reason, bu
 	"then stop and wait again. Later chat assent requests a fresh gated review and is never execution approval. " +
 	"Only the harness proceed message that follows approval through the current PresentPlan gate starts execution."
 
+// unattendedPlanModePostureNote replaces planModePostureNote when no one can
+// approve a plan: a headless deployment without plan auto-approval, where the
+// engine withholds PresentPlan and refuses any call to it. A non-mutating
+// schedule's run is the common case. The model does its read-only work and
+// reports instead of presenting a plan nobody can approve.
+const unattendedPlanModePostureNote = "You are in PLAN MODE in an UNATTENDED run: explore, read, and reason, but make NO changes. " +
+	"No operator is present, so no plan can be approved and PresentPlan is not available. " +
+	"Do the read-only work the task asks for — read, search, inspect, and delegate only with read-only subagents — " +
+	"then report your findings in your final message. Do not ask for plan approval or wait for input; nobody can answer."
+
 // applyPlanModePosture appends the plan-approval contract to a plan-mode
-// session's Role (DefaultRole fallback first — the applyNoFSPosture idiom). It
-// does NOT touch Env (plan mode has a normal filesystem for reads). When mode is
-// NOT ModePlan the Config is returned unchanged — the caller may call it
-// unconditionally.
-func applyPlanModePosture(pc prompt.Config, mode session.PermissionMode) prompt.Config {
+// session's Role (DefaultRole fallback first — the applyNoFSPosture idiom), or,
+// when approvable is false, the unattended read-only note instead. approvable
+// must match the engine's own gate (planApprovalAvailable). It does NOT touch
+// Env (plan mode has a normal filesystem for reads). When mode is NOT ModePlan
+// the Config is returned unchanged — the caller may call it unconditionally.
+func applyPlanModePosture(pc prompt.Config, mode session.PermissionMode, approvable bool) prompt.Config {
 	if mode != session.ModePlan {
 		return pc
 	}
 	if pc.Role == "" {
 		pc.Role = prompt.DefaultRole()
 	}
-	pc.Role += "\n\n" + planModePostureNote
+	note := planModePostureNote
+	if !approvable {
+		note = unattendedPlanModePostureNote
+	}
+	pc.Role += "\n\n" + note
 	return pc
+}
+
+// planApprovalAvailable reports whether a plan-mode engine built from cfg can
+// have a plan approved: a human approver is attached, or the operator turned on
+// plan auto-approval. It mirrors the engine's PresentPlan gate, which reads the
+// same two values from Deps.
+func planApprovalAvailable(cfg Config) bool {
+	return cfg.Interactive || cfg.PlanModeAutoApprove
 }
 
 const agentModelDiscoveryPostureNote = "Use DiscoverModels before making a justified explicit choice of delegation provider or model. Omit delegation provider and model selectors by default so inherited/default selection and automatic routing apply; set them only when the user requests a selection or a concrete task capability justifies it. Use returned exact provider/model pairs only with delegation surfaces that explicitly accept both. model-router rows are delegation categories rather than session-selection targets. DiscoverModels is read-only and cannot switch the current session."

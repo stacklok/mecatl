@@ -405,9 +405,13 @@ func (t *TeamTool) run(ctx context.Context, call session.ToolCall, env tool.Envi
 	opts = append(opts, withParentCaps(caps), withParentTeamCall(call.ID))
 	// Members of an auto or yolo parent inherit its mode (effectiveChildMode); a
 	// member definition's own permissionMode, default included, still overrides
-	// the team default.
+	// the team default. Members of a plan parent run in plan: the mode is also a
+	// ceiling no member definition can widen.
 	if mode := effectiveChildMode("", caps.parentMode); mode != session.ModeDefault {
 		opts = append(opts, WithTeamMode(mode))
+	}
+	if caps.parentMode == session.ModePlan {
+		opts = append(opts, withTeamModeCeiling(session.ModePlan))
 	}
 	sup := NewSupervisor(tm, env, factory, opts...)
 

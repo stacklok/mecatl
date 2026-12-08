@@ -89,7 +89,7 @@ func buildAgentDefRootEngine(
 		deps.PromptConfig = applyNoFSPosture(deps.PromptConfig, noFSPostureNote)
 	}
 	deps.PromptConfig = applyRedisWorkspacePosture(deps.PromptConfig, redisWorkspacePostureEnabled(cfg, profile == server.ProfileNoFS))
-	deps.PromptConfig = applyPlanModePosture(deps.PromptConfig, mode)
+	deps.PromptConfig = applyPlanModePosture(deps.PromptConfig, mode, planApprovalAvailable(cfg))
 	deps.PromptConfig = applyContextualGuardrailWorkerPosture(deps.PromptConfig, guardrailsConfigured(cfg))
 	// Deps.Role is deliberately left at engineDepsForProvider's default (empty)
 	// — NOT set to role, despite role being exactly the diagnostic label a

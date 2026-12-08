@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,9 +317,9 @@ type Deps struct {
 	// PresentPlan gate — a non-plan ask (policy/hook) is still headless-auto-denied.
 	// DEFAULT false (fail-safe: a headless plan ask is auto-denied like every other ask).
 	// It is a plain bool — NOT a port.LLMRequest field and never reaches the model.
-	// Child engines inherit it from the parent (so a Subagent/team child's plan ask also
-	// parks rather than auto-denies), allowing composition to auto-approve at the Service
-	// layer.
+	// Child engines inherit the value but never present a plan: a delegated child
+	// cannot leave plan mode, so its PresentPlan is withheld and refused like a
+	// headless engine's (see planApprovalAvailable).
 	PlanModeAutoApprove bool
 
 	// ChildAskReviewer, when non-nil, reviews a child agent's (subagent / team
@@ -723,6 +724,12 @@ type Run struct {
 	// extraToolNames is the snapshot of overlay registration keys captured at the
 	// same advertisement boundary that builds the provider request.
 	extraToolNames []string
+	// advertisedTools is the tool list the latest provider request advertised,
+	// captured by buildRequest (the request's own slice, so capturing it costs no
+	// allocation). ToolSearch is scoped to it, so a search never returns a tool
+	// the turn withheld. nil before the first request of this run (a resumed
+	// continuation), which leaves it unscoped.
+	advertisedTools []tool.ToolSpec
 	// budgetBaseline is the immutable cumulative main usage captured when this run
 	// starts. Ordinary runs use zero; privileged package-private continuations
 	// (team synthesis and a budget-stopped child cleanup) capture the session's
@@ -3065,6 +3072,16 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 		}
 		cfg.Tools = filtered
 	}
+	// Plan mode with no plan approver (a headless engine without plan
+	// auto-approval): surfacePlanAsk would refuse every PresentPlan call, so
+	// withhold the tool and have prompt.Build swap the plan-approval reminder
+	// for an unattended read-only one. The read-only catalogue projection above
+	// is unchanged; only the approval affordance goes.
+	if sess.Mode == session.ModePlan && !e.planApprovalAvailable() {
+		cfg.PlanApprovalUnavailable = true
+		cfg.Tools = slices.DeleteFunc(cfg.Tools, func(ts tool.ToolSpec) bool { return ts.Name == presentPlanToolName })
+	}
+	r.advertisedTools = cfg.Tools
 	cfg.Env.Model = e.deps.Model
 	cfg.Env.Mode = string(sess.Mode)
 	if cfg.Env.Cwd == "" {

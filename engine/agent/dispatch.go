@@ -1273,6 +1273,9 @@ func (e *Engine) permissionDecision(ctx context.Context, r *Run, sess *session.S
 	if err := governance.CheckToolArgs(c.Args); err != nil {
 		return governance.PermissionDecision{Effect: governance.Deny, Reason: governance.AmbiguousArgsReason(err)}
 	}
+	if d, blocked := e.planModeParentWriteDecision(r, sess, c); blocked {
+		return d
+	}
 	evaluate := func(c session.ToolCall) governance.PermissionDecision {
 		result := e.deps.Policy.Evaluate(ctx, sess.ID, sess.Mode, c, env.Workspace())
 		if r != nil {
@@ -1292,6 +1295,38 @@ func (e *Engine) permissionDecision(ctx context.Context, r *Run, sess *session.S
 		return ordinary
 	}
 	return system
+}
+
+// planModeParentWriteDecision refuses, in plan mode, a call that would write to
+// the parent workspace through a delegate: a Subagent call with
+// mode:"read-write", or a Parallel call that merges its branch back
+// (parentMutatingCaller). Those tools report ReadOnly() so they stay available
+// for read-only delegation, which governance's plan-mode gate cannot tell apart
+// from a writing call; refusing here keeps delegation from getting around plan
+// mode's read-only rule. It returns a Deny decision and true when it refuses.
+func (e *Engine) planModeParentWriteDecision(r *Run, sess *session.Session, c session.ToolCall) (governance.PermissionDecision, bool) {
+	if sess.Mode != session.ModePlan {
+		return governance.PermissionDecision{}, false
+	}
+	var t tool.Tool
+	var ok bool
+	if r != nil {
+		t, ok = e.lookupTool(r, c.Name)
+	} else if e.deps.Catalog != nil {
+		t, ok = e.deps.Catalog.Lookup(c.Name)
+	}
+	if !ok {
+		return governance.PermissionDecision{}, false
+	}
+	pm, ok := t.(parentMutatingCaller)
+	if !ok || !pm.MutatesParent(c) {
+		return governance.PermissionDecision{}, false
+	}
+	return governance.PermissionDecision{
+		Effect: governance.Deny,
+		Reason: "plan mode is active: this " + c.Name + " call would write to the workspace and is not permitted; " +
+			"delegate read-only work instead (omit mode:\"read-write\" and merge-back), or exit plan mode first",
+	}, true
 }
 
 func shellSystemScope(c session.ToolCall) bool {
@@ -1642,6 +1677,18 @@ func (e *Engine) askHookApproval(ctx context.Context, r *Run, sess *session.Sess
 	}
 }
 
+// planApprovalAvailable reports whether a PresentPlan call can reach an
+// approver: a human on an interactive engine, or the Service's plan
+// auto-approval. surfacePlanAsk refuses the call otherwise, and buildRequest
+// then withholds PresentPlan and tells the model to finish its read-only work
+// instead, so the prompt never asks for an approval the gate must refuse.
+//
+// A child engine (Deps.Role set) never has one: it cannot surface an ask
+// further, and an approved child plan would let delegation leave plan mode.
+func (e *Engine) planApprovalAvailable() bool {
+	return e.deps.Role == "" && (e.deps.Interactive || e.deps.PlanModeAutoApprove)
+}
+
 // surfacePlanAsk surfaces a plan-approval ask (the operator is asked to approve a
 // presented plan) to the human, mirroring askHookApproval but keyed on the
 // PresentPlan signalling tool rather than a PreToolUse hook block. It mints an
@@ -1686,7 +1733,7 @@ func (e *Engine) surfacePlanAsk(ctx context.Context, r *Run, sess *session.Sessi
 	// (an operator deployment decision). A non-plan ask is still headless-auto-
 	// denied — this gate ONLY opens for PresentPlan. DEFAULT false keeps the
 	// existing headless deny behaviour byte-identical.
-	if !e.deps.Interactive && !e.deps.PlanModeAutoApprove {
+	if !e.planApprovalAvailable() {
 		res := session.NewToolError(c.ID, "plan not approved: plan approval requires an interactive operator")
 		e.publishToolResult(r, session.Event{Type: resultEvent, Turn: turnIdx, ToolResult: ptr(res)})
 		return res, false
@@ -2122,6 +2169,12 @@ func (e *Engine) timeExecute(ctx context.Context, r *Run, sess *session.Session,
 		// Read at execution, like parentCaps' parentMode, so a schedule created
 		// after a mid-session mode change records the mode it was created under.
 		ctx = withSessionMode(ctx, sess.Mode)
+	}
+	if _, search := t.(*tool.Search); search && r.advertisedTools != nil {
+		advertised := r.advertisedTools
+		ctx = tool.WithToolSearchScope(ctx, func(name string) bool {
+			return slices.ContainsFunc(advertised, func(ts tool.ToolSpec) bool { return ts.Name == name })
+		})
 	}
 	if _, asks := t.(scheduleSetupAsking); asks {
 		if asker := e.scheduleSetupAskerFor(r, sess, turnIdx, c); asker != nil {

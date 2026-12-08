@@ -213,7 +213,7 @@ func TestSessionEngineFactoryNoPlanSlotByteIdentical(t *testing.T) {
 // workflow contract (the PresentPlan gate + inline-is-NOT-approval) to the Role
 // and falls back to DefaultRole when Role is empty — the applyNoFSPosture idiom.
 func TestApplyPlanModePostureAppendsNote(t *testing.T) {
-	pc := applyPlanModePosture(prompt.Config{}, session.ModePlan)
+	pc := applyPlanModePosture(prompt.Config{}, session.ModePlan, true)
 	if pc.Role == "" {
 		t.Fatal("applyPlanModePosture on an empty Config must fall back to DefaultRole")
 	}
@@ -235,7 +235,7 @@ func TestApplyPlanModePostureAppendsNote(t *testing.T) {
 	}
 
 	// An explicit Role is preserved; the note is appended.
-	custom := applyPlanModePosture(prompt.Config{Role: "custom-role"}, session.ModePlan)
+	custom := applyPlanModePosture(prompt.Config{Role: "custom-role"}, session.ModePlan, true)
 	if !strings.HasPrefix(custom.Role, "custom-role") {
 		t.Fatalf("explicit Role was not preserved; got %q", custom.Role)
 	}
@@ -244,7 +244,7 @@ func TestApplyPlanModePostureAppendsNote(t *testing.T) {
 	}
 
 	// Non-plan mode must be a no-op: the Config is returned unchanged.
-	nonPlan := applyPlanModePosture(prompt.Config{Role: "just-role"}, session.ModeDefault)
+	nonPlan := applyPlanModePosture(prompt.Config{Role: "just-role"}, session.ModeDefault, false)
 	if nonPlan.Role != "just-role" {
 		t.Fatalf("non-plan applyPlanModePosture must be a no-op; got Role=%q", nonPlan.Role)
 	}
@@ -268,7 +268,10 @@ func TestApplyPlanModePostureAppendsNote(t *testing.T) {
 // the oracle robust to a future "harmonization" of that sentinel).
 func TestPlanModeEngineSystemPromptContainsPlanApprovalContract(t *testing.T) {
 	const sessionModel = "gpt-5"
-	cfg := Config{Model: sessionModel}
+	// Interactive: a human can approve the plan. A headless deployment without
+	// plan auto-approval gets the unattended note instead
+	// (TestUnattendedPlanModeEngineSystemPromptOmitsPlanApproval).
+	cfg := Config{Model: sessionModel, Interactive: true}
 	var captured prompt.Layered
 	var invoked bool
 	observer := func(req port.LLMRequest) {
@@ -319,6 +322,75 @@ func TestPlanModeEngineSystemPromptContainsPlanApprovalContract(t *testing.T) {
 			t.Errorf("plan-mode StablePrefix missing clause %q\ngot StablePrefix (first 500):\n%s",
 				clause, firstN(captured.StablePrefix, 500))
 		}
+	}
+}
+
+// TestUnattendedPlanModeEngineSystemPromptOmitsPlanApproval is the
+// model-visible gate for unattended plan mode: on a headless deployment
+// without plan auto-approval (the non-mutating schedule's run), the engine
+// refuses every PresentPlan call, so the factory-built engine must withhold the
+// tool and tell the model to do its read-only work and report rather than ask
+// for approval. It asserts each layer separately: the Role note on the
+// StablePrefix (applyPlanModePosture in sessionEngineFactory) and the engine's
+// own reminder on the VolatileSuffix (prompt.Build). Plan auto-approval keeps
+// the approval contract and the tool, since the Service can approve the plan.
+func TestUnattendedPlanModeEngineSystemPromptOmitsPlanApproval(t *testing.T) {
+	const sessionModel = "gpt-5"
+	cases := []struct {
+		name        string
+		autoApprove bool
+		unattended  bool
+	}{
+		{name: "headless", unattended: true},
+		{name: "headless with plan auto-approval", autoApprove: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{Model: sessionModel, PlanModeAutoApprove: tc.autoApprove}
+			var captured port.LLMRequest
+			provider := mockllm.NewWith([]mockllm.Option{
+				mockllm.WithRequestObserver(func(req port.LLMRequest) { captured = req }),
+			}, mockllm.TextTurn("ok"))
+			reg := regForTest(provider, providerOpenAI, sessionModel)
+			factory := sessionEngineFactory(cfg, reg, provider, memstore.New(),
+				permpolicy.NewPolicy(defaultRules(), nil), hookexec.New(nil), nil,
+				prompt.RootAssembler{}, catalogAssets{}, nil)
+			ctx := context.Background()
+			plan, err := factory(ctx, server.ProviderSelector{}, nil, server.ProfileDefault, "", session.ModePlan)
+			if err != nil {
+				t.Fatalf("factory(plan): %v", err)
+			}
+			defer func() { _ = plan.Close() }()
+
+			sess := session.New("s1", session.ModePlan, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{MaxTurns: 1}, time.Now())
+			run := plan.Engine.Run(ctx, sess, memEnvironment("/ws"), agent.RunRequest{Text: "review the open pull requests"})
+			for range run.Events() {
+			}
+
+			advertised := false
+			for _, ts := range captured.Tools {
+				if ts.Name == "PresentPlan" {
+					advertised = true
+				}
+			}
+			if advertised == tc.unattended {
+				t.Errorf("PresentPlan advertised = %v, want %v", advertised, !tc.unattended)
+			}
+			stableHasUnattended := strings.Contains(captured.System.StablePrefix, "PLAN MODE in an UNATTENDED run") &&
+				strings.Contains(captured.System.StablePrefix, "report your findings in your final message")
+			stableHasApproval := strings.Contains(captured.System.StablePrefix, "call the PresentPlan tool EXACTLY ONCE PER CURRENT PRESENTATION")
+			volatileHasUnattended := strings.Contains(captured.System.VolatileSuffix, "this run is unattended: no operator is present") &&
+				strings.Contains(captured.System.VolatileSuffix, "Do not ask for plan approval")
+			volatileHasApproval := strings.Contains(captured.System.VolatileSuffix, "call the PresentPlan tool EXACTLY ONCE PER CURRENT PRESENTATION")
+			if stableHasUnattended != tc.unattended || stableHasApproval == tc.unattended {
+				t.Errorf("StablePrefix: unattended note %v, approval contract %v; want unattended=%v\nfirst 500: %s",
+					stableHasUnattended, stableHasApproval, tc.unattended, firstN(captured.System.StablePrefix, 500))
+			}
+			if volatileHasUnattended != tc.unattended || volatileHasApproval == tc.unattended {
+				t.Errorf("VolatileSuffix: unattended note %v, approval contract %v; want unattended=%v\n%s",
+					volatileHasUnattended, volatileHasApproval, tc.unattended, captured.System.VolatileSuffix)
+			}
+		})
 	}
 }
 

@@ -43,7 +43,22 @@ type Config struct {
 	OperatorProfile OperatorProfileConfig
 	// ProjectInstructionHierarchy enables the scope-discovery protocol for a file-backed run.
 	ProjectInstructionHierarchy bool
+	// PlanApprovalUnavailable reports that a plan-mode run has no one to approve
+	// a plan: a headless engine without plan auto-approval. Build then replaces
+	// the plan-approval instruction with an unattended read-only one, so the
+	// model does its read-only work and reports instead of asking for approval.
+	// It has no effect outside plan mode.
+	PlanApprovalUnavailable bool
 }
+
+// unattendedPlanModeNote replaces the plan-approval reminder when
+// Config.PlanApprovalUnavailable is set: plan mode's read-only phase with no one
+// to approve a plan, as in an unattended scheduled run.
+const unattendedPlanModeNote = "Plan mode is active and this run is unattended: no operator is present, " +
+	"so no plan can be approved and PresentPlan is not available. Treat the task as read-only — " +
+	"do not modify files, run mutating commands, or make outward-facing changes. " +
+	"Do the read-only work the task asks for (read, search, inspect, and delegate with read-only subagents), " +
+	"then report your findings in your final message. Do not ask for plan approval or wait for input; nobody can answer."
 
 // Default role/tone/safety text used when Config leaves the corresponding field
 // empty. These are byte-constant so two builds with the same Config produce a
@@ -198,7 +213,12 @@ func Build(cfg Config) Layered {
 	if cfg.ProjectInstructionHierarchy {
 		suffix += "\n\nProject instructions are advisory: selected starting-folder guidance is available when the source supports it. Where supported by the selected source and workspace mapping, nested scopes discovered by Read, Edit, Write, Remove, Copy or Move may be provided only on the NEXT request; first-touch and same-batch effects can already have run. Shell, search/list and custom tools do not activate nested scopes. Use concrete structured file tools when local guidance matters. Scoped sibling instructions apply only to their labelled directories."
 	}
-	if cfg.Env.Mode == "plan" {
+	switch {
+	case cfg.Env.Mode == "plan" && cfg.PlanApprovalUnavailable:
+		// Unattended plan mode: the same read-only phase, but nobody can approve
+		// a plan, so the model finishes its read-only work instead of asking.
+		suffix += "\n\n" + unattendedPlanModeNote
+	case cfg.Env.Mode == "plan":
 		// Plan-mode reminder rides the VOLATILE suffix only (it varies with the
 		// session mode) — never the cache-stable prefix.
 		suffix += "\n\nPlan mode is active: this is a read-only planning phase — " +

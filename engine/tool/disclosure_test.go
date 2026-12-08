@@ -131,6 +131,57 @@ func TestToolSearchEmptyQueryReturnsAllExceptItself(t *testing.T) {
 	}
 }
 
+// TestToolSearchScope verifies WithToolSearchScope limits results to the tool
+// names it accepts, without reading the specification of a tool out of scope,
+// and that a context without a scope returns every tool.
+func TestToolSearchScope(t *testing.T) {
+	c := NewCatalog()
+	c.MustRegister(fakeTool{name: "Read", readOnly: true})
+	hidden := &countingSpecTool{name: "PresentPlan"}
+	c.MustRegister(hidden)
+	search := NewToolSearch(c)
+	c.MustRegister(search)
+	call := session.NewToolCall("c1", ToolSearchName, json.RawMessage(`{}`))
+
+	scoped := WithToolSearchScope(context.Background(), func(name string) bool { return name != "PresentPlan" })
+	hidden.specs = 0
+	res, _ := search.Execute(scoped, call, testEnv())
+	var got []matchedSpec
+	if err := json.Unmarshal([]byte(res.Content), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "Read" {
+		t.Fatalf("scoped search = %+v, want only Read", got)
+	}
+	if hidden.specs != 0 {
+		t.Fatalf("scoped search read the out-of-scope tool's Spec %d time(s)", hidden.specs)
+	}
+
+	res, _ = search.Execute(context.Background(), call, testEnv())
+	got = nil
+	if err := json.Unmarshal([]byte(res.Content), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("unscoped search = %+v, want Read and PresentPlan", got)
+	}
+}
+
+// countingSpecTool counts Spec calls.
+type countingSpecTool struct {
+	name  string
+	specs int
+}
+
+func (c *countingSpecTool) Spec() ToolSpec {
+	c.specs++
+	return ToolSpec{Name: c.name, Description: c.name}
+}
+func (*countingSpecTool) ReadOnly() bool { return true }
+func (*countingSpecTool) Execute(_ context.Context, in session.ToolCall, _ Environment) (session.ToolResult, error) {
+	return session.NewToolResult(in.ID, "ok"), nil
+}
+
 // TestToolSearchReadOnly confirms ToolSearch is read-only so it dispatches in the
 // read-parallel batch.
 func TestToolSearchReadOnly(t *testing.T) {
