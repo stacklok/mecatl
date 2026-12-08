@@ -243,6 +243,53 @@ func TestWorkspaceCataloguePreservesDisclosable(t *testing.T) {
 	}
 }
 
+// enrollmentGatewayTool is a gateway route: a helper calls it with its own
+// credential on server.
+type enrollmentGatewayTool struct {
+	enrollmentTool
+	server string
+}
+
+func (t *enrollmentGatewayTool) HelperGatewayTool() (tool.Tool, bool) { return t, true }
+func (t *enrollmentGatewayTool) GatewayServer() string                { return t.server }
+
+func TestWorkspaceCataloguePreservesGatewayRoute(t *testing.T) {
+	type helperGateway interface {
+		HelperGatewayTool() (tool.Tool, bool)
+		GatewayServer() string
+	}
+	source := &enrollmentGatewayTool{enrollmentTool: enrollmentTool{spec: tool.ToolSpec{Name: "mcp__github__pull_request_read"}}, server: "github"}
+	serialSource := &enrollmentGatewaySerialTool{enrollmentGatewayTool{enrollmentTool: enrollmentTool{spec: tool.ToolSpec{Name: "mcp__github__get_file_contents"}}, server: "github"}}
+	for _, frozen := range newCatalogue(t, enrollmentRef(), source, serialSource).Tools() {
+		g, ok := frozen.(helperGateway)
+		if !ok {
+			t.Fatalf("frozen wrapper %T hides the gateway route's methods", frozen)
+		}
+		helper, routed := g.HelperGatewayTool()
+		if !routed || helper == nil {
+			t.Fatalf("HelperGatewayTool() through the freeze = (%v, %v), want the route", helper, routed)
+		}
+		if got := g.GatewayServer(); got != "github" {
+			t.Fatalf("GatewayServer() through the freeze = %q, want github", got)
+		}
+	}
+
+	plain, ok := newCatalogue(t, enrollmentRef(), &enrollmentTool{spec: tool.ToolSpec{Name: "plain"}}).Tools()[0].(helperGateway)
+	if !ok {
+		t.Fatal("frozen wrapper does not forward the gateway methods at all")
+	}
+	if _, routed := plain.HelperGatewayTool(); routed {
+		t.Fatal("a tool that is no gateway route came back as one")
+	}
+	if got := plain.GatewayServer(); got != "" {
+		t.Fatalf("GatewayServer() for a tool that names none = %q, want empty", got)
+	}
+}
+
+type enrollmentGatewaySerialTool struct{ enrollmentGatewayTool }
+
+func (*enrollmentGatewaySerialTool) DispatchSerialTool() {}
+
 func TestWorkspaceCatalogueRejectsPlanOnlyTool(t *testing.T) {
 	source := &enrollmentPlanOnlyTool{enrollmentTool{spec: tool.ToolSpec{Name: "plan-only"}}}
 	if _, err := mcpbroker.NewWorkspaceCatalogue(enrollmentRef(), []tool.Tool{source}); !errors.Is(err, mcpbroker.ErrInvalidWorkspaceCatalogue) {

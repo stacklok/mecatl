@@ -55,6 +55,26 @@ func TestHelperGatewayToolsKeepsOnlyGatewayRoutes(t *testing.T) {
 	}
 }
 
+// TestHelperGatewayToolsSeeThroughACompletedWorkspaceCatalogue pins that a
+// session rebuilt over a completed workspace enrollment, whose tools are the
+// catalogue's frozen wrappers, still gives its helpers the gateway routes, so
+// a named helper such as repo-reviewer gets its servers' tools.
+func TestHelperGatewayToolsSeeThroughACompletedWorkspaceCatalogue(t *testing.T) {
+	catalogue, err := brokercontract.NewWorkspaceCatalogue(brokercontract.WorkspaceEnrollmentRef{
+		ID: "enrollment-1", RequiredServices: 1, ExpiresAt: time.Unix(100, 0).UTC(),
+	}, []tool.Tool{
+		helperTestTool{name: "mcp__github__pull_request_read", gateway: true},
+		helperTestTool{name: "mcp__notes__ping"},
+	})
+	if err != nil {
+		t.Fatalf("NewWorkspaceCatalogue: %v", err)
+	}
+	got := HelperGatewayTools(catalogue.Tools())
+	if len(got) != 1 || got[0].Spec().Name != "mcp__github__pull_request_read" {
+		t.Fatalf("HelperGatewayTools over a completed catalogue = %v, want the gateway route only", got)
+	}
+}
+
 type fakeNonBrokerTool struct{ helperTestTool }
 
 func (fakeNonBrokerTool) HelperGatewayTool() {}
