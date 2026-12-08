@@ -12,6 +12,15 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Scoped ToolSearch results**: adds `tool.WithToolSearchScope`, a context
+  helper that limits `ToolSearch` results to the tool names a predicate
+  accepts, filtering by registration key before reading any specification.
+  The engine scopes each `ToolSearch` call to the tools its latest request
+  advertised, so with progressive disclosure on, a search no longer returns a
+  tool the turn withheld: one filtered out by plan mode or authority, or
+  `PresentPlan` when no one can approve a plan. Without a scope, results are
+  unchanged. Added (minor).
+
 - **Unattended plan mode**: adds `prompt.Config.PlanApprovalUnavailable`. When
   set in plan mode, `prompt.Build` replaces the plan-approval reminder in the
   volatile suffix with an unattended read-only instruction: do the read-only

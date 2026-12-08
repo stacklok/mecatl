@@ -58,7 +58,7 @@
     method func (*Catalog).Specs(mode session.PermissionMode) []ToolSpec
     method func (*Catalog).Tools() []Tool
     method func (*MemoryVersionConflictError).Error() string
-    method func (*Search).Execute(_ context.Context, in session.ToolCall, _ Environment) (session.ToolResult, error)
+    method func (*Search).Execute(ctx context.Context, in session.ToolCall, _ Environment) (session.ToolResult, error)
     method func (*Search).ReadOnly() bool
     method func (*Search).Spec() ToolSpec
     method func (*VersionMismatchError).Error() string
@@ -114,6 +114,7 @@ func ValidateMemoryEntryWrite(entry MemoryEntry, attribution MemoryAttribution) 
 func ValidateMemoryWrite(key string, value string) error
 func WithMemoryAttribution(ctx context.Context, attribution MemoryAttribution) context.Context
 func WithMemorySource(ctx context.Context, source MemorySource) context.Context
+func WithToolSearchScope(ctx context.Context, keep func(name string) bool) context.Context
 type AgentDef struct{Name string; Description string; Tools []string; DisallowedTools []string; Model string; Provider string; PermissionMode string; MaxTurns int; MaxToolCalls int; Color string; Skills []string; MCPServers []AgentMCPServer; Hooks map[string]string; Memory string; Body string; Origin AgentOrigin}
 type AgentDefSource interface{ListAgentDefs(ctx context.Context) ([]AgentDef, error)}
 type AgentMCPServer struct{Name string; URL string; Headers map[string]string}

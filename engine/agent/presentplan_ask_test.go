@@ -660,3 +660,46 @@ func TestPlanModeWithoutApproverWithholdsPresentPlan(t *testing.T) {
 		})
 	}
 }
+
+// TestToolSearchScopedToAdvertisedTools pins progressive disclosure under
+// plan mode: ToolSearch returns only the tools the turn advertised, so a
+// headless engine without plan auto-approval never hands back PresentPlan,
+// and plan mode's mode-filtered mutating tool never comes back either. An
+// interactive engine, which advertises PresentPlan, still returns it.
+func TestToolSearchScopedToAdvertisedTools(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interactive bool
+	}{
+		{name: "headless"},
+		{name: "interactive", interactive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cat := catalogWith(t, agent.NewPresentPlanTool(), correlationTool{}, fakeMutatingTool{name: "Edit"})
+			llm := mockllm.New(
+				mockllm.ToolCallTurn(toolCall("s1", tool.ToolSearchName, `{}`)),
+				mockllm.TextTurn("done"),
+			)
+			e := newEngine(agent.Deps{LLM: llm, Catalog: cat, Interactive: tc.interactive, ProgressiveTools: true})
+			evs := drain(e.Run(context.Background(), newPlanSession(t), agent.MemEnv("/ws"), agent.RunRequest{Text: "look"}))
+			var content string
+			for _, ev := range evs {
+				if ev.Type == session.EvToolResult && ev.ToolResult != nil && ev.ToolResult.CallID == "s1" {
+					if ev.ToolResult.IsError {
+						t.Fatalf("ToolSearch failed: %q", ev.ToolResult.Content)
+					}
+					content = ev.ToolResult.Content
+				}
+			}
+			if !strings.Contains(content, `"name":"Echo"`) {
+				t.Errorf("ToolSearch result lacks the advertised Echo tool: %s", content)
+			}
+			if strings.Contains(content, `"name":"Edit"`) {
+				t.Errorf("ToolSearch returned plan mode's filtered Edit tool: %s", content)
+			}
+			if got := strings.Contains(content, `"name":"PresentPlan"`); got != tc.interactive {
+				t.Errorf("ToolSearch returned PresentPlan = %v, want %v: %s", got, tc.interactive, content)
+			}
+		})
+	}
+}

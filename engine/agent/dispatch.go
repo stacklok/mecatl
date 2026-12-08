@@ -2170,6 +2170,13 @@ func (e *Engine) timeExecute(ctx context.Context, r *Run, sess *session.Session,
 		// after a mid-session mode change records the mode it was created under.
 		ctx = withSessionMode(ctx, sess.Mode)
 	}
+	if _, search := t.(*tool.Search); search && r.advertisedTools != nil {
+		advertised := r.advertisedTools
+		ctx = tool.WithToolSearchScope(ctx, func(name string) bool {
+			_, ok := advertised[name]
+			return ok
+		})
+	}
 	if _, asks := t.(scheduleSetupAsking); asks {
 		if asker := e.scheduleSetupAskerFor(r, sess, turnIdx, c); asker != nil {
 			ctx = withScheduleSetupAsker(ctx, asker)
