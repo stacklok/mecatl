@@ -1,6 +1,6 @@
 # Tracked tagged digests are updated by Renovate's native Dockerfile manager.
 ARG GO_IMAGE=docker.io/library/golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-ARG RUNTIME_IMAGE=ghcr.io/stacklok/brood-box/base:latest@sha256:1f94dd2b56a56870b2e0c696d26e7bf4b17bb1bbef052750e305d82f26c29a26
+ARG RUNTIME_IMAGE=ghcr.io/stacklok/brood-box/base:latest@sha256:c012c1bee4e1728290f4ab53cb8b6ab736eef077017d983f91e8c9da7f70cc2b
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS
 ARG TARGETARCH
