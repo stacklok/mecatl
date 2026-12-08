@@ -4241,11 +4241,33 @@ func leaseOwnerIdentity() string {
 	return fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(n[:]))
 }
 
-// newK8sClientset builds a Kubernetes clientset for the k8s session lease,
-// preferring in-cluster config (the multi-replica deployment target) and falling
-// back to the default kubeconfig loading rules (KUBECONFIG / ~/.kube/config) for
-// out-of-cluster operation.
+// Client-side rate limits for the session-lease clientset. Every run creates a
+// Lease when it starts, renews it each LeaseTTL/3 (10s by default), and releases
+// it when it ends, and the limiter fails a call whose wait would pass the
+// caller's deadline with "acquire session lease". client-go's defaults (5 QPS,
+// burst 10) therefore fail runs beyond about 20 concurrent starts. The burst
+// lets a full per-replica session registry (1024 live sessions) acquire at
+// once, and the rate covers acquire and release churn on top of renewals. The
+// API server's priority and fairness still protects it on the server side.
+const (
+	k8sLeaseClientQPS   = 1000
+	k8sLeaseClientBurst = 2000
+)
+
+// newK8sClientset builds a Kubernetes clientset for the k8s session lease.
 func newK8sClientset() (kubernetes.Interface, error) {
+	restCfg, err := k8sLeaseRESTConfig()
+	if err != nil {
+		return nil, err
+	}
+	return kubernetes.NewForConfig(restCfg)
+}
+
+// k8sLeaseRESTConfig loads the session-lease REST config, preferring in-cluster
+// config (the multi-replica deployment target) and falling back to the default
+// kubeconfig loading rules (KUBECONFIG / ~/.kube/config) for out-of-cluster
+// operation, then applies the session-lease client rate limits.
+func k8sLeaseRESTConfig() (*rest.Config, error) {
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
 		restCfg, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
@@ -4256,7 +4278,9 @@ func newK8sClientset() (kubernetes.Interface, error) {
 			return nil, fmt.Errorf("load kubeconfig (no in-cluster config): %w", err)
 		}
 	}
-	return kubernetes.NewForConfig(restCfg)
+	restCfg.QPS = k8sLeaseClientQPS
+	restCfg.Burst = k8sLeaseClientBurst
+	return restCfg, nil
 }
 
 // buildDeliveryQueue constructs the DURABLE per-session pending-delivery queue
