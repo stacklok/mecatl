@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -15,7 +16,13 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
+	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/governance"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -125,5 +132,190 @@ func TestSessionModelSwitchFeatureAdvertisedOnlyWithEngineFactory(t *testing.T) 
 	}
 	if slices.Contains(info.GetFeatures(), server.FeatureSessionModelSwitch) {
 		t.Fatalf("features = %v, session_model_switch advertised without a per-session engine factory", info.GetFeatures())
+	}
+}
+
+// setModelHTTP posts body to /v1/sessions/{id}/model on a handler over svc and
+// returns the status code and decoded JSON body.
+func setModelHTTP(t *testing.T, svc *server.Service, id session.SessionID, body string) (int, map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	server.NewHTTPHandler(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sessions/"+string(id)+"/model", strings.NewReader(body)))
+	var out map[string]any
+	_ = json.NewDecoder(rec.Body).Decode(&out)
+	return rec.Code, out
+}
+
+// TestSetModelRunningIsFailedPreconditionOnBothTransports maps the running
+// refusal: FAILED_PRECONDITION over gRPC and 412 over HTTP, with the stored
+// model unchanged.
+func TestSetModelRunningIsFailedPreconditionOnBothTransports(t *testing.T) {
+	ctx := context.Background()
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
+	blocking := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		eng := agent.NewEngine(agent.Deps{
+			LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
+				once.Do(func() { close(entered) })
+				<-release
+			})}, mockllm.TextTurn("late")),
+			Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: sel.ModelID,
+		})
+		return server.SessionEngineResult{Engine: eng, ModelID: sel.ModelID, ProviderID: "openai", BuiltForMode: mode, Close: func() error { return nil }}, nil
+	}
+	svc := modeServiceOverStore(t, memstore.New(), blocking, nil)
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	run, err := svc.StartRun(ctx, sess.ID, "go")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	<-entered
+	_, grpcErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ModelId: strp("gpt-5-mini")})
+	httpCode, _ := setModelHTTP(t, svc, sess.ID, `{"model_id":"gpt-5-mini"}`)
+	close(release)
+	_ = drainServerRun(run)
+	svc.FinishRun(sess.ID, run)
+	if status.Code(grpcErr) != codes.FailedPrecondition {
+		t.Fatalf("gRPC SetModel mid-turn = %v, want FailedPrecondition", grpcErr)
+	}
+	if httpCode != http.StatusPreconditionFailed {
+		t.Fatalf("HTTP SetModel mid-turn status = %d, want 412", httpCode)
+	}
+	if got := mustLoad(t, svc, sess.ID); got.ModelID != "gpt-5" {
+		t.Fatalf("a refused switch saved model %q", got.ModelID)
+	}
+}
+
+// TestSetModelEmptyEffortClearsOnBothTransports proves that reasoning_effort ""
+// is a value, not an absence: it survives proto3 optional on the wire and JSON
+// omitempty on a pointer, and clears the effort to unset, with neither
+// model_id nor anything else in the request.
+func TestSetModelEmptyEffortClearsOnBothTransports(t *testing.T) {
+	ctx := context.Background()
+	svc := modelSwitchService(t, memstore.New(), &modelSwitchProbe{})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	relow := func() {
+		t.Helper()
+		if _, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ReasoningEffort: strp("low")}); err != nil {
+			t.Fatalf("SetModel(low): %v", err)
+		}
+		if got := mustLoad(t, svc, sess.ID); got.ReasoningEffort != "low" {
+			t.Fatalf("precondition: effort = %q, want low", got.ReasoningEffort)
+		}
+	}
+
+	relow()
+	resp, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ReasoningEffort: strp("")})
+	if err != nil {
+		t.Fatalf("gRPC SetModel(effort \"\"): %v", err)
+	}
+	if got := resp.GetSession().GetResolvedModel().GetRequestedReasoningEffort(); got != "" {
+		t.Fatalf("gRPC resolved requested effort = %q, want cleared", got)
+	}
+	if got := mustLoad(t, svc, sess.ID); got.ReasoningEffort != "" || got.ModelID != "gpt-5" {
+		t.Fatalf("after the gRPC clear: effort %q model %q, want unset on gpt-5", got.ReasoningEffort, got.ModelID)
+	}
+
+	relow()
+	code, out := setModelHTTP(t, svc, sess.ID, `{"reasoning_effort":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("HTTP SetModel(effort \"\") status = %d: %v", code, out)
+	}
+	if got := mustLoad(t, svc, sess.ID); got.ReasoningEffort != "" || got.ModelID != "gpt-5" {
+		t.Fatalf("after the HTTP clear: effort %q model %q, want unset on gpt-5", got.ReasoningEffort, got.ModelID)
+	}
+}
+
+// TestSetModelAgentBoundIsInvalidArgumentOnBothTransports maps the agent-bound
+// refusal: INVALID_ARGUMENT over gRPC and 400 over HTTP, with the stored
+// selector unchanged and the per-session factory never asked to build.
+func TestSetModelAgentBoundIsInvalidArgumentOnBothTransports(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	store := memstore.New()
+	svc := modelSwitchServiceWith(t, store, probe, func(cfg *server.Config) {
+		cfg.AgentDefSessionEngine = func(_ context.Context, _ server.ProviderSelector, _ server.SessionProfile, mode session.PermissionMode, _ session.Limits, name string, _ []tool.Tool) (server.SessionEngineResult, error) {
+			eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "def-model"})
+			return server.SessionEngineResult{
+				AgentDefinitionName: name, Engine: eng, ProviderID: "openai", ModelID: "def-model", BuiltForMode: mode,
+				Authority: session.Authority{Provenance: "agent-def:test", CapabilitySet: governance.CapabilitySet{Tools: []string{"Read"}}, Ceiling: &governance.CapabilitySet{Tools: []string{"Read"}}},
+				Close:     func() error { return nil },
+			}, nil
+		}
+	})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	sess, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault, server.WithAgentDefinitionName("reviewer"))
+	if err != nil {
+		t.Fatalf("CreateSessionWithProfile: %v", err)
+	}
+	built := len(probe.built())
+
+	_, grpcErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ModelId: strp("gpt-5-mini")})
+	if status.Code(grpcErr) != codes.InvalidArgument {
+		t.Fatalf("gRPC SetModel on an agent-bound session = %v, want InvalidArgument", grpcErr)
+	}
+	if code, _ := setModelHTTP(t, svc, sess.ID, `{"reasoning_effort":"high"}`); code != http.StatusBadRequest {
+		t.Fatalf("HTTP SetModel on an agent-bound session status = %d, want 400", code)
+	}
+	if n := len(probe.built()) - built; n != 0 {
+		t.Fatalf("a refused switch built %d engines, want none", n)
+	}
+	if got, err := store.Load(ctx, sess.ID); err != nil || got.ModelID != sess.ModelID || got.ReasoningEffort != "" {
+		t.Fatalf("stored session = %+v (%v), want the selector unchanged", got, err)
+	}
+}
+
+// TestSetModelResponseDescribesTheNewModel proves the SetModel response carries
+// the capabilities of the model it switched to, not the old one's: on both
+// transports session_capabilities.image follows the new model.
+func TestSetModelResponseDescribesTheNewModel(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	svc := modelSwitchServiceWith(t, memstore.New(), probe, func(cfg *server.Config) {
+		inner := probe.factory()
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			res, err := inner(ctx, sel, specs, profile, workspace, mode)
+			res.Capabilities = port.ProviderCapabilities{Image: sel.ModelID == "gpt-5-mini"}
+			return res, err
+		}
+	})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	snap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil || snap.GetSession().GetSessionCapabilities().GetImage() {
+		t.Fatalf("precondition: gpt-5 session image capability = %v (%v), want false", snap.GetSession().GetSessionCapabilities().GetImage(), err)
+	}
+
+	resp, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ModelId: strp("gpt-5-mini")})
+	if err != nil {
+		t.Fatalf("gRPC SetModel: %v", err)
+	}
+	if !resp.GetSession().GetSessionCapabilities().GetImage() {
+		t.Fatalf("gRPC session_capabilities = %v, want image true for gpt-5-mini", resp.GetSession().GetSessionCapabilities())
+	}
+
+	if _, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("gpt-5")}); err != nil {
+		t.Fatalf("SetModel back: %v", err)
+	}
+	code, out := setModelHTTP(t, svc, sess.ID, `{"model_id":"gpt-5-mini"}`)
+	caps, _ := out["session_capabilities"].(map[string]any)
+	if code != http.StatusOK || caps["image"] != true {
+		t.Fatalf("HTTP status %d session_capabilities = %v, want image true for gpt-5-mini", code, out["session_capabilities"])
 	}
 }
