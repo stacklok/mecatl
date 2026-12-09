@@ -124,7 +124,9 @@ func (h *HarnessServer) CreateSession(ctx context.Context, req *mecatlv1.CreateS
 	// ∩ adapter for THIS session's provider+model), which may differ from the
 	// server-wide capabilities when a non-default selector was supplied. Both read
 	// the composition's single source, so they cannot disagree.
-	scaps := h.svc.SessionCapabilities(sess.ID)
+	// The snapshot-aware read keeps the echo exact even if this replica has
+	// already released an engine it does not own (session_engine_reclaim.go).
+	scaps := h.svc.sessionCapabilitiesFor(sess)
 	// resolved_model echoes the EFFECTIVE provider+model THIS session resolved to,
 	// read from the composition single source (Service.ResolvedModel) — NEVER from
 	// req.GetModelId(), which is empty for a default session and ambiguous for a
