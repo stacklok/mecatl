@@ -187,3 +187,23 @@ func TestApplyDeploymentDefaultTargetModelKeepsProviderOverDefaultModelAlias(t *
 		t.Fatalf("resolved (model=%q default=%q), want (model-deep, model-fast)", got.Model, got.DefaultModel)
 	}
 }
+
+func TestApplyDeploymentDefaultTargetConcreteModelKeepsDefaultAliasProvider(t *testing.T) {
+	for _, model := range []string{"gpt-concrete", "plain"} {
+		cfg := Config{
+			Model:        model,
+			DefaultModel: "fast",
+			ModelAliasTargets: ModelAliases{
+				"plain": {Model: "gpt-plain"},
+				"fast":  {ProviderID: "openai", Model: "model-fast"},
+			},
+		}
+		got, err := applyDeploymentDefaultTarget(cfg)
+		if err != nil {
+			t.Fatalf("%s: applyDeploymentDefaultTarget: %v", model, err)
+		}
+		if got.DefaultProvider != "openai" {
+			t.Fatalf("%s: DefaultProvider = %q, want the --default-model alias provider openai", model, got.DefaultProvider)
+		}
+	}
+}

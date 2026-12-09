@@ -23,13 +23,14 @@ func lookupConfiguredAliasTarget(cfg Config, selector string) (ModelTarget, bool
 func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 	// An explicit --model alias wins the effort and the provider; the --default-model
 	// alias below still resolves to a concrete id so validation sees a real model.
-	modelWins := false
+	modelWins, modelProviderSet := false, false
 	if modelSel := strings.TrimSpace(cfg.Model); modelSel != "" {
 		modelWins = true
 		if target, ok := lookupConfiguredAliasTarget(cfg, modelSel); ok && strings.TrimSpace(target.Model) != "" {
 			cfg.Model = strings.TrimSpace(target.Model)
 			if target.ProviderID != "" && !cfg.DefaultProviderFlagSet {
 				cfg.DefaultProvider = strings.TrimSpace(target.ProviderID)
+				modelProviderSet = true
 			}
 			cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 		}
@@ -49,9 +50,9 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 		return cfg, fmt.Errorf("default model %q means inherit", selector)
 	}
 	if target.ProviderID != "" {
-		// An explicit --model keeps the provider it selected; only the default
-		// model id (and its validation exemption) follows the --default-model alias.
-		if !modelWins {
+		// A provider chosen by the --model alias stays; otherwise the --default-model
+		// alias provider applies as before. The default model id always follows the alias.
+		if !modelProviderSet {
 			cfg.DefaultProvider = target.ProviderID
 		}
 		cfg.defaultModelFromAlias = true
