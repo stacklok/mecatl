@@ -179,3 +179,14 @@ type StreamProgressError interface {
 	error
 	StreamProgress() session.StreamProgress
 }
+
+// ContentRejectionError reports that the provider, or the adapter while encoding
+// the request, rejected the request content itself, as opposed to credentials,
+// the model, capacity, or context length. On a permanent failure before any
+// output, the engine then withholds the failed turn's media from later requests.
+// The method uses only primitive types so independently versioned provider
+// modules can implement it.
+type ContentRejectionError interface {
+	error
+	ContentRejected() bool
+}

@@ -400,10 +400,14 @@ func deMediaMessages(msgs []session.Message) []session.Message {
 // mediaPlaceholder renders a single media Part as a compact text note for the
 // summariser: kind, mime type, and approximate inline size (or a url marker).
 func mediaPlaceholder(p session.Content) string {
+	return "[" + mediaDescription(p) + "]"
+}
+
+func mediaDescription(p session.Content) string {
 	if p.URL != "" {
-		return fmt.Sprintf("[%s: %s, url]", p.Kind, p.MIMEType)
+		return fmt.Sprintf("%s: %s, url", p.Kind, p.MIMEType)
 	}
-	return fmt.Sprintf("[%s: %s, %dKB]", p.Kind, p.MIMEType, (len(p.Data)+1023)/1024)
+	return fmt.Sprintf("%s: %s, %dKB", p.Kind, p.MIMEType, (len(p.Data)+1023)/1024)
 }
 
 // preservedHead returns the leading system messages plus the first GENUINE user

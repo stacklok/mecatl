@@ -850,3 +850,40 @@ func TestFoldMultiRunFailureMetadataIsLastRun(t *testing.T) {
 		t.Fatalf("FailureMetadata = %+v, want %+v", got, want)
 	}
 }
+
+func TestFoldParityForContentRejection(t *testing.T) {
+	image := []session.Content{{Kind: session.MediaImage, MIMEType: "image/png", Data: []byte("png")}}
+	live := session.New("s1", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	if err := live.RecordUserPromptWithParts("look", image, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.BeginTurn(); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Fail(); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.RecordFailureMetadata(session.RetryMetadata{Disposition: session.RetryDispositionPermanent, Progress: session.StreamProgressPrecommit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.RecordLastError("400 bad request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.WithholdRejectedMedia(); err != nil {
+		t.Fatal(err)
+	}
+
+	evs := []session.Event{
+		{Type: session.EvUserPrompt, UserPrompt: &session.UserPromptPayload{Text: "look", Parts: image}},
+		{Type: session.EvTurnStart},
+		{Type: session.EvResult, Result: &session.ResultPayload{Stop: session.StopError, Error: "400 bad request", Disposition: session.RetryDispositionPermanent, Progress: session.StreamProgressPrecommit, ContentRejected: true}},
+	}
+	folded, err := eventsource.Fold(meta(), seq(evs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRetryParity(t, live, folded)
+	if !folded.Conversation.Messages[0].MediaWithheld {
+		t.Fatal("folded message is not marked withheld")
+	}
+}

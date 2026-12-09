@@ -912,6 +912,19 @@ func (s *Session) RecordFailureMetadata(metadata RetryMetadata) error {
 	return nil
 }
 
+// WithholdRejectedMedia applies WithholdRejectedMedia to the conversation; only a
+// failed session may withhold media.
+func (s *Session) WithholdRejectedMedia() (bool, error) {
+	if s.State != StateFailed {
+		return false, fmt.Errorf("%w: WithholdRejectedMedia from %q", ErrIllegalTransition, s.State)
+	}
+	msgs, changed := WithholdRejectedMedia(s.Conversation.Messages)
+	if changed {
+		s.Conversation.Messages = msgs
+	}
+	return changed, nil
+}
+
 // FailureMetadata returns typed terminal facts only while the session is failed.
 func (s *Session) FailureMetadata() RetryMetadata {
 	if s.State != StateFailed {
