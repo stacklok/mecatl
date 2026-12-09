@@ -1437,7 +1437,7 @@ func (e *Engine) ResumeApprovalWith(ctx context.Context, sess *session.Session, 
 			err := fmt.Errorf("%w: unknown approval verdict %d", ErrApprovalGrantIneligible, verdict)
 			e.emit(r, session.Event{Type: session.EvSessionInit})
 			r.setOutcome(RunOutcomeCompleted)
-			e.emitResult(r, sess, session.StopError, "", session.Usage{}, err.Error(), session.RetryDispositionPermanent, session.StreamProgressUnknown)
+			e.emitResult(r, sess, session.StopError, "", session.Usage{}, err.Error(), session.RetryDispositionPermanent, session.StreamProgressUnknown, false)
 			return
 		}
 		if !e.prepareRunEnvironment(ctx, r, sess, env) {
@@ -3337,12 +3337,56 @@ func warnInstructionReplacement(r *Run, warn func(string)) {
 }
 
 func requestMessages(fragments, persisted []session.Message) []session.Message {
+	persisted = projectWithheldMedia(persisted)
 	if len(fragments) == 0 {
 		return persisted
 	}
 	msgs := make([]session.Message, 0, len(fragments)+len(persisted))
 	msgs = append(msgs, fragments...)
 	return append(msgs, persisted...)
+}
+
+func projectWithheldMedia(msgs []session.Message) []session.Message {
+	var out []session.Message
+	for i, m := range msgs {
+		if !m.MediaWithheld {
+			continue
+		}
+		if out == nil {
+			out = session.CloneMessages(msgs)
+		}
+		if len(m.Parts) > 0 {
+			m.Text = appendMediaPlaceholders(m.Text, m.Parts)
+			m.Parts = nil
+		}
+		if m.ToolResult != nil && len(m.ToolResult.Parts) > 0 {
+			// CloneMessages is shallow; copy the result so the saved one keeps its parts.
+			result := *m.ToolResult
+			result.Content = appendMediaPlaceholders(result.Content, result.Parts)
+			result.Parts = nil
+			m.ToolResult = &result
+		}
+		out[i] = m
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
+}
+
+func appendMediaPlaceholders(text string, parts []session.Content) string {
+	var b strings.Builder
+	b.WriteString(text)
+	for _, p := range parts {
+		if p.Kind != session.MediaImage && p.Kind != session.MediaAudio {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("[" + mediaDescription(p) + ", omitted: the provider rejected it]")
+	}
+	return b.String()
 }
 
 func (e *Engine) refreshOperatorProfile(ctx context.Context, r *Run, cfg *prompt.Config) {
@@ -3788,7 +3832,7 @@ func (e *Engine) deferFailedStepRetry(ctx context.Context, r *Run, sess *session
 	r.closeAuxiliaryUsageOwnershipAndDrain(sess)
 	e.fireStop(ctx, r, sess, reason)
 	r.setOutcome(RunOutcomeCompleted)
-	e.emitResult(r, sess, reason, text, usage, "", session.RetryDispositionUnknown, session.StreamProgressUnknown)
+	e.emitResult(r, sess, reason, text, usage, "", session.RetryDispositionUnknown, session.StreamProgressUnknown, false)
 	e.save(ctx, r, sess)
 }
 
@@ -3804,12 +3848,19 @@ func (e *Engine) terminate(ctx context.Context, r *Run, sess *session.Session, r
 	e.closeSteerDrained(ctx, r, sess)
 	e.drainChildren(ctx, r)
 	r.closeAuxiliaryUsageOwnershipAndDrain(sess)
+	var rejected bool
 	switch reason {
 	case session.StopCancelled:
 		_ = sess.Cancel()
 	case session.StopError:
 		_ = sess.Fail()
 		_ = sess.RecordFailureMetadata(session.RetryMetadata{Disposition: disposition, Progress: progress})
+		permanent := disposition == session.RetryDispositionPermanent
+		beforeOutput := progress != session.StreamProgressVisible && progress != session.StreamProgressComplete
+		rejected = permanent && beforeOutput && contentRejected(cause)
+		if rejected {
+			_, _ = sess.WithholdRejectedMedia()
+		}
 	default:
 		if !sess.State.IsTerminal() {
 			_ = sess.Stop(reason)
@@ -3821,8 +3872,13 @@ func (e *Engine) terminate(ctx context.Context, r *Run, sess *session.Session, r
 	}
 	e.fireStop(ctx, r, sess, reason)
 	r.setOutcome(RunOutcomeCompleted)
-	e.emitResult(r, sess, reason, text, usage, errMsg, disposition, progress)
+	e.emitResult(r, sess, reason, text, usage, errMsg, disposition, progress, rejected)
 	e.save(ctx, r, sess)
+}
+
+func contentRejected(err error) bool {
+	var rejection port.ContentRejectionError
+	return errors.As(err, &rejection) && rejection.ContentRejected()
 }
 
 // planApprovalTerminal is the shared plan-approval termination check the loop runs
@@ -3891,7 +3947,7 @@ func (e *Engine) terminateComplete(ctx context.Context, r *Run, sess *session.Se
 	// terminateComplete has no Go error to classify (the provider relays a stop
 	// CHUNK, not an error), so the permanence bit is always false here — honest
 	// fail-open. Only the error terminate() path carries a real classified cause.
-	e.emitResult(r, sess, reason, text, usage, errMsg, session.RetryDispositionUnknown, session.StreamProgressComplete)
+	e.emitResult(r, sess, reason, text, usage, errMsg, session.RetryDispositionUnknown, session.StreamProgressComplete, false)
 }
 
 type auxiliaryUsageObserver interface {
@@ -4020,16 +4076,17 @@ func sanitizeStopDetail(detail string) string {
 
 // emitResult publishes the single terminal result Event. errMsg carries the
 // failure detail on an error termination (empty for success/limit/cancel).
-func (e *Engine) emitResult(r *Run, _ *session.Session, reason session.StopReason, text string, usage session.Usage, errMsg string, disposition session.RetryDisposition, progress session.StreamProgress) {
+func (e *Engine) emitResult(r *Run, _ *session.Session, reason session.StopReason, text string, usage session.Usage, errMsg string, disposition session.RetryDisposition, progress session.StreamProgress, rejected bool) {
 	e.emit(r, session.Event{
 		Type: session.EvResult,
 		Result: &session.ResultPayload{
-			Stop:        reason,
-			Text:        text,
-			Usage:       usage,
-			Error:       errMsg,
-			Disposition: disposition,
-			Progress:    progress,
+			Stop:            reason,
+			Text:            text,
+			Usage:           usage,
+			Error:           errMsg,
+			Disposition:     disposition,
+			Progress:        progress,
+			ContentRejected: rejected,
 		},
 	})
 }

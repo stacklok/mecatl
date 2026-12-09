@@ -181,15 +181,30 @@ func userContent(m session.Message) ([]oai.ChatCompletionContentPartUnionParam, 
 		case session.MediaAudio:
 			part, err := audioContentPart(p)
 			if err != nil {
-				return nil, err
+				return nil, &mediaEncodingError{err}
 			}
 			parts = append(parts, part)
 		default:
-			return nil, fmt.Errorf("openaichat: unsupported media kind %q", p.Kind)
+			return nil, &mediaEncodingError{fmt.Errorf("openaichat: unsupported media kind %q", p.Kind)}
 		}
 	}
 	return parts, nil
 }
+
+// mediaEncodingError is a media part the Chat Completions wire can't carry; it
+// fails the same way on every attempt.
+type mediaEncodingError struct{ err error }
+
+func (e *mediaEncodingError) Error() string { return e.err.Error() }
+func (e *mediaEncodingError) Unwrap() error { return e.err }
+
+// RetryDisposition implements port.RetryDispositionError.
+func (*mediaEncodingError) RetryDisposition() session.RetryDisposition {
+	return session.RetryDispositionPermanent
+}
+
+// ContentRejected implements port.ContentRejectionError.
+func (*mediaEncodingError) ContentRejected() bool { return true }
 
 // audioContentPart maps an audio Part to an input_audio part. input_audio carries
 // only inline wav or mp3 data, so URL-sourced parts and other formats are refused.

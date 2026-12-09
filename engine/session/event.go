@@ -576,6 +576,9 @@ type ResultPayload struct {
 	Disposition RetryDisposition
 	// Progress records how far the terminal model stream advanced semantically.
 	Progress StreamProgress
+	// ContentRejected records that the failure rejected the request content, so
+	// the failed turn's media was withheld (see WithholdRejectedMedia).
+	ContentRejected bool
 }
 
 // RequestManifestPayload is a content-free description of the exact neutral
