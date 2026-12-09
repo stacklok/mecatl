@@ -26,6 +26,9 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 	modelWins, modelProviderSet := false, false
 	if modelSel := strings.TrimSpace(cfg.Model); modelSel != "" {
 		modelWins = true
+		// An explicit --default-provider is the operator's provider for --model too, so the
+		// --default-model alias must not replace it.
+		modelProviderSet = cfg.DefaultProviderFlagSet
 		if target, ok := lookupConfiguredAliasTarget(cfg, modelSel); ok && strings.TrimSpace(target.Model) != "" {
 			cfg.Model = strings.TrimSpace(target.Model)
 			if target.ProviderID != "" && !cfg.DefaultProviderFlagSet {

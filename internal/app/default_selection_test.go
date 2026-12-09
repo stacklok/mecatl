@@ -188,6 +188,31 @@ func TestApplyDeploymentDefaultTargetModelKeepsProviderOverDefaultModelAlias(t *
 	}
 }
 
+func TestApplyDeploymentDefaultTargetExplicitProviderFlagKeepsProviderOverDefaultModelAlias(t *testing.T) {
+	for _, model := range []string{"deep", "gpt-concrete"} {
+		cfg := Config{
+			Model:                  model,
+			DefaultModel:           "fast",
+			DefaultProvider:        "anthropic",
+			DefaultProviderFlagSet: true,
+			ModelAliasTargets: ModelAliases{
+				"deep": {ProviderID: "openai", Model: "model-deep"},
+				"fast": {ProviderID: "openai", Model: "model-fast"},
+			},
+		}
+		got, err := applyDeploymentDefaultTarget(cfg)
+		if err != nil {
+			t.Fatalf("applyDeploymentDefaultTarget(%q): %v", model, err)
+		}
+		if got.DefaultProvider != "anthropic" {
+			t.Fatalf("--model %q: DefaultProvider = %q, want the explicit --default-provider anthropic", model, got.DefaultProvider)
+		}
+		if got.DefaultModel != "model-fast" {
+			t.Fatalf("--model %q: DefaultModel = %q, want model-fast", model, got.DefaultModel)
+		}
+	}
+}
+
 func TestApplyDeploymentDefaultTargetConcreteModelKeepsDefaultAliasProvider(t *testing.T) {
 	for _, model := range []string{"gpt-concrete", "plain"} {
 		cfg := Config{
