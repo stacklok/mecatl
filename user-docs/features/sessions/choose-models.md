@@ -28,24 +28,32 @@ When the connected server advertises model selection, type `/models` in
 `mecatui`. Filter the server's inventory and use the keyboard or a primary click
 on a visible model row to move the selection. The mouse wheel scrolls the
 viewport while the selection remains pinned. Press **Enter** to switch to the
-selected model. The picker warns that the choice creates a peer session and
-carries over the visible conversation. Replaying a long history may be costly.
-The existing session's provider and base model do not change.
+selected model.
 
-A switch across providers keeps the visible conversation but drops provider-
-private replay state, such as reasoning state that the new provider cannot
-understand. The new session's provider, model, and capabilities are reported by
-the server.
+When the model belongs to the session's own provider and the server advertises
+`session_model_switch`, the server changes the model of the same session
+between turns. The session keeps its ID, conversation, usage counters, and
+broker session, so the session list gains no duplicate and protected MCP
+enrollment stays in place. The next prompt runs on the new model with the full
+history. The server refuses the change while the session is running or awaiting
+an approval, and for a model it does not list; the session then stays as it was.
 
-When broker OAuth is enabled, this peer is also a new broker session. Protected
-MCP enrollment is session-scoped, so switching models may require enrolling the
+A switch across providers, or against a server without that feature, creates a
+peer session that carries over the visible conversation. Replaying a long
+history may be costly, and the old session stays in the session list. A switch
+across providers keeps the visible conversation but drops provider-private
+replay state, such as reasoning state that the new provider cannot understand.
+The new session's provider, model, and capabilities are reported by the server.
+When broker OAuth is enabled, the peer is also a new broker session. Protected
+MCP enrollment is session-scoped, so switching may require enrolling the
 protected backends again; authorization is not silently copied from the old
 session.
 
-Type `/effort` to choose a reasoning-effort tier. `mecatui` applies a changed
-tier by creating a peer session with the same provider, model, and conversation.
-The picker is available only when the connected server advertises the relevant
-capability.
+Type `/effort` to choose a reasoning-effort tier. The tier is a change within
+the session's own provider, so `mecatui` applies it to the same session when the
+server advertises `session_model_switch`, and otherwise creates a peer session
+with the same provider, model, and conversation. The picker is available only
+when the connected server advertises the relevant capability.
 
 `mecatui` model choices are server-backed. In embedded mode, the local server's
 configuration and credentials determine the inventory. In `connect` mode, the

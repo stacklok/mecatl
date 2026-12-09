@@ -40,6 +40,7 @@ the bidi Converse stream that drives one agent run.
 | **RPC:** `GetGuardrailReviewDetail`<br />**Request:** `GetGuardrailReviewDetailRequest`<br />**Response:** `GetGuardrailReviewDetailResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No |  |
 | **RPC:** `GetSessionTranscript`<br />**Request:** `GetSessionTranscriptRequest`<br />**Response:** `GetSessionTranscriptResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="GetSessionTranscript">GetSessionTranscript returns the authoritative, snapshot-derived human transcript for one owned session. It is read-only and does not use EventLog.</GrpcDescription> |
 | **RPC:** `SetMode`<br />**Request:** `SetModeRequest`<br />**Response:** `SetModeResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetMode">SetMode changes an existing session&#39;s permission posture. The session aggregate remains authoritative: a mid-turn change is rejected with InvalidArgument, so clients that want &#34;next prompt&#34; semantics must defer and retry once idle. One exception, advertised by the refused_mode_recovery feature: for a stored session awaiting an approval in a mode the server no longer admits, a change to an admitted, strictly lower mode cancels the pending turn without running it and applies the mode.</GrpcDescription> |
+| **RPC:** `SetModel`<br />**Request:** `SetModelRequest`<br />**Response:** `SetModelResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetModel">SetModel changes an idle session&#39;s model and/or reasoning effort in place, on the session&#39;s own provider. The new engine is built before anything is saved, so a failed call changes nothing. The session keeps its id, incarnation, history, counters, usage and owner. A provider change still uses ForkSession. Advertised by the session_model_switch feature; a client that does not see it forks as before.</GrpcDescription> |
 | **RPC:** `CloseSession`<br />**Request:** `CloseSessionRequest`<br />**Response:** `CloseSessionResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="CloseSession">CloseSession ends a session and releases its server-side resources (learned permission rules, bound placement, and any per-session engine). Idempotent: closing an unknown or already-closed session via the wire returns NotFound only for a never-created id; an already-released session succeeds.</GrpcDescription> |
 | **RPC:** `RenameSession`<br />**Request:** `RenameSessionRequest`<br />**Response:** `RenameSessionResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="RenameSession">RenameSession explicitly replaces an idle main session&#39;s title.</GrpcDescription> |
 | **RPC:** `DeleteSession`<br />**Request:** `DeleteSessionRequest`<br />**Response:** `DeleteSessionResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="DeleteSession">DeleteSession physically removes an idle main session and its sidecars.</GrpcDescription> |
@@ -3275,6 +3276,37 @@ SetModeRequest changes a session&#39;s permission posture.
 #### `mecatl.v1.SetModeResponse`
 
 SetModeResponse wraps the updated session snapshot returned by SetMode.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session` | `Session` |  |  | session is the updated session snapshot. |
+
+
+
+
+#### `mecatl.v1.SetModelRequest`
+
+SetModelRequest changes a session&#39;s model and/or reasoning effort in place.
+At least one of model_id and reasoning_effort must be set.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session_id` | `string` |  |  | session_id is the session to update. |
+| `provider_id` | `string` | optional |  | provider_id, when set, must equal the session&#39;s provider. It lets a client that picked a (provider_id, model_id) pair from ListModels fail clearly instead of switching provider by accident. |
+| `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. |
+| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort; &#34;&#34; sets it back to unset, so the operator and provider defaults apply. |
+
+
+
+
+#### `mecatl.v1.SetModelResponse`
+
+SetModelResponse returns the updated session, as SetModeResponse does for
+SetMode. Its resolved_model and session_capabilities describe the new model.
+Failures use the status codes of SetMode, with FAILED_PRECONDITION for a
+session that is running, awaiting or authorizing, and INVALID_ARGUMENT for a
+different provider, an unknown model, an agent-bound session, or neither
+model_id nor reasoning_effort set.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|

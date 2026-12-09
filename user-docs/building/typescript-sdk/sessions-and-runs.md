@@ -112,6 +112,19 @@ Both methods return the resulting snapshot. The SDK also refreshes the session's
 media gates from that snapshot, which matters when a mode change selects a
 different model.
 
+Change the model or reasoning effort of an idle session in place with
+`setModel()`. The session keeps its identity, history, and usage, and the
+returned snapshot describes the new model:
+
+```ts
+const switched = await session.setModel({ modelId: 'gpt-5-mini', reasoningEffort: 'high' });
+```
+
+The model must belong to the session's own provider; switching provider needs a
+fork through `client.sessions.fork()`. Check for
+`ServerFeature.SessionModelSwitch` in `client.server.compatibility()` first, and
+fork when the server does not advertise it.
+
 Request one manual compaction pass with `session.compact()`. It returns `true`
 when the server reduced the model-visible history and `false` when no reduction
 was needed. The server decides whether a session is eligible for each mutation.

@@ -163,6 +163,16 @@ MCP broker attachment. Creation holds the source's mutation lease, and a failure
 the source untouched, with one exception: clearing a running source cancels it first, so
 a later failure publishes no successor but the source stays cancelled.
 
+`SetModel` changes an idle session's model or reasoning effort in place, on the session's
+own provider, so a same-provider switch no longer needs a successor. Like `SetMode` it
+holds run-entry and the mutation lease. It builds the engine for the new selector before
+saving, so a refusal or a failed build saves nothing, and it registers that engine before
+the save. Run entry rebuilds any engine whose built selector differs from the stored one,
+which covers a restart, a lease takeover, and a save that failed after the swap. A provider
+change, an agent-bound session, and a model absent from the provider's listed inventory are
+refused; a provider change still uses `ForkSession`. The `session_model_switch` feature
+tells clients to use it and to fork otherwise.
+
 `SetMode` is rejected mid-turn, because changing posture would race permission checks
 already in flight; clients defer it to the next prompt. The exception is a stored session
 awaiting an approval in a mode the server no longer admits: a switch to an admitted, lower
