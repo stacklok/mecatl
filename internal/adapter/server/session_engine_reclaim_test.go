@@ -31,8 +31,10 @@ func (c *reclaimClock) advance(d time.Duration) { c.ns.Add(int64(d)) }
 // session lease shared with its peers, building a per-session engine for every
 // selector session and counting how many it closes.
 type reclaimReplica struct {
-	svc    *server.Service
-	closed atomic.Int32
+	svc       *server.Service
+	closed    atomic.Int32
+	onClose   atomic.Int32
+	onRelease atomic.Int32
 }
 
 const reclaimIdle = time.Minute
@@ -63,6 +65,8 @@ func newReclaimReplica(t *testing.T, store port.SessionStore, lease port.Session
 		SessionEngine:            factory,
 		MaxSessionEngines:        maxEngines,
 		SessionEngineIdleTimeout: reclaimIdle,
+		OnCloseSession:           func(session.SessionID) { r.onClose.Add(1) },
+		OnReleaseSession:         func(session.SessionID) { r.onRelease.Add(1) },
 		SessionLease:             lease,
 		LeaseOwner:               owner,
 		LeaseTTL:                 time.Minute,
@@ -301,5 +305,50 @@ func TestUnownedEngineReclaimConcurrent(t *testing.T) {
 	}
 	if n := c.b.svc.SessionEngineCountForTest(); n != 0 {
 		t.Fatalf("owner holds %d engines after closing every session", n)
+	}
+}
+
+// TestUnownedReleaseDoesNotRunCloseCallback: releasing an unowned engine, by
+// idleness or by a close served on a non-owner, runs OnReleaseSession and never
+// OnCloseSession, which retires per-session bindings a later rehydration on
+// this replica still needs. An explicit close on the owner still runs it.
+func TestUnownedReleaseDoesNotRunCloseCallback(t *testing.T) {
+	c := newReclaimCluster(t, 8)
+	ctx := context.Background()
+
+	idle := createOn(t, c.a)
+	turnOn(t, c.b, idle)
+	c.clock.advance(2 * reclaimIdle)
+	createOn(t, c.a) // the next registration on A sweeps the idle unowned engine
+	if c.a.svc.HasSessionEngineForTest(idle) {
+		t.Fatal("precondition: idle unowned engine should be released")
+	}
+	if got := c.a.onRelease.Load(); got != 1 {
+		t.Fatalf("OnReleaseSession calls after idle reclaim = %d, want 1", got)
+	}
+	if got := c.a.onClose.Load(); got != 0 {
+		t.Fatalf("OnCloseSession calls after idle reclaim = %d, want 0", got)
+	}
+
+	closed := createOn(t, c.a)
+	turnOn(t, c.b, closed)
+	if err := c.a.svc.EndSession(ctx, closed); err != nil {
+		t.Fatalf("EndSession on non-owner: %v", err)
+	}
+	if got := c.a.onClose.Load(); got != 0 {
+		t.Fatalf("OnCloseSession calls after non-owner close = %d, want 0", got)
+	}
+	if got := c.a.onRelease.Load(); got != 2 {
+		t.Fatalf("OnReleaseSession calls after non-owner close = %d, want 2", got)
+	}
+
+	if err := c.b.svc.EndSession(ctx, closed); err != nil {
+		t.Fatalf("EndSession on owner: %v", err)
+	}
+	if got := c.b.onClose.Load(); got != 1 {
+		t.Fatalf("OnCloseSession calls after owner close = %d, want 1", got)
+	}
+	if got := c.b.onRelease.Load(); got != 0 {
+		t.Fatalf("OnReleaseSession calls on owner = %d, want 0", got)
 	}
 }

@@ -3033,6 +3033,14 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 				commandLister.Retire(id)
 			}
 		},
+		// Releasing an unowned session's engine is not ending it: it may
+		// rehydrate on this process later, so the command binding is not retired.
+		OnReleaseSession: func(id session.SessionID) {
+			learned.Forget(id)
+			if cfg.planApprovals != nil {
+				cfg.planApprovals.ClearPlanApprovals(id)
+			}
+		},
 		// Durable event log: the relay Appends every
 		// healthy-path event here. The jsonlstore Store doubles as the EventLog;
 		// the memstore path supplies an in-memory sibling; the gRPC-driver path

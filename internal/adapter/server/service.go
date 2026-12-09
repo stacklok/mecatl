@@ -990,6 +990,15 @@ type Config struct {
 	// nil-safe.
 	OnCloseSession func(session.SessionID)
 
+	// OnReleaseSession, when non-nil, is invoked instead of OnCloseSession when
+	// this process releases its local state for a session it does not own
+	// (idle or capacity reclaim, or a close served by a non-owner). The session
+	// stays live elsewhere and may rehydrate here later, so it must release only
+	// process-local state that rehydration rebuilds and must not retire
+	// per-session bindings that OnCloseSession retires permanently. Nil skips the
+	// callback for such releases. Optional and nil-safe.
+	OnReleaseSession func(session.SessionID)
+
 	// EventLog durably records the relay-side event projection per session.
 	// Relays observe every event, including the
 	// drain-to-discard tail, while their run-scoped recorders coalesce streaming
@@ -3905,8 +3914,14 @@ func (s *Service) releaseSessionLocal(id session.SessionID, unowned func() bool)
 	// Release composition-owned session-scoped state first (e.g. the per-session
 	// learned permission rules) so it never outlives the session, even if the
 	// per-session engine teardown below is a no-op for this id.
-	if s.cfg.OnCloseSession != nil {
-		s.cfg.OnCloseSession(id)
+	if unowned == nil {
+		if s.cfg.OnCloseSession != nil {
+			s.cfg.OnCloseSession(id)
+		}
+	} else if s.cfg.OnReleaseSession != nil {
+		// Reclaiming an unowned session is not ending it: OnCloseSession would
+		// retire state a later rehydration here still needs.
+		s.cfg.OnReleaseSession(id)
 	}
 	s.mu.Lock()
 	expiry := s.authorizationExpiry[id]
