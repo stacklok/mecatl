@@ -594,7 +594,8 @@ returns a connect link for that server's provider only:
 `<AS2_ISSUER>/oauth/connect?provider=<PROVIDER>`. Opening it signs the user in
 at the company IdP, with no consent page, and asks them to approve that one
 provider; the last page says whether it connected. Once the user has connected,
-refreshing the session's MCP tools (`/mcp-refresh` in `mecatui`) replaces
+refreshing the session's MCP tools (`/mcp-refresh` in `mecatui`; a new session
+or `/clear` refreshes them on its own) replaces
 `sign_in` with the server's tools. A call to a tool the gateway no longer offers
 the user fails without reaching the server. The gateway reserves the name
 `sign_in` on every listed server, so a server's own tool of that name isn't

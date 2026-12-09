@@ -562,9 +562,10 @@ func (m Model) finishStartupResume() (tea.Model, tea.Cmd) {
 	// A prompt held for another session's enrollment is never sent to this one.
 	m.releaseHeldEnrollmentPrompt()
 	if m.workspaceEnrollmentActive() {
-		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "protected tools missing? run /mcp-refresh to connect workspace services"
-		return m, cmd
+		// A resumed session: decide from the server's status, never by a blind
+		// connect (it would reset a completed enrollment).
+		mm, enrollCmd := m.beginEnrollmentAtLaunch(false)
+		return mm, tea.Batch(cmd, enrollCmd)
 	}
 	if mm, submitCmd, ok := m.startInitialPrompt(); ok {
 		return mm, tea.Batch(cmd, submitCmd)
@@ -615,10 +616,6 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	} else {
 		m.statusMsg = "connected"
 	}
-	if m.workspaceEnrollmentActive() {
-		m.enrollment = workspaceEnrollmentState{}
-		m.workspaceEnrollmentNotice = "protected tools missing? run /mcp-refresh to connect workspace services"
-	}
 	// Now that we are idle + (still) empty, the welcome splash shows: transmit the
 	// Kitty mascot if the terminal supports it (no-op otherwise). The WindowSizeMsg
 	// path also fires this, but at connect the phase was still phaseConnecting when
@@ -659,8 +656,16 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	// session via resetSession and never reaches this seam).
 	// A "/"-prefixed seed (e.g. -p /clear) is dispatched by submitPrompt's
 	// builtin dispatcher — documented behavior.
-	// InitialPrompt remains queued until the complete frozen catalogue is admitted.
-	if !m.workspaceEnrollmentActive() {
+	// InitialPrompt remains queued until the enrollment at launch ends (connected,
+	// not required, failed, declined, or unreadable), which then releases it.
+	// Every session bound here is a new broker incarnation with no completed
+	// enrollment, even when /effort or /models carried the history over, so
+	// connect is safe even when the status cannot be read.
+	if m.workspaceEnrollmentActive() {
+		mm, enrollCmd := m.beginEnrollmentAtLaunch(true)
+		m = mm
+		cmd = tea.Batch(cmd, enrollCmd)
+	} else {
 		if mm, submitCmd, ok := m.startInitialPrompt(); ok {
 			return mm, tea.Batch(cmd, submitCmd), true
 		}
@@ -766,7 +771,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			"could not switch to effort " + effortLabel(msg.sel.ReasoningEffort) + ": " + terminaltext.Sanitize(msg.err.Error()))
 		focusCmd := m.prompt.Focus()
 		m.refreshView()
-		return m, tea.Batch(focusCmd, (&m).armLiveFeed()), true
+		mm, cmd := m.releaseSeedAfterFailedSwitch(tea.Batch(focusCmd, (&m).armLiveFeed()))
+		return mm, cmd, true
 	case modelSwitchReadyMsg:
 		// The target's authoritative transcript is already complete and correlated.
 		// Only now may we discard the source projection or arm target interaction.
@@ -795,7 +801,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			"could not switch to " + terminaltext.Sanitize(msg.model) + ": " + terminaltext.Sanitize(msg.err.Error()))
 		focusCmd := m.prompt.Focus()
 		m.refreshView()
-		return m, tea.Batch(focusCmd, (&m).armLiveFeed()), true
+		mm, cmd := m.releaseSeedAfterFailedSwitch(tea.Batch(focusCmd, (&m).armLiveFeed()))
+		return mm, cmd, true
 	case workspaceRepositoryMsg:
 		if msg.owner != nil && msg.owner == m.workspaceRepository && msg.sessionID == m.sessionID && msg.owner.ctx.Err() == nil {
 			m.workspaceInGit = msg.inGit
@@ -823,6 +830,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return mm, cmd, true
 	case workspaceEnrollmentPollTickMsg:
 		mm, cmd := m.applyWorkspaceEnrollmentPollTick(msg)
+		return mm, cmd, true
+	case enrollmentLaunchStatusMsg:
+		mm, cmd := m.applyEnrollmentLaunchStatus(msg)
 		return mm, cmd, true
 	case client.MCPRefreshMsg:
 		if msg.RequestToken != m.mcpRefreshRequestToken || msg.SessionID != m.sessionID {
@@ -871,7 +881,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.phase = phaseIdle
 		m.statusMsg = m.deps.Theme.Style("errorText").Render("could not switch worktree: " + terminaltext.Sanitize(msg.err.Error()) + "; relist and try again")
 		focusCmd := m.prompt.Focus()
-		return m, focusCmd, true
+		mm, cmd := m.releaseSeedAfterFailedSwitch(focusCmd)
+		return mm, cmd, true
 	case clearSessionReadyMsg:
 		if m.clearPending == nil || m.clearPending.sourceID != msg.oldID || m.clearPending.token != msg.token || m.sessionID != msg.oldID {
 			return m, nil, true
@@ -922,7 +933,8 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.clearPending = nil
 		m.phase = phaseIdle
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(failure + "; retry /clear")
-		return m, m.prompt.Focus(), true
+		mm, cmd := m.releaseSeedAfterFailedSwitch(m.prompt.Focus())
+		return mm, cmd, true
 	case connectFallbackMsg:
 		// The connect-time create REJECTED the saved selection; the zero-selection
 		// retry succeeded (createSessionCmd's fallback leg, issue #41). The session is
@@ -1764,7 +1776,8 @@ func (m Model) settleFailedClearSource() (Model, tea.Cmd, bool) {
 	m.clearPending = nil
 	m.phase = phaseIdle
 	m.statusMsg = m.deps.Theme.Style("errorText").Render(failure + "; retry /clear")
-	return m, m.prompt.Focus(), true
+	mm, cmd := m.releaseSeedAfterFailedSwitch(m.prompt.Focus())
+	return mm, cmd, true
 }
 
 // notifyHookStop mirrors a genuine run terminal to the host's agent lifecycle
@@ -3721,6 +3734,9 @@ func (m Model) submitPrompt() (tea.Model, tea.Cmd) {
 	// Builtins are editor syntax; payload submission must not dispatch them again.
 	if mm, cmd, handled := m.dispatchBareBuiltin(m.prompt.Value()); handled {
 		return mm, cmd
+	}
+	if m.holdsTypedPrompt() && (&m).holdTypedPrompt() {
+		return m, nil
 	}
 	return m.submitPromptText(strings.TrimSpace(m.prompt.Value()))
 }

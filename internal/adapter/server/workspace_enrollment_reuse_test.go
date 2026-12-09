@@ -506,6 +506,25 @@ func TestPromptWhileEnrollmentIsPendingIsRefusedWithTheTextTheTUIMatches(t *test
 	}
 }
 
+// The TUI answers a launch connect that the server refuses because the session
+// has a run with the /mcp-refresh hint: cmd/mecatui/ui matches
+// activeRunRefusalText. This pins the text a real run is answered with.
+func TestConnectDuringARunIsRefusedWithTheTextTheTUIMatches(t *testing.T) {
+	const marker = "session has an active run"
+	f := newReuseFixture(t)
+	run, err := f.svc.StartRunContent(t.Context(), f.id, "hello", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, connectErr := f.svc.ConnectWorkspaceServices(t.Context(), f.id)
+	for range run.Events() {
+	}
+	f.svc.FinishRun(f.id, run)
+	if !errors.Is(connectErr, ErrFailedPrecondition) || !strings.Contains(connectErr.Error(), marker) {
+		t.Fatalf("connect during a run = %v, want FailedPrecondition containing %q", connectErr, marker)
+	}
+}
+
 // publish makes the broker report the connected result and hold the completed
 // catalogue of names for ref, as a real broker does once it publishes it.
 func (f *reuseFixture) publish(t *testing.T, ref brokercontract.WorkspaceEnrollmentRef, names ...string) {

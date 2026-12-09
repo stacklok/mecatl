@@ -106,7 +106,10 @@ func TestIdleSessionBrokerRefresh_Scenario3_EligibilityAndRecoveryUX(t *testing.
 }
 
 func TestBrokerMCPStatus_Scenario3_ClearSuccessorCanConnect(t *testing.T) {
-	m, _ := setupPanelModel(t)
+	m, control := setupPanelModel(t)
+	// The successor connects at launch; a connected result leaves it offering
+	// the explicit reconnect (a pending one would hide it and poll forever here).
+	control.connect = client.WorkspaceEnrollment{ID: "bundle", Status: client.WorkspaceEnrollmentConnected}
 	m.deps.Session.(*fakeConv).caps = m.caps
 	mm, clearCmd := m.runClear()
 	if clearCmd == nil {

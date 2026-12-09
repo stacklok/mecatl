@@ -81,6 +81,16 @@ func (m Model) copyActiveSelection() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// copyKeySelection is the copy key: the selection, else the connect link shown
+// for a display-less launch. A right click copies the selection only.
+func (m Model) copyKeySelection() (tea.Model, tea.Cmd) {
+	hasSelection := m.prompt.HasSelection() || (m.sel.active && !m.sel.empty())
+	if !hasSelection && m.enrollment.link != "" {
+		return m.copyEnrollmentLink()
+	}
+	return m.copyActiveSelection()
+}
+
 // clearPrompt clears only the unsent draft. Queue, steer, and run state deliberately
 // remain untouched; this action is for abandoning the current composition.
 func (m Model) clearPrompt() (tea.Model, tea.Cmd) {
@@ -104,7 +114,7 @@ func (m Model) promptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if key.Matches(msg, m.keys.CopySelection) {
-		mm, cmd := m.copyActiveSelection()
+		mm, cmd := m.copyKeySelection()
 		return mm, cmd, true
 	}
 	return m, nil, false
