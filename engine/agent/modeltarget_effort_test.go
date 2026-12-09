@@ -138,11 +138,11 @@ func TestSubagentAgentModelPassesAliasEffortToFactory(t *testing.T) {
 	reviewer := markerEngine("REVIEWER")
 	tool := NewSubagentTool(markerEngine("DEFAULT"),
 		WithSubagentStore(memstore.New()),
-		WithSubagentSelectorResolver(func(provider, model string) (ResolvedModelSelector, error) {
+		WithSubagentSelectorResolver(func(_, _ string) (ResolvedModelSelector, error) {
 			return ResolvedModelSelector{Target: ModelTarget{Model: "opus", ReasoningEffort: "max"}}, nil
 		}),
 		WithAgentEngines(map[string]*Engine{"reviewer": reviewer}, []AgentMeta{{Name: "reviewer"}}),
-		WithAgentModelEngineFactory(func(name string, target ModelTarget) (*Engine, bool) {
+		WithAgentModelEngineFactory(func(_ string, target ModelTarget) (*Engine, bool) {
 			got = append(got, target)
 			return markerEngine(target.Model), true
 		})).(*SubagentTool)
