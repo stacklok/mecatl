@@ -968,6 +968,20 @@ type Config struct {
 	// defaultMaxSessionEngines when zero.
 	MaxSessionEngines int
 
+	// SessionEngineIdleTimeout bounds how long a per-session engine may stay
+	// registered, unused, for a session this process does not own: one with no
+	// valid session lease held here and no local run. On a multi-replica
+	// deployment that is the engine a replica built when it served CreateSession
+	// for a session whose lease another replica then took; no close ever reaches
+	// it. Such engines are released once idle this long (checked as engine
+	// registrations arrive), and released least recently used first whenever
+	// MaxSessionEngines is reached, before a create or hydration is refused. A
+	// later run on this replica rebuilds the engine exactly as after a restart.
+	// Applies only while a SessionLease is wired and supported. Zero selects
+	// defaultSessionEngineIdleTimeout; negative disables the idle bound and keeps
+	// the release under capacity pressure.
+	SessionEngineIdleTimeout time.Duration
+
 	// OnCloseSession, when non-nil, is invoked by CloseSession with the closing
 	// session id BEFORE the per-session engine teardown. It is the composition
 	// seam for releasing session-scoped state the Service does not own — currently
@@ -1132,6 +1146,9 @@ type liveInstructionSnapshot struct {
 // releases its selector/MCP sessions cannot grow the map without bound (CWE-770).
 const defaultMaxSessionEngines = 1024
 
+// defaultSessionEngineIdleTimeout is Config.SessionEngineIdleTimeout's default.
+const defaultSessionEngineIdleTimeout = 5 * time.Minute
+
 // defaultLeaseTTL is the session-lease lifetime applied when Config.LeaseTTL is
 // zero and a SessionLease is wired. The renewer ticks at LeaseTTL/3 by default,
 // so a 30s TTL is refreshed every 10s — comfortably ahead of expiry even with a
@@ -1266,7 +1283,12 @@ type Service struct {
 	// would otherwise grow this map unbounded (CWE-770). So it is also CAPPED at
 	// Config.MaxSessionEngines (mirroring MaxTeams): createSession returns
 	// ErrTooManySessionEngines once the cap is reached, and CloseSession frees a slot.
+	// With a session lease wired, engines of sessions this process does not own
+	// are also released (session_engine_reclaim.go).
 	sessionEngines map[session.SessionID]*sessionEngine
+	// lastEngineReclaim is when reclaimSessionEngines last swept for idle engines
+	// of sessions this process does not own. Guarded by mu.
+	lastEngineReclaim time.Time
 	// instructionSnapshots is process-local guidance, bounded independently of engine
 	// registrations so shared-engine sessions cannot accumulate without limit.
 	instructionSnapshots map[session.SessionID]liveInstructionSnapshot
@@ -1619,6 +1641,10 @@ type sessionEngine struct {
 	// catalogue this engine was built with; zero when it was built with any
 	// other tools. Guarded by Service.mu.
 	completedRef brokercontract.WorkspaceEnrollmentRef
+	// lastUsed is when this process last registered or ran on this engine. It
+	// orders reclamation of engines this process does not own
+	// (session_engine_reclaim.go). Guarded by Service.mu.
+	lastUsed time.Time
 }
 
 // runState couples an in-flight *agent.Run with the live *session.Session the
@@ -1759,13 +1785,43 @@ func (k *keyedMutex) lock(key session.SessionID) func() {
 	e.mu.Lock()
 	return func() {
 		e.mu.Unlock()
-		k.mu.Lock()
-		e.refs--
-		if e.refs == 0 {
-			delete(k.locks, key)
-		}
-		k.mu.Unlock()
+		k.release(key, e)
 	}
+}
+
+// tryLock is lock without the wait: it reports false, holding nothing, when
+// another caller holds key. Background reclamation uses it so it never waits
+// behind (or inverts the order of) a request already serialized on that key.
+func (k *keyedMutex) tryLock(key session.SessionID) (func(), bool) {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = make(map[session.SessionID]*keyedMutexEntry)
+	}
+	e, ok := k.locks[key]
+	if !ok {
+		e = &keyedMutexEntry{}
+		k.locks[key] = e
+	}
+	e.refs++
+	k.mu.Unlock()
+
+	if !e.mu.TryLock() {
+		k.release(key, e)
+		return nil, false
+	}
+	return func() {
+		e.mu.Unlock()
+		k.release(key, e)
+	}, true
+}
+
+func (k *keyedMutex) release(key session.SessionID, e *keyedMutexEntry) {
+	k.mu.Lock()
+	e.refs--
+	if e.refs == 0 {
+		delete(k.locks, key)
+	}
+	k.mu.Unlock()
 }
 
 // normalizeServerImplementation admits only a stable, non-identifying composition
@@ -1827,6 +1883,9 @@ func NewService(cfg Config) (*Service, error) {
 	}
 	if cfg.MaxSessionEngines <= 0 {
 		cfg.MaxSessionEngines = defaultMaxSessionEngines
+	}
+	if cfg.SessionEngineIdleTimeout == 0 {
+		cfg.SessionEngineIdleTimeout = defaultSessionEngineIdleTimeout
 	}
 	if cfg.Diagnostics == nil {
 		cfg.Diagnostics = port.NopDiagnostics{}
@@ -2953,10 +3012,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 				return nil, fmt.Errorf("%w: per-session engine not supported (no session-engine factory configured)", ErrInvalidArgument)
 			}
 		}
-		s.mu.Lock()
-		full := len(s.sessionEngines) >= s.cfg.MaxSessionEngines
-		s.mu.Unlock()
-		if full {
+		if s.sessionEnginesFull() {
 			return nil, fmt.Errorf("%w: %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
 		}
 	}
@@ -3213,10 +3269,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 	// that never releases its sessions cannot even drive the (more expensive) build
 	// path. The authoritative re-check under lock at registration below closes the
 	// TOCTOU window (two concurrent creates racing the last slot).
-	s.mu.Lock()
-	full := len(s.sessionEngines) >= s.cfg.MaxSessionEngines
-	s.mu.Unlock()
-	if full {
+	if s.sessionEnginesFull() {
 		return nil, fmt.Errorf("%w: %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
 	}
 
@@ -3400,7 +3453,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 	// the registry filled between the pre-check and here, tear the freshly-built
 	// engine down rather than exceed the cap. This is BEFORE the Store.Save, so a
 	// cap rejection leaves NO orphan session in the store.
-	s.mu.Lock()
+	s.lockMakingEngineRoom()
 	if len(s.sessionEngines) >= s.cfg.MaxSessionEngines {
 		s.mu.Unlock()
 		if closeFn != nil {
@@ -3421,6 +3474,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		builtForMode:             res.BuiltForMode,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    closeFn,
+		lastUsed:                 s.cfg.Now(),
 	}
 	if len(specs) > 0 {
 		s.clientMCPSpecs[sess.ID] = append([]mcp.ServerConfig(nil), specs...)
@@ -3786,6 +3840,17 @@ func (s *Service) closeSessionAuthorized(id session.SessionID) {
 
 	if !alreadyLost {
 		if err := s.acquireLease(context.Background(), id); err != nil {
+			if errors.Is(err, ErrSessionLeasedElsewhere) {
+				// Another process owns the session, so this one is not mid
+				// authorization for it and has nothing to settle. Release whatever
+				// this process built for it locally (typically the engine it built
+				// when it served CreateSession) instead of keeping it against
+				// MaxSessionEngines; the owner keeps the lease and its own state.
+				unlockBroker := s.brokerMu.lock(id)
+				s.detachUnownedSessionLocal(id, nil)
+				unlockBroker()
+				return
+			}
 			s.cfg.Diagnostics.Log(context.Background(), port.LevelWarn, "session close authorization settlement deferred",
 				"session", string(id), "err", err.Error())
 			return
@@ -3815,9 +3880,28 @@ func (s *Service) closeSessionAuthorized(id session.SessionID) {
 // still in flight — the same same-id Acquire/Release overlap leaseLossMu
 // exists to prevent, just reached via a second writer of the tombstone.
 func (s *Service) closeSessionLocal(id session.SessionID) {
+	s.releaseSessionLocal(id, nil)
+}
+
+// releaseSessionLocal is closeSessionLocal's body. A nil unowned guard is the
+// explicit close: it also clears the lost-owner tombstone and releases this
+// process's lease. A non-nil guard is reclamation of a session this process
+// does not own (detachUnownedSessionLocal): the guard runs under s.mu with
+// leaseLossMu held and must report true for anything to be released, and the
+// tombstone and lease bookkeeping are left exactly as they are. Reports whether
+// local state was released.
+func (s *Service) releaseSessionLocal(id session.SessionID, unowned func() bool) bool {
 	unlockLeaseLoss := s.leaseLossMu.lock(id)
 	defer unlockLeaseLoss()
 
+	if unowned != nil {
+		s.mu.Lock()
+		ok := unowned()
+		s.mu.Unlock()
+		if !ok {
+			return false
+		}
+	}
 	// Release composition-owned session-scoped state first (e.g. the per-session
 	// learned permission rules) so it never outlives the session, even if the
 	// per-session engine teardown below is a no-op for this id.
@@ -3854,7 +3938,9 @@ func (s *Service) closeSessionLocal(id session.SessionID) {
 	// sync.Map; like the approval-replay marker above, clearing it keeps the map
 	// from growing unbounded on a long-lived server.
 	s.recoverNotices.Delete(id)
-	delete(s.lostOwnership, id)
+	if unowned == nil {
+		delete(s.lostOwnership, id)
+	}
 	s.reviewDetails.clear(id)
 	s.mu.Unlock()
 	if expiry != nil && expiry.timer != nil {
@@ -3878,10 +3964,16 @@ func (s *Service) closeSessionLocal(id session.SessionID) {
 			s.cfg.Diagnostics.Log(context.Background(), port.LevelWarn, "MCP broker attachment close failed")
 		}
 	}
+	if unowned != nil {
+		// This process holds no valid lease for id; never touch lease state
+		// another acquirer may have installed since the guard ran.
+		return true
+	}
 	// Stop the session's renewer and release its cross-process lease: the
 	// session is ending, so a competitor may now take it over. No-op
 	// when no lease is wired or held.
 	s.releaseLease(id)
+	return true
 }
 
 // EndSession is the precondition-checked sibling of CloseSession: the
@@ -5716,6 +5808,7 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		builtForMode:             res.BuiltForMode,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
+		lastUsed:                 s.cfg.Now(),
 	}
 	if profile == ProfileNoFS && (s.placementBinder == nil || !sess.EnvironmentRef.Valid()) {
 		// A no-fs session's environment override is re-registered with the engine
@@ -7086,6 +7179,9 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 	engine := s.cfg.Engine
 	s.mu.Lock()
 	se, hasEngine := s.sessionEngines[id]
+	if hasEngine {
+		se.lastUsed = s.cfg.Now()
+	}
 	envOverride, hasEnvOverride := s.sessionEnvironments[id]
 	s.mu.Unlock()
 	if !sess.EnvironmentRef.Valid() {
@@ -7464,13 +7560,8 @@ func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context,
 	}
 	// On replace we are swapping an existing registration, so the cap is not exceeded
 	// (the slot is already counted); on a first build the pre-check rejects when full.
-	if !replace {
-		s.mu.Lock()
-		full := len(s.sessionEngines) >= s.cfg.MaxSessionEngines
-		s.mu.Unlock()
-		if full {
-			return nil, fmt.Errorf("%w: %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
-		}
+	if !replace && s.sessionEnginesFull() {
+		return nil, fmt.Errorf("%w: %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
 	}
 	if useExactTools && exactToolNames != nil {
 		if _, present := sess.WorkspaceEnrollmentBrokerKeys(); !present {
@@ -7611,8 +7702,13 @@ func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context,
 		builtForMode:             res.BuiltForMode,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
+		lastUsed:                 s.cfg.Now(),
 	}
-	s.mu.Lock()
+	if replace {
+		s.mu.Lock()
+	} else {
+		s.lockMakingEngineRoom()
+	}
 	prior, hadPrior := s.sessionEngines[id]
 	if hadPrior && !replace {
 		// FIRST-REGISTRATION-WINS: a concurrent rehydration (or load) won the race;

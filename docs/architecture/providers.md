@@ -137,7 +137,11 @@ prompt's model fields, and the context-window resolver. It exists because a shal
 clone of the default deps with only the LLM swapped would count and compact through
 the wrong model. Child engines for subagents, team members, and Parallel branches use
 the same path. The server caps live per-session engines and returns
-`ResourceExhausted` (HTTP 429) past the cap.
+`ResourceExhausted` (HTTP 429) past the cap. With a session lease, a replica's
+engine for a session it holds neither the lease nor a run for (typically one it
+built only to serve `CreateSession`) does not count toward that cap for long: it
+is released after an idle bound, or least recently used first when the cap is
+reached, and rebuilt as after a restart if the session runs there later.
 
 A subagent definition may pin its own `provider`, which beats the session's provider
 and then the build default. A child on a different provider takes the definition's

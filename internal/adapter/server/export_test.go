@@ -110,6 +110,13 @@ func (s *Service) HasSessionEngineForTest(id session.SessionID) bool {
 	return ok
 }
 
+// SessionEngineCountForTest reports how many per-session engines are registered.
+func (s *Service) SessionEngineCountForTest() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sessionEngines)
+}
+
 // DropSessionEngineForTest simulates a process restart by removing the
 // per-session engine registration for id (and its environment override), WITHOUT
 // closing the engine (the process is "gone"). It is the test seam for the
