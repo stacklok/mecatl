@@ -447178,6 +447178,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796744917791,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a97d8005368a6a120d01f09dce1103a9a123ae8a",
+          "message": "fix(server): release per-session engines of sessions a replica does not own (#3181)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T11:41:51-05:00",
+          "tree_id": "68557bddb78e2c826fa4d4c7840a532bc76c6823",
+          "url": "https://github.com/stacklok/mecatl/commit/a97d8005368a6a120d01f09dce1103a9a123ae8a"
+        },
+        "date": 1796835338455,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -644549,6 +644583,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796835334022,
+  "lastUpdate": 1796835339605,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
