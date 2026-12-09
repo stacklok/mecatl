@@ -495661,6 +495661,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796744923204,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a97d8005368a6a120d01f09dce1103a9a123ae8a",
+          "message": "fix(server): release per-session engines of sessions a replica does not own (#3181)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T11:41:51-05:00",
+          "tree_id": "68557bddb78e2c826fa4d4c7840a532bc76c6823",
+          "url": "https://github.com/stacklok/mecatl/commit/a97d8005368a6a120d01f09dce1103a9a123ae8a"
+        },
+        "date": 1796835343990,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13204,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12913.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -644583,6 +644622,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796835339605,
+  "lastUpdate": 1796835345279,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
