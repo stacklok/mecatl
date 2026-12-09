@@ -80,4 +80,46 @@ func TestSetModelRealFactoryCarriesNewModelAndEffort(t *testing.T) {
 	}
 }
 
+// TestSetModelDefaultProviderSessionPinsAndSurvivesRestart drives a session
+// created with no selector (so no provider label) through the REAL composition:
+// a model switch pins the configured default provider, the next request carries
+// the new model, and a second Build over the same store dir, which has never seen
+// the switch, rebuilds the engine from the stored pair and sends the same model.
+func TestSetModelDefaultProviderSessionPinsAndSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	storeDir, workspace := t.TempDir(), t.TempDir()
+	sharedStore := func(cfg *Config) { cfg.StoreDir, cfg.Workspace = storeDir, workspace }
+	built, upstream := effortGatewayBuild(t, "openai-responses", "gw-reasoner", switchableGatewayListing, sharedStore)
+	sess, err := built.Service.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if sess.ProviderID != "" || sess.ModelID != "" {
+		t.Fatalf("precondition: a default session stores %q/%q, want no labels", sess.ProviderID, sess.ModelID)
+	}
+	if got := switchedTurn(t, built, upstream, sess.ID); got.model != "gw-reasoner" {
+		t.Fatalf("turn 1 request = %+v, want the default gw-reasoner", got)
+	}
+
+	if _, err := built.Service.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("gw-reasoner-2")}); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	stored, err := built.Service.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if stored.ProviderID != "gateway" || stored.ModelID != "gw-reasoner-2" {
+		t.Fatalf("stored pair = %s/%s, want the pinned gateway/gw-reasoner-2", stored.ProviderID, stored.ModelID)
+	}
+	if got := switchedTurn(t, built, upstream, sess.ID); got.model != "gw-reasoner-2" {
+		t.Fatalf("turn 2 request = %+v, want gw-reasoner-2", got)
+	}
+
+	built.Close()
+	restarted, upstream2 := effortGatewayBuild(t, "openai-responses", "gw-reasoner", switchableGatewayListing, sharedStore)
+	if got := switchedTurn(t, restarted, upstream2, sess.ID); got.model != "gw-reasoner-2" {
+		t.Fatalf("post-restart request = %+v, want gw-reasoner-2", got)
+	}
+}
+
 func strp(s string) *string { return &s }
