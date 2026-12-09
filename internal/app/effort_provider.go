@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -206,6 +207,21 @@ func effortWrapperFor(reg *providerRegistry, base port.LLMProvider, providerID s
 	return nil
 }
 
+// sameProvider reports whether a and b are the same provider value. Providers
+// whose dynamic type is not comparable (a struct holding a func or slice) are
+// treated as different rather than panicking in ==; callers then fall through to
+// inheritEffort, which returns such a child unchanged.
+func sameProvider(a, b port.LLMProvider) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta := reflect.TypeOf(a)
+	if ta != reflect.TypeOf(b) || !ta.Comparable() {
+		return false
+	}
+	return a == b
+}
+
 // childEffortProvider returns the provider for a delegated child targeting
 // providerID with an optional alias effort. When effort is empty, the child
 // inherits the parent session's requested effort (same-provider keeps parent,
@@ -215,14 +231,14 @@ func effortWrapperFor(reg *providerRegistry, base port.LLMProvider, providerID s
 func childEffortProvider(reg *providerRegistry, parent, base port.LLMProvider, providerID, effort string) port.LLMProvider {
 	effort = strings.TrimSpace(effort)
 	if effort == "" {
-		if base == parent {
+		if sameProvider(base, parent) {
 			return parent
 		}
 		return inheritEffort(parent, base)
 	}
 	level, ok := NormalizeReasoningEffort(effort)
 	if !ok {
-		if base == parent {
+		if sameProvider(base, parent) {
 			return parent
 		}
 		return inheritEffort(parent, base)

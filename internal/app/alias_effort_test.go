@@ -537,3 +537,20 @@ models:
 		t.Fatalf("returned to default mode: echo=%q sent=%q, want medium/medium", echo, sent)
 	}
 }
+
+func TestChildEffortProviderToleratesUncomparableProvider(t *testing.T) {
+	provider := correlationObservingProvider{observe: func(context.Context, port.LLMRequest) {}}
+	for _, effort := range []string{"", "bogus"} {
+		got := childEffortProvider(nil, provider, provider, "", effort)
+		if _, ok := got.(correlationObservingProvider); !ok {
+			t.Fatalf("effort %q: got %T, want the unchanged provider", effort, got)
+		}
+	}
+	if sameProvider(provider, provider) {
+		t.Fatal("an uncomparable provider must not be reported as the same value")
+	}
+	one := &effortProvider{}
+	if !sameProvider(one, one) || sameProvider(one, &effortProvider{}) {
+		t.Fatal("pointer providers compare by identity")
+	}
+}
