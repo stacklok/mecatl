@@ -91,7 +91,15 @@ func (p *modelSwitchProbe) lastRequest(t *testing.T) port.LLMRequest {
 
 func modelSwitchService(t *testing.T, store port.SessionStore, probe *modelSwitchProbe) *server.Service {
 	t.Helper()
-	svc, err := newPlacementTestService(server.Config{
+	return modelSwitchServiceWith(t, store, probe)
+}
+
+// modelSwitchServiceWith is modelSwitchService with tune applied to the Config
+// before the Service is built, for the tests that need ownership, a lease, a
+// different factory or another default model.
+func modelSwitchServiceWith(t *testing.T, store port.SessionStore, probe *modelSwitchProbe, tune ...func(*server.Config)) *server.Service {
+	t.Helper()
+	cfg := server.Config{
 		Engine:        agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("SHARED"), mockllm.TextTurn("SHARED")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "shared-model"}),
 		Store:         store,
 		DefaultLimits: session.Limits{MaxTurns: 5},
@@ -100,7 +108,11 @@ func modelSwitchService(t *testing.T, store port.SessionStore, probe *modelSwitc
 		DefaultResolvedModel: server.ResolvedModel{
 			ProviderID: "openai", ModelID: "shared-model",
 		},
-	})
+	}
+	for _, f := range tune {
+		f(&cfg)
+	}
+	svc, err := newPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
