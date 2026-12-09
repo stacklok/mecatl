@@ -82,6 +82,14 @@ service HarnessService {
   // it and applies the mode.
   rpc SetMode(SetModeRequest) returns (SetModeResponse);
 
+  // SetModel changes an idle session's model and/or reasoning effort in place,
+  // on the session's own provider. The new engine is built before anything is
+  // saved, so a failed call changes nothing. The session keeps its id,
+  // incarnation, history, counters, usage and owner. A provider change still
+  // uses ForkSession. Advertised by the session_model_switch feature; a client
+  // that does not see it forks as before.
+  rpc SetModel(SetModelRequest) returns (SetModelResponse);
+
   // CloseSession ends a session and releases its server-side resources (learned
   // permission rules, bound placement, and any per-session engine). Idempotent:
   // closing an unknown or already-closed session via the wire returns NotFound only
@@ -1438,6 +1446,35 @@ message SetModeRequest {
 
 // SetModeResponse wraps the updated session snapshot returned by SetMode.
 message SetModeResponse {
+  // session is the updated session snapshot.
+  Session session = 1;
+}
+
+// SetModelRequest changes a session's model and/or reasoning effort in place.
+// At least one of model_id and reasoning_effort must be set.
+message SetModelRequest {
+  // session_id is the session to update.
+  string session_id = 1 [(buf.validate.field).string.min_len = 1];
+  // provider_id, when set, must equal the session's provider. It lets a client
+  // that picked a (provider_id, model_id) pair from ListModels fail clearly
+  // instead of switching provider by accident.
+  optional string provider_id = 2;
+  // model_id is the new model on the session's provider. Absent keeps the
+  // current model.
+  optional string model_id = 3;
+  // reasoning_effort is the new effort tier, with the same vocabulary and
+  // meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current
+  // effort; "" sets it back to unset, so the operator and provider defaults apply.
+  optional string reasoning_effort = 4;
+}
+
+// SetModelResponse returns the updated session, as SetModeResponse does for
+// SetMode. Its resolved_model and session_capabilities describe the new model.
+// Failures use the status codes of SetMode, with FAILED_PRECONDITION for a
+// session that is running, awaiting or authorizing, and INVALID_ARGUMENT for a
+// different provider, an unknown model, an agent-bound session, or neither
+// model_id nor reasoning_effort set.
+message SetModelResponse {
   // session is the updated session snapshot.
   Session session = 1;
 }

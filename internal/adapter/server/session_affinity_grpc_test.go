@@ -63,7 +63,7 @@ func TestCreateSessionDerivedAffinity(t *testing.T) {
 func TestNewSessionBoundRPCsRequireAffinityClassification(t *testing.T) {
 	want := map[protoreflect.Name]bool{
 		"CreateSession": true, "GetSession": true, "GetSessionTranscript": true,
-		"SetMode": true, "CloseSession": true, "RenameSession": true,
+		"SetMode": true, "SetModel": true, "CloseSession": true, "RenameSession": true,
 		"DeleteSession": true, "CompactSession": true, "ForkSession": true,
 		"ClearSession": true, "ListCommands": true, "ListWorktrees": true, "StreamSessionEvents": true,
 		"StreamSessionLive": true, "WatchSessionEvents": true, "ReflectSession": true,
@@ -114,6 +114,10 @@ func TestSessionAffinityAndHandoff_Scenario2_GRPCUnaryAndServerStreamMatrix(t *t
 		}},
 		{"SetMode", func() error {
 			_, err := client.SetMode(ctx, &mecatlv1.SetModeRequest{SessionId: requestID})
+			return err
+		}},
+		{"SetModel", func() error {
+			_, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: requestID})
 			return err
 		}},
 		{"CloseSession", func() error {

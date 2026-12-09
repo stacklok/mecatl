@@ -59,6 +59,7 @@ var sessionMutationInventory = map[string]SessionMutationEntry{
 	"DeleteSessionForRetentionCandidate":    {SessionMutationLeaseOwned, "holds run-entry and the mandatory maintenance lease through conditional family deletion"},
 	"DeleteSessionForRetention":             {SessionMutationLeaseOwned, "holds run-entry and the session mutation lease through retention deletion"},
 	"SetMode":                               {SessionMutationLeaseOwned, "authorizes first then holds run-entry and the session mutation lease through mode save"},
+	"SetModel":                              {SessionMutationLeaseOwned, "authorizes first then holds run-entry and the session mutation lease, builds the new engine, then saves the selector labels"},
 	"repairTerminalState":                   {SessionMutationLeaseProven, "called only inside a run-entry transaction after its session lease is acquired"},
 	"reopenLoadedSession":                   {SessionMutationLeaseProven, "all callers hold the target session mutation lease before terminal recovery"},
 	"prepareFailedStepRetry":                {SessionMutationLeaseProven, "retry entry already holds the durable session lease before preparation save"},

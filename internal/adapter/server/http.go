@@ -72,6 +72,7 @@ func NewHTTPHandler(svc *Service) *HTTPHandler {
 		{"GET /v1/sessions/{id}/mcp/connectors", h.listSessionMcpConnectors},
 		{"GET /v1/sessions/{id}/transcript", h.getSessionTranscript},
 		{"POST /v1/sessions/{id}/mode", h.setMode},
+		{"POST /v1/sessions/{id}/model", h.setModel},
 		{"DELETE /v1/sessions/{id}", h.closeSession},
 		{"POST /v1/sessions/{id}/rename", h.renameSession},
 		{"POST /v1/sessions/{id}/delete", h.deleteSession},
@@ -659,6 +660,30 @@ func (h *HTTPHandler) setMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess, err := h.svc.SetMode(r.Context(), id, mode)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	h.writeSession(r.Context(), w, http.StatusOK, sess)
+}
+
+// modelSwitchBody is the body of POST /v1/sessions/{id}/model. An absent field
+// keeps the session's current value; "reasoning_effort": "" clears the effort.
+type modelSwitchBody struct {
+	ProviderID      *string `json:"provider_id,omitempty"`
+	ModelID         *string `json:"model_id,omitempty"`
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+}
+
+// setModel handles POST /v1/sessions/{id}/model.
+func (h *HTTPHandler) setModel(w http.ResponseWriter, r *http.Request) {
+	id := session.SessionID(r.PathValue("id"))
+	var body modelSwitchBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	sess, err := h.svc.SetModel(r.Context(), id, ModelSwitch{ProviderID: body.ProviderID, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort})
 	if err != nil {
 		writeServiceError(w, err)
 		return

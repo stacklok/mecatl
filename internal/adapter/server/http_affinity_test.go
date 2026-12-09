@@ -70,6 +70,7 @@ func TestSessionAffinityAndHandoff_Scenario3_HTTPRouteInventory(t *testing.T) {
 		{"connectors", http.MethodGet, "/v1/sessions/route-id/mcp/connectors", ""},
 		{"transcript", http.MethodGet, "/v1/sessions/route-id/transcript", ""},
 		{"mode", http.MethodPost, "/v1/sessions/route-id/mode", `{"mode":"default"}`},
+		{"model", http.MethodPost, "/v1/sessions/route-id/model", `{"reasoning_effort":"high"}`},
 		{"close", http.MethodDelete, "/v1/sessions/route-id", ""},
 		{"rename", http.MethodPost, "/v1/sessions/route-id/rename", `{"title":"title"}`},
 		{"delete", http.MethodPost, "/v1/sessions/route-id/delete", ""},

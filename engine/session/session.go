@@ -431,9 +431,9 @@ type Session struct {
 	// them — the ProviderSelector type and all resolution stay in composition; only
 	// these two opaque strings cross into the domain. Persisting them lets a
 	// restarted process re-derive the same per-session engine via the factory
-	// instead of falling to the default-provider floor. They are write-once
-	// creation labels set by composition after New (no mutator). The empty pair
-	// means "server default".
+	// instead of falling to the default-provider floor. They are set by composition
+	// after New and replaced between turns only through SetModelSelection. The
+	// empty pair means "server default".
 	ProviderID string
 	ModelID    string
 	// ReasoningEffort is the opaque neutral reasoning-effort token this
@@ -442,8 +442,8 @@ type Session struct {
 	// clamp, and adapter re-mint all live in composition; only this opaque string
 	// crosses into the domain (the same inert-label posture as ProviderID/ModelID).
 	// Persisting it lets a restarted process re-mint the SAME per-session engine via
-	// the factory instead of falling to the operator default. Write-once creation
-	// label set by the composition root after New (no mutator).
+	// the factory instead of falling to the operator default. Set by the composition
+	// root after New and replaced between turns only through SetModelSelection.
 	ReasoningEffort string
 	// DebugMCPServers and DebugMCPTools are inert, durable labels for a debug
 	// session's explicitly selected server-global MCP mount. DebugMCPTools is the
@@ -1290,6 +1290,22 @@ func (s *Session) SetMode(mode PermissionMode) error {
 		return fmt.Errorf("%w: SetMode from %q", ErrIllegalTransition, s.State)
 	}
 	s.Mode = mode
+	return nil
+}
+
+// SetModelSelection replaces the opaque provider, model and reasoning-effort
+// labels the session is bound to. Like SetMode it is the intention-revealing seam
+// for an out-of-band control, and it is legal only while the session is not
+// progressing a turn: from StateRunning, StateAwaiting and StateAuthorizing it is
+// rejected with ErrIllegalTransition and nothing changes. The labels are opaque
+// here; the host validates and resolves them before calling, and a restarted
+// process rebuilds the same per-session engine from them. Setting the values the
+// session already has is a no-op success.
+func (s *Session) SetModelSelection(providerID, modelID, reasoningEffort string) error {
+	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
+		return fmt.Errorf("%w: SetModelSelection from %q", ErrIllegalTransition, s.State)
+	}
+	s.ProviderID, s.ModelID, s.ReasoningEffort = providerID, modelID, reasoningEffort
 	return nil
 }
 

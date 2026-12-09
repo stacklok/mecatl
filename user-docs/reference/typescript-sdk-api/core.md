@@ -7566,6 +7566,7 @@ ServerFeature: {
     readonly ServerInfo: "server_info";
     readonly SessionActivityInventory: "session_activity_inventory";
     readonly SessionAgentDefinitions: "session_agent_definitions";
+    readonly SessionModelSwitch: "session_model_switch";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";
     readonly TranscriptPoint: "transcript_point";

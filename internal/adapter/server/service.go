@@ -1645,7 +1645,12 @@ type sessionEngine struct {
 	// catalog. It is not a lease; the root run owns the operation pin.
 	runtimeRevision uint64
 	builtForMode    session.PermissionMode
-	close           func() error
+	// builtFor is the selector this engine was built for; nil when the
+	// registration did not record one. Run entry compares it with the session's
+	// stored selector, as it compares builtForMode with the mode, so a switch
+	// that changed the labels rebuilds the engine before the next turn.
+	builtFor *ProviderSelector
+	close    func() error
 	// completedRef names the completed workspace enrollment whose frozen
 	// catalogue this engine was built with; zero when it was built with any
 	// other tools. Guarded by Service.mu.
@@ -3481,6 +3486,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    closeFn,
 		lastUsed:                 s.cfg.Now(),
@@ -3647,6 +3653,7 @@ func (s *Service) featureScope() FeatureScope {
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
 		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
+		SessionModelSwitch:       s.cfg.SessionEngine != nil,
 	}
 }
 
@@ -5198,6 +5205,166 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 	return sess, nil
 }
 
+// ModelSwitch is the in-place model and reasoning-effort change SetModel
+// applies. A nil field keeps the session's current value; a non-nil
+// ReasoningEffort that points at "" clears the effort to the unset selector,
+// the same meaning "" has on create.
+type ModelSwitch struct {
+	// ProviderID, when non-nil and non-empty, must name the session's own
+	// provider. It exists so a client that picked a (provider, model) pair fails
+	// clearly instead of changing provider by accident.
+	ProviderID *string
+	// ModelID is the new model on the session's provider.
+	ModelID *string
+	// ReasoningEffort is the new effort tier, with the create vocabulary.
+	ReasoningEffort *string
+}
+
+// SetModel changes an idle session's model and/or reasoning effort in place, on
+// the session's own provider. It follows SetMode: ownership first, then the
+// run-entry lock and the session mutation lease, then the aggregate's guard.
+// The new per-session engine is built for the new selector BEFORE anything is
+// saved, so a refusal or a failed build changes nothing durable; the session
+// keeps its id, incarnation, history, counters, usage, owner and broker session.
+// A provider change is refused: it needs ForkSession, which strips the provider
+// state from the history.
+//
+// The engine is registered before the save, and run entry rebuilds any engine
+// whose built selector differs from the session's, so a save that fails after
+// the swap leaves a session that still runs on the model it stores.
+//
+//nolint:gocyclo // Ordered admission, selector resolution, build, and save gates.
+func (s *Service) SetModel(ctx context.Context, id session.SessionID, change ModelSwitch) (*session.Session, error) {
+	if s.draining.Load() {
+		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
+	}
+	if change.ModelID == nil && change.ReasoningEffort == nil {
+		return nil, fmt.Errorf("%w: model_id or reasoning_effort is required", ErrInvalidArgument)
+	}
+	if change.ModelID != nil && strings.TrimSpace(*change.ModelID) == "" {
+		return nil, fmt.Errorf("%w: model_id must not be empty when present", ErrInvalidArgument)
+	}
+	if s.cfg.SessionEngine == nil {
+		return nil, fmt.Errorf("%w: this server builds no per-session engines, so a model cannot be switched in place", ErrFailedPrecondition)
+	}
+	if _, err := s.GetSession(ctx, id); err != nil {
+		return nil, err
+	}
+	unlock := s.runEntryMu.lock(id)
+	defer unlock()
+	if _, err := s.GetSession(ctx, id); err != nil {
+		return nil, err
+	}
+	release, err := s.acquireMutationLease(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	s.mu.Lock()
+	st, live := s.runs[id]
+	s.mu.Unlock()
+	var sess *session.Session
+	if live {
+		sess = st.sess
+		if err := s.authorizeSession(ctx, sess); err != nil {
+			return nil, err
+		}
+	} else {
+		loaded, loadErr := s.GetSession(ctx, id)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		sess = loaded
+	}
+	if sess.AgentDefinitionName != "" {
+		return nil, fmt.Errorf("%w: model is fixed for an agent-bound session %q", ErrInvalidArgument, id)
+	}
+	switch sess.State {
+	case session.StateRunning, session.StateAwaiting, session.StateAuthorizing:
+		return nil, fmt.Errorf("%w: session %q is %s; switch the model between turns", ErrFailedPrecondition, id, sess.State)
+	}
+	if live && st.run != nil && st.run.Outcome() != agent.RunOutcomeAuthorizationPending {
+		return nil, fmt.Errorf("%w: session %q has a live run; switch the model between turns", ErrFailedPrecondition, id)
+	}
+
+	prior := storedProviderSelector(sess)
+	next, err := s.switchedSelector(prior, change)
+	if err != nil {
+		return nil, err
+	}
+	if next == prior {
+		return sess, nil
+	}
+	if change.ModelID != nil && next.ModelID != prior.ModelID {
+		if err := s.checkModelKnown(next.ProviderID, next.ModelID); err != nil {
+			return nil, err
+		}
+	}
+
+	s.mu.Lock()
+	_, hasEngine := s.sessionEngines[id]
+	s.mu.Unlock()
+	if _, err := s.buildAndRegisterSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode, hasEngine); err != nil {
+		return nil, err
+	}
+	if err := sess.SetModelSelection(next.ProviderID, next.ModelID, next.ReasoningEffort); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFailedPrecondition, err)
+	}
+	if err := s.saveSession(ctx, sess); err != nil {
+		// Put the labels back; the registered engine is now stale against them and
+		// run entry rebuilds it.
+		_ = sess.SetModelSelection(prior.ProviderID, prior.ModelID, prior.ReasoningEffort)
+		return nil, fmt.Errorf("server: persist session: %w", err)
+	}
+	return sess, nil
+}
+
+// switchedSelector applies change to the session's current selector. A session
+// on the server-default provider (empty ProviderID label) is pinned to that
+// provider's registry id when its model changes, so the stored pair stays
+// unambiguous.
+func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch) (ProviderSelector, error) {
+	next := current
+	provider := current.ProviderID
+	if provider == "" {
+		provider = s.cfg.DefaultResolvedModel.ProviderID
+	}
+	if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
+		return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
+	}
+	if change.ModelID != nil {
+		if provider == "" {
+			return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+		}
+		next.ProviderID, next.ModelID = provider, *change.ModelID
+	}
+	if change.ReasoningEffort != nil {
+		next.ReasoningEffort = *change.ReasoningEffort
+	}
+	return next, nil
+}
+
+// checkModelKnown refuses a model the provider's listed inventory does not
+// carry. A provider with no listed models at all (no catalogue or discovery to
+// judge by) passes through, as it does on create.
+func (s *Service) checkModelKnown(providerID, modelID string) error {
+	listed := false
+	for _, m := range s.currentModels() {
+		if m.GetProviderId() != providerID {
+			continue
+		}
+		listed = true
+		if m.GetId() == modelID {
+			return nil
+		}
+	}
+	if !listed {
+		return nil
+	}
+	return fmt.Errorf("%w: unknown model %q on provider %q", ErrInvalidArgument, modelID, providerID)
+}
+
 // admitMode is the single admission check for a caller-requested session mode,
 // shared by CreateSession, SetMode, and schedule fires (which create through
 // CreateSession). A mode above the server ceiling is refused, and auto requires
@@ -5821,6 +5988,7 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
 		lastUsed:                 s.cfg.Now(),
@@ -7236,7 +7404,7 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		}
 	}
 	switch {
-	case hasEngine && (se.runtimeRevision != desiredRuntimeRevision || se.builtForMode != "" && se.builtForMode != sess.Mode):
+	case hasEngine && (se.runtimeRevision != desiredRuntimeRevision || se.builtForMode != "" && se.builtForMode != sess.Mode || engineSelectorStale(se, sess)):
 		// Runtime publication can rebuild even an agent-bound session whose mode
 		// is fixed. Its def-only factory path must preserve the durable configuration
 		// or fail closed; it must never fall back to the deployment catalog.
@@ -7323,6 +7491,15 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		return nil, tool.Environment{}, "", err
 	}
 	return engine, env, governanceRoot, nil
+}
+
+// engineSelectorStale reports whether a registered engine was built for a
+// different provider, model or effort than the session now stores, which is what
+// a SetModel whose save did not complete, or another replica's switch, leaves
+// behind. An agent-bound session's selector is fixed, and an engine that
+// recorded no selector is never stale.
+func engineSelectorStale(se *sessionEngine, sess *session.Session) bool {
+	return se.builtFor != nil && sess.AgentDefinitionName == "" && *se.builtFor != storedProviderSelector(sess)
 }
 
 // modeScopedEnvironment rebinds env's workspace to the view for mode when the
@@ -7715,6 +7892,7 @@ func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context,
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
 		lastUsed:                 s.cfg.Now(),

@@ -274,6 +274,24 @@ func (h *HarnessServer) SetMode(ctx context.Context, req *mecatlv1.SetModeReques
 	return &mecatlv1.SetModeResponse{Session: proto}, nil
 }
 
+// SetModel changes the model and/or reasoning effort of the requested idle
+// session in place, on the session's own provider.
+func (h *HarnessServer) SetModel(ctx context.Context, req *mecatlv1.SetModelRequest) (*mecatlv1.SetModelResponse, error) {
+	if err := validateGRPCSessionAffinity(ctx, req.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if req.GetSessionId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	sess, err := h.svc.SetModel(ctx, session.SessionID(req.GetSessionId()), ModelSwitch{
+		ProviderID: req.ProviderId, ModelID: req.ModelId, ReasoningEffort: req.ReasoningEffort,
+	})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &mecatlv1.SetModelResponse{Session: h.sessionSnapshot(ctx, sess)}, nil
+}
+
 // CloseSession ends a session and releases its server-side resources. It returns
 // NotFound only for a never-created id; an already-released session succeeds
 // (idempotent). It calls Service.EndSession, NOT the void Service.CloseSession, so

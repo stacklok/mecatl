@@ -56,7 +56,7 @@ func TestSDKTypescriptRelease_Scenario1_RPCTransportCatalogParity(t *testing.T) 
 		t.Fatalf("stale generated mecatl.v1 service catalog/exclusion decision: %v", missing)
 	}
 
-	wantCounts := map[string]int{"HarnessService": 80, "ScheduleService": 12}
+	wantCounts := map[string]int{"HarnessService": 81, "ScheduleService": 12}
 	wantKeys := make(map[string]struct{}, 92)
 	for service := range targetServices {
 		methods := descriptorsByService[service]

@@ -71,6 +71,7 @@
     method func (*Session).SeedHistory(messages []Message) error
     method func (*Session).SetGeneratedTitle(text string) error
     method func (*Session).SetMode(mode PermissionMode) error
+    method func (*Session).SetModelSelection(providerID string, modelID string, reasoningEffort string) error
     method func (*Session).SetTitle(text string)
     method func (*Session).SetTitleGeneration(state TitleGenerationState)
     method func (*Session).SetUsageAttribution(providerID string, modelID string)
