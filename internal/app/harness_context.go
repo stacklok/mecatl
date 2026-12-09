@@ -1203,6 +1203,33 @@ func (r *harnessCommandResolver) Retire(id session.SessionID) {
 	closeHarnessCleanups(cleanup)
 }
 
+// Release drops the session's command binding and runs its cleanups once no
+// borrower holds it, without marking the session retired: a later rehydration
+// here borrows and rebuilds the binding. Retire is for sessions that ended.
+func (r *harnessCommandResolver) Release(id session.SessionID) {
+	r.mu.Lock()
+	entry := r.entries[id]
+	if entry == nil {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.entries, id)
+	if entry.retired {
+		r.mu.Unlock()
+		return
+	}
+	entry.retired = true
+	var cleanup []func() error
+	if entry.refs == 0 {
+		delete(r.generations, entry)
+		cleanup = entry.cleanup
+		entry.cleanup = nil
+		entry.binding = nil
+	}
+	r.mu.Unlock()
+	closeHarnessCleanups(cleanup)
+}
+
 func (r *harnessCommandResolver) Close() {
 	r.mu.Lock()
 	if r.closed {

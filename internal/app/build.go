@@ -3034,11 +3034,15 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 			}
 		},
 		// Releasing an unowned session's engine is not ending it: it may
-		// rehydrate on this process later, so the command binding is not retired.
+		// rehydrate on this process later, so the command binding is released
+		// but not retired.
 		OnReleaseSession: func(id session.SessionID) {
 			learned.Forget(id)
 			if cfg.planApprovals != nil {
 				cfg.planApprovals.ClearPlanApprovals(id)
+			}
+			if releaser, ok := commandLister.(interface{ Release(session.SessionID) }); ok {
+				releaser.Release(id)
 			}
 		},
 		// Durable event log: the relay Appends every
