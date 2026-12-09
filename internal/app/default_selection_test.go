@@ -145,3 +145,24 @@ func TestResolveDeploymentDefaultAcceptsUncataloguedConcreteModel(t *testing.T) 
 		t.Fatalf("resolved = (%q, %q), want (%q, %q)", provider, model, providerOpenAI, "not-a-model")
 	}
 }
+
+func TestApplyDeploymentDefaultTargetModelAndDefaultModelAlias(t *testing.T) {
+	cfg := Config{
+		Model:        "deep",
+		DefaultModel: "fast",
+		ModelAliasTargets: ModelAliases{
+			"deep": {Model: "model-deep", Effort: "max"},
+			"fast": {Model: "model-fast", Effort: "low"},
+		},
+	}
+	got, err := applyDeploymentDefaultTarget(cfg)
+	if err != nil {
+		t.Fatalf("applyDeploymentDefaultTarget: %v", err)
+	}
+	if got.Model != "model-deep" || got.DefaultModel != "model-fast" {
+		t.Fatalf("resolved (model=%q default=%q), want (model-deep, model-fast)", got.Model, got.DefaultModel)
+	}
+	if got.defaultAliasEffort != "max" {
+		t.Fatalf("defaultAliasEffort = %q, want the --model alias effort max", got.defaultAliasEffort)
+	}
+}

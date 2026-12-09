@@ -21,7 +21,11 @@ func lookupConfiguredAliasTarget(cfg Config, selector string) (ModelTarget, bool
 }
 
 func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
+	// An explicit --model alias wins the effort; the --default-model alias below
+	// still resolves to a concrete id so validation sees a real model.
+	modelWins := false
 	if modelSel := strings.TrimSpace(cfg.Model); modelSel != "" {
+		modelWins = true
 		if target, ok := lookupConfiguredAliasTarget(cfg, modelSel); ok && strings.TrimSpace(target.Model) != "" {
 			cfg.Model = strings.TrimSpace(target.Model)
 			if target.ProviderID != "" && !cfg.DefaultProviderFlagSet {
@@ -29,7 +33,6 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 			}
 			cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 		}
-		return cfg, nil
 	}
 	if cfg.defaultModelFromAlias {
 		return cfg, nil // models.default already resolved its alias before registry construction.
@@ -49,7 +52,7 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 		cfg.DefaultProvider = target.ProviderID
 		cfg.defaultModelFromAlias = true
 	}
-	if strings.TrimSpace(target.Effort) != "" {
+	if !modelWins && strings.TrimSpace(target.Effort) != "" {
 		cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 	}
 	cfg.DefaultModel = strings.TrimSpace(target.Model)

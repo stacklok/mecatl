@@ -1172,6 +1172,7 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 		// per-call agent+model override path (buildAgentModelEngineFactory) resolves its OWN
 		// tuple to rebuild the SAME scoped engine on the override model.
 		childProvider, pid, model, windowFn := resolveChildProvider(cfg, provReg, def, provider, parentProviderID, parentModel)
+		_, _, defEffort := resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
 
 		eng, mcpClose, names, resources, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: pid, ModelID: model}, windowFn, base, false /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr)
 		engines[def.Name] = eng
@@ -1192,6 +1193,7 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 			Name:                     def.Name,
 			Description:              def.Description,
 			Provider:                 pid,
+			ReasoningEffort:          defEffort,
 			Limits:                   defLimits(def, agent.DefaultChildLimits()),
 			AuthorityCeiling:         agentDefinitionAuthorityCeiling(def, names, resources, false),
 			WritableAuthorityCeiling: agentDefinitionAuthorityCeiling(def, writableNames, resources, true),

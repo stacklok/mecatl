@@ -234,6 +234,7 @@ func WithReadOnlyForker(f tool.EnvironmentForker) SupervisorOption
 func WithRootAuthority(authority session.Authority) SupervisorOption
 func WithRoutableAgents(names []string) SubagentOption
 func WithSharedChildWorkspace(view func(tool.Workspace) tool.Workspace) SubagentOption
+func WithSubagentDefaultReasoningEffort(effort string) SubagentOption
 func WithSubagentEngineFactory(f func(ModelTarget) (*Engine, bool)) SubagentOption
 func WithSubagentNoFSNote() SubagentOption
 func WithSubagentOwnershipEnforced(ownershipEnforced bool) SubagentOption
@@ -264,7 +265,7 @@ func WithUntrustedGoal(untrusted bool) SupervisorOption
 func WithWinnerReaper(s PreservedForkStore) ParallelOption
 func WithWritableChildEngine(e *Engine) SubagentOption
 func WithWritableEngineFactory(f func(ModelTarget) (*Engine, bool)) SubagentOption
-type AgentMeta struct{Name string; Description string; Provider string; Limits session.Limits; AuthorityCeiling governance.CapabilitySet; WritableAuthorityCeiling governance.CapabilitySet; Managed bool}
+type AgentMeta struct{Name string; Description string; Provider string; ReasoningEffort string; Limits session.Limits; AuthorityCeiling governance.CapabilitySet; WritableAuthorityCeiling governance.CapabilitySet; Managed bool}
 type ApprovalResolution struct{AskID string; ReviewID string; Kind session.GuardrailApprovalKind; Verdict session.ApprovalVerdict}
 type ArtifactHandle string
 type AskResolution uint8

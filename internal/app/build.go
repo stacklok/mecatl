@@ -7969,6 +7969,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// when Shell is disabled — then no shell, no forker.
 	sandboxedRunner := buildSandboxedCommandRunner(cfg)
 	_, defaultChildProviderID, _, _ := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+	_, _, defaultChildEffort := resolveProviderModelTarget(cfg, provReg, agents.AgentDef{}, parentProviderID, parentModel)
 	engines, meta, mcpClose := buildAgentSubagentEngines(ctx, cfg, provider, provReg, parentProviderID, parentModel, reg, skillIdx, hooks, sandboxedRunner, mainMgr)
 	opts := []agent.SubagentOption{
 		agent.WithSubagentStopHook(hooks),
@@ -8029,6 +8030,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// Only the resolved ModelTarget crosses into engine/agent, not the registry.
 	opts = append(opts,
 		agent.WithSubagentProvider(defaultChildProviderID),
+		agent.WithSubagentDefaultReasoningEffort(defaultChildEffort),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(buildSubagentTargetEngineFactory(cfg, provReg, provider, parentProviderID, sandboxedRunner)))
 	// agent+model override factory: rebuild a named specialist's SCOPED engine on the

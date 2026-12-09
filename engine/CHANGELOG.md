@@ -17,7 +17,10 @@ API snapshots live in [`engine/api/`](./api/).
   composition-resolved alias efforts survive routing, explicit subagent/parallel/
   team target selection, and subagent resume without coupling `engine/agent` to
   effort semantics (empty means inherit, `"auto"` pins the provider default,
-  and non-empty tokens pass through to target engine factories). Added (minor).
+  and non-empty tokens pass through to target engine factories). Also adds
+  `agent.AgentMeta.ReasoningEffort` and `agent.WithSubagentDefaultReasoningEffort`
+  so pre-built specialist and default-explorer children persist their pinned
+  effort for resume. Added (minor).
 
 - **Replacing a session's model labels between turns**: adds
   `session.Session.SetModelSelection`, which replaces the opaque provider, model

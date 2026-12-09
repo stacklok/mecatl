@@ -520,6 +520,10 @@ type AgentMeta struct {
 	Description string
 	// Provider is the concrete provider used by this specialist.
 	Provider string
+	// ReasoningEffort is the effort the specialist's pre-built engine was bound to
+	// (an alias-pinned level); empty means it inherits the parent's effort. It is
+	// persisted on new children so a resume rebuilds at the same effort.
+	ReasoningEffort string
 	// Limits are the per-def session stop conditions the child session runs under
 	// when this agent is selected. The composition root derives them from the def's
 	// maxTurns/maxToolCalls (per-field falling back to the Subagent tool's default
@@ -674,6 +678,10 @@ type SubagentTool struct {
 	// default the no-`agent` explorer path uses.
 	agentLimits    map[string]session.Limits
 	agentProviders map[string]string
+	// agentEfforts and defaultEffort carry the alias-pinned effort of the pre-built
+	// specialist and default-explorer engines (empty = inherits the parent).
+	agentEfforts  map[string]string
+	defaultEffort string
 	// agentCeilings and writableAgentCeilings are populated only from
 	// operator-managed definitions. A missing entry deliberately means no specialist
 	// ceiling. Keeping the modes separate prevents a read-only child from persisting
@@ -1176,6 +1184,14 @@ func WithSubagentProvider(provider string) SubagentOption {
 	return func(t *SubagentTool) { t.providerID = strings.TrimSpace(provider) }
 }
 
+// WithSubagentDefaultReasoningEffort supplies the alias-pinned reasoning effort
+// the inherited default explorer engine was built with. It is stamped on new
+// children so a resume rebuilds them at the same effort; empty (the default)
+// means the child inherits the parent's effort.
+func WithSubagentDefaultReasoningEffort(effort string) SubagentOption {
+	return func(t *SubagentTool) { t.defaultEffort = strings.TrimSpace(effort) }
+}
+
 // WithAgentModelEngineFactory rebuilds a named specialist on a provider/model
 // target while preserving its scoped tools, prompt, and limits. Bare model overrides
 // use the specialist's provider; automatic routing may select another provider.
@@ -1258,6 +1274,7 @@ func WithAgentEngines(engines map[string]*Engine, meta []AgentMeta) SubagentOpti
 		// t.limits in Execute, identical to the no-`agent` path.
 		t.agentLimits = nil
 		t.agentProviders = nil
+		t.agentEfforts = nil
 		t.agentCeilings = nil
 		t.writableAgentCeilings = nil
 		for _, m := range meta {
@@ -1266,6 +1283,12 @@ func WithAgentEngines(engines map[string]*Engine, meta []AgentMeta) SubagentOpti
 					t.agentProviders = make(map[string]string, len(meta))
 				}
 				t.agentProviders[m.Name] = m.Provider
+			}
+			if effort := strings.TrimSpace(m.ReasoningEffort); effort != "" {
+				if t.agentEfforts == nil {
+					t.agentEfforts = make(map[string]string, len(meta))
+				}
+				t.agentEfforts[m.Name] = effort
 			}
 			if m.Managed {
 				if t.agentCeilings == nil {
@@ -1680,6 +1703,14 @@ func (t *SubagentTool) resolveExplicitSelector(callID session.ToolCallID, args *
 	return &resolved, session.ToolResult{}, true
 }
 
+// explicitEffort returns the alias-pinned effort of a resolved call-level selector.
+func explicitEffort(explicit *ResolvedModelSelector) string {
+	if explicit == nil {
+		return ""
+	}
+	return strings.TrimSpace(explicit.Target.ReasoningEffort)
+}
+
 func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagentArgs, writable bool, routedModel string, routedTarget ModelTarget, explicit *ResolvedModelSelector) (engine *Engine, limits session.Limits, errResult session.ToolResult, routed, ok bool) {
 	wantAgent := strings.TrimSpace(args.Agent)
 	wantModel := strings.TrimSpace(args.Model)
@@ -1699,7 +1730,7 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 		if _, found := t.agentEngines[wantAgent]; !found {
 			return nil, session.Limits{}, session.NewToolError(callID, "Subagent: "+t.unknownAgentHint(wantAgent)), false, false
 		}
-		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel})
+		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel, ReasoningEffort: explicitEffort(explicit)})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				fmt.Sprintf("Subagent: unknown or unroutable model %q for agent %q; omit `model` to run the specialist on its own model", wantModel, wantAgent)), false, false
@@ -2510,6 +2541,15 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if args.Agent != "" && (!routedAccepted || routedTarget.Provider == "") {
 		if provider := t.agentProviders[args.Agent]; provider != "" {
 			actualProvider = provider
+		}
+	}
+	// A fresh child on a pre-built engine (no route, selector or per-call model)
+	// runs at that engine's alias-pinned effort; stamp it so a resume matches.
+	if resumeTarget == nil && !routedAccepted && factorySelector == nil && strings.TrimSpace(args.Model) == "" {
+		if args.Agent != "" {
+			actualEffort = t.agentEfforts[args.Agent]
+		} else {
+			actualEffort = t.defaultEffort
 		}
 	}
 
