@@ -12,6 +12,13 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
+  string field to `agent.ModelTarget` and `agent.ModelRouteResult` so
+  composition-resolved alias efforts survive routing, explicit subagent/parallel/
+  team target selection, and subagent resume without coupling `engine/agent` to
+  effort semantics (empty means inherit, `"auto"` pins the provider default,
+  and non-empty tokens pass through to target engine factories). Added (minor).
+
 - **Replacing a session's model labels between turns**: adds
   `session.Session.SetModelSelection`, which replaces the opaque provider, model
   and reasoning-effort labels of an idle session and, like `SetMode`, is refused

@@ -163,25 +163,26 @@ func resolveSlotTarget(cfg Config, slotName, contextualProvider string) (ModelTa
 	return target, true
 }
 
-// Every slot routes housekeeping, so the returned provider always sends no
-// reasoning effort (atAuto), whichever branch picks it.
+// Every slot routes housekeeping, so an unconfigured slot or an alias without
+// explicit effort stays at Auto (atAuto). An alias with an explicit effort
+// overrides Auto through effortProvider so per-model effort_levels apply.
 func resolveAuxiliarySlotTarget(cfg Config, reg *providerRegistry, slotName string, fallbackProvider port.LLMProvider, fallbackProviderID, fallbackModel string) (port.LLMProvider, string, string, bool) {
-	fallbackProvider = atAuto(fallbackProvider)
+	autoFallback := atAuto(fallbackProvider)
 	target, configured := resolveSlotTarget(cfg, slotName, fallbackProviderID)
 	if !configured {
-		return fallbackProvider, fallbackProviderID, fallbackModel, false
+		return autoFallback, fallbackProviderID, fallbackModel, false
 	}
 	if target.ProviderID == "" || target.ProviderID == fallbackProviderID {
-		return fallbackProvider, fallbackProviderID, target.Model, true
+		return slotEffortProvider(reg, fallbackProvider, fallbackProviderID, target.Effort), fallbackProviderID, target.Model, true
 	}
 	if reg == nil {
-		return fallbackProvider, fallbackProviderID, fallbackModel, false
+		return autoFallback, fallbackProviderID, fallbackModel, false
 	}
 	entry, ok := reg.Lookup(target.ProviderID)
 	if !ok || entry.provider == nil {
-		return fallbackProvider, fallbackProviderID, fallbackModel, false
+		return autoFallback, fallbackProviderID, fallbackModel, false
 	}
-	return atAuto(entry.provider), target.ProviderID, target.Model, true
+	return slotEffortProvider(reg, entry.provider, target.ProviderID, target.Effort), target.ProviderID, target.Model, true
 }
 
 func resolveSlotModel(cfg Config, slotName, parentModel string) (model string, configured bool) {
@@ -193,22 +194,41 @@ func resolveSlotModel(cfg Config, slotName, parentModel string) (model string, c
 	return target.Model, true
 }
 
+type resolvedPlanSession struct {
+	model                 string
+	aliasEffort           string
+	planActive            bool
+	crossProviderFallback bool
+}
+
+// resolvePlanSessionTarget resolves the session model and active alias effort
+// for mode. When plan mode activates on the session's provider, the plan slot's
+// alias effort applies (or "" if the plan alias omits effort, falling through
+// to --reasoning-effort / top-level reasoning-effort / auto rather than
+// inheriting models.default's effort). When plan mode is inactive, unset, or
+// falls back due to cross-provider mismatch, ordinaryModel and
+// ordinaryAliasEffort are preserved.
+func resolvePlanSessionTarget(cfg Config, providerID, ordinaryModel, ordinaryAliasEffort string, mode session.PermissionMode) resolvedPlanSession {
+	if mode != session.ModePlan {
+		return resolvedPlanSession{model: ordinaryModel, aliasEffort: ordinaryAliasEffort}
+	}
+	target, configured := resolveSlotTarget(cfg, slotPlan, providerID)
+	if !configured {
+		return resolvedPlanSession{model: ordinaryModel, aliasEffort: ordinaryAliasEffort}
+	}
+	if target.ProviderID != providerID {
+		return resolvedPlanSession{model: ordinaryModel, aliasEffort: ordinaryAliasEffort, crossProviderFallback: true}
+	}
+	return resolvedPlanSession{model: target.Model, aliasEffort: target.Effort, planActive: true}
+}
+
 // resolvePlanSessionModel is the single provider-bound plan-slot resolver used by
 // construction, capability projection, debug construction, and reported identity.
 // A cross-provider target is incompatible with persisted provider replay and falls
 // back to the ordinary non-plan model without rebasing the target model.
 func resolvePlanSessionModel(cfg Config, providerID, ordinaryModel string, mode session.PermissionMode) (model string, crossProviderFallback bool) {
-	if mode != session.ModePlan {
-		return ordinaryModel, false
-	}
-	target, configured := resolveSlotTarget(cfg, slotPlan, providerID)
-	if !configured {
-		return ordinaryModel, false
-	}
-	if target.ProviderID != providerID {
-		return ordinaryModel, true
-	}
-	return target.Model, false
+	resolved := resolvePlanSessionTarget(cfg, providerID, ordinaryModel, "", mode)
+	return resolved.model, resolved.crossProviderFallback
 }
 
 func warnPlanProviderFallback(ctx context.Context, cfg Config, fallback bool) {
@@ -316,10 +336,14 @@ func foldOperatorModelSlots(cfg Config) Config {
 			if _, cliSet := cfg.ModelAliasTargets[k]; cliSet {
 				continue
 			}
-			if v.Provider == "" {
+			if v.Provider == "" && v.Effort == "" {
 				cfg.ModelAliases[k] = strings.TrimSpace(v.Model)
 			} else {
-				cfg.ModelAliasTargets[k] = ModelTarget{ProviderID: strings.TrimSpace(v.Provider), Model: strings.TrimSpace(v.Model)}
+				cfg.ModelAliasTargets[k] = ModelTarget{
+					ProviderID: strings.TrimSpace(v.Provider),
+					Model:      strings.TrimSpace(v.Model),
+					Effort:     strings.TrimSpace(v.Effort),
+				}
 			}
 		}
 	}
@@ -443,7 +467,7 @@ func bindOperatorModelProvider(cfg Config, cliKeys cliModelKeys) Config {
 		if cfg.ModelAliasTargets == nil {
 			cfg.ModelAliasTargets = make(ModelAliases)
 		}
-		cfg.ModelAliasTargets[name] = ModelTarget{ProviderID: provider, Model: model}
+		cfg.ModelAliasTargets[name] = ModelTarget{ProviderID: provider, Model: model, Effort: strings.TrimSpace(target.Effort)}
 	}
 	return cfg
 }
@@ -466,7 +490,13 @@ func foldOperatorPairModelDefault(cfg Config, cliKeys cliModelKeys) Config {
 	}
 	selector := strings.TrimSpace(policy.Default)
 	target, known := lookupModelAliasTarget(cfg, selector)
-	if selector == "" || !known || strings.TrimSpace(target.ProviderID) == "" {
+	if selector == "" || !known || strings.TrimSpace(target.Model) == "" {
+		return cfg
+	}
+	if strings.TrimSpace(target.Effort) != "" {
+		cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
+	}
+	if strings.TrimSpace(target.ProviderID) == "" {
 		return cfg
 	}
 	provider := strings.TrimSpace(target.ProviderID)
@@ -855,13 +885,15 @@ func modeNeedsEngine(cfg Config) func(mode session.PermissionMode) bool {
 	if cfg.modelProviderRegistry != nil {
 		providerID = cfg.modelProviderRegistry.Default()
 	}
-	planModel, crossProviderFallback := resolvePlanSessionModel(cfg, providerID, cfg.Model, session.ModePlan)
-	planPromotes := crossProviderFallback || planModel != cfg.Model
+	plan := resolvePlanSessionTarget(cfg, providerID, cfg.Model, cfg.defaultAliasEffort, session.ModePlan)
+	defaultRequested := resolveSessionEffortForAlias(context.Background(), cfg, "", cfg.defaultAliasEffort)
+	planRequested := resolveSessionEffortForAlias(context.Background(), cfg, "", plan.aliasEffort)
+	planPromotes := plan.crossProviderFallback || plan.model != cfg.Model || planRequested != defaultRequested
 	guardrailsPromote := guardrailsConfigured(cfg)
 	if !planPromotes && !guardrailsPromote {
-		// No active plan slot (or it resolves to the shared-engine model) and no
-		// checker: a mode flip never changes the engine, so never promote — nil
-		// keeps the default-FS path byte-identical.
+		// No active plan slot (or it resolves to the shared-engine model and effort)
+		// and no checker: a mode flip never changes the engine, so never promote —
+		// nil keeps the default-FS path byte-identical.
 		return nil
 	}
 	sharedDemoted := guardrailsDemoted(cfg)

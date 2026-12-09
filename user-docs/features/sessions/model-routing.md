@@ -64,10 +64,13 @@ models:
 ```
 
 A scalar alias uses `models.default_provider` (or `--default-provider`) when
-configured; otherwise it uses the current provider. An object alias carries its
-provider/model pair, even when used as `models.default` for a new session. A
-bare literal Subagent model uses the parent's provider. Model IDs are opaque
-and are not live-probed at startup.
+configured; otherwise it uses the current provider. An object alias requires
+`model` and accepts optional `provider` and `effort` fields. Setting `provider`
+pins the alias's provider, even when used as `models.default` for a new session;
+setting `effort` pins the target reasoning effort (see
+[Set effort per alias](./choose-models.md#set-effort-per-alias)). A bare literal
+Subagent model uses the parent's provider. Model IDs are opaque and are not
+live-probed at startup.
 
 For a temporary CLI alias with a provider, use matching flags rather than
 splitting the model ID on `/`:
@@ -187,11 +190,13 @@ models:
     plan: planner
 ```
 
-Plan mode uses the `plan` target on the session's persisted provider. After
-approval, subsequent turns use the session default again. A session stays
-provider-bound because its history can contain provider-private replay data.
-If a provider-aware `plan` alias names another provider, Mecatl warns and uses
-the session's ordinary provider/model while keeping plan permissions.
+Plan mode uses the `plan` target on the session's persisted provider, including
+any `effort` bound to the `plan` alias (even when `plan` uses the same model as
+`models.default`). After approval, subsequent turns use the session default
+again. A session stays provider-bound because its history can contain
+provider-private replay data. If a provider-aware `plan` alias names another
+provider, Mecatl warns and uses the session's ordinary provider/model while
+keeping plan permissions.
 
 If `plan` is unset, Mecatl uses the `reasoning` slot when it is configured;
 otherwise plan mode uses the session default model. See

@@ -669,6 +669,11 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		cfg.diag().Log(context.Background(), port.LevelInfo, line)
 	}
 	reg.defaultID, reg.defaultModel = resolveDefaultModel(cfg, reg)
+	defaultEffort := resolveSessionEffortForAlias(ctx, cfg, "", cfg.defaultAliasEffort)
+	if entry, ok := reg.entries[reg.defaultID]; ok {
+		entry.defaultEffort = defaultEffort
+		reg.entries[reg.defaultID] = entry
+	}
 	reg.discovery = newProviderDiscovery(reg, cfg)
 	meta.owner = reg.discovery
 	ready := false
@@ -704,7 +709,7 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		}
 		reg.remintEntry(id, model)
 	}
-	warnOperatorEffortNotAccepted(ctx, reg, operatorEffort)
+	warnOperatorEffortNotAccepted(ctx, reg, defaultEffort)
 	// Build-time probe (issue #262, R1.2): only runs when the ToolHive family
 	// exists. It NEVER gates registration
 	// (already done above) — it drives the startup diagnostic, the initial

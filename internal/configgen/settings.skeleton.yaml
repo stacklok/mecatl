@@ -447,8 +447,11 @@
 #   # guardrail slot alone also accepts an operator-only explicit provider route.
 #   slots: {}
 #   # Aliases binds a short name to either a scalar model ID (bound to the effective
-#   # configured default provider when present, otherwise contextual) or a strict
-#   # provider/model object. CLI --model-alias replaces the whole lower-tier target with a
+#   # configured default provider when present, otherwise contextual) or a strict object
+#   # with required model and optional provider and effort fields. Optional provider pins
+#   # the provider; optional effort (auto, low, medium, high, xhigh, max) pins the target
+#   # reasoning effort (omitting effort inherits or falls through; explicit auto pins the
+#   # provider default). CLI --model-alias replaces the whole lower-tier target with a
 #   # contextual scalar; --model-alias-provider supplies its optional provider.
 #   aliases: {}
 #   # Default is the operator-tier session-default model selector (alias or concrete id).

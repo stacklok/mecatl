@@ -227,12 +227,12 @@ func agentDefSessionEngineFactory(
 		}
 
 		parentProviderID := provReg.Default()
-		childProvider, pid, model, windowFn, err := resolveAgentDefRootProviderModel(cfg, provReg, def, provider, parentProviderID, sel)
+		childProvider, pid, model, aliasEffort, windowFn, err := resolveAgentDefRootProviderModel(cfg, provReg, def, provider, parentProviderID, sel)
 		if err != nil {
 			return server.SessionEngineResult{}, err
 		}
 
-		childProvider, effort, caps := sessionProviderOptions(ctx, cfg, provReg, childProvider, pid, model, sel.ReasoningEffort)
+		childProvider, effort, caps := sessionProviderOptionsForAlias(ctx, cfg, provReg, childProvider, pid, model, sel.ReasoningEffort, aliasEffort)
 
 		// ADR 0353 tighten-only clamps (AC1.12/AC1.13): the def's own configured
 		// permissionMode/Limits are the ceiling; the request may only narrow them.

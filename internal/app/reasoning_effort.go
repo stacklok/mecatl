@@ -58,14 +58,14 @@ type sessionEffort struct {
 	applied   string
 }
 
-// sessionProviderOptions wraps a session's provider so each request sends the
-// session's requested effort only when its model accepts it, and returns the
-// capability intersection for the session's model. Ordinary and agent-bound
-// roots share it. A provider that can't re-mint (the mock, test seams) is
-// returned unchanged: it can't apply an effort, and its echo follows the same
-// per-model rule.
-func sessionProviderOptions(ctx context.Context, cfg Config, reg *providerRegistry, provider port.LLMProvider, providerID, model, requestedEffort string) (port.LLMProvider, sessionEffort, port.ProviderCapabilities) {
-	requested := resolveSessionEffort(ctx, cfg, requestedEffort)
+// sessionProviderOptionsForAlias wraps a session's provider so each request
+// sends the session's requested effort only when its model accepts it, and
+// returns the capability intersection for the session's model. Ordinary and
+// agent-bound roots share it. A provider that can't re-mint (the mock, test
+// seams) is returned unchanged: it can't apply an effort, and its echo follows
+// the same per-model rule.
+func sessionProviderOptionsForAlias(ctx context.Context, cfg Config, reg *providerRegistry, provider port.LLMProvider, providerID, model, requestedEffort, aliasEffort string) (port.LLMProvider, sessionEffort, port.ProviderCapabilities) {
+	requested := resolveSessionEffortForAlias(ctx, cfg, requestedEffort, aliasEffort)
 	if requested != "" {
 		// Learn the model's levels before echoing them, so the echo and the
 		// first request agree on a gateway that lists models on demand.
@@ -80,14 +80,25 @@ func sessionProviderOptions(ctx context.Context, cfg Config, reg *providerRegist
 	return wrapped, sessionEffort{requested: requested, applied: wrapped.appliedFor(ctx, model)}, caps
 }
 
-// resolveSessionEffort resolves the REQUESTED reasoning effort for a session:
-// per-session selector value (when non-empty) OUT-RANKS the operator default
-// (cfg.ReasoningEffort). Both are normalised; an invalid per-session token falls
-// back to the operator default with a WARN, and an invalid operator default
-// normalises to unset. Whether a request carries it is decided per request by
-// effortProvider against that request's model. nil-safe on diag (cfg.diag() is
-// never nil).
+// resolveSessionEffort resolves the REQUESTED reasoning effort for a session
+// without an active alias effort.
 func resolveSessionEffort(ctx context.Context, cfg Config, sessionEffort string) string {
+	return resolveSessionEffortForAlias(ctx, cfg, sessionEffort, "")
+}
+
+// resolveSessionEffortForAlias resolves the REQUESTED reasoning effort for a
+// session ("" for Auto) under the full precedence ladder:
+//  1. explicit per-session selector (CreateSession.reasoning_effort / /effort)
+//  2. CLI --reasoning-effort (cfg.ReasoningEffortFlagSet)
+//  3. active alias effort (models.slots.plan in plan mode, else models.default /
+//     --model / --default-model / agent-def alias; "auto" explicitly pins Auto)
+//  4. top-level operator settings.yaml reasoning-effort:
+//  5. Auto ("")
+//
+// An invalid per-session token WARNs and falls through; an invalid operator
+// default normalises to unset with a WARN. nil-safe on diag (cfg.diag() is
+// never nil).
+func resolveSessionEffortForAlias(ctx context.Context, cfg Config, sessionEffort, aliasEffort string) string {
 	diag := cfg.diag()
 	if strings.TrimSpace(sessionEffort) != "" {
 		norm, ok := NormalizeReasoningEffort(sessionEffort)
@@ -100,11 +111,23 @@ func resolveSessionEffort(ctx context.Context, cfg Config, sessionEffort string)
 			return norm
 		}
 	}
-	norm, ok := NormalizeReasoningEffort(cfg.ReasoningEffort)
+	if cfg.ReasoningEffortFlagSet {
+		return normalizeOperatorEffort(ctx, diag, cfg.ReasoningEffort)
+	}
+	if strings.TrimSpace(aliasEffort) != "" {
+		if norm, ok := NormalizeReasoningEffort(aliasEffort); ok {
+			return norm
+		}
+	}
+	return normalizeOperatorEffort(ctx, diag, cfg.ReasoningEffort)
+}
+
+func normalizeOperatorEffort(ctx context.Context, diag port.Diagnostics, value string) string {
+	norm, ok := NormalizeReasoningEffort(value)
 	if !ok {
 		diag.Log(ctx, port.LevelWarn,
 			"reasoning-effort: ignoring unknown operator default; using provider default (unset)",
-			"value", strings.TrimSpace(cfg.ReasoningEffort))
+			"value", strings.TrimSpace(value))
 		return ""
 	}
 	return norm

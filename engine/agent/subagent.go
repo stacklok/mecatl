@@ -2200,7 +2200,7 @@ func (t *SubagentTool) maybeRouteModelTarget(ctx context.Context, args subagentA
 	}
 	routed := caps.routeConfigured(ctx, args.Prompt)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }
@@ -2465,7 +2465,7 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			if writable {
 				factory = t.writableEngineFactory
 			}
-			target := ModelTarget{Provider: providerID, Model: modelID}
+			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: strings.TrimSpace(persisted.ReasoningEffort)}
 			if factory == nil {
 				return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unavailable in this deployment"), nil
 			}
@@ -2480,12 +2480,18 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	routedCategory, routedModel, routingReason, routingDecision = reconcileRoutedModel(
 		routedCategory, routedModel, routingReason, routedAccepted, routingDecision)
 
-	actualProvider, explicitRouterCategory := t.providerID, ""
-	if routedAccepted && routedTarget.Provider != "" {
-		actualProvider = routedTarget.Provider
+	actualProvider, actualEffort, explicitRouterCategory := t.providerID, "", ""
+	if routedAccepted {
+		if routedTarget.Provider != "" {
+			actualProvider = routedTarget.Provider
+		}
+		if routedTarget.ReasoningEffort != "" {
+			actualEffort = routedTarget.ReasoningEffort
+		}
 	}
 	if resumeTarget != nil {
 		actualProvider = resumeTarget.Provider
+		actualEffort = resumeTarget.ReasoningEffort
 	}
 	if factorySelector != nil {
 		selectedProvider := factorySelector.ActualProvider
@@ -2494,6 +2500,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 		}
 		if selectedProvider != "" {
 			actualProvider = selectedProvider
+		}
+		if factorySelector.Target.ReasoningEffort != "" {
+			actualEffort = factorySelector.Target.ReasoningEffort
 		}
 		explicitRouterCategory = factorySelector.ExplicitRouterCategory
 	}
@@ -2574,7 +2583,7 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			forkHistory: forkHistory, forkInstructions: forkInstructions,
 			routedCategory: routedCategory, routedModel: routedModel, routingReason: routingReason,
 			routingDecision: routingDecision,
-			provider:        actualProvider, explicitRouterCategory: explicitRouterCategory,
+			provider:        actualProvider, reasoningEffort: actualEffort, explicitRouterCategory: explicitRouterCategory,
 			timeoutCtx: timeoutCtx, cancelCall: cancelCall, cancelTimeout: cancelTimeout,
 		}), nil
 	}
@@ -2630,6 +2639,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if !resuming && actualProvider != "" {
 		child.ProviderID = actualProvider
 		child.ModelID = engine.Model()
+	}
+	if !resuming && actualEffort != "" {
+		child.ReasoningEffort = actualEffort
 	}
 	// The child is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
@@ -2875,6 +2887,7 @@ type backgroundChild struct {
 	routingReason          string
 	routingDecision        *session.RoutingDecision
 	provider               string
+	reasoningEffort        string
 	explicitRouterCategory string
 	childID                session.SessionID
 	authority              session.Authority
@@ -3021,6 +3034,9 @@ func (t *SubagentTool) driveBackground(ctx context.Context, b backgroundChild) {
 	if !b.resuming && b.provider != "" {
 		child.ProviderID = b.provider
 		child.ModelID = b.engine.Model()
+	}
+	if !b.resuming && b.reasoningEffort != "" {
+		child.ReasoningEffort = b.reasoningEffort
 	}
 	if b.resuming || !b.caps.authorityBound {
 		b.caps.inheritOwner(child)

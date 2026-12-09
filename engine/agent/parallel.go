@@ -1321,7 +1321,7 @@ func (t *ParallelTool) maybeRouteBranchModel(ctx context.Context, caps parentCap
 	}
 	routed := caps.routeConfigured(ctx, prompt)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }

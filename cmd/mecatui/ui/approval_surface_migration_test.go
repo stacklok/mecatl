@@ -138,6 +138,27 @@ func TestEffectiveModelSetterUpdatesApprovalIdentityOnly(t *testing.T) {
 	if s.modelID != "gpt-5" {
 		t.Fatalf("context-only update changed approval model id to %q", s.modelID)
 	}
+	// Same-model update with concrete ModelID refreshes effort fields (e.g. plan-mode alias switch).
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5", ReasoningEffort: "xhigh", RequestedReasoningEffort: "xhigh"}) {
+		t.Fatal("same-model effort change should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "xhigh" || m.resolvedSessionModel.RequestedReasoningEffort != "xhigh" || m.resolvedSessionModel.ContextWindow != 128000 {
+		t.Fatalf("after same-model effort update: %+v", m.resolvedSessionModel)
+	}
+	// Context-window-only partial update (empty ModelID) must preserve existing effort fields.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ContextWindow: 200000}) {
+		t.Fatal("context window raise should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "xhigh" || m.resolvedSessionModel.RequestedReasoningEffort != "xhigh" || m.resolvedSessionModel.ContextWindow != 200000 {
+		t.Fatalf("partial context-only update clobbered effort: %+v", m.resolvedSessionModel)
+	}
+	// Same-model switch back to Auto clears effort fields cleanly.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5"}) {
+		t.Fatal("same-model switch back to auto should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "" || m.resolvedSessionModel.RequestedReasoningEffort != "" {
+		t.Fatalf("after same-model switch to auto: %+v", m.resolvedSessionModel)
+	}
 }
 
 func TestApprovalExpandOpensDetailsWithoutChangingModelExpandState(t *testing.T) {

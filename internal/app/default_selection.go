@@ -6,7 +6,31 @@ import (
 	"strings"
 )
 
+func lookupConfiguredAliasTarget(cfg Config, selector string) (ModelTarget, bool) {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return ModelTarget{}, false
+	}
+	if target, ok := cfg.ModelAliasTargets[selector]; ok {
+		return target, true
+	}
+	if model, ok := cfg.ModelAliases[selector]; ok {
+		return ModelTarget{Model: strings.TrimSpace(model)}, true
+	}
+	return ModelTarget{}, false
+}
+
 func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
+	if modelSel := strings.TrimSpace(cfg.Model); modelSel != "" {
+		if target, ok := lookupConfiguredAliasTarget(cfg, modelSel); ok && strings.TrimSpace(target.Model) != "" {
+			cfg.Model = strings.TrimSpace(target.Model)
+			if target.ProviderID != "" && !cfg.DefaultProviderFlagSet {
+				cfg.DefaultProvider = strings.TrimSpace(target.ProviderID)
+			}
+			cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
+		}
+		return cfg, nil
+	}
 	if cfg.defaultModelFromAlias {
 		return cfg, nil // models.default already resolved its alias before registry construction.
 	}
@@ -24,6 +48,9 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 	if target.ProviderID != "" {
 		cfg.DefaultProvider = target.ProviderID
 		cfg.defaultModelFromAlias = true
+	}
+	if strings.TrimSpace(target.Effort) != "" {
+		cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 	}
 	cfg.DefaultModel = strings.TrimSpace(target.Model)
 	return cfg, nil

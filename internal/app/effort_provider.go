@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -190,6 +192,73 @@ func inheritEffort(parent, child port.LLMProvider) port.LLMProvider {
 	return to.requesting(from.requested, from.warned)
 }
 
+func effortWrapperFor(reg *providerRegistry, base port.LLMProvider, providerID string) *effortProvider {
+	if wrapped, ok := base.(*effortProvider); ok {
+		return wrapped
+	}
+	if reg != nil && providerID != "" {
+		if entry, ok := reg.Lookup(providerID); ok {
+			if wrapped, ok := entry.provider.(*effortProvider); ok {
+				return wrapped
+			}
+		}
+	}
+	return nil
+}
+
+// childEffortProvider returns the provider for a delegated child targeting
+// providerID with an optional alias effort. When effort is empty, the child
+// inherits the parent session's requested effort (same-provider keeps parent,
+// cross-provider wraps via inheritEffort). When effort is non-empty ("auto" or
+// a neutral tier), the child is pinned to that level on both same-provider and
+// cross-provider targets, overriding parent /effort and inheritEffort.
+func childEffortProvider(reg *providerRegistry, parent, base port.LLMProvider, providerID, effort string) port.LLMProvider {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		if base == parent {
+			return parent
+		}
+		return inheritEffort(parent, base)
+	}
+	level, ok := NormalizeReasoningEffort(effort)
+	if !ok {
+		if base == parent {
+			return parent
+		}
+		return inheritEffort(parent, base)
+	}
+	wrapped := effortWrapperFor(reg, base, providerID)
+	if wrapped == nil {
+		return base
+	}
+	warned := wrapped.warned
+	if from, ok := parent.(*effortProvider); ok && from.warned != nil {
+		warned = from.warned
+	}
+	return wrapped.requesting(level, warned)
+}
+
+// slotEffortProvider returns the provider for a housekeeping slot targeting
+// providerID with an optional alias effort. When effort is empty or "auto", it
+// returns the Auto adapter (atAuto). When effort names a tier, it wraps the
+// target provider's effortAdapters at that tier so per-model effort_levels
+// enforcement and step-down warnings apply uniformly.
+func slotEffortProvider(reg *providerRegistry, base port.LLMProvider, providerID, effort string) port.LLMProvider {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		return atAuto(base)
+	}
+	level, ok := NormalizeReasoningEffort(effort)
+	if !ok || level == "" {
+		return atAuto(base)
+	}
+	wrapped := effortWrapperFor(reg, base, providerID)
+	if wrapped == nil {
+		return atAuto(base)
+	}
+	return wrapped.requesting(level, wrapped.warned)
+}
+
 // modelEffortLevels resolves a provider's model's own effort levels against the
 // operator setting, the current live snapshot and the catalog.
 func (r *providerRegistry) modelEffortLevels(pid, model string) effortLevelsResolution {
@@ -254,17 +323,60 @@ func (r *providerRegistry) newEffortProvider(entry providerEntry, model, request
 // level or none. Levels learned later from a live listing are narrated per
 // request.
 func warnOperatorEffortNotAccepted(ctx context.Context, reg *providerRegistry, requested string) {
-	if requested == "" || reg.defaultID == "" || reg.diag == nil {
+	if reg == nil {
 		return
 	}
-	resolution := reg.effortLevelsFor(reg.defaultID, reg.defaultModel)
+	warnModelEffortNotAccepted(ctx, reg, reg.defaultID, reg.defaultModel, "the default model", "", requested)
+}
+
+func warnModelEffortNotAccepted(ctx context.Context, reg *providerRegistry, providerID, model, subject, alias, requested string) {
+	if requested == "" || providerID == "" || model == "" || reg == nil || reg.diag == nil {
+		return
+	}
+	resolution := reg.effortLevelsFor(providerID, model)
 	applied := appliedEffort(requested, resolution.effortLevels)
 	if resolution.source == effortLevelsNotSent || applied == requested {
 		return
 	}
-	reg.diag.Log(ctx, port.LevelWarn, effortChangeMessage("the default model", applied, resolution.source),
-		"provider", reg.defaultID, "model", reg.defaultModel, "requested", requested, "applied", applied,
-		"levels", strings.Join(resolution.levels, ","), "source", string(resolution.source))
+	attrs := []any{
+		"provider", providerID, "model", model, "requested", requested, "applied", applied,
+		"levels", strings.Join(resolution.levels, ","), "source", string(resolution.source),
+	}
+	if alias != "" {
+		attrs = append([]any{"alias", alias}, attrs...)
+	}
+	reg.diag.Log(ctx, port.LevelWarn, effortChangeMessage(subject, applied, resolution.source), attrs...)
+}
+
+// warnConfiguredAliasEfforts narrates, once at startup, every configured alias
+// whose resolved provider/model is statically known not to accept its authored
+// effort. Aliases without a bound provider yet are skipped here and still get
+// per-request warnings from effortProvider.
+func warnConfiguredAliasEfforts(ctx context.Context, cfg Config, reg *providerRegistry) {
+	if reg == nil || reg.diag == nil || len(cfg.ModelAliasTargets) == 0 {
+		return
+	}
+	names := make([]string, 0, len(cfg.ModelAliasTargets))
+	for name := range cfg.ModelAliasTargets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		target := cfg.ModelAliasTargets[name]
+		providerID := strings.TrimSpace(target.ProviderID)
+		model := strings.TrimSpace(target.Model)
+		if providerID == "" || model == "" || strings.TrimSpace(target.Effort) == "" {
+			continue
+		}
+		requested, ok := NormalizeReasoningEffort(target.Effort)
+		if !ok || requested == "" {
+			continue
+		}
+		if _, found := reg.Lookup(providerID); !found {
+			continue
+		}
+		warnModelEffortNotAccepted(ctx, reg, providerID, model, fmt.Sprintf("model alias %q", name), name, requested)
+	}
 }
 
 // capsAdapters returns adapters for entry built with caps. When the entry's

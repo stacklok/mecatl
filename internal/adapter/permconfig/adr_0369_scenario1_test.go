@@ -15,26 +15,53 @@ func TestADR_0369_Scenario1_AliasGrammar(t *testing.T) {
 	cfg, err := parseYAML([]byte(`models:
   aliases:
     scalar: opaque/model:id
+    model-only:
+      model: opaque/default-provider-model
+    model-with-effort:
+      model: google/gemini-4-neon
+      effort: XHigh
+    model-auto:
+      model: google/gemini-4-neon
+      effort: auto
     pair:
       provider: anthropic
       model: opaque model id
+    pair-with-effort:
+      provider: anthropic
+      model: claude-opus-5-5
+      effort: max
 `))
 	if err != nil {
 		t.Fatalf("parse valid aliases: %v", err)
 	}
-	if got := cfg.Models.Aliases["scalar"]; got.Provider != "" || got.Model != "opaque/model:id" {
+	if got := cfg.Models.Aliases["scalar"]; got != (ModelAliasTarget{Model: "opaque/model:id"}) {
 		t.Fatalf("scalar alias = %+v", got)
 	}
-	if got := cfg.Models.Aliases["pair"]; got.Provider != "anthropic" || got.Model != "opaque model id" {
+	if got := cfg.Models.Aliases["model-only"]; got != (ModelAliasTarget{Model: "opaque/default-provider-model"}) {
+		t.Fatalf("model-only alias = %+v", got)
+	}
+	if got := cfg.Models.Aliases["model-with-effort"]; got != (ModelAliasTarget{Model: "google/gemini-4-neon", Effort: "xhigh"}) {
+		t.Fatalf("model-with-effort alias = %+v", got)
+	}
+	if got := cfg.Models.Aliases["model-auto"]; got != (ModelAliasTarget{Model: "google/gemini-4-neon", Effort: "auto"}) {
+		t.Fatalf("model-auto alias = %+v", got)
+	}
+	if got := cfg.Models.Aliases["pair"]; got != (ModelAliasTarget{Provider: "anthropic", Model: "opaque model id"}) {
 		t.Fatalf("pair alias = %+v", got)
+	}
+	if got := cfg.Models.Aliases["pair-with-effort"]; got != (ModelAliasTarget{Provider: "anthropic", Model: "claude-opus-5-5", Effort: "max"}) {
+		t.Fatalf("pair-with-effort alias = %+v", got)
 	}
 
 	for _, body := range []string{
 		"pair: {}",
 		"pair: {provider: anthropic}",
-		"pair: {model: opaque}",
 		"pair: {provider: '', model: opaque}",
 		"pair: {provider: anthropic, model: ''}",
+		"pair: {model: opaque, effort: ''}",
+		"pair: {model: opaque, effort: ~}",
+		"pair: {model: opaque, effort: turbo}",
+		"pair: {model: opaque, effort: [high]}",
 		"pair: {provider: anthropic, model: opaque, extra: nope}",
 		"pair: [anthropic, opaque]",
 	} {

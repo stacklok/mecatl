@@ -11,8 +11,9 @@ models:
   default_provider: <provider>   # provider for scalar aliases, slots, and routes
 
   aliases:                 # short names → concrete ids (the spine everything else references)
-    <alias>: <model-id>                                # scalar: uses default_provider
-    <alias>: {provider: <provider>, model: <model-id>} # provider-aware alias
+    <alias>: <model-id>                                                  # scalar: uses default_provider
+    <alias>: {model: <model-id>, effort: <level>}                        # default_provider + pinned effort
+    <alias>: {provider: <provider>, model: <model-id>, effort: <level>}  # provider-aware alias (+ optional effort)
 
   default: <provider/model-id>    # the session model
   subagent: <selector>            # default for unpinned delegated work; --subagent-model wins
@@ -38,10 +39,15 @@ models:
 
 ## Key rules
 
-- **Providers.** Scalar aliases use `models.default_provider` (or the session's
-  provider). An object alias `{provider, model}` pins its own provider and can
-  serve a new session's default or a routed delegation. Plan mode stays on the
-  session's persisted provider.
+- **Providers & effort.** Scalar aliases use `models.default_provider` (or the
+  session's provider). An object alias `{model, provider?, effort?}` accepts an
+  optional `provider` (pinning its own provider for a new session's default or a
+  routed delegation; plan mode stays on the session's persisted provider) and an
+  optional `effort` (`auto`, `low`, `medium`, `high`, `xhigh`, `max`). Omitting
+  `effort` keeps parent inheritance for delegated children and `Auto` for
+  housekeeping slots; setting `effort` (including explicit `auto`) pins the
+  child or slot and overrides top-level `reasoning-effort:` on `models.default`
+  and `models.slots.plan` (still outranked by `--reasoning-effort` and `/effort`).
 - **`<selector>`** everywhere is an alias name OR a concrete id, resolved through
   the alias map (`lookupModelAlias`). Using aliases (not raw ids) in categories is
   the idiomatic pattern.
