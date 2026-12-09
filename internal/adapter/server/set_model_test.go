@@ -89,7 +89,7 @@ func (p *modelSwitchProbe) lastRequest(t *testing.T) port.LLMRequest {
 	return p.requests[len(p.requests)-1]
 }
 
-func modelSwitchService(t *testing.T, store *memstore.Store, probe *modelSwitchProbe) *server.Service {
+func modelSwitchService(t *testing.T, store port.SessionStore, probe *modelSwitchProbe) *server.Service {
 	t.Helper()
 	svc, err := newPlacementTestService(server.Config{
 		Engine:        agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("SHARED"), mockllm.TextTurn("SHARED")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "shared-model"}),
