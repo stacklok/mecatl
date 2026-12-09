@@ -5263,7 +5263,17 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 
 	s.mu.Lock()
 	st, live := s.runs[id]
+	var liveRun *agent.Run
+	if live {
+		liveRun = st.run
+	}
 	s.mu.Unlock()
+	// A run still driving the session owns its aggregate: the engine goroutine
+	// writes sess.State without a lock, so the aggregate is only read once the run
+	// has published an outcome (an atomic store ordered after those writes).
+	if liveRun != nil && liveRun.Outcome() == agent.RunOutcomeUnknown {
+		return nil, fmt.Errorf("%w: session %q has a live run; switch the model between turns", ErrFailedPrecondition, id)
+	}
 	var sess *session.Session
 	if live {
 		sess = st.sess
@@ -5284,7 +5294,7 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	case session.StateRunning, session.StateAwaiting, session.StateAuthorizing:
 		return nil, fmt.Errorf("%w: session %q is %s; switch the model between turns", ErrFailedPrecondition, id, sess.State)
 	}
-	if live && st.run != nil && st.run.Outcome() != agent.RunOutcomeAuthorizationPending {
+	if liveRun != nil && liveRun.Outcome() != agent.RunOutcomeAuthorizationPending {
 		return nil, fmt.Errorf("%w: session %q has a live run; switch the model between turns", ErrFailedPrecondition, id)
 	}
 
