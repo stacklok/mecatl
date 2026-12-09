@@ -60,6 +60,7 @@ const HIGH_LEVEL_SURFACE = {
   },
   "HarnessService.GetSessionTranscript": { kind: "session", operation: "Session.transcript" },
   "HarnessService.SetMode": { kind: "session", operation: "Session.setMode" },
+  "HarnessService.SetModel": { kind: "session", operation: "Session.setModel" },
   "HarnessService.CloseSession": { kind: "session", operation: "Session.close" },
   "HarnessService.RenameSession": { kind: "session", operation: "Session.rename" },
   "HarnessService.DeleteSession": { kind: "session", operation: "Session.delete" },

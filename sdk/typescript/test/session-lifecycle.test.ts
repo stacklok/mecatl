@@ -226,6 +226,65 @@ describe("session lifecycle", () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
+  it("setModel sends only the fields it was given and maps the snapshot", async () => {
+    const requests: Array<{
+      modelId: string | undefined;
+      providerId: string | undefined;
+      reasoningEffort: string | undefined;
+      sessionId: string;
+    }> = [];
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: () => ({
+          sessionCapabilities: { audio: false, image: false },
+          sessionId: "session",
+        }),
+        getCompatibilityInfo: () => ({ apiMajor: 2, capabilities: {}, features: ["server_info"] }),
+        setModel: (request) => {
+          requests.push({
+            modelId: request.modelId,
+            providerId: request.providerId,
+            reasoningEffort: request.reasoningEffort,
+            sessionId: request.sessionId,
+          });
+          return {
+            session: {
+              mode: SessionMode.Default,
+              resolvedModel: {
+                contextWindow: 200_000n,
+                modelId: request.modelId ?? "kept",
+                providerId: "provider",
+                requestedReasoningEffort: request.reasoningEffort ?? "",
+              },
+              sessionCapabilities: { audio: false, image: true },
+              sessionId: request.sessionId,
+            },
+          };
+        },
+      });
+    });
+    const client = connect({ transport });
+    const session = await client.sessions.create({});
+
+    await expect(
+      session.setModel({ modelId: "big-model", providerId: "provider", reasoningEffort: "high" }),
+    ).resolves.toMatchObject({
+      resolvedModel: { modelId: "big-model" },
+      sessionId: "session",
+    });
+    await session.setModel({ reasoningEffort: "" });
+    expect(requests).toEqual([
+      {
+        modelId: "big-model",
+        providerId: "provider",
+        reasoningEffort: "high",
+        sessionId: "session",
+      },
+      { modelId: undefined, providerId: undefined, reasoningEffort: "", sessionId: "session" },
+    ]);
+    await client.close();
+  });
+
   it("rename setMode and compact map lifecycle results", async () => {
     const calls: string[] = [];
     const transport = createRouterTransport((router) => {

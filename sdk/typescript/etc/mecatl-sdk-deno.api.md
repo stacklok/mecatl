@@ -1455,6 +1455,7 @@ export interface Session {
     retryWorkspaceEnrollment(enrollmentId: string, options?: RequestOptions): Promise<WorkspaceEnrollment>;
     run(prompt: PromptInput, options?: RunOptions, requestOptions?: RequestOptions): Promise<Run>;
     setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
+    setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
     snapshot(options?: RequestOptions): Promise<SessionSnapshot>;
     transcript(options?: RequestOptions): Promise<SessionTranscript>;
 }
@@ -1703,6 +1704,13 @@ export interface SessionTranscriptMessage {
     readonly toolCalls: readonly ToolCallEventPayload[];
     // (undocumented)
     readonly toolResult?: ToolResultEventPayload;
+}
+
+// @public
+export interface SetModelOptions {
+    modelId?: string;
+    providerId?: string;
+    reasoningEffort?: string;
 }
 
 // @public
