@@ -48,6 +48,7 @@ const (
 	envOpenCodeKey   = "OPENCODE_API_KEY"
 	envTypesafeKey   = "TYPESAFE_API_KEY"
 	envExaKey        = "EXA_API_KEY"
+	envYouKey        = "YDC_API_KEY"
 	envBraveKey      = "BRAVE_API_KEY"
 	envWebSearchKey  = "WEBSEARCH_API_KEY"
 )
@@ -145,11 +146,12 @@ func (pf *ProviderFlags) resolve(env xdgconfig.ResolveEnv, now time.Time) Resolv
 	keys.OpenRouter = cmp.Or(keys.OpenRouter, af.APIKey("openrouter"))
 	keys.Anthropic = cmp.Or(keys.Anthropic, af.APIKey("anthropic"))
 	keys.OpenCode = cmp.Or(keys.OpenCode, af.APIKey("opencode"))
-	var exaErr, braveErr, webSearchErr error
+	var exaErr, braveErr, youErr, webSearchErr error
 	keys.Exa, exaErr = lookup.lookupLocked(SearchAPIKeySecret, "exa")
 	keys.Brave, braveErr = lookup.lookupLocked(SearchAPIKeySecret, "brave")
+	keys.You, youErr = lookup.lookupLocked(SearchAPIKeySecret, "you")
 	keys.WebSearch, webSearchErr = lookup.lookupLocked(SearchAPIKeySecret, "websearch")
-	keys.searchErr = cmp.Or(exaErr, braveErr, webSearchErr)
+	keys.searchErr = cmp.Or(exaErr, braveErr, youErr, webSearchErr)
 	loadCodexCredential(&keys, af, path, now)
 	return keys
 }
@@ -221,6 +223,7 @@ func (s *CredentialSource) ResolveProviders(definitions permconfig.ProviderDefin
 	// Source failures were checked above; absent search credentials are optional.
 	keys.Exa, _ = lookup.lookupLocked(SearchAPIKeySecret, "exa")
 	keys.Brave, _ = lookup.lookupLocked(SearchAPIKeySecret, "brave")
+	keys.You, _ = lookup.lookupLocked(SearchAPIKeySecret, "you")
 	keys.WebSearch, _ = lookup.lookupLocked(SearchAPIKeySecret, "websearch")
 	loadCodexCredential(&keys, file, path, time.Now())
 	keys.customAPIKeys = make(map[string]string, len(definitions))
@@ -312,6 +315,7 @@ func readProviderKeys(lookupEnv func(string) (string, bool)) ResolvedCredentials
 		Typesafe:   getenv(envTypesafeKey),
 		Exa:        searchKey("exa"),
 		Brave:      searchKey("brave"),
+		You:        searchKey("you"),
 		WebSearch:  searchKey("websearch"),
 	}
 }
@@ -329,6 +333,7 @@ type ResolvedCredentials struct {
 	Typesafe   string
 	Exa        string
 	Brave      string
+	You        string
 	WebSearch  string
 	// OpenAICodex is a distinct billing identity from OpenAIKey. Its fields are
 	// immutable outside the provider adjunct and it is populated only after
