@@ -66,7 +66,7 @@ func TestSetModelSaveFailureKeepsStoredModelAndRebuilds(t *testing.T) {
 	if got := mustLoad(t, svc, sess.ID); got.ProviderID != "openai" || got.ModelID != "gpt-5" || got.ReasoningEffort != "low" {
 		t.Fatalf("labels after a failed save = %s/%s/%s, want openai/gpt-5/low", got.ProviderID, got.ModelID, got.ReasoningEffort)
 	}
-	if raw, err := store.Store.Load(ctx, sess.ID); err != nil || raw.ModelID != "gpt-5" || raw.ReasoningEffort != "low" {
+	if raw, err := store.Load(ctx, sess.ID); err != nil || raw.ModelID != "gpt-5" || raw.ReasoningEffort != "low" {
 		t.Fatalf("backing store = %v/%v, want gpt-5/low", raw, err)
 	}
 
