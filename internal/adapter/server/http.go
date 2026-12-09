@@ -617,7 +617,7 @@ func (h *HTTPHandler) getSession(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	h.writeSession(r.Context(), w, http.StatusOK, sess)
+	h.writeSession(r.Context(), w, sess)
 }
 
 // getSessionTranscript handles GET /v1/sessions/{id}/transcript, with the
@@ -664,7 +664,7 @@ func (h *HTTPHandler) setMode(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	h.writeSession(r.Context(), w, http.StatusOK, sess)
+	h.writeSession(r.Context(), w, sess)
 }
 
 // modelSwitchBody is the body of POST /v1/sessions/{id}/model. An absent field
@@ -683,12 +683,12 @@ func (h *HTTPHandler) setModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	sess, err := h.svc.SetModel(r.Context(), id, ModelSwitch{ProviderID: body.ProviderID, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort})
+	sess, err := h.svc.SetModel(r.Context(), id, ModelSwitch(body))
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	h.writeSession(r.Context(), w, http.StatusOK, sess)
+	h.writeSession(r.Context(), w, sess)
 }
 
 type successorBody struct {
@@ -768,9 +768,9 @@ func (h *HTTPHandler) writeSuccessor(ctx context.Context, w http.ResponseWriter,
 	}{string(id), placementMetadataToJSON(created.Placement)})
 }
 
-func (h *HTTPHandler) writeSession(_ context.Context, w http.ResponseWriter, status int, sess *session.Session) {
+func (h *HTTPHandler) writeSession(_ context.Context, w http.ResponseWriter, sess *session.Session) {
 	scaps := h.svc.sessionCapabilitiesFor(sess)
-	writeJSON(w, status, sessionResp{
+	writeJSON(w, http.StatusOK, sessionResp{
 		SessionID:              string(sess.ID),
 		State:                  string(sess.State),
 		Mode:                   string(sess.Mode),
@@ -1345,7 +1345,7 @@ func (h *HTTPHandler) renameSession(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	h.writeSession(r.Context(), w, http.StatusOK, sess)
+	h.writeSession(r.Context(), w, sess)
 }
 
 // deleteSession handles POST /v1/sessions/{id}/delete. DELETE on the base path
