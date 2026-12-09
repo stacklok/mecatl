@@ -166,3 +166,24 @@ func TestApplyDeploymentDefaultTargetModelAndDefaultModelAlias(t *testing.T) {
 		t.Fatalf("defaultAliasEffort = %q, want the --model alias effort max", got.defaultAliasEffort)
 	}
 }
+
+func TestApplyDeploymentDefaultTargetModelKeepsProviderOverDefaultModelAlias(t *testing.T) {
+	cfg := Config{
+		Model:        "deep",
+		DefaultModel: "fast",
+		ModelAliasTargets: ModelAliases{
+			"deep": {ProviderID: "anthropic", Model: "model-deep"},
+			"fast": {ProviderID: "openai", Model: "model-fast"},
+		},
+	}
+	got, err := applyDeploymentDefaultTarget(cfg)
+	if err != nil {
+		t.Fatalf("applyDeploymentDefaultTarget: %v", err)
+	}
+	if got.DefaultProvider != "anthropic" {
+		t.Fatalf("DefaultProvider = %q, want the --model alias provider anthropic", got.DefaultProvider)
+	}
+	if got.Model != "model-deep" || got.DefaultModel != "model-fast" {
+		t.Fatalf("resolved (model=%q default=%q), want (model-deep, model-fast)", got.Model, got.DefaultModel)
+	}
+}
