@@ -5255,6 +5255,13 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if _, err := s.GetSession(ctx, id); err != nil {
 		return nil, err
 	}
+	// A run that has already published its outcome stays registered until its relay
+	// has finished: a client that calls SetModel as soon as it sees the terminal
+	// result would otherwise be refused at random. Wait for it to leave, bounded as
+	// steer promotion is; a run that is still driving the session is refused below.
+	if s.finishedRunStillRegistered(id) {
+		s.awaitRunDeregister(ctx, id, steerPromoteGrace)
+	}
 	release, err := s.acquireMutationLease(ctx, id)
 	if err != nil {
 		return nil, err
@@ -5315,7 +5322,13 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	s.mu.Lock()
 	_, hasEngine := s.sessionEngines[id]
 	s.mu.Unlock()
-	if _, err := s.buildAndRegisterSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode, hasEngine); err != nil {
+	if hasEngine {
+		if _, err := s.buildAndRegisterSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode, true); err != nil {
+			return nil, err
+		}
+	} else if _, err := s.rehydrateSessionAs(ctx, sess, next); err != nil {
+		// No engine is registered here (restart, another replica, an eviction): build
+		// the way run entry does, which tolerates a broker binding that cannot match.
 		return nil, err
 	}
 	if err := sess.SetModelSelection(next.ProviderID, next.ModelID, next.ReasoningEffort); err != nil {
@@ -7600,6 +7613,14 @@ func profileForSession(sess *session.Session) SessionProfile {
 // in FIRST-REGISTRATION-WINS mode (a concurrent rehydration losing the race keeps
 // the winner's engine and tears its own down).
 func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (*sessionEngine, error) {
+	return s.rehydrateSessionAs(ctx, sess, storedProviderSelector(sess))
+}
+
+// rehydrateSessionAs is rehydrateSession for a caller that builds the engine for a
+// selector other than the stored one: SetModel on a session with no registered
+// engine uses it, so the switch tolerates a recorded broker binding that no longer
+// matches exactly as run entry does, instead of refusing it.
+func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session, sel ProviderSelector) (*sessionEngine, error) {
 	if sess.AgentDefinitionName != "" {
 		// ADR 0353 (AC3.4): fail closed rather than rebuild an agent-bound
 		// session's engine from the deployment's default catalog. Persisting the
@@ -7626,7 +7647,6 @@ func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (
 	// Reconstruct the selector + profile from the persisted inert labels. The
 	// ProviderSelector type stays server-adapter-owned; the aggregate only carried
 	// the two opaque strings.
-	sel := storedProviderSelector(sess)
 	// Second-defense inference inside profileForSession: an empty persisted workspace
 	// can only be a no-fs session (every FS path requires a non-empty workspace), so a
 	// snapshot that predates the profile label still rehydrates as no-fs.
@@ -8192,6 +8212,23 @@ func (s *Service) awaitRunDeregister(ctx context.Context, id session.SessionID, 
 			return false
 		}
 	}
+}
+
+// finishedRunStillRegistered reports whether a run is registered for id whose
+// outcome is already published and is not an authorization park: it has finished
+// and only its relay has not yet deregistered it.
+func (s *Service) finishedRunStillRegistered(id session.SessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.runs[id]
+	if !ok || st.run == nil {
+		return false
+	}
+	switch st.run.Outcome() {
+	case agent.RunOutcomeUnknown, agent.RunOutcomeAuthorizationPending:
+		return false
+	}
+	return true
 }
 
 // approveLiveRun routes an in-stream verdict through the Service-owned lease gate.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/agent"
@@ -73,4 +74,50 @@ func TestSetModelRacingRunStartNeverMixes(t *testing.T) {
 		}
 	}
 	t.Logf("SetModel won %d rounds, the run won %d", setWon, runWon)
+}
+
+// TestSetModelRightAfterTheTurnEndsWaitsForTheRelay proves that a SetModel sent as
+// soon as a turn's terminal result is visible is not refused: the run has published
+// its outcome but stays registered until its relay finishes, and the switch waits for
+// that, bounded, instead of reporting a live run.
+func TestSetModelRightAfterTheTurnEndsWaitsForTheRelay(t *testing.T) {
+	ctx := context.Background()
+	svc := modelSwitchService(t, memstore.New(), &modelSwitchProbe{})
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	run, err := svc.StartRun(ctx, sess.ID, "turn one")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	_ = drainServerRun(run)
+	if run.Outcome() == agent.RunOutcomeUnknown {
+		t.Fatal("precondition: the run must have published its outcome while still being registered")
+	}
+	if !svc.IsLive(sess.ID) {
+		t.Fatal("precondition: the finished run must still be registered")
+	}
+
+	var setErr error
+	setDone := make(chan struct{})
+	go func() {
+		defer close(setDone)
+		_, setErr = svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("gpt-5-mini")})
+	}()
+	// The relay finishes a moment later, as it does after the client has seen the result.
+	time.Sleep(50 * time.Millisecond)
+	svc.Persist(ctx, sess.ID)
+	svc.FinishRun(sess.ID, run)
+	select {
+	case <-setDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("SetModel did not return after the run was finished")
+	}
+	if setErr != nil {
+		t.Fatalf("SetModel right after the turn ended = %v, want success", setErr)
+	}
+	if got := mustLoad(t, svc, sess.ID).ModelID; got != "gpt-5-mini" {
+		t.Fatalf("stored model = %q, want gpt-5-mini", got)
+	}
 }

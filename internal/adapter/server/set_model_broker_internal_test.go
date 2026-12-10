@@ -17,27 +17,23 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-// TestSetModelKeepsMCPBrokerBinding proves acceptance criterion 3 with the MCP
-// broker wired: the switch rebuilds the engine for the new model but keeps the
-// session's broker binding and the attachment the Service holds for it, as well
-// as its owner, incarnation, counters and usage.
-func TestSetModelKeepsMCPBrokerBinding(t *testing.T) {
-	runtime := testBrokerRuntime(t)
-	defer runtime.Close()
-	store := memstore.New()
-	var built []ProviderSelector
+// brokerSwitchService builds a Service over store with runtime as its MCP broker
+// and a SessionEngineWithTools factory that records the selector of every build.
+func brokerSwitchService(t *testing.T, store port.SessionStore, broker brokercontract.Service, built *[]ProviderSelector) *Service {
+	t.Helper()
 	svc, err := NewService(Config{
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
-		OwnershipEnforced: true, MCPBroker: runtime,
+		OwnershipEnforced: true, MCPBroker: broker,
 		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("a broker session used the catalogue-less factory")
 			return SessionEngineResult{}, nil
 		},
 		SessionEngineWithTools: func(_ context.Context, sel ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
-			built = append(built, sel)
+			*built = append(*built, sel)
 			turn := func() mockllm.Turn {
 				return mockllm.ChunksTurn(mockllm.TextChunk("ok"), mockllm.UsageChunk(session.Usage{InputTokens: 11, OutputTokens: 7}), port.Chunk{Kind: port.ChunkDone, Stop: session.StopEndTurn})
 			}
@@ -49,6 +45,19 @@ func TestSetModelKeepsMCPBrokerBinding(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	t.Cleanup(svc.Close)
+	return svc
+}
+
+// TestSetModelKeepsMCPBrokerBinding proves acceptance criterion 3 with the MCP
+// broker wired: the switch rebuilds the engine for the new model but keeps the
+// session's broker binding and the attachment the Service holds for it, as well
+// as its owner, incarnation, counters and usage.
+func TestSetModelKeepsMCPBrokerBinding(t *testing.T) {
+	runtime := testBrokerRuntime(t)
+	defer runtime.Close()
+	store := memstore.New()
+	var built []ProviderSelector
+	svc := brokerSwitchService(t, store, runtime, &built)
 	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice"}
 	ctx := session.WithPrincipal(context.Background(), &alice)
 
@@ -175,4 +184,57 @@ func TestSetModelRefusedOnAuthorizingSession(t *testing.T) {
 		}()
 		assertRefusedUntouched(t)
 	})
+}
+
+// TestSetModelOnSessionRehydratedAfterBrokerRestart proves that a switch works on a
+// broker session that this process holds no engine for and whose recorded broker
+// binding the process's broker cannot match (the session was created before a
+// restart, or on another replica). Run entry rebuilds such a session without broker
+// tools instead of refusing it, so SetModel must too.
+func TestSetModelOnSessionRehydratedAfterBrokerRestart(t *testing.T) {
+	store := memstore.New()
+	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice"}
+	ctx := session.WithPrincipal(context.Background(), &alice)
+
+	runtimeBefore := testBrokerRuntime(t)
+	defer runtimeBefore.Close()
+	var builtBefore []ProviderSelector
+	before := brokerSwitchService(t, store, runtimeBefore, &builtBefore)
+	sess, err := before.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, ProviderSelector{ProviderID: "openai", ModelID: "gpt-5"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	run, err := before.StartRun(ctx, sess.ID, "turn one")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	for range run.Events() {
+	}
+	before.Persist(ctx, sess.ID)
+	before.FinishRun(sess.ID, run)
+	recorded, err := store.Load(ctx, sess.ID)
+	if err != nil || recorded.ExternalBinding == "" {
+		t.Fatalf("precondition: the session needs a recorded broker binding (%q, %v)", recorded.ExternalBinding, err)
+	}
+	before.Close()
+
+	// A new process: the same store, a broker that never saw this session.
+	runtimeAfter := testBrokerRuntime(t)
+	defer runtimeAfter.Close()
+	var builtAfter []ProviderSelector
+	after := brokerSwitchService(t, store, runtimeAfter, &builtAfter)
+
+	if _, err := after.SetModel(ctx, sess.ID, ModelSwitch{ModelID: strPtr("gpt-5-mini")}); err != nil {
+		t.Fatalf("SetModel on a session rehydrated against a broker that cannot match its binding = %v, want success", err)
+	}
+	if n := len(builtAfter); n != 1 || builtAfter[0] != (ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"}) {
+		t.Fatalf("builds after the restart = %+v, want exactly one, for openai/gpt-5-mini", builtAfter)
+	}
+	stored, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if stored.ModelID != "gpt-5-mini" || stored.ExternalBinding != recorded.ExternalBinding {
+		t.Fatalf("stored model %q and binding %q, want gpt-5-mini and the unchanged %q", stored.ModelID, stored.ExternalBinding, recorded.ExternalBinding)
+	}
 }
