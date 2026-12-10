@@ -95,6 +95,11 @@ func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok b
 		}
 		return closureEntry{kind: kindRepo, name: rel}, true
 	default:
+		if strings.HasPrefix(modulePath, serverClosureRoot+"/") {
+			// Another module of this repository (go.work): it counts like a root
+			// package, so reaching one fails the test instead of only being logged.
+			return closureEntry{kind: kindRepo, name: modulePath}, true
+		}
 		return closureEntry{kind: kindModule, name: modulePath}, true
 	}
 }
@@ -199,7 +204,7 @@ func serverClosure(t *testing.T) []closureEntry {
 			continue
 		}
 		modulePath, importPath, dir := fields[0], fields[1], fields[2]
-		if modulePath == serverClosureRoot || modulePath == serverClosureEngine {
+		if modulePath == serverClosureRoot || strings.HasPrefix(modulePath, serverClosureRoot+"/") {
 			// The server itself and the packages it imports from this checkout.
 			readSources(t, dir)
 		}
@@ -343,6 +348,9 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
 		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: serverClosureRoot + "/adapters"}, true},
+		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: serverClosureRoot + "/provider/openai"}, true},
+		{"github.com/stacklok/mecatlx", "github.com/stacklok/mecatlx/p", closureEntry{kind: kindModule, name: "github.com/stacklok/mecatlx"}, true},
 		{"github.com/stacklok/toolhive", "github.com/stacklok/toolhive/pkg/auth", closureEntry{kind: kindModule, name: "github.com/stacklok/toolhive"}, true},
 	}
 	for _, tt := range tests {
