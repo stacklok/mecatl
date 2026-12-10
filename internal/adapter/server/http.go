@@ -1230,7 +1230,7 @@ func (h *HTTPHandler) approvePlan(w http.ResponseWriter, r *http.Request) {
 	// ending the stream promptly instead of running on to completion unseen.
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	events, err := h.svc.ApprovePlan(ctx, id, planModeFromString(body.TargetMode), body.Note)
+	events, err := h.svc.ApprovePlan(withApprovePlanRelay(ctx), id, planModeFromString(body.TargetMode), body.Note)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -1259,7 +1259,12 @@ func (h *HTTPHandler) relayEventsSSE(w http.ResponseWriter, r *http.Request, id 
 	// EvResult) — the same discipline as relayRunSSE.
 	logCtx := context.WithoutCancel(r.Context())
 	recorder := NewRunEventRecorder(logCtx, h.svc, id)
-	defer recorder.Close()
+	// The stream's last event is appended before the lease goes: an append is
+	// refused once Config.ReleaseWhenIdle has released it.
+	defer func() {
+		recorder.Close()
+		h.svc.releaseLeaseIfSettled(id)
+	}()
 	enc := json.NewEncoder(w)
 	failed := false
 	fail := func() {

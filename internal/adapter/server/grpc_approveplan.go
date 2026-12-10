@@ -36,7 +36,7 @@ func (h *HarnessServer) ApprovePlan(req *mecatlv1.ApprovePlanRequest, stream mec
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 
-	events, err := h.svc.ApprovePlan(ctx, session.SessionID(req.GetSessionId()), modeFromProto(req.GetTargetMode()), req.GetNote())
+	events, err := h.svc.ApprovePlan(withApprovePlanRelay(ctx), session.SessionID(req.GetSessionId()), modeFromProto(req.GetTargetMode()), req.GetNote())
 	if err != nil {
 		return toStatus(err)
 	}
@@ -45,7 +45,12 @@ func (h *HarnessServer) ApprovePlan(req *mecatlv1.ApprovePlanRequest, stream mec
 	// EvResult) — the same discipline as the Converse relay.
 	logCtx := context.WithoutCancel(ctx)
 	recorder := NewRunEventRecorder(logCtx, h.svc, session.SessionID(req.GetSessionId()))
-	defer recorder.Close()
+	// The stream's last event is appended before the lease goes: an append is
+	// refused once Config.ReleaseWhenIdle has released it.
+	defer func() {
+		recorder.Close()
+		h.svc.releaseLeaseIfSettled(session.SessionID(req.GetSessionId()))
+	}()
 	var sendErr error
 	for ev := range events {
 		if sendErr != nil {

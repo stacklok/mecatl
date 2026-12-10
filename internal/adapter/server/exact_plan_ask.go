@@ -281,6 +281,9 @@ func (s *Service) finishExactPlanRun(ctx context.Context, id session.SessionID, 
 	s.teardownExecution(st)
 	s.removeRunState(id, st)
 	if !stopped || stop != session.StopPlanApproved {
+		// No proceed run follows: this is the end of the turn. The lease is kept
+		// only for a plan-approved stop, whose continuation releases it.
+		s.releaseLeaseIfSettledLocked(id)
 		continuation.release(s)
 		entryUnlock()
 		return true
@@ -300,6 +303,9 @@ func (s *Service) startExactPlanContinuation(id session.SessionID, continuation 
 	proceed, err := s.startRunContentLocked(continuation.ctx, id, agent.PlanApprovedProceedText, nil, runPurposeChat, continuation.generation, false, false)
 	if err != nil {
 		s.recordPlanContinuationFailure(continuation.ctx, id, continuation)
+		// The run that would have released the lease the plan run kept never
+		// existed. unlockOnce is still pending, so the entry lock is held.
+		s.releaseLeaseIfSettledLocked(id)
 		// Admission errors may contain provider or user content. Keep the durable
 		// event correlation-only and diagnose through the bounded error taxonomy.
 		s.cfg.Diagnostics.Log(continuation.ctx, port.LevelWarn, "accepted plan continuation failed to start", "session", string(id), "error_code", classifyError(err).Code)

@@ -4253,14 +4253,16 @@ func leaseOwnerIdentity() string {
 	return fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(n[:]))
 }
 
-// Client-side rate limits for the session-lease clientset. Every run creates a
-// Lease when it starts, renews it each LeaseTTL/3 (10s by default), and releases
-// it when it ends, and the limiter fails a call whose wait would pass the
-// caller's deadline with "acquire session lease". client-go's defaults (5 QPS,
-// burst 10) therefore fail runs beyond about 20 concurrent starts. The burst
-// lets a full per-replica session registry (1024 live sessions) acquire at
-// once, and the rate covers acquire and release churn on top of renewals. The
-// API server's priority and fairness still protects it on the server side.
+// Client-side rate limits for the session-lease clientset. A session creates a
+// Lease when its first run starts, renews it each LeaseTTL/3 (10s by default)
+// for as long as the session stays loaded on the replica, and releases it when
+// the session closes or the replica drains. The limiter fails a call whose wait
+// would pass the caller's deadline with "acquire session lease". client-go's
+// defaults (5 QPS, burst 10) therefore fail runs beyond about 20 concurrent
+// starts. The burst lets a full per-replica session registry (1024 live
+// sessions) acquire at once, and the rate covers acquire and release churn on
+// top of renewals. The API server's priority and fairness still protects it on
+// the server side.
 const (
 	k8sLeaseClientQPS   = 1000
 	k8sLeaseClientBurst = 2000
