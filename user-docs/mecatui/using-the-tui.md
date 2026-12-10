@@ -367,8 +367,8 @@ with a higher `--permission-mode`. See
 
 |Command|Result|
 |-|-|
-|`/models`|Switches the session to the selected model and keeps the conversation. A model of the session's own provider changes in place on a server that supports it; any other switch starts a new session. Switching models clears model caches and can increase cost. See [Select a model in mecatui](/features/sessions/choose-models.md#select-a-model-in-mecatui).|
-|`/effort`|Applies the selected reasoning-effort tier to the session, or forks the conversation onto it on a server that cannot change it in place. It offers `auto` (the provider default) and the levels the current model accepts; see [Configure reasoning effort](/features/sessions/choose-models.md#configure-reasoning-effort).|
+|`/models`|Starts a session on the selected model and keeps the conversation. Switching models clears model caches and can increase cost.|
+|`/effort`|Forks the conversation onto the selected reasoning-effort tier. It offers `auto` (the provider default) and the levels the current model accepts; see [Configure reasoning effort](/features/sessions/choose-models.md#configure-reasoning-effort).|
 |`/compact`|Reduces model history while keeping the session and visible scrollback. Run it without arguments while idle. Creating a cascade summary can use model tokens.|
 |`/clear`|Creates an empty-history session with the same placement. It does not roll back workspace changes.|
 |`/session`|Shows path-free details for the active session.|

@@ -48,79 +48,11 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 	if label == "" {
 		label = modelSelLabel(sel)
 	}
+	m.pendingModelSwitchNote = modelSwitchNote(label)
 	if m.sessionID != "" {
-		if m.canSwitchInPlace(sel) {
-			change := client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}
-			if sel.ReasoningEffort != "" {
-				change.ReasoningEffort = &sel.ReasoningEffort
-			}
-			return m.switchInPlace(sel, change, label, "switching model…", modelSwitchedInPlaceNote(label))
-		}
-		m.pendingModelSwitchNote = modelSwitchNote(label)
 		return m.restartOnModelWithCarryover(sel)
 	}
-	m.pendingModelSwitchNote = modelSwitchNote(label)
 	return m.restartOnModel(sel)
-}
-
-// canSwitchInPlace reports whether sel can change the bound session's model or
-// effort with SetModel instead of a new session: the server advertises the
-// feature, and sel stays on the session's own provider. A session whose provider
-// is not yet known keeps the fork, which resolves it server-side, and so does a
-// provider change, which would strip the provider state from the history.
-func (m Model) canSwitchInPlace(sel client.ModelSelection) bool {
-	if !m.caps.SessionModelSwitch || m.sessionID == "" || m.deps.Session == nil {
-		return false
-	}
-	current := m.resolvedSessionModel.ProviderID
-	return current != "" && (sel.ProviderID == current || sel.ProviderID == "" && sel.ModelID == "")
-}
-
-// modelSwitchedInPlaceNote is the receipt for a switch that kept the session.
-func modelSwitchedInPlaceNote(label string) string {
-	return "switched to " + terminaltext.SanitizeSingleLine(label) + " — same session"
-}
-
-// modelSetReadyMsg reports a SetModel that the server applied. The session id,
-// transcript, usage and live feed are untouched, so only the model-derived
-// state is refreshed from the returned snapshot.
-type modelSetReadyMsg struct {
-	token     uint64
-	sessionID string
-	sel       client.ModelSelection
-	note      string
-	snapshot  client.SessionSnapshot
-}
-
-// modelSetFailedMsg reports a SetModel the server refused. The session was not
-// changed, so the model state stays exactly as it was.
-type modelSetFailedMsg struct {
-	token     uint64
-	sessionID string
-	what      string
-	err       error
-}
-
-// switchInPlace asks the server to change the bound session's model and/or
-// effort in place. Unlike the fork handoffs it closes nothing and rebinds
-// nothing, so the session id, the transcript, the counters and the live feed all
-// stay. Input is held (phaseConnecting) until the answer, and the local
-// selection and persisted pick change only once the server has applied it.
-func (m Model) switchInPlace(sel client.ModelSelection, change client.ModelChange, what, status, note string) (tea.Model, tea.Cmd, bool) {
-	m.modelSwitchRequestToken++
-	token := m.modelSwitchRequestToken
-	m.phase = phaseConnecting
-	m.statusMsg = status
-	m.refreshView()
-	deps, id := m.deps, m.sessionID
-	cmd := func() tea.Msg {
-		snapshot, err := deps.Session.SetModel(deps.Ctx, id, change)
-		if err != nil {
-			return modelSetFailedMsg{token: token, sessionID: id, what: what, err: err}
-		}
-		return modelSetReadyMsg{token: token, sessionID: id, sel: sel, note: note, snapshot: snapshot}
-	}
-	return m, tea.Batch(cmd, m.sp.Tick), true
 }
 
 // modelSwitchNote is the transient status note armed at chooseModel time and surfaced
@@ -294,12 +226,6 @@ func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint6
 // the effort delta rides the call), so capabilities are unchanged across the fork;
 // m.caps is left in place and the new session's SessionReadyMsg re-binds it.
 func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
-	if m.canSwitchInPlace(sel) {
-		// Only the effort changes, and the session's own model stays untouched.
-		effort := sel.ReasoningEffort
-		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+effortLabel(effort),
-			"switching effort…", "effort set to "+effortLabel(effort))
-	}
 	// Cancel any in-flight run FIRST (same endRun rationale as restartOnModel: bump
 	// streamGen + tear down the stream so nothing stays subscribed to the
 	// soon-to-be-closed source session). Safe when idle (endRun is a no-op then).

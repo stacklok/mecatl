@@ -1896,10 +1896,6 @@ func (s *sessionAdapter) SetMode(ctx context.Context, id, mode string) (string, 
 	return s.cl.SetMode(ctx, id, mode)
 }
 
-func (s *sessionAdapter) SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error) {
-	return s.cl.SetModel(ctx, id, change)
-}
-
 // ForkSession implements the ui SessionCreator's fork seam: the title
 // stays inherited ("") — the /effort fork-resume switches effort ONLY, so the fork
 // keeps the source's title, provider, and model.

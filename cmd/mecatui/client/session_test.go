@@ -53,8 +53,6 @@ type sessionCapabilitiesServer struct {
 	globalErr    error
 	snapshot     *mecatlv1.Session
 	sessionMedia *mecatlv1.SessionCapabilities
-	// setModelRequests records every SetModel request, as the wire delivered it.
-	setModelRequests []*mecatlv1.SetModelRequest
 }
 
 func (s *sessionCapabilitiesServer) GetCompatibilityInfo(context.Context, *mecatlv1.GetCompatibilityInfoRequest) (*mecatlv1.GetCompatibilityInfoResponse, error) {

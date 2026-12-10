@@ -308,30 +308,6 @@ func TestCreateSessionReadsSessionPermissionModesFeature(t *testing.T) {
 	}
 }
 
-// TestCreateSessionReadsSessionModelSwitchFeature pins that only a server that
-// advertises session_model_switch lets the ui change a model in place.
-func TestCreateSessionReadsSessionModelSwitchFeature(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		features []string
-		want     bool
-	}{
-		{name: "older server", features: []string{"server_info"}, want: false},
-		{name: "server advertising the feature", features: []string{"server_info", SessionModelSwitchFeature}, want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeModelsClient{caps: &mecatlv1.ServerCapabilities{}, features: tc.features}
-			_, caps, _, err := newFakeClient(fake).CreateSession(context.Background(), mecatlv1.PermissionMode_PERMISSION_MODE_DEFAULT, ModelSelection{})
-			if err != nil {
-				t.Fatalf("CreateSession: %v", err)
-			}
-			if caps.SessionModelSwitch != tc.want {
-				t.Fatalf("SessionModelSwitch = %v, want %v", caps.SessionModelSwitch, tc.want)
-			}
-		})
-	}
-}
-
 // TestReasoningEffortIsZero asserts an effort-only selection is NOT zero (the client
 // must still send it) while a fully-empty selection is.
 func TestReasoningEffortIsZero(t *testing.T) {

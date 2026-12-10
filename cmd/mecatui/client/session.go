@@ -146,34 +146,6 @@ func (c *Client) SetMode(ctx context.Context, id, mode string) (string, error) {
 	return snapshotFrom(resp.GetSession()).Mode, nil
 }
 
-// ModelChange is an in-place model and/or reasoning-effort change for SetModel.
-// An empty ProviderID or ModelID keeps the session's own; a nil ReasoningEffort
-// keeps its effort, and a pointer to "" sets it back to unset.
-type ModelChange struct {
-	ProviderID      string
-	ModelID         string
-	ReasoningEffort *string
-}
-
-// SetModel changes an idle session's model and/or reasoning effort in place, on
-// the session's own provider, and returns the updated snapshot, whose resolved
-// model describes the new model. Callers must check
-// Capabilities.SessionModelSwitch first: an older server does not have the RPC.
-func (c *Client) SetModel(ctx context.Context, id string, change ModelChange) (SessionSnapshot, error) {
-	req := &mecatlv1.SetModelRequest{SessionId: id, ReasoningEffort: change.ReasoningEffort}
-	if change.ProviderID != "" {
-		req.ProviderId = &change.ProviderID
-	}
-	if change.ModelID != "" {
-		req.ModelId = &change.ModelID
-	}
-	resp, err := c.svc.SetModel(withSessionAffinity(ctx, id), req)
-	if err != nil {
-		return SessionSnapshot{}, fmt.Errorf("set model: %w", err)
-	}
-	return snapshotFrom(resp.GetSession()), nil
-}
-
 // ServerErrorText is the server's reason for a failed call, without the
 // transport framing, falling back to the whole error.
 func ServerErrorText(err error) string {

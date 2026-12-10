@@ -57,10 +57,6 @@ type Capabilities struct {
 	// carries each model's effort levels and resolved_model the requested level.
 	// Without it an empty level list says nothing, so /effort offers every tier.
 	ModelEffortLevels bool
-	// SessionModelSwitch reports the session_model_switch feature: SetModel changes
-	// an idle session's model and effort in place on its own provider. Without it
-	// the ui forks the session for every model or effort change.
-	SessionModelSwitch bool
 	// ScheduleSetup reports the schedule_setup feature: the server can set
 	// schedules up, renew and revoke their grants. Without it the /schedule
 	// overlay offers none of these.
@@ -146,10 +142,6 @@ const SessionPermissionModesFeature = "session_permission_modes"
 // per-model effort levels and the requested effort.
 const ModelEffortLevelsFeature = "model_effort_levels"
 
-// SessionModelSwitchFeature is the compatibility feature identifier for
-// changing a session's model and effort in place with SetModel.
-const SessionModelSwitchFeature = "session_model_switch"
-
 // ScheduleSetupFeature is the compatibility feature identifier for schedule
 // setup, renewal and revocation.
 const ScheduleSetupFeature = "schedule_setup"
@@ -168,7 +160,6 @@ func compatibilityCapabilitiesFrom(resp *mecatlv1.GetCompatibilityInfoResponse) 
 	caps := capabilitiesFrom(resp.GetCapabilities())
 	caps.SessionPermissionModes = slices.Contains(resp.GetFeatures(), SessionPermissionModesFeature)
 	caps.ModelEffortLevels = slices.Contains(resp.GetFeatures(), ModelEffortLevelsFeature)
-	caps.SessionModelSwitch = slices.Contains(resp.GetFeatures(), SessionModelSwitchFeature)
 	caps.ScheduleSetup = slices.Contains(resp.GetFeatures(), ScheduleSetupFeature)
 	caps.ScheduleSetupCeiling = slices.Contains(resp.GetFeatures(), ScheduleSetupCeilingFeature)
 	caps.ScheduleUpdatePrecondition = slices.Contains(resp.GetFeatures(), ScheduleUpdatePreconditionFeature)
