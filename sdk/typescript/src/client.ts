@@ -192,6 +192,28 @@ export interface ForkSessionOptions {
   worktreeSelector?: string;
 }
 
+/** Changes accepted by {@link Session.setModel}. Omitted fields keep their current value. @public */
+export interface SetModelOptions {
+  /**
+   * New model on the session's own provider. A model of another provider is not
+   * a valid change here: fork the session with `client.sessions.fork` instead.
+   */
+  modelId?: string;
+  /**
+   * The session's provider, when a client that picked a provider and model pair
+   * wants a different provider to fail instead of being switched to by accident.
+   */
+  providerId?: string;
+  /**
+   * New reasoning-effort tier, with the vocabulary of
+   * {@link CreateSessionOptions.reasoningEffort}. `""` clears it to unset, so the
+   * operator's reasoning-effort setting applies if there is one. `"auto"` is a tier
+   * of its own that overrides the operator setting and uses the provider default,
+   * so a client with an "Auto" choice sends `"auto"`, not `""`.
+   */
+  reasoningEffort?: string;
+}
+
 /** Optional overrides accepted when clearing a session. @public */
 export interface ClearSessionOptions {
   /** Opaque source-scoped selector for an existing worktree. */
@@ -345,6 +367,20 @@ export interface Session {
    * @returns The resulting authoritative snapshot.
    */
   setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
+  /**
+   * Changes the model and/or reasoning effort of an idle session in place, on the
+   * session's own provider. The session keeps its identity, history and usage; a
+   * provider change is not supported here and needs `client.sessions.fork`.
+   *
+   * Servers advertise support as `ServerFeature.SessionModelSwitch`; check
+   * `client.server.compatibility()` first and fork when it is absent.
+   *
+   * @param change - New model and/or reasoning effort. At least one is required.
+   * @param options - Request headers, cancellation signal, and deadline.
+   * @returns The resulting authoritative snapshot, whose resolved model describes
+   * the new model.
+   */
+  setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
   /**
    * Requests one out-of-band compaction pass.
    *
@@ -794,6 +830,21 @@ class SessionImpl implements Session {
       options,
     );
     return this.#snapshot(response.session, "SetMode");
+  }
+
+  async setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot> {
+    this.#operations.assertOpen();
+    const response = await this.#operations.unary(
+      HarnessService.method.setModel,
+      {
+        modelId: change.modelId,
+        providerId: change.providerId,
+        reasoningEffort: change.reasoningEffort,
+        sessionId: this.id,
+      },
+      options,
+    );
+    return this.#snapshot(response.session, "SetModel");
   }
 
   async compact(options?: RequestOptions): Promise<boolean> {

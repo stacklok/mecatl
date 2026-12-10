@@ -12,6 +12,14 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Replacing a session's model labels between turns**: adds
+  `session.Session.SetModelSelection`, which replaces the opaque provider, model
+  and reasoning-effort labels of an idle session and, like `SetMode`, is refused
+  with `ErrIllegalTransition` while the session is running, awaiting or
+  authorizing. These labels were write-once creation labels before; a host that
+  rebuilds the session's engine for the new selector can now switch model and
+  effort in place instead of forking the session. Added (minor).
+
 - **Scoped ToolSearch results**: adds `tool.WithToolSearchScope`, a context
   helper that limits `ToolSearch` results to the tool names a predicate
   accepts, filtering by registration key before reading any specification.

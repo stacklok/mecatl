@@ -1645,7 +1645,12 @@ type sessionEngine struct {
 	// catalog. It is not a lease; the root run owns the operation pin.
 	runtimeRevision uint64
 	builtForMode    session.PermissionMode
-	close           func() error
+	// builtFor is the selector this engine was built for; nil when the
+	// registration did not record one. Run entry compares it with the session's
+	// stored selector, as it compares builtForMode with the mode, so a switch
+	// that changed the labels rebuilds the engine before the next turn.
+	builtFor *ProviderSelector
+	close    func() error
 	// completedRef names the completed workspace enrollment whose frozen
 	// catalogue this engine was built with; zero when it was built with any
 	// other tools. Guarded by Service.mu.
@@ -3481,6 +3486,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    closeFn,
 		lastUsed:                 s.cfg.Now(),
@@ -3647,6 +3653,7 @@ func (s *Service) featureScope() FeatureScope {
 		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
 		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
+		SessionModelSwitch:       s.cfg.SessionEngine != nil,
 	}
 }
 
@@ -5198,6 +5205,189 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 	return sess, nil
 }
 
+// ModelSwitch is the in-place model and reasoning-effort change SetModel
+// applies. A nil field keeps the session's current value; a non-nil
+// ReasoningEffort that points at "" clears the effort to the unset selector,
+// the same meaning "" has on create.
+type ModelSwitch struct {
+	// ProviderID, when non-nil and non-empty, must name the session's own
+	// provider. It exists so a client that picked a (provider, model) pair fails
+	// clearly instead of changing provider by accident.
+	ProviderID *string
+	// ModelID is the new model on the session's provider.
+	ModelID *string
+	// ReasoningEffort is the new effort tier, with the create vocabulary.
+	ReasoningEffort *string
+}
+
+// SetModel changes an idle session's model and/or reasoning effort in place, on
+// the session's own provider. It follows SetMode: ownership first, then the
+// run-entry lock and the session mutation lease, then the aggregate's guard.
+// The new per-session engine is built for the new selector BEFORE anything is
+// saved, so a refusal or a failed build changes nothing durable; the session
+// keeps its id, incarnation, history, counters, usage, owner and broker session.
+// A provider change is refused: it needs ForkSession, which strips the provider
+// state from the history.
+//
+// The engine is registered before the save, and run entry rebuilds any engine
+// whose built selector differs from the session's, so a save that fails after
+// the swap leaves a session that still runs on the model it stores.
+//
+//nolint:gocyclo // Ordered admission, selector resolution, build, and save gates.
+func (s *Service) SetModel(ctx context.Context, id session.SessionID, change ModelSwitch) (*session.Session, error) {
+	if s.draining.Load() {
+		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
+	}
+	if change.ModelID == nil && change.ReasoningEffort == nil {
+		return nil, fmt.Errorf("%w: model_id or reasoning_effort is required", ErrInvalidArgument)
+	}
+	if change.ModelID != nil && strings.TrimSpace(*change.ModelID) == "" {
+		return nil, fmt.Errorf("%w: model_id must not be empty when present", ErrInvalidArgument)
+	}
+	if s.cfg.SessionEngine == nil {
+		return nil, fmt.Errorf("%w: this server builds no per-session engines, so a model cannot be switched in place", ErrFailedPrecondition)
+	}
+	if _, err := s.GetSession(ctx, id); err != nil {
+		return nil, err
+	}
+	unlock := s.runEntryMu.lock(id)
+	defer unlock()
+	if _, err := s.GetSession(ctx, id); err != nil {
+		return nil, err
+	}
+	// A run that has already published its outcome stays registered until its relay
+	// has finished: a client that calls SetModel as soon as it sees the terminal
+	// result would otherwise be refused at random. Wait for it to leave, bounded as
+	// steer promotion is; a run that is still driving the session is refused below.
+	if s.finishedRunStillRegistered(id) {
+		s.awaitRunDeregister(ctx, id, steerPromoteGrace)
+	}
+	release, err := s.acquireMutationLease(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	s.mu.Lock()
+	st, live := s.runs[id]
+	var liveRun *agent.Run
+	if live {
+		liveRun = st.run
+	}
+	s.mu.Unlock()
+	// A run still driving the session owns its aggregate: the engine goroutine
+	// writes sess.State without a lock, so the aggregate is only read once the run
+	// has published an outcome (an atomic store ordered after those writes).
+	if liveRun != nil && liveRun.Outcome() == agent.RunOutcomeUnknown {
+		return nil, fmt.Errorf("%w: session %q has a live run; switch the model between turns", ErrFailedPrecondition, id)
+	}
+	var sess *session.Session
+	if live {
+		sess = st.sess
+		if err := s.authorizeSession(ctx, sess); err != nil {
+			return nil, err
+		}
+	} else {
+		loaded, loadErr := s.GetSession(ctx, id)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		sess = loaded
+	}
+	if sess.AgentDefinitionName != "" {
+		return nil, fmt.Errorf("%w: model is fixed for an agent-bound session %q", ErrInvalidArgument, id)
+	}
+	switch sess.State {
+	case session.StateRunning, session.StateAwaiting, session.StateAuthorizing:
+		return nil, fmt.Errorf("%w: session %q is %s; switch the model between turns", ErrFailedPrecondition, id, sess.State)
+	}
+	if liveRun != nil && liveRun.Outcome() != agent.RunOutcomeAuthorizationPending {
+		return nil, fmt.Errorf("%w: session %q has a live run; switch the model between turns", ErrFailedPrecondition, id)
+	}
+
+	prior := storedProviderSelector(sess)
+	next, err := s.switchedSelector(prior, change)
+	if err != nil {
+		return nil, err
+	}
+	if next == prior {
+		return sess, nil
+	}
+	if change.ModelID != nil && next.ModelID != prior.ModelID {
+		if err := s.checkModelKnown(next.ProviderID, next.ModelID); err != nil {
+			return nil, err
+		}
+	}
+
+	s.mu.Lock()
+	_, hasEngine := s.sessionEngines[id]
+	s.mu.Unlock()
+	if hasEngine {
+		if _, err := s.rebuildSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode); err != nil {
+			return nil, err
+		}
+	} else if _, err := s.rehydrateSessionAs(ctx, sess, next, false); err != nil {
+		// No engine is registered here (restart, another replica, an eviction): build
+		// the way run entry does, which tolerates a broker binding that cannot match.
+		return nil, err
+	}
+	if err := sess.SetModelSelection(next.ProviderID, next.ModelID, next.ReasoningEffort); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFailedPrecondition, err)
+	}
+	if err := s.saveSession(ctx, sess); err != nil {
+		// Put the labels back; the registered engine is now stale against them and
+		// run entry rebuilds it.
+		_ = sess.SetModelSelection(prior.ProviderID, prior.ModelID, prior.ReasoningEffort)
+		return nil, fmt.Errorf("server: persist session: %w", err)
+	}
+	return sess, nil
+}
+
+// switchedSelector applies change to the session's current selector. A session
+// on the server-default provider (empty ProviderID label) is pinned to that
+// provider's registry id when its model changes, so the stored pair stays
+// unambiguous.
+func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch) (ProviderSelector, error) {
+	next := current
+	provider := current.ProviderID
+	if provider == "" {
+		provider = s.cfg.DefaultResolvedModel.ProviderID
+	}
+	if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
+		return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
+	}
+	if change.ModelID != nil {
+		if provider == "" {
+			return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+		}
+		next.ProviderID, next.ModelID = provider, *change.ModelID
+	}
+	if change.ReasoningEffort != nil {
+		next.ReasoningEffort = *change.ReasoningEffort
+	}
+	return next, nil
+}
+
+// checkModelKnown refuses a model the provider's listed inventory does not
+// carry. A provider with no listed models at all (no catalogue or discovery to
+// judge by) passes through, as it does on create.
+func (s *Service) checkModelKnown(providerID, modelID string) error {
+	listed := false
+	for _, m := range s.currentModels() {
+		if m.GetProviderId() != providerID {
+			continue
+		}
+		listed = true
+		if m.GetId() == modelID {
+			return nil
+		}
+	}
+	if !listed {
+		return nil
+	}
+	return fmt.Errorf("%w: unknown model %q on provider %q", ErrInvalidArgument, modelID, providerID)
+}
+
 // admitMode is the single admission check for a caller-requested session mode,
 // shared by CreateSession, SetMode, and schedule fires (which create through
 // CreateSession). A mode above the server ceiling is refused, and auto requires
@@ -5821,6 +6011,7 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
 		lastUsed:                 s.cfg.Now(),
@@ -7236,7 +7427,7 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		}
 	}
 	switch {
-	case hasEngine && (se.runtimeRevision != desiredRuntimeRevision || se.builtForMode != "" && se.builtForMode != sess.Mode):
+	case hasEngine && (se.runtimeRevision != desiredRuntimeRevision || se.builtForMode != "" && se.builtForMode != sess.Mode || engineSelectorStale(se, sess)):
 		// Runtime publication can rebuild even an agent-bound session whose mode
 		// is fixed. Its def-only factory path must preserve the durable configuration
 		// or fail closed; it must never fall back to the deployment catalog.
@@ -7257,7 +7448,7 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		}
 		sel := storedProviderSelector(sess)
 		profile := profileForSession(sess)
-		rebuilt, err := s.buildAndRegisterSessionEngine(ctx, sess, sel, profile, sess.Mode, true)
+		rebuilt, err := s.rebuildSessionEngine(ctx, sess, sel, profile, sess.Mode)
 		if err != nil {
 			return nil, tool.Environment{}, "", err
 		}
@@ -7323,6 +7514,15 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		return nil, tool.Environment{}, "", err
 	}
 	return engine, env, governanceRoot, nil
+}
+
+// engineSelectorStale reports whether a registered engine was built for a
+// different provider, model or effort than the session now stores, which is what
+// a SetModel whose save did not complete, or another replica's switch, leaves
+// behind. An agent-bound session's selector is fixed, and an engine that
+// recorded no selector is never stale.
+func engineSelectorStale(se *sessionEngine, sess *session.Session) bool {
+	return se.builtFor != nil && sess.AgentDefinitionName == "" && *se.builtFor != storedProviderSelector(sess)
 }
 
 // modeScopedEnvironment rebinds env's workspace to the view for mode when the
@@ -7413,6 +7613,14 @@ func profileForSession(sess *session.Session) SessionProfile {
 // in FIRST-REGISTRATION-WINS mode (a concurrent rehydration losing the race keeps
 // the winner's engine and tears its own down).
 func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (*sessionEngine, error) {
+	return s.rehydrateSessionAs(ctx, sess, storedProviderSelector(sess), false)
+}
+
+// rehydrateSessionAs is rehydrateSession for a caller that builds the engine for a
+// selector other than the stored one, or that replaces a registered engine (replace):
+// SetModel and the run-entry rebuild use it, so they tolerate a recorded broker
+// binding that no longer matches, as rehydration does, instead of refusing it.
+func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session, sel ProviderSelector, replace bool) (*sessionEngine, error) {
 	if sess.AgentDefinitionName != "" {
 		// ADR 0353 (AC3.4): fail closed rather than rebuild an agent-bound
 		// session's engine from the deployment's default catalog. Persisting the
@@ -7439,7 +7647,6 @@ func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (
 	// Reconstruct the selector + profile from the persisted inert labels. The
 	// ProviderSelector type stays server-adapter-owned; the aggregate only carried
 	// the two opaque strings.
-	sel := storedProviderSelector(sess)
 	// Second-defense inference inside profileForSession: an empty persisted workspace
 	// can only be a no-fs session (every FS path requires a non-empty workspace), so a
 	// snapshot that predates the profile label still rehydrates as no-fs.
@@ -7466,7 +7673,7 @@ func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (
 	if sess.Kind != session.SessionKindDebug {
 		tools, names, ref, adopt = s.completedEnrollmentForRehydrate(ctx, sess)
 	}
-	se, err := s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, tools, names, true, adopt)
+	se, err := s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, replace, tools, names, true, adopt)
 	if err == nil && adopt != nil {
 		s.setEngineCompletedRef(sess.ID, se, ref)
 	}
@@ -7474,9 +7681,22 @@ func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (
 	if adopt != nil && errors.As(err, &collision) {
 		// A restored catalogue that collides with the session's other tools must
 		// not stop the session from resuming; it resumes without broker tools.
-		return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, nil, nil, true, nil)
+		return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, replace, nil, nil, true, nil)
 	}
 	return se, err
+}
+
+// rebuildSessionEngine replaces the registered engine of sess with one built for
+// sel. It tries the session's own broker attachment first, which keeps the broker
+// tools of a live same-process session, and builds without broker tools, as
+// rehydration does, only when the recorded binding cannot match (a restart or another
+// replica's rebuild left an engine that never held the attachment).
+func (s *Service) rebuildSessionEngine(ctx context.Context, sess *session.Session, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode) (*sessionEngine, error) {
+	se, err := s.buildAndRegisterSessionEngine(ctx, sess, sel, profile, mode, true)
+	if err == nil || !errors.Is(err, ErrBrokerBindingMismatch) {
+		return se, err
+	}
+	return s.rehydrateSessionAs(ctx, sess, sel, true)
 }
 
 // setEngineCompletedRef records on se the completed enrollment it was built with.
@@ -7715,6 +7935,7 @@ func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context,
 		reasoningEffort:          res.ReasoningEffort,
 		requestedReasoningEffort: res.RequestedReasoningEffort,
 		builtForMode:             res.BuiltForMode,
+		builtFor:                 &sel,
 		runtimeRevision:          res.RuntimeRevision,
 		close:                    res.Close,
 		lastUsed:                 s.cfg.Now(),
@@ -7847,7 +8068,7 @@ func (s *Service) sessionCapabilitiesFor(sess *session.Session) port.ProviderCap
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
-	if ok {
+	if ok && !engineSelectorStale(se, sess) {
 		return se.caps
 	}
 	if s.cfg.ResolveCapabilities != nil && (sess.ProviderID != "" || sess.ModelID != "") {
@@ -7863,7 +8084,9 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
-	if ok {
+	// A cached engine built for another selector (a switch whose save failed, or
+	// another replica's switch) does not describe the stored session.
+	if ok && !engineSelectorStale(se, sess) {
 		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
 	}
 	if sess.AgentDefinitionName != "" {
@@ -8004,6 +8227,23 @@ func (s *Service) awaitRunDeregister(ctx context.Context, id session.SessionID, 
 			return false
 		}
 	}
+}
+
+// finishedRunStillRegistered reports whether a run is registered for id whose
+// outcome is already published and is not an authorization park: it has finished
+// and only its relay has not yet deregistered it.
+func (s *Service) finishedRunStillRegistered(id session.SessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.runs[id]
+	if !ok || st.run == nil {
+		return false
+	}
+	switch st.run.Outcome() {
+	case agent.RunOutcomeUnknown, agent.RunOutcomeAuthorizationPending:
+		return false
+	}
+	return true
 }
 
 // approveLiveRun routes an in-stream verdict through the Service-owned lease gate.

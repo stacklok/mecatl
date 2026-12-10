@@ -111,6 +111,7 @@ the bidi Converse stream that drives one agent run.
 | **RPC:** `ConnectWorkspaceServices`<br />**Request:** `WorkspaceEnrollmentConnectRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ConnectWorkspaceServices">Workspace enrollment is a client-owned pre-prompt bundle. These unary controls carry only whole-bundle correlation; no backend selector exists.</GrpcDescription> |
 | **RPC:** `RetryWorkspaceEnrollment`<br />**Request:** `WorkspaceEnrollmentControlRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No |  |
 | **RPC:** `CancelWorkspaceEnrollment`<br />**Request:** `WorkspaceEnrollmentControlRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No |  |
+| **RPC:** `SetModel`<br />**Request:** `SetModelRequest`<br />**Response:** `SetModelResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetModel">SetModel changes an idle session&#39;s model and/or reasoning effort in place, on the session&#39;s own provider. The new engine is built before anything is saved, so a failed call changes nothing. The session keeps its id, incarnation, history, counters, usage and owner. A provider change still uses ForkSession. Advertised by the session_model_switch feature; a client that does not see it forks as before.</GrpcDescription> |
 
 </div>
 
@@ -3275,6 +3276,37 @@ SetModeRequest changes a session&#39;s permission posture.
 #### `mecatl.v1.SetModeResponse`
 
 SetModeResponse wraps the updated session snapshot returned by SetMode.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session` | `Session` |  |  | session is the updated session snapshot. |
+
+
+
+
+#### `mecatl.v1.SetModelRequest`
+
+SetModelRequest changes a session&#39;s model and/or reasoning effort in place.
+At least one of model_id and reasoning_effort must be set.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session_id` | `string` |  |  | session_id is the session to update. |
+| `provider_id` | `string` | optional |  | provider_id, when set, must equal the session&#39;s provider. It lets a client that picked a (provider_id, model_id) pair from ListModels fail clearly instead of switching provider by accident. |
+| `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. |
+| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort. &#34;&#34; sets it back to unset: the operator&#39;s reasoning-effort setting applies, if there is one. &#34;auto&#34; is a tier of its own that overrides the operator setting and uses the provider default (no effort is sent), so a client with an &#34;Auto&#34; choice sends &#34;auto&#34;, not &#34;&#34;. |
+
+
+
+
+#### `mecatl.v1.SetModelResponse`
+
+SetModelResponse returns the updated session, as SetModeResponse does for
+SetMode. Its resolved_model and session_capabilities describe the new model.
+Failures use the status codes of SetMode, with FAILED_PRECONDITION for a
+session that is running, awaiting or authorizing, and INVALID_ARGUMENT for a
+different provider, an unknown model, an agent-bound session, or neither
+model_id nor reasoning_effort set.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|

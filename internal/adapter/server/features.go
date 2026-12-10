@@ -107,6 +107,13 @@ const (
 	// requested_reasoning_effort. Without it an empty effort_levels says nothing.
 	FeatureModelEffortLevels = "model_effort_levels"
 
+	// FeatureSessionModelSwitch reports that SetModel, on both transports, changes
+	// an idle session's model and reasoning effort in place on the session's own
+	// provider. It is advertised only where the deployment builds per-session
+	// engines, which a switch needs. A client that does not see it forks the
+	// session with ForkSession, as before; a provider change always forks.
+	FeatureSessionModelSwitch = "session_model_switch"
+
 	// FeatureTranscriptPoint reports that GetSessionTranscript, on both
 	// transports, takes an audit record's incarnation and tool_call_id and
 	// answers with the point it references. An older server ignores both
@@ -159,6 +166,10 @@ type FeatureScope struct {
 	// stores schedules and can issue schedule grants, which schedule setup
 	// needs.
 	ScheduleSetup bool
+	// SessionModelSwitch reports whether this deployment builds per-session
+	// engines, which an in-place model or effort switch needs to build the new
+	// engine before it saves.
+	SessionModelSwitch bool
 }
 
 // allFeatures is the registry: the single source of truth both transports read.
@@ -186,6 +197,7 @@ var allFeatures = []string{
 	FeatureServerInfo,
 	FeatureSessionActivityInventory,
 	FeatureSessionAgentDefinitions,
+	FeatureSessionModelSwitch,
 	FeatureSessionPermissionModes,
 	FeatureSkillFiles,
 	FeatureTranscriptPoint,
@@ -209,6 +221,8 @@ func permittedBy(scope FeatureScope, feature string) bool {
 		return scope.SessionActivityInventory
 	case FeatureScheduleSetup, FeatureScheduleSetupCeiling:
 		return scope.ScheduleSetup
+	case FeatureSessionModelSwitch:
+		return scope.SessionModelSwitch
 	default:
 		return true
 	}

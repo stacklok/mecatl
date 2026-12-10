@@ -1741,3 +1741,32 @@ func TestReplaceHistoryAtBoundaryStateAndMetadataContract(t *testing.T) {
 		}
 	})
 }
+
+func TestSetModelSelection(t *testing.T) {
+	s := newTestSession(Limits{})
+	if err := s.SetModelSelection("openai", "gpt-5", "high"); err != nil {
+		t.Fatalf("SetModelSelection idle: %v", err)
+	}
+	if s.ProviderID != "openai" || s.ModelID != "gpt-5" || s.ReasoningEffort != "high" {
+		t.Fatalf("labels = %q/%q/%q, want openai/gpt-5/high", s.ProviderID, s.ModelID, s.ReasoningEffort)
+	}
+
+	if err := s.BeginTurn(); err != nil {
+		t.Fatalf("BeginTurn: %v", err)
+	}
+	if err := s.SetModelSelection("openai", "gpt-4", ""); !errors.Is(err, ErrIllegalTransition) {
+		t.Fatalf("SetModelSelection running = %v, want ErrIllegalTransition", err)
+	}
+	if err := s.RecordAssistant(NewAssistantMessage("hi", "", nil)); err != nil {
+		t.Fatalf("RecordAssistant: %v", err)
+	}
+	if err := s.PauseForApproval(PendingAsk{AskID: "a1", Tool: "Edit"}); err != nil {
+		t.Fatalf("PauseForApproval: %v", err)
+	}
+	if err := s.SetModelSelection("openai", "gpt-4", ""); !errors.Is(err, ErrIllegalTransition) {
+		t.Fatalf("SetModelSelection awaiting = %v, want ErrIllegalTransition", err)
+	}
+	if s.ModelID != "gpt-5" || s.ReasoningEffort != "high" {
+		t.Fatalf("labels changed mid-turn: %q/%q", s.ModelID, s.ReasoningEffort)
+	}
+}

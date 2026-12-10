@@ -1397,6 +1397,7 @@ export const ServerFeature: {
     readonly ServerInfo: "server_info";
     readonly SessionActivityInventory: "session_activity_inventory";
     readonly SessionAgentDefinitions: "session_agent_definitions";
+    readonly SessionModelSwitch: "session_model_switch";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";
     readonly TranscriptPoint: "transcript_point";
@@ -1454,6 +1455,7 @@ export interface Session {
     retryWorkspaceEnrollment(enrollmentId: string, options?: RequestOptions): Promise<WorkspaceEnrollment>;
     run(prompt: PromptInput, options?: RunOptions, requestOptions?: RequestOptions): Promise<Run>;
     setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
+    setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
     snapshot(options?: RequestOptions): Promise<SessionSnapshot>;
     transcript(options?: RequestOptions): Promise<SessionTranscript>;
 }
@@ -1702,6 +1704,13 @@ export interface SessionTranscriptMessage {
     readonly toolCalls: readonly ToolCallEventPayload[];
     // (undocumented)
     readonly toolResult?: ToolResultEventPayload;
+}
+
+// @public
+export interface SetModelOptions {
+    modelId?: string;
+    providerId?: string;
+    reasoningEffort?: string;
 }
 
 // @public

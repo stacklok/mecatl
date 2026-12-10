@@ -269,6 +269,7 @@ var serviceAccessTable = map[string]ClassificationEntry{
 	"LoadSession":                 {KindCallerOwned, "authorizeSession before rehydration"},
 	"LoadSessionWithMCP":          {KindCallerOwned, "delegates to LoadSession's authorizeSession before mounting client MCP"},
 	"SetMode":                     {KindCallerOwned, "authorizes via GetSession before changing the session's permission mode"},
+	"SetModel":                    {KindCallerOwned, "authorizes via GetSession, then revalidates ownership under runEntryMu and the session mutation lease before changing the session's model or reasoning effort"},
 	"RenameSession":               {KindCallerOwned, "authorizes via GetSession, then revalidates ownership, kind, state, liveness, and lease under runEntryMu before persisting"},
 	"CompactSession":              {KindCallerOwned, "binds the verified caller, then revalidates ownership, chat purpose, state, liveness, and lease under runEntryMu before saving and appending events"},
 	"DeleteSession":               {KindCallerOwned, "authorizes via GetSession, then revalidates ownership, kind, state, liveness, and lease under runEntryMu before physical deletion"},

@@ -189,6 +189,7 @@ For entry points and runtime support, see the [SDK API overview](./index.md).
 | [`SessionTokenUsage`](#api-sessiontokenusage-interface) | Interface |
 | [`SessionTranscript`](#api-sessiontranscript-interface) | Interface |
 | [`SessionTranscriptMessage`](#api-sessiontranscriptmessage-interface) | Interface |
+| [`SetModelOptions`](#api-setmodeloptions-interface) | Interface |
 | [`Skills`](#api-skills-interface) | Interface |
 | [`Soul`](#api-soul-interface) | Interface |
 | [`SteerEventPayload`](#api-steereventpayload-interface) | Interface |
@@ -4694,7 +4695,7 @@ A durable Mecatl session handle.
 export interface Session
 ```
 
-Callable members: [`activity()`](#api-session-activity-methodsignature), [`attach()`](#api-session-attach-methodsignature), [`cancelWorkspaceEnrollment()`](#api-session-cancelworkspaceenrollment-methodsignature), [`clear()`](#api-session-clear-methodsignature), [`close()`](#api-session-close-methodsignature), [`compact()`](#api-session-compact-methodsignature), [`connectWorkspaceServices()`](#api-session-connectworkspaceservices-methodsignature), [`controls()`](#api-session-controls-methodsignature), [`delete()`](#api-session-delete-methodsignature), [`guardrailCoverage()`](#api-session-guardrailcoverage-methodsignature), [`guardrailReviewDetail()`](#api-session-guardrailreviewdetail-methodsignature), [`listMcpConnectors()`](#api-session-listmcpconnectors-methodsignature), [`mcpAuthorization()`](#api-session-mcpauthorization-methodsignature), [`rename()`](#api-session-rename-methodsignature), [`resolvePlan()`](#api-session-resolveplan-methodsignature), [`retry()`](#api-session-retry-methodsignature), [`retryWorkspaceEnrollment()`](#api-session-retryworkspaceenrollment-methodsignature), [`run()`](#api-session-run-methodsignature), [`setMode()`](#api-session-setmode-methodsignature), [`snapshot()`](#api-session-snapshot-methodsignature), [`transcript()`](#api-session-transcript-methodsignature)
+Callable members: [`activity()`](#api-session-activity-methodsignature), [`attach()`](#api-session-attach-methodsignature), [`cancelWorkspaceEnrollment()`](#api-session-cancelworkspaceenrollment-methodsignature), [`clear()`](#api-session-clear-methodsignature), [`close()`](#api-session-close-methodsignature), [`compact()`](#api-session-compact-methodsignature), [`connectWorkspaceServices()`](#api-session-connectworkspaceservices-methodsignature), [`controls()`](#api-session-controls-methodsignature), [`delete()`](#api-session-delete-methodsignature), [`guardrailCoverage()`](#api-session-guardrailcoverage-methodsignature), [`guardrailReviewDetail()`](#api-session-guardrailreviewdetail-methodsignature), [`listMcpConnectors()`](#api-session-listmcpconnectors-methodsignature), [`mcpAuthorization()`](#api-session-mcpauthorization-methodsignature), [`rename()`](#api-session-rename-methodsignature), [`resolvePlan()`](#api-session-resolveplan-methodsignature), [`retry()`](#api-session-retry-methodsignature), [`retryWorkspaceEnrollment()`](#api-session-retryworkspaceenrollment-methodsignature), [`run()`](#api-session-run-methodsignature), [`setMode()`](#api-session-setmode-methodsignature), [`setModel()`](#api-session-setmodel-methodsignature), [`snapshot()`](#api-session-snapshot-methodsignature), [`transcript()`](#api-session-transcript-methodsignature)
 
 <Heading as="h4" id="api-session-activity-methodsignature"><code>Session.activity</code></Heading>
 
@@ -4997,6 +4998,21 @@ Parameters:
 - `options` (`RequestOptions`, optional): Request headers, cancellation signal, and deadline.
 
 Returns: `Promise<SessionSnapshot>`: The resulting authoritative snapshot.
+
+<Heading as="h4" id="api-session-setmodel-methodsignature"><code>Session.setModel</code></Heading>
+
+Changes the model and/or reasoning effort of an idle session in place, on the session's own provider. The session keeps its identity, history and usage; a provider change is not supported here and needs `client.sessions.fork`. Servers advertise support as `ServerFeature.SessionModelSwitch`; check `client.server.compatibility()` first and fork when it is absent.
+
+```ts
+setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
+```
+
+Parameters:
+
+- `change` (`SetModelOptions`): New model and/or reasoning effort. At least one is required.
+- `options` (`RequestOptions`, optional): Request headers, cancellation signal, and deadline.
+
+Returns: `Promise<SessionSnapshot>`: The resulting authoritative snapshot, whose resolved model describes the new model.
 
 <Heading as="h4" id="api-session-snapshot-methodsignature"><code>Session.snapshot</code></Heading>
 
@@ -5743,6 +5759,38 @@ readonly toolCalls: readonly ToolCallEventPayload[];
 
 ```ts
 readonly toolResult?: ToolResultEventPayload;
+```
+
+<Heading as="h3" id="api-setmodeloptions-interface"><code>SetModelOptions</code></Heading>
+
+Changes accepted by `Session.setModel`. Omitted fields keep their current value.
+
+```ts
+export interface SetModelOptions
+```
+
+<Heading as="h4" id="api-setmodeloptions-modelid-propertysignature"><code>SetModelOptions.modelId</code></Heading>
+
+New model on the session's own provider. A model of another provider is not a valid change here: fork the session with `client.sessions.fork` instead.
+
+```ts
+modelId?: string;
+```
+
+<Heading as="h4" id="api-setmodeloptions-providerid-propertysignature"><code>SetModelOptions.providerId</code></Heading>
+
+The session's provider, when a client that picked a provider and model pair wants a different provider to fail instead of being switched to by accident.
+
+```ts
+providerId?: string;
+```
+
+<Heading as="h4" id="api-setmodeloptions-reasoningeffort-propertysignature"><code>SetModelOptions.reasoningEffort</code></Heading>
+
+New reasoning-effort tier, with the vocabulary of `CreateSessionOptions.reasoningEffort`. `""` clears it to unset, so the operator's reasoning-effort setting applies if there is one. `"auto"` is a tier of its own that overrides the operator setting and uses the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
+
+```ts
+reasoningEffort?: string;
 ```
 
 <Heading as="h3" id="api-skills-interface"><code>Skills</code></Heading>
@@ -7566,6 +7614,7 @@ ServerFeature: {
     readonly ServerInfo: "server_info";
     readonly SessionActivityInventory: "session_activity_inventory";
     readonly SessionAgentDefinitions: "session_agent_definitions";
+    readonly SessionModelSwitch: "session_model_switch";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";
     readonly TranscriptPoint: "transcript_point";
