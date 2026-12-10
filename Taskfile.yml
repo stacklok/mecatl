@@ -663,6 +663,11 @@ tasks:
     cmds:
       - sh .github/scripts/execution-consumer.sh
 
+  server:closure:
+    desc: Check and count what internal/adapter/server reaches in the root module and third-party modules (#3093).
+    cmds:
+      - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
+
   test:microvm-standalone:
     desc: Prove the opt-in microVM module builds and tests with GOWORK=off.
     cmds:

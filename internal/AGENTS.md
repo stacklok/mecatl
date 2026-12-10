@@ -23,3 +23,9 @@
 - The root `execution/` package re-exports `adapter/kubernetes/client` for Stacklok
   hosts, which build it against the published `engine`. Code it reaches must not use
   unreleased `engine` APIs; `task test:execution-consumer` checks this.
+- `adapter/server` is to leave the root module (#3093), so what it reaches only
+  shrinks. `internal/apicheck/testdata/server_closure.txt` lists the root packages and
+  third-party modules in its import closure; `task server:closure` checks it and prints
+  the counts. A failure names an unlisted package (an import was added; remove it, or
+  add the line by hand and say why in the PR) or a stale line (an import went away;
+  delete the line, or run `go test ./internal/apicheck -run TestServerImportClosure -update`).
