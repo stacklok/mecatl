@@ -3,148 +3,139 @@ package sessionruntime_test
 import (
 	"context"
 	"errors"
-	"maps"
-	"reflect"
+	"fmt"
+	"sync/atomic"
 	"testing"
 
 	engineid "github.com/stacklok/mecatl/engine/id"
+	"github.com/stacklok/mecatl/engine/kernel/contentid"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
+	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
-	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
-// composeTwoResourceKinds is a compile-only host composition sketch, not an
-// operational fixture. The constructors currently return ErrNotImplemented;
-// nothing below claims that a Group or either resource can actually be opened.
-func composeTwoResourceKinds(ctx context.Context, managerConfig resourcegroup.ManagerConfig,
-	sessionConfig sessionruntime.FactoryConfig, gid groupid.GroupID, sid sessionid.SessionID,
-	environmentPolicy resourcegroup.FactoryPolicy,
-) error {
-	sessions, err := sessionruntime.NewFactory(sessionConfig)
+// environment is an unrelated test-only resource kind. It becomes a permanent
+// group member by committing a root history record, and counts its shutdowns.
+type environment struct {
+	id        engineid.ID
+	shutdowns atomic.Int32
+}
+
+func (e *environment) Shutdown(context.Context) error {
+	e.shutdowns.Add(1)
+	return nil
+}
+
+// createEnvironment creates an ENV resource in g with the same generic
+// resourcegroup.Create that SessionRuntime uses; neither kind is registered.
+func createEnvironment(ctx context.Context, g *resourcegroup.Group) (*environment, error) {
+	id := engineid.New("ENV")
+	return resourcegroup.Create(ctx, g, id, func(initCtx context.Context, h *resourcegroup.Handle) (*environment, error) {
+		ref := history.CommitRef{Sequence: 1, CID: contentid.Sum([]byte(id.String()))}
+		if _, err := h.Backend().Append(initCtx, id, history.CommitRef{}, history.ByteCommit{Ref: ref, Bytes: []byte{1}}); err != nil {
+			return nil, err
+		}
+		return &environment{id: id}, nil
+	})
+}
+
+// memberCount returns how many permanent members of kind g has.
+func memberCount(ctx context.Context, g *resourcegroup.Group, kind engineid.Kind) (int, error) {
+	page, err := g.Members(ctx, kind, groupstorage.MemberPageRequest{Limit: 10})
+	return len(page.Members), err
+}
+
+// Example_twoResourceKinds hosts a Session and an unrelated resource kind in one
+// Group, recovers the Group from the SessionID, and tears both down together.
+func Example_twoResourceKinds() {
+	ctx := context.Background()
+	h := newHost()
+	manager, err := h.newManager()
 	if err != nil {
-		return err
+		fmt.Println(err)
+		return
 	}
-	manager, err := resourcegroup.NewManager(managerConfig)
+	group, err := manager.Load(ctx, groupid.NewGroupID())
 	if err != nil {
-		return err
+		fmt.Println(err)
+		return
 	}
-	if err := manager.Register(sessions); err != nil {
-		return err
-	}
-	// This existing group is assumed to have no ENV members: otherwise opening
-	// before registering its environment factory must fail for an unknown kind.
-	group, err := manager.Load(ctx, gid)
+	rt, sid, err := sessionruntime.Create(ctx, group, h.config())
 	if err != nil {
-		return err
+		fmt.Println(err)
+		return
 	}
-	if _, err := sessionruntime.Load(ctx, group, sid); err != nil {
-		return err
-	}
-	if _, _, err := sessionruntime.Create(ctx, group); err != nil {
-		return err
-	}
-	// Additive registration after opening supports a second, independent kind.
-	if err := manager.Register(&environmentFactory{policy: environmentPolicy}); err != nil {
-		return err
-	}
-	_, eid, err := createEnvironment(ctx, group, "example/image", map[string]string{"purpose": "build"})
+	env, err := createEnvironment(ctx, group)
 	if err != nil {
-		return err
+		fmt.Println(err)
+		return
 	}
-	if _, err := resourcegroup.Load[*environmentController](ctx, group, eid); err != nil {
-		return err
+	snap, err := rt.Snapshot(ctx)
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
-	// Permanent membership includes unloaded resources; local residency does not.
-	if _, err := group.Members(ctx, "SES", groupstorage.MemberPageRequest{Limit: 10}); err != nil {
-		return err
+	gid, err := h.store.LookupGroup(ctx, sid.ResourceID())
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
-	if _, err := group.ResidentResources(); err != nil {
-		return err
+	sessions, _ := memberCount(ctx, group, "SES")
+	environments, _ := memberCount(ctx, group, "ENV")
+	fmt.Println("created:", snap.Created(), "recovered group:", gid == group.GroupID())
+	fmt.Println("SES members:", sessions, "ENV members:", environments)
+
+	if err := manager.Shutdown(ctx); err != nil {
+		fmt.Println(err)
+		return
 	}
-	if _, err := manager.ResidentGroups(); err != nil {
-		return err
-	}
-	if err := manager.Drain(); err != nil {
-		return err
-	}
-	select {
-	case <-manager.Done():
-		_, err := manager.Report()
-		return err // Availability is not proof of clean shutdown; inspect the report.
-	case <-ctx.Done():
-		return ctx.Err() // Only ends waiting, not Manager-owned shutdown.
-	}
+	_, snapErr := rt.Snapshot(ctx)
+	fmt.Println("environment shutdowns:", env.shutdowns.Load(), "session retired:", errors.Is(snapErr, resourcegroup.ErrGroupShuttingDown))
+	// Output:
+	// created: true recovered group: true
+	// SES members: 1 ENV members: 1
+	// environment shutdowns: 1 session retired: true
 }
 
-// environmentID belongs to the environment domain, not to resourcegroup.
-type environmentID struct{ value engineid.ID }
-
-func (id environmentID) ResourceID() engineid.ID { return id.value }
-
-type environmentController struct{ id environmentID }
-
-func (e *environmentController) ID() environmentID { return e.id }
-
-type environmentFactory struct {
-	policy resourcegroup.FactoryPolicy
-}
-
-func (*environmentFactory) ResourceType() reflect.Type {
-	return reflect.TypeFor[*environmentController]()
-}
-func (*environmentFactory) Kind() engineid.Kind                   { return "ENV" }
-func (f *environmentFactory) Policy() resourcegroup.FactoryPolicy { return f.policy }
-func (*environmentFactory) DecodeID(id engineid.ID) (environmentID, error) {
-	if id.Kind() != "ENV" {
-		return environmentID{}, errors.New("expected environment ID")
+func TestTwoKindsCoexistAndShutDownTogether(t *testing.T) {
+	h := newHost()
+	ctx := context.Background()
+	_, g := h.group(t)
+	rt, sid := mustCreate(t, h, g)
+	env, err := createEnvironment(ctx, g)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return environmentID{value: id}, nil
-}
-func (*environmentFactory) Load(*resourcegroup.Scope, environmentID) (resourcegroup.Loaded[*environmentController], error) {
-	return resourcegroup.Loaded[*environmentController]{}, resourcegroup.ErrNotImplemented
-}
-
-var _ resourcegroup.Loader[*environmentController, environmentID] = (*environmentFactory)(nil)
-
-// createEnvironment has natural domain arguments, unlike Session creation. This
-// declaration allocates no ID and neither invokes nor retains dependencies.
-func createEnvironment(context.Context, *resourcegroup.Group, string, map[string]string) (*environmentController, environmentID, error) {
-	return nil, environmentID{}, resourcegroup.ErrNotImplemented
-}
-
-// compileEnvironmentCreateShape illustrates the post-validation allocation and
-// initializer seam. Tests exercise it only against the nonoperational group helper:
-// it allocates a test identity, but constructs no resource and persists nothing.
-// Only T is explicit: Go infers I and the concrete F from the ID and closure.
-// The Group resolves the registered factory; the caller cannot substitute one.
-func compileEnvironmentCreateShape(ctx context.Context, group *resourcegroup.Group, image string, labels map[string]string) (*environmentController, environmentID, error) {
-	labels = maps.Clone(labels)
-	id := environmentID{value: engineid.New("ENV")}
-	value, err := resourcegroup.Create[*environmentController](ctx, group, id,
-		func(factory *environmentFactory, scope *resourcegroup.Scope, id environmentID) (resourcegroup.Loaded[*environmentController], error) {
-			return factory.initialize(scope, id, image, labels)
-		})
-	return value, id, err
-}
-
-// initialize stands for domain-specific construction under the supplied Scope.
-// It is only a typed seam here: no resource or Completion is created.
-func (*environmentFactory) initialize(*resourcegroup.Scope, environmentID, string, map[string]string) (resourcegroup.Loaded[*environmentController], error) {
-	return resourcegroup.Loaded[*environmentController]{}, resourcegroup.ErrNotImplemented
-}
-
-func TestTwoKindCompositionSkeleton(t *testing.T) {
-	// Compilation covers both resource paths; execution stops at NewFactory.
-	if err := composeTwoResourceKinds(context.Background(), resourcegroup.ManagerConfig{},
-		sessionruntime.FactoryConfig{}, groupid.GroupID{}, sessionid.SessionID{},
-		resourcegroup.FactoryPolicy{}); err != resourcegroup.ErrNotImplemented {
-		t.Fatalf("composition = %v", err)
+	page, err := g.Members(ctx, "SES", groupstorage.MemberPageRequest{Limit: 10})
+	if err != nil || len(page.Members) != 1 || page.Members[0] != sid.ResourceID() {
+		t.Fatalf("SES members = %v, %v", page.Members, err)
 	}
-	// The typed environment initializer is never invoked by the shared stub.
-	value, id, err := compileEnvironmentCreateShape(context.Background(), nil, "example/image", nil)
-	if value != nil || id.ResourceID().Kind() != "ENV" || err != resourcegroup.ErrNotImplemented {
-		t.Fatalf("environment construction seam = %v, %v, %v", value, id, err)
+	page, err = g.Members(ctx, "ENV", groupstorage.MemberPageRequest{Limit: 10})
+	if err != nil || len(page.Members) != 1 || page.Members[0] != env.id {
+		t.Fatalf("ENV members = %v, %v", page.Members, err)
+	}
+	// Each kind resolves through its own typed Load, to its own resident.
+	again, err := resourcegroup.Load(ctx, g, env.id, func(context.Context, *resourcegroup.Handle) (*environment, error) {
+		return nil, errors.New("resident environment must not be reconstructed")
+	})
+	if err != nil || again != env {
+		t.Fatalf("environment Load() = %p, %v", again, err)
+	}
+	if _, err := resourcegroup.Load(ctx, g, sid.ResourceID(), func(context.Context, *resourcegroup.Handle) (*environment, error) {
+		return nil, errors.New("unreachable")
+	}); !errors.Is(err, resourcegroup.ErrResourceTypeMismatch) {
+		t.Fatalf("wrong-kind Load() = %v", err)
+	}
+
+	if err := g.Shutdown(ctx); err != nil {
+		t.Fatalf("Group Shutdown() = %v", err)
+	}
+	if env.shutdowns.Load() != 1 {
+		t.Fatalf("environment shutdowns = %d, want 1", env.shutdowns.Load())
+	}
+	if _, err := rt.Snapshot(ctx); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Snapshot() = %v", err)
 	}
 }

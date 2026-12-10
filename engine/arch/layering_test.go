@@ -138,13 +138,13 @@ var coreImportRules = []coreImportRule{
 	{
 		pkg: modulePrefix + "engine/kernel/sessionruntime",
 		allowedCore: map[string]bool{
-			modulePrefix + "engine/id":                      true,
+			modulePrefix + "engine/kernel/history":          true,
 			modulePrefix + "engine/kernel/session":          true,
 			modulePrefix + "engine/kernel/session/id":       true,
 			modulePrefix + "engine/kernel/resourcegroup":    true,
 			modulePrefix + "engine/kernel/resourcegroup/id": true,
 		},
-		desc: "session runtime may import passive Session, generic residency and identity leaves, never adapters or legacy aggregate",
+		desc: "session runtime may import history, passive Session, generic residency and identity leaves, never adapters or legacy aggregate",
 	},
 	{
 		pkg: modulePrefix + "engine/kernel/history/format",

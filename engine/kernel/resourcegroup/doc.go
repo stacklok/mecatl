@@ -1,14 +1,26 @@
-// Package resourcegroup declares generic process-local resource residency under
-// shared group authority. Manager owns Groups; each Group owns resource instances
-// constructed through registered domain factories. Registration is local routing,
-// not placement, membership, or authority.
+// Package resourcegroup provides process-local residency of resources under one
+// shared, lease-fenced group authority.
 //
-// This is a declaration-only skeleton. Operational calls return zero outputs and
-// ErrNotImplemented without validating arguments, retaining dependencies, invoking
-// callbacks, or starting work, even for nil receivers and canceled contexts.
-// Context, Done, and Draining return nil. Only identity accessors and explicit
-// configuration/policy Validate methods are functional.
+// A Manager opens Groups by resolving their groupstorage.Backend and claiming the
+// group lease. Concurrent opens of one group coalesce onto a single claim. A
+// resident Group renews its lease on an injected Clock and treats its authority
+// as valid only until sendTime+LeaseDuration of the last successful Claim or
+// Renew, where sendTime is sampled before the call. Losing the lease
+// (supersession, release, or local expiry) triggers involuntary teardown bounded
+// by ShutdownTimeout.
 //
-// Comments describing eventual coordination are provisional contracts to revisit
-// with real factory consumers, not guarantees implemented by this skeleton.
+// Domain packages construct resources with the generic Load and Create helpers.
+// Concurrent loads of one resource ID coalesce onto one constructor whose shared
+// construction survives individual waiter cancellation. A loaded resource stays
+// resident until its Group shuts down; there is no per-resource eviction.
+//
+// Group.Shutdown drains resident resources concurrently while the lease is still
+// renewed, stops renewal, and releases the lease only after a clean drain. Any
+// dirty outcome (timeout, resource error, lease loss, expired caller context)
+// skips Release and leaves the lease to expire, delaying takeover until the
+// backend TTL elapses. Generation fencing on Handle.Backend prevents stale
+// history appends after takeover; non-storage effects must stop when
+// Handle.Context is canceled.
+//
+// Lock ordering: Manager.mu and Group.mu are never held together.
 package resourcegroup

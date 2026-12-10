@@ -31,8 +31,9 @@ func TestMemberPageRequestValidate(t *testing.T) {
 		{"wrong cursor kind", kind, groupstorage.MemberPageRequest{After: resourceid.New("GRP"), Limit: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.request.Validate(tt.kind); !errors.Is(err, history.ErrInvalid) {
-				t.Fatalf("Validate() error = %v, want history.ErrInvalid", err)
+			err := tt.request.Validate(tt.kind)
+			if !errors.Is(err, groupstorage.ErrInvalid) || !errors.Is(err, history.ErrInvalid) {
+				t.Fatalf("Validate() error = %v, want ErrInvalid", err)
 			}
 		})
 	}

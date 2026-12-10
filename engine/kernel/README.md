@@ -23,15 +23,23 @@ must be accepted by `session` before an execution boundary can use it. The
 [model-request example](modelrequest/example_test.go) shows the complete authoring
 and reconstruction flow.
 
-[`resourcegroup`](resourcegroup/doc.go) declares generic local residency: Manager
-owns registered resource factories and resident Groups; each Group owns its loaded
-resources and lifecycle accounting. [`groupstorage`](groupstorage/doc.go) declares
-the compatible ownership/history authority, with generation-fenced append acceptance.
-[`sessionruntime`](sessionruntime/doc.go) supplies the concrete Session factory and
-typed Load/Create surface. These are **nonoperational declarations**: constructors,
-load/create, registration, and lifecycle operations return `ErrNotImplemented`.
-The [two-kind example](sessionruntime/example_test.go) compile-checks composition,
-not execution or storage fencing. Actual residency and adapter proofs are later work.
+[`groupstorage`](groupstorage/doc.go) declares the compatible lease and history
+storage authority (`Store` and `Backend`), with monotonic `Generation` fencing,
+idempotent `Claim` retry via `AcquisitionID`, member pagination, and atomic
+root-commit indexing (`LookupGroup`). The
+[groupstorage adapters](../adapter/groupstorage/README.md) provide an in-memory
+store and reusable conformance suite.
+
+[`resourcegroup`](resourcegroup/doc.go) implements generic local residency:
+`Manager` opens and renews group leases using an injected `Clock`, coalesces
+concurrent `Load` calls, and coordinates shutdown; `Group` hosts resident
+`Resource` instances through generic `Load` and `Create`, bounds teardown, and
+handles involuntary lease loss. [`sessionruntime`](sessionruntime/doc.go) builds
+a minimal live Session owner (`Create`, `Load`, serialized `Snapshot`, and
+`Shutdown`) on `resourcegroup` with `Run` and `Cancel` kept as provisional
+`ErrNotImplemented` placeholders. The
+[two-kind example](sessionruntime/example_test.go) demonstrates coexisting
+resource kinds in one Group without registration.
 
 Each layer's `format` package owns mutable persistence DTOs, generated codecs,
 and payload-local validation. Aggregates own cross-record legality; valid encoding
@@ -68,7 +76,7 @@ checks, from the repository root:
 
 ```sh
 go -C engine test ./kernel/session ./kernel/modelrequest -run 'Usage|Example'
-cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
+cd engine && go test -race ./id ./kernel/... ./arch ./adapter/groupstorage/... ./adapter/history/...
 ```
 
 Follow the scoped [implementation guidance](AGENTS.md) when changing this directory.

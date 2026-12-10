@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	resourceid "github.com/stacklok/mecatl/engine/id"
-	"github.com/stacklok/mecatl/engine/kernel/history"
 )
 
 // MemberPageRequest selects permanent group members after a same-kind cursor.
@@ -19,22 +18,22 @@ type MemberPageRequest struct {
 }
 
 // Validate checks the requested kind, positive limit, and same-kind cursor. It
-// does not mint an ID. Errors wrap history.ErrInvalid without rendering caller
+// does not mint an ID. Errors wrap ErrInvalid without rendering caller
 // values.
 func (r MemberPageRequest) Validate(kind resourceid.Kind) error {
 	if len(kind) != 3 {
-		return fmt.Errorf("%w: invalid member kind", history.ErrInvalid)
+		return fmt.Errorf("%w: invalid member kind", ErrInvalid)
 	}
 	for i := range len(kind) {
 		if kind[i] < 'A' || kind[i] > 'Z' {
-			return fmt.Errorf("%w: invalid member kind", history.ErrInvalid)
+			return fmt.Errorf("%w: invalid member kind", ErrInvalid)
 		}
 	}
 	if r.Limit <= 0 {
-		return fmt.Errorf("%w: member page limit must be positive", history.ErrInvalid)
+		return fmt.Errorf("%w: member page limit must be positive", ErrInvalid)
 	}
 	if r.After != (resourceid.ID{}) && r.After.Kind() != kind {
-		return fmt.Errorf("%w: member cursor kind mismatch", history.ErrInvalid)
+		return fmt.Errorf("%w: member cursor kind mismatch", ErrInvalid)
 	}
 	return nil
 }
