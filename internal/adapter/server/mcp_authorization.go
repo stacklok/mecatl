@@ -19,6 +19,12 @@ import (
 type MCPAuthorizationControl struct {
 	SessionID       session.SessionID
 	AuthorizationID string
+
+	// releaseByCaller leaves the Config.ReleaseWhenIdle release to the caller,
+	// which appends the control's status event first: an append is refused once
+	// the lease is released. The caller then calls releaseResolvedAuthorization
+	// with what the control returned, whether it returned a result or an error.
+	releaseByCaller bool
 }
 
 // MCPAuthorizationResult is the concrete domain outcome observed by a control.
@@ -108,7 +114,9 @@ func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.Sessio
 	lockWaitStart := time.Now()
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	if !control.releaseByCaller {
+		defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	}
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization recheck: lock acquired",
 		"session", string(id), "authorization", control.AuthorizationID, "lock_wait", time.Since(lockWaitStart).String())
 	if err := s.acquireLease(ctx, id); err != nil {
@@ -196,7 +204,9 @@ func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.Session
 	}
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	if !control.releaseByCaller {
+		defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	}
 	if err := s.acquireLease(ctx, id); err != nil {
 		return MCPAuthorizationResult{}, err
 	}
@@ -258,6 +268,18 @@ func (s *Service) releaseResolvedAuthorizationLocked(id session.SessionID, entry
 		return
 	}
 	s.releaseLeaseIfSettledLocked(id)
+}
+
+// releaseResolvedAuthorization is releaseResolvedAuthorizationLocked for a caller
+// that asked a control to leave the release to it (releaseByCaller) and holds no
+// lock.
+func (s *Service) releaseResolvedAuthorization(id session.SessionID, result *MCPAuthorizationResult, err *error) {
+	if !s.cfg.ReleaseWhenIdle {
+		return
+	}
+	unlock := s.runEntryMu.lock(id)
+	defer unlock()
+	s.releaseResolvedAuthorizationLocked(id, nil, result, err)
 }
 
 // forgetAuthorizationExpiryAndRelease forgets the expiry of a session whose

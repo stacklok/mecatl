@@ -1734,8 +1734,10 @@ func (h *HarnessServer) RecheckMcpAuthorization(stream grpc.BidiStreamingServer[
 		return err
 	}
 	runCtx := context.WithoutCancel(stream.Context())
-	result, err := h.svc.RecheckMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId()})
+	// The relay appends the status event before the lease goes.
+	result, err := h.svc.RecheckMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
 	if err != nil {
+		h.svc.releaseResolvedAuthorization(id, &result, &err)
 		return toStatus(err)
 	}
 	return h.relayMCPAuthorizationControl(stream.Context(), id, result,
@@ -1777,8 +1779,10 @@ func (h *HarnessServer) CancelMcpAuthorization(stream grpc.BidiStreamingServer[m
 		return err
 	}
 	runCtx := context.WithoutCancel(stream.Context())
-	result, err := h.svc.CancelMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId()})
+	// The relay appends the status event before the lease goes.
+	result, err := h.svc.CancelMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
 	if err != nil {
+		h.svc.releaseResolvedAuthorization(id, &result, &err)
 		return toStatus(err)
 	}
 	return h.relayMCPAuthorizationControl(stream.Context(), id, result,
@@ -1820,6 +1824,10 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	// result, exactly once.
 	recorder.Observe(result.Event)
 	if result.Run == nil {
+		// Nothing is left to settle: the status is appended, so the lease can go
+		// before the client reads it.
+		var noErr error
+		h.svc.releaseResolvedAuthorization(id, &result, &noErr)
 		return send(toProto(result.Event))
 	}
 	// Flush the recorder before the run settles: settling can release the session
