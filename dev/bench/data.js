@@ -447536,6 +447536,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796835338455,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cbf223caf5d938fe5f33e4cb3987417815e788ae",
+          "message": "feat(server): switch a session's model and effort in place with SetModel (#3184)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T15:12:42+01:00",
+          "tree_id": "a33b9456f98e64af1918b7177f7daeb8ff7eb680",
+          "url": "https://github.com/stacklok/mecatl/commit/cbf223caf5d938fe5f33e4cb3987417815e788ae"
+        },
+        "date": 1796912736927,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -645060,6 +645094,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796912732872,
+  "lastUpdate": 1796912737832,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
