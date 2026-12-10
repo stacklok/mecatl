@@ -187,7 +187,7 @@ func IsAgentBoundRefusal(err error) bool {
 		return false
 	}
 	st := se.GRPCStatus()
-	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "agent-bound")
+	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "model is fixed for an agent-bound session")
 }
 
 // ServerErrorText is the server's reason for a failed call, without the
@@ -235,7 +235,11 @@ func ServerErrorText(err error) string {
 // snapshot from that older-server absence.
 type ResolvedModelMsg struct {
 	SessionID string
-	Resolved  ResolvedModel
+	// Epoch is stamped by the ui when it issues the refetch: it identifies the model
+	// state the refetch was started against, so a reply that started before an
+	// in-place model switch is not applied over the state the switch produced.
+	Epoch    uint64
+	Resolved ResolvedModel
 	// ContextOccupancy is the persisted latest context-meter display state from
 	// the same authoritative snapshot as Resolved.
 	ContextOccupancy *ContextOccupancy

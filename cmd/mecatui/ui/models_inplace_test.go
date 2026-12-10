@@ -254,6 +254,24 @@ func TestInPlaceRefusalForAgentBoundSessionForks(t *testing.T) {
 			t.Fatalf("the refusal was shown as an error instead of falling back:\n%s", stripANSIstr(m.View().Content))
 		}
 	})
+	t.Run("models", func(t *testing.T) {
+		m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+		conv := m.deps.Session.(*fakeConv)
+		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
+
+		mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+		m = feedCmd(t, mm.(Model), cmd)
+
+		conv.mu.Lock()
+		carryovers := conv.carryoverCount
+		conv.mu.Unlock()
+		if carryovers != 1 {
+			t.Fatalf("carryover creates = %d, want the /models fork fallback to run once", carryovers)
+		}
+		if strings.Contains(stripANSIstr(m.View().Content), "could not switch") {
+			t.Fatalf("the refusal was shown as an error instead of falling back:\n%s", stripANSIstr(m.View().Content))
+		}
+	})
 	t.Run("another refusal still shows the reason", func(t *testing.T) {
 		m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
 		conv := m.deps.Session.(*fakeConv)
@@ -287,5 +305,60 @@ func TestEffortAutoIsSentAsTheAutoToken(t *testing.T) {
 	_ = feedCmd(t, mm.(Model), cmd)
 	if len(conv.setModelCalls) != 1 || conv.setModelCalls[0].change.ReasoningEffort == nil || *conv.setModelCalls[0].change.ReasoningEffort != "auto" {
 		t.Fatalf("SetModel calls = %+v, want one change carrying the \"auto\" token", conv.setModelCalls)
+	}
+}
+
+// TestStaleResolvedModelRefetchIsDroppedAfterAnInPlaceSwitch covers the race that the
+// unchanged session id opens: a resolved-model refetch started before the switch
+// replies after it, and must not put the old model back.
+func TestStaleResolvedModelRefetchIsDroppedAfterAnInPlaceSwitch(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	conv.getSessionSnapshots = []client.SessionSnapshot{{ResolvedModel: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ContextWindow: 100000}}}
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ContextWindow: 128000}
+
+	// The refetch starts, and replies, before the switch is applied: it names the old model.
+	stale := runCmd(m.refreshResolvedModel(m.sessionID))
+	if reply, ok := stale.(client.ResolvedModelMsg); !ok || reply.Resolved.ModelID != "gpt-5" {
+		t.Fatalf("precondition: the refetch replied %+v, want a ResolvedModelMsg for gpt-5", stale)
+	}
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	m = feedCmd(t, mm.(Model), cmd)
+	if m.resolvedSessionModel.ModelID != "gpt-5-mini" {
+		t.Fatalf("precondition: the switch left model %q, want gpt-5-mini", m.resolvedSessionModel.ModelID)
+	}
+
+	mm2, _ := m.Update(stale)
+	m = mm2.(Model)
+	if m.resolvedSessionModel.ModelID != "gpt-5-mini" {
+		t.Fatalf("a refetch that started before the switch put the model back to %q, want it dropped", m.resolvedSessionModel.ModelID)
+	}
+	// A refetch started after the switch is applied.
+	fresh := runCmd(m.refreshResolvedModel(m.sessionID))
+	if reply, ok := fresh.(client.ResolvedModelMsg); !ok || reply.Epoch != m.resolvedEpoch {
+		t.Fatalf("a refetch started after the switch carries epoch %v, want the current %d", fresh, m.resolvedEpoch)
+	}
+}
+
+// TestModelsPickKeepsTheSessionsEffortInTheSavedSelection covers the effort that a
+// /models pick does not send: the session keeps it, and so must the selection that
+// seeds the next session and the saved workspace pick.
+func TestModelsPickKeepsTheSessionsEffortInTheSavedSelection(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, inPlaceCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high"}
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high", RequestedReasoningEffort: "high", ContextWindow: 128000}
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	m = feedCmd(t, mm.(Model), cmd)
+
+	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}
+	if store.lastSel != want || m.createModelSelection != want || m.pickedThisSession != want {
+		t.Fatalf("saved %+v, next-session %+v, picked %+v; want all %+v", store.lastSel, m.createModelSelection, m.pickedThisSession, want)
+	}
+	if line := m.modelProvenanceLine(); !strings.Contains(line, "picked this session") {
+		t.Fatalf("provenance line = %q, want the pick to still read as picked this session", line)
 	}
 }

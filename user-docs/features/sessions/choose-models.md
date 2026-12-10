@@ -412,12 +412,14 @@ session as authoritative.
   connected mecatui cannot use credentials configured only on the TUI host.
 - Model IDs are provider- and deployment-specific opaque strings.
 - Listing a model does not guarantee that a later provider request will succeed.
-- In mecatui, changing the provider or base model creates a peer session. The
-  client adopts the peer's complete authoritative transcript before making it
-  interactive, then closes the source best-effort; if creation or transcript
-  hydration fails, the open source chat remains available. API clients must
-  implement equivalent history carryover themselves when they create a new
-  session.
+- In mecatui, changing the provider creates a peer session, and so does a model
+  or effort change on a server that does not advertise `session_model_switch`, or
+  on an agent-bound session. A same-provider switch otherwise keeps the session.
+  For a peer session the client adopts the peer's complete authoritative
+  transcript before making it interactive, then closes the source best-effort;
+  if creation or transcript hydration fails, the open source chat remains
+  available. API clients must implement equivalent history carryover themselves
+  when they create a new session.
 - Provider/model selection flags configure an embedded or server deployment;
   they do not override a remote server reached with `connect`.
 

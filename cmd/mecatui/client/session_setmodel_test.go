@@ -78,6 +78,7 @@ func TestIsAgentBoundRefusal(t *testing.T) {
 	}{
 		{"agent-bound refusal", grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "s"`), true},
 		{"unlisted model", grpcstatus.Error(codes.InvalidArgument, `model "x" is not listed`), false},
+		{"unlisted model whose id mentions agent-bound", grpcstatus.Error(codes.InvalidArgument, `model "agent-bound-x" is not listed`), false},
 		{"same text, other code", grpcstatus.Error(codes.FailedPrecondition, "agent-bound"), false},
 		{"not a status", errors.New("agent-bound"), false},
 		{"nil", nil, false},
