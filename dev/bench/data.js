@@ -498043,6 +498043,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796923856389,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "270a90519841eb426de361d41fe1f35890cb796a",
+          "message": "feat(mecatui): switch model and effort in place with SetModel instead of forking (#3185)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T21:30:26+01:00",
+          "tree_id": "5a2a08d09ac5f6daafe9ef7b037916eba5881b01",
+          "url": "https://github.com/stacklok/mecatl/commit/270a90519841eb426de361d41fe1f35890cb796a"
+        },
+        "date": 1796935411623,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13170.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12882,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -647649,6 +647688,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796935407606,
+  "lastUpdate": 1796935412761,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
