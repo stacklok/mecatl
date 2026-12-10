@@ -757,6 +757,34 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.sessionTitleRevision = msg.snapshot.TitleRevision
 		m.refreshView()
 		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+	case modelSetReadyMsg:
+		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
+			return m, nil, true
+		}
+		m.phase = phaseIdle
+		m.modelCatalog.active = msg.sel
+		m.createModelSelection = msg.sel
+		m.pickedThisSession = msg.sel
+		m.caps = mergeSessionCapabilities(m.caps, msg.snapshot.Capabilities)
+		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
+			// Applied verbatim, not merged: an effort switch keeps the model and
+			// changes only its effort, which the model-keyed merge would not take.
+			m.resolvedSessionModel = resolved
+		}
+		m.statusMsg = m.deps.Theme.Style("success").Render(msg.note)
+		focusCmd := m.prompt.Focus()
+		m.refreshView()
+		return m, tea.Batch(focusCmd, m.saveSelectionCmd(msg.sel)), true
+	case modelSetFailedMsg:
+		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
+			return m, nil, true
+		}
+		m.phase = phaseIdle
+		m.statusMsg = m.deps.Theme.Style("errorText").Render(
+			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
+		focusCmd := m.prompt.Focus()
+		m.refreshView()
+		return m, focusCmd, true
 	case effortHandoffFailedMsg:
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, nil, true

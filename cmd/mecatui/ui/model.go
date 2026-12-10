@@ -88,6 +88,12 @@ type SessionCreator interface {
 	// returns the server-confirmed mode. Mid-turn attempts may be rejected; the ui
 	// defers and retries at the next prompt boundary.
 	SetMode(ctx context.Context, id, mode string) (string, error)
+	// SetModel changes the idle session id's model and/or reasoning effort in place
+	// on its own provider and returns the updated snapshot (resolved model and
+	// capabilities of the new model). The /models and /effort handoffs use it when
+	// the server advertises Capabilities.SessionModelSwitch; the session keeps its
+	// id, transcript, usage and server-side state, so nothing is closed or rebound.
+	SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error)
 	// ForkSession creates a peer session from srcID's conversation-history snapshot
 	// with an OPTIONAL reasoning-effort override (empty
 	// inherits the source's) and returns the new session id. The /effort fork-resume
