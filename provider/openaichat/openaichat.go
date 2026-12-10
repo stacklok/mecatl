@@ -9,7 +9,7 @@
 // It is the Chat Completions sibling of the openai package (Responses API): the
 // harness owns its own conversation state, so every request is stateless and
 // resends the full message slice. Display-only reasoning (a provider's streamed
-// reasoning_content "thinking") IS surfaced as ChunkReasoning — both for client
+// reasoning_content or reasoning "thinking") IS surfaced as ChunkReasoning — both for client
 // display and so llmresilience's idle watchdog observes progress during a
 // thinking phase — but there is NO reasoning-REPLAY blob (ChunkReasoningItem) and
 // no phase marker: Chat Completions does not carry reasoning across turns, so
