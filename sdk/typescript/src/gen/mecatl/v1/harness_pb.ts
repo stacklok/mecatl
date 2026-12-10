@@ -10707,7 +10707,10 @@ export type SetModelRequest = Message<"mecatl.v1.SetModelRequest"> & {
   /**
    * reasoning_effort is the new effort tier, with the same vocabulary and
    * meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current
-   * effort; "" sets it back to unset, so the operator and provider defaults apply.
+   * effort. "" sets it back to unset: the operator's reasoning-effort setting
+   * applies, if there is one. "auto" is a tier of its own that overrides the
+   * operator setting and uses the provider default (no effort is sent), so a
+   * client with an "Auto" choice sends "auto", not "".
    *
    * @generated from field: optional string reasoning_effort = 4;
    */

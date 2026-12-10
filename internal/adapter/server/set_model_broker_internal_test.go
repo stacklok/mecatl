@@ -238,3 +238,128 @@ func TestSetModelOnSessionRehydratedAfterBrokerRestart(t *testing.T) {
 		t.Fatalf("stored model %q and binding %q, want gpt-5-mini and the unchanged %q", stored.ModelID, stored.ExternalBinding, recorded.ExternalBinding)
 	}
 }
+
+// restartedBrokerService builds the second process of a restart: the same store, a
+// broker runtime that never saw the session, and one turn already run on it, so the
+// session now holds a registered engine that was built without broker tools.
+func restartedBrokerService(t *testing.T) (svc *Service, store port.SessionStore, id session.SessionID, ctx context.Context, built *[]ProviderSelector, recordedBinding session.ExternalBinding) {
+	t.Helper()
+	store = memstore.New()
+	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice"}
+	ctx = session.WithPrincipal(context.Background(), &alice)
+
+	runtimeBefore := testBrokerRuntime(t)
+	t.Cleanup(func() { _ = runtimeBefore.Close() })
+	var builtBefore []ProviderSelector
+	before := brokerSwitchService(t, store, runtimeBefore, &builtBefore)
+	sess, err := before.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, ProviderSelector{ProviderID: "openai", ModelID: "gpt-5"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	run, err := before.StartRun(ctx, sess.ID, "turn one")
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	for range run.Events() {
+	}
+	before.Persist(ctx, sess.ID)
+	before.FinishRun(sess.ID, run)
+	recorded, err := store.Load(ctx, sess.ID)
+	if err != nil || recorded.ExternalBinding == "" {
+		t.Fatalf("precondition: the session needs a recorded broker binding (%q, %v)", recorded.ExternalBinding, err)
+	}
+	before.Close()
+
+	runtimeAfter := testBrokerRuntime(t)
+	t.Cleanup(func() { _ = runtimeAfter.Close() })
+	built = new([]ProviderSelector)
+	svc = brokerSwitchService(t, store, runtimeAfter, built)
+	// One turn on the new process rehydrates the session without broker tools and
+	// leaves an engine registered for it.
+	run, err = svc.StartRun(ctx, sess.ID, "turn two")
+	if err != nil {
+		t.Fatalf("StartRun after the restart: %v", err)
+	}
+	for range run.Events() {
+	}
+	svc.Persist(ctx, sess.ID)
+	svc.FinishRun(sess.ID, run)
+	svc.mu.Lock()
+	_, registered := svc.sessionEngines[sess.ID]
+	svc.mu.Unlock()
+	if !registered {
+		t.Fatal("precondition: the turn after the restart must leave an engine registered for the session")
+	}
+	return svc, store, sess.ID, ctx, built, recorded.ExternalBinding
+}
+
+// TestSetModelWithARehydratedEngineAfterBrokerRestart is the second half of the
+// restart case: a turn has already run on the new process, so an engine is
+// registered and SetModel replaces it. The replacement must tolerate the binding
+// that cannot match, as the first build did.
+func TestSetModelWithARehydratedEngineAfterBrokerRestart(t *testing.T) {
+	svc, store, id, ctx, built, binding := restartedBrokerService(t)
+	before := len(*built)
+	if _, err := svc.SetModel(ctx, id, ModelSwitch{ModelID: strPtr("gpt-5-mini")}); err != nil {
+		t.Fatalf("SetModel with a registered engine after a broker restart = %v, want success", err)
+	}
+	if n := len(*built) - before; n != 1 || (*built)[len(*built)-1] != (ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"}) {
+		t.Fatalf("builds for the switch = %d, last %+v, want one for openai/gpt-5-mini", n, (*built)[len(*built)-1])
+	}
+	stored, err := store.Load(ctx, id)
+	if err != nil || stored.ModelID != "gpt-5-mini" || stored.ExternalBinding != binding {
+		t.Fatalf("stored model %q binding %q (%v), want gpt-5-mini and the unchanged %q", stored.ModelID, stored.ExternalBinding, err, binding)
+	}
+}
+
+// TestRunEntryRebuildsAStaleEngineAfterBrokerRestart is the same case reached from
+// run entry: another replica switched the model, so this replica's registered
+// engine is stale and the next run rebuilds it.
+func TestRunEntryRebuildsAStaleEngineAfterBrokerRestart(t *testing.T) {
+	svc, store, id, ctx, built, _ := restartedBrokerService(t)
+	other, err := store.Load(ctx, id)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := other.SetModelSelection("openai", "gpt-5-mini", ""); err != nil {
+		t.Fatalf("SetModelSelection: %v", err)
+	}
+	if err := store.Save(ctx, other); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	run, err := svc.StartRun(ctx, id, "turn three")
+	if err != nil {
+		t.Fatalf("StartRun on a stale engine after a broker restart = %v, want success", err)
+	}
+	for range run.Events() {
+	}
+	svc.Persist(ctx, id)
+	svc.FinishRun(id, run)
+	if got := (*built)[len(*built)-1]; got != (ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"}) {
+		t.Fatalf("the engine was rebuilt for %+v, want openai/gpt-5-mini", got)
+	}
+}
+
+// TestGetSessionIgnoresAStaleCachedEngine proves the read side: a registered engine
+// built for another selector than the stored one (another replica's switch, or a
+// switch whose save failed) must not decide what GetSession reports.
+func TestGetSessionIgnoresAStaleCachedEngine(t *testing.T) {
+	svc, store, id, ctx, _, _ := restartedBrokerService(t)
+	other, err := store.Load(ctx, id)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := other.SetModelSelection("openai", "gpt-5-mini", ""); err != nil {
+		t.Fatalf("SetModelSelection: %v", err)
+	}
+	if err := store.Save(ctx, other); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, err := svc.GetSession(ctx, id)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if got := svc.resolvedModelFor(loaded); got.ModelID != "gpt-5-mini" {
+		t.Fatalf("resolved model after another replica's switch = %q, want the stored gpt-5-mini, not the cached engine's gpt-5", got.ModelID)
+	}
+}

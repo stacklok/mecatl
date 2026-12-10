@@ -5787,7 +5787,7 @@ providerId?: string;
 
 <Heading as="h4" id="api-setmodeloptions-reasoningeffort-propertysignature"><code>SetModelOptions.reasoningEffort</code></Heading>
 
-New reasoning-effort tier, with the vocabulary of `CreateSessionOptions.reasoningEffort`. `""` clears it to unset.
+New reasoning-effort tier, with the vocabulary of `CreateSessionOptions.reasoningEffort`. `""` clears it to unset, so the operator's reasoning-effort setting applies if there is one. `"auto"` is a tier of its own that overrides the operator setting and uses the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
 
 ```ts
 reasoningEffort?: string;

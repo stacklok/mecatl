@@ -5323,10 +5323,10 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	_, hasEngine := s.sessionEngines[id]
 	s.mu.Unlock()
 	if hasEngine {
-		if _, err := s.buildAndRegisterSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode, true); err != nil {
+		if _, err := s.rebuildSessionEngine(ctx, sess, next, profileForSession(sess), sess.Mode); err != nil {
 			return nil, err
 		}
-	} else if _, err := s.rehydrateSessionAs(ctx, sess, next); err != nil {
+	} else if _, err := s.rehydrateSessionAs(ctx, sess, next, false); err != nil {
 		// No engine is registered here (restart, another replica, an eviction): build
 		// the way run entry does, which tolerates a broker binding that cannot match.
 		return nil, err
@@ -7448,7 +7448,7 @@ func (s *Service) engineAndEnvironmentFor(ctx context.Context, sess *session.Ses
 		}
 		sel := storedProviderSelector(sess)
 		profile := profileForSession(sess)
-		rebuilt, err := s.buildAndRegisterSessionEngine(ctx, sess, sel, profile, sess.Mode, true)
+		rebuilt, err := s.rebuildSessionEngine(ctx, sess, sel, profile, sess.Mode)
 		if err != nil {
 			return nil, tool.Environment{}, "", err
 		}
@@ -7613,14 +7613,14 @@ func profileForSession(sess *session.Session) SessionProfile {
 // in FIRST-REGISTRATION-WINS mode (a concurrent rehydration losing the race keeps
 // the winner's engine and tears its own down).
 func (s *Service) rehydrateSession(ctx context.Context, sess *session.Session) (*sessionEngine, error) {
-	return s.rehydrateSessionAs(ctx, sess, storedProviderSelector(sess))
+	return s.rehydrateSessionAs(ctx, sess, storedProviderSelector(sess), false)
 }
 
 // rehydrateSessionAs is rehydrateSession for a caller that builds the engine for a
-// selector other than the stored one: SetModel on a session with no registered
-// engine uses it, so the switch tolerates a recorded broker binding that no longer
-// matches exactly as run entry does, instead of refusing it.
-func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session, sel ProviderSelector) (*sessionEngine, error) {
+// selector other than the stored one, or that replaces a registered engine (replace):
+// SetModel and the run-entry rebuild use it, so they tolerate a recorded broker
+// binding that no longer matches, as rehydration does, instead of refusing it.
+func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session, sel ProviderSelector, replace bool) (*sessionEngine, error) {
 	if sess.AgentDefinitionName != "" {
 		// ADR 0353 (AC3.4): fail closed rather than rebuild an agent-bound
 		// session's engine from the deployment's default catalog. Persisting the
@@ -7673,7 +7673,7 @@ func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session,
 	if sess.Kind != session.SessionKindDebug {
 		tools, names, ref, adopt = s.completedEnrollmentForRehydrate(ctx, sess)
 	}
-	se, err := s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, tools, names, true, adopt)
+	se, err := s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, replace, tools, names, true, adopt)
 	if err == nil && adopt != nil {
 		s.setEngineCompletedRef(sess.ID, se, ref)
 	}
@@ -7681,9 +7681,22 @@ func (s *Service) rehydrateSessionAs(ctx context.Context, sess *session.Session,
 	if adopt != nil && errors.As(err, &collision) {
 		// A restored catalogue that collides with the session's other tools must
 		// not stop the session from resuming; it resumes without broker tools.
-		return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, false, nil, nil, true, nil)
+		return s.buildAndRegisterSessionEngineBrokerLocked(ctx, sess, sel, profile, sess.Mode, replace, nil, nil, true, nil)
 	}
 	return se, err
+}
+
+// rebuildSessionEngine replaces the registered engine of sess with one built for
+// sel. It tries the session's own broker attachment first, which keeps the broker
+// tools of a live same-process session, and builds without broker tools, as
+// rehydration does, only when the recorded binding cannot match (a restart or another
+// replica's rebuild left an engine that never held the attachment).
+func (s *Service) rebuildSessionEngine(ctx context.Context, sess *session.Session, sel ProviderSelector, profile SessionProfile, mode session.PermissionMode) (*sessionEngine, error) {
+	se, err := s.buildAndRegisterSessionEngine(ctx, sess, sel, profile, mode, true)
+	if err == nil || !errors.Is(err, ErrBrokerBindingMismatch) {
+		return se, err
+	}
+	return s.rehydrateSessionAs(ctx, sess, sel, true)
 }
 
 // setEngineCompletedRef records on se the completed enrollment it was built with.
@@ -8055,7 +8068,7 @@ func (s *Service) sessionCapabilitiesFor(sess *session.Session) port.ProviderCap
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
-	if ok {
+	if ok && !engineSelectorStale(se, sess) {
 		return se.caps
 	}
 	if s.cfg.ResolveCapabilities != nil && (sess.ProviderID != "" || sess.ModelID != "") {
@@ -8071,7 +8084,9 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
-	if ok {
+	// A cached engine built for another selector (a switch whose save failed, or
+	// another replica's switch) does not describe the stored session.
+	if ok && !engineSelectorStale(se, sess) {
 		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
 	}
 	if sess.AgentDefinitionName != "" {

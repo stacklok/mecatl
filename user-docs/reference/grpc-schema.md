@@ -3294,7 +3294,7 @@ At least one of model_id and reasoning_effort must be set.
 | `session_id` | `string` |  |  | session_id is the session to update. |
 | `provider_id` | `string` | optional |  | provider_id, when set, must equal the session&#39;s provider. It lets a client that picked a (provider_id, model_id) pair from ListModels fail clearly instead of switching provider by accident. |
 | `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. |
-| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort; &#34;&#34; sets it back to unset, so the operator and provider defaults apply. |
+| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort. &#34;&#34; sets it back to unset: the operator&#39;s reasoning-effort setting applies, if there is one. &#34;auto&#34; is a tier of its own that overrides the operator setting and uses the provider default (no effort is sent), so a client with an &#34;Auto&#34; choice sends &#34;auto&#34;, not &#34;&#34;. |
 
 
 

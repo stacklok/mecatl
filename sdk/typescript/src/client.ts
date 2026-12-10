@@ -206,7 +206,10 @@ export interface SetModelOptions {
   providerId?: string;
   /**
    * New reasoning-effort tier, with the vocabulary of
-   * {@link CreateSessionOptions.reasoningEffort}. `""` clears it to unset.
+   * {@link CreateSessionOptions.reasoningEffort}. `""` clears it to unset, so the
+   * operator's reasoning-effort setting applies if there is one. `"auto"` is a tier
+   * of its own that overrides the operator setting and uses the provider default,
+   * so a client with an "Auto" choice sends `"auto"`, not `""`.
    */
   reasoningEffort?: string;
 }
