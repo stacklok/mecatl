@@ -449326,6 +449326,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796923850606,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "270a90519841eb426de361d41fe1f35890cb796a",
+          "message": "feat(mecatui): switch model and effort in place with SetModel instead of forking (#3185)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T21:30:26+01:00",
+          "tree_id": "5a2a08d09ac5f6daafe9ef7b037916eba5881b01",
+          "url": "https://github.com/stacklok/mecatl/commit/270a90519841eb426de361d41fe1f35890cb796a"
+        },
+        "date": 1796935406494,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -647615,6 +647649,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796935402455,
+  "lastUpdate": 1796935407606,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
