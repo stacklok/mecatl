@@ -575,6 +575,19 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Fixed
 
+- **The session is saved when a run starts, so the prompt survives a crash** —
+  the engine now makes one more `Store.Save` per run, right after the first
+  `BeginTurn`. Before, the first save came only after the first model reply or
+  tool result, so a process that died during the first model call or a long
+  tool call left a snapshot without the prompt while the event log already held
+  it. The snapshot saved at run start has state `running` and contains the
+  prompt (and any boundary injection recorded before the first turn); a crash
+  then leaves the persisted `running` shape that `Session.Abandon` already
+  repairs. A store sees one extra `Save` per run, and it now runs before the
+  first model request, so a slow store delays that request by as long as
+  `Save` takes (a live run's save is bounded only by the run's own context). The snapshot format and the recorded events are
+  unchanged. Fixed (patch); no exported signatures changed.
+
 - **Delegation can no longer get around plan mode** — a child of a plan-mode
   parent (`Subagent`, `Parallel` branches, resumed children, and team members,
   including a member whose agent definition pins a wider mode) now runs in

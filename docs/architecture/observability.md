@@ -109,8 +109,8 @@ machine rather than setting fields. A session saved while awaiting approval
 reloads with its pending ask, a terminal session keeps its exact stop reason, and
 the token ledger carries over so a run budget continues across restart.
 
-The server saves at session creation, when a run pauses for approval, and at run
-end. A lookup that misses the in-memory registry falls back to the store. An
+The server saves at session creation, when a run starts, when a run pauses for
+approval, and at run end. A lookup that misses the in-memory registry falls back to the store. An
 approval against a persisted awaiting session rebuilds the engine and resumes the
 loop at the ask; any other stored session has no run, so approve or cancel returns
 `ErrNoActiveRun`. An in-flight stream is never resumed. The JSONL store replaces
