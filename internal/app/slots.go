@@ -535,6 +535,11 @@ func foldOperatorModelDefault(cfg Config, cliKeys cliModelKeys) Config {
 		return cfg
 	}
 	cfg.Model = id
+	// The effort follows the selector that supplies the final model: a --default-model
+	// alias effort never applies to the models.default model, and a concrete
+	// models.default id carries none.
+	target, _ := lookupModelAliasTarget(cfg, sel)
+	cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 	cfg.diag().Log(context.Background(), port.LevelInfo,
 		"models.default: operator binding ACTIVE (session default re-bound over the registry default)", "selector", sel, "model", id)
 	return cfg

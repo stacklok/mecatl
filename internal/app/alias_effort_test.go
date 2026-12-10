@@ -554,3 +554,39 @@ func TestChildEffortProviderToleratesUncomparableProvider(t *testing.T) {
 		t.Fatal("pointer providers compare by identity")
 	}
 }
+
+// A --default-model alias effort belongs to the --default-model model only. When an
+// operator models.default supplies the final session model, its own alias effort applies
+// (none for a concrete id), never the --default-model alias's.
+func TestAliasEffortOperatorDefaultOverridesDefaultModelAliasEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, modelsDefault, wantModel, wantEffort string
+	}{
+		{"concrete models.default", "claude-opus-4-1", "claude-opus-4-1", ""},
+		{"alias models.default", "deep", "gpt-5", "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settingsPath := filepath.Join(t.TempDir(), "settings.yaml")
+			content := "models:\n  aliases:\n    fast:\n      model: claude-haiku-4-5\n      effort: low\n    deep:\n      model: gpt-5\n      effort: high\n  default: " + tc.modelsDefault + "\n"
+			if err := os.WriteFile(settingsPath, []byte(content), 0o600); err != nil {
+				t.Fatalf("write settings: %v", err)
+			}
+			res := permconfig.New(permconfig.Options{ExplicitFiles: []string{settingsPath}})
+			cfg := Config{DefaultModel: "fast", permResolver: res}
+			cfg = foldOperatorReasoningEffort(cfg)
+			cliKeys := captureCLIModelKeys(cfg)
+			cfg = foldOperatorModelSlots(cfg)
+			cfg = foldOperatorDefaultProvider(cfg)
+			cfg = bindOperatorModelProvider(cfg, cliKeys)
+			cfg = foldOperatorPairModelDefault(cfg, cliKeys)
+			cfg, err := applyDeploymentDefaultTarget(cfg)
+			if err != nil {
+				t.Fatalf("applyDeploymentDefaultTarget: %v", err)
+			}
+			cfg = foldOperatorModelDefault(cfg, cliKeys)
+			if cfg.Model != tc.wantModel || cfg.defaultAliasEffort != tc.wantEffort {
+				t.Fatalf("final default = (model=%q effort=%q), want (%q, %q)", cfg.Model, cfg.defaultAliasEffort, tc.wantModel, tc.wantEffort)
+			}
+		})
+	}
+}
