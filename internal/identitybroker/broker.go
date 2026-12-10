@@ -1,7 +1,8 @@
 // Package identitybroker is the in-process core of the agent identity broker.
 //
 // Service is the contract for the whole identity broker: Mecatl calls it, and
-// only it, whether the broker runs in process or as its own service. Core is
+// only it, whether the broker runs in process or as its own service. It and
+// its types are defined in package contract, and aliased here. Core is
 // the broker side of that contract, with the authenticated workload on every
 // call; NewInProcess joins the two through an Authenticator. Broker is the
 // Core, and package conformance holds the contract tests every implementation
@@ -38,7 +39,10 @@ import (
 	"crypto/elliptic"
 	"errors"
 	"fmt"
+	"maps"
 	"sync/atomic"
+
+	"github.com/stacklok/mecatl/internal/identitybroker/contract"
 )
 
 // Errors returned by New and DefinitionRecord.Validate. Each returned error
@@ -47,7 +51,7 @@ import (
 var (
 	ErrInvalidConfig         = errors.New("identitybroker: invalid configuration")
 	ErrInvalidSigner         = errors.New("identitybroker: invalid signer")
-	ErrInvalidDefinition     = errors.New("identitybroker: invalid definition record")
+	ErrInvalidDefinition     = contract.ErrInvalidDefinition
 	ErrConflictingDefinition = errors.New("identitybroker: conflicting definition records")
 )
 
@@ -161,7 +165,7 @@ func (b *Broker) Definition(ref DefinitionRef) (DefinitionRecord, bool) {
 	if !ok {
 		return DefinitionRecord{}, false
 	}
-	return rec.clone(), true
+	return cloneDefinition(rec), true
 }
 
 // checkSigner returns the signer the broker keeps, and its P-256 public key.
@@ -252,12 +256,12 @@ func publicKey(signer crypto.Signer) (pub crypto.PublicKey, err error) {
 func snapshotDefinitions(records []DefinitionRecord) (map[DefinitionRef]DefinitionRecord, error) {
 	snapshot := make(map[DefinitionRef]DefinitionRecord, len(records))
 	for i, rec := range records {
-		rec = rec.clone()
+		rec = cloneDefinition(rec)
 		if err := rec.Validate(); err != nil {
 			return nil, fmt.Errorf("record %d: %w", i, err)
 		}
 		if existing, ok := snapshot[rec.Ref]; ok {
-			if !existing.equal(rec) {
+			if !sameDefinition(existing, rec) {
 				return nil, fmt.Errorf("%w: record %d repeats %+v with different provenance or ceiling", ErrConflictingDefinition, i, rec.Ref)
 			}
 			continue
@@ -265,4 +269,19 @@ func snapshotDefinitions(records []DefinitionRecord) (map[DefinitionRef]Definiti
 		snapshot[rec.Ref] = rec
 	}
 	return snapshot, nil
+}
+
+// cloneDefinition returns r with its own copy of its provenance metadata.
+func cloneDefinition(r DefinitionRecord) DefinitionRecord {
+	r.Provenance.Metadata = maps.Clone(r.Provenance.Metadata)
+	return r
+}
+
+// sameDefinition reports whether r and o are the same definition record.
+func sameDefinition(r, o DefinitionRecord) bool {
+	return r.Ref == o.Ref && r.Ceiling.Equal(o.Ceiling) &&
+		r.Provenance.Profile == o.Provenance.Profile &&
+		r.Provenance.SourceDigest == o.Provenance.SourceDigest &&
+		r.Provenance.DefinitionDigest == o.Provenance.DefinitionDigest &&
+		maps.Equal(r.Provenance.Metadata, o.Provenance.Metadata)
 }

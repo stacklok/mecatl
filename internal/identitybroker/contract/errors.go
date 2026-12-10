@@ -1,4 +1,4 @@
-package identitybroker
+package contract
 
 import (
 	"fmt"
@@ -164,6 +164,31 @@ type Error struct {
 	ScheduleEnd ScheduleEndCause
 }
 
+// ScheduleEndCause is what ended a schedule's authority (audit.md, "Delivery, protection, and reconciliation": the broker
+// records each scheduled-run end with its reason). The broker's reason tells
+// the caller what to do next and is the same for several ends,
+// ReasonSetupRequired among them; the cause tells an investigator which end
+// it was.
+type ScheduleEndCause string
+
+const (
+	// ScheduleEndHorizonReached means the schedule's grant reached its
+	// horizon; its owner renews it.
+	ScheduleEndHorizonReached ScheduleEndCause = "horizon_reached"
+	// ScheduleEndChanged means the schedule changed since setup, in a field
+	// its digest covers; its owner sets it up again.
+	ScheduleEndChanged ScheduleEndCause = "schedule_changed"
+	// ScheduleEndAS1Revoked means AS-1 reported the schedule's grant revoked
+	// and the broker recorded no reason of its own for it.
+	ScheduleEndAS1Revoked ScheduleEndCause = "as1_revoked"
+	// ScheduleEndOwnerRevoked means the schedule's grants were revoked at the
+	// broker without a deletion (RevokeSchedule), and it was not set up
+	// again since.
+	ScheduleEndOwnerRevoked ScheduleEndCause = "owner_revoked"
+	// ScheduleEndDeleted means the schedule was deleted.
+	ScheduleEndDeleted ScheduleEndCause = "deleted"
+)
+
 // NewError returns an *Error. reason may be empty.
 func NewError(code Code, reason Reason, detail string) *Error {
 	return &Error{Code: code, Reason: reason, Detail: detail}
@@ -172,14 +197,6 @@ func NewError(code Code, reason Reason, detail string) *Error {
 // ReasonError returns an *Error for reason with the code the design assigns.
 func ReasonError(reason Reason, detail string) *Error {
 	return NewError(reason.Code(), reason, detail)
-}
-
-// scheduleEndError returns ReasonError(reason, detail) marked with cause, the
-// end of a schedule's authority that refused a run.
-func scheduleEndError(reason Reason, cause ScheduleEndCause, detail string) *Error {
-	e := ReasonError(reason, detail)
-	e.ScheduleEnd = cause
-	return e
 }
 
 func (e *Error) Error() string {

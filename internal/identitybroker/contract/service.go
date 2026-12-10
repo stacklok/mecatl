@@ -1,4 +1,8 @@
-package identitybroker
+// Package contract is the identity broker's contract: the Service interface,
+// its requests and results, its errors and reasons, definition references,
+// and ceilings. It imports only the standard library. The contract is not
+// stable; it changes with the broker.
+package contract
 
 import (
 	"context"
@@ -12,7 +16,7 @@ import (
 // Mecatl makes goes through it, whether the broker runs in process or as its
 // own service. Requests and results are plain values owned by this package,
 // and every error is an *Error carrying a Code and, where the design defines
-// one, a Reason.
+// one, a Reason. Package identitybroker implements it and aliases its types.
 //
 // Behavior every implementation provides:
 //
@@ -62,14 +66,14 @@ import (
 //   - Agents with different incarnations are different agents. An agent's
 //     subject is its SPIFFE ID, spiffe://<trust domain>/agent/<ag_
 //     identifier>, which carries no definition name, incarnation, or
-//     ancestry; CheckRegistration checks that form, and a caller holding an
-//     earlier registration of the incarnation checks the agent is the same.
+//     ancestry; identitybroker.CheckRegistration checks that form, and a
+//     caller holding an earlier registration of the incarnation checks the agent is the same.
 //   - A broker session ID the broker never issued is refused with
 //     CodePermissionDenied.
 //   - Invalid requests fail with CodeInvalidArgument.
 //
 // An implementation that converts access tokens at session open (design step
-// (3); Broker with WithAuthServer) also:
+// (3); identitybroker.Broker with identitybroker.WithAuthServer) also:
 //
 //   - Refuses, without calling AS-1, an access token whose sub_id, read
 //     without verification, is not the reported owner, with
@@ -111,8 +115,8 @@ import (
 //     new broker session.
 //
 // No request names the calling workload: the broker authenticates it itself,
-// and Mecatl gets a Service from NewInProcess. Implementations provide this
-// behavior by implementing Core.
+// and Mecatl gets a Service from identitybroker.NewInProcess, whose
+// implementations provide this behavior by implementing identitybroker.Core.
 type Service interface {
 	// OpenSession opens the broker session for a root host session, or returns
 	// the one already open for it.
@@ -403,8 +407,10 @@ type Owner struct {
 	Subject string
 }
 
-func (o Owner) validate() error {
-	if !isToken(o.Issuer) || !isToken(o.Subject) {
+// Validate reports whether o names an issuer and a subject in printable text
+// without spaces. The error is an *Error with CodeInvalidArgument.
+func (o Owner) Validate() error {
+	if !IsToken(o.Issuer) || !IsToken(o.Subject) {
 		return invalid("owner issuer and subject must be non-empty printable text without spaces")
 	}
 	return nil
@@ -475,7 +481,7 @@ type OpenSessionRequest struct {
 	Digest ScheduleDigest
 	// Trigger is what started a scheduled run: its schedule's timer, or a
 	// manual fire such as a retry. Both open through the same checks; the
-	// open records which (ScheduleConsent.Trigger). Only a run's open
+	// open records which (identitybroker.ScheduleConsent.Trigger). Only a run's open
 	// carries one, and it may leave it unset.
 	Trigger ScheduleTrigger
 }
@@ -511,7 +517,7 @@ const maxScheduleDigestBytes = 256
 // maxScheduleDigestBytes.
 func (d ScheduleDigest) validate() error {
 	for _, s := range []string{d.Version, d.Value} {
-		if !isToken(s) || len(s) > maxScheduleDigestBytes {
+		if !IsToken(s) || len(s) > maxScheduleDigestBytes {
 			return invalid(fmt.Sprintf("a schedule digest's version and value must be non-empty printable text without spaces, at most %d bytes each", maxScheduleDigestBytes))
 		}
 	}
@@ -554,7 +560,7 @@ func (r OpenSessionRequest) Validate() error {
 		if err := requireIDs("setup", r.SetupID); err != nil {
 			return err
 		}
-		return r.Owner.validate()
+		return r.Owner.Validate()
 	}
 	if err := requireIDs("host session", r.HostSessionID); err != nil {
 		return err
@@ -562,7 +568,7 @@ func (r OpenSessionRequest) Validate() error {
 	if !isIncarnation(r.Incarnation) {
 		return invalidIncarnation(r.Incarnation)
 	}
-	return r.Owner.validate()
+	return r.Owner.Validate()
 }
 
 // FindSessionRequest finds the open broker session for a root host session.
@@ -630,8 +636,8 @@ func (r CloseSessionRequest) Validate() error {
 }
 
 // AgentRef refers to a registered agent instance by its canonical subject,
-// its SPIFFE ID, which the caller checks with CheckRegistration. The zero
-// value refers to no agent.
+// its SPIFFE ID, which the caller checks with
+// identitybroker.CheckRegistration. The zero value refers to no agent.
 type AgentRef struct {
 	Subject string
 }
@@ -688,7 +694,7 @@ func (r RegisterAgentRequest) Validate() error {
 	if !isIncarnation(r.Incarnation) {
 		return invalidIncarnation(r.Incarnation)
 	}
-	if err := r.Owner.validate(); err != nil {
+	if err := r.Owner.Validate(); err != nil {
 		return err
 	}
 	if err := r.validateDefinition(); err != nil {
@@ -703,7 +709,7 @@ func (r RegisterAgentRequest) Validate() error {
 		}
 		return nil
 	}
-	if !isToken(r.Parent.Subject) {
+	if !IsToken(r.Parent.Subject) {
 		return invalid("parent subject must be non-empty printable text without spaces")
 	}
 	return requireIDs("parent host session", r.ParentHostSessionID)
@@ -719,7 +725,7 @@ func (r RegisterAgentRequest) validateDefinition() error {
 	if d.Source != "" && !isSegment(d.Source) {
 		return invalid(fmt.Sprintf("definition source %q must match [A-Za-z0-9._-]+, be at most %d bytes, and not be '.' or '..'", d.Source, MaxSegmentBytes))
 	}
-	if d.Revision != "" && !isToken(d.Revision) {
+	if d.Revision != "" && !IsToken(d.Revision) {
 		return invalid(fmt.Sprintf("definition revision %q must be printable text without spaces", d.Revision))
 	}
 	return nil
@@ -837,18 +843,18 @@ func (r AuthorizeCallRequest) Validate() error {
 	if r.Credential.IsZero() {
 		return invalid("credential is required")
 	}
-	if err := r.RunOwner.validate(); err != nil {
+	if err := r.RunOwner.Validate(); err != nil {
 		return err
 	}
-	if r.DelegationID != "" && !isToken(r.DelegationID) {
+	if r.DelegationID != "" && !IsToken(r.DelegationID) {
 		return invalid("delegation ID must be printable text without spaces")
 	}
-	if r.RejectedAttemptID != "" && !isToken(r.RejectedAttemptID) {
+	if r.RejectedAttemptID != "" && !IsToken(r.RejectedAttemptID) {
 		return invalid("rejected attempt ID must be printable text without spaces")
 	}
 	switch r.Method {
 	case MethodToolsCall:
-		if !isToken(r.Tool) {
+		if !IsToken(r.Tool) {
 			return invalid("a tools/call must name its tool in printable text without spaces")
 		}
 		if name, ok := strings.CutPrefix(r.Tool, r.Server+"."); !ok || name == "" {
@@ -916,13 +922,13 @@ func (r ReportScheduleRunRequest) Validate() error {
 		return invalid("the stage must be listing or call")
 	case (r.LapsedServer == "") == (len(r.MissingTools) == 0):
 		return invalid("a report names either a lapsed server or missing tools")
-	case r.LapsedServer != "" && !isToken(r.LapsedServer):
+	case r.LapsedServer != "" && !IsToken(r.LapsedServer):
 		return invalid("the lapsed server must be non-empty printable text without spaces")
 	case len(r.MissingTools) > 0 && r.Stage != ScheduleRunListing:
 		return invalid("missing tools are found only at the run's listing")
 	case len(r.MissingTools) > MaxReportedMissingTools:
 		return invalid(fmt.Sprintf("at most %d missing tools can be reported", MaxReportedMissingTools))
-	case slices.ContainsFunc(r.MissingTools, func(tool string) bool { return !isToken(tool) }):
+	case slices.ContainsFunc(r.MissingTools, func(tool string) bool { return !IsToken(tool) }):
 		return invalid("missing tools must be non-empty printable text without spaces")
 	}
 	return nil
@@ -961,17 +967,17 @@ func (r ReportDelegationRequest) Validate() error {
 		"delegating run", r.DelegatingRun, "receiving run", r.ReceivingRun); err != nil {
 		return err
 	}
-	if !isToken(r.DelegatingAgent.Subject) || !isToken(r.ReceivingAgent.Subject) {
+	if !IsToken(r.DelegatingAgent.Subject) || !IsToken(r.ReceivingAgent.Subject) {
 		return invalid("delegating and receiving agents must be non-empty printable text without spaces")
 	}
 	if r.DelegatingRun == r.ReceivingRun {
 		return invalid("the receiving run must differ from the delegating run")
 	}
-	return r.Owner.validate()
+	return r.Owner.Validate()
 }
 
 // DispatchOutcome is a reported attempt's dispatch, in audit.md's fixed set
-// for the Dispatch event. Its values are the matching DecisionOutcome
+// for the Dispatch event. Its values are the matching identitybroker.DecisionOutcome
 // strings, which the broker's records carry.
 type DispatchOutcome string
 
@@ -986,7 +992,7 @@ const (
 
 // ObservedOutcome is the outcome the MCP client observed of a dispatched
 // attempt, in audit.md's fixed set for the Observed outcome event. Its values
-// are the matching DecisionOutcome strings.
+// are the matching identitybroker.DecisionOutcome strings.
 type ObservedOutcome string
 
 // Observed outcomes; ObservedUnknown means the call may have run but no
@@ -1035,7 +1041,7 @@ func (r ReportCallRequest) Validate() error {
 	if err := requireIDs("broker session", r.SessionID, "operation", r.OperationID, "attempt", r.AttemptID); err != nil {
 		return err
 	}
-	if !r.inSets() {
+	if !r.InSets() {
 		return invalid("dispatch must be success or failure, and the outcome of a dispatched call success, failure, error, or unknown")
 	}
 	switch {
@@ -1051,10 +1057,10 @@ func (r ReportCallRequest) Validate() error {
 	return nil
 }
 
-// inSets reports whether r's dispatch and outcome are values of their fixed
+// InSets reports whether r's dispatch and outcome are values of their fixed
 // sets (audit.md, "AuditEvent profile"); an empty outcome is checked by
 // Validate.
-func (r ReportCallRequest) inSets() bool {
+func (r ReportCallRequest) InSets() bool {
 	switch r.Dispatch {
 	case DispatchSuccess, DispatchFailure:
 	default:
@@ -1143,7 +1149,7 @@ func (r BeginScheduleSetupRequest) Validate() error {
 	if err := requireIDs("schedule", r.ScheduleID); err != nil {
 		return err
 	}
-	if err := r.Owner.validate(); err != nil {
+	if err := r.Owner.Validate(); err != nil {
 		return err
 	}
 	if r.AccessToken.IsZero() {
@@ -1215,14 +1221,14 @@ func (r CompleteScheduleSetupRequest) Validate() error {
 		return invalid(fmt.Sprintf("at most %d servers can be listed", MaxListedServers))
 	}
 	for server, tools := range r.ListedTools {
-		if !isToken(server) || slices.ContainsFunc(tools, func(tool string) bool { return !isToken(tool) }) {
+		if !IsToken(server) || slices.ContainsFunc(tools, func(tool string) bool { return !IsToken(tool) }) {
 			return invalid("listed server and tool names must be non-empty printable text without spaces")
 		}
 		if len(tools) > MaxListedToolsPerServer || slices.ContainsFunc(tools, func(tool string) bool { return len(tool) > MaxListedToolNameBytes }) {
 			return invalid(fmt.Sprintf("a server can list at most %d tools, each named in at most %d bytes", MaxListedToolsPerServer, MaxListedToolNameBytes))
 		}
 	}
-	return r.Owner.validate()
+	return r.Owner.Validate()
 }
 
 // CompletedScheduleSetup is a setup or renewal completed: the grant runs now
@@ -1322,7 +1328,7 @@ type ScheduleGrantView struct {
 // requireIDs checks name/value pairs of identifiers.
 func requireIDs(pairs ...string) error {
 	for i := 0; i+1 < len(pairs); i += 2 {
-		if !isToken(pairs[i+1]) {
+		if !IsToken(pairs[i+1]) {
 			return invalid(pairs[i] + " ID must be non-empty printable text without spaces")
 		}
 	}

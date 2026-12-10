@@ -1,4 +1,4 @@
-package identitybroker
+package contract
 
 import (
 	"errors"
