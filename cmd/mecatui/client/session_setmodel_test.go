@@ -2,7 +2,11 @@ package client
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 )
@@ -62,4 +66,25 @@ func deref(s *string) any {
 		return "<absent>"
 	}
 	return *s
+}
+
+// TestIsAgentBoundRefusal recognises only the server's agent-bound refusal of
+// SetModel, which the ui answers with the fork; any other refusal stays an error.
+func TestIsAgentBoundRefusal(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"agent-bound refusal", grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "s"`), true},
+		{"unlisted model", grpcstatus.Error(codes.InvalidArgument, `model "x" is not listed`), false},
+		{"same text, other code", grpcstatus.Error(codes.FailedPrecondition, "agent-bound"), false},
+		{"not a status", errors.New("agent-bound"), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range cases {
+		if got := IsAgentBoundRefusal(tc.err); got != tc.want {
+			t.Errorf("%s: IsAgentBoundRefusal = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

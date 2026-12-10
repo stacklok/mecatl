@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 )
@@ -200,4 +202,74 @@ func TestModelsPickForksOnServerWithoutTheFeature(t *testing.T) {
 	if m.sessionID != "sess-test-0002" || conv.carryoverCount != 1 {
 		t.Fatalf("session = %q carryovers = %d, want the forked sess-test-0002 after one carryover", m.sessionID, conv.carryoverCount)
 	}
+}
+
+// TestInPlaceSwitchKeepsServerWideCapabilities covers the capability merge after a
+// switch: the SetModel snapshot carries only the session's own media and execution
+// bits, so taking it whole would drop every server-wide feature (the next in-place
+// switch and /effort among them) until a refetch.
+func TestInPlaceSwitchKeepsServerWideCapabilities(t *testing.T) {
+	caps := inPlaceCaps()
+	caps.ModelEffortLevels = true
+	caps.SessionPermissionModes = true
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, caps, client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high"}
+	conv.setModelCaps = client.Capabilities{Image: true, SessionMediaPresent: true, Execution: []string{"shell"}}
+
+	m, cmd := effortPicked(t, m)
+	m = feedCmd(t, m, cmd)
+
+	if !m.caps.SessionModelSwitch || !m.caps.ModelEffortLevels || !m.caps.SessionPermissionModes || !m.caps.ModelSelection {
+		t.Fatalf("server-wide capabilities after the switch = %+v, want the known ones kept", m.caps)
+	}
+	if !m.caps.Image || !m.caps.SessionMediaPresent || !reflect.DeepEqual(m.caps.Execution, []string{"shell"}) {
+		t.Fatalf("session capabilities after the switch = %+v, want the snapshot's media and execution", m.caps)
+	}
+	// A second pick still goes in place: the feature bit survived.
+	if !m.canSwitchInPlace(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"}) {
+		t.Fatal("the next switch no longer goes in place")
+	}
+}
+
+// TestInPlaceRefusalForAgentBoundSessionForks covers the one refusal that falls
+// back to the fork: the server refuses SetModel on an agent-bound session, which the
+// client cannot tell apart up front, and /models and /effort used to fork there.
+func TestInPlaceRefusalForAgentBoundSessionForks(t *testing.T) {
+	t.Run("effort", func(t *testing.T) {
+		m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+		conv := m.deps.Session.(*fakeConv)
+		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
+
+		m, cmd := effortPicked(t, m)
+		m = feedCmd(t, m, cmd)
+
+		conv.mu.Lock()
+		forks := conv.forkCount
+		conv.mu.Unlock()
+		if forks != 1 {
+			t.Fatalf("forks = %d, want the fork fallback to run once", forks)
+		}
+		if strings.Contains(stripANSIstr(m.View().Content), "could not switch") {
+			t.Fatalf("the refusal was shown as an error instead of falling back:\n%s", stripANSIstr(m.View().Content))
+		}
+	})
+	t.Run("another refusal still shows the reason", func(t *testing.T) {
+		m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+		conv := m.deps.Session.(*fakeConv)
+		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model "nope" is not listed`)
+
+		m, cmd := effortPicked(t, m)
+		m = feedCmd(t, m, cmd)
+
+		conv.mu.Lock()
+		forks := conv.forkCount
+		conv.mu.Unlock()
+		if forks != 0 {
+			t.Fatalf("forks = %d, want none for a refusal that is not the agent-bound one", forks)
+		}
+		if !strings.Contains(stripANSIstr(m.View().Content), "not listed") {
+			t.Fatalf("the refusal reason is not shown:\n%s", stripANSIstr(m.View().Content))
+		}
+	})
 }

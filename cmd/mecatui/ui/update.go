@@ -765,7 +765,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.modelCatalog.active = msg.sel
 		m.createModelSelection = msg.sel
 		m.pickedThisSession = msg.sel
-		m.caps = mergeSessionCapabilities(m.caps, msg.snapshot.Capabilities)
+		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
 			// Applied verbatim, not merged: an effort switch keeps the model and
 			// changes only its effort, which the model-keyed merge would not take.
@@ -780,6 +780,10 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
+		if msg.fallback != nil && client.IsAgentBoundRefusal(msg.err) {
+			m.statusMsg = ""
+			return msg.fallback(m)
+		}
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
 		focusCmd := m.prompt.Focus()
@@ -1189,6 +1193,19 @@ func mergeSessionCapabilities(current, incoming client.Capabilities) client.Capa
 	incoming.Audio = audio
 	incoming.SessionMediaPresent = mediaOnly
 	return incoming
+}
+
+// withSessionCapabilities takes only the session-scoped bits (media and execution)
+// from a SetModel snapshot. The snapshot carries no server-wide features, so merging
+// it as a whole would replace the known ones with an almost empty set.
+func withSessionCapabilities(current, session client.Capabilities) client.Capabilities {
+	if !session.SessionMediaPresent {
+		return current
+	}
+	current.Image, current.Audio = session.Image, session.Audio
+	current.Execution = session.Execution
+	current.SessionMediaPresent = true
+	return current
 }
 
 // zeroCapabilities treats an empty execution list like the zero value.

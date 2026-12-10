@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
@@ -172,6 +174,20 @@ func (c *Client) SetModel(ctx context.Context, id string, change ModelChange) (S
 		return SessionSnapshot{}, fmt.Errorf("set model: %w", err)
 	}
 	return snapshotFrom(resp.GetSession()), nil
+}
+
+// IsAgentBoundRefusal reports whether err is the server refusing SetModel because
+// the session is bound to an agent definition, whose model the definition fixes.
+// The client has no field that tells an agent-bound session apart, so the ui learns
+// it from the refusal and falls back to the fork, which is what /models and /effort
+// did before SetModel.
+func IsAgentBoundRefusal(err error) bool {
+	var se interface{ GRPCStatus() *grpcstatus.Status }
+	if !errors.As(err, &se) {
+		return false
+	}
+	st := se.GRPCStatus()
+	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "agent-bound")
 }
 
 // ServerErrorText is the server's reason for a failed call, without the

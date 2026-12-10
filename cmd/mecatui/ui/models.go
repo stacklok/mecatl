@@ -54,7 +54,11 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 			if sel.ReasoningEffort != "" {
 				change.ReasoningEffort = &sel.ReasoningEffort
 			}
-			return m.switchInPlace(sel, change, label, "switching model…", modelSwitchedInPlaceNote(label))
+			return m.switchInPlace(sel, change, label, "switching model…", modelSwitchedInPlaceNote(label),
+				func(m Model) (tea.Model, tea.Cmd, bool) {
+					m.pendingModelSwitchNote = modelSwitchNote(label)
+					return m.restartOnModelWithCarryover(sel)
+				})
 		}
 		m.pendingModelSwitchNote = modelSwitchNote(label)
 		return m.restartOnModelWithCarryover(sel)
@@ -99,6 +103,10 @@ type modelSetFailedMsg struct {
 	sessionID string
 	what      string
 	err       error
+	// fallback is the fork path the same pick took before SetModel. The server
+	// refuses an agent-bound session, which the client cannot tell apart up front, so
+	// that one refusal runs it instead of showing an error.
+	fallback func(Model) (tea.Model, tea.Cmd, bool)
 }
 
 // switchInPlace asks the server to change the bound session's model and/or
@@ -106,7 +114,7 @@ type modelSetFailedMsg struct {
 // nothing, so the session id, the transcript, the counters and the live feed all
 // stay. Input is held (phaseConnecting) until the answer, and the local
 // selection and persisted pick change only once the server has applied it.
-func (m Model) switchInPlace(sel client.ModelSelection, change client.ModelChange, what, status, note string) (tea.Model, tea.Cmd, bool) {
+func (m Model) switchInPlace(sel client.ModelSelection, change client.ModelChange, what, status, note string, fallback func(Model) (tea.Model, tea.Cmd, bool)) (tea.Model, tea.Cmd, bool) {
 	m.modelSwitchRequestToken++
 	token := m.modelSwitchRequestToken
 	m.phase = phaseConnecting
@@ -116,7 +124,7 @@ func (m Model) switchInPlace(sel client.ModelSelection, change client.ModelChang
 	cmd := func() tea.Msg {
 		snapshot, err := deps.Session.SetModel(deps.Ctx, id, change)
 		if err != nil {
-			return modelSetFailedMsg{token: token, sessionID: id, what: what, err: err}
+			return modelSetFailedMsg{token: token, sessionID: id, what: what, err: err, fallback: fallback}
 		}
 		return modelSetReadyMsg{token: token, sessionID: id, sel: sel, note: note, snapshot: snapshot}
 	}
@@ -298,8 +306,16 @@ func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 		// Only the effort changes, and the session's own model stays untouched.
 		effort := sel.ReasoningEffort
 		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+effortLabel(effort),
-			"switching effort…", "effort set to "+effortLabel(effort))
+			"switching effort…", "effort set to "+effortLabel(effort), func(m Model) (tea.Model, tea.Cmd, bool) {
+				return m.forkOnEffort(sel)
+			})
 	}
+	return m.forkOnEffort(sel)
+}
+
+// forkOnEffort is the fork-resume half of switchEffort, used when the server cannot
+// change the effort in place.
+func (m Model) forkOnEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
 	// Cancel any in-flight run FIRST (same endRun rationale as restartOnModel: bump
 	// streamGen + tear down the stream so nothing stays subscribed to the
 	// soon-to-be-closed source session). Safe when idle (endRun is a no-op then).
