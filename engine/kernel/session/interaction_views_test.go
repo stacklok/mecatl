@@ -43,7 +43,7 @@ func addInteractionRequest(t testing.TB, s *session.Session, run session.RunID, 
 func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		for _, outcome := range []bool{false, true} {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())

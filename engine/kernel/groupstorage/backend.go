@@ -66,11 +66,13 @@ type Backend interface {
 	// gen. Operations on any other ID, or with a zero bound id, return ErrInvalid.
 	// Operations on an id indexed to another group return ErrNotMember. Observe
 	// and Read are passive: they survive release and supersession, and an absent
-	// unindexed id observes zero. Append requires gen to be the current unreleased
-	// generation (ErrSuperseded, ErrReleased, or ErrInvalid for zero or unknown
-	// future gen) but not unexpired. A nonroot append to a nonmember returns
-	// ErrNotMember. Root commit acceptance atomically records permanent membership
-	// and the LookupGroup index; failed root appends record neither. Otherwise Bind
-	// satisfies the full history.Backend contract and exposes no unfenced storage.
+	// unindexed id observes zero and reads ErrNotFound. Append requires gen to be
+	// the current unreleased generation (ErrSuperseded, ErrReleased, or ErrInvalid
+	// for zero or unknown future gen) but not unexpired. A nonroot append to an
+	// absent unindexed id fails expected-head CAS with a zero Observation and
+	// creates no membership. Root commit acceptance atomically records permanent
+	// membership and the LookupGroup index; failed root appends record neither.
+	// Otherwise Bind satisfies the full history.Backend contract and exposes no
+	// unfenced storage.
 	Bind(gen Generation, id resourceid.ID) history.Backend
 }

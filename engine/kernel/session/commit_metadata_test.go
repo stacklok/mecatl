@@ -247,7 +247,7 @@ func TestAcceptedRecordMetadataTraversalAndLifetime(t *testing.T) {
 }
 
 func TestRecordMetadataUncertainSubmission(t *testing.T) {
-	backend := &timestampBackend{Backend: mem.New(), loseAck: true}
+	backend := &timestampBackend{Backend: mem.NewUnfenced(), loseAck: true}
 	h := newLifecycleHistory(t, backend)
 	s, err := New(h, testSessionID(t), testConfigFor(sessionPolicy()))
 	interactionCheck(t, err)

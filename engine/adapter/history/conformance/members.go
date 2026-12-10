@@ -1,10 +1,10 @@
 package conformance
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	resourceid "github.com/stacklok/mecatl/engine/id"
@@ -19,12 +19,12 @@ func sortedMembers(t *testing.T, b groupstorage.Backend, gen groupstorage.Genera
 		ids[i] = resourceid.New(kind)
 		appendRoot(t, b, gen, ids[i])
 	}
-	slices.SortFunc(ids, func(a, b resourceid.ID) int { return strings.Compare(a.String(), b.String()) })
+	slices.SortFunc(ids, func(a, b resourceid.ID) int { return cmp.Compare(a.String(), b.String()) })
 	return ids
 }
 
-// wantPage requires one exact page and returns it.
-func wantPage(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, req groupstorage.MemberPageRequest, next resourceid.ID, want ...resourceid.ID) groupstorage.MemberPage {
+// wantMemberPage requires one exact member page and returns it.
+func wantMemberPage(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, req groupstorage.MemberPageRequest, next resourceid.ID, want ...resourceid.ID) groupstorage.MemberPage {
 	t.Helper()
 	page, err := b.Members(context.Background(), kind, req)
 	if err != nil || !slices.Equal(page.Members, want) || page.Next != next {
@@ -41,10 +41,10 @@ func wantPage(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, req gr
 func membersEmpty(t *testing.T, h Harness) {
 	// Members needs no lease and works before the first Claim.
 	b := open(t, h)
-	wantPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 2}, resourceid.ID{})
+	wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 2}, resourceid.ID{})
 	claim(t, h, b)
-	wantPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 2}, resourceid.ID{})
-	wantPage(t, b, "SES", groupstorage.MemberPageRequest{After: resourceid.New("SES"), Limit: 2}, resourceid.ID{})
+	wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 2}, resourceid.ID{})
+	wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{After: resourceid.New("SES"), Limit: 2}, resourceid.ID{})
 }
 
 func membersKindIsolation(t *testing.T, h Harness) {
@@ -53,16 +53,19 @@ func membersKindIsolation(t *testing.T, h Harness) {
 	sessions := sortedMembers(t, b, gen, "SES", 2)
 	environments := sortedMembers(t, b, gen, "ENV", 1)
 	foreign := sortedMembers(t, other, otherGen, "SES", 1)
-	wantPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, sessions...)
-	wantPage(t, b, "ENV", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, environments...)
-	wantPage(t, b, "FOO", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{})
-	wantPage(t, other, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, foreign...)
-	wantPage(t, other, "ENV", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{})
-	// Membership is permanent: it survives release and supersession.
+	wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, sessions...)
+	wantMemberPage(t, b, "ENV", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, environments...)
+	wantMemberPage(t, b, "FOO", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{})
+	wantMemberPage(t, other, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, foreign...)
+	wantMemberPage(t, other, "ENV", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{})
+	// Membership and LookupGroup are permanent: both survive release and supersession.
 	if err := b.Release(context.Background(), gen); err != nil {
 		t.Fatal(err)
 	}
-	wantPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, sessions...)
+	wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{Limit: 10}, resourceid.ID{}, sessions...)
+	for _, id := range sessions {
+		wantLookup(t, h.Store, id, b.GroupID())
+	}
 }
 
 func membersPagination(t *testing.T, h Harness) {
@@ -88,14 +91,14 @@ func membersPagination(t *testing.T, h Harness) {
 					next = ids[bounds[1]-1]
 				}
 				req := groupstorage.MemberPageRequest{After: after, Limit: 2}
-				page := wantPage(t, b, "SES", req, next, ids[bounds[0]:bounds[1]]...)
+				page := wantMemberPage(t, b, "SES", req, next, ids[bounds[0]:bounds[1]]...)
 				// The returned slice is owned by the caller.
 				page.Members[0] = resourceid.ID{}
-				wantPage(t, b, "SES", req, next, ids[bounds[0]:bounds[1]]...)
+				wantMemberPage(t, b, "SES", req, next, ids[bounds[0]:bounds[1]]...)
 				after = next
 			}
 			// A cursor at the last member yields an empty terminal page.
-			wantPage(t, b, "SES", groupstorage.MemberPageRequest{After: ids[test.count-1], Limit: 2}, resourceid.ID{})
+			wantMemberPage(t, b, "SES", groupstorage.MemberPageRequest{After: ids[test.count-1], Limit: 2}, resourceid.ID{})
 		})
 	}
 }

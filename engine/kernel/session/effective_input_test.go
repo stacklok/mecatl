@@ -50,7 +50,7 @@ func TestEffectiveInputRelativeReferences(t *testing.T) {
 func TestEffectiveInputExternalRunAdmission(t *testing.T) {
 	for _, state := range []string{"uncreated", "idle", "active", "interrupted", "successor"} {
 		t.Run(state, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			run := allocatedRun(t, s.Snapshot().SessionID(), 1)

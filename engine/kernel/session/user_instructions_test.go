@@ -124,7 +124,7 @@ func TestUserInstructionsSubmitLoadReplacementAndOwnership(t *testing.T) {
 }
 
 func TestUserInstructionsScopeValidationAndZero(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())

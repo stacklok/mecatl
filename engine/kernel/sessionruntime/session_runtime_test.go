@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/engine/adapter/groupstorage/mem"
+	"github.com/stacklok/mecatl/engine/adapter/history/mem"
 	engineid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"

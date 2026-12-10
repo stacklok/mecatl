@@ -25,7 +25,7 @@ func TestSessionIDAliasAndResourceKey(t *testing.T) {
 		t.Fatal("zero conversion must stay zero")
 	}
 
-	store := mem.New()
+	store := mem.NewUnfenced()
 	h := newLifecycleHistory(t, store)
 	s, err := session.New(h, id, testConfig())
 	mustBatch(t, err)

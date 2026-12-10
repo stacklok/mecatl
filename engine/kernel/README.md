@@ -27,8 +27,8 @@ and reconstruction flow.
 storage authority (`Store` and `Backend`), with monotonic `Generation` fencing,
 idempotent `Claim` retry via `AcquisitionID`, member pagination, and atomic
 root-commit indexing (`LookupGroup`). The
-[groupstorage adapters](../adapter/groupstorage/README.md) provide an in-memory
-store and reusable conformance suite.
+[history adapters](../adapter/history/README.md) implement this storage
+authority (`mem.New`) alongside its reusable conformance suite.
 
 [`resourcegroup`](resourcegroup/doc.go) implements generic local residency:
 `Manager` opens and renews group leases using an injected `Clock`, coalesces
@@ -76,7 +76,7 @@ checks, from the repository root:
 
 ```sh
 go -C engine test ./kernel/session ./kernel/modelrequest -run 'Usage|Example'
-cd engine && go test -race ./id ./kernel/... ./arch ./adapter/groupstorage/... ./adapter/history/...
+cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
 ```
 
 Follow the scoped [implementation guidance](AGENTS.md) when changing this directory.

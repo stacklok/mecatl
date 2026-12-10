@@ -1,15 +1,12 @@
 package mem
 
 import (
+	"cmp"
 	"context"
-	"fmt"
-	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
-	historymem "github.com/stacklok/mecatl/engine/adapter/history/mem"
 	resourceid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -19,17 +16,17 @@ import (
 // Store is a concurrent in-memory groupstorage.Store. Construct it with New; its
 // zero value is not usable and it must not be copied after use.
 //
-// mu guards groups and resourceToGroup and is held across every delegated
-// histories call, so lease, membership, index, and history changes are atomic.
-// Lock order is always mu before the history backend's internal lock.
+// mu guards groups, resourceToGroup, and logs together so lease checks,
+// membership, resource-to-group indexing, and expected-head appends are atomic
+// under one lock.
 type Store struct {
-	now       func() time.Time
-	mu        sync.RWMutex
-	histories *historymem.Backend
+	now func() time.Time
+	mu  sync.RWMutex
 	// groups holds lease and membership state, created lazily on first Claim.
 	groups map[groupid.GroupID]*group
 	// resourceToGroup is the permanent index written by accepted root commits.
 	resourceToGroup map[resourceid.ID]groupid.GroupID
+	logs            logStore
 }
 
 var _ groupstorage.Store = (*Store)(nil)
@@ -41,9 +38,9 @@ func New(now func() time.Time) *Store {
 	}
 	return &Store{
 		now:             now,
-		histories:       historymem.New(),
 		groups:          make(map[groupid.GroupID]*group),
 		resourceToGroup: make(map[resourceid.ID]groupid.GroupID),
+		logs:            newLogStore(),
 	}
 }
 
@@ -213,8 +210,9 @@ func (b *groupBackend) Members(ctx context.Context, kind resourceid.Kind, req gr
 			}
 		}
 	}
-	slices.SortFunc(candidates, func(a, b resourceid.ID) int { return strings.Compare(a.String(), b.String()) })
-	page := groupstorage.MemberPage{Members: slices.Clone(candidates[:min(len(candidates), req.Limit)])}
+	slices.SortFunc(candidates, func(a, b resourceid.ID) int { return cmp.Compare(a.String(), b.String()) })
+	n := min(len(candidates), req.Limit)
+	page := groupstorage.MemberPage{Members: candidates[:n:n]}
 	if len(candidates) > req.Limit {
 		page.Next = page.Members[len(page.Members)-1]
 	}
@@ -222,23 +220,25 @@ func (b *groupBackend) Members(ctx context.Context, kind resourceid.Kind, req gr
 }
 
 func (b *groupBackend) Bind(gen groupstorage.Generation, id resourceid.ID) history.Backend {
-	return &boundBackend{groupBackend: b, gen: gen, id: id}
+	return &boundBackend{g: b, gen: gen, id: id}
 }
 
 // boundBackend is a history.Backend restricted to one resource ID and fenced by
-// one generation of its group. Reads ignore gen; appends enforce it.
+// one generation of its group. Reads ignore gen; appends enforce it. It holds a
+// named groupBackend reference rather than embedding it so callers cannot type-
+// assert the returned history.Backend back to groupstorage.Backend.
 type boundBackend struct {
-	*groupBackend
+	g   *groupBackend
 	gen groupstorage.Generation
 	id  resourceid.ID
 }
 
-// checkScope rejects canceled calls and any ID other than the nonzero bound ID.
-func (b *boundBackend) checkScope(ctx context.Context, id resourceid.ID) error {
-	if err := ctx.Err(); err != nil {
+// checkBoundScope rejects canceled calls and any ID other than the nonzero bound ID.
+func (b *boundBackend) checkBoundScope(ctx context.Context, id resourceid.ID) error {
+	if err := checkScope(ctx, id); err != nil {
 		return err
 	}
-	if b.id == (resourceid.ID{}) || id != b.id {
+	if id != b.id {
 		return invalid("history ID does not match bound resource")
 	}
 	return nil
@@ -246,15 +246,18 @@ func (b *boundBackend) checkScope(ctx context.Context, id resourceid.ID) error {
 
 // foreign reports whether id is indexed to another group. Requires s.mu.
 func (b *boundBackend) foreign(id resourceid.ID) bool {
-	owner, ok := b.s.resourceToGroup[id]
-	return ok && owner != b.gid
+	owner, ok := b.g.s.resourceToGroup[id]
+	return ok && owner != b.g.gid
 }
 
 func (b *boundBackend) Observe(ctx context.Context, id resourceid.ID, sequence int64) (history.Observation, error) {
-	if err := b.checkScope(ctx, id); err != nil {
+	if err := b.checkBoundScope(ctx, id); err != nil {
 		return history.Observation{}, err
 	}
-	s := b.s
+	if sequence < 0 {
+		return history.Observation{}, invalid("sequence must not be negative")
+	}
+	s := b.g.s
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
@@ -263,14 +266,25 @@ func (b *boundBackend) Observe(ctx context.Context, id resourceid.ID, sequence i
 	if b.foreign(id) {
 		return history.Observation{}, groupstorage.ErrNotMember
 	}
-	return s.histories.Observe(ctx, id, sequence)
+	return s.logs.observe(id, sequence), nil
 }
 
 func (b *boundBackend) Read(ctx context.Context, id resourceid.ID, request history.ByteReadRequest) ([]history.ByteCommit, error) {
-	if err := b.checkScope(ctx, id); err != nil {
+	if err := b.checkBoundScope(ctx, id); err != nil {
 		return nil, err
 	}
-	s := b.s
+	if err := validateByteReadRequest(request); err != nil {
+		return nil, err
+	}
+	entries, err := b.readEntries(ctx, id, request)
+	if err != nil {
+		return nil, err
+	}
+	return materializeRead(ctx, entries, request)
+}
+
+func (b *boundBackend) readEntries(ctx context.Context, id resourceid.ID, request history.ByteReadRequest) ([]history.ByteCommit, error) {
+	s := b.g.s
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
@@ -279,40 +293,41 @@ func (b *boundBackend) Read(ctx context.Context, id resourceid.ID, request histo
 	if b.foreign(id) {
 		return nil, groupstorage.ErrNotMember
 	}
-	return s.histories.Read(ctx, id, request)
+	return s.logs.readEntries(id, request)
 }
 
-// Append validates metadata before fencing, then checks generation, membership,
-// and the expected head under one write lock. An accepted root commit records
-// membership and the index in the same critical section.
+// Append validates metadata before fencing, then checks generation, foreign
+// membership, and the expected head under one write lock. A nonroot append to
+// an absent unindexed ID fails CAS with a zero Observation without creating
+// membership. An accepted root commit records membership and the index in the
+// same critical section.
 func (b *boundBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, commit history.ByteCommit) (history.Observation, error) {
-	if err := b.checkScope(ctx, id); err != nil {
+	if err := b.checkBoundScope(ctx, id); err != nil {
 		return history.Observation{}, err
 	}
-	if (expected != (history.CommitRef{}) && expected.Validate() != nil) || commit.Ref.Validate() != nil ||
-		expected.Sequence == math.MaxInt64 || commit.Ref.Sequence != expected.Sequence+1 || len(commit.Bytes) == 0 {
-		return history.Observation{}, invalid("invalid append metadata")
+	if err := validateAppend(expected, commit); err != nil {
+		return history.Observation{}, err
 	}
 	if b.gen == 0 {
 		return history.Observation{}, invalid("generation must be set")
 	}
-	s := b.s
+	s := b.g.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return history.Observation{}, err
 	}
-	g := s.groups[b.gid]
+	g := s.groups[b.g.gid]
 	if err := g.fence(b.gen); err != nil {
 		return history.Observation{}, err
 	}
 	owner, member := s.resourceToGroup[id]
-	if (member && owner != b.gid) || (!member && expected != (history.CommitRef{})) {
+	if member && owner != b.g.gid {
 		return history.Observation{}, groupstorage.ErrNotMember
 	}
-	o, err := s.histories.Append(ctx, id, expected, commit)
-	if err == nil && !member && o.Head == commit.Ref && o.Commit == commit.Ref {
-		s.resourceToGroup[id] = b.gid
+	o, accepted, err := s.logs.append(ctx, id, expected, commit)
+	if err == nil && accepted && !member {
+		s.resourceToGroup[id] = b.g.gid
 		kind := id.Kind()
 		if g.members[kind] == nil {
 			g.members[kind] = make(map[resourceid.ID]struct{})
@@ -321,6 +336,3 @@ func (b *boundBackend) Append(ctx context.Context, id resourceid.ID, expected hi
 	}
 	return o, err
 }
-
-// invalid adds constant context without exposing caller-provided values.
-func invalid(reason string) error { return fmt.Errorf("%w: %s", groupstorage.ErrInvalid, reason) }

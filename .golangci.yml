@@ -497,13 +497,15 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
             - github.com/stacklok/mecatl/engine/kernel/history$
             - github.com/stacklok/mecatl/engine/kernel/history/format$
             - github.com/stacklok/mecatl/engine/kernel/codec$
             - github.com/stacklok/mecatl/engine/kernel/contentid$
           deny:
             - pkg: os
-              desc: 'history conformance exercises the DTO-facing core over byte backends without host state'
+              desc: 'history conformance exercises stores and history protocols through public contracts without host state'
         engine-adapter-history-mem:
           list-mode: strict
           files:
@@ -512,41 +514,12 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-          deny:
-            - pkg: os
-              desc: 'history mem is the process-local byte backend; it must not touch the real OS'
-        engine-adapter-groupstorage-conformance:
-          list-mode: strict
-          files:
-            - '**/engine/adapter/groupstorage/conformance/**.go'
-          allow:
-            - $gostd
-            - github.com/stacklok/mecatl/engine/id$
             - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
             - github.com/stacklok/mecatl/engine/kernel/groupstorage$
             - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/history/format$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
           deny:
             - pkg: os
-              desc: 'group storage conformance exercises stores through public contracts without host state'
-        engine-adapter-groupstorage-mem:
-          list-mode: strict
-          files:
-            - '**/engine/adapter/groupstorage/mem/**.go'
-            - '!$test'
-          allow:
-            - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/adapter/history/mem$
-          deny:
-            - pkg: os
-              desc: 'group storage mem is the process-local reference store; it must not touch the real OS'
+              desc: 'history mem is the process-local reference store and byte backend; it must not touch the real OS'
         engine-adapter-memskill:
           list-mode: strict
           files:
@@ -1599,13 +1572,6 @@ linters:
           - goconst
           - unparam
         path: engine/adapter/history/conformance/
-      - linters:
-          - gocyclo
-          - errcheck
-          - gosec
-          - goconst
-          - unparam
-        path: engine/adapter/groupstorage/conformance/
       - linters:
           - gocyclo
           - errcheck

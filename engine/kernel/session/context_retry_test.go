@@ -15,7 +15,7 @@ import (
 
 func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	cause := errors.New("lost acknowledgment")
-	backend := &batchBackend{Backend: mem.New(), fail: cause, accept: true}
+	backend := &batchBackend{Backend: mem.NewUnfenced(), fail: cause, accept: true}
 	h := newLifecycleHistory(t, backend)
 	p := sessionPolicy()
 	p.PayloadLimits.MaxDepth = 16
@@ -110,7 +110,7 @@ func TestContextSoftAdmissionAndActualBulkReserve(t *testing.T) {
 		p := sessionPolicy()
 		p.SoftMaxRetainedRecords = 3
 		p.MaxRetainedRecords = 4
-		backend := &batchBackend{Backend: mem.New()}
+		backend := &batchBackend{Backend: mem.NewUnfenced()}
 		s := boundSession(t, newLifecycleHistory(t, backend), p)
 		b := beginBatch(t, s)
 		mustBatch(t, b.Create())
