@@ -151,9 +151,7 @@ func (r *mcpSourceReconciler) statusSnapshot() serveradapter.MCPSourceStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := r.status
-	// Round trip through the resolver's types: the conversion pair copies every
-	// slice, so the snapshot never aliases the cached status.
-	status.Sources = serverMCPSources(mcpSourcesFromServer(status.Sources))
+	status.Sources = cloneServerMCPSources(status.Sources)
 	return status
 }
 

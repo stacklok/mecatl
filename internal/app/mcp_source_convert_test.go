@@ -98,17 +98,29 @@ func fullMCPSourceInfos() []mcpsource.SourceInfo {
 	}}
 }
 
-func TestMCPSourceConversionRoundTrips(t *testing.T) {
+// fullServerMCPSources is fullMCPSourceInfos written by hand in the server's
+// types, so the conversion is compared with a value that does not come from it.
+func fullServerMCPSources() []serveradapter.MCPSourceInfo {
+	return []serveradapter.MCPSourceInfo{{
+		Name:    "toolhive(default)",
+		Kind:    "toolhive",
+		Enabled: true,
+		Group:   "default",
+		Servers: []serveradapter.MCPServerInfo{
+			{Name: "alpha", URL: "http://a", Transport: "streamable-http", Group: "default"},
+			{Name: "beta", URL: "http://b", Transport: "streamable-http", Group: "other"},
+		},
+		Diagnostics: []string{"skipped foo", "skipped bar"},
+	}}
+}
+
+// TestMCPSourceConversionMapsEachField compares the conversion with a value
+// written by hand, so two fields swapped by the conversion cannot pass.
+func TestMCPSourceConversionMapsEachField(t *testing.T) {
 	original := fullMCPSourceInfos()
 	requireNoZeroFields(t, "SourceInfo", reflect.ValueOf(original[0]))
-
-	got := mcpSourcesFromServer(serverMCPSources(original))
-	if !reflect.DeepEqual(got, original) {
-		t.Fatalf("round trip = %+v, want %+v", got, original)
-	}
-	back := serverMCPSources(got)
-	if !reflect.DeepEqual(back, serverMCPSources(original)) {
-		t.Fatalf("second conversion = %+v", back)
+	if got, want := serverMCPSources(original), fullServerMCPSources(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("serverMCPSources = %+v, want %+v", got, want)
 	}
 }
 
@@ -121,34 +133,61 @@ func TestMCPSourceConversionDoesNotAlias(t *testing.T) {
 	if !reflect.DeepEqual(original, fullMCPSourceInfos()) {
 		t.Fatalf("mutating the converted value changed the source: %+v", original)
 	}
+}
 
-	server := serverMCPSources(fullMCPSourceInfos())
-	back := mcpSourcesFromServer(server)
-	back[0].Servers[1].URL = "mutated"
-	back[0].Diagnostics[1] = "mutated"
-	if !reflect.DeepEqual(server, serverMCPSources(fullMCPSourceInfos())) {
-		t.Fatalf("mutating the reverse conversion changed the server value: %+v", server)
+func TestCloneServerMCPSources(t *testing.T) {
+	original := fullServerMCPSources()
+	cloned := cloneServerMCPSources(original)
+	if !reflect.DeepEqual(cloned, fullServerMCPSources()) {
+		t.Fatalf("clone = %+v, want %+v", cloned, fullServerMCPSources())
+	}
+	cloned[0].Servers[1].URL = "mutated"
+	cloned[0].Diagnostics[1] = "mutated"
+	cloned[0].Name = "mutated"
+	if !reflect.DeepEqual(original, fullServerMCPSources()) {
+		t.Fatalf("mutating the clone changed the original: %+v", original)
 	}
 }
 
 func TestMCPSourceConversionKeepsEmptyListsNil(t *testing.T) {
 	// The clone helpers this pair replaces left an empty Servers or Diagnostics
-	// list nil; the conversion keeps that, so the values a service hands out
-	// are unchanged by the type copy.
-	got := serverMCPSources([]mcpsource.SourceInfo{{Name: "static"}})
-	if len(got) != 1 || got[0].Servers != nil || got[0].Diagnostics != nil {
-		t.Fatalf("converted empty source = %+v, want nil Servers and Diagnostics", got)
+	// list nil; the conversion and the clone keep that, so the values a service
+	// hands out are unchanged by the type copy.
+	for name, fn := range map[string]func(servers bool, diagnostics bool) []serveradapter.MCPSourceInfo{
+		"convert": func(servers, diagnostics bool) []serveradapter.MCPSourceInfo {
+			in := mcpsource.SourceInfo{Name: "static"}
+			if servers {
+				in.Servers = []mcpsource.ServerInfo{}
+			}
+			if diagnostics {
+				in.Diagnostics = []string{}
+			}
+			return serverMCPSources([]mcpsource.SourceInfo{in})
+		},
+		"clone": func(servers, diagnostics bool) []serveradapter.MCPSourceInfo {
+			in := serveradapter.MCPSourceInfo{Name: "static"}
+			if servers {
+				in.Servers = []serveradapter.MCPServerInfo{}
+			}
+			if diagnostics {
+				in.Diagnostics = []string{}
+			}
+			return cloneServerMCPSources([]serveradapter.MCPSourceInfo{in})
+		},
+	} {
+		// Nil lists, empty lists, and each one alone.
+		for _, c := range []struct{ servers, diagnostics bool }{{false, false}, {true, true}, {true, false}, {false, true}} {
+			got := fn(c.servers, c.diagnostics)
+			if len(got) != 1 || got[0].Servers != nil || got[0].Diagnostics != nil {
+				t.Errorf("%s with empty lists %+v = %#v, want nil Servers and Diagnostics", name, c, got)
+			}
+		}
 	}
 	if got := serverMCPSources(nil); got == nil || len(got) != 0 {
 		t.Fatalf("nil input = %#v, want an empty non-nil slice", got)
 	}
-	// The way back keeps the same rules.
-	back := mcpSourcesFromServer([]serveradapter.MCPSourceInfo{{Name: "static"}})
-	if len(back) != 1 || back[0].Servers != nil || back[0].Diagnostics != nil {
-		t.Fatalf("reverse-converted empty source = %+v, want nil Servers and Diagnostics", back)
-	}
-	if back := mcpSourcesFromServer(nil); back == nil || len(back) != 0 {
-		t.Fatalf("reverse nil input = %#v, want an empty non-nil slice", back)
+	if got := cloneServerMCPSources(nil); got == nil || len(got) != 0 {
+		t.Fatalf("clone of nil = %#v, want an empty non-nil slice", got)
 	}
 }
 
@@ -157,7 +196,7 @@ func TestMCPSourceConversionKeepsEmptyListsNil(t *testing.T) {
 // snapshot.
 func TestMCPReconcilerStatusSnapshotIsADeepCopy(t *testing.T) {
 	r := &mcpSourceReconciler{status: serveradapter.MCPSourceStatus{
-		Sources:  serverMCPSources(fullMCPSourceInfos()),
+		Sources:  fullServerMCPSources(),
 		Revision: 7,
 		Stale:    true,
 	}}
@@ -169,11 +208,11 @@ func TestMCPReconcilerStatusSnapshotIsADeepCopy(t *testing.T) {
 	first.Sources[0].Name = "mutated"
 	first.Sources[0].Servers[0].URL = "mutated"
 	first.Sources[0].Diagnostics[0] = "mutated"
-	if !reflect.DeepEqual(second.Sources, serverMCPSources(fullMCPSourceInfos())) {
+	if !reflect.DeepEqual(second.Sources, fullServerMCPSources()) {
 		t.Fatalf("a mutated snapshot leaked into another snapshot: %+v", second.Sources)
 	}
 	third := r.statusSnapshot()
-	if !reflect.DeepEqual(third.Sources, serverMCPSources(fullMCPSourceInfos())) {
+	if !reflect.DeepEqual(third.Sources, fullServerMCPSources()) {
 		t.Fatalf("a mutated snapshot leaked into the cached status: %+v", third.Sources)
 	}
 }
