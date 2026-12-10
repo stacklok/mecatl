@@ -16,7 +16,7 @@ func (m Model) onTitleRenamed(msg client.SessionRenamedMsg) (Model, tea.Cmd) {
 	}
 	if msg.Err != nil {
 		if m.deps.Session != nil {
-			return m, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, msg.SessionID)
+			return m, m.refreshResolvedModel(msg.SessionID)
 		}
 		return m, nil
 	}

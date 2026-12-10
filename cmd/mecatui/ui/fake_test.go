@@ -250,6 +250,32 @@ type fakeConv struct {
 	forkErr       error
 	forked        chan struct{}
 	forkedOnce    sync.Once
+
+	// SetModel recorders (in-place model/effort switch). setModelCalls records
+	// every call's session id and change; setModelErr forces a refusal;
+	// setModelResolved/setModelCaps script the returned snapshot.
+	setModelCalls    []setModelCall
+	setModelErr      error
+	setModelResolved client.ResolvedModel
+	setModelCaps     client.Capabilities
+}
+
+type setModelCall struct {
+	id     string
+	change client.ModelChange
+}
+
+// SetModel records an in-place model/effort change and answers with the scripted
+// snapshot, or setModelErr. It never touches the fork or create recorders, so a
+// test can assert that an in-place switch created no session.
+func (c *fakeConv) SetModel(_ context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.setModelCalls = append(c.setModelCalls, setModelCall{id: id, change: change})
+	if c.setModelErr != nil {
+		return client.SessionSnapshot{}, c.setModelErr
+	}
+	return client.SessionSnapshot{ResolvedModel: c.setModelResolved, Capabilities: c.setModelCaps}, nil
 }
 
 func flattenBatch(cmd tea.Cmd) []tea.Msg {
