@@ -4,6 +4,28 @@ Notable changes to `@stacklok-oss/mecatl-sdk` are recorded here.
 
 For installation and API entry points, see the [TypeScript SDK README](./README.md).
 
+## [0.8.0](https://www.npmjs.com/package/%40stacklok-oss%2Fmecatl-sdk/v/0.8.0)
+
+- chore(deps): update tooling dependencies (#2941) ([`b11ef2c`](https://github.com/stacklok/mecatl/commit/b11ef2c2432d8d3c2d240b9cad0f74f164ac7ebb))
+- chore(deps): update javascript dependencies (#2790) ([`57b2a0c`](https://github.com/stacklok/mecatl/commit/57b2a0c52ed058060a0cfad8724a1d6442d6e803))
+- chore(deps): update playwright to v1.65.1 (#2788) ([`dd54fdb`](https://github.com/stacklok/mecatl/commit/dd54fdb0515bf759702dc09bd5880dac0c2420f7))
+- feat(identitybroker): link audit records to the session transcript (#3076) ([`dc579f3`](https://github.com/stacklok/mecatl/commit/dc579f37ed8c057a8f6b5f884a2cd96018460088))
+- chore(deps): lock file maintenance (#3027) ([`7bc5abd`](https://github.com/stacklok/mecatl/commit/7bc5abded5ca9989effc4e5e078406a8d0b25662))
+- chore(deps): update tooling dependencies (#3011) ([`a58a6b0`](https://github.com/stacklok/mecatl/commit/a58a6b0d31ef58638f3b5f2b4581dc5779083b60))
+- chore(deps): update javascript dependencies (#3012) ([`07189de`](https://github.com/stacklok/mecatl/commit/07189de910d0aff018c2e6c895247b32272b2639))
+- feat(server): set up, renew and revoke schedule grants through the API (#3118) ([`e5ef5dc`](https://github.com/stacklok/mecatl/commit/e5ef5dc4f4addaf7b50d13235bb9269ad9b684ee))
+- feat(server): open scheduled runs from their schedule grant (#3120) ([`02236bd`](https://github.com/stacklok/mecatl/commit/02236bd48ec6e57a237c2c1c11285c59008cf53b))
+- feat(server): scheduled runs list the gateway tools they were set up with (#3129) ([`d58fbb8`](https://github.com/stacklok/mecatl/commit/d58fbb83bc6b4da1a005025297c9788cb28e843c))
+- feat(tui): set up, renew and revoke schedules from /schedule (#3125) ([`a0c9d72`](https://github.com/stacklok/mecatl/commit/a0c9d7226b178ca71a2caf18620e237cb32c5dbf))
+- chore(deps): update tooling dependencies (#3145) ([`9e12ecb`](https://github.com/stacklok/mecatl/commit/9e12ecbde8f489654fe6cf4b1daae5c79310528f))
+- feat(schedule): ask the owner in the conversation to set up an agent-created schedule (#3130) ([`f59f99a`](https://github.com/stacklok/mecatl/commit/f59f99acc918dcad57bc39dd490cd02ecc0c277c))
+- feat(identitybroker): record scheduled-run lapses and retry a fire whose open was not recorded (#3162) ([`0759dc1`](https://github.com/stacklok/mecatl/commit/0759dc11b07384aa9e9682d235016887abeff128))
+- chore(deps): lock file maintenance (#3153) ([`5a11b91`](https://github.com/stacklok/mecatl/commit/5a11b918a0d2b29381e038b2b5b27490bd045356))
+- chore(deps): update tooling dependencies (#3150) ([`7ea110a`](https://github.com/stacklok/mecatl/commit/7ea110a328b487b9e342e34d754a62e524d2c84d))
+- feat(server): switch a session's model and effort in place with SetModel (#3184) ([`cbf223c`](https://github.com/stacklok/mecatl/commit/cbf223caf5d938fe5f33e4cb3987417815e788ae))
+
+[Compare changes](https://github.com/stacklok/mecatl/compare/sdk/typescript/v0.7.0...sdk/typescript/v0.8.0)
+
 ## [0.7.0](https://www.npmjs.com/package/%40stacklok-oss%2Fmecatl-sdk/v/0.7.0)
 
 - chore(sdk): move SDK tooling to Node 26 LTS (#2767) ([`b59ee2c`](https://github.com/stacklok/mecatl/commit/b59ee2c70e34555b02b78061d0b35005d89dbe92))
