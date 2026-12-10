@@ -1822,14 +1822,17 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	// an event from a continuation. Record it before its first client delivery so
 	// status-only controls and failed-client continuations have the same durable
 	// result, exactly once.
-	recorder.Observe(result.Event)
 	if result.Run == nil {
-		// Nothing is left to settle: the status is appended, so the lease can go
-		// before the client reads it.
+		// No continuation follows, so this event is the control's whole durable
+		// result, and the log may hold it already: record it only if it is missing.
+		// With it appended, nothing is left to settle and the lease can go before
+		// the client reads it.
+		h.svc.recordAuthorizationStatusOnce(logCtx, id, result.Event)
 		var noErr error
 		h.svc.releaseResolvedAuthorization(id, &result, &noErr)
 		return send(toProto(result.Event))
 	}
+	recorder.Observe(result.Event)
 	// Flush the recorder before the run settles: settling can release the session
 	// lease (Config.ReleaseWhenIdle), after which an append is refused.
 	defer func() {

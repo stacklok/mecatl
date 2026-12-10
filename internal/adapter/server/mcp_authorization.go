@@ -270,6 +270,33 @@ func (s *Service) releaseResolvedAuthorizationLocked(id session.SessionID, entry
 	s.releaseLeaseIfSettledLocked(id)
 }
 
+// recordAuthorizationStatusOnce appends the status event of a control that
+// started no continuation, unless the durable log already holds it. The service
+// has appended a terminal resolution by then, and the parked run appended the
+// required event: a second copy makes the log unreconstructable (eventsource.Fold
+// rejects a resolved event with no open lifecycle and a reused authorization id).
+// A log that cannot be read is left as it is.
+func (s *Service) recordAuthorizationStatusOnce(ctx context.Context, id session.SessionID, ev session.Event) {
+	if s.cfg.EventLog == nil || ev.Authorization == nil {
+		return
+	}
+	for got, err := range s.cfg.EventLog.Read(ctx, id) {
+		if err != nil {
+			s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "authorization status not recorded: event log unreadable",
+				"session", string(id), "event", string(ev.Type), "err", err.Error())
+			return
+		}
+		if got.Type == ev.Type && got.Authorization != nil &&
+			got.Authorization.AuthorizationID == ev.Authorization.AuthorizationID && got.Authorization.Status == ev.Authorization.Status {
+			return
+		}
+	}
+	if err := s.appendEvent(ctx, id, ev); err != nil {
+		s.cfg.Diagnostics.Log(ctx, port.LevelWarn, "event log append failed",
+			"session", string(id), "event", string(ev.Type), "err", err.Error())
+	}
+}
+
 // releaseResolvedAuthorization is releaseResolvedAuthorizationLocked for a caller
 // that asked a control to leave the release to it (releaseByCaller) and holds no
 // lock.
