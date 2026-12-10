@@ -51,7 +51,6 @@ const (
 	HarnessService_GetGuardrailReviewDetail_FullMethodName        = "/mecatl.v1.HarnessService/GetGuardrailReviewDetail"
 	HarnessService_GetSessionTranscript_FullMethodName            = "/mecatl.v1.HarnessService/GetSessionTranscript"
 	HarnessService_SetMode_FullMethodName                         = "/mecatl.v1.HarnessService/SetMode"
-	HarnessService_SetModel_FullMethodName                        = "/mecatl.v1.HarnessService/SetModel"
 	HarnessService_CloseSession_FullMethodName                    = "/mecatl.v1.HarnessService/CloseSession"
 	HarnessService_RenameSession_FullMethodName                   = "/mecatl.v1.HarnessService/RenameSession"
 	HarnessService_DeleteSession_FullMethodName                   = "/mecatl.v1.HarnessService/DeleteSession"
@@ -123,6 +122,7 @@ const (
 	HarnessService_ConnectWorkspaceServices_FullMethodName        = "/mecatl.v1.HarnessService/ConnectWorkspaceServices"
 	HarnessService_RetryWorkspaceEnrollment_FullMethodName        = "/mecatl.v1.HarnessService/RetryWorkspaceEnrollment"
 	HarnessService_CancelWorkspaceEnrollment_FullMethodName       = "/mecatl.v1.HarnessService/CancelWorkspaceEnrollment"
+	HarnessService_SetModel_FullMethodName                        = "/mecatl.v1.HarnessService/SetModel"
 )
 
 // HarnessServiceClient is the client API for HarnessService service.
@@ -175,13 +175,6 @@ type HarnessServiceClient interface {
 	// to an admitted, strictly lower mode cancels the pending turn without running
 	// it and applies the mode.
 	SetMode(ctx context.Context, in *SetModeRequest, opts ...grpc.CallOption) (*SetModeResponse, error)
-	// SetModel changes an idle session's model and/or reasoning effort in place,
-	// on the session's own provider. The new engine is built before anything is
-	// saved, so a failed call changes nothing. The session keeps its id,
-	// incarnation, history, counters, usage and owner. A provider change still
-	// uses ForkSession. Advertised by the session_model_switch feature; a client
-	// that does not see it forks as before.
-	SetModel(ctx context.Context, in *SetModelRequest, opts ...grpc.CallOption) (*SetModelResponse, error)
 	// CloseSession ends a session and releases its server-side resources (learned
 	// permission rules, bound placement, and any per-session engine). Idempotent:
 	// closing an unknown or already-closed session via the wire returns NotFound only
@@ -550,6 +543,13 @@ type HarnessServiceClient interface {
 	ConnectWorkspaceServices(ctx context.Context, in *WorkspaceEnrollmentConnectRequest, opts ...grpc.CallOption) (*WorkspaceEnrollment, error)
 	RetryWorkspaceEnrollment(ctx context.Context, in *WorkspaceEnrollmentControlRequest, opts ...grpc.CallOption) (*WorkspaceEnrollment, error)
 	CancelWorkspaceEnrollment(ctx context.Context, in *WorkspaceEnrollmentControlRequest, opts ...grpc.CallOption) (*WorkspaceEnrollment, error)
+	// SetModel changes an idle session's model and/or reasoning effort in place,
+	// on the session's own provider. The new engine is built before anything is
+	// saved, so a failed call changes nothing. The session keeps its id,
+	// incarnation, history, counters, usage and owner. A provider change still
+	// uses ForkSession. Advertised by the session_model_switch feature; a client
+	// that does not see it forks as before.
+	SetModel(ctx context.Context, in *SetModelRequest, opts ...grpc.CallOption) (*SetModelResponse, error)
 }
 
 type harnessServiceClient struct {
@@ -644,16 +644,6 @@ func (c *harnessServiceClient) SetMode(ctx context.Context, in *SetModeRequest, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetModeResponse)
 	err := c.cc.Invoke(ctx, HarnessService_SetMode_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *harnessServiceClient) SetModel(ctx context.Context, in *SetModelRequest, opts ...grpc.CallOption) (*SetModelResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetModelResponse)
-	err := c.cc.Invoke(ctx, HarnessService_SetModel_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1424,6 +1414,16 @@ func (c *harnessServiceClient) CancelWorkspaceEnrollment(ctx context.Context, in
 	return out, nil
 }
 
+func (c *harnessServiceClient) SetModel(ctx context.Context, in *SetModelRequest, opts ...grpc.CallOption) (*SetModelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetModelResponse)
+	err := c.cc.Invoke(ctx, HarnessService_SetModel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HarnessServiceServer is the server API for HarnessService service.
 // All implementations must embed UnimplementedHarnessServiceServer
 // for forward compatibility.
@@ -1474,13 +1474,6 @@ type HarnessServiceServer interface {
 	// to an admitted, strictly lower mode cancels the pending turn without running
 	// it and applies the mode.
 	SetMode(context.Context, *SetModeRequest) (*SetModeResponse, error)
-	// SetModel changes an idle session's model and/or reasoning effort in place,
-	// on the session's own provider. The new engine is built before anything is
-	// saved, so a failed call changes nothing. The session keeps its id,
-	// incarnation, history, counters, usage and owner. A provider change still
-	// uses ForkSession. Advertised by the session_model_switch feature; a client
-	// that does not see it forks as before.
-	SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error)
 	// CloseSession ends a session and releases its server-side resources (learned
 	// permission rules, bound placement, and any per-session engine). Idempotent:
 	// closing an unknown or already-closed session via the wire returns NotFound only
@@ -1849,6 +1842,13 @@ type HarnessServiceServer interface {
 	ConnectWorkspaceServices(context.Context, *WorkspaceEnrollmentConnectRequest) (*WorkspaceEnrollment, error)
 	RetryWorkspaceEnrollment(context.Context, *WorkspaceEnrollmentControlRequest) (*WorkspaceEnrollment, error)
 	CancelWorkspaceEnrollment(context.Context, *WorkspaceEnrollmentControlRequest) (*WorkspaceEnrollment, error)
+	// SetModel changes an idle session's model and/or reasoning effort in place,
+	// on the session's own provider. The new engine is built before anything is
+	// saved, so a failed call changes nothing. The session keeps its id,
+	// incarnation, history, counters, usage and owner. A provider change still
+	// uses ForkSession. Advertised by the session_model_switch feature; a client
+	// that does not see it forks as before.
+	SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error)
 	mustEmbedUnimplementedHarnessServiceServer()
 }
 
@@ -1885,9 +1885,6 @@ func (UnimplementedHarnessServiceServer) GetSessionTranscript(context.Context, *
 }
 func (UnimplementedHarnessServiceServer) SetMode(context.Context, *SetModeRequest) (*SetModeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetMode not implemented")
-}
-func (UnimplementedHarnessServiceServer) SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SetModel not implemented")
 }
 func (UnimplementedHarnessServiceServer) CloseSession(context.Context, *CloseSessionRequest) (*CloseSessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CloseSession not implemented")
@@ -2102,6 +2099,9 @@ func (UnimplementedHarnessServiceServer) RetryWorkspaceEnrollment(context.Contex
 func (UnimplementedHarnessServiceServer) CancelWorkspaceEnrollment(context.Context, *WorkspaceEnrollmentControlRequest) (*WorkspaceEnrollment, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelWorkspaceEnrollment not implemented")
 }
+func (UnimplementedHarnessServiceServer) SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetModel not implemented")
+}
 func (UnimplementedHarnessServiceServer) mustEmbedUnimplementedHarnessServiceServer() {}
 func (UnimplementedHarnessServiceServer) testEmbeddedByValue()                        {}
 
@@ -2281,24 +2281,6 @@ func _HarnessService_SetMode_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(HarnessServiceServer).SetMode(ctx, req.(*SetModeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _HarnessService_SetModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetModelRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(HarnessServiceServer).SetModel(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: HarnessService_SetModel_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(HarnessServiceServer).SetModel(ctx, req.(*SetModelRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3513,6 +3495,24 @@ func _HarnessService_CancelWorkspaceEnrollment_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _HarnessService_SetModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetModelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HarnessServiceServer).SetModel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HarnessService_SetModel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HarnessServiceServer).SetModel(ctx, req.(*SetModelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // HarnessService_ServiceDesc is the grpc.ServiceDesc for HarnessService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -3555,10 +3555,6 @@ var HarnessService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetMode",
 			Handler:    _HarnessService_SetMode_Handler,
-		},
-		{
-			MethodName: "SetModel",
-			Handler:    _HarnessService_SetModel_Handler,
 		},
 		{
 			MethodName: "CloseSession",
@@ -3811,6 +3807,10 @@ var HarnessService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelWorkspaceEnrollment",
 			Handler:    _HarnessService_CancelWorkspaceEnrollment_Handler,
+		},
+		{
+			MethodName: "SetModel",
+			Handler:    _HarnessService_SetModel_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
