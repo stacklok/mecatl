@@ -1,0 +1,61 @@
+{
+  "models": [
+    {
+      "name": "qwen3-4b-i",
+      "model": "qwen3-4b-i",
+      "modified_at": "",
+      "size": "",
+      "digest": "",
+      "type": "model",
+      "description": "",
+      "tags": [
+        ""
+      ],
+      "capabilities": [
+        "completion"
+      ],
+      "parameters": "",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "",
+        "families": [
+          ""
+        ],
+        "parameter_size": "",
+        "quantization_level": ""
+      }
+    }
+  ],
+  "object": "list",
+  "data": [
+    {
+      "id": "qwen3-4b-i",
+      "aliases": [
+        "qwen3-4b-i"
+      ],
+      "tags": [],
+      "object": "model",
+      "architecture": {
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "created": 1796320853,
+      "owned_by": "llamacpp",
+      "meta": {
+        "vocab_type": 2,
+        "n_vocab": 151936,
+        "n_ctx": 262144,
+        "n_ctx_train": 262144,
+        "n_embd": 2560,
+        "n_params": 4022468096,
+        "size": 2491323904,
+        "ftype": "Q4_K - Medium"
+      }
+    }
+  ]
+}
