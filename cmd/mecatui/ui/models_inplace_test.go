@@ -273,3 +273,19 @@ func TestInPlaceRefusalForAgentBoundSessionForks(t *testing.T) {
 		}
 	})
 }
+
+// TestEffortAutoIsSentAsTheAutoToken pins what the server doc says: an in-place
+// switch to Auto sends "auto", which overrides the operator's setting and uses the
+// provider default. An empty string would fall back to the operator's setting.
+func TestEffortAutoIsSentAsTheAutoToken(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	mm, cmd, handled := m.switchEffort(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: effortAuto})
+	if !handled {
+		t.Fatal("switchEffort should handle the pick")
+	}
+	_ = feedCmd(t, mm.(Model), cmd)
+	if len(conv.setModelCalls) != 1 || conv.setModelCalls[0].change.ReasoningEffort == nil || *conv.setModelCalls[0].change.ReasoningEffort != "auto" {
+		t.Fatalf("SetModel calls = %+v, want one change carrying the \"auto\" token", conv.setModelCalls)
+	}
+}
