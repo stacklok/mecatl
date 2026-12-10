@@ -45,6 +45,7 @@ require (
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
+	github.com/stacklok/mecatl/internal/identitybroker/contract v0.0.0
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0
 	github.com/stacklok/mecatl/provider/openai v0.3.1
 	github.com/stacklok/mecatl/provider/openaichat v0.3.1
@@ -325,6 +326,8 @@ replace github.com/stacklok/mecatl/adapters => ./adapters
 replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ./contracts/gen/go/mecatl/driver
 
 replace github.com/stacklok/mecatl/internal/adaptersupport => ./internal/adaptersupport
+
+replace github.com/stacklok/mecatl/internal/identitybroker/contract => ./internal/identitybroker/contract
 
 replace github.com/stacklok/mecatl/authn/oidc => ./authn/oidc
 

@@ -53,6 +53,7 @@ vars:
     - engine
     - agentdef
     - internal/adaptersupport
+    - internal/identitybroker/contract
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -116,6 +117,9 @@ tasks:
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
       - cd internal/adaptersupport && go build ./...
+      # The identity broker contract is a standard-library-only module so a
+      # future broker service can share it without the root module's closure.
+      - cd internal/identitybroker/contract && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -1205,6 +1209,7 @@ tasks:
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd internal/identitybroker/contract && "$GOLANGCI_LINT" run --config ../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'

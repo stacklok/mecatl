@@ -55,8 +55,9 @@ func TestSetupHostIsARegistrableHost(t *testing.T) {
 	for range 64 {
 		id := newSetupID()
 		host, incarnation := setupHost(id)
-		if !isIncarnation(incarnation) || requireIDs("host session", host) != nil {
-			t.Fatalf("setupHost(%q) = %q, %q", id, host, incarnation)
+		open := OpenSessionRequest{HostSessionID: host, Incarnation: incarnation, Owner: Owner{Issuer: "https://login.example.com", Subject: "alice-204"}}
+		if err := open.Validate(); err != nil {
+			t.Fatalf("setupHost(%q) = %q, %q: %v", id, host, incarnation, err)
 		}
 		if againHost, againIncarnation := setupHost(id); againHost != host || againIncarnation != incarnation {
 			t.Fatalf("setupHost(%q) changed between calls", id)

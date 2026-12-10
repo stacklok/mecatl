@@ -624,3 +624,19 @@ func (b *Broker) refuse(rec DecisionRecord, err error) error {
 	b.recordDecision(rec)
 	return err
 }
+
+// checkCeiling is design step (6) check 7: the acting agent's stored
+// effective ceiling allows the call's exact server and tool, by its name on
+// the server, or, for a listing, the server. Its refusal does not name the
+// ceiling, which can hold a parent's exclusions; the decision record does.
+//
+// Shortcut: the ceiling is a plain set check, not generated Cedar policy, and decision records name no policy revision; removed by #2849, which also replaces the Ceiling value and its intersection with generated policy.
+func checkCeiling(c Ceiling, method, server, tool string) error {
+	switch {
+	case method == MethodToolsList && c.GrantsServer(server):
+		return nil
+	case method == MethodToolsCall && c.Allows(server, tool):
+		return nil
+	}
+	return deniedError("the agent's tool limit does not allow the call")
+}
