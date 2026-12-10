@@ -583,6 +583,12 @@ func TestAliasEffortOperatorDefaultOverridesDefaultModelAliasEffort(t *testing.T
 			if err != nil {
 				t.Fatalf("applyDeploymentDefaultTarget: %v", err)
 			}
+			// The registry stamps cfg.defaultAliasEffort into the shared default provider,
+			// so the effort must already be final before buildProvider runs.
+			cfg = settleOperatorDefaultEffort(cfg, cliKeys)
+			if cfg.defaultAliasEffort != tc.wantEffort {
+				t.Fatalf("pre-registry default effort = %q, want %q", cfg.defaultAliasEffort, tc.wantEffort)
+			}
 			cfg = foldOperatorModelDefault(cfg, cliKeys)
 			if cfg.Model != tc.wantModel || cfg.defaultAliasEffort != tc.wantEffort {
 				t.Fatalf("final default = (model=%q effort=%q), want (%q, %q)", cfg.Model, cfg.defaultAliasEffort, tc.wantModel, tc.wantEffort)

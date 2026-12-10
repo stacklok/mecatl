@@ -2123,7 +2123,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg = resolvedDefaultCfg
+	cfg = settleOperatorDefaultEffort(resolvedDefaultCfg, cliModelKeys)
 
 	reg, provider, err := buildProvider(ctx, cfg)
 	if err != nil {

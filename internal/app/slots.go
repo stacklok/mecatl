@@ -506,6 +506,37 @@ func foldOperatorPairModelDefault(cfg Config, cliKeys cliModelKeys) Config {
 	return cfg
 }
 
+// settleOperatorDefaultEffort makes the default model's alias effort follow the
+// selector that supplies the final default model. It runs after
+// applyDeploymentDefaultTarget and BEFORE the registry is built, because the registry
+// stamps cfg.defaultAliasEffort into the shared default provider: a --default-model
+// alias effort never applies to the models.default model, and a concrete models.default
+// id carries none. It mirrors foldOperatorModelDefault's applicability and is a no-op
+// when that fold would not re-bind the default model.
+func settleOperatorDefaultEffort(cfg Config, cliKeys cliModelKeys) Config {
+	if cliKeys.modelSet {
+		return cfg
+	}
+	res, ok := cfg.permResolver.(*permconfig.Resolver)
+	if !ok || res == nil {
+		return cfg
+	}
+	policy := res.OperatorModelPolicy()
+	if policy == nil {
+		return cfg
+	}
+	selector := strings.TrimSpace(policy.Default)
+	if selector == "" {
+		return cfg
+	}
+	target, known := lookupModelAliasTarget(cfg, selector)
+	if !known || strings.TrimSpace(target.Model) == "" {
+		return cfg
+	}
+	cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
+	return cfg
+}
+
 // foldOperatorModelDefault applies a scalar or already-provider-folded operator
 // default after registry construction while preserving the existing fail-soft posture.
 func foldOperatorModelDefault(cfg Config, cliKeys cliModelKeys) Config {
@@ -535,11 +566,6 @@ func foldOperatorModelDefault(cfg Config, cliKeys cliModelKeys) Config {
 		return cfg
 	}
 	cfg.Model = id
-	// The effort follows the selector that supplies the final model: a --default-model
-	// alias effort never applies to the models.default model, and a concrete
-	// models.default id carries none.
-	target, _ := lookupModelAliasTarget(cfg, sel)
-	cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 	cfg.diag().Log(context.Background(), port.LevelInfo,
 		"models.default: operator binding ACTIVE (session default re-bound over the registry default)", "selector", sel, "model", id)
 	return cfg
