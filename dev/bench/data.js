@@ -448252,6 +448252,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796913524590,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4779e33be05c9bf1e5d61fa3570c30087a888123",
+          "message": "chore(deps): bump the workload brood-box base (#3199)\n\nThe new base clears the node-gyp, npm-12 apk and golangci-lint Go stdlib\nfindings. npm's bundled tar 7.5.24 still carries High findings, with no\nfixed npm release yet.",
+          "timestamp": "2026-12-10T16:21:46Z",
+          "tree_id": "0e4f5d1e1d709a38d3fef8c820e164bf1a9ba56a",
+          "url": "https://github.com/stacklok/mecatl/commit/4779e33be05c9bf1e5d61fa3570c30087a888123"
+        },
+        "date": 1796920568340,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -646082,6 +646116,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796920564321,
+  "lastUpdate": 1796920570594,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
