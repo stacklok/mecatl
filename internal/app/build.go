@@ -3418,6 +3418,12 @@ func resolvedSessionTarget(cfg Config, reg *providerRegistry, sel server.Provide
 	} else if model == "" {
 		model = reg.ResolvedDefaultModel()
 	}
+	if cfg.Model != "" && providerID == reg.Default() && model == cfg.Model {
+		// Naming the configured default pair is not a different model: it keeps
+		// the default model's effort, so a client that always sends its selector
+		// does not drop the operator's default to Auto.
+		ordinaryAliasEffort = cfg.defaultAliasEffort
+	}
 	plan := resolvePlanSessionTarget(cfg, providerID, model, ordinaryAliasEffort, mode)
 	return providerID, plan.model, plan.aliasEffort, plan.crossProviderFallback
 }
@@ -3470,6 +3476,9 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 			provider, providerID = entry.provider, sel.ProviderID
 			model = selectedProviderModel(reg, providerID, sel.ModelID)
 			ordinaryAliasEffort = effortAuto
+			if cfg.Model != "" && providerID == reg.Default() && model == cfg.Model {
+				ordinaryAliasEffort = cfg.defaultAliasEffort
+			}
 		}
 		plan := resolvePlanSessionTarget(cfg, providerID, model, ordinaryAliasEffort, mode)
 		model = plan.model
