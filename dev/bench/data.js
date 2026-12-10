@@ -496058,6 +496058,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796835343990,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cbf223caf5d938fe5f33e4cb3987417815e788ae",
+          "message": "feat(server): switch a session's model and effort in place with SetModel (#3184)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T15:12:42+01:00",
+          "tree_id": "a33b9456f98e64af1918b7177f7daeb8ff7eb680",
+          "url": "https://github.com/stacklok/mecatl/commit/cbf223caf5d938fe5f33e4cb3987417815e788ae"
+        },
+        "date": 1796912741322,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13162,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12874,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -645094,6 +645133,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796912737832,
+  "lastUpdate": 1796912742161,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
