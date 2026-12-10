@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/stacklok/mecatl/internal/identitybroker/contract"
 )
 
 // MaxCredentialLifetime bounds Config.CredentialLifetime. Agent credentials are
@@ -78,7 +78,7 @@ const (
 	MaxIDJAGMaxLifetime = 720 * time.Hour
 	// MaxScheduleGrantMaxLifetime bounds Limits.ScheduleGrantMaxLifetime:
 	// ToolHive's largest refresh_token_max_lifetime.
-	MaxScheduleGrantMaxLifetime = 720 * time.Hour
+	MaxScheduleGrantMaxLifetime = contract.MaxScheduleGrantMaxLifetime
 	// MaxIDJAGLifetime bounds Limits.IDJAGLifetime: ToolHive's largest ID-JAG
 	// lifetime.
 	MaxIDJAGLifetime = 5 * time.Minute
@@ -200,46 +200,6 @@ func ValidateTrustDomain(td string) error {
 	return nil
 }
 
-// MaxToolCallIDBytes bounds a tool call ID the broker records, so every
-// recorded ID can be followed.
-const MaxToolCallIDBytes = 256
-
-// ValidToolCallID reports whether id can be recorded as a transcript point:
-// non-empty, valid UTF-8, printable text without spaces, at most
-// MaxToolCallIDBytes long. mecak8s sends no ID it fails, and the decision then
-// marks the point unavailable.
-//
-// This is a deliberate second copy of session.ValidToolCallID, which the
-// transcript read and mecak8s use. The broker core imports no Mecatl package,
-// so it can become its own service, and it keeps the rule here rather than
-// import it. It does not share isToken with the broker's other fields, so
-// changing those rules leaves this one alone; TestTheBrokerRecordsTheToolCallIDsATranscriptReadFollows
-// pins both copies to the same accepted IDs.
-func ValidToolCallID(id string) bool {
-	if id == "" || len(id) > MaxToolCallIDBytes || !utf8.ValidString(id) {
-		return false
-	}
-	for _, r := range id {
-		if r == ' ' || !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// isToken reports whether s is a non-empty, valid UTF-8 string of printable,
-// non-space characters. Revisions, the audience, profiles, and metadata keys are
-// opaque to the broker but must be unambiguous when compared or recorded, so
-// whitespace, control characters, and invisible format characters such as
-// zero-width spaces and direction overrides are rejected.
-func isToken(s string) bool {
-	if s == "" || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if r == ' ' || !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
-}
+// isToken is contract.IsToken, the rule the broker's configuration and
+// gateway names follow too.
+func isToken(s string) bool { return contract.IsToken(s) }

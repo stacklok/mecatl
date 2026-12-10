@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -423,4 +424,31 @@ func pendingView(id string, p *pendingSetup, renewal bool) ScheduleSetup {
 // identifiers.
 func newSetupID() string {
 	return "su_" + strings.ToLower(rand.Text())
+}
+
+// scheduleTools returns a schedule's ceiling and tool list from the
+// definition's ceiling and the tools each server listed at setup, by their
+// name on the server: the tool list keeps the listed tools the ceiling
+// allows, other than GatewaySignInTool, which a run never offers, and the
+// ceiling is narrowed to the servers left with at least one, so a server that
+// listed only its sign-in tool is left out.
+func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
+	var kept []ToolListServer
+	var keptServers []CeilingServer
+	for server, tools := range listed {
+		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool {
+			return tool == GatewaySignInTool || !ceiling.Allows(server, tool)
+		})
+		if len(allowed) == 0 {
+			continue
+		}
+		kept = append(kept, ToolListServer{Server: server, Tools: allowed})
+		keptServers = append(keptServers, CeilingServer{Server: server})
+	}
+	return ceiling.Intersect(NewCeiling(keptServers...)), NewToolList(kept...)
+}
+
+// invalid is a CodeInvalidArgument refusal with detail saying why.
+func invalid(detail string) error {
+	return NewError(CodeInvalidArgument, "", detail)
 }

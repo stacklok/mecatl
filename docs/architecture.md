@@ -56,7 +56,9 @@ on the Go toolchain version that `go.work` declares.
   `environment/microvm`, `internal/adaptersupport`, the driver contracts, and the
   `integration/microvm` test harness. `agentdef` holds the agent definition format
   that the engine's `agentfs` adapter and the identity broker share, so the broker
-  reads definitions without importing the engine.
+  reads definitions without importing the engine. `internal/identitybroker/contract`
+  holds the identity broker's standard-library-only contract, unpublished until a
+  separate broker service consumes it.
 
 ### How the direction is enforced
 

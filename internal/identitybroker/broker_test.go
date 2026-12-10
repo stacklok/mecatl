@@ -70,7 +70,7 @@ func TestNewValid(t *testing.T) {
 	}
 	for _, want := range []DefinitionRecord{reviewer, sysMain} {
 		got, ok := b.Definition(want.Ref)
-		if !ok || !got.equal(want) {
+		if !ok || !sameDefinition(got, want) {
 			t.Errorf("Definition(%+v) = %+v, %v; want %+v", want.Ref, got, ok, want)
 		}
 	}
@@ -230,7 +230,7 @@ func TestDefinitionLookupMatchesWholeReference(t *testing.T) {
 	}
 	for _, want := range []DefinitionRecord{rev1, rev2} {
 		lookup := DefinitionRef{Source: want.Ref.Source, Name: want.Ref.Name, Revision: want.Ref.Revision}
-		if got, ok := b.Definition(lookup); !ok || !got.equal(want) {
+		if got, ok := b.Definition(lookup); !ok || !sameDefinition(got, want) {
 			t.Errorf("Definition(%+v) = %+v, %v; want %+v", lookup, got, ok, want)
 		}
 	}
@@ -296,7 +296,7 @@ func TestSameNameFromDifferentSourcesStaysDistinct(t *testing.T) {
 	}
 	for _, want := range []DefinitionRecord{global, builtin} {
 		got, ok := b.Definition(want.Ref)
-		if !ok || !got.equal(want) {
+		if !ok || !sameDefinition(got, want) {
 			t.Errorf("Definition(%+v) = %+v, %v; want %+v", want.Ref, got, ok, want)
 		}
 	}
@@ -326,7 +326,7 @@ func TestCallerMutationsDoNotAlterRetainedState(t *testing.T) {
 		t.Errorf("retained config changed: %+v", b.config)
 	}
 	got, ok := b.Definition(ref)
-	if !ok || !got.equal(testRecord("global", "code-reviewer")) {
+	if !ok || !sameDefinition(got, testRecord("global", "code-reviewer")) {
 		t.Errorf("retained definition changed: %+v, %v", got, ok)
 	}
 	if gotPub := b.issuer.signer.Public().(*ecdsa.PublicKey); !gotPub.Equal(wantPub) {
@@ -347,7 +347,7 @@ func TestDefinitionLookupReturnsIndependentCopy(t *testing.T) {
 	got.Provenance.Profile = "other/v1"
 
 	again, ok := b.Definition(want.Ref)
-	if !ok || !again.equal(want) {
+	if !ok || !sameDefinition(again, want) {
 		t.Errorf("lookup mutation reached the broker: %+v", again)
 	}
 }
