@@ -23,7 +23,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -133,7 +132,7 @@ func TestMCPRefreshPrivateFailuresAreRedactedByTransports(t *testing.T) {
 func TestMCPSourceReconciliation_Scenario4_DirectTransportStatusMatrix(t *testing.T) {
 	var refreshCalls int
 	statusSnapshot := server.MCPSourceStatus{
-		Sources:  []source.SourceInfo{{Name: "static", Kind: "static", Enabled: true}},
+		Sources:  []server.MCPSourceInfo{{Name: "static", Kind: "static", Enabled: true}},
 		Revision: 41, Stale: true, Reconciling: true,
 	}
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "test"})

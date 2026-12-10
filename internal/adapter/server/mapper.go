@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 )
 
 // valid is the protobuf-projection UTF-8 backstop (issue #402): a protobuf
@@ -1231,8 +1230,8 @@ func toProtoMcpPromptMessage(m mcp.PromptMessage) *mecatlv1.McpPromptMessage {
 	return &mecatlv1.McpPromptMessage{Role: valid(m.Role), Text: valid(m.Text)}
 }
 
-// toProtoMcpSource maps a source.SourceInfo snapshot to its proto form.
-func toProtoMcpSource(s source.SourceInfo) *mecatlv1.McpSource {
+// toProtoMcpSource maps an MCPSourceInfo snapshot to its proto form.
+func toProtoMcpSource(s MCPSourceInfo) *mecatlv1.McpSource {
 	servers := make([]*mecatlv1.McpServerInfo, 0, len(s.Servers))
 	for _, sv := range s.Servers {
 		servers = append(servers, &mecatlv1.McpServerInfo{

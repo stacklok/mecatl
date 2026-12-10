@@ -23,6 +23,7 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/nofs"
+	"github.com/stacklok/mecatl/engine/adapter/skillfs"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
@@ -31,10 +32,8 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/skills"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -633,7 +632,7 @@ type Config struct {
 	MCPProvider mcp.Provider
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
-	MCPSources []source.SourceInfo
+	MCPSources []MCPSourceInfo
 	// MCPRefresh reconciles direct MCP sources and returns the exact immutable
 	// runtime snapshot considered by this request. It is nil when direct refresh
 	// is unavailable. Shared reconciliation outlives caller cancellation.
@@ -3552,7 +3551,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 // Engine.HasTool, which is nil-safe (a nil engine/catalog yields the tool caps as
 // false). The names are referenced from each owning package's exported constant
 // — memory.RememberToolName (internal/adapter/memory.NewRememberTool),
-// skills.ToolName (internal/adapter/skills.NewTool), tool.ShellToolName
+// skillfs.ToolName (engine/adapter/skillfs), tool.ShellToolName
 // (fstools.NewShellTool) — so the cap links to the registered name
 // at COMPILE time and cannot drift on a rename.
 func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
@@ -3587,7 +3586,7 @@ func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
 		// and populates the list, and the empty-list state is handled gracefully.
 		ModelSelection:      len(s.currentModels()) > 0 || s.modelsRefresher.Load() != nil,
 		Memory:              has(memory.RememberToolName),
-		Skills:              has(skills.ToolName),
+		Skills:              has(skillfs.ToolName),
 		Shell:               has(tool.ShellToolName),
 		Image:               pcaps.Image,
 		Audio:               pcaps.Audio,
@@ -10786,11 +10785,11 @@ func (s *Service) ListMcpSources(_ context.Context) MCPSourceStatus {
 	return MCPSourceStatus{Sources: cloneMCPSourceInfos(s.cfg.MCPSources)}
 }
 
-func cloneMCPSourceInfos(in []source.SourceInfo) []source.SourceInfo {
-	out := make([]source.SourceInfo, len(in))
+func cloneMCPSourceInfos(in []MCPSourceInfo) []MCPSourceInfo {
+	out := make([]MCPSourceInfo, len(in))
 	for i := range in {
 		out[i] = in[i]
-		out[i].Servers = append([]source.ServerInfo(nil), in[i].Servers...)
+		out[i].Servers = append([]MCPServerInfo(nil), in[i].Servers...)
 		out[i].Diagnostics = append([]string(nil), in[i].Diagnostics...)
 	}
 	return out
