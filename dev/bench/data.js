@@ -447894,6 +447894,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796912736927,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2c55df66d5cd160416b048570332fc32f078ed88",
+          "message": "feat(executioncontroller): share a key-free CA (#3188)\n\nExecutor Pods mount the CA bundle from\n`provider.executorClientTLS.caSecretName`, and a node can read every key\nof a Secret its Pods reference, not only the projected one. The executor\nCA Secret must therefore never hold private key material.\n\nThe chart previously enforced this only by name, refusing any\n`securitySources` entry, so one operator-created bundle could not serve\nas both the provider's `clients.pem` and the executor CA. The chart now\naccepts a `securitySources` entry as `caSecretName` when every item\nprojects `caKey` to the manifest's `tls.clientCAFile`, and still refuses\n`executorClientTLS.secretName`, `securitySecretName`, and any source\nthat projects anything else.\n\nBefore creating an executor Pod, the provider reads the CA Secret and\nlogs a warning when it holds key material: type `kubernetes.io/tls`, a\n`tls.key` entry, or a PEM block whose type contains `PRIVATE KEY` in any\nentry. The warning does not block the Pod. Other entries, such as extra\nPEM bundles or JKS and PKCS12 truststores from trust-manager Bundle\ntargets, are tolerated. This covers dedicated CA Secrets too. The\nexisting namespace-wide Secret `get` already allows the read.\n\nThe operator guide documents the shared Secret and that a CA rotation\nthen changes both trust decisions, so the old and new CAs overlap in the\nbundle before leaves are reissued.",
+          "timestamp": "2026-12-10T14:17:31Z",
+          "tree_id": "eb46feb62991b4f7139ad8a19bf791dd46fd48e3",
+          "url": "https://github.com/stacklok/mecatl/commit/2c55df66d5cd160416b048570332fc32f078ed88"
+        },
+        "date": 1796913524590,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -645571,6 +645605,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796913520107,
+  "lastUpdate": 1796913525528,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
