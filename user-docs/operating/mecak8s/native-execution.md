@@ -370,7 +370,7 @@ renewal. Arrange the following before installing:
 | Each client's `tls.crt` and `tls.key` | A matching, currently valid certificate/key pair with client-auth EKU and **exactly one URI SAN** matching its `clients[].uri`. Include the client certificate chain. Use a separate identity for administration. |
 | Each client's `ca.crt` | PEM CA bundle that trusts the provider's serving chain; server DNS verification remains enabled. |
 | Provider executor client `tls.crt` and `tls.key` | A matching, currently valid certificate/key pair with client-auth EKU and exactly one URI SAN equal to `provider.executorClientTLS.uri`. The provider refuses to start without it. |
-| Executor CA bundle | PEM CA bundle that trusts the issuer of the provider executor client certificate. It must be in its own Secret, holding no private key. |
+| Executor CA bundle | PEM CA bundle that trusts the issuer of the provider executor client certificate. Its Secret must not hold private key material; the provider `clients.pem` Secret qualifies when it holds no key. |
 
 Use a canonical URI with nonempty scheme and host, lowercase scheme and host,
 and no userinfo, query, fragment, or wildcard, for example
@@ -388,11 +388,15 @@ place. Each executor Pod mounts the CA bundle from `caSecretName` under
 (with the example values, `mecatl-execution-executor-trust`), through a
 projected volume that also updates in place.
 
-The CA Secret must hold no private key. A node can read every Secret its Pods
-reference, so executor Pods referencing a Secret with a key would expose that
-key to every node that runs an executor. The chart therefore refuses a
-`caSecretName` equal to `secretName`, `securitySecretName`, or any
-`securitySources` name. Publish the CA bundle in its own Secret, for example as
+The CA Secret must not hold private key material. A node can read every key of
+a Secret its Pods reference, including keys the Pod does not mount, so executor
+Pods referencing a Secret with a key would expose that key to every node that
+runs an executor. Before it creates an executor Pod, the provider reads the CA
+Secret and logs a warning if it has type `kubernetes.io/tls`, a `tls.key`
+entry, or a PEM private key block in any entry. The warning does not block the
+Pod. Other entries, such as additional PEM bundles or JKS and PKCS12
+truststores, are fine. The chart also refuses a `caSecretName` equal to `secretName` or
+`securitySecretName`. Publish the CA bundle in a key-free Secret, for example as
 a trust-manager `Bundle` target, rather than reusing the `ca.crt` key that
 cert-manager adds to a certificate's Secret.
 
@@ -406,6 +410,34 @@ provider:
     caSecretName: platform-roots
     caKey: ca.crt
 ```
+
+One key-free Secret can serve as both the provider's `clients.pem` and the
+executor CA when the same CA bundle trusts the `mecak8s`, administrator, and
+provider executor client certificates. Name it in `securitySources` with a
+single item that projects `caKey` to the manifest's `clientCAFile`, and set it
+as `caSecretName`. The chart refuses any other `securitySources` entry as
+`caSecretName`.
+
+```yaml
+provider:
+  securitySecretName: ''
+  securitySources:
+    - name: server-tls
+      items:
+        - { key: tls.crt, path: tls.crt }
+        - { key: tls.key, path: tls.key }
+    - name: platform-roots
+      items:
+        - { key: ca.crt, path: clients.pem }
+  executorClientTLS:
+    caSecretName: platform-roots
+    caKey: ca.crt
+```
+
+With a shared Secret, a CA rotation changes both trust decisions at once. Add
+the new CA to the bundle alongside the old one, wait for the provider and
+executor Pods to load it, reissue the client and provider executor
+certificates from the new CA, and only then remove the old CA.
 
 The provider does not hold a signing key. Before it starts an executor Pod, it
 generates a key pair and a self-signed certificate for that environment, stores

@@ -31,13 +31,24 @@ data:
 {{- with .Values.provider.securitySecretName }}
 {{- $providerSecrets = append $providerSecrets . }}
 {{- end }}
-{{- range .Values.provider.securitySources }}
-{{- $providerSecrets = append $providerSecrets .name }}
+{{- /* A source projecting only caKey to clientCAFile may be the executor CA. */}}
+{{- $clientCAFile := get (get (.Values.provider.securityManifest | fromJson) "tls") "clientCAFile" }}
+{{- range $source := .Values.provider.securitySources }}
+{{- $trustOnly := true }}
+{{- range $source.items }}
+{{- if or (ne .key $executorClient.caKey) (ne .path $clientCAFile) }}
+{{- $trustOnly = false }}
+{{- end }}
+{{- end }}
+{{- if not $trustOnly }}
+{{- $providerSecrets = append $providerSecrets $source.name }}
+{{- end }}
 {{- end }}
 {{- if has $caSecret $providerSecrets }}
 {{- fail (print "provider.executorClientTLS.caSecretName must not name a Secret "
     "holding provider keys (executorClientTLS.secretName, securitySecretName, "
-    "or securitySources)") }}
+    "or a securitySources entry projecting anything but caKey to the "
+    "manifest's tls.clientCAFile)") }}
 {{- end }}
 {{- $trustName := include "mecatl-execution.executorTrustConfigMap" . }}
 {{- $trustMetadata := dict "root" . "apiVersion" "v1" "kind" "ConfigMap" "name" $trustName }}

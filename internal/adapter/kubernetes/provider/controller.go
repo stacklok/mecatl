@@ -439,6 +439,7 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 			r.setFenceUnknown(ctx, env, "previous executor disappearance is not externally fenced"),
 		)
 	}
+	r.warnExecutorCAKeyMaterial(ctx, env.GetName())
 	pin, err := r.ensureServerCertificate(ctx, env)
 	if err != nil {
 		return nil, err

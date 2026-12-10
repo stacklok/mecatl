@@ -1065,13 +1065,13 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 	}
 	userinfoURI := "spiffe://user@mecatl.test/provider"
 	sharedKeys := "must not name a Secret holding provider keys"
-	sources := []string{
-		"--set", "provider.securitySecretName=",
-		"--set-json", `provider.securitySources=[` +
-			`{"name":"server-tls","items":[{"key":"tls.crt","path":"tls.crt"},` +
-			`{"key":"tls.key","path":"tls.key"}]},` +
-			`{"name":"client-roots","items":[{"key":"ca.crt","path":"clients.pem"}]}]`,
-	}
+	sources := executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"}`)
+	rootsWithKey := executorCASources("", `{"key":"ca.crt","path":"clients.pem"},`+
+		`{"key":"tls.key","path":"tls.key"}`)
+	rootsWithChain := append(executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"},{"key":"chain.pem","path":"chain.pem"}`),
+		"--set", "provider.executorClientTLS.caSecretName=client-roots")
 	for _, tc := range []struct {
 		name, key, value, wantErr string
 		extra                     []string
@@ -1083,6 +1083,10 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 		{"CA from the client Secret", "caSecretName", "synthetic-executor-client", sharedKeys, nil},
 		{"CA from the security Secret", "caSecretName", "synthetic", sharedKeys, nil},
 		{"CA from a security source", "caSecretName", "server-tls", sharedKeys, sources},
+		{"CA from roots that also project a key", "caSecretName", "client-roots", sharedKeys, rootsWithKey},
+		{"CA from roots that also project a chain", "caKey", "ca.crt", sharedKeys, rootsWithChain},
+		{"CA from roots under another key", "caKey", "roots.pem", sharedKeys,
+			append(sources, "--set", "provider.executorClientTLS.caSecretName=client-roots")},
 		{"CA key path traversal", "caKey", "../ca.crt", schemaErr("caKey", "../ca.crt"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1092,6 +1096,35 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 				t.Fatalf("render error = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestChartAcceptsKeyFreeClientRootsAsExecutorCA(t *testing.T) {
+	args := append(executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"}`),
+		"--set", "provider.executorClientTLS.caSecretName=client-roots")
+	objects, err := renderLifetime(t, nil, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(objects["Deployment/test-mecatl-execution"],
+		"spec", "template", "spec")
+	container := spec["containers"].([]any)[0].(map[string]any)
+	if !slices.Contains(toStrings(container["args"].([]any)), "--executor-ca-secret=client-roots") {
+		t.Fatalf("provider args: %v", container["args"])
+	}
+}
+
+func executorCASources(serverExtra, roots string) []string {
+	server := `{"key":"tls.crt","path":"tls.crt"}`
+	if serverExtra != "" {
+		server += "," + serverExtra
+	}
+	return []string{
+		"--set", "provider.securitySecretName=",
+		"--set-json", `provider.securitySources=[` +
+			`{"name":"server-tls","items":[` + server + `]},` +
+			`{"name":"client-roots","items":[` + roots + `]}]`,
 	}
 }
 

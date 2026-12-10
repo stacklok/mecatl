@@ -11,9 +11,13 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"maps"
 	"math/big"
 	"net/url"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -55,6 +59,39 @@ func (t ExecutorTrust) valid() bool {
 
 var errServerCertificatePruned = errors.New("status.serverCertificate was pruned; " +
 	"apply the ExecutionEnvironment CRD from this release")
+
+// executorCAKeyMaterial describes the first private key material in secret,
+// or returns "". Nodes can read every entry of a Secret their Pods reference.
+func executorCAKeyMaterial(secret *corev1.Secret) string {
+	if secret.Type == corev1.SecretTypeTLS {
+		return "type " + string(corev1.SecretTypeTLS)
+	}
+	if _, ok := secret.Data[corev1.TLSPrivateKeyKey]; ok {
+		return "entry " + corev1.TLSPrivateKeyKey
+	}
+	for _, key := range slices.Sorted(maps.Keys(secret.Data)) {
+		rest := secret.Data[key]
+		for block, next := pem.Decode(rest); block != nil; block, next = pem.Decode(next) {
+			if strings.Contains(block.Type, "PRIVATE KEY") {
+				return fmt.Sprintf("%s block in entry %s", block.Type, key)
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Reconciler) warnExecutorCAKeyMaterial(ctx context.Context, env string) {
+	name := r.profiles.executorTrust.CASecret
+	secret, err := r.kube.CoreV1().Secrets(r.namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return
+	}
+	if found := executorCAKeyMaterial(secret); found != "" {
+		r.diagnostics.Log(ctx, port.LevelWarn,
+			"executor CA Secret holds private key material readable by executor nodes",
+			"environment", env, "secret", name, "found", found)
+	}
+}
 
 type serverCertificatePin struct {
 	SecretName  string

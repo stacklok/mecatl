@@ -23,8 +23,12 @@ provider:
     # spiffe://example.org/mecatl-execution/provider.
     uri: ""
     # Secret holding the CA bundle executors verify the provider against, for
-    # example a trust-manager Bundle target. It must not be secretName: nodes
-    # can read every Secret their Pods reference.
+    # example a trust-manager Bundle target. Nodes can read every Secret their
+    # Pods reference, so it must not hold private key material; the provider
+    # logs a warning if it does but still starts executors. Extra truststore
+    # entries, such as JKS or PKCS12 formats, are fine. It may be the securitySources
+    # entry that projects only caKey to the manifest's clientCAFile, such as
+    # provider-client-roots above, so one bundle serves both roles.
     caSecretName: ""
     caKey: ca.crt
   securityReloadInterval: 2s
