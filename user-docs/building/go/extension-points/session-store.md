@@ -308,6 +308,32 @@ deletes a session only when its durable metadata still matches the cleanup plan.
 The implementation must hold its mutation exclusion while it revalidates the
 metadata and removes sidecars before the authoritative snapshot.
 
+### Delete a session completely
+
+Deleting a session through the server removes its snapshot, the sidecars its
+store keeps, and its event log. Each seam you supply meets its part of that
+contract:
+
+|Seam|What deleting a session requires|
+|-|-|
+|`SessionStore`|`Delete` and `DeleteSessionIfUnchanged` remove the snapshot and every sidecar the store keeps. If the same value is also the session's `EventLog`, as with the JSONL and Redis stores, its events are one of those sidecars and go in the same call.|
+|`EventLog` that is a separate value|Implement `port.EventLogDeleter`. The server calls it after the store delete succeeded, or after `DeleteSessionIfUnchanged` returned `true`. A log without it keeps its records for the deleted ID.|
+|`SessionLease`|Nothing is removed. The server never deletes a lease record. See [SessionLease](session-lease.md#keep-tokens-increasing-after-a-delete).|
+
+The in-memory `memstore.Store` and `memstore.EventLog` are separate values, so
+the in-memory pair relies on `EventLogDeleter`: the server removes the log, but a
+test that calls `Store.Delete` directly leaves the events. The gRPC driver has no
+event-log delete, so a driver-backed log keeps its records after a delete.
+
+The server calls the event-log delete only after the store delete, so a retention
+candidate that changed after planning keeps its snapshot and events. The
+snapshot is already gone when the event-log delete runs: if the delete fails, the
+server logs a warning, still reports the session deleted, and leaves the orphaned
+events behind. Nothing rediscovers them.
+
+A deleted ID can be reused, because the caller of the server can choose a session
+ID. A reused ID must start with an empty event log.
+
 ## Implement EventLog
 
 ```go
@@ -337,6 +363,25 @@ the caller stops iterating.
 
 Implementations must support concurrent operations across session IDs. Mecatl
 serializes appends for one session through its event relay.
+
+### Delete a session's events
+
+A log that is a separate value from the store implements the optional
+`port.EventLogDeleter` so the server can remove a deleted session's events. The
+server finds it by type assertion, like `PrunableStore`:
+
+```go
+type EventLogDeleter interface {
+    DeleteEvents(ctx context.Context, id session.SessionID) error
+}
+```
+
+`DeleteEvents` removes every record for the ID and is idempotent: an ID that was
+never appended to is success. Afterward `Read` yields an empty sequence, and a
+later `Append` starts a new log. A `CursorEventLog` also expires every
+outstanding cursor for the ID with `ErrCursorExpired`, so a position in the
+deleted log cannot address the new one. A store that is also the log does not
+implement it, because its own `Delete` already removes the events.
 
 ### Add resumable cursors
 
@@ -453,7 +498,12 @@ the same durable state. Only an in-memory backend should use `SkipCrossProcess`
 instead of `NewPair`. The suites cover isolation, ordering, large records, early
 iterator termination, cursor semantics, and concurrent access.
 
-Run `storeconformance.RunPrunable` if your store implements `PrunableStore`.
+Run `storeconformance.RunPrunable` if your store implements `PrunableStore`, and
+`storeconformance.RunConditionalPrunable` for `ConditionalPrunableStore`. When
+the store is also an `EventLog`, those cases plant events, delete the session,
+and fail if any event for it remains or any event of another session is gone.
+A store that is not an `EventLog` skips them. Run `eventlogconformance.RunDeleter`
+for a log that implements `EventLogDeleter`.
 
 ## Wire the ports
 
