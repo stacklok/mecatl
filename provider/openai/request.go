@@ -357,9 +357,9 @@ func userContentList(m session.Message) (responses.ResponseInputMessageContentLi
 				OfInputImage: &responses.ResponseInputImageParam{ImageURL: oai.String(url)},
 			})
 		case session.MediaAudio:
-			return nil, fmt.Errorf("openai: audio input not supported by Responses API")
+			return nil, &mediaEncodingError{fmt.Errorf("openai: audio input not supported by Responses API")}
 		default:
-			return nil, fmt.Errorf("openai: unsupported media kind %q", p.Kind)
+			return nil, &mediaEncodingError{fmt.Errorf("openai: unsupported media kind %q", p.Kind)}
 		}
 	}
 	return content, nil
@@ -469,3 +469,18 @@ func assistantItems(m session.Message) []responses.ResponseInputItemUnionParam {
 	}
 	return out
 }
+
+// mediaEncodingError is a media part the Responses wire can't carry; it fails
+// the same way on every attempt.
+type mediaEncodingError struct{ err error }
+
+func (e *mediaEncodingError) Error() string { return e.err.Error() }
+func (e *mediaEncodingError) Unwrap() error { return e.err }
+
+// RetryDisposition implements port.RetryDispositionError.
+func (*mediaEncodingError) RetryDisposition() session.RetryDisposition {
+	return session.RetryDispositionPermanent
+}
+
+// ContentRejected implements port.ContentRejectionError.
+func (*mediaEncodingError) ContentRejected() bool { return true }

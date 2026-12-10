@@ -1187,6 +1187,13 @@ const leaseRenewFraction = 2
 const recoverNoticeText = "this session's last turn failed on a permanent provider error; " +
 	"retrying replays the same request and will fail again. Start a new session, or change the request."
 
+// withheldMediaNoticeText replaces recoverNoticeText when the failed turn's media
+// was withheld. It doesn't blame the attachments, because a failure unrelated to
+// them can also withhold them.
+const withheldMediaNoticeText = "this session's last turn failed on a permanent provider error, and its " +
+	"attachments are left out of later requests. If the next turn fails the same way, the attachments " +
+	"were not the cause; start a new session, or change the request."
+
 // ErrConfig is returned by NewService when a required dependency is missing.
 var ErrConfig = errors.New("server: invalid config")
 
@@ -5863,12 +5870,28 @@ func (s *Service) reopenLoadedSession(ctx context.Context, sess *session.Session
 		// same unrecoverable error. Use LoadOrStore so two concurrent loads of
 		// the same session (under different surface adapters) still emit exactly
 		// ONE notice. Keyed by the session id.
-		s.recoverNotices.LoadOrStore(id, recoverNoticeText)
+		notice := recoverNoticeText
+		if latestTurnWithheldMedia(sess.Conversation.Messages) {
+			notice = withheldMediaNoticeText
+		}
+		s.recoverNotices.LoadOrStore(id, notice)
 	}
 	if err := s.repairTerminalState(ctx, sess); err != nil {
 		return nil, err
 	}
 	return sess, nil
+}
+
+func latestTurnWithheldMedia(msgs []session.Message) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == session.RoleAssistant {
+			return false
+		}
+		if msgs[i].MediaWithheld {
+			return true
+		}
+	}
+	return false
 }
 
 // repairTerminalState is the recover-if-terminal arm shared by loadAndReopen

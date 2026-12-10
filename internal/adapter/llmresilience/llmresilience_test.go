@@ -2373,3 +2373,40 @@ func TestPermanentErrorMidStream429Absent(t *testing.T) {
 		t.Fatalf("mid-stream 429 *oai.Error must still be reachable; err = %v", derr)
 	}
 }
+
+type contentRejectedTestError struct{}
+
+func (contentRejectedTestError) Error() string { return "400 bad request" }
+func (contentRejectedTestError) RetryDisposition() session.RetryDisposition {
+	return session.RetryDispositionPermanent
+}
+func (contentRejectedTestError) ContentRejected() bool { return true }
+
+func TestContentRejectionSurvivesWrapper(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step step
+	}{
+		{"establishment", step{outerErr: contentRejectedTestError{}}},
+		{"before any output", step{midErr: contentRejectedTestError{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeProvider{steps: []step{tc.step}}
+			seq, err := Wrap(f, tinyBackoffCfg(3)).Stream(context.Background(), port.LLMRequest{})
+			if err == nil {
+				_, err = drain(t, seq)
+			}
+			var rejection port.ContentRejectionError
+			if !errors.As(err, &rejection) || !rejection.ContentRejected() {
+				t.Fatalf("err = %v, want a content rejection reachable through the wrapper", err)
+			}
+			var progressed port.StreamProgressError
+			if errors.As(err, &progressed) && progressed.StreamProgress() >= session.StreamProgressVisible {
+				t.Fatalf("progress = %v, want before visible output", progressed.StreamProgress())
+			}
+			if f.Calls() != 1 {
+				t.Fatalf("inner called %d times, want 1", f.Calls())
+			}
+		})
+	}
+}

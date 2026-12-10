@@ -328,6 +328,15 @@ func retryableStatus(code int) bool {
 	return code == 408 || code == 429 || code >= 500
 }
 
+// ContentRejected implements port.ContentRejectionError.
+func (e *openaichatStreamError) ContentRejected() bool {
+	return contentRejectedStatus(e.status) && !isContextOverflowMessage(e.msg)
+}
+
+func contentRejectedStatus(code int) bool {
+	return code == 400 || code == 413 || code == 415 || code == 422
+}
+
 var retryAfterHorizon = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 
 func parseRetryAfter(header http.Header, received time.Time) (time.Time, bool) {

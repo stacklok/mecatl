@@ -29,6 +29,11 @@ protocol can carry audio; a provider you define selects it with
 Messages protocols carry no audio. If Mecatl offers audio for a model that
 cannot hear, the model's server rejects it.
 
+When a turn's media is rejected, by the provider or because Mecatl can't send it
+in that format, that turn fails, and later requests replace the rejected media
+with a short text note so the session can continue. The transcript keeps the
+original attachment.
+
 ## Send multimodal content
 
 The gRPC `Converse` prompt carries optional text and repeated `Content` parts. A

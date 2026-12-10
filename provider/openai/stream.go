@@ -332,7 +332,7 @@ type responseStreamError struct {
 }
 
 func (e *responseStreamError) Error() string {
-	if e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.metadata.providerCode == "context_length_exceeded" {
+	if e.contextOverflow() {
 		return "provider request failed: context window exceeded"
 	}
 	switch e.metadata.providerCode {
@@ -493,6 +493,19 @@ func (e *responseStreamError) RetryDisposition() session.RetryDisposition {
 		return session.RetryDispositionRetryable
 	}
 	return session.RetryDispositionUnknown
+}
+
+// ContentRejected implements port.ContentRejectionError.
+func (e *responseStreamError) ContentRejected() bool {
+	return contentRejectedStatus(e.status) && !e.contextOverflow()
+}
+
+func (e *responseStreamError) contextOverflow() bool {
+	return e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.metadata.providerCode == "context_length_exceeded"
+}
+
+func contentRejectedStatus(code int) bool {
+	return code == 400 || code == 413 || code == 415 || code == 422
 }
 
 var retryAfterHorizon = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
