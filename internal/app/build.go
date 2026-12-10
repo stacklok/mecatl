@@ -2171,6 +2171,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		warnModelEffortNotAccepted(ctx, reg, reg.Default(), cfg.Model, "the default model", "", resolveSessionEffortForAlias(ctx, cfg, "", cfg.defaultAliasEffort))
 	}
 	warnConfiguredAliasEfforts(ctx, cfg, reg)
+	warnDeprecatedOperatorEffort(ctx, cfg)
 	// issue #262 §1 deviation, review finding 1: the shared engine booted with
 	// an UNRESOLVED default model (sole intent-driven provider, probe down —
 	// none of the folds above filled cfg.Model either). Route every
@@ -3411,9 +3412,9 @@ func resolvedSessionTarget(cfg Config, reg *providerRegistry, sel server.Provide
 	if sel.ProviderID != "" {
 		providerID = sel.ProviderID
 		model = selectedProviderModel(reg, providerID, sel.ModelID)
-		ordinaryAliasEffort = ""
+		ordinaryAliasEffort = effortAuto
 	} else if sel.ModelID != "" {
-		ordinaryAliasEffort = ""
+		ordinaryAliasEffort = effortAuto
 	} else if model == "" {
 		model = reg.ResolvedDefaultModel()
 	}
@@ -3457,6 +3458,7 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 			return server.SessionEngineResult{}, fmt.Errorf("debug target %q is stale or inaccessible", target)
 		}
 		provider, providerID, model := fallback, reg.Default(), cfg.Model
+		ordinaryAliasEffort := cfg.defaultAliasEffort
 		if sel.ProviderID == "" && model == "" {
 			provider, model = adoptHealedDefault(reg, providerID, provider)
 		}
@@ -3467,9 +3469,15 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 			}
 			provider, providerID = entry.provider, sel.ProviderID
 			model = selectedProviderModel(reg, providerID, sel.ModelID)
+			ordinaryAliasEffort = effortAuto
 		}
-		model, planProviderFallback := resolvePlanSessionModel(cfg, providerID, model, mode)
-		warnPlanProviderFallback(ctx, cfg, planProviderFallback)
+		plan := resolvePlanSessionTarget(cfg, providerID, model, ordinaryAliasEffort, mode)
+		model = plan.model
+		warnPlanProviderFallback(ctx, cfg, plan.crossProviderFallback)
+		// Apply the session's own effort (selector, then alias ladder) to the provider the
+		// way an ordinary session does, so a debug session neither inherits the effort the
+		// default provider was minted with nor ignores the selector's effort.
+		provider, _, _ = sessionProviderOptionsForAlias(ctx, cfg, reg, provider, providerID, model, sel.ReasoningEffort, plan.aliasEffort)
 
 		cat := tool.NewCatalog()
 		cat.MustRegister(sessiondebug.NewBound(target, expectedFingerprint, expectedOwner, cfg.OwnershipEnforced, store, eventLog))
@@ -8123,6 +8131,9 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 		return newChildEngineForProvider(cfg, role, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, noFSChildCatalog(ctx, cfg, a), pc, nil)
 	}
 	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+	// Same default child effort as buildSubagentTool, so a resumed default no-FS child
+	// keeps its models.subagent alias effort.
+	_, _, defaultChildEffort := resolveProviderModelTarget(cfg, provReg, agents.AgentDef{}, parentProviderID, parentModel)
 	opts := []agent.SubagentOption{
 		agent.WithSubagentStopHook(hooks),
 		agent.WithSubagentStore(store),
@@ -8130,6 +8141,7 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 		agent.WithSubagentNoFSNote(),
 		agent.WithSubagentReadLedgerFactory(func() tool.ReadLedger { return memledger.New() }),
 		agent.WithSubagentProvider(childProviderID),
+		agent.WithSubagentDefaultReasoningEffort(defaultChildEffort),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(func(target agent.ModelTarget) (*agent.Engine, bool) {
 			providerID := strings.TrimSpace(target.Provider)

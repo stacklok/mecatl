@@ -203,9 +203,9 @@ type resolvedPlanSession struct {
 
 // resolvePlanSessionTarget resolves the session model and active alias effort
 // for mode. When plan mode activates on the session's provider, the plan slot's
-// alias effort applies (or "" if the plan alias omits effort, falling through
-// to --reasoning-effort / top-level reasoning-effort / auto rather than
-// inheriting models.default's effort). When plan mode is inactive, unset, or
+// alias effort applies (or Auto if the plan alias omits effort, rather than
+// inheriting models.default's effort or the top-level reasoning-effort; only
+// --reasoning-effort out-ranks it). When plan mode is inactive, unset, or
 // falls back due to cross-provider mismatch, ordinaryModel and
 // ordinaryAliasEffort are preserved.
 func resolvePlanSessionTarget(cfg Config, providerID, ordinaryModel, ordinaryAliasEffort string, mode session.PermissionMode) resolvedPlanSession {
@@ -219,7 +219,7 @@ func resolvePlanSessionTarget(cfg Config, providerID, ordinaryModel, ordinaryAli
 	if target.ProviderID != providerID {
 		return resolvedPlanSession{model: ordinaryModel, aliasEffort: ordinaryAliasEffort, crossProviderFallback: true}
 	}
-	return resolvedPlanSession{model: target.Model, aliasEffort: target.Effort, planActive: true}
+	return resolvedPlanSession{model: target.Model, aliasEffort: effortOrAuto(target.Effort), planActive: true}
 }
 
 // resolvePlanSessionModel is the single provider-bound plan-slot resolver used by

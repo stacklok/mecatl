@@ -80,6 +80,17 @@ func sessionProviderOptionsForAlias(ctx context.Context, cfg Config, reg *provid
 	return wrapped, sessionEffort{requested: requested, applied: wrapped.appliedFor(ctx, model)}, caps
 }
 
+// effortOrAuto returns the alias effort a model-bearing target carries into the
+// ladder. A target that names a model without an effort pins Auto ("auto"), so
+// the model and its effort travel together and never inherit the top-level
+// reasoning-effort: default, which applies only to models.default.
+func effortOrAuto(effort string) string {
+	if strings.TrimSpace(effort) == "" {
+		return effortAuto
+	}
+	return effort
+}
+
 // resolveSessionEffort resolves the REQUESTED reasoning effort for a session
 // without an active alias effort.
 func resolveSessionEffort(ctx context.Context, cfg Config, sessionEffort string) string {
@@ -91,8 +102,10 @@ func resolveSessionEffort(ctx context.Context, cfg Config, sessionEffort string)
 //  1. explicit per-session selector (CreateSession.reasoning_effort / /effort)
 //  2. CLI --reasoning-effort (cfg.ReasoningEffortFlagSet)
 //  3. active alias effort (models.slots.plan in plan mode, else models.default /
-//     --model / --default-model / agent-def alias; "auto" explicitly pins Auto)
-//  4. top-level operator settings.yaml reasoning-effort:
+//     --model / --default-model / agent-def alias; "auto" explicitly pins Auto,
+//     which a slot, root or selector that names a model without an effort does)
+//  4. top-level operator settings.yaml reasoning-effort: (deprecated; reached
+//     only when models.default sets no effort)
 //  5. Auto ("")
 //
 // An invalid per-session token WARNs and falls through; an invalid operator
@@ -120,6 +133,19 @@ func resolveSessionEffortForAlias(ctx context.Context, cfg Config, sessionEffort
 		}
 	}
 	return normalizeOperatorEffort(ctx, diag, cfg.ReasoningEffort)
+}
+
+// warnDeprecatedOperatorEffort narrates, once at startup, that the top-level
+// settings.yaml reasoning-effort: key is deprecated. It now sets only the effort
+// of models.default when that alias sets none; the alias's own effort replaces it.
+// A --reasoning-effort flag is not the deprecated key, so it never warns.
+func warnDeprecatedOperatorEffort(ctx context.Context, cfg Config) {
+	if cfg.ReasoningEffortFlagSet || strings.TrimSpace(cfg.ReasoningEffort) == "" {
+		return
+	}
+	cfg.diag().Log(ctx, port.LevelWarn,
+		"reasoning-effort: the top-level settings.yaml reasoning-effort: key is deprecated and applies only to models.default when its alias sets no effort; set effort on the models.default alias instead",
+		"value", strings.TrimSpace(cfg.ReasoningEffort))
 }
 
 func normalizeOperatorEffort(ctx context.Context, diag port.Diagnostics, value string) string {

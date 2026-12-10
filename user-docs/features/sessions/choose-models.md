@@ -301,7 +301,13 @@ models:
     compaction: quick
 ```
 
-Omitting `effort` on an alias leaves inheritance and fallback unchanged. Setting
+An alias's model and effort travel together. Omitting `effort` on the alias
+behind `models.slots.plan`, an agent definition's `model`, or a model chosen
+with `/models` resolves to `auto`; it does not fall back to top-level
+`reasoning-effort` or to another model's effort. Only `models.default` falls
+back to top-level `reasoning-effort`, and that key is deprecated: set `effort`
+on the `models.default` alias instead. Omitting `effort` on an alias for a
+delegated child still inherits the parent session's effort. Setting
 `effort: auto` explicitly pins the target to the provider default, overriding
 parent inheritance on delegated children and overriding top-level
 `reasoning-effort` on main or plan turns. Unknown or empty `effort` values in
@@ -313,10 +319,10 @@ Effort resolves in this order:
 - **Main session and plan mode:** per-session `/effort`
   (`CreateSession.reasoning_effort`), then `--reasoning-effort`, then the active
   alias's `effort` (`models.slots.plan` in plan mode, otherwise `models.default`
-  or `--model`), then top-level `reasoning-effort`, then `auto`. Selecting a
-  model directly with `/models` skips `models.default`'s alias effort, while
-  still applying `models.slots.plan`'s alias effort if plan mode activates on
-  that provider.
+  or `--model`), then, for `models.default` only, top-level `reasoning-effort`
+  (deprecated), then `auto`. Selecting a model directly with `/models` resets
+  the effort to `auto`, while still applying `models.slots.plan`'s alias effort
+  if plan mode activates on that provider.
 - **Delegated children:** an alias with an explicit `effort` (including `auto`)
   pins the child's requested effort for both same-provider and cross-provider
   targets, overriding parent `/effort`. An alias without `effort` inherits the

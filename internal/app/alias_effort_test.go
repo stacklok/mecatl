@@ -95,19 +95,20 @@ func TestAliasEffortSessionAndPlanPrecedence(t *testing.T) {
 		t.Fatalf("per-session /effort auto = %+v, want Auto", got)
 	}
 
-	// Explicit /models selection skips models.default alias effort (falls through to YAML reasoning-effort),
-	// while still applying models.slots.plan alias effort when entering Plan mode on the same provider.
+	// Explicit /models selection resets to Auto: neither models.default's alias effort nor the
+	// YAML reasoning-effort applies to another model. models.slots.plan alias effort still applies
+	// when entering Plan mode on the same provider.
 	explicitSel := server.ProviderSelector{ProviderID: providerOpenAI, ModelID: "gpt-other"}
-	if got := resolvedSessionProjection(baseCfg, reg, explicitSel, session.ModeDefault); got.RequestedReasoningEffort != "high" {
-		t.Fatalf("explicit /models default mode = %+v, want high (YAML reasoning-effort, not models.default medium)", got)
+	if got := resolvedSessionProjection(baseCfg, reg, explicitSel, session.ModeDefault); got.RequestedReasoningEffort != "" {
+		t.Fatalf("explicit /models default mode = %+v, want Auto (not YAML high, not models.default medium)", got)
 	}
 	if got := resolvedSessionProjection(baseCfg, reg, explicitSel, session.ModePlan); got.ModelID != "gpt-5" || got.RequestedReasoningEffort != "xhigh" {
 		t.Fatalf("explicit /models plan mode = %+v, want gpt-5 xhigh", got)
 	}
 
-	// Plan slot omitting effort falls through to YAML reasoning-effort / Auto, NOT models.default's effort.
+	// Plan slot omitting effort resolves to Auto, NOT models.default's effort and NOT the
+	// YAML reasoning-effort (baseCfg sets high).
 	planPlainCfg := baseCfg
-	planPlainCfg.ReasoningEffort = ""
 	planPlainCfg.ModelSlots = map[string]string{slotPlan: "plan-plain"}
 	if got := resolvedSessionProjection(planPlainCfg, reg, server.ProviderSelector{}, session.ModePlan); got.ModelID != "gpt-other" || got.RequestedReasoningEffort != "" {
 		t.Fatalf("plan alias without effort = %+v, want gpt-other Auto (not default alias medium)", got)
@@ -252,11 +253,16 @@ func TestAliasEffortAgentDefRootSession(t *testing.T) {
 		t.Fatalf("agent def auto effort = %+v, want Auto", eff)
 	}
 
-	// Explicit sel.ModelID clears def alias effort (falls back to YAML reasoning-effort: high).
-	_, _, _, aliasEffort, _, err = resolveAgentDefRootProviderModel(
+	// Explicit sel.ModelID drops the def alias effort and pins Auto: the model and
+	// its effort travel together, so YAML reasoning-effort: high does not apply.
+	_, pid, model, aliasEffort, _, err = resolveAgentDefRootProviderModel(
 		cfg, reg, agents.AgentDef{Name: "arch", Model: "opus"}, sharedEffort(reg, providerOpenAI), providerOpenAI, server.ProviderSelector{ModelID: "claude-opus"})
-	if err != nil || aliasEffort != "" {
-		t.Fatalf("explicit model override aliasEffort = %q, err=%v; want empty", aliasEffort, err)
+	if err != nil || aliasEffort != effortAuto {
+		t.Fatalf("explicit model override aliasEffort = %q, err=%v; want %q", aliasEffort, err, effortAuto)
+	}
+	_, eff, _ = sessionProviderOptionsForAlias(context.Background(), cfg, reg, sharedEffort(reg, providerAnthropic), pid, model, "", aliasEffort)
+	if eff.requested != "" || eff.applied != "" {
+		t.Fatalf("explicit model override effort = %+v, want Auto", eff)
 	}
 }
 
@@ -398,7 +404,7 @@ func TestAliasEffortHousekeepingSlotsAndStartupWarnings(t *testing.T) {
 		"slot-plain":    {ProviderID: providerOpenAI, Model: "gpt-5-mini"},
 		"cross-low":     {ProviderID: providerAnthropic, Model: "claude-haiku", Effort: "low"},
 		"cross-too-hi":  {ProviderID: providerAnthropic, Model: "claude-haiku", Effort: "max"},
-		"unbound-alias": {Model: "gpt-5-mini", Effort: "max"}, // no ProviderID -> skipped at startup
+		"unbound-alias": {Model: "gpt-5-mini", Effort: "max"}, // no ProviderID -> checked against the default provider
 	}
 
 	// Housekeeping slot with explicit effort overrides atAuto — even when fallbackProvider was already unwrapped by atAuto!
@@ -457,12 +463,13 @@ func TestAliasEffortHousekeepingSlotsAndStartupWarnings(t *testing.T) {
 		t.Fatalf("guardrail checker without effort should stay at Auto")
 	}
 
-	// Startup warning fires once for cross-too-hi (claude-haiku only accepts low, not max)
-	// and does NOT fire for slot-low, cross-low, slot-auto, or unbound-alias.
+	// Startup warning fires once for cross-too-hi (claude-haiku only accepts low, not max) and
+	// once for unbound-alias (no provider: resolved against the default provider, whose
+	// gpt-5-mini lists only low and medium). It does NOT fire for slot-low, cross-low or slot-auto.
 	warnConfiguredAliasEfforts(context.Background(), cfg, reg)
 	msgs := diag.messages()
-	if len(msgs) != 1 || !diag.has(`model alias "cross-too-hi"`) {
-		t.Fatalf("startup alias warnings = %v, want exactly 1 warning for cross-too-hi", msgs)
+	if len(msgs) != 2 || !diag.has(`model alias "cross-too-hi"`) || !diag.has(`model alias "unbound-alias"`) {
+		t.Fatalf("startup alias warnings = %v, want exactly 2 warnings (cross-too-hi, unbound-alias)", msgs)
 	}
 }
 

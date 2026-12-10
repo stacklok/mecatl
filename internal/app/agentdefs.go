@@ -205,7 +205,7 @@ func resolveAgentDefRootTarget(cfg Config, reg *providerRegistry, def agents.Age
 	pinned := strings.TrimSpace(def.Provider)
 	fallbackPID, fallbackModel, fallbackEffort := parentProviderID, cfg.Model, cfg.defaultAliasEffort
 	if pinned != "" && pinned != parentProviderID {
-		fallbackPID, fallbackModel, fallbackEffort = pinned, reg.DefaultModelFor(pinned), ""
+		fallbackPID, fallbackModel, fallbackEffort = pinned, reg.DefaultModelFor(pinned), effortAuto
 	}
 	selector := strings.TrimSpace(def.Model)
 	if selector == "" || selector == "inherit" {
@@ -214,7 +214,7 @@ func resolveAgentDefRootTarget(cfg Config, reg *providerRegistry, def agents.Age
 	target, err := resolveModelTarget(cfg, parentProviderID, pinned, selector)
 	if err == nil {
 		if _, available := reg.Lookup(target.ProviderID); available {
-			return target.ProviderID, target.Model, target.Effort
+			return target.ProviderID, target.Model, effortOrAuto(target.Effort)
 		}
 	}
 	// A conflicting alias falls back as a whole, preserving an explicit pin.
@@ -277,7 +277,7 @@ func resolveAgentDefRootProviderModel(cfg Config, provReg *providerRegistry, def
 		aliasEffort = baseEffort
 		if reqModelID != "" {
 			model = reqModelID // case 2: request model_id overrides, provider stays the base pair's.
-			aliasEffort = ""
+			aliasEffort = effortAuto
 		}
 	case reqModelID == "":
 		// Case 3: provider_id alone -> switch provider, re-derive ITS OWN
@@ -287,6 +287,7 @@ func resolveAgentDefRootProviderModel(cfg Config, provReg *providerRegistry, def
 		}
 		providerID = reqProviderID
 		model = provReg.DefaultModelFor(reqProviderID)
+		aliasEffort = effortAuto
 	default:
 		// Case 4: both fields set -> explicit pair, verbatim.
 		if _, ok := provReg.Lookup(reqProviderID); !ok {
@@ -294,6 +295,7 @@ func resolveAgentDefRootProviderModel(cfg Config, provReg *providerRegistry, def
 		}
 		providerID = reqProviderID
 		model = reqModelID
+		aliasEffort = effortAuto
 	}
 
 	childProvider = parentProvider

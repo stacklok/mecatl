@@ -366,7 +366,8 @@ func warnModelEffortNotAccepted(ctx context.Context, reg *providerRegistry, prov
 
 // warnConfiguredAliasEfforts narrates, once at startup, every configured alias
 // whose resolved provider/model is statically known not to accept its authored
-// effort. Aliases without a bound provider yet are skipped here and still get
+// effort. A providerless alias is checked against the registry's default
+// provider; an alias whose provider is unknown is skipped here and still gets
 // per-request warnings from effortProvider.
 func warnConfiguredAliasEfforts(ctx context.Context, cfg Config, reg *providerRegistry) {
 	if reg == nil || reg.diag == nil || len(cfg.ModelAliasTargets) == 0 {
@@ -381,7 +382,15 @@ func warnConfiguredAliasEfforts(ctx context.Context, cfg Config, reg *providerRe
 		target := cfg.ModelAliasTargets[name]
 		providerID := strings.TrimSpace(target.ProviderID)
 		model := strings.TrimSpace(target.Model)
-		if providerID == "" || model == "" || strings.TrimSpace(target.Effort) == "" {
+		if model == "" || strings.TrimSpace(target.Effort) == "" {
+			continue
+		}
+		if providerID == "" {
+			// A providerless alias runs on the deployment's default provider, so it
+			// warns against that one.
+			providerID = reg.Default()
+		}
+		if providerID == "" {
 			continue
 		}
 		requested, ok := NormalizeReasoningEffort(target.Effort)
