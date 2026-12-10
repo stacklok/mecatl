@@ -13,9 +13,13 @@ import (
 // The session server package (internal/adapter/server) is meant to leave the root
 // module (#3093). That works only when it stops reaching the rest of the root
 // module. This ratchet records what it reaches today in
-// testdata/server_closure.txt. The file can only shrink: a package or module that
-// is not listed fails the test, and so does a line the server no longer reaches, so
-// a PR that removes an import deletes the matching lines in the same change.
+// testdata/server_closure.txt. The file can only shrink: a root package or contract
+// package that is not listed fails the test, and so does such a line the server no
+// longer reaches, so a PR that removes an import deletes the matching lines in the
+// same change. Third-party module lines are informative: a dependency bump that
+// adds or drops a transitive module (a routine Renovate PR) is logged by the test
+// and does not fail it, because nobody can run -update on a bot's branch. What the
+// server imports from the root module is what must not grow.
 //
 // The numbers come from the same query a reader can run by hand from the root of a
 // checkout (standard library, engine and the server itself are not counted). It is
@@ -24,7 +28,7 @@ import (
 // same answer on a laptop and on CI.
 //
 //	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOWORK="$PWD/go.work" go list -deps \
-//	  -f '{{if not .Standard}}{{.Module.Path}} {{.ImportPath}}{{end}}' \
+//	  -f '{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}' \
 //	  ./internal/adapter/server
 
 const (
@@ -178,7 +182,7 @@ func serverClosure(t *testing.T) []closureEntry {
 	t.Helper()
 	repo := repoRoot(t)
 	cmd := checkoutGoCommand(repo, repo, "list", "-deps",
-		"-f", "{{if not .Standard}}{{.Module.Path}} {{.ImportPath}}{{end}}",
+		"-f", "{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}",
 		"./internal/adapter/server")
 	cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
@@ -190,18 +194,60 @@ func serverClosure(t *testing.T) []closureEntry {
 	seen := make(map[string]bool)
 	var reached []closureEntry
 	for line := range strings.SplitSeq(string(output), "\n") {
-		modulePath, importPath, found := strings.Cut(strings.TrimSpace(line), " ")
-		if !found {
+		fields := strings.SplitN(strings.TrimSpace(line), " ", 3)
+		if len(fields) != 3 {
 			continue
+		}
+		modulePath, importPath, dir := fields[0], fields[1], fields[2]
+		if modulePath == serverClosureRoot || modulePath == serverClosureEngine {
+			// The server itself and the packages it imports from this checkout.
+			readSources(t, dir)
 		}
 		e, ok := classifyClosurePackage(modulePath, importPath)
-		if !ok || seen[e.key()] {
+		if !ok {
 			continue
 		}
-		seen[e.key()] = true
-		reached = append(reached, e)
+		if !seen[e.key()] {
+			seen[e.key()] = true
+			reached = append(reached, e)
+		}
 	}
+	readSources(t, repo) // go.mod and go.work: the module graph the query resolves
 	return reached
+}
+
+// readSources reads the Go sources of dir (or go.mod and go.work when dir is the
+// checkout root). The go list subprocess is invisible to the test cache, which
+// tracks only the files the test process itself opens, so without this a cached PASS
+// would survive an edit of the server's imports. Reading the files makes the cache
+// key depend on them.
+func readSources(t *testing.T, dir string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatalf("glob %s: %v", dir, err)
+	}
+	if dir == repoRoot(t) {
+		names = []string{filepath.Join(dir, "go.mod"), filepath.Join(dir, "go.work")}
+	}
+	for _, name := range names {
+		if _, err := os.ReadFile(name); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read %s: %v", name, err)
+		}
+	}
+}
+
+// splitDrift separates the drift that fails the test (root packages and contracts)
+// from the drift that is only reported (third-party modules).
+func splitDrift(entries []closureEntry) (fatal, informative []closureEntry) {
+	for _, e := range entries {
+		if e.kind == kindModule {
+			informative = append(informative, e)
+		} else {
+			fatal = append(fatal, e)
+		}
+	}
+	return fatal, informative
 }
 
 func countKind(entries []closureEntry, kind string) int {
@@ -229,11 +275,13 @@ func TestServerImportClosure(t *testing.T) {
 	}
 	reached := serverClosure(t)
 	added, stale := compareClosure(allowed, reached)
+	fatalAdded, moduleAdded := splitDrift(added)
+	fatalStale, moduleStale := splitDrift(stale)
 
 	t.Logf("server closure: %d repo packages, %d contract packages, %d third-party modules",
 		countKind(reached, kindRepo), countKind(reached, kindContract), countKind(reached, kindModule))
 
-	if mayPruneClosure(updateBaselines(), added, stale) {
+	if mayPruneClosure(updateBaselines(), fatalAdded, stale) {
 		if err := os.WriteFile(path, dropClosureLines(data, stale), 0o644); err != nil {
 			t.Fatalf("write %s: %v", serverClosureFile, err)
 		}
@@ -241,7 +289,13 @@ func TestServerImportClosure(t *testing.T) {
 		return
 	}
 
-	for _, problem := range closureProblems(added, stale) {
+	for _, e := range moduleAdded {
+		t.Logf("note: the server closure now reaches module %s, which %s does not list; add the line when convenient", e.name, serverClosureFile)
+	}
+	for _, e := range moduleStale {
+		t.Logf("note: %s lists module %s, which the server no longer reaches; delete the line when convenient", serverClosureFile, e.name)
+	}
+	for _, problem := range closureProblems(fatalAdded, fatalStale) {
 		t.Error(problem)
 	}
 }
@@ -373,5 +427,20 @@ func TestMayPruneClosure(t *testing.T) {
 		if got := mayPruneClosure(tt.update, tt.added, tt.stale); got != tt.want {
 			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestSplitDrift(t *testing.T) {
+	entries := []closureEntry{
+		{kind: kindRepo, name: "internal/a"},
+		{kind: kindModule, name: "example.com/m"},
+		{kind: kindContract, name: "contracts/c"},
+	}
+	fatal, informative := splitDrift(entries)
+	if len(fatal) != 2 || fatal[0].name != "internal/a" || fatal[1].name != "contracts/c" {
+		t.Fatalf("fatal = %+v, want the repo and contract entries", fatal)
+	}
+	if len(informative) != 1 || informative[0].name != "example.com/m" {
+		t.Fatalf("informative = %+v, want only the module entry", informative)
 	}
 }
