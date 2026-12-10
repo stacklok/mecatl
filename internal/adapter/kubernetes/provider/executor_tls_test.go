@@ -450,3 +450,64 @@ func TestForeignSecretAtPinnedNameIsNotDeleted(t *testing.T) {
 		t.Fatal("foreign Secret removed")
 	}
 }
+
+func TestExecutorCAKeyMaterial(t *testing.T) {
+	block := func(kind string) []byte {
+		return []byte("-----BEGIN " + kind + "-----\nAA==\n-----END " + kind + "-----\n")
+	}
+	cert := block("CERTIFICATE")
+	for _, tc := range []struct {
+		name   string
+		secret corev1.Secret
+		key    bool
+	}{
+		{"CA bundle", corev1.Secret{Data: map[string][]byte{"ca.crt": cert}}, false},
+		{"truststore formats", corev1.Secret{Data: map[string][]byte{
+			"ca.crt": cert, "roots.pem": cert, "truststore.jks": {0xfe, 0xed},
+			"truststore.p12": {0x30, 0x82},
+		}}, false},
+		{"missing CA entry", corev1.Secret{}, false},
+		{"TLS type", corev1.Secret{Type: corev1.SecretTypeTLS}, true},
+		{"tls.key entry", corev1.Secret{Data: map[string][]byte{"tls.key": nil}}, true},
+		{"key in CA entry", corev1.Secret{Data: map[string][]byte{
+			"ca.crt": append(cert, block("PRIVATE KEY")...),
+		}}, true},
+		{"key in other entry", corev1.Secret{Data: map[string][]byte{
+			"ca.crt": cert, "signer.pem": block("EC PRIVATE KEY"),
+		}}, true},
+		{"encrypted key", corev1.Secret{Data: map[string][]byte{
+			"ca.crt": block("ENCRYPTED PRIVATE KEY"),
+		}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := executorCAKeyMaterial(&tc.secret); (got != "") != tc.key {
+				t.Fatalf("key material = %q, want found %t", got, tc.key)
+			}
+		})
+	}
+}
+
+func TestExecutorCAKeyMaterialWarnsWithoutBlockingThePod(t *testing.T) {
+	const warning = "executor CA Secret holds private key material"
+	for name, data := range map[string]map[string][]byte{
+		"key-free": {"ca.crt": []byte("roots")},
+		"with key": {"ca.crt": []byte("roots"), corev1.TLSPrivateKeyKey: []byte("key")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCertificateFixture(t)
+			ca := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: testExecutorTrust().CASecret, Namespace: "ns"},
+				Data:       data,
+			}
+			if _, err := f.secretClient().Create(t.Context(), ca, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			f.reconcile(t)
+			f.executorPod(t)
+			warned := strings.Contains(strings.Join(f.diag.records, "\n"), warning)
+			if want := name == "with key"; warned != want {
+				t.Fatalf("warning logged = %t, want %t: %v", warned, want, f.diag.records)
+			}
+		})
+	}
+}
