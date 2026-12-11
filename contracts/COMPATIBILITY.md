@@ -42,7 +42,9 @@ a nested module with its own `go.mod` and its own tags, covered by the
 |`contracts/gen/go/mecatl/driver`|`contracts/gen/go/mecatl/driver/`|`contracts/gen/go/mecatl/driver/v`|
 
 Root `v*` tags do not publish either module, and their versions are independent of
-root and engine releases.
+root and engine releases. A root release can only be cut once its `go.mod` pins a
+tagged `contracts` version: the release workflow fails a root tag whose `go.mod`
+requires any Mecatl module at `v0.0.0` or at a version without its nested tag.
 
 The generated packages are `github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1`
 and its siblings; `v1` there names the protobuf package, not the Go module's major
@@ -59,3 +61,18 @@ The module requires no other `github.com/stacklok/mecatl` module, so the session
 server and the root module can both depend on it without a cycle. A guard test in
 `internal/apicheck` fails when a `go.mod` requirement on another Mecatl module is
 added.
+
+## Selecting this module with an older root release
+
+Root module releases that predate this module also contain the packages
+`contracts/gen/go/mecatl/v1`, `contracts/gen/go/mecatl/execution/v1`,
+`contracts/gen/go/mecatl/executor/v1`, and `contracts/sessionaffinity`. A build that
+selects `github.com/stacklok/mecatl/contracts` together with such a root release finds
+each of those import paths in two modules, and `go build` and `go mod tidy` stop with
+`ambiguous import: found package ... in multiple modules`.
+
+The contracts module requires no other Mecatl module, so nothing in its `go.mod` raises
+the root for you. Require `github.com/stacklok/mecatl` at the first root release after
+this change, or later, in every module that depends on both. That release and its
+successors take these packages from the contracts module, and the ambiguity ends. A
+module that requires only `contracts` is not affected.

@@ -93,6 +93,13 @@ alias:
 import mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 ```
 
+The bindings belong to the `github.com/stacklok/mecatl/contracts` Go module, which
+requires no other Mecatl module. If your `go.mod` also requires an older
+`github.com/stacklok/mecatl` release that still contains these packages, Go fails
+with `ambiguous import`. The
+[contracts compatibility policy](https://github.com/stacklok/mecatl/blob/main/contracts/COMPATIBILITY.md#selecting-this-module-with-an-older-root-release)
+describes the fix.
+
 For RPC-by-RPC behavior, request fields, response semantics, and stream control
 frames, see the [gRPC API reference](/reference/grpc-api.md). For generated
 service signatures, streaming directions, message fields, and enum values, see

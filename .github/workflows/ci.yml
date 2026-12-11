@@ -1737,6 +1737,15 @@ jobs:
           cd agentdef && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
+      # The published module of the generated Harness API code: outside clients get
+      # its own grpc/protobuf/x/net pins, not the versions the root's graph selects.
+      - name: govulncheck (contracts module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd contracts && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+
       - name: govulncheck (OIDC authn module — strict, no allowlist)
         shell: bash
         run: |
