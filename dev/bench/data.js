@@ -452190,6 +452190,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797004473220,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c55c721b558625c98bb40e19f9494ad0d2b1d380",
+          "message": "refactor(server): run-context values and capability probes behind a hook (#3221)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T17:18:07+01:00",
+          "tree_id": "f8ca5b5ac8283272b172830c8587ef86b716f811",
+          "url": "https://github.com/stacklok/mecatl/commit/c55c721b558625c98bb40e19f9494ad0d2b1d380"
+        },
+        "date": 1797006671662,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -651703,6 +651737,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797006667590,
+  "lastUpdate": 1797006672709,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
