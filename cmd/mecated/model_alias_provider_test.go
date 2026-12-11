@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"testing"
-
-	"github.com/stacklok/mecatl/internal/app"
 )
 
 func TestModelAliasProviderPairReachesAppConfig(t *testing.T) {
@@ -30,7 +28,7 @@ func TestModelAliasProviderStartupValidationAndWholeTargetReplacement(t *testing
 	}
 	unmatchedCfg := appConfig(unmatched, nil, nil, nil, nil, nil)
 	unmatchedCfg.Workspace, unmatchedCfg.UseMock, unmatchedCfg.NoSoul = t.TempDir(), true, true
-	if built, err := app.Build(context.Background(), unmatchedCfg); err == nil {
+	if built, err := buildIsolated(t, context.Background(), unmatchedCfg); err == nil {
 		built.Close()
 		t.Fatal("startup accepted unmatched --model-alias-provider")
 	}
@@ -70,7 +68,7 @@ func TestModelAliasEffortFlagAndValidation(t *testing.T) {
 		}
 		badCfg := appConfig(parsed, nil, nil, nil, nil, nil)
 		badCfg.Workspace, badCfg.UseMock, badCfg.NoSoul = t.TempDir(), true, true
-		if built, err := app.Build(context.Background(), badCfg); err == nil {
+		if built, err := buildIsolated(t, context.Background(), badCfg); err == nil {
 			built.Close()
 			t.Fatalf("startup accepted invalid --model-alias-effort args %v", args)
 		}

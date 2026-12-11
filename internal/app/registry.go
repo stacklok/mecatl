@@ -639,19 +639,15 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		}
 	}
 
-	// Stamp each entry's OPERATOR-DEFAULT effort BEFORE the registry is handed
-	// out (issue #262 review finding 4): remintEntry (below) reads
+	// Only the DEFAULT model's entry carries an operator-default effort (stamped
+	// below once the default is resolved): the deprecated top-level
+	// reasoning-effort: key backs models.default alone, so every other entry
+	// keeps an empty defaultEffort and the key cannot reach
+	// awaitRunEffortLevels or the discovery re-mint for them. remintEntry reads
 	// entry.defaultEffort rather than re-deriving it from cfg, so the runtime
-	// heal path (healDefaultModel, reached long after Build with no cfg in
-	// scope) can share the exact same re-mint helper as the two build-time
-	// call sites. It is a REQUESTED level: each request sends it only when its
-	// model accepts it (effortProvider).
-	operatorEffort, _ := NormalizeReasoningEffort(cfg.ReasoningEffort)
-	for id, entry := range entries {
-		entry.defaultEffort = operatorEffort
-		entries[id] = entry
-	}
-
+	// heal path (healDefaultModel) shares the same re-mint helper as the two
+	// build-time call sites. It is a REQUESTED level: each request sends it only
+	// when its model accepts it (effortProvider).
 	reg := &providerRegistry{entries: entries, unavailableNative: unavailableNative, meta: meta,
 		contextWindows: cfg.contextWindows, contextWindowOverride: cfg.ContextWindowOverride,
 		effortLevels: cfg.effortLevels, diag: cfg.diag()}

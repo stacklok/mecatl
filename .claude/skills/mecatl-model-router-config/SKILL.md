@@ -114,6 +114,8 @@ schema and rules. Then build the config:
    provider unless the operator wants cross-provider routing or per-role
    reasoning effort; then use `{model, provider?, effort?}` object aliases
    (for example, higher effort on `plan`/`large` and `low` on `small`/housekeeping).
+   Effort lives on the alias, not on a slot or router category, so give each role
+   its own alias and reference that alias from the slot or category.
 2. **`default`** — the session model. Usually the `heavy` alias (the strongest
    reasoning model), unless the operator wants a cheaper default.
 3. **Slots** — route the housekeeping calls (`compaction`/`ask-reviewer`/

@@ -233,17 +233,24 @@ The accepted reasoning-effort values are:
 auto, low, medium, high, xhigh, max
 ```
 
-`reasoning-effort` may be set as a server default or supplied per session. The
-important distinction is:
+Reasoning effort comes from the model's alias, the CLI, or the session. Set
+`effort` on a `models.aliases` entry (see [Set effort per alias](#set-effort-per-alias)),
+pass the `--reasoning-effort` flag, or supply a value per session. The top-level
+`reasoning-effort:` key in `settings.yaml` is deprecated: it applies only to
+`models.default`, and only when that alias sets no `effort`. The important
+distinction is:
 
-- omitted effort uses the server's configured default, or the provider default
-  when no server default exists;
-- explicit `auto` requests the provider's default effort; and
-- a valid non-empty per-session value overrides the server default.
+- omitted effort uses the effort configured for the default model (its alias
+  `effort`, else the deprecated top-level key), or the provider default when
+  none is configured;
+- explicit `auto` requests the provider's default effort;
+- a valid non-empty per-session value overrides the configured effort; and
+- the `--reasoning-effort` flag, when set, overrides the alias and the
+  deprecated key.
 
-An invalid server value is ignored with a warning and becomes unset. An invalid
-per-session value is ignored with a warning and falls back to the server
-default.
+An invalid configured value is ignored with a warning and becomes unset. An
+invalid per-session value is ignored with a warning and falls back to the
+configured default.
 
 Each request carries the effort level its model accepts. Mecatl learns a
 model's effort levels from the first source that knows them: the
@@ -301,9 +308,11 @@ models:
 ```
 
 Provider, model, and effort travel together as a unit. Inheriting a model (for
-example, an unset slot, `model: inherit`, a delegated child with no model
+example, an unset `plan` slot, `model: inherit`, a delegated child with no model
 override, or slot tier fallthrough such as `compaction` to `cheap`) inherits the
-full `(provider, model, effort)` tuple. Selecting a model without specifying
+full `(provider, model, effort)` tuple. An unset housekeeping slot with no tier
+fallthrough, such as `compaction`, `title`, or `reflection`, is not inheritance:
+it runs at `auto`. Selecting a model without specifying
 `effort` resolves to `auto` everywhere: `models.slots.plan`, housekeeping slots,
 `models.router.categories`, `models.subagent`, agent definitions that pin
 `model`, explicit tool-call model selectors, agent-bound roots, and explicit
