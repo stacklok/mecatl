@@ -108,7 +108,7 @@ func TestScheduleFirerFireNowMapsSentinels(t *testing.T) {
 		},
 		{
 			name:    "not leader",
-			err:     &fireNowRejection{msg: prefix + "not the leader (a peer replica is; retry against the leader)", port: port.ErrNotLeader},
+			err:     &fireNowRejection{msg: prefix + "not the leader (a peer replica is; retry against the leader)", port: port.ErrFireNowNotLeader},
 			want:    server.ErrScheduleNotLeader,
 			wantMsg: "server: not the scheduler leader: scheduler: not the leader (a peer replica is; retry against the leader)",
 		},
@@ -223,7 +223,7 @@ func newScheduleServiceWith(t *testing.T, llm port.LLMProvider, configure func(*
 			LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test-model", Store: store,
 		}),
 		Store:            store,
-		SharedEngineRoot: "/tmp",
+		SharedEngineRoot: "/ws",
 		Now:              func() time.Time { return time.Unix(1_700_000_000, 0) },
 	}
 	if configure != nil {

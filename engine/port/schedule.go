@@ -64,12 +64,12 @@ var ErrFireNowDisabled = errors.New("port: fire-now rejected (schedule disabled)
 // one-shot fires once, and a manual re-fire of a completed one is rejected.
 var ErrFireNowExhausted = errors.New("port: fire-now rejected (one-shot already fired)")
 
-// ErrNotLeader is the port-level sentinel a scheduler's FireNow returns
+// ErrFireNowNotLeader is the port-level sentinel a scheduler's FireNow returns
 // (matched with errors.Is) when this replica is not the scheduler leader: in a
 // multi-replica deployment a peer holds the leadership lease, and a standby
 // replica fails a manual fire fast rather than double-firing against the
 // leader's tick loop. A host should redirect the caller to the leader.
-var ErrNotLeader = errors.New("port: not the scheduler leader")
+var ErrFireNowNotLeader = errors.New("port: fire-now rejected (not the scheduler leader)")
 
 // PendingFireSessionID is the single-source sentinel Claim stamps on
 // ScheduleState.LastFireSessionID — the placeholder the caller overwrites via

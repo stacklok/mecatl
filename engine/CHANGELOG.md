@@ -29,7 +29,7 @@ API snapshots live in [`engine/api/`](./api/).
   Added (minor).
 
 - **Scheduler rejections a host can recognise**: adds `port.ErrFireNowDisabled`,
-  `port.ErrFireNowExhausted` and `port.ErrNotLeader`, next to the existing
+  `port.ErrFireNowExhausted` and `port.ErrFireNowNotLeader`, next to the existing
   `port.ErrFireNowOverlap`. A scheduler's manual fire returns them (wrapped, matched
   with `errors.Is`) when the schedule is paused or done, when a one-shot schedule has
   already fired, and when the replica is not the scheduler leader. A host that may

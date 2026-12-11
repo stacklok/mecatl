@@ -246,11 +246,11 @@ var ErrCursorMalformed error
 var ErrEventFollowCapacity error
 var ErrFireNowDisabled error
 var ErrFireNowExhausted error
+var ErrFireNowNotLeader error
 var ErrFireNowOverlap error
 var ErrInvalidSessionLineageQuery error
 var ErrLeaseHeld error
 var ErrLeaseUnsupported error
-var ErrNotLeader error
 var ErrPruneUnsupported error
 var ErrScheduleActiveFire error
 var ErrScheduleAlreadyExists error

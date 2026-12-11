@@ -14,7 +14,7 @@ import (
 //
 // FireNow reports a rejected manual fire with one of the engine/port sentinels
 // (port.ErrFireNowDisabled, port.ErrFireNowOverlap, port.ErrFireNowExhausted,
-// port.ErrNotLeader), matched with errors.Is. The Service maps each to its own
+// port.ErrFireNowNotLeader), matched with errors.Is. The Service maps each to its own
 // error (ErrScheduleDisabled, ErrFireNowOverlap, ErrScheduleExhausted,
 // ErrScheduleNotLeader) and appends the firer's error text to the message, so
 // the text the firer gives its sentinels is part of what a client sees.

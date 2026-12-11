@@ -101,7 +101,7 @@ var ErrFireNowExhausted error = &fireNowError{msg: "scheduler: fire-now rejected
 // against the leader's tick loop. The caller maps it to FailedPrecondition and
 // SHOULD surface the current leader (Scheduler.LeaderOwner) so a client can
 // redirect. Nil-lease (single-replica) schedulers are always the leader.
-var ErrNotLeader error = &fireNowError{msg: "scheduler: not the leader (a peer replica is; retry against the leader)", port: port.ErrNotLeader}
+var ErrNotLeader error = &fireNowError{msg: "scheduler: not the leader (a peer replica is; retry against the leader)", port: port.ErrFireNowNotLeader}
 
 // Config wires the scheduler. All fields are set by composition;
 // the unit tests construct one directly with a stub Fire.

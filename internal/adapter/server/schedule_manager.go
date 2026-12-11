@@ -1275,7 +1275,7 @@ func (m *scheduleManager) FireNow(ctx context.Context, name string) (port.Schedu
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrFireNowOverlap, err)
 		case errors.Is(err, port.ErrFireNowExhausted):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrScheduleExhausted, err)
-		case errors.Is(err, port.ErrNotLeader):
+		case errors.Is(err, port.ErrFireNowNotLeader):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrScheduleNotLeader, err)
 		default:
 			return port.ScheduleFire{}, scheduleNotFoundErr(err, name)

@@ -23,7 +23,7 @@ func TestFireNowSentinelsUnwrapToPortAndKeepTheirText(t *testing.T) {
 		{"overlap", scheduler.ErrFireNowOverlap, port.ErrFireNowOverlap, "scheduler: fire-now skipped (prior fire still running)"},
 		{"disabled", scheduler.ErrFireNowDisabled, port.ErrFireNowDisabled, "scheduler: fire-now rejected (schedule disabled)"},
 		{"exhausted", scheduler.ErrFireNowExhausted, port.ErrFireNowExhausted, "scheduler: fire-now rejected (one-shot already fired)"},
-		{"not leader", scheduler.ErrNotLeader, port.ErrNotLeader, "scheduler: not the leader (a peer replica is; retry against the leader)"},
+		{"not leader", scheduler.ErrNotLeader, port.ErrFireNowNotLeader, "scheduler: not the leader (a peer replica is; retry against the leader)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
