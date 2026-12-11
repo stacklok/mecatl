@@ -68,3 +68,38 @@ type EventLog interface {
 	// range early, exactly like a well-behaved iter.Seq2.
 	Read(ctx context.Context, id session.SessionID) iter.Seq2[session.Event, error]
 }
+
+// EventLogDeleter is the OPTIONAL delete seam an EventLog may additionally
+// implement. It is a separate interface (EventLog stays Append and Read) and a
+// consumer discovers it by type assertion, exactly like PrunableStore.
+//
+// It exists for a log that is a SEPARATE value from the session store. A store
+// that is also the log (the JSONL and Redis stores) already removes the
+// session's events from its own Delete, as one of the sidecar records it keeps
+// for the id, and need not implement this interface. A log that is its own
+// value has no other way to be told that the session is gone.
+//
+// The server calls DeleteEvents after the store has deleted the session: after
+// PrunableStore.Delete succeeded, or after ConditionalPrunableStore's
+// DeleteSessionIfUnchanged returned true. A candidate that changed and was kept
+// never reaches it. A log that does not implement the interface keeps its
+// records for the id, and a host that wants them gone has to remove them itself.
+// The server logs a failed delete and does not retry it, so removing the events
+// of a separate log is best effort: a delete that succeeds for the caller does
+// not prove the events are gone.
+//
+// The store delete comes first, so the id is free again before DeleteEvents runs.
+// A create of the same explicit id (server.WithSessionID) that saves its session
+// and appends its first event inside that window loses the event to DeleteEvents.
+// The window is normally short, and the server bounds the call at 10 seconds. The
+// create path takes no session lease, so the lease does not close it. A host that
+// reuses ids should not re-create an id right after deleting it, or should keep
+// the log in the store so that Delete removes both in one operation.
+type EventLogDeleter interface {
+	// DeleteEvents removes every record the log holds for id. It is IDEMPOTENT:
+	// an id with no records, and an id never appended to, is success. After it
+	// returns nil, Read for the id yields an empty sequence and a later Append
+	// starts a new log; a cursor log also expires every outstanding cursor for
+	// the id. A non-nil error is an infrastructure failure, never "not found".
+	DeleteEvents(ctx context.Context, id session.SessionID) error
+}

@@ -63,6 +63,7 @@ networkPolicy:
   apiServerPorts: [443]
   workloadProfiles: {}
 resourceGovernance:
+  # false renders no ResourceQuota or LimitRange; the namespace's limits are then the operator's.
   enabled: true
   # Required operator-owned namespace budgets when governance is enabled.
   # Example for 1000 1Gi/100m/128Mi environments plus provider headroom.
