@@ -780,14 +780,14 @@ type Config struct {
 	UserModel UserModelLister
 
 	// RunContext decorates the context of every run entry (start, retry, resume,
-	// authorization and plan-ask continuations) and of explicit reflection, so a
-	// host binds the values its own adapters read from the context (project memory
-	// reads the session's governance root this way). A run entry's hook receives a
-	// context that already carries the session as the causal root; reflection's
-	// receives the caller's context. It must return a context derived from its
-	// argument; nil, or a nil result, leaves the context as is.
-	// It cannot replace the run identity: the server sets the run after the hook.
-	// Optional.
+	// authorization and plan-ask continuations) and of explicit reflection when a
+	// placement binder is configured, so a host binds the values its own adapters
+	// read from the context (project memory reads the session's governance root
+	// this way). A run entry's hook receives a context that already carries the
+	// session as the causal root; reflection's receives the caller's context. It
+	// must return a context derived from its argument; nil, or a nil result,
+	// leaves the context as is. It cannot replace a run entry's causal root or run
+	// identity: the server sets both again after the hook. Optional.
 	RunContext func(ctx context.Context, info RunContextInfo) context.Context
 
 	// ReflectSession enables explicit completed-session reflection independently of
@@ -10753,11 +10753,13 @@ func (s *Service) decorateRunContext(ctx context.Context, id session.SessionID, 
 // ctx carried), Config.RunContext decorates it (the host binds what it keys on the
 // session, for example memory writes to the governance root), and last the
 // session's current run, its ID and the owner recorded with it, becomes the main
-// agent's run, which gateway calls and helper delegations name. The run is set
-// after the hook so a hook cannot replace the run identity. A session with no run
-// ID or no recorded run owner carries no run, so its gateway calls fail closed.
+// agent's run, which gateway calls and helper delegations name. The causal root
+// and the run are set again after the hook, so a hook cannot replace either. A
+// session with no run ID or no recorded run owner carries no run, so its gateway
+// calls fail closed.
 func (s *Service) rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
 	ctx = s.decorateRunContext(port.WithRootSessionID(ctx, sess.ID), sess.ID, governanceRoot)
+	ctx = port.WithRootSessionID(ctx, sess.ID)
 	if owner, ok := identityBrokerOwner(sess.RunOwner()); ok && sess.RunID() != "" {
 		return agentcredential.WithRun(ctx, agentcredential.Run{ID: sess.RunID(), Owner: owner})
 	}

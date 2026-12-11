@@ -83,22 +83,31 @@ func runWithRunContextHook(t *testing.T, hook func(context.Context, server.RunCo
 	if err != nil {
 		t.Fatal(err)
 	}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		for ev := range run.Events() {
 			if ev.Type == session.EvPermissionAsk && ev.Ask != nil {
 				_ = run.Approve(ev.Ask.AskID, session.VerdictAllowOnce)
 			}
 		}
 	}()
+	var got seenRunContext
 	select {
-	case got := <-seen:
-		mu.Lock()
-		defer mu.Unlock()
-		return got, append([]server.RunContextInfo(nil), infos...), sess.ID
+	case got = <-seen:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the tool did not run")
 	}
-	return seenRunContext{}, nil, ""
+	// Let the run finish before returning, so nothing races with svc.Close.
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not finish")
+	}
+	svc.FinishRun(sess.ID, run)
+	mu.Lock()
+	defer mu.Unlock()
+	return got, append([]server.RunContextInfo(nil), infos...), sess.ID
 }
 
 func TestRunContextHookDecoratesTheContextTheEngineSees(t *testing.T) {
@@ -126,6 +135,17 @@ func TestRunContextHookCannotReplaceTheRun(t *testing.T) {
 	// hook's forged one must not survive it.
 	if got.hasRun || got.run == forged {
 		t.Errorf("tool saw run %+v (present=%v), want the server's (none)", got.run, got.hasRun)
+	}
+}
+
+// A hook cannot replace the causal root: the server roots the context at the
+// session again after the hook.
+func TestRunContextHookCannotReplaceTheRoot(t *testing.T) {
+	got, _, id := runWithRunContextHook(t, func(ctx context.Context, _ server.RunContextInfo) context.Context {
+		return port.WithRootSessionID(ctx, "sess_forged")
+	})
+	if got.root != id {
+		t.Errorf("tool saw root %q, want the session %q", got.root, id)
 	}
 }
 
