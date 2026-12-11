@@ -501219,6 +501219,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797004478501,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c55c721b558625c98bb40e19f9494ad0d2b1d380",
+          "message": "refactor(server): run-context values and capability probes behind a hook (#3221)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T17:18:07+01:00",
+          "tree_id": "f8ca5b5ac8283272b172830c8587ef86b716f811",
+          "url": "https://github.com/stacklok/mecatl/commit/c55c721b558625c98bb40e19f9494ad0d2b1d380"
+        },
+        "date": 1797006678125,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13189.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12897.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -651737,6 +651776,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797006672709,
+  "lastUpdate": 1797006679326,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
