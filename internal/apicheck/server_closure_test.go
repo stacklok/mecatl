@@ -35,13 +35,19 @@ const (
 	serverClosurePackage = "github.com/stacklok/mecatl/internal/adapter/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
-	serverClosureFile    = "testdata/server_closure.txt"
+	// The contracts module holds the generated Harness API code, the session-affinity
+	// contract and two operator protocols (execution/v1, executor/v1) that are not
+	// client contracts. It is the one repository module the server keeps requiring
+	// after it leaves the root, and its packages stay listed one by one, so the
+	// server cannot start importing an operator protocol unnoticed.
+	serverClosureContracts = "github.com/stacklok/mecatl/contracts"
+	serverClosureFile      = "testdata/server_closure.txt"
 )
 
 // closure entry kinds.
 const (
 	kindRepo     = "repo"     // a package of the root module, by path relative to its root
-	kindContract = "contract" // a package under contracts/ of the root module
+	kindContract = "contract" // a package of the contracts module, by path relative to the repository root
 	kindModule   = "module"   // a third-party module path
 )
 
@@ -85,15 +91,13 @@ func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok b
 	switch modulePath {
 	case serverClosureEngine:
 		return closureEntry{}, false
+	case serverClosureContracts:
+		return closureEntry{kind: kindContract, name: strings.TrimPrefix(importPath, serverClosureRoot+"/")}, true
 	case serverClosureRoot:
 		if importPath == serverClosurePackage {
 			return closureEntry{}, false
 		}
-		rel := strings.TrimPrefix(importPath, serverClosureRoot+"/")
-		if strings.HasPrefix(rel, "contracts/") {
-			return closureEntry{kind: kindContract, name: rel}, true
-		}
-		return closureEntry{kind: kindRepo, name: rel}, true
+		return closureEntry{kind: kindRepo, name: strings.TrimPrefix(importPath, serverClosureRoot+"/")}, true
 	default:
 		if strings.HasPrefix(modulePath, serverClosureRoot+"/") {
 			// Another module of this repository (go.work): it counts like a root
@@ -347,7 +351,10 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureEngine, serverClosureEngine + "/port", closureEntry{}, false},
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
-		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		{serverClosureContracts, serverClosureContracts + "/gen/go/mecatl/v1", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/v1"}, true},
+		{serverClosureContracts, serverClosureContracts + "/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		// An operator protocol of the same module is a new, failing entry unless listed.
+		{serverClosureContracts, serverClosureContracts + "/gen/go/mecatl/execution/v1", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/execution/v1"}, true},
 		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: serverClosureRoot + "/adapters"}, true},
 		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: serverClosureRoot + "/provider/openai"}, true},
 		{"github.com/stacklok/mecatlx", "github.com/stacklok/mecatlx/p", closureEntry{kind: kindModule, name: "github.com/stacklok/mecatlx"}, true},

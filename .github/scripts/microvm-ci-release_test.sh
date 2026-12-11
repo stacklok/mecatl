@@ -158,6 +158,9 @@ python3 "$repo_root/.github/scripts/release-workflow-graph_test.py" \
 # Exercise the real guard and validator agreement step with divergent on-main
 # commits; counting checkout producers alone cannot establish revision authority.
 sh "$repo_root/.github/scripts/release-tag-guard_test.sh"
+# The guard job also refuses a root release that pins a sibling module at v0.0.0 or at
+# a version without a nested tag; the workflow graph test above pins its wiring.
+sh "$repo_root/.github/scripts/check-release-sibling-pins_test.sh"
 # GoReleaser uploads to the release created above without replacing its notes.
 require 'mode: keep-existing' "$goreleaser"
 

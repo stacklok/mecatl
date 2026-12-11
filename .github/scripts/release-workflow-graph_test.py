@@ -44,6 +44,14 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
             if producer not in jobs[job]:
                 raise SystemExit(f"job {job} reads outputs without directly needing {producer}")
 
+    # Every publisher reaches the guard, so the sibling-pin check lives there: a root
+    # release that pins an unpublished sibling must fail before any publishing starts.
+    guard = "\n".join(job_lines["guard"])
+    assert "fetch-depth: 0" in guard
+    assert guard.index("run: .github/scripts/release-tag-guard.sh") < guard.index(
+        "run: sh .github/scripts/check-release-sibling-pins.sh"
+    )
+
     validation = "\n".join(job_lines["validate-release-ref"])
     assert '    needs: guard' in validation
     assert '          ref: ${{ github.sha }}' in validation
@@ -102,6 +110,11 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     release_tag = release_tag_path.read_text(encoding="utf-8")
     assert "timeout-minutes: 10" in release_tag
     assert release_tag.index("name: Decide whether to tag") < release_tag.index("name: Validate execution base images before tagging") < release_tag.index("name: Mint the release app token")
+    # The Go tag is the release, so the sibling-pin check must run before the tag exists.
+    assert release_tag.index("name: Decide whether to tag") < release_tag.index(
+        "name: Require published sibling module versions before tagging"
+    ) < release_tag.index("name: Create and push the tag")
+    assert "if: steps.decide.outputs.should_tag == 'true'\n        run: sh .github/scripts/check-release-sibling-pins.sh" in release_tag
     assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + validator in release_tag
     assert "Build execution images before tagging" not in release_tag
     assert 'docker buildx build --platform linux/amd64,linux/arm64 --file "$dockerfile" --output=type=cacheonly .' not in release_tag

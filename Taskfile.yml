@@ -53,6 +53,7 @@ vars:
     - engine
     - agentdef
     - internal/adaptersupport
+    - contracts
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -122,6 +123,7 @@ tasks:
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
       - cd internal/adaptersupport && go build ./...
+      - cd contracts && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -1334,6 +1336,7 @@ tasks:
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1379,6 +1382,9 @@ tasks:
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # contracts/ is the published module of the generated Harness API code; its own
+      # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
+      - cmd: set -o pipefail; cd contracts && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
@@ -1438,6 +1444,7 @@ tasks:
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
+      - sh .github/scripts/check-release-sibling-pins_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
       - python3 .github/scripts/playwright-ci_test.py

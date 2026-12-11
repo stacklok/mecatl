@@ -1,0 +1,143 @@
+package apicheck
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	mecatlModulePrefix = "github.com/stacklok/mecatl"
+	contractsModule    = mecatlModulePrefix + "/contracts"
+	driverModule       = contractsModule + "/gen/go/mecatl/driver"
+)
+
+// goModFile is the part of `go mod edit -json` output this guard reads.
+type goModFile struct {
+	Module  struct{ Path string }
+	Require []struct {
+		Path    string
+		Version string
+	}
+}
+
+// mecatlRequirements returns the requirements of mod that name a module of this
+// repository: the root module or any module below it.
+func mecatlRequirements(mod goModFile) []string {
+	var found []string
+	for _, requirement := range mod.Require {
+		if requirement.Path == mecatlModulePrefix || strings.HasPrefix(requirement.Path, mecatlModulePrefix+"/") {
+			found = append(found, requirement.Path)
+		}
+	}
+	return found
+}
+
+// readGoMod parses a go.mod file with the go tool, so a requirement written in a
+// block, with a comment or in any other legal form is seen as the tool sees it.
+func readGoMod(t *testing.T, repo, path string) goModFile {
+	t.Helper()
+	cmd := checkoutGoCommand(repo, repo, "mod", "edit", "-json", path)
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go mod edit -json %s: %v", path, err)
+	}
+	var mod goModFile
+	if err := json.Unmarshal(output, &mod); err != nil {
+		t.Fatalf("parse go mod edit -json output for %s: %v", path, err)
+	}
+	return mod
+}
+
+// TestContractsModuleRequiresNoMecatlModule keeps the contracts module a leaf. The
+// session server module (#3093) requires it, and the root module requires the
+// server, so a contracts requirement on the root or on any sibling module would
+// close a cycle. Workspace mode hides such a requirement because it resolves every
+// sibling from the checkout; only go.mod shows it.
+func TestContractsModuleRequiresNoMecatlModule(t *testing.T) {
+	repo := repoRoot(t)
+	mod := readGoMod(t, repo, filepath.Join(repo, "contracts", "go.mod"))
+	if mod.Module.Path != contractsModule {
+		t.Fatalf("contracts/go.mod declares module %q, want %q", mod.Module.Path, contractsModule)
+	}
+	if found := mecatlRequirements(mod); len(found) > 0 {
+		t.Fatalf("contracts/go.mod requires %v; the contracts module must not require any %s module", found, mecatlModulePrefix)
+	}
+}
+
+// TestMecatlRequirementsRejectsSiblings is the negative control of the test above:
+// the check must fire on an engine requirement, on the root, and on a block-form
+// requirement, and must stay quiet for third-party modules.
+func TestMecatlRequirementsRejectsSiblings(t *testing.T) {
+	repo := repoRoot(t)
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"engine", "require " + mecatlModulePrefix + "/engine v0.20.0\n", []string{mecatlModulePrefix + "/engine"}},
+		{"root", "require " + mecatlModulePrefix + " v0.0.52\n", []string{mecatlModulePrefix}},
+		{"driver in a block", "require (\n\t" + driverModule + " v0.1.1\n\tgoogle.golang.org/grpc v1.85.0\n)\n", []string{driverModule}},
+		{"third party only", "require google.golang.org/grpc v1.85.0\n", nil},
+		{"lookalike prefix", "require " + mecatlModulePrefix + "x/other v0.1.0\n", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "go.mod")
+			if err := os.WriteFile(path, []byte("module "+contractsModule+"\n\ngo 1.27\n\n"+tt.body), 0o600); err != nil {
+				t.Fatalf("write %s: %v", path, err)
+			}
+			got := mecatlRequirements(readGoMod(t, repo, path))
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("mecatlRequirements = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestContractPackagesBelongToTheirModules pins which module serves each contract
+// package. The Harness API, the session-affinity contract and the execution
+// protocols are one module; the store driver protocol stays its own nested module
+// under the adapters policy. A package that fell back to the root module would
+// again make the server depend on the root.
+func TestContractPackagesBelongToTheirModules(t *testing.T) {
+	repo := repoRoot(t)
+	want := map[string]string{
+		contractsModule + "/gen/go/mecatl/v1":           contractsModule,
+		contractsModule + "/gen/go/mecatl/execution/v1": contractsModule,
+		contractsModule + "/gen/go/mecatl/executor/v1":  contractsModule,
+		contractsModule + "/sessionaffinity":            contractsModule,
+		driverModule + "/v1":                            driverModule,
+	}
+	var patterns []string
+	for pkg := range want {
+		patterns = append(patterns, pkg)
+	}
+	slices.Sort(patterns)
+
+	cmd := checkoutGoCommand(repo, repo, append([]string{"list", "-f", "{{.ImportPath}} {{.Module.Path}}"}, patterns...)...)
+	// Parse stdout only: on a cold module cache go writes "go: downloading ..."
+	// progress lines to stderr.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list %s: %v\n%s%s", strings.Join(patterns, " "), err, output, stderr.String())
+	}
+	got := make(map[string]string)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(output)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("unexpected go list line %q in\n%s", line, output)
+		}
+		got[fields[0]] = fields[1]
+	}
+	for pkg, module := range want {
+		if got[pkg] != module {
+			t.Errorf("package %s is served by module %q, want %q", pkg, got[pkg], module)
+		}
+	}
+}

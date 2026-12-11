@@ -13,7 +13,7 @@ func TestSessionHeaderLegalValue(t *testing.T) {
 	if sessionaffinity.HeaderName != "X-Mecatl-Session-ID" {
 		t.Fatalf("HeaderName = %q", sessionaffinity.HeaderName)
 	}
-	data, err := os.ReadFile("../../testdata/session_header_values.json")
+	data, err := os.ReadFile("testdata/session_header_values.json")
 	if err != nil {
 		t.Fatal(err)
 	}

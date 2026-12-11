@@ -83,6 +83,16 @@ jobs:
         id: verify
         run: .github/scripts/release-tag-guard.sh
 
+      # Every publishing job needs this one, so a release that cannot be resolved
+      # by an outside host stops before anything is published. Go ignores a
+      # dependency's replace directives: a root go.mod that still pins a sibling at
+      # the placeholder v0.0.0 (or at a version with no nested tag) breaks
+      # `go get` of the root tag. This reads the go.mod and the tags of the verified
+      # commit just checked out; the depth-0 clone above has every tag, and a
+      # missing one fails closed.
+      - name: Require published sibling module versions
+        run: sh .github/scripts/check-release-sibling-pins.sh
+
   validate-release-ref:
     needs: guard
     name: Validate immutable release tag ref
@@ -169,6 +179,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             agentdef/go.sum
@@ -346,6 +357,7 @@ jobs:
           cache-dependency-path: |
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             environment/microvm/go.sum
@@ -623,6 +635,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             environment/microvm/go.sum
@@ -752,6 +765,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             agentdef/go.sum
@@ -921,6 +935,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             agentdef/go.sum
@@ -1816,6 +1831,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             agentdef/go.sum

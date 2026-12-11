@@ -23,7 +23,7 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ORDER = (
-    "agentdef", "engine", "contracts/gen/go/mecatl/driver", "provider/ssefilter",
+    "agentdef", "engine", "contracts", "contracts/gen/go/mecatl/driver", "provider/ssefilter",
     "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
@@ -33,6 +33,7 @@ REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {
     "agentdef": ("",),
     "engine": ("/agent",),
+    "contracts": ("/sessionaffinity", "/gen/go/mecatl/v1"),
     "contracts/gen/go/mecatl/driver": ("/v1",),
     "provider/ssefilter": ("",),
     "internal/adaptersupport": ("/filewatch", "/soulbody"),

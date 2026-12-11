@@ -140,8 +140,20 @@ jobs:
       branch: ${{ needs.preflight.outputs.branch }}
       parent: ${{ needs.agentdef.outputs.head }}
 
-  driver:
+  contracts:
     needs: [preflight, engine]
+    uses: ./.github/workflows/publish-module.yml
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      module: contracts
+      source: ${{ needs.preflight.outputs.source }}
+      versions: ${{ needs.preflight.outputs.versions }}
+      branch: ${{ needs.preflight.outputs.branch }}
+      parent: ${{ needs.engine.outputs.head }}
+
+  driver:
+    needs: [preflight, contracts]
     uses: ./.github/workflows/publish-module.yml
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -150,7 +162,7 @@ jobs:
       source: ${{ needs.preflight.outputs.source }}
       versions: ${{ needs.preflight.outputs.versions }}
       branch: ${{ needs.preflight.outputs.branch }}
-      parent: ${{ needs.engine.outputs.head }}
+      parent: ${{ needs.contracts.outputs.head }}
 
   ssefilter:
     needs: [preflight, driver]
@@ -332,7 +344,7 @@ jobs:
           --branch "$BRANCH" --metadata "$RUNNER_TEMP/prepared/metadata.json"
 
   summary:
-    needs: [preflight, agentdef, engine, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, reconcile, adoption-pr]
+    needs: [preflight, agentdef, engine, contracts, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, reconcile, adoption-pr]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

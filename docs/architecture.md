@@ -53,8 +53,9 @@ on the Go toolchain version that `go.work` declares.
 - **`adapters`** publishes the `jsonlstore` and `redisstore` stores and the
   `grpcdriver` remote store client.
 - **Smaller modules** isolate narrow dependencies: `authn/oidc`,
-  `environment/microvm`, `internal/adaptersupport`, the driver contracts, and the
-  `integration/microvm` test harness. `agentdef` holds the agent definition format
+  `environment/microvm`, `internal/adaptersupport`, `contracts` (the Harness and
+  execution protocol code and the session-affinity constants), the driver contracts,
+  and the `integration/microvm` test harness. `agentdef` holds the agent definition format
   that the engine's `agentfs` adapter and the identity broker share, so the broker
   reads definitions without importing the engine.
 

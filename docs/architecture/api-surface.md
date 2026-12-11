@@ -50,6 +50,12 @@ and drivers, once into `sdk/typescript/src/gen` for the TypeScript SDK. CI regen
 and fails on any diff, so a proto change and its generated code always land together.
 Required-field annotations (`buf.validate`) document intent; the Go server enforces them.
 
+The generated Go code is not part of the root module. `contracts/go.mod` declares
+`github.com/stacklok/mecatl/contracts`, which holds `v1`, `execution/v1`, `executor/v1`,
+the `sessionaffinity` package and the `.proto` sources; `driver` is a nested module of
+its own. Import paths are unchanged. [`contracts/COMPATIBILITY.md`](../../contracts/COMPATIBILITY.md)
+says which of these packages the compatibility promise covers.
+
 ### Wire API compatibility
 
 The gRPC and HTTP/SSE contracts use an API major plus feature identifiers, with
