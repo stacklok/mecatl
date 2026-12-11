@@ -36,7 +36,7 @@ func TestSessionCommitAcceptedLocalApplyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var s *Session
-	backend := afterAcceptBackend{Backend: mem.New(), after: func() {
+	backend := afterAcceptBackend{Backend: mem.NewUnfenced(), after: func() {
 		// Fixed policy makes this unreachable ordinarily. Violate it only inside
 		// this deterministic test seam to exercise accepted-but-unapplied output.
 		s.policy = Policy{}

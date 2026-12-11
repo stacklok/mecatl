@@ -1,19 +1,28 @@
-// Package sessionruntime sketches the live execution owner for one isolated
-// kernel Session. A SessionRuntime runs the Session: loop sequencing, canonical
-// submission coordination, and supervised model/tool work belong here, not on
-// the passive session.Session aggregate or on SessionGroup.
+// Package sessionruntime is the live owner of one isolated kernel Session.
+// A SessionRuntime is a resourcegroup.Resource: it is resident in exactly one
+// resourcegroup.Group, privately owns the passive session.Session bound to the
+// Session's fenced History, and serves immutable snapshots. Loop sequencing,
+// canonical submission coordination, and supervised model/tool work belong here,
+// not on the passive Session aggregate or on resourcegroup.Group.
 //
-// Only a hosting SessionGroup is intended to activate runtimes. This package has
-// no public constructor accepting a Session, backend, or ownership capability;
-// the group-to-runtime private construction seam is deferred until ownership and
-// storage composition are reviewed. Dependency direction is from sessiongroup
-// to sessionruntime, never back; group correlation uses the identity leaf.
+// Create and Load are typed domain entry points built on the generic
+// resourcegroup.Create and resourcegroup.Load. Each passes a closure that builds
+// the Session from the Handle's lease-fenced backend, so no registration with
+// the Manager is needed and unrelated resource kinds coexist in the same Group.
+// Dependency direction is sessionruntime to resourcegroup, never the reverse.
 //
-// These are provisional declarations. Snapshot, Run, and Cancel always return
-// ErrNotImplemented, perform no I/O, retain no input, and execute nothing.
-// Identity accessors are safe on zero/nil runtimes and return unset identities.
-// A run is not started by construction, history replay, or an accepted request
-// commitment. Execution admission, cancellation, shutdown, and uncertainty reports
-// need a concrete first interaction consumer before these signatures are final.
-// This slice selects neither steering/queue behavior nor a public async handle.
+// Create allocates a SessionID after validating its inputs, commits the Session's
+// creation record, and returns the ID even when a later step fails: an ID proves
+// neither acceptance nor membership, and accepted history is never rolled back.
+// An indeterminate Create can therefore orphan history if its caller abandons
+// the ID. A successful root commit atomically makes the Session a permanent
+// member of the Group, which lets a host recover the Group from the SessionID
+// through groupstorage.Store.LookupGroup and Load it on another Manager.
+//
+// Snapshot, Shutdown, and the identity accessors are operational. Run and Cancel
+// are provisional declarations that return ErrNotImplemented: a run is not
+// started by construction or history replay, and execution admission,
+// cancellation, and uncertainty reports need a concrete first interaction
+// consumer before those signatures are final. This slice selects neither
+// steering/queue behavior nor a public async handle.
 package sessionruntime

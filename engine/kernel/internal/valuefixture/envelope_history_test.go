@@ -20,7 +20,7 @@ import (
 
 func TestEnvelopeHistoryPersistenceOwnership(t *testing.T) {
 	ctx := context.Background()
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h, err := history.New(backend, history.Policy{
 		CommitLimits: limits(), RetryWindow: 2, MaxPageBytes: 2 << 20, MaxPageCommits: 2,
 	})

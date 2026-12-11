@@ -34,7 +34,7 @@ func TestSessionTimestampFrozenRetries(t *testing.T) {
 	for _, successor := range []bool{false, true} {
 		for _, canceled := range []bool{false, true} {
 			t.Run("successor="+boolLabel(successor)+"/canceled="+boolLabel(canceled), func(t *testing.T) {
-				backend := &timestampBackend{Backend: mem.New()}
+				backend := &timestampBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				calls, nanos, forbidden := 0, int64(0), false
 				config := Config{Policy: sessionPolicy(), InstanceID: 17, Now: func() time.Time {

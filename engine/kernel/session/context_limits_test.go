@@ -39,7 +39,7 @@ func TestContextActualReserveAndSoftBounds(t *testing.T) {
 						p.MaxDecodedWork--
 					}
 				}
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, p)
 				b := beginBatch(t, s)

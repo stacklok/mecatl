@@ -32,7 +32,7 @@ func (b *closeoutEnvelopeBackend) Append(ctx context.Context, id resourceid.ID, 
 func closeoutWidthPrefix(t *testing.T) (*Session, *closeoutEnvelopeBackend) {
 	t.Helper()
 	fixture, limits := internalFixture(t)
-	backend := &closeoutEnvelopeBackend{Backend: mem.New()}
+	backend := &closeoutEnvelopeBackend{Backend: mem.NewUnfenced()}
 	h, err := history.New(backend, history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	if err != nil {
 		t.Fatal(err)

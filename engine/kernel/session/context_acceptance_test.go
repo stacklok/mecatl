@@ -14,7 +14,7 @@ import (
 )
 
 func TestContextIndependentReplacementsAndFixtureFreeLoad(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	p := sessionPolicy()
 	p.PayloadLimits.MaxDepth = 16
@@ -151,7 +151,7 @@ func TestContextIndependentReplacementsAndFixtureFreeLoad(t *testing.T) {
 }
 
 func TestContextIndependentReplacementDoesNotMergeStaleHead(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())

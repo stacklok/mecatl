@@ -30,7 +30,7 @@ func sessionPolicy() session.Policy {
 }
 func newSessionHistory(t testing.TB) *history.History {
 	t.Helper()
-	return newLifecycleHistory(t, mem.New())
+	return newLifecycleHistory(t, mem.NewUnfenced())
 }
 func newSession(t testing.TB, p session.Policy) *session.Session {
 	t.Helper()

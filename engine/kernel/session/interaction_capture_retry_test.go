@@ -15,7 +15,7 @@ func TestModelInteractionUncertainMinimalEndingRetriesExactReason(t *testing.T) 
 	for _, reason := range []session.RunEndedReason{session.RunEndedCompleted, session.RunEndedError, session.RunEndedLimit, session.RunEndedInterrupted, session.RunEndedCaptureFailed} {
 		for _, accepted := range []bool{false, true} {
 			t.Run(string(reason)+map[bool]string{false: "/before acceptance", true: "/lost acknowledgement"}[accepted], func(t *testing.T) {
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, sessionPolicy())
 				b := beginBatch(t, s)
@@ -63,7 +63,7 @@ func TestModelInteractionUncertainMinimalEndingRetriesExactReason(t *testing.T) 
 func TestModelInteractionUncertainDetailedCaptureCannotBecomeMinimal(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgement"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			b := beginBatch(t, s)
@@ -119,7 +119,7 @@ func TestModelInteractionUncertainDetailedCaptureCannotBecomeMinimal(t *testing.
 func TestToolDispositionUncertainAcceptanceRetainsFrozenFacts(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgement"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			b := beginBatch(t, s)

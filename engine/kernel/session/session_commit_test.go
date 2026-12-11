@@ -94,7 +94,7 @@ func submitBatch(t testing.TB, s *session.Session, b *session.SessionCommit) his
 }
 
 func TestSessionCommitHappyPathOwnershipAndNumbering(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	h := newLifecycleHistory(t, backend)
 	policy := sessionPolicy()
 	s := boundSession(t, h, policy)
@@ -153,7 +153,7 @@ func TestSessionCommitHappyPathOwnershipAndNumbering(t *testing.T) {
 }
 
 func TestSessionCommitOrderedProvisionalInterruption(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -177,7 +177,7 @@ func TestSessionCommitOrderedProvisionalInterruption(t *testing.T) {
 func TestSessionCommitRecordAdmissionFailureIsAtomic(t *testing.T) {
 	p := sessionPolicy()
 	p.MaxRecordsPerCommit = 2
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), p)
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -289,7 +289,7 @@ func TestSessionCommitHandlesDiscardAndFailedAdditions(t *testing.T) {
 func TestSessionCommitInvalidPreflightNoAppend(t *testing.T) {
 	for _, name := range []string{"empty", "reserve", "commit codec"} {
 		t.Run(name, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			p := sessionPolicy()
 			if name == "reserve" {
 				p.MaxRetainedRecords = 3
@@ -334,7 +334,7 @@ func TestSessionCommitUncertainIdenticalExplicitRetry(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgment"}[accepted], func(t *testing.T) {
 			cause := errors.New("untrusted backend payload must not render")
-			backend := &batchBackend{Backend: mem.New(), fail: cause, accept: accepted}
+			backend := &batchBackend{Backend: mem.NewUnfenced(), fail: cause, accept: accepted}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -380,7 +380,7 @@ func TestSessionCommitUncertainSuccessorIdenticalExplicitRetry(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgment"}[accepted], func(t *testing.T) {
 			cause := errors.New("private backend cause")
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			first := beginBatch(t, s)
 			mustBatch(t, first.Create())
@@ -439,7 +439,7 @@ func TestSessionCommitPayloadLimitRejectsBeforeAllocation(t *testing.T) {
 	policy.PayloadLimits.MaxByteStringBytes = 64
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pending", true: "accepted"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), policy)
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -488,7 +488,7 @@ func TestSessionCommitPayloadLimitRejectsBeforeAllocation(t *testing.T) {
 }
 
 func TestSessionCommitCanceledContextRetry(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -508,7 +508,7 @@ func TestSessionCommitCanceledContextRetry(t *testing.T) {
 func TestSessionCommitLateAcceptanceCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	backend := &batchBackend{Backend: mem.New(), fail: context.Canceled, accept: true, cancel: cancel}
+	backend := &batchBackend{Backend: mem.NewUnfenced(), fail: context.Canceled, accept: true, cancel: cancel}
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
@@ -535,7 +535,7 @@ func TestSessionCommitFailedByteAdmissionIsAtomic(t *testing.T) {
 	largestEnding := encodeFixture(t, sessionformat.KindRunEnded, sessionformat.RunEnded{RunID: 1, Reason: sessionformat.RunEndedCaptureFailed, BulkToolCloseout: true})
 	p.MaxPayloadBytes = uint64(len(createdRecord(t).MutableClone().Payload) + len(startRecord(t, 1).MutableClone().Payload) + 2*len(empty.MutableClone().Payload) + len(largestEnding.MutableClone().Payload))
 	p.SoftMaxPayloadBytes = p.MaxPayloadBytes
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), p)
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -569,7 +569,7 @@ func TestSessionCommitFailedByteAdmissionIsAtomic(t *testing.T) {
 func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 	for _, name := range []string{"conflict", "expiry", "accepted newer head"} {
 		t.Run(name, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			hp := history.Policy{CommitLimits: testLimits(), RetryWindow: 1, MaxPageBytes: testLimits().MaxBytes, MaxPageCommits: 2}
 			if name == "accepted newer head" {
 				hp.RetryWindow = 16

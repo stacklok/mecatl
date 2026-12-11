@@ -14,7 +14,7 @@ import (
 func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgement"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			b := beginBatch(t, s)
@@ -70,7 +70,7 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 }
 
 func TestUsageConflictDoesNotPublishOrMerge(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())

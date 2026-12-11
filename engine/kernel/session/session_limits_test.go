@@ -50,7 +50,7 @@ func TestSessionSoftAdmissionAndCleanupBoundaries(t *testing.T) {
 				// Both the ordinary input plus a subsequent interruption, and the
 				// entire idle mixed result fit hard. Only soft can reject either.
 				p := limitPolicy(t, dimension, initial, append(append([]fixtureRecord{}, closed...), inputRecord(t, 2)))
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, p)
 				b := beginBatch(t, s)
@@ -95,7 +95,7 @@ func TestSessionHardReplayWithoutFutureWriteCapacity(t *testing.T) {
 	for _, dimension := range []string{"records", "bytes", "work"} {
 		for _, headroom := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/headroom=%t", dimension, headroom), func(t *testing.T) {
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				wide := boundSession(t, h, sessionPolicy())
 				b := beginBatch(t, wide)
@@ -151,7 +151,7 @@ func TestSessionWriteReservesActualHardCloseout(t *testing.T) {
 			case "work":
 				p.MaxDecodedWork--
 			}
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), p)
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -179,7 +179,7 @@ func TestSessionAdmissionAndUncertaintyShareCauseNotOutcome(t *testing.T) {
 				if !backendFailure {
 					p.SoftMaxRetainedRecords = 2
 				}
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				s := boundSession(t, newLifecycleHistory(t, backend), p)
 				b := beginBatch(t, s)
 				mustBatch(t, b.Create())

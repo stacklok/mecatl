@@ -25,69 +25,6 @@ func policy() history.Policy {
 	}
 }
 
-// Factory creates a fresh isolated backend for each child test. Run constructs
-// the real History with the supplied test policy. Register cleanup with t.Cleanup.
-type Factory func(*testing.T) history.Backend
-
-// historyFactory is the internal DTO-facing fixture constructor.
-type historyFactory func(*testing.T, history.Policy) *history.History
-
-func withPolicy(factory Factory) historyFactory {
-	return func(t *testing.T, p history.Policy) *history.History {
-		t.Helper()
-		h, err := history.New(factory(t), p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h
-	}
-}
-
-// Run exercises the real History/backend contract and transport uncertainty.
-func Run(t *testing.T, backend Factory) {
-	factory := withPolicy(backend)
-	t.Helper()
-	t.Run("ResourceIdentityKinds", func(t *testing.T) { resourceIdentityKinds(t, backend) })
-	t.Run("BackendContract", func(t *testing.T) { backendContract(t, backend) })
-	t.Run("BackendAppendSequences", func(t *testing.T) { backendAppendSequences(t, backend) })
-	t.Run("ReadBoundaries", func(t *testing.T) { readBoundaries(t, backend) })
-	t.Run("LostAcknowledgement", func(t *testing.T) { lostAcknowledgement(t, backend) })
-	t.Run("IndependentInstancePolicies", func(t *testing.T) { independentInstancePolicies(t, backend) })
-	t.Run("MisalignedReadPolicy", func(t *testing.T) { misalignedReadPolicy(t, backend) })
-	for _, test := range []struct {
-		name string
-		run  func(*testing.T, historyFactory)
-	}{
-		{"IdentifyAndMutation", identifyAndMutation},
-		{"AppendResolveAndRetryWindow", appendResolveAndRetryWindow},
-		{"ReadBoundsAndOwnership", readBoundsAndOwnership},
-		{"InvalidInputsAndMissingHistory", invalidInputsAndMissingHistory},
-		{"CanceledOperations", canceledOperations},
-		{"ConcurrentReadAndResolutionDuringAppend", concurrentReadAndResolutionDuringAppend},
-		{"ConcurrentRootAndDuplicateAppends", concurrentRootAndDuplicateAppends},
-		{"ConcurrentSuccessorAndDuplicateAppends", concurrentSuccessorAndDuplicateAppends},
-		{"ScopeIsolation", scopeIsolation},
-		{"AppendLimits", appendLimits},
-		{"AdvancingRetryWindows", advancingRetryWindows},
-		{"StablePagination", stablePagination},
-		{"PageHintDoesNotRaisePolicy", pageHintDoesNotRaisePolicy},
-		{"DelayedRequest", delayedRequest},
-	} {
-		t.Run(test.name, func(t *testing.T) { test.run(t, factory) })
-	}
-}
-
-// RunAllocationChecks measures operation allocations in a quiescent process.
-// It supplements Run for in-process adapters; unrelated background allocations
-// would contaminate runtime.MemStats.TotalAlloc and must be excluded from this check.
-func RunAllocationChecks(t *testing.T, backend Factory) {
-	factory := withPolicy(backend)
-	t.Helper()
-	t.Run("BoundedByteRead", func(t *testing.T) { boundedByteReadAllocation(t, backend) })
-	t.Run("RejectedCommits", func(t *testing.T) { appendLargeLimitRejections(t, factory) })
-	t.Run("TinyRead", func(t *testing.T) { hugePolicyTinyResult(t, factory) })
-}
-
 func encoded(t *testing.T, id resourceid.ID, parent history.CommitRef, payload string) (format.Commit, history.CommitRef) {
 	t.Helper()
 	c := format.Commit{FormatVersion: 1, Timestamp: 0, InstanceID: 1, Sequence: parent.Sequence + 1,
@@ -119,9 +56,9 @@ func appendAccepted(t *testing.T, s *history.History, id resourceid.ID, b format
 	wantResolution(t, got, err, history.StatusAccepted, ref, ref)
 }
 
-func identifyAndMutation(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func identifyAndMutation(t *testing.T, space backendSpace) {
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	root, want := encoded(t, id, history.CommitRef{}, "\x00\xffopaque")
 	original, err := s.Identify(id, root)
 	if err != nil || original != want {
@@ -146,10 +83,10 @@ func identifyAndMutation(t *testing.T, factory historyFactory) {
 	appendAccepted(t, s, id, child, ref)
 }
 
-func appendResolveAndRetryWindow(t *testing.T, factory historyFactory) {
+func appendResolveAndRetryWindow(t *testing.T, space backendSpace) {
 	ctx := context.Background()
-	s := factory(t, policy())
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "root")
 	second, r2 := encoded(t, id, r1, "second")
 	third, r3 := encoded(t, id, r2, "third")
@@ -212,7 +149,7 @@ func appendResolveAndRetryWindow(t *testing.T, factory historyFactory) {
 	}
 }
 
-func advancingRetryWindows(t *testing.T, factory historyFactory) {
+func advancingRetryWindows(t *testing.T, spaces spaceFactory) {
 	for _, window := range []struct {
 		name  string
 		width int64
@@ -220,9 +157,9 @@ func advancingRetryWindows(t *testing.T, factory historyFactory) {
 		t.Run("window-"+window.name, func(t *testing.T) {
 			p := policy()
 			p.RetryWindow = window.width
-			s := factory(t, p)
-			ctx := context.Background()
 			id := resourceid.New("FOO")
+			s := spaces(t).history(t, id, p)
+			ctx := context.Background()
 			commits := make([]format.Commit, 0, int(window.width+1))
 			refs := make([]history.CommitRef, 0, int(window.width+1))
 			parent := history.CommitRef{}
@@ -269,10 +206,10 @@ func conflictingCommit(t *testing.T, id resourceid.ID, refs []history.CommitRef,
 	return encoded(t, id, parent, "conflicting")
 }
 
-func readBoundsAndOwnership(t *testing.T, factory historyFactory) {
+func readBoundsAndOwnership(t *testing.T, spaces spaceFactory) {
 	ctx := context.Background()
-	s := factory(t, policy())
 	id := resourceid.New("FOO")
+	s := spaces(t).history(t, id, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "\x00opaque\xff")
 	original := root.Clone()
 	appendAccepted(t, s, id, root, r1)
@@ -292,7 +229,7 @@ func readBoundsAndOwnership(t *testing.T, factory historyFactory) {
 	for _, budget := range []int{encodedLen(t, original) - 1, encodedLen(t, original), encodedLen(t, original) + encodedLen(t, second) - 1, encodedLen(t, original) + encodedLen(t, second)} {
 		p := policy()
 		p.MaxPageBytes = budget
-		limited := factory(t, p)
+		limited := spaces(t).history(t, id, p)
 		appendAccepted(t, limited, id, original, r1)
 		appendAccepted(t, limited, id, second, r2)
 		appendAccepted(t, limited, id, third, r3)
@@ -325,13 +262,13 @@ func readBoundsAndOwnership(t *testing.T, factory historyFactory) {
 	}
 }
 
-func hugePolicyTinyResult(t *testing.T, factory historyFactory) {
+func hugePolicyTinyResult(t *testing.T, space backendSpace) {
 	p := policy()
 	p.MaxPageCommits = math.MaxInt
 	p.MaxPageBytes = math.MaxInt
 	p.RetryWindow = math.MaxInt64
-	s := factory(t, p)
 	id := resourceid.New("FOO")
+	s := space.history(t, id, p)
 	b, ref := encoded(t, id, history.CommitRef{}, "tiny")
 	appendAccepted(t, s, id, b, ref)
 	request := history.ReadRequest{Through: ref, MaxCommits: math.MaxInt}
@@ -349,10 +286,10 @@ func hugePolicyTinyResult(t *testing.T, factory historyFactory) {
 	}
 }
 
-func invalidInputsAndMissingHistory(t *testing.T, factory historyFactory) {
+func invalidInputsAndMissingHistory(t *testing.T, space backendSpace) {
 	ctx := context.Background()
-	s := factory(t, policy())
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	b, ref := encoded(t, id, history.CommitRef{}, "private-payload")
 	req := history.ReadRequest{Through: ref, MaxCommits: policy().MaxPageCommits}
 	if head, err := s.Head(ctx, id); !errors.Is(err, history.ErrNotFound) || head != (history.CommitRef{}) {
@@ -415,12 +352,11 @@ func invalidInputsAndMissingHistory(t *testing.T, factory historyFactory) {
 	}
 }
 
-func canceledOperations(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func canceledOperations(t *testing.T, space backendSpace) {
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	b, ref := encoded(t, id, history.CommitRef{}, "root")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx := canceledContext()
 	got, err := s.Append(ctx, id, b)
 	if !errors.Is(err, context.Canceled) || got != (history.Resolution{}) {
 		t.Fatalf("canceled append = %+v, %v", got, err)
@@ -450,10 +386,10 @@ func canceledOperations(t *testing.T, factory historyFactory) {
 	}
 }
 
-func concurrentReadAndResolutionDuringAppend(t *testing.T, factory historyFactory) {
+func concurrentReadAndResolutionDuringAppend(t *testing.T, space backendSpace) {
 	ctx := context.Background()
-	s := factory(t, policy())
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "root")
 	appendAccepted(t, s, id, root, r1)
 	var commits []format.Commit
@@ -503,9 +439,9 @@ func concurrentReadAndResolutionDuringAppend(t *testing.T, factory historyFactor
 	wg.Wait()
 }
 
-func concurrentRootAndDuplicateAppends(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func concurrentRootAndDuplicateAppends(t *testing.T, space backendSpace) {
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	b1, r1 := encoded(t, id, history.CommitRef{}, "root one")
 	b2, r2 := encoded(t, id, history.CommitRef{}, "root two")
 	start := make(chan struct{})

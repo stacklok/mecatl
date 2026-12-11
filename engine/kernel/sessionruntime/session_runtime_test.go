@@ -3,35 +3,612 @@ package sessionruntime_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/stacklok/mecatl/engine/adapter/history/mem"
+	engineid "github.com/stacklok/mecatl/engine/id"
+	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
+	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
+	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
-	groupid "github.com/stacklok/mecatl/engine/kernel/sessiongroup/id"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
-func TestSkeletonCannotRunOrReportAcceptedState(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	for _, canceled := range []bool{false, true} {
-		if canceled {
-			cancel()
+const (
+	leaseDuration  = 10 * time.Second
+	renewInterval  = 4 * time.Second
+	attemptTimeout = time.Second
+	// testTimeout is a wall-clock safety net that fails a hung test; tests never
+	// rely on it for ordering.
+	testTimeout = 10 * time.Second
+)
+
+// fakeClock is a deterministic resourcegroup.Clock advanced explicitly by tests.
+type fakeClock struct {
+	mu      sync.Mutex
+	now     time.Time
+	waiters map[*clockWaiter]struct{}
+	changed chan struct{} // closed and replaced whenever waiters change
+}
+
+type clockWaiter struct {
+	until time.Time
+	ch    chan struct{}
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Unix(1_000_000, 0), waiters: map[*clockWaiter]struct{}{}, changed: make(chan struct{})}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Wait(ctx context.Context, until time.Time) error {
+	c.mu.Lock()
+	if !c.now.Before(until) {
+		c.mu.Unlock()
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	w := &clockWaiter{until: until, ch: make(chan struct{})}
+	c.waiters[w] = struct{}{}
+	c.broadcastLocked()
+	c.mu.Unlock()
+	select {
+	case <-w.ch:
+		return nil
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.waiters, w)
+		c.broadcastLocked()
+		c.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func (c *fakeClock) broadcastLocked() {
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+// Advance moves time forward and wakes every waiter whose deadline is reached.
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	for w := range c.waiters {
+		if !c.now.Before(w.until) {
+			close(w.ch)
+			delete(c.waiters, w)
 		}
-		for _, r := range []*sessionruntime.SessionRuntime{nil, {}} {
-			if r.GroupID() != (groupid.GroupID{}) || r.SessionID() != (sessionid.SessionID{}) {
-				t.Fatal("unconstructed runtime has identity")
+	}
+	c.broadcastLocked()
+}
+
+// WaitForDeadline blocks until some goroutine waits for exactly at.
+func (c *fakeClock) WaitForDeadline(t *testing.T, at time.Time) {
+	t.Helper()
+	timeout := time.After(testTimeout)
+	for {
+		c.mu.Lock()
+		found := false
+		for w := range c.waiters {
+			found = found || w.until.Equal(at)
+		}
+		changed := c.changed
+		c.mu.Unlock()
+		if found {
+			return
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			t.Fatalf("timed out waiting for clock deadline %v", at)
+		}
+	}
+}
+
+// host wires Managers to one fake clock and one mem store, the shared storage
+// authority that lets a second Manager take over a group.
+type host struct {
+	clock *fakeClock
+	store *mem.Store
+	// wrap, when set before use, decorates each resolved group backend.
+	wrap func(groupstorage.Backend) groupstorage.Backend
+}
+
+func newHost() *host {
+	clock := newFakeClock()
+	return &host{clock: clock, store: mem.New(clock.Now)}
+}
+
+func (h *host) resolve(ctx context.Context, gid groupid.GroupID) (groupstorage.Backend, error) {
+	b, err := h.store.OpenGroup(ctx, gid)
+	if err == nil && h.wrap != nil {
+		b = h.wrap(b)
+	}
+	return b, err
+}
+
+func (h *host) newManager() (*resourcegroup.Manager, error) {
+	return resourcegroup.NewManager(resourcegroup.ManagerConfig{
+		ResolveStorage:  h.resolve,
+		Clock:           h.clock,
+		LeaseDuration:   leaseDuration,
+		RenewInterval:   renewInterval,
+		AttemptTimeout:  attemptTimeout,
+		RetryInterval:   500 * time.Millisecond,
+		ShutdownTimeout: 3 * time.Second,
+	})
+}
+
+// manager builds a Manager that is shut down when the test ends.
+func (h *host) manager(t *testing.T) *resourcegroup.Manager {
+	t.Helper()
+	m, err := h.newManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		_ = m.Shutdown(ctx)
+	})
+	return m
+}
+
+// group opens a fresh group on a new test-owned Manager.
+func (h *host) group(t *testing.T) (*resourcegroup.Manager, *resourcegroup.Group) {
+	t.Helper()
+	m := h.manager(t)
+	g, err := m.Load(context.Background(), groupid.NewGroupID())
+	if err != nil {
+		t.Fatalf("Manager.Load() = %v", err)
+	}
+	return m, g
+}
+
+func testLimits() codec.Limits {
+	return codec.Limits{MaxBytes: 4096, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 16, MaxMapPairs: 16, MaxDepth: 8, MaxNodes: 512, MaxCollectionElements: 128}
+}
+
+// config returns a valid Config whose Session clock is h's fake clock.
+func (h *host) config() sessionruntime.Config {
+	limits := testLimits()
+	return sessionruntime.Config{
+		Session: session.Config{
+			Policy:     session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 32768, SoftMaxDecodedWork: 1 << 24, MaxRetainedRecords: 128, MaxPayloadBytes: 32768, MaxDecodedWork: 1 << 24},
+			InstanceID: 1,
+			Now:        h.clock.Now,
+		},
+		History: history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+	}
+}
+
+func canceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// mustCreate creates a session in g and fails the test on error.
+func mustCreate(t *testing.T, h *host, g *resourcegroup.Group) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
+	t.Helper()
+	rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+	if err != nil {
+		t.Fatalf("Create() = %v", err)
+	}
+	return rt, sid
+}
+
+func TestConfigValidate(t *testing.T) {
+	good := newHost().config()
+	if err := good.Validate(); err != nil {
+		t.Fatalf("valid config = %v", err)
+	}
+	var sampled atomic.Bool
+	noClock := good
+	noClock.Session.Now = func() time.Time { sampled.Store(true); return time.Time{} }
+	if err := noClock.Validate(); err != nil || sampled.Load() {
+		t.Fatalf("Validate() = %v, clock sampled %v", err, sampled.Load())
+	}
+	nilNow := good
+	nilNow.Session.Now = nil
+	if err := nilNow.Validate(); err != nil {
+		t.Fatalf("nil Now = %v", err)
+	}
+
+	badSession := good
+	badSession.Session.Policy = session.Policy{}
+	if err := badSession.Validate(); !errors.Is(err, session.ErrInvalidPolicy) {
+		t.Fatalf("zero session policy = %v", err)
+	}
+	noInstance := good
+	noInstance.Session.InstanceID = 0
+	if err := noInstance.Validate(); !errors.Is(err, session.ErrInvalidConfig) {
+		t.Fatalf("zero InstanceID = %v", err)
+	}
+	badHistory := good
+	badHistory.History = history.Policy{}
+	if err := badHistory.Validate(); !errors.Is(err, history.ErrInvalid) {
+		t.Fatalf("zero history policy = %v", err)
+	}
+}
+
+func TestCreateRejectsInvalidInputBeforeAllocatingID(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	badSession := h.config()
+	badSession.Session.Policy = session.Policy{}
+	noInstance := h.config()
+	noInstance.Session.InstanceID = 0
+	badHistory := h.config()
+	badHistory.History = history.Policy{}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		g    *resourcegroup.Group
+		cfg  sessionruntime.Config
+		want error
+	}{
+		{"nil group", context.Background(), nil, h.config(), resourcegroup.ErrInvalid},
+		{"zero group", context.Background(), &resourcegroup.Group{}, h.config(), resourcegroup.ErrInvalid},
+		{"session policy", context.Background(), g, badSession, session.ErrInvalidPolicy},
+		{"instance ID", context.Background(), g, noInstance, session.ErrInvalidConfig},
+		{"history policy", context.Background(), g, badHistory, history.ErrInvalid},
+		{"canceled context", canceledContext(), g, h.config(), context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, sid, err := sessionruntime.Create(tc.ctx, tc.g, tc.cfg)
+			if rt != nil || sid != (sessionid.SessionID{}) || !errors.Is(err, tc.want) {
+				t.Fatalf("Create() = %v, %v, %v; want zero, zero, %v", rt, sid, err, tc.want)
 			}
-			snapshot, err := r.Snapshot(ctx)
-			if snapshot.SessionID() != (sessionid.SessionID{}) || !errors.Is(err, sessionruntime.ErrNotImplemented) {
-				t.Fatalf("Snapshot claimed accepted state: %v, %v", snapshot.SessionID(), err)
+		})
+	}
+	page, err := g.Members(context.Background(), "SES", groupstorage.MemberPageRequest{Limit: 10})
+	if err != nil || len(page.Members) != 0 {
+		t.Fatalf("rejected Create left members %v, %v", page.Members, err)
+	}
+}
+
+func TestCreatePersistsRootCommitAndIndexesGroup(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, sid := mustCreate(t, h, g)
+	if sid == (sessionid.SessionID{}) || rt.SessionID() != sid || rt.ID() != sid || rt.GroupID() != g.GroupID() {
+		t.Fatalf("identity = %v, %v, %v; want %v in %v", rt.SessionID(), rt.ID(), rt.GroupID(), sid, g.GroupID())
+	}
+	gid, err := h.store.LookupGroup(context.Background(), sid.ResourceID())
+	if err != nil || gid != g.GroupID() {
+		t.Fatalf("LookupGroup() = %v, %v; want %v", gid, err, g.GroupID())
+	}
+	page, err := g.Members(context.Background(), "SES", groupstorage.MemberPageRequest{Limit: 10})
+	if err != nil || len(page.Members) != 1 || page.Members[0] != sid.ResourceID() {
+		t.Fatalf("Members() = %v, %v", page.Members, err)
+	}
+	snap, err := rt.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.SessionID() != sid || !snap.Created() || snap.Head().Sequence != 1 || snap.RecordCount() != 1 {
+		t.Fatalf("snapshot = %v created=%v head=%v records=%d", snap.SessionID(), snap.Created(), snap.Head(), snap.RecordCount())
+	}
+	// A resident Load returns the same runtime and does not apply a new Config.
+	other := h.config()
+	other.Session.InstanceID = 99
+	got, err := sessionruntime.Load(context.Background(), g, sid, other)
+	if err != nil || got != rt {
+		t.Fatalf("resident Load() = %p, %v; want %p", got, err, rt)
+	}
+}
+
+func TestCreateFailureAfterAllocationReturnsID(t *testing.T) {
+	t.Run("group shutting down", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		if err := g.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+		if rt != nil || sid == (sessionid.SessionID{}) || !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+			t.Fatalf("Create() = %v, %v, %v", rt, sid, err)
+		}
+	})
+	t.Run("storage error", func(t *testing.T) {
+		h := newHost()
+		errStorage := errors.New("storage unavailable")
+		h.wrap = func(b groupstorage.Backend) groupstorage.Backend { return failingAppend{b, errStorage} }
+		_, g := h.group(t)
+		rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+		if rt != nil || sid == (sessionid.SessionID{}) || !errors.Is(err, errStorage) {
+			t.Fatalf("Create() = %v, %v, %v", rt, sid, err)
+		}
+		if _, err := h.store.LookupGroup(context.Background(), sid.ResourceID()); !errors.Is(err, groupstorage.ErrNotFound) {
+			t.Fatalf("failed root commit indexed the session: %v", err)
+		}
+		// The failed construction left no resident behind.
+		if _, err := sessionruntime.Load(context.Background(), g, sid, h.config()); !errors.Is(err, history.ErrNotFound) {
+			t.Fatalf("Load() = %v, want history.ErrNotFound", err)
+		}
+	})
+}
+
+// failingAppend is a group backend whose bound histories reject every Append.
+type failingAppend struct {
+	groupstorage.Backend
+	err error
+}
+
+func (b failingAppend) Bind(gen groupstorage.Generation, id engineid.ID) history.Backend {
+	return failingAppendHistory{b.Backend.Bind(gen, id), b.err}
+}
+
+type failingAppendHistory struct {
+	history.Backend
+	err error
+}
+
+func (b failingAppendHistory) Append(context.Context, engineid.ID, history.CommitRef, history.ByteCommit) (history.Observation, error) {
+	return history.Observation{}, b.err
+}
+
+func TestLoadValidatesBeforeLookup(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	sid := sessionid.NewSessionID()
+	badConfig := h.config()
+	badConfig.Session.InstanceID = 0
+	for _, tc := range []struct {
+		name string
+		g    *resourcegroup.Group
+		id   sessionid.SessionID
+		cfg  sessionruntime.Config
+		want error
+	}{
+		{"nil group", nil, sid, h.config(), resourcegroup.ErrInvalid},
+		{"zero group", &resourcegroup.Group{}, sid, h.config(), resourcegroup.ErrInvalid},
+		{"zero ID", g, sessionid.SessionID{}, h.config(), resourcegroup.ErrInvalid},
+		{"invalid config", g, sid, badConfig, session.ErrInvalidConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if rt, err := sessionruntime.Load(context.Background(), tc.g, tc.id, tc.cfg); rt != nil || !errors.Is(err, tc.want) {
+				t.Fatalf("Load() = %v, %v; want nil, %v", rt, err, tc.want)
 			}
-			if err := r.Run(ctx, session.UserInput{}); !errors.Is(err, sessionruntime.ErrNotImplemented) {
-				t.Fatalf("Run claimed execution: %v", err)
+		})
+	}
+	// Validation precedes lookup, so a canceled context still reports argument errors.
+	if _, err := sessionruntime.Load(canceledContext(), g, sessionid.SessionID{}, h.config()); !errors.Is(err, resourcegroup.ErrInvalid) {
+		t.Fatalf("Load(canceled, zero ID) = %v", err)
+	}
+}
+
+func TestLoadAbsentSessionIsNotFound(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, err := sessionruntime.Load(context.Background(), g, sessionid.NewSessionID(), h.config())
+	if rt != nil || !errors.Is(err, history.ErrNotFound) {
+		t.Fatalf("Load() = %v, %v; want nil, history.ErrNotFound", rt, err)
+	}
+}
+
+func TestConcurrentLoadCoalescesToOneRuntime(t *testing.T) {
+	h := newHost()
+	ctx := context.Background()
+	mA := h.manager(t)
+	gid := groupid.NewGroupID()
+	gA, err := mA.Load(ctx, gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sid := mustCreate(t, h, gA)
+	if err := mA.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gB, err := h.manager(t).Load(ctx, gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const loaders = 16
+	var (
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+		results [loaders]*sessionruntime.SessionRuntime
+		errs    [loaders]error
+	)
+	for i := range loaders {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = sessionruntime.Load(ctx, gB, sid, h.config())
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i := range loaders {
+		if errs[i] != nil || results[i] == nil || results[i] != results[0] {
+			t.Fatalf("Load #%d = %p, %v; want shared %p", i, results[i], errs[i], results[0])
+		}
+	}
+}
+
+func TestHandoffRecoversSessionOnSecondManager(t *testing.T) {
+	h := newHost()
+	ctx := context.Background()
+	mA := h.manager(t)
+	gid := groupid.NewGroupID()
+	gA, err := mA.Load(ctx, gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtA, sid := mustCreate(t, h, gA)
+	snapA, err := rtA.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mA.Shutdown(ctx); err != nil {
+		t.Fatalf("Manager A Shutdown() = %v", err)
+	}
+	if _, err := rtA.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("retired runtime Snapshot() = %v", err)
+	}
+	// Already captured snapshots stay readable after the runtime is retired.
+	if snapA.SessionID() != sid || !snapA.Created() || snapA.RecordCount() != 1 {
+		t.Fatalf("captured snapshot changed: %v %v %d", snapA.SessionID(), snapA.Created(), snapA.RecordCount())
+	}
+
+	recovered, err := h.store.LookupGroup(ctx, sid.ResourceID())
+	if err != nil || recovered != gid {
+		t.Fatalf("LookupGroup() = %v, %v; want %v", recovered, err, gid)
+	}
+	gB, err := h.manager(t).Load(ctx, recovered)
+	if err != nil {
+		t.Fatalf("Manager B Load() = %v", err)
+	}
+	rtB, err := sessionruntime.Load(ctx, gB, sid, h.config())
+	if err != nil {
+		t.Fatalf("sessionruntime.Load() = %v", err)
+	}
+	if rtB == rtA || rtB.SessionID() != sid || rtB.GroupID() != gid {
+		t.Fatalf("reloaded runtime identity %v in %v", rtB.SessionID(), rtB.GroupID())
+	}
+	snapB, err := rtB.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapB.SessionID() != sid || !snapB.Created() || snapB.Head() != snapA.Head() || snapB.RecordCount() != snapA.RecordCount() {
+		t.Fatalf("recovered head %v records %d; want %v, %d", snapB.Head(), snapB.RecordCount(), snapA.Head(), snapA.RecordCount())
+	}
+}
+
+func TestSnapshotFailsAfterShutdown(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, sid := mustCreate(t, h, g)
+	before, err := rt.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // Shutdown is idempotent.
+		if err := rt.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown() = %v", err)
+		}
+	}
+	snap, err := rt.Snapshot()
+	if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || snap.SessionID() != (sessionid.SessionID{}) {
+		t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
+	}
+	if before.SessionID() != sid || !before.Created() {
+		t.Fatal("captured snapshot became unreadable")
+	}
+}
+
+func TestSnapshotRacesShutdown(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, _ := mustCreate(t, h, g)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 50 {
+				snap, err := rt.Snapshot()
+				if err != nil && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+					t.Errorf("Snapshot() = %v", err)
+				}
+				if err == nil && !snap.Created() {
+					t.Error("snapshot lost creation")
+				}
 			}
-			if err := r.Cancel(ctx); !errors.Is(err, sessionruntime.ErrNotImplemented) {
-				t.Fatalf("Cancel claimed cancellation: %v", err)
-			}
+		})
+	}
+	wg.Go(func() { _ = rt.Shutdown(context.Background()) })
+	wg.Wait()
+}
+
+func TestGroupShutdownRetiresRuntime(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, _ := mustCreate(t, h, g)
+	if err := g.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Group Shutdown() = %v", err)
+	}
+	if _, err := rt.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Snapshot() = %v", err)
+	}
+}
+
+// supersedeRenewals makes lease renewal report supersession once armed.
+type supersedeRenewals struct {
+	groupstorage.Backend
+	armed *atomic.Bool
+}
+
+func (b supersedeRenewals) Renew(ctx context.Context, gen groupstorage.Generation, ttl time.Duration) error {
+	if b.armed.Load() {
+		return groupstorage.ErrSuperseded
+	}
+	return b.Backend.Renew(ctx, gen, ttl)
+}
+
+func TestSnapshotFailsAfterLeaseLoss(t *testing.T) {
+	h := newHost()
+	var armed atomic.Bool
+	h.wrap = func(b groupstorage.Backend) groupstorage.Backend { return supersedeRenewals{b, &armed} }
+	start := h.clock.Now()
+	_, g := h.group(t)
+	rt, _ := mustCreate(t, h, g)
+	armed.Store(true)
+	h.clock.WaitForDeadline(t, start.Add(renewInterval))
+	h.clock.Advance(renewInterval)
+	select {
+	case <-g.Done():
+	case <-time.After(testTimeout):
+		t.Fatal("group did not tear down after lease loss")
+	}
+	if !errors.Is(g.Err(), resourcegroup.ErrLeaseLost) {
+		t.Fatalf("Group.Err() = %v", g.Err())
+	}
+	if _, err := rt.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Snapshot() = %v", err)
+	}
+}
+
+func TestRunAndCancelAreNotImplemented(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, _ := mustCreate(t, h, g)
+	for _, r := range []*sessionruntime.SessionRuntime{rt, nil, {}} {
+		if err := r.Run(context.Background(), session.UserInput{}); !errors.Is(err, sessionruntime.ErrNotImplemented) {
+			t.Fatalf("Run() = %v", err)
+		}
+		if err := r.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNotImplemented) {
+			t.Fatalf("Cancel() = %v", err)
+		}
+	}
+}
+
+func TestNilAndZeroRuntimesAreSafe(t *testing.T) {
+	for _, r := range []*sessionruntime.SessionRuntime{nil, {}} {
+		if r.GroupID() != (groupid.GroupID{}) || r.SessionID() != (sessionid.SessionID{}) || r.ID() != (sessionid.SessionID{}) {
+			t.Fatal("unconstructed runtime has identity")
+		}
+		if err := r.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown() = %v", err)
+		}
+		snap, err := r.Snapshot()
+		if !errors.Is(err, resourcegroup.ErrInvalid) || snap.SessionID() != (sessionid.SessionID{}) {
+			t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
 		}
 	}
 }

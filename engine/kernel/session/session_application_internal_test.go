@@ -59,7 +59,7 @@ func sessionPolicy() Policy {
 }
 func newSessionHistory(t testing.TB) *history.History {
 	t.Helper()
-	return newLifecycleHistory(t, mem.New())
+	return newLifecycleHistory(t, mem.NewUnfenced())
 }
 func newSession(t testing.TB, p Policy) *Session {
 	t.Helper()
@@ -489,7 +489,7 @@ func TestSessionRun24CloseoutCapacity(t *testing.T) {
 	exactPolicy := sessionPolicy()
 	exactPolicy.MaxPayloadBytes = exactBytes
 	exactPolicy.SoftMaxPayloadBytes = exactBytes
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	h := newLifecycleHistory(t, backend)
 	exact := boundSession(t, h, exactPolicy)
 	prefix(t, exact)
