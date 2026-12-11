@@ -20,7 +20,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -109,10 +108,10 @@ func cannedProvider() *fakeProvider {
 
 // cannedSources is a representative inventory: a static source and two ToolHive
 // sources (one duplicating a group) plus one with an empty group.
-func cannedSources() []source.SourceInfo {
-	return []source.SourceInfo{
-		{Name: "static", Kind: "static", Enabled: true, Servers: []source.ServerInfo{{Name: "alpha", URL: "http://a", Transport: "streamable-http"}}},
-		{Name: "toolhive(default)", Kind: "toolhive", Enabled: true, Group: "default", Servers: []source.ServerInfo{{Name: "beta", URL: "http://b", Transport: "streamable-http", Group: "default"}}, Diagnostics: []string{"skipped foo"}},
+func cannedSources() []server.MCPSourceInfo {
+	return []server.MCPSourceInfo{
+		{Name: "static", Kind: "static", Enabled: true, Servers: []server.MCPServerInfo{{Name: "alpha", URL: "http://a", Transport: "streamable-http"}}},
+		{Name: "toolhive(default)", Kind: "toolhive", Enabled: true, Group: "default", Servers: []server.MCPServerInfo{{Name: "beta", URL: "http://b", Transport: "streamable-http", Group: "default"}}, Diagnostics: []string{"skipped foo"}},
 		{Name: "toolhive(prod)", Kind: "toolhive", Enabled: true, Group: "prod"},
 		{Name: "toolhive(default)#2", Kind: "toolhive", Enabled: true, Group: "default"}, // duplicate group
 		{Name: "toolhive(blank)", Kind: "toolhive", Enabled: true, Group: ""},            // empty group: excluded
@@ -121,7 +120,7 @@ func cannedSources() []source.SourceInfo {
 
 // mcpService builds a server.Service wired with a (possibly nil) provider and
 // inventory; the engine/store/workspace are real offline stubs.
-func mcpService(t *testing.T, provider mcp.Provider, sources []source.SourceInfo) *server.Service {
+func mcpService(t *testing.T, provider mcp.Provider, sources []server.MCPSourceInfo) *server.Service {
 	t.Helper()
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     mockllm.New(),
@@ -323,9 +322,9 @@ func TestGRPCListToolHiveGroups(t *testing.T) {
 // TestServiceMcpSourceStatusIsCached proves listing reads the reconciler cache and
 // performs no independent source probe.
 func TestServiceMcpSourceStatusIsCached(t *testing.T) {
-	cached := []source.SourceInfo{
-		{Name: "static", Kind: "static", Enabled: true, Servers: []source.ServerInfo{{Name: "alpha", URL: "http://a", Transport: "streamable-http"}}},
-		{Name: "toolhive(default)", Kind: "toolhive", Enabled: true, Group: "default", Servers: []source.ServerInfo{{Name: "beta", URL: "http://b", Transport: "streamable-http", Group: "default"}}},
+	cached := []server.MCPSourceInfo{
+		{Name: "static", Kind: "static", Enabled: true, Servers: []server.MCPServerInfo{{Name: "alpha", URL: "http://a", Transport: "streamable-http"}}},
+		{Name: "toolhive(default)", Kind: "toolhive", Enabled: true, Group: "default", Servers: []server.MCPServerInfo{{Name: "beta", URL: "http://b", Transport: "streamable-http", Group: "default"}}},
 		{Name: "toolhive(staging)", Kind: "toolhive", Enabled: true, Group: "staging"},
 	}
 	engine := agent.NewEngine(agent.Deps{

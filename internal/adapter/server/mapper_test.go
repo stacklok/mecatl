@@ -29,7 +29,6 @@ import (
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/sessiondebug"
 )
 
@@ -1796,7 +1795,7 @@ func TestMapperBackstopNonEventMessages(t *testing.T) {
 	check("McpResourceContents", toProtoMcpResourceContents(mcp.ResourceContents{URI: "u" + badUTF8, MIMEType: "text/plain", Text: "x" + badUTF8, Blob: []byte{0xff}}))
 	check("McpPrompt", toProtoMcpPrompt(mcp.Prompt{Server: "s", Name: "n" + badUTF8, Title: "t" + badUTF8, Description: "d" + badUTF8, Arguments: []mcp.PromptArgument{{Name: "a" + badUTF8, Title: "at" + badUTF8, Description: "ad" + badUTF8}}}))
 	check("McpPromptMessage", toProtoMcpPromptMessage(mcp.PromptMessage{Role: "user" + badUTF8, Text: "x" + badUTF8}))
-	check("McpSource", toProtoMcpSource(source.SourceInfo{Name: "n" + badUTF8, Kind: "k", Group: "g" + badUTF8, Servers: []source.ServerInfo{{Name: "sv" + badUTF8, URL: "u" + badUTF8, Transport: "http", Group: "g" + badUTF8}}, Diagnostics: []string{"d" + badUTF8}}))
+	check("McpSource", toProtoMcpSource(MCPSourceInfo{Name: "n" + badUTF8, Kind: "k", Group: "g" + badUTF8, Servers: []MCPServerInfo{{Name: "sv" + badUTF8, URL: "u" + badUTF8, Transport: "http", Group: "g" + badUTF8}}, Diagnostics: []string{"d" + badUTF8}}))
 	check("Worktree", toProtoScopedWorktrees([]ScopedWorktree{{Selector: "s" + badUTF8, Label: "l" + badUTF8, Branch: "b" + badUTF8, Revision: "h" + badUTF8}})[0])
 	check("SessionSummary", toProtoSessionSummary(SessionSummary{SessionID: "s", State: "idle", ModelID: "m", Title: "t" + badUTF8}))
 	check("TeamMember", toProtoTeamMember(team.Member{Name: "n" + badUTF8, AgentType: "a" + badUTF8}))
