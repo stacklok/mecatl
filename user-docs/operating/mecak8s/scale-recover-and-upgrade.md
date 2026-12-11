@@ -93,6 +93,13 @@ malformed, and mismatched values are rejected. Existing clients may omit it.
 Gateways can use this active-session field for consistent routing, but the
 Kubernetes session lease remains the ownership authority.
 
+A `mecak8s` pod keeps a session's lease for as long as the session stays loaded
+on it, including between turns. Pin each session to the pod that ran its last
+turn, or expect 409 from the other pods until that pod exits or the lease
+expires. Go applications that embed the server package can set
+`server.Config.ReleaseWhenIdle` to release the lease when a run settles. The
+`mecak8s` binary does not set it, and the chart has no value for it.
+
 Outbound model requests also carry `X-Mecatl-Root-Session-ID`. The root field
 stays constant across a main run's subagents, Parallel branches, team members,
 and delegated-model routing, while `X-Mecatl-Session-ID` identifies the active

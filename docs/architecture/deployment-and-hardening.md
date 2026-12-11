@@ -348,7 +348,9 @@ replicas. A replica that cannot acquire the lease refuses with HTTP 409 or gRPC
 session and cancels the run. That is local invalidation, not storage fencing: a storage
 call already in flight may still complete. Handoff is interruptive: the client stream
 drops, the client retries after routing and the lease TTL converge, and the successor
-reloads the session. Lease mechanics are in [observability](observability.md); the Helm
+reloads the session. A replica keeps the lease while the session stays loaded; an
+embedding host can set `server.Config.ReleaseWhenIdle` to release it when a run settles.
+Lease mechanics are in [observability](observability.md); the Helm
 chart creates no gateway or affinity policy.
 
 ## Deployment shapes

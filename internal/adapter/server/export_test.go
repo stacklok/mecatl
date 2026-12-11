@@ -192,3 +192,12 @@ func WatchTerminalForTest(gapped bool, recorded error) error {
 // UnsignedCredentialForTest returns an unsigned JWT naming subject: a
 // credential the holder accepts as naming that agent, which no broker issued.
 var UnsignedCredentialForTest = unsignedTestCredential
+
+// MarkAutoApproveContinuationForTest marks id as having a headless auto-approve
+// continuation pending, as MaybeAutoApprovePlan does, and returns the function
+// that clears the mark. It lets an external test settle a plan run while the
+// continuation is pending without racing the continuation goroutine.
+func (s *Service) MarkAutoApproveContinuationForTest(id session.SessionID) func() {
+	s.markAutoApproveContinuation(id)
+	return func() { s.unmarkAutoApproveContinuation(id) }
+}

@@ -351,6 +351,10 @@ func newLifecycleFixtureWithPolicyTurns(t *testing.T, status session.Authorizati
 	return newLifecycleFixtureConfigured(t, status, attachErr, now, timer, session.ModeDefault, false, policy, turns...)
 }
 
+// lifecycleConfigHook, when set by a test, adjusts the fixture's Config before
+// the Service is built. The tests that set it do not run in parallel.
+var lifecycleConfigHook func(*Config)
+
 func newLifecycleFixtureConfigured(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, timer AuthorizationTimerFactory, mode session.PermissionMode, interactive bool, policy port.PermissionPolicy, turns ...mockllm.Turn) lifecycleFixture {
 	t.Helper()
 	store := memstore.New()
@@ -385,6 +389,9 @@ func newLifecycleFixtureConfigured(t *testing.T, status session.AuthorizationSta
 		builtTools = append(builtTools, names)
 		builtSpecs = append(builtSpecs, specs)
 		return SessionEngineResult{Engine: buildEngine(tools), BuiltForMode: mode, Close: func() error { return nil }}, nil
+	}
+	if lifecycleConfigHook != nil {
+		lifecycleConfigHook(&cfg)
 	}
 	svc, err := NewService(cfg)
 	if err != nil {
