@@ -231,7 +231,7 @@ func (s *Service) resolvePersistedPlanAsk(ctx context.Context, id session.Sessio
 		}
 	}()
 	run, err := s.promoteDetachedRunAdmission(ctx, id, st, stopRun, func() *agent.Run {
-		return engine.ResumeApproval(rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, askID, verdict)
+		return engine.ResumeApproval(s.rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, askID, verdict)
 	})
 	if err != nil {
 		stopRun()

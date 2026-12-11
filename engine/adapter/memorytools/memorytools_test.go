@@ -436,3 +436,12 @@ func TestStaleVersionConflictMessages(t *testing.T) {
 		t.Errorf("user missing message incorrect: %s", userMissingMsg)
 	}
 }
+
+// RememberToolName is the name hosts probe a catalog for, so it must be the name
+// the project-scoped Remember tool registers under.
+func TestRememberToolNameIsTheProjectRememberTool(t *testing.T) {
+	tools := memorytools.ProjectTools(memmemory.New())
+	if got := tools[0].Spec().Name; got != memorytools.RememberToolName {
+		t.Fatalf("first project tool = %q, want %q", got, memorytools.RememberToolName)
+	}
+}
