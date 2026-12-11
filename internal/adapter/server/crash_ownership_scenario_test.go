@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -242,6 +243,19 @@ func (f *crashOwnershipFixture) newService(
 
 func (f *crashOwnershipFixture) startOwnerAndDropStream(t *testing.T) {
 	t.Helper()
+	f.startOwnerRun(t)
+	// Capture the last authoritative in-flight snapshot exactly as a relay-side
+	// persistence point would; the modeled crash happens immediately afterward.
+	f.owner.Persist(context.Background(), f.sessionID)
+	f.waitRedisState(t, session.StateRunning)
+	f.dropOwnerStream(t)
+}
+
+// startOwnerRun creates the owner's session, starts its run with the prompt
+// "owner work", and waits until the owner is inside its first model call. It
+// does not persist anything itself.
+func (f *crashOwnershipFixture) startOwnerRun(t *testing.T) {
+	t.Helper()
 	sess, err := f.owner.CreateSessionWithProvider(context.Background(), session.ModeDefault, session.Limits{}, server.ProviderSelector{ProviderID: "modeled", ModelID: "blocked"})
 	if err != nil {
 		t.Fatalf("create owner session: %v", err)
@@ -256,11 +270,10 @@ func (f *crashOwnershipFixture) startOwnerAndDropStream(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("owner provider was not entered")
 	}
-	// Capture the last authoritative in-flight snapshot exactly as a relay-side
-	// persistence point would; the modeled crash happens immediately afterward.
-	f.owner.Persist(context.Background(), f.sessionID)
-	f.waitRedisState(t, session.StateRunning)
+}
 
+func (f *crashOwnershipFixture) dropOwnerStream(t *testing.T) {
+	t.Helper()
 	// Model the killed client's stream disappearing: observe only what was already
 	// delivered, then abandon the stream without Cancel, FinishRun, Close, or Release.
 	for {
@@ -817,11 +830,20 @@ func TestSessionAffinityAndHandoff_Scenario7_RehydrateRepairAndContinue(t *testi
 	if run.RunID() == "" || run.RunID() == f.ownerRun.RunID() {
 		t.Fatalf("successor run ID = %q, owner run ID = %q; want a new non-empty run ID", run.RunID(), f.ownerRun.RunID())
 	}
-	if capture.persistedState != session.StateIdle {
-		t.Fatalf("snapshot visible at first successor provider request = %q, want persisted idle repair before continuation", capture.persistedState)
+	// The repair is the first save (asserted below); the engine then saves the
+	// running state with the new prompt as the run starts, so that is what is
+	// visible at the first provider request.
+	if capture.persistedState != session.StateRunning {
+		t.Fatalf("snapshot visible at first successor provider request = %q, want %q written at run start", capture.persistedState, session.StateRunning)
 	}
 	if err := session.ValidateToolPairing(capture.persistedMessages); err != nil {
 		t.Fatalf("snapshot visible at first successor provider request has unpaired tools: %v", err)
+	}
+	if len(capture.persistedMessages) == 0 {
+		t.Fatal("snapshot visible at first successor provider request has no messages, want the continuation prompt")
+	}
+	if last := capture.persistedMessages[len(capture.persistedMessages)-1]; last.Role != session.RoleUser || last.Text != "continue durable work" {
+		t.Fatalf("snapshot visible at first successor provider request ends with %q %q, want the continuation prompt", last.Role, last.Text)
 	}
 	f.assertRepairWasFirstSuccessorSave(t)
 	f.assertRedisSidecarsSurvivedReload(t)
@@ -833,6 +855,54 @@ func TestSessionAffinityAndHandoff_Scenario7_RehydrateRepairAndContinue(t *testi
 	if reloaded.ID != f.sessionID || reloaded.State != session.StateCompleted {
 		t.Fatalf("continued snapshot = id %q state %q, want id %q state %q", reloaded.ID, reloaded.State, f.sessionID, session.StateCompleted)
 	}
+}
+
+// TestCrashInFirstModelCallKeepsPromptAndSuccessorRuns covers a crash before
+// the run made any progress: the owner dies inside its first model call with no
+// Persist from the relay. The stored transcript already holds the interrupted
+// prompt, the successor repairs the running snapshot with Abandon and keeps the
+// prompt, and a new prompt runs on the successor.
+func TestCrashInFirstModelCallKeepsPromptAndSuccessorRuns(t *testing.T) {
+	f := newCrashOwnershipFixture(t)
+	f.startOwnerRun(t)
+
+	stored := f.waitRedisState(t, session.StateRunning)
+	if !crashTranscriptHasUserText(stored.Conversation.Messages, "owner work") {
+		t.Fatalf("stored transcript after the owner entered its first model call has no interrupted prompt: %+v", stored.Conversation.Messages)
+	}
+	f.dropOwnerStream(t)
+	f.assertPreTTLBlocked(t)
+	f.advancePastTTL()
+
+	f.survivorStore.resetSaveObservations()
+	const newPrompt = "new prompt after the crash"
+	f.continueThroughHTTPProvider(t, newPrompt)
+
+	saves := f.survivorStore.saveObservations()
+	if len(saves) == 0 || saves[0].state != session.StateIdle {
+		t.Fatalf("first successor save = %+v, want the Abandon repair (idle) before the new prompt runs", saves)
+	}
+	if !crashTranscriptHasUserText(saves[0].messages, "owner work") {
+		t.Fatalf("repaired snapshot lost the interrupted prompt: %+v", saves[0].messages)
+	}
+	reloaded, err := f.survivorStore.Load(context.Background(), f.sessionID)
+	if err != nil {
+		t.Fatalf("reload continued session: %v", err)
+	}
+	if reloaded.State != session.StateCompleted {
+		t.Fatalf("continued snapshot state = %q, want %q", reloaded.State, session.StateCompleted)
+	}
+	for _, text := range []string{"owner work", newPrompt} {
+		if !crashTranscriptHasUserText(reloaded.Conversation.Messages, text) {
+			t.Fatalf("continued transcript has no user message %q: %+v", text, reloaded.Conversation.Messages)
+		}
+	}
+}
+
+func crashTranscriptHasUserText(messages []session.Message, text string) bool {
+	return slices.ContainsFunc(messages, func(m session.Message) bool {
+		return m.Role == session.RoleUser && m.Text == text
+	})
 }
 
 func TestHandoffEndToEndCorrelation(t *testing.T) {
