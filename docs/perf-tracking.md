@@ -127,6 +127,129 @@ job writes the new file last and retries the push on a non-fast-forward so a
 concurrent dashboard commit can't drop it. The trend dashboards live beside it
 under `dev/bench/`.
 
+## Recovering or accepting a new baseline
+
+In `perf-main`, `allocs gate (post-merge)` runs **before** publishing
+`dev/bench/bench.txt` and `dev/bench/data.js` to `gh-pages`. That ordering is
+deliberate: an accidental regression on `main` fails loudly instead of silently
+ratcheting the baseline forward. The trade-off is that when an intentional
+allocation increase merges, `gh-pages:dev/bench/bench.txt` stays pinned to the
+older baseline, causing every subsequent `Perf gate (PR)` and `Perf trend (main)`
+run to fail until the regression is fixed or the new baseline is explicitly
+accepted.
+
+### When to fix/revert vs. accept a new baseline
+
+- **Fix or revert (default)** when the allocation, token, goroutine, or cache-hit
+  shift is unintended or avoidable. Profile locally with `benchstat` and the
+  [perf-optimization skill](../.claude/skills/perf-optimization/SKILL.md) before
+  deciding whether the cost is irreducible.
+- **Accept a new baseline** only when the added work is deliberate and justified
+  by correctness, durability, or required behavior (for example, saving the
+  session at run start in PR #3205), the delta has been reviewed, and eliminating
+  it would distort the design.
+
+### Recommended: gated `workflow_dispatch` refresh on `main`
+
+[`.github/workflows/perf.yml`](../.github/workflows/perf.yml) provides a gated
+`workflow_dispatch` baseline-refresh path restricted to `refs/heads/main`. Run
+it after verifying the regression on `main` is intentional:
+
+```sh
+gh workflow run perf.yml --ref main \
+  -f accept_baseline=accept \
+  -f reason="PR #<number>: <concise justification>"
+```
+
+How the guard works:
+
+- `perf-main` runs only on `refs/heads/main`; dispatching from a feature branch
+  is ignored.
+- Leaving both inputs empty runs the normal gate-enforcing `perf-main` job
+  (useful for re-driving a transient failure without bypassing any gate).
+- Setting `accept_baseline=accept` requires a non-empty, single-line `reason`
+  (200 characters or fewer). Any other value fails fast before benchmarks run.
+- `allocsgate -accept-regression` still fails closed on unreadable, empty, or
+  corrupt benchmark output, records the full delta table and `reason` in the
+  workflow step summary, and exits `0` so the job publishes.
+- The scenario suites run with `fail-on-alert: false` for that dispatch only, so
+  both microbenchmark (`dev/bench/bench.txt`) and scenario (`dev/bench/data.js`)
+  shifts update together in one audited run, while preserving the dashboard
+  `noindex` directive.
+
+### Manual fallback: update `gh-pages:dev/bench/bench.txt` from a failed run
+
+If you need to publish the exact `bench-new.txt` already captured by a failed
+`Perf trend (main)` run (uploaded via `if: always()` under `perf-main-<run_id>`
+for 14 days):
+
+1. Find the failed run ID on `main` (`gh run list --workflow=perf.yml --branch=main --limit=5`)
+   and download its artifact:
+
+   ```sh
+   run_id=<failed-run-id>
+   dir=.scratch/perf-baseline-$run_id
+   mkdir -p "$dir"
+   gh run download "$run_id" --name "perf-main-$run_id" --dir "$dir"
+   ```
+
+2. Fetch the current `gh-pages` baseline and inspect the exact delta with
+   `allocsgate`. Confirm the file parses cleanly and only the expected benchmarks
+   moved (expect exit `1` listing only the intended regressions, not an empty or
+   corrupt input error):
+
+   ```sh
+   gh api "repos/stacklok/mecatl/contents/dev/bench/bench.txt?ref=gh-pages" \
+     -H "Accept: application/vnd.github.raw" > "$dir/bench-old.txt"
+   go run ./perf/cmd/allocsgate "$dir/bench-old.txt" "$dir/bench-new.txt"
+   ```
+
+3. Update `dev/bench/bench.txt` on `gh-pages` from a temporary clone (keeping
+   your working checkout untouched) and push:
+
+   ```sh
+   tmp=$(mktemp -d)
+   git clone --depth 1 --branch gh-pages "$(git remote get-url origin)" "$tmp"
+   cp "$dir/bench-new.txt" "$tmp/dev/bench/bench.txt"
+   git -C "$tmp" add dev/bench/bench.txt
+   git -C "$tmp" commit -m "perf: accept new allocs baseline from main <short-sha> (#<pr>)"
+   git -C "$tmp" push origin gh-pages
+   rm -rf "$tmp" "$dir"
+   ```
+
+4. Re-run the failed `perf-main` workflow so the post-merge gate passes against
+   the updated baseline and `dev/bench/data.js` catches up:
+
+   ```sh
+   gh run rerun "$run_id" --failed
+   ```
+
+### Intentional shifts in scenario suites (`dev/bench/data.js`)
+
+Unlike `allocs gate`, `github-action-benchmark` commits and pushes the new point
+to `gh-pages:dev/bench/data.js` **before** evaluating `fail-on-alert`. When
+`scenarios (smaller)` (102% threshold) or `scenarios (bigger)` (105% threshold)
+trips on `main`:
+
+- That failing suite has already advanced `dev/bench/data.js` to the new value,
+  so subsequent PRs and later `main` commits (which have different commit SHAs)
+  compare against it for that suite.
+- The failure still aborts the job before later suites and `Publish perf baseline`
+  (`dev/bench/bench.txt`) execute.
+- Re-running the same failed run (`gh run rerun`) will **not** clear a scenario
+  alert: `github-action-benchmark` skips entries with the same commit SHA when
+  picking the previous point, so it compares against the pre-regression commit
+  again and fails again.
+
+To accept an intentional scenario shift and publish the remaining suites plus
+`dev/bench/bench.txt` cleanly, run the gated `workflow_dispatch` baseline refresh
+above (`accept_baseline=accept` with a `reason`). If the scenario regression was
+unintentional, revert or fix the commit on `main`; the next `perf-main` run will
+push the restored numbers to `dev/bench/data.js`.
+
+When a deliberate change materially shifts reference numbers, refresh the dated
+[baseline snapshot](#baseline-snapshot) table in a follow-up PR.
+
 ## Baseline snapshot
 
 A dated reference for reading numbers locally, not the gate's baseline. Allocation,

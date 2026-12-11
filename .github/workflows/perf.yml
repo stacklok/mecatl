@@ -17,12 +17,17 @@
 #                 the whitelisted scenarios' cache_hit_rate (alert at 105%), and an
 #                 ADVISORY render-allocs suite that never fails. It FAILS a
 #                 regressing PR but never writes the trend store.
-#   - `perf-main` (push to main): the same build, then github-action-benchmark with
-#                 `auto-push: true` to update the gh-pages trend dashboard, and a
-#                 re-run of the allocs gate against the just-superseded baseline so a
-#                 regression that slipped through still gets flagged. It also stores
-#                 `bench.txt` on gh-pages so the next PR's allocs gate has a baseline
-#                 to fetch (perf-tracking.md baseline-storage resolution).
+#   - `perf-main` (push to main, or workflow_dispatch on refs/heads/main): the same
+#                 build, then github-action-benchmark with `auto-push: true` to update
+#                 the gh-pages trend dashboard, and a re-run of the allocs gate against
+#                 the just-superseded baseline so a regression that slipped through
+#                 still gets flagged. It also stores `bench.txt` on gh-pages so the
+#                 next PR's allocs gate has a baseline to fetch (perf-tracking.md
+#                 baseline-storage resolution). Manual `workflow_dispatch` on main
+#                 defaults to normal gate enforcement; passing `accept_baseline=accept`
+#                 with a non-empty `reason` explicitly refreshes the gh-pages baseline
+#                 for an intentionally accepted regression while keeping empty/corrupt
+#                 benchmark checks fail-closed.
 # perf-pr runs the three suites in that order; the second and third invocations set
 # `skip-fetch-gh-pages` to reuse the first's gh-pages fetch, because re-fetching is a
 # non-fast-forward against the local ref the first step already advanced — whereas perf-main's `auto-push` keeps local and
@@ -84,6 +89,19 @@ on:
       - 'user-docs/**/*.mdx'
       - 'user-docs/_category_.json'
       - 'user-docs/**/_category_.json'
+  # Manual re-drive or explicitly confirmed baseline refresh on main only.
+  workflow_dispatch:
+    inputs:
+      accept_baseline:
+        description: "Leave empty for a normal perf-main run, or type 'accept' to refresh the gh-pages baseline from main"
+        type: string
+        required: false
+        default: ''
+      reason:
+        description: "Required when accept_baseline is 'accept': why the new baseline is accepted (e.g. PR #3205 +6 allocs/op session save)"
+        type: string
+        required: false
+        default: ''
 
 # Least-privilege default; each job narrows or widens as needed.
 permissions:
@@ -286,7 +304,7 @@ jobs:
 
   perf-main:
     name: Perf trend (main)
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -300,6 +318,51 @@ jobs:
     env:
       HEAD_SHA: ${{ github.sha }}
     steps:
+      - name: Validate workflow_dispatch baseline-refresh inputs
+        id: dispatch-mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ACCEPT_BASELINE: ${{ inputs.accept_baseline }}
+          INPUT_REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          accept_baseline="false"
+          reason=""
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${INPUT_REASON}" =~ [[:cntrl:]] ]]; then
+              echo "::error title=invalid dispatch input::reason must be a single line without control characters."
+              exit 1
+            fi
+            trimmed_reason="$(printf '%s' "${INPUT_REASON}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            case "${INPUT_ACCEPT_BASELINE}" in
+              "")
+                if [[ -n "${trimmed_reason}" ]]; then
+                  echo "::error title=invalid dispatch input::reason was set without accept_baseline=accept; pass accept_baseline=accept to refresh the baseline or clear reason for a normal run."
+                  exit 1
+                fi
+                ;;
+              accept)
+                if [[ -z "${trimmed_reason}" ]]; then
+                  echo "::error title=invalid dispatch input::accept_baseline=accept requires a non-empty reason."
+                  exit 1
+                fi
+                if (( ${#trimmed_reason} > 200 )); then
+                  echo "::error title=invalid dispatch input::reason must be 200 characters or fewer."
+                  exit 1
+                fi
+                accept_baseline="true"
+                reason="${trimmed_reason}"
+                ;;
+              *)
+                echo "::error title=invalid dispatch input::accept_baseline must be empty or literally 'accept'."
+                exit 1
+                ;;
+            esac
+          fi
+          printf 'accept_baseline=%s\n' "${accept_baseline}" >> "$GITHUB_OUTPUT"
+          printf 'reason=%s\n' "${reason}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -349,13 +412,29 @@ jobs:
 
       # Post-merge allocs gate: the merge already happened, but a regression that
       # slipped past PR review must still be loud, so this FAILS the main run.
+      # Under gated workflow_dispatch baseline refresh (`accept_baseline=accept`),
+      # -accept-regression still fails closed on empty/corrupt inputs and records
+      # the full delta table in the step summary, while exiting 0 so the accepted
+      # baseline can publish.
       - name: allocs gate (post-merge)
         shell: bash
+        env:
+          ACCEPT_BASELINE: ${{ steps.dispatch-mode.outputs.accept_baseline }}
+          ACCEPT_REASON: ${{ steps.dispatch-mode.outputs.reason }}
         run: |
           set -o pipefail
-          go run ./perf/cmd/allocsgate bench-old.txt bench-new.txt | tee allocsgate.txt
+          if [[ "$ACCEPT_BASELINE" == "true" ]]; then
+            go run ./perf/cmd/allocsgate -accept-regression bench-old.txt bench-new.txt | tee allocsgate.txt
+          else
+            go run ./perf/cmd/allocsgate bench-old.txt bench-new.txt | tee allocsgate.txt
+          fi
           {
-            echo '## Perf allocs/op gate (post-merge, new main vs previous main)'
+            if [[ "$ACCEPT_BASELINE" == "true" ]]; then
+              echo '## Perf allocs/op gate (baseline accepted via workflow_dispatch)'
+              printf 'Reason: %s\n\n' "$ACCEPT_REASON"
+            else
+              echo '## Perf allocs/op gate (post-merge, new main vs previous main)'
+            fi
             cat allocsgate.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -439,7 +518,7 @@ jobs:
           output-file-path: perf-scenarios-smaller.json
           benchmark-data-dir-path: dev/bench
           alert-threshold: '102%'
-          fail-on-alert: true
+          fail-on-alert: ${{ steps.dispatch-mode.outputs.accept_baseline != 'true' }}
           auto-push: true
           gh-pages-branch: gh-pages
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -452,7 +531,7 @@ jobs:
           output-file-path: perf-scenarios-bigger.json
           benchmark-data-dir-path: dev/bench
           alert-threshold: '105%'
-          fail-on-alert: true
+          fail-on-alert: ${{ steps.dispatch-mode.outputs.accept_baseline != 'true' }}
           auto-push: true
           gh-pages-branch: gh-pages
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -485,6 +564,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACCEPT_BASELINE: ${{ steps.dispatch-mode.outputs.accept_baseline }}
+          ACCEPT_REASON: ${{ steps.dispatch-mode.outputs.reason }}
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -501,7 +582,11 @@ jobs:
             echo "perf baseline and dashboard metadata unchanged; nothing to commit."
             exit 0
           fi
-          git -C "$tmp" commit -m "perf: update dashboard data for ${HEAD_SHA}"
+          commit_msg="perf: update dashboard data for ${HEAD_SHA}"
+          if [[ "$ACCEPT_BASELINE" == "true" ]]; then
+            commit_msg="perf: accept baseline for ${HEAD_SHA}: ${ACCEPT_REASON}"
+          fi
+          git -C "$tmp" commit -m "$commit_msg"
           # Push with a rebase-retry loop: a concurrent gh-pages advance (e.g. the
           # action's own dashboard commit on another run) makes the first push a
           # non-fast-forward; rebase onto the new tip and retry rather than drop it.

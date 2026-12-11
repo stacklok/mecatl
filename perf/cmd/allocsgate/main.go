@@ -17,16 +17,23 @@
 //
 // Usage:
 //
-//	allocsgate <old.txt> <new.txt>
+//	allocsgate [-accept-regression] <old.txt> <new.txt>
 //
 // <old.txt> is the previous-main baseline; it may be ABSENT (first run, before any
 // baseline has been published) — in that case the gate skips green. <new.txt> is
 // this run's bench output and must be non-empty.
+//
+// -accept-regression is for the gated workflow_dispatch baseline-refresh path on
+// main: it still fails closed on unreadable, empty, or corrupt benchmark inputs,
+// prints the full delta table, and reports regressions as a notice (exit 0) so
+// the workflow can publish the intentionally accepted baseline.
 package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -53,20 +60,37 @@ type result struct {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: allocsgate <old.txt> <new.txt>")
-		os.Exit(2)
-	}
-	r := gate(os.Args[1], os.Args[2])
+	r := run(os.Args[1:])
 	if r.summary != "" {
-		fmt.Println(r.summary)
+		if r.exitCode == 2 {
+			fmt.Fprintln(os.Stderr, r.summary)
+		} else {
+			fmt.Println(r.summary)
+		}
 	}
 	os.Exit(r.exitCode)
 }
 
-// gate runs the comparison. oldPath may be missing (first run); newPath must exist
-// and parse to at least one benchmark.
+func run(args []string) result {
+	fs := flag.NewFlagSet("allocsgate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	acceptRegression := fs.Bool("accept-regression", false, "report regressions as a notice and exit 0 while still failing closed on empty/corrupt inputs")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+		return result{exitCode: 2, summary: "usage: allocsgate [-accept-regression] <old.txt> <new.txt>"}
+	}
+	return gateWithOptions(fs.Arg(0), fs.Arg(1), *acceptRegression)
+}
+
+// gate runs the strict regression comparison. oldPath may be missing (first run);
+// newPath must exist and parse to at least one benchmark.
 func gate(oldPath, newPath string) result {
+	return gateWithOptions(oldPath, newPath, false)
+}
+
+// gateWithOptions runs the comparison. When acceptRegression is true, unreadable,
+// empty, or corrupt inputs still fail closed (exit 1), while regressions beyond
+// epsilon are reported as a notice with exit 0.
+func gateWithOptions(oldPath, newPath string, acceptRegression bool) result {
 	newData, err := os.ReadFile(newPath) //nolint:gosec // CI artifact path, not user input
 	if err != nil {
 		return result{exitCode: 1, summary: errLine("could not read new bench output %s: %v", newPath, err)}
@@ -94,7 +118,7 @@ func gate(oldPath, newPath string) result {
 	}
 
 	rows, overlap := compare(oldAllocs, newAllocs)
-	table := renderTable(rows)
+	table := renderTable(rows, acceptRegression)
 
 	if overlap == 0 {
 		// No benchmark name appears in both files — everything was renamed. We
@@ -110,13 +134,21 @@ func gate(oldPath, newPath string) result {
 	}
 	if len(regressions) > 0 {
 		var b strings.Builder
-		fmt.Fprintf(&b, "::error title=allocs/op regression::%d benchmark(s) regressed beyond epsilon (>=1 alloc AND >2%%)\n", len(regressions))
+		if acceptRegression {
+			fmt.Fprintf(&b, "::notice title=allocs/op regression accepted::%d benchmark(s) accepted beyond epsilon (>=1 alloc AND >2%%)\n", len(regressions))
+		} else {
+			fmt.Fprintf(&b, "::error title=allocs/op regression::%d benchmark(s) regressed beyond epsilon (>=1 alloc AND >2%%)\n", len(regressions))
+		}
 		for _, rw := range regressions {
 			fmt.Fprintf(&b, "  %s: %s -> %s allocs/op (+%.1f%%)\n", rw.name, fmtAlloc(rw.old), fmtAlloc(rw.new), rw.pct)
 		}
 		b.WriteString("\n")
 		b.WriteString(table)
-		return result{exitCode: 1, summary: b.String()}
+		exitCode := 1
+		if acceptRegression {
+			exitCode = 0
+		}
+		return result{exitCode: exitCode, summary: b.String()}
 	}
 
 	return result{exitCode: 0, summary: "allocs/op gate: no regression beyond epsilon (>=1 alloc AND >2%).\n\n" + table}
@@ -203,7 +235,7 @@ func compare(oldAllocs, newAllocs map[string]float64) (rows []row, overlap int) 
 	return rows, overlap
 }
 
-func renderTable(rows []row) string {
+func renderTable(rows []row, acceptRegression bool) string {
 	var b strings.Builder
 	b.WriteString("| benchmark | old allocs/op | new allocs/op | Δ% | status |\n")
 	b.WriteString("|---|---:|---:|---:|---|\n")
@@ -215,7 +247,11 @@ func renderTable(rows []row) string {
 			oldCol = fmtAlloc(rw.old)
 			pctCol = fmt.Sprintf("%+.1f%%", rw.pct)
 			if rw.regressed {
-				status = "REGRESSED"
+				if acceptRegression {
+					status = "ACCEPTED"
+				} else {
+					status = "REGRESSED"
+				}
 			}
 		} else {
 			status = "new"
