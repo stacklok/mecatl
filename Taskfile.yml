@@ -565,29 +565,56 @@ tasks:
       - task: test:_suite
         vars: {RACE: '-race'}
 
-  # CI's `test` matrix runs test:race as these shards. The isolated shards run the
-  # RACE_SHARD_* root packages; `rest` runs every other root package, every other
-  # module, and the microvm_dev gates, so together the shards run exactly test:race.
+  # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
+  # test binaries of up to 17 minutes under -race, so their top-level tests are
+  # split into parts; app runs the RACE_SHARD_APP packages; `rest` runs every other
+  # root package, every other module, and the microvm_dev gates. Together the
+  # shards run exactly test:race.
   test:race:shard:
-    desc: Run one CI shard of the race suite (SHARD=dtogen, tui, app, or rest)
+    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, or rest)
     requires:
       vars:
         - name: SHARD
-          enum: [dtogen, tui, app, rest]
+          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, rest]
     cmds:
       - task: 'test:_race-shard-{{.SHARD}}'
 
-  test:_race-shard-dtogen:
+  # TestTaskGenerationAndFreshness alone takes about a third of dtogen under -race.
+  test:_race-shard-dtogen1:
     internal: true
     cmds:
-      - task: test:_race-packages
-        vars: {PACKAGES: '{{.RACE_SHARD_DTOGEN}}'}
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '1', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
 
-  test:_race-shard-tui:
+  test:_race-shard-dtogen2:
     internal: true
     cmds:
-      - task: test:_race-packages
-        vars: {PACKAGES: '{{.RACE_SHARD_TUI}}'}
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '2', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-dtogen3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '3', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-tui1:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '1', PARTS: '3'}
+
+  test:_race-shard-tui2:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '2', PARTS: '3'}
+
+  test:_race-shard-tui3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '3', PARTS: '3'}
 
   test:_race-shard-app:
     internal: true
@@ -613,6 +640,27 @@ tasks:
       vars: [PACKAGES]
     cmds:
       - '{{.RACE_CGO}} go test -mod=readonly -timeout=20m -race {{.PACKAGES}}'
+
+  # Runs part PART of PARTS of one package's top-level tests, examples, and fuzz
+  # seed corpora. With SOLO, part 1 is that one test and the other parts share the
+  # rest. Listing with -race reuses the objects the run itself needs.
+  test:_race-split:
+    internal: true
+    requires:
+      vars: [PACKAGE, PART, PARTS]
+    vars:
+      SOLO: '{{default "" .SOLO}}'
+    cmds:
+      - |
+        set -eu -o pipefail
+        names="$({{.RACE_CGO}} go test -mod=readonly -race -list '.*' {{.PACKAGE}} | grep -E '^(Test|Example|Fuzz)' | awk -v parts={{.PARTS}} -v part={{.PART}} -v solo={{.SOLO | shellQuote}} '
+          solo == "" { if (NR % parts == part % parts) print; next }
+          $0 == solo { found = 1; if (part == 1) print; next }
+          part > 1 && (n++ % (parts - 1)) == part - 2 { print }
+          END { if (solo != "" && !found) exit 1 }')"
+        # An empty -run pattern would run every test of the package.
+        test -n "$names"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race -run "^($(printf '%s\n' "$names" | paste -sd '|' -))$" {{.PACKAGE}}
 
   test:_race-root-rest:
     internal: true

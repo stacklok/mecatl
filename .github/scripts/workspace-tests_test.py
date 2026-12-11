@@ -77,6 +77,9 @@ tagged = "-tags=microvm_dev" in sys.argv
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps({"module": module, "args": sys.argv[1:],
                           "gowork": os.environ.get("GOWORK")}) + "\\n")
+if sys.argv[1] == "test" and "-list" in sys.argv and os.environ.get("TEST_NAMES"):
+    print("\\n".join(os.environ["TEST_NAMES"].split(",")))
+    print("ok  \\tfixture.invalid/root\\t0.01s")
 if sys.argv[1] == "list" and os.environ.get("ROOT_PACKAGES"):
     patterns = [arg for arg in sys.argv[2:] if not arg.startswith("-")]
     root = os.environ["ROOT_PACKAGES"].split(",")
@@ -343,12 +346,23 @@ elif name == "cosign":
             "cmd/mecated", "internal/other", "internal/dtogen", "cmd/mecatui/ui",
             "internal/app", "internal/adapter/server", "internal/identitybroker")]
         self.env["ROOT_PACKAGES"] = ",".join(root_packages)
+        names = ["TestTaskGenerationAndFreshness", "ExampleShape", "FuzzDecode"]
+        names += [f"TestCase{index}" for index in range(7)]
+        self.env["TEST_NAMES"] = ",".join(names + ["BenchmarkSkipped"])
 
         def units(calls):
             tested = []
             for call in (call for call in calls if call["args"][0] == "test"):
                 self.assertIn("-race", call["args"])
-                patterns = [arg for arg in call["args"][1:] if not arg.startswith("-")]
+                if "-list" in call["args"]:
+                    continue
+                selected = names
+                if "-run" in call["args"]:
+                    pattern = re.compile(call["args"][call["args"].index("-run") + 1])
+                    selected = [name for name in names if pattern.search(name)]
+                    self.assertTrue(selected, call)
+                patterns = [arg for arg in call["args"][1:] if not arg.startswith("-")
+                            and arg not in selected and not arg.startswith("^(")]
                 if "-tags=microvm_dev" in call["args"]:
                     tested.append(("tag", tuple(sorted(patterns))))
                 elif call["module"] != ".":
@@ -359,11 +373,12 @@ elif name == "cosign":
                         expanded = (root_packages if pattern == "./..." else
                                     [module_path + pattern[1:]] if pattern.startswith("./")
                                     else [pattern])
-                        tested += [(".", package) for package in expanded]
+                        tested += [(".", package, name)
+                                   for package in expanded for name in selected]
             return sorted(tested)
 
         sharded = []
-        for shard in ("dtogen", "tui", "app", "rest"):
+        for shard in ("dtogen1", "dtogen2", "dtogen3", "tui1", "tui2", "tui3", "app", "rest"):
             calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
             self.assertTrue(calls, shard)
             sharded += calls

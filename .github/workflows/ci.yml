@@ -1209,12 +1209,13 @@ jobs:
     if: ${{ !cancelled() }}
     # One runner ran the whole race suite in 23-31 minutes, because single test
     # binaries (dtogen, the TUI, app) took up to 17 minutes each while competing for
-    # 4 vCPUs. Each shard is `task test:race:shard`; the shards together run exactly
-    # `task test:race` (pinned by workspace-tests_test.py).
+    # 4 vCPUs. Each shard is `task test:race:shard`, which also splits the dtogen and
+    # TUI binaries by test name; the shards together run exactly `task test:race`
+    # (pinned by workspace-tests_test.py).
     strategy:
       fail-fast: false
       matrix:
-        shard: [dtogen, tui, app, rest]
+        shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, rest]
         # TEMPORARY measurement: compare the free x64 and arm64 standard runners.
         # Keep one runner before review.
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
