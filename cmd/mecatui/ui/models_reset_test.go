@@ -475,6 +475,10 @@ func TestModelsResetRestartsWhenReconcileClearedLivePickOnOlderServer(t *testing
 		t.Fatalf("createModelSelection = %+v, want it cleared by the catalog reconcile", m.createModelSelection)
 	}
 
+	// A /clear successor inherits the source session's model, so rebinding to a
+	// new session id must not re-enable the shortcut.
+	m.sessionID = id + "-successor"
+
 	mm, _, _ = m.chooseModel(client.ModelSelection{}, "server default")
 	m = mm.(Model)
 	if m.phase != phaseConnecting {

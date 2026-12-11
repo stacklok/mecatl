@@ -127,11 +127,12 @@ func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
 			return m.resetModelWithCarryover(sel, resetEffort)
 		}
 		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" &&
-			m.selectionReconciledSessionID != m.sessionID {
+			!m.liveSessionKeepsClearedPick {
 			// The session already runs the server default (this run created it
-			// without a model pick, and no catalog reconcile cleared a pick the live
-			// session still runs): a restart would discard the conversation for
-			// nothing, so only persist the cleared pick.
+			// without a model pick, and no catalog reconcile cleared a pick that
+			// the live session or its /clear successor still runs): a restart
+			// would discard the conversation for nothing, so only persist the
+			// cleared pick.
 			m.modelCatalog.active = sel
 			m.pickedThisSession = sel
 			m.deps.WorkspaceDefault = client.ModelSelection{}
@@ -245,6 +246,7 @@ func (m Model) restartOnModel(sel client.ModelSelection) (tea.Model, tea.Cmd, bo
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
 	m.sessionSelectionAdopted = false
+	m.liveSessionKeepsClearedPick = false
 	if sel.ProviderID == "" && sel.ModelID == "" {
 		m.deps.WorkspaceDefault = client.ModelSelection{}
 		m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
@@ -311,6 +313,7 @@ func (m Model) restartOnModelWithCarryover(sel client.ModelSelection) (tea.Model
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
 	m.sessionSelectionAdopted = false
+	m.liveSessionKeepsClearedPick = false
 	if sel.ProviderID == "" && sel.ModelID == "" {
 		m.deps.WorkspaceDefault = client.ModelSelection{}
 		m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
@@ -336,6 +339,7 @@ func (m Model) resetModelWithCarryover(sel client.ModelSelection, resetEffort bo
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
 	m.sessionSelectionAdopted = false
+	m.liveSessionKeepsClearedPick = false
 	m.deps.WorkspaceDefault = client.ModelSelection{}
 	m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 	m.restartedThisRun = true

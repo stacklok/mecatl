@@ -987,6 +987,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = mm.(Model)
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
+		m.liveSessionKeepsClearedPick = false
 		notice := "saved model " + terminaltext.Sanitize(modelSelLabel(msg.rejected)) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"
