@@ -1495,6 +1495,15 @@ message ForkSessionRequest {
   optional string worktree_selector = 4;
   string provider_id = 5;
   string model_id = 6;
+  // reset_model clears the inherited provider_id and model_id overrides back
+  // to the server's configured default. Cannot be combined with provider_id
+  // or model_id. Advertised by the session_model_reset feature.
+  bool reset_model = 7;
+  // reset_reasoning_effort clears the inherited reasoning_effort override
+  // back to unset (inheriting the server/alias/slot default). Cannot be
+  // combined with reasoning_effort. Advertised by the session_model_reset
+  // feature.
+  bool reset_reasoning_effort = 8;
 }
 
 message ForkSessionResponse {
@@ -4211,14 +4220,18 @@ message SetModelRequest {
   // instead of switching provider by accident.
   optional string provider_id = 2;
   // model_id is the new model on the session's provider. Absent keeps the
-  // current model.
+  // current model. "" clears the session's explicit provider/model override
+  // back to the server's configured default (which must be on the session's
+  // own provider; a provider change is refused with INVALID_ARGUMENT and uses
+  // ForkSession with reset_model). Cannot be combined with a non-empty
+  // provider_id. Advertised by the session_model_reset feature.
   optional string model_id = 3;
   // reasoning_effort is the new effort tier, with the same vocabulary and
   // meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current
-  // effort. "" sets it back to unset: the operator's reasoning-effort setting
-  // applies, if there is one. "auto" is a tier of its own that overrides the
-  // operator setting and uses the provider default (no effort is sent), so a
-  // client with an "Auto" choice sends "auto", not "".
+  // effort. "" sets it back to unset: the operator's alias/slot or
+  // reasoning-effort setting applies, if there is one. "auto" is a tier of its
+  // own that overrides the operator setting and uses the provider default (no
+  // effort is sent), so a client with an "Auto" choice sends "auto", not "".
   optional string reasoning_effort = 4;
 }
 

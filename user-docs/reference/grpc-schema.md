@@ -1085,6 +1085,8 @@ ForkSessionRequest names the source session to fork from.
 | `worktree_selector` | `string` | optional |  |  |
 | `provider_id` | `string` |  |  |  |
 | `model_id` | `string` |  |  |  |
+| `reset_model` | `bool` |  |  | reset_model clears the inherited provider_id and model_id overrides back to the server&#39;s configured default. Cannot be combined with provider_id or model_id. Advertised by the session_model_reset feature. |
+| `reset_reasoning_effort` | `bool` |  |  | reset_reasoning_effort clears the inherited reasoning_effort override back to unset (inheriting the server/alias/slot default). Cannot be combined with reasoning_effort. Advertised by the session_model_reset feature. |
 
 
 
@@ -3293,8 +3295,8 @@ At least one of model_id and reasoning_effort must be set.
 |---|---|---|---|---|
 | `session_id` | `string` |  |  | session_id is the session to update. |
 | `provider_id` | `string` | optional |  | provider_id, when set, must equal the session&#39;s provider. It lets a client that picked a (provider_id, model_id) pair from ListModels fail clearly instead of switching provider by accident. |
-| `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. |
-| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort. &#34;&#34; sets it back to unset: the operator&#39;s reasoning-effort setting applies, if there is one. &#34;auto&#34; is a tier of its own that overrides the operator setting and uses the provider default (no effort is sent), so a client with an &#34;Auto&#34; choice sends &#34;auto&#34;, not &#34;&#34;. |
+| `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. &#34;&#34; clears the session&#39;s explicit provider/model override back to the server&#39;s configured default (which must be on the session&#39;s own provider; a provider change is refused with INVALID_ARGUMENT and uses ForkSession with reset_model). Cannot be combined with a non-empty provider_id. Advertised by the session_model_reset feature. |
+| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort. &#34;&#34; sets it back to unset: the operator&#39;s alias/slot or reasoning-effort setting applies, if there is one. &#34;auto&#34; is a tier of its own that overrides the operator setting and uses the provider default (no effort is sent), so a client with an &#34;Auto&#34; choice sends &#34;auto&#34;, not &#34;&#34;. |
 
 
 

@@ -102,3 +102,14 @@ func (s *Adapter) SetModel(ctx context.Context, id string, change client.ModelCh
 func (s *Adapter) ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error) {
 	return s.cl.ForkSession(ctx, srcID, "", reasoningEffort)
 }
+
+// ForkSessionResetEffort forks a session while clearing its inherited reasoning effort.
+func (s *Adapter) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
+	resetter, ok := s.cl.(interface {
+		ForkSessionResetEffort(context.Context, string, string) (string, error)
+	})
+	if !ok {
+		return "", errors.New("session client does not support resetting reasoning effort on fork")
+	}
+	return resetter.ForkSessionResetEffort(ctx, srcID, "")
+}

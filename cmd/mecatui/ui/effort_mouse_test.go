@@ -29,6 +29,9 @@ func TestEffortMouseApplyMatchesKeyboardAndKeepsOffscreenSelection(t *testing.T)
 				m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
 				m.deps.NoAltScreen = false
 				m.resolvedSessionModel.ReasoningEffort = echoedEffort(tier)
+				if tier == effortAuto {
+					m.createModelSelection.ReasoningEffort = effortAuto
+				}
 				choose := tea.KeyPressMsg{Code: tea.KeyEnter}
 				if remap {
 					m.keys = applyKeyOverrides(m.keys, map[string][]string{"Choose": {"a"}, "Close": {"c"}})
@@ -97,7 +100,7 @@ func TestEffortMouseStaleFramesAndGuards(t *testing.T) {
 			case "keyboard":
 				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyDown})
 			case "cursor-only":
-				s.list.SetCursor(3)
+				s.list.SetCursor(4)
 			case "resize":
 				m = applyAll(m, tea.WindowSizeMsg{Width: 80, Height: 30})
 			case "compact":
@@ -199,7 +202,7 @@ func TestEffortMouseFooterGeometryAndIsolation(t *testing.T) {
 			m, _ = clickFrameHit(m, hit, false)
 			row := effortMouseHit(t, m, false, false, "high")
 			m, _ = clickFrameHit(m, row, false)
-			if view.MouseMode != tea.MouseModeNone || s.list.CursorID() != "auto" || m.modal != s {
+			if view.MouseMode != tea.MouseModeNone || s.list.CursorID() != effortDefault || m.modal != s {
 				t.Fatal("no-mouse input acted")
 			}
 		}
@@ -207,7 +210,9 @@ func TestEffortMouseFooterGeometryAndIsolation(t *testing.T) {
 }
 
 func TestEffortMouseDisabledClose(t *testing.T) {
-	m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
+	caps := modelsCaps()
+	caps.SessionModelReset = true
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, caps, client.ModelSelection{})
 	m.deps.NoAltScreen = false
 	m.keys.Close.SetEnabled(false)
 	updated, _ := m.runEffort()

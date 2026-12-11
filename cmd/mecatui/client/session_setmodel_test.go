@@ -34,6 +34,8 @@ func TestSetModelRequestMapsAbsentAndEmptyDistinctly(t *testing.T) {
 		"empty model id is absent":     {change: ModelChange{ProviderID: "openai", ReasoningEffort: &high}, wantProvider: &[]string{"openai"}[0], wantEffort: &high},
 		"empty provider id is absent":  {change: ModelChange{ModelID: "gpt-5-mini", ReasoningEffort: &empty}, wantModel: &[]string{"gpt-5-mini"}[0], wantEffort: &empty},
 		"provider and model both set":  {change: ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, wantProvider: &[]string{"openai"}[0], wantModel: &[]string{"gpt-5-mini"}[0]},
+		"reset model sends empty":      {change: ModelChange{ResetModel: true}, wantModel: &empty},
+		"reset model and effort":       {change: ModelChange{ResetModel: true, ReasoningEffort: &empty}, wantModel: &empty, wantEffort: &empty},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := &sessionCapabilitiesServer{}
@@ -86,6 +88,24 @@ func TestIsAgentBoundRefusal(t *testing.T) {
 	for _, tc := range cases {
 		if got := IsAgentBoundRefusal(tc.err); got != tc.want {
 			t.Errorf("%s: IsAgentBoundRefusal = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIsProviderChangeRefusal(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"provider change refusal", grpcstatus.Error(codes.InvalidArgument, `resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`), true},
+		{"agent-bound refusal", grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "s"`), false},
+		{"wrong code", grpcstatus.Error(codes.FailedPrecondition, "a provider change needs ForkSession"), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range cases {
+		if got := IsProviderChangeRefusal(tc.err); got != tc.want {
+			t.Errorf("%s: IsProviderChangeRefusal = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

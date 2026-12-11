@@ -170,8 +170,11 @@ saving, so a refusal or a failed build saves nothing, and it registers that engi
 the save. Run entry rebuilds any engine whose built selector differs from the stored one,
 which covers a restart, a lease takeover, and a save that failed after the swap. A provider
 change, an agent-bound session, and a model absent from the provider's listed inventory are
-refused; a provider change still uses `ForkSession`. The `session_model_switch` feature
-tells clients to use it and to fork otherwise.
+refused; a provider change still uses `ForkSession`. Empty `model_id` (`""`) clears the
+explicit provider/model override back to the server default on the same provider, and
+`ForkSession` accepts `reset_model` and `reset_reasoning_effort` for cross-provider or
+fork-based resets (`session_model_reset`). The `session_model_switch` feature tells clients
+to use `SetModel` in place and to fork otherwise.
 
 `SetMode` is rejected mid-turn, because changing posture would race permission checks
 already in flight; clients defer it to the next prompt. The exception is a stored session

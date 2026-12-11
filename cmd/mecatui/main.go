@@ -1906,3 +1906,9 @@ func (s *sessionAdapter) SetModel(ctx context.Context, id string, change client.
 func (s *sessionAdapter) ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error) {
 	return s.cl.ForkSession(ctx, srcID, "", reasoningEffort)
 }
+
+// ForkSessionResetEffort forks srcID while clearing its inherited reasoning
+// effort back to unset (server/alias/slot default).
+func (s *sessionAdapter) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
+	return s.cl.ForkSessionResetEffort(ctx, srcID, "")
+}

@@ -273,6 +273,7 @@ describe("session lifecycle", () => {
       sessionId: "session",
     });
     await session.setModel({ reasoningEffort: "" });
+    await session.setModel({ modelId: "" });
     expect(requests).toEqual([
       {
         modelId: "big-model",
@@ -281,6 +282,7 @@ describe("session lifecycle", () => {
         sessionId: "session",
       },
       { modelId: undefined, providerId: undefined, reasoningEffort: "", sessionId: "session" },
+      { modelId: "", providerId: undefined, reasoningEffort: undefined, sessionId: "session" },
     ]);
     await client.close();
   });

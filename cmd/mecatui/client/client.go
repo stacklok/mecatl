@@ -571,13 +571,19 @@ func isUpperHex(b byte) bool {
 
 // CreateSessionWithCarryover forks sourceSessionID with model overrides. Server
 // inheritance supplies placement, mode, limits, and any omitted model fields.
+// When both ProviderID and ModelID are empty, ResetModel is set so the fork
+// clears any inherited model override back to the server default.
 func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelection, sourceSessionID string) (string, Capabilities, ResolvedModel, error) {
 	if sourceSessionID == "" {
 		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: source session ID is required")
 	}
-	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), &mecatlv1.ForkSessionRequest{
+	req := &mecatlv1.ForkSessionRequest{
 		SourceSessionId: sourceSessionID, ProviderId: sel.ProviderID, ModelId: sel.ModelID, ReasoningEffort: sel.ReasoningEffort,
-	})
+	}
+	if sel.ProviderID == "" && sel.ModelID == "" {
+		req.ResetModel = true
+	}
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), req)
 	if err != nil {
 		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: %w", err)
 	}
@@ -656,6 +662,21 @@ func (c *Client) ForkSession(ctx context.Context, srcID, title, reasoningEffort 
 		SourceSessionId: srcID,
 		Title:           title,
 		ReasoningEffort: reasoningEffort,
+	})
+	if err != nil {
+		return "", fmt.Errorf("fork session: %w", err)
+	}
+	c.noteOpened(resp.GetSessionId())
+	return resp.GetSessionId(), nil
+}
+
+// ForkSessionResetEffort forks srcID while clearing any inherited reasoning
+// effort override back to unset (server/alias/slot default).
+func (c *Client) ForkSessionResetEffort(ctx context.Context, srcID, title string) (string, error) {
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, srcID)), &mecatlv1.ForkSessionRequest{
+		SourceSessionId:      srcID,
+		Title:                title,
+		ResetReasoningEffort: true,
 	})
 	if err != nil {
 		return "", fmt.Errorf("fork session: %w", err)

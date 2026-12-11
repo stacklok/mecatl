@@ -31,6 +31,7 @@ export const ServerFeature = {
   ServerInfo: "server_info",
   SessionActivityInventory: "session_activity_inventory",
   SessionAgentDefinitions: "session_agent_definitions",
+  SessionModelReset: "session_model_reset",
   SessionModelSwitch: "session_model_switch",
   SessionPermissionModes: "session_permission_modes",
   SkillFiles: "skill_files",

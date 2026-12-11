@@ -29,26 +29,33 @@ const (
 	// modelsNormalChromeWidth distinguishes wrapped help in narrow offers from
 	// ordinary card rendering, which keeps each help line together.
 	modelsNormalChromeWidth = 80
+
+	// serverDefaultRowID is the collision-safe list identity for the synthetic
+	// "Server default" row at the top of /models (real model rows use
+	// aggregateScopedID, which always begins with a numeric length prefix).
+	serverDefaultRowID   = "__server_default__"
+	serverDefaultRowText = "Server default  (use server/alias config)"
 )
 
 // modelsState owns the dynamic /models picker. Durable catalog state remains on Model.
 // While open, requestToken belongs to this surface: it accepts only its own list
 // response so results from earlier picker instances cannot reach the root reducer.
 type modelsState struct {
-	view         modelsView
-	requestToken uint64
-	catalog      modelCatalog
-	provenance   string
-	loading      bool
-	err          error
-	filtered     []client.ModelInfo
-	filter       textinput.Model
-	list         *bounded.List
-	rowBudget    int              // view cache, refreshed from Render geometry
-	hitItems     map[HitID]string // view cache: collision-safe model ID, replaced by every Render frame
-	hitControls  map[HitID]modelsControlHit
-	deps         surfaceDeps
-	intent       surfaceIntent
+	view           modelsView
+	requestToken   uint64
+	catalog        modelCatalog
+	provenance     string
+	loading        bool
+	err            error
+	filtered       []client.ModelInfo
+	includeDefault bool
+	filter         textinput.Model
+	list           *bounded.List
+	rowBudget      int              // view cache, refreshed from Render geometry
+	hitItems       map[HitID]string // view cache: collision-safe model ID, replaced by every Render frame
+	hitControls    map[HitID]modelsControlHit
+	deps           surfaceDeps
+	intent         surfaceIntent
 }
 
 type modelsCatalogIntent struct{ msg client.ModelsMsg }
@@ -79,14 +86,46 @@ type modelsControl struct {
 	selectModel bool
 }
 
+func (s *modelsState) rowCount() int {
+	n := len(s.filtered)
+	if s.includeDefault {
+		n++
+	}
+	return n
+}
+
+func (s *modelsState) isDefaultChosen() bool {
+	return !s.loading && s.err == nil && s.includeDefault && s.listControl().Cursor() == 0
+}
+
+func (s *modelsState) selectedIdentity() string {
+	if s.isDefaultChosen() {
+		return serverDefaultRowID
+	}
+	if chosen, ok := s.chosen(); ok {
+		return modelIdentity(chosen)
+	}
+	return ""
+}
+
 func (s *modelsState) canSelect() bool {
+	if !s.deps.keys.Choose.Enabled() {
+		return false
+	}
+	if s.isDefaultChosen() {
+		return true
+	}
 	_, ok := s.chosen()
-	return ok && s.deps.keys.Choose.Enabled()
+	return ok
 }
 
 func (s *modelsState) selectModel() bool {
 	if s.rowBudget == 0 || !s.canSelect() || s.intent != nil {
 		return false
+	}
+	if s.isDefaultChosen() {
+		s.intent = modelsSelectIntent{selection: client.ModelSelection{}, label: "server default"}
+		return true
 	}
 	chosen, _ := s.chosen()
 	s.intent = modelsSelectIntent{client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}, modelLabel(chosen)}
@@ -110,8 +149,12 @@ func (s *modelsState) footerControls(width int) ([]string, []modelsControl) {
 	if s.filter.Value() != "" {
 		back = "Clear filter"
 	}
+	primary := "Use model"
+	if s.isDefaultChosen() {
+		primary = "Reset"
+	}
 	lines, rendered := renderFooterControls(s.deps.theme, width, []footerControlSpec{
-		{hint: s.deps.marks.choose, label: "Use model", enabled: s.canSelect()},
+		{hint: s.deps.marks.choose, label: primary, enabled: s.canSelect()},
 		{hint: s.deps.marks.closeOnly, label: back, enabled: s.deps.keys.Close.Enabled()},
 	})
 	controls := make([]modelsControl, len(rendered))
@@ -127,6 +170,9 @@ func (s *modelsState) modalMaxOuterWidth() int {
 	width := 0
 	for _, line := range append(prefix, suffix...) {
 		width = max(width, ansi.StringWidth(terminaltext.ExpandTabs(line, terminaltext.DefaultTabWidth)))
+	}
+	if len(s.catalog.models) > 0 {
+		width = max(width, 4+ansi.StringWidth(serverDefaultRowText))
 	}
 	for _, model := range s.catalog.models {
 		text := modelRowText(s.catalog.active, s.catalog.globalDefault, s.catalog.configProvenanceProviderIDs, model)
@@ -212,8 +258,7 @@ func (s *modelsState) renderRows(width, height int, prefix, suffix []string, con
 		rect.y0 += len(lines)
 		rect.y1 += len(lines)
 		id := s.deps.hits.allocate()
-		chosen, _ := s.chosen()
-		s.hitControls[id] = modelsControlHit{selectModel: control.selectModel, selected: modelIdentity(chosen), filter: s.filter.Value()}
+		s.hitControls[id] = modelsControlHit{selectModel: control.selectModel, selected: s.selectedIdentity(), filter: s.filter.Value()}
 		regions = append(regions, ClickableRegion{rect: rect, hit: id})
 	}
 	for _, line := range suffix {
@@ -233,8 +278,14 @@ func (s *modelsState) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 	case navigation:
 		s.moveCursor(move)
 	case key.Matches(msg, s.deps.keys.SetGlobalDefault):
-		if chosen, ok := s.chosen(); ok {
-			s.intent = modelsGlobalDefaultIntent{client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}, modelLabel(chosen)}
+		if s.isDefaultChosen() {
+			s.intent = modelsGlobalDefaultIntent{}
+		} else if chosen, ok := s.chosen(); ok {
+			if !s.catalog.globalDefault.IsZero() && s.catalog.globalDefault.Matches(chosen) {
+				s.intent = modelsGlobalDefaultIntent{}
+			} else {
+				s.intent = modelsGlobalDefaultIntent{client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}, modelLabel(chosen)}
+			}
 		}
 	case key.Matches(msg, s.deps.keys.Choose):
 		return nil, true, s.selectModel()
@@ -254,8 +305,7 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 		}
 		if target, current := s.hitControls[hit.ID]; current {
 			s.hitItems, s.hitControls = nil, nil
-			chosen, _ := s.chosen()
-			if s.rowBudget == 0 || target.selected != modelIdentity(chosen) || target.filter != s.filter.Value() {
+			if s.rowBudget == 0 || target.selected != s.selectedIdentity() || target.filter != s.filter.Value() {
 				return nil, true, false
 			}
 			if target.selectModel {
@@ -269,7 +319,7 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 			return nil, true, false
 		}
 		list := s.listControl()
-		list.SetItems(modelsBoundedItems(s.catalog, s.filtered))
+		list.SetItems(modelsBoundedItems(s.catalog, s.filtered, s.includeDefault))
 		list.SelectID(identity)
 		return nil, true, false
 	}
@@ -325,9 +375,10 @@ func (s *modelsState) listControl() *bounded.List {
 func (s *modelsState) syncFilter() {
 	s.hitItems, s.hitControls = nil, nil
 	s.filtered = filterModels(s.catalog.models, s.filter.Value())
+	s.includeDefault = len(s.catalog.models) > 0 && serverDefaultMatchesFilter(s.filter.Value())
 	list := s.listControl()
-	list.SetItems(modelsBoundedItems(s.catalog, s.filtered))
-	if len(s.filtered) > 0 && list.CursorID() == "" {
+	list.SetItems(modelsBoundedItems(s.catalog, s.filtered, s.includeDefault))
+	if s.rowCount() > 0 && list.CursorID() == "" {
 		list.SetCursor(0)
 	}
 }
@@ -336,7 +387,7 @@ func (s *modelsState) syncList(width, height int) {
 	list := s.listControl()
 	hadCursor := list.CursorID() != ""
 	list.SetGeometry(width, height, 3, bounded.Wrap)
-	list.SetItems(modelsBoundedItems(s.catalog, s.filtered))
+	list.SetItems(modelsBoundedItems(s.catalog, s.filtered, s.includeDefault))
 	if !hadCursor {
 		list.SetCursor(0)
 	}
@@ -348,20 +399,21 @@ func (s *modelsState) moveCursor(move bounded.Move) {
 		list.Move(move)
 		return
 	}
+	count := s.rowCount()
 	cursor, delta := list.Cursor(), max(1, list.Height())
 	switch move {
 	case bounded.LineUp:
-		cursor = clampBounded(cursor-1, len(s.filtered))
+		cursor = clampBounded(cursor-1, count)
 	case bounded.LineDown:
-		cursor = clampBounded(cursor+1, len(s.filtered))
+		cursor = clampBounded(cursor+1, count)
 	case bounded.PageUp:
-		cursor = clampBounded(cursor-delta, len(s.filtered))
+		cursor = clampBounded(cursor-delta, count)
 	case bounded.PageDown:
-		cursor = clampBounded(cursor+delta, len(s.filtered))
+		cursor = clampBounded(cursor+delta, count)
 	case bounded.Top:
 		cursor = 0
 	case bounded.End:
-		cursor = clampBounded(len(s.filtered)-1, len(s.filtered))
+		cursor = clampBounded(count-1, count)
 	}
 	list.SetCursor(cursor)
 }
@@ -370,8 +422,30 @@ func modelIdentity(model client.ModelInfo) string {
 	return aggregateScopedID(model.ProviderID, model.ID)
 }
 
-func modelsBoundedItems(catalog modelCatalog, models []client.ModelInfo) []bounded.ListItem {
-	items := make([]bounded.ListItem, 0, len(models))
+func serverDefaultMatchesFilter(q string) bool {
+	if q == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(serverDefaultRowText), strings.ToLower(q))
+}
+
+func modelsBoundedItems(catalog modelCatalog, models []client.ModelInfo, includeDefault bool) []bounded.ListItem {
+	extra := 0
+	if includeDefault {
+		extra = 1
+	}
+	items := make([]bounded.ListItem, 0, len(models)+extra)
+	if includeDefault {
+		cells := [2]string{}
+		if catalog.active.ProviderID == "" && catalog.active.ModelID == "" {
+			cells[0] = "●"
+		}
+		items = append(items, bounded.ListItem{
+			ID:          serverDefaultRowID,
+			Text:        serverDefaultRowText,
+			StatusCells: cells,
+		})
+	}
 	for _, model := range models {
 		items = append(items, bounded.ListItem{
 			ID:          modelIdentity(model),
@@ -391,7 +465,7 @@ func modelsFrameLines(picker modelsState, prov string, width, height int) (prefi
 	prefix = modelsPrefix(picker, prov)
 	if picker.err == nil {
 		statuses := renderProviderStatusLines(picker.catalog.statuses, len(picker.catalog.models) == 0)
-		if !picker.loading && len(picker.catalog.models) > 0 && len(picker.filtered) > 0 && len(statuses) > 0 {
+		if !picker.loading && len(picker.catalog.models) > 0 && picker.rowCount() > 0 && len(statuses) > 0 {
 			// Keep provider remediation visually separate from selectable model rows.
 			suffix = append(suffix, "")
 		}
@@ -407,8 +481,8 @@ func modelsFrameLines(picker modelsState, prov string, width, height int) (prefi
 	}
 	suffix = append(suffix, buttons...)
 	navigation := "type to filter · ↑/↓/" + picker.deps.marks.scrollUp + " move"
-	if !picker.loading && picker.err == nil && len(picker.filtered) > 0 && picker.deps.keys.SetGlobalDefault.Enabled() {
-		navigation += " · " + picker.deps.marks.setGlobalDefault + " set global default"
+	if !picker.loading && picker.err == nil && picker.rowCount() > 0 && picker.deps.keys.SetGlobalDefault.Enabled() {
+		navigation += " · " + picker.deps.marks.setGlobalDefault + " set/clear global default"
 	}
 	help := []string{
 		navigation,
@@ -455,7 +529,7 @@ func modelsPrefix(picker modelsState, prov string) (prefix []string) {
 		}
 		return prefix
 	}
-	if len(picker.filtered) == 0 {
+	if len(picker.filtered) == 0 && !picker.includeDefault {
 		prefix = append(prefix, picker.deps.theme.Style("muted").Render("no models match "+strconv.Quote(picker.filter.Value())))
 	}
 	return prefix
@@ -470,7 +544,13 @@ func boundedDisplayLine(line string, width int) string {
 }
 func (s *modelsState) chosen() (client.ModelInfo, bool) {
 	cursor := s.listControl().Cursor()
-	if s.loading || s.err != nil || cursor < 0 || cursor >= len(s.filtered) {
+	if s.loading || s.err != nil {
+		return client.ModelInfo{}, false
+	}
+	if s.includeDefault {
+		cursor--
+	}
+	if cursor < 0 || cursor >= len(s.filtered) {
 		return client.ModelInfo{}, false
 	}
 	return s.filtered[cursor], true

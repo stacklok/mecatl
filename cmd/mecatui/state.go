@@ -168,25 +168,37 @@ func selectionEntry(sel client.ModelSelection) modelSelectionEntry {
 	}
 }
 
-// Save persists sel as the per-workspace entry (realpath-keyed) ONLY. It deliberately
-// does NOT touch the global default: an unseen/new repo falls back to the server
-// default rather than silently inheriting whatever was last picked elsewhere (which
-// could be an expensive model). A future explicit "set as default" affordance is the
-// only thing that should write Default. It is read-modify-write: it preserves the
-// existing default and every other workspace's entry. A zero (empty/unresolvable)
-// workspace persists nothing. The write is atomic.
+// Save persists sel as the per-workspace entry (realpath-keyed) ONLY. A zero
+// selection clears the per-workspace entry (deleting workspaces[key]) so the
+// workspace reverts to the global or server default without leaving an empty
+// override behind. It deliberately does NOT touch the global default: an
+// unseen/new repo falls back to the server default rather than silently
+// inheriting whatever was last picked elsewhere (which could be an expensive
+// model). SaveGlobalDefault is the only writer of Default. It is
+// read-modify-write: it preserves the existing default and every other
+// workspace's entry. A zero (empty/unresolvable) workspace persists nothing.
+// The write is atomic.
 func (s *selectionStore) Save(workspace string, sel client.ModelSelection) error {
 	if s == nil || s.path == "" {
 		return errors.New("mecatui: no XDG state dir to persist the model selection")
 	}
-	sf, _ := s.read() // a corrupt/absent file ⇒ start fresh (never block a write)
-	sf.Version = stateVersion
-	if sf.Workspaces == nil {
-		sf.Workspaces = make(map[string]modelSelectionEntry)
+	sf, ok := s.read() // a corrupt/absent file ⇒ start fresh (never block a write)
+	if sel.IsZero() && !ok {
+		return nil
 	}
-	entry := selectionEntry(sel)
+	sf.Version = stateVersion
 	if key, err := stateKey(workspace); err == nil {
-		sf.Workspaces[key] = entry
+		if sel.IsZero() {
+			delete(sf.Workspaces, key)
+			if len(sf.Workspaces) == 0 {
+				sf.Workspaces = nil
+			}
+		} else {
+			if sf.Workspaces == nil {
+				sf.Workspaces = make(map[string]modelSelectionEntry)
+			}
+			sf.Workspaces[key] = selectionEntry(sel)
+		}
 	}
 	out, err := yaml.Marshal(sf)
 	if err != nil {
@@ -233,18 +245,21 @@ func (s *selectionStore) LoadGlobalDefault() client.ModelSelection {
 }
 
 // SaveGlobalDefault persists sel as the global `default:` block (the model used by
-// a NEW/unseen workspace that has no per-workspace entry). It is the explicit "set
-// as global default" writer the package header anticipated — the ONLY writer of
-// Default — and is invoked by the picker's ctrl+g. It is read-modify-write: it
-// preserves the existing per-workspace map and the schema version, touching only the
-// default block. The write is atomic (same temp+rename / O_NOFOLLOW discipline as
-// Save). A nil store / unresolved state path returns an error the ui surfaces
+// a NEW/unseen workspace that has no per-workspace entry). A zero selection clears
+// the global default so unseen workspaces revert to the server default. It is the
+// ONLY writer of Default — invoked by the picker's ctrl+g. It is read-modify-write:
+// it preserves the existing per-workspace map and the schema version, touching only
+// the default block. The write is atomic (same temp+rename / O_NOFOLLOW discipline
+// as Save). A nil store / unresolved state path returns an error the ui surfaces
 // fail-soft.
 func (s *selectionStore) SaveGlobalDefault(sel client.ModelSelection) error {
 	if s == nil || s.path == "" {
 		return errors.New("mecatui: no XDG state dir to persist the global default model")
 	}
-	sf, _ := s.read() // a corrupt/absent file ⇒ start fresh (never block a write)
+	sf, ok := s.read() // a corrupt/absent file ⇒ start fresh (never block a write)
+	if sel.IsZero() && !ok {
+		return nil
+	}
 	sf.Version = stateVersion
 	sf.Default = selectionEntry(sel)
 	out, err := yaml.Marshal(sf)

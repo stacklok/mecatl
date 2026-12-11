@@ -11,6 +11,7 @@
 ┃                                                                                                  ┃
 ┃  ✗ list models: catalog unavailable                                                              ┃
 ┃  the model service may be unavailable — check mecated is running (log: $XDG_STATE_HOME/mecatl/m  ┃
+┃  ▶●  Server default  (use server/alias config)                                                   ┃
 ┃                                                                                                  ┃
 ┃  [esc Close]                                                                                     ┃
 ┃  type to filter · ↑/↓/pgup move                                                                  ┃
@@ -18,7 +19,6 @@
 ┃  reason = emits reasoning · set its effort tier with /effort                                     ┃
 ┃                                                                                                  ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-
 
 
 │

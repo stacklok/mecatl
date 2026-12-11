@@ -1,0 +1,282 @@
+package ui
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+
+	"github.com/stacklok/mecatl/cmd/mecatui/client"
+)
+
+func resetCaps() client.Capabilities {
+	caps := inPlaceCaps()
+	caps.SessionModelReset = true
+	return caps
+}
+
+// TestModelsResetToServerDefaultInPlace proves picking "Server default" in
+// /models resets the active session in place via SetModel{ResetModel: true},
+// deletes the workspace override (saves zero), clears WorkspaceDefault
+// provenance, and does NOT persist the server's inherited models.default alias
+// effort as a workspace override.
+func TestModelsResetToServerDefaultInPlace(t *testing.T) {
+	store := &fakeStore{}
+	picked := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), picked)
+	m.deps.WorkspaceDefault = picked
+	m.deps.WorkspaceDefaultSet = true
+	conv := m.deps.Session.(*fakeConv)
+	// Server's models.default alias resolves to openai/gpt-5 with alias effort "high".
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID:               "openai",
+		ModelID:                  "gpt-5",
+		ReasoningEffort:          "high",
+		RequestedReasoningEffort: "high",
+		ContextWindow:            200000,
+	}
+
+	mm, cmd := m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	// Cursor starts at row 0 ("Server default").
+	if !modelsSurface(t, m).isDefaultChosen() {
+		t.Fatal("initial cursor should be on Server default")
+	}
+	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !handled {
+		t.Fatal("enter on Server default should be handled")
+	}
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 1 || !reflect.DeepEqual(conv.setModelCalls[0].change, client.ModelChange{ResetModel: true}) {
+		t.Fatalf("SetModel calls = %+v, want one ResetModel change", conv.setModelCalls)
+	}
+	assertNoSessionCreated(t, conv, 0)
+	// Crucial #3208 invariant: even though the server echoed RequestedReasoningEffort="high"
+	// from models.default's alias effort, the saved selection stays completely zero so
+	// SelectionStore deletes the workspace entry instead of pinning effort="high".
+	if !m.createModelSelection.IsZero() || !m.modelCatalog.active.IsZero() {
+		t.Fatalf("selection after reset = %+v / %+v, want zero", m.createModelSelection, m.modelCatalog.active)
+	}
+	if store.saves != 1 || !store.lastSel.IsZero() {
+		t.Fatalf("store saves=%d lastSel=%+v, want 1 zero save (clear workspace)", store.saves, store.lastSel)
+	}
+	if m.deps.WorkspaceDefaultSet {
+		t.Fatal("WorkspaceDefaultSet must be cleared after reset")
+	}
+	if m.resolvedSessionModel.ModelID != "gpt-5" || m.resolvedSessionModel.ReasoningEffort != "high" {
+		t.Fatalf("resolvedSessionModel = %+v, want openai/gpt-5 at high", m.resolvedSessionModel)
+	}
+	if prov := m.modelProvenanceLine(); !strings.Contains(prov, "server default") {
+		t.Fatalf("provenance = %q, want server default", prov)
+	}
+}
+
+// TestModelsResetToServerDefaultCrossProviderFallsBackToFork proves that when
+// SetModel refuses a reset because the session is on a different provider than
+// the server default, mecatui transparently falls back to ForkSession
+// (CreateSessionWithCarryover with empty provider/model -> reset_model: true).
+func TestModelsResetToServerDefaultCrossProviderFallsBackToFork(t *testing.T) {
+	loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+	m, conv := newModelSwitchHandoff(t, loader)
+	loader.conv = conv
+	m.caps = resetCaps()
+	m.createModelSelection = client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus"}
+	m.modelCatalog.active = m.createModelSelection
+	conv.setModelErr = grpcstatus.Error(codes.InvalidArgument,
+		`resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`)
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	m = mm.(Model)
+	// First command is switchInPlace (SetModel), whose provider-change refusal triggers
+	// the fork fallback returning the carryover batch.
+	batch := runCmd(cmd).(tea.BatchMsg)
+	mm, fallbackCmd := m.Update(runCmd(batch[0]))
+	m = feedModelSwitchBusiness(t, mm.(Model), fallbackCmd)
+
+	if len(conv.setModelCalls) != 1 || !conv.setModelCalls[0].change.ResetModel {
+		t.Fatalf("SetModel calls = %+v, want one ResetModel attempt before fork fallback", conv.setModelCalls)
+	}
+	if conv.carryoverCalls() != 1 || m.sessionID != "sess-test-0002" {
+		t.Fatalf("carryovers=%d session=%q, want 1 carryover to sess-test-0002", conv.carryoverCalls(), m.sessionID)
+	}
+	if !conv.createdSel.IsZero() || !m.createModelSelection.IsZero() {
+		t.Fatalf("carryover sel=%+v createModelSelection=%+v, want zero", conv.createdSel, m.createModelSelection)
+	}
+	if strings.Contains(stripANSIstr(m.statusMsg), "could not switch") {
+		t.Fatalf("provider-change refusal should fall back, not error: %q", stripANSIstr(m.statusMsg))
+	}
+}
+
+// TestModelsResetToServerDefaultOlderServerRestarts proves that on an older
+// server without session_model_reset, resetting to Server default restarts onto
+// a fresh session with the zero selector instead of sending an unsupported
+// SetModel(model_id: "") or ForkSession(reset_model: true).
+func TestModelsResetToServerDefaultOlderServerRestarts(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, inPlaceCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"})
+	conv := m.deps.Session.(*fakeConv)
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 0 {
+		t.Fatalf("SetModel called without session_model_reset: %+v", conv.setModelCalls)
+	}
+	if conv.carryoverCalls() != 0 || conv.createCount != 1 {
+		t.Fatalf("carryovers=%d creates=%d, want 0/1 plain create on older server", conv.carryoverCalls(), conv.createCount)
+	}
+	if !conv.createdSel.IsZero() || !store.lastSel.IsZero() {
+		t.Fatalf("createdSel=%+v saved=%+v, want zero", conv.createdSel, store.lastSel)
+	}
+}
+
+// TestModelsClearGlobalDefaultViaCtrlG proves both ways to clear a persisted
+// global default in /models: pressing ctrl+g on "Server default" and pressing
+// ctrl+g again on the already-starred model row.
+func TestModelsClearGlobalDefaultViaCtrlG(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		downs int
+	}{
+		{"ctrl+g on Server default row", 0},
+		{"ctrl+g toggles already-starred model row", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{}
+			gd := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+			m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{})
+			m.modelCatalog.globalDefault = gd
+			m.deps.GlobalDefault = gd
+
+			mm, cmd := m.runModels()
+			m = feedCmd(t, mm.(Model), cmd)
+			for range tc.downs {
+				m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+			}
+			mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+			m = feedCmd(t, mm.(Model), cmd)
+
+			if !m.modelCatalog.globalDefault.IsZero() || !m.deps.GlobalDefault.IsZero() {
+				t.Fatalf("globalDefault not cleared: catalog=%+v deps=%+v", m.modelCatalog.globalDefault, m.deps.GlobalDefault)
+			}
+			if store.globalSaves != 1 || !store.lastGlobalSel.IsZero() {
+				t.Fatalf("store globalSaves=%d lastGlobalSel=%+v, want 1 zero save", store.globalSaves, store.lastGlobalSel)
+			}
+			if !strings.Contains(stripANSIstr(m.statusMsg), "global default cleared") {
+				t.Fatalf("status = %q, want 'global default cleared'", stripANSIstr(m.statusMsg))
+			}
+			if strings.Contains(stripANSIstr(m.View().Content), "★ openrouter") {
+				t.Fatalf("★ marker remained on model row after clearing global default:\n%s", stripANSIstr(m.View().Content))
+			}
+		})
+	}
+}
+
+// TestEffortDefaultVsAutoDistinctlyClearsOrPins proves the core #3208 /effort
+// distinction:
+//   - "auto" sends "auto" (pinning provider default), marks ● on auto on reopen,
+//     and keeps model unpinned when no /models override exists.
+//   - "default" sends "" (unset), clears the persisted override even when the
+//     server's SetModel response echoes an inherited alias/slot effort ("high"),
+//     and restores ● on the server's effective tier without saving "high".
+func TestEffortDefaultVsAutoDistinctlyClearsOrPins(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+
+	// (1) Pick "auto" (index 1): pins "auto" without pinning provider/model.
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
+	mm, _ := m.runEffort()
+	m = pressEffortKey(t, mm.(Model), tea.KeyPressMsg{Code: tea.KeyDown})
+	if got := m.modal.(*effortState).list.CursorID(); got != effortAuto {
+		t.Fatalf("cursor = %q, want %q", got, effortAuto)
+	}
+	mm, cmd, _ := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 1 || conv.setModelCalls[0].change.ReasoningEffort == nil || *conv.setModelCalls[0].change.ReasoningEffort != "auto" {
+		t.Fatalf("SetModel(auto) calls = %+v, want pointer to \"auto\"", conv.setModelCalls)
+	}
+	wantAuto := client.ModelSelection{ReasoningEffort: "auto"}
+	if m.createModelSelection != wantAuto || store.lastSel != wantAuto {
+		t.Fatalf("auto selection = %+v / saved %+v, want %+v (no model pinned)", m.createModelSelection, store.lastSel, wantAuto)
+	}
+
+	// Reopening /effort shows ● on "auto" (NOT on "default").
+	mm, _ = m.runEffort()
+	m = mm.(Model)
+	if got := m.modal.(*effortState).list.CursorID(); got != effortAuto {
+		t.Fatalf("reopened cursor after auto = %q, want %q", got, effortAuto)
+	}
+
+	// (2) Move up to "default" (index 0) and press Enter: sends "", server returns
+	// inherited alias/slot effort "high", yet saved selection stays zero (clears workspace).
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID:               "openai",
+		ModelID:                  "gpt-5",
+		ReasoningEffort:          "high",
+		RequestedReasoningEffort: "high",
+	}
+	m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
+	if got := m.modal.(*effortState).list.CursorID(); got != effortDefault {
+		t.Fatalf("cursor = %q, want %q", got, effortDefault)
+	}
+	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 2 || conv.setModelCalls[1].change.ReasoningEffort == nil || *conv.setModelCalls[1].change.ReasoningEffort != "" {
+		t.Fatalf("SetModel(default) calls = %+v, want second call with pointer to \"\"", conv.setModelCalls)
+	}
+	if !m.createModelSelection.IsZero() || !store.lastSel.IsZero() {
+		t.Fatalf("selection after default = %+v / saved %+v, want zero (alias effort must not be persisted)", m.createModelSelection, store.lastSel)
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "high" {
+		t.Fatalf("resolved effort = %q, want inherited alias high", m.resolvedSessionModel.ReasoningEffort)
+	}
+}
+
+// TestEffortPreservesExplicitModelPickWhenClearingEffort proves that when the
+// user previously picked an explicit model via /models, clearing effort back to
+// "default" preserves their explicit model selection while clearing effort.
+func TestEffortPreservesExplicitModelPickWhenClearingEffort(t *testing.T) {
+	store := &fakeStore{}
+	picked := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "low"}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), picked)
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini"}
+
+	mm, cmd, _ := m.switchEffort(m.effortSelection(""))
+	m = feedCmd(t, mm.(Model), cmd)
+
+	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	if m.createModelSelection != want || store.lastSel != want {
+		t.Fatalf("selection = %+v / saved %+v, want %+v (explicit model kept, effort cleared)", m.createModelSelection, store.lastSel, want)
+	}
+}
+
+// TestEffortDefaultOnOlderServerClearsPersistedHonestly proves that on an older
+// server with neither session_model_switch nor session_model_reset, picking
+// "default" clears the saved override without calling ForkSession (which would
+// silently inherit the old effort on that server).
+func TestEffortDefaultOnOlderServerClearsPersistedHonestly(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{ReasoningEffort: "auto"})
+	conv := m.deps.Session.(*fakeConv)
+
+	mm, cmd, _ := m.switchEffort(m.effortSelection(""))
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if conv.forkCount != 0 || len(conv.setModelCalls) != 0 {
+		t.Fatalf("older server should neither fork (%d) nor SetModel (%d)", conv.forkCount, len(conv.setModelCalls))
+	}
+	if !m.createModelSelection.IsZero() || !store.lastSel.IsZero() {
+		t.Fatalf("selection=%+v saved=%+v, want zero", m.createModelSelection, store.lastSel)
+	}
+	if !strings.Contains(stripANSIstr(m.statusMsg), "saved effort override cleared") {
+		t.Fatalf("status = %q, want honest notice about clearing saved override", stripANSIstr(m.statusMsg))
+	}
+}

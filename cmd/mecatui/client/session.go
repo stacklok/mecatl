@@ -149,11 +149,14 @@ func (c *Client) SetMode(ctx context.Context, id, mode string) (string, error) {
 }
 
 // ModelChange is an in-place model and/or reasoning-effort change for SetModel.
-// An empty ProviderID or ModelID keeps the session's own; a nil ReasoningEffort
-// keeps its effort, and a pointer to "" sets it back to unset.
+// An empty ProviderID or ModelID keeps the session's own unless ResetModel is
+// true, which sends model_id: "" to clear the explicit provider/model override
+// back to the server default on the session's own provider. A nil
+// ReasoningEffort keeps its effort, and a pointer to "" sets it back to unset.
 type ModelChange struct {
 	ProviderID      string
 	ModelID         string
+	ResetModel      bool
 	ReasoningEffort *string
 }
 
@@ -163,11 +166,16 @@ type ModelChange struct {
 // Capabilities.SessionModelSwitch first: an older server does not have the RPC.
 func (c *Client) SetModel(ctx context.Context, id string, change ModelChange) (SessionSnapshot, error) {
 	req := &mecatlv1.SetModelRequest{SessionId: id, ReasoningEffort: change.ReasoningEffort}
-	if change.ProviderID != "" {
-		req.ProviderId = &change.ProviderID
-	}
-	if change.ModelID != "" {
-		req.ModelId = &change.ModelID
+	if change.ResetModel {
+		empty := ""
+		req.ModelId = &empty
+	} else {
+		if change.ProviderID != "" {
+			req.ProviderId = &change.ProviderID
+		}
+		if change.ModelID != "" {
+			req.ModelId = &change.ModelID
+		}
 	}
 	resp, err := c.svc.SetModel(withSessionAffinity(ctx, id), req)
 	if err != nil {
@@ -188,6 +196,19 @@ func IsAgentBoundRefusal(err error) bool {
 	}
 	st := se.GRPCStatus()
 	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "model is fixed for an agent-bound session")
+}
+
+// IsProviderChangeRefusal reports whether err is the server refusing SetModel
+// because the requested change (such as resetting back to a server default on
+// another provider) would change the session's provider and therefore needs
+// ForkSession.
+func IsProviderChangeRefusal(err error) bool {
+	var se interface{ GRPCStatus() *grpcstatus.Status }
+	if !errors.As(err, &se) {
+		return false
+	}
+	st := se.GRPCStatus()
+	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "a provider change needs ForkSession")
 }
 
 // ServerErrorText is the server's reason for a failed call, without the

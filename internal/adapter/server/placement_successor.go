@@ -21,12 +21,14 @@ type SuccessorPlacement struct {
 // ForkSuccessorRequest is the additive internal successor shape used before
 // the public contract cutover.
 type ForkSuccessorRequest struct {
-	Source          session.SessionID
-	Placement       SuccessorPlacement
-	Title           string
-	ProviderID      string
-	ModelID         string
-	ReasoningEffort string
+	Source               session.SessionID
+	Placement            SuccessorPlacement
+	Title                string
+	ProviderID           string
+	ModelID              string
+	ReasoningEffort      string
+	ResetModel           bool
+	ResetReasoningEffort bool
 }
 
 // ClearSessionSuccessor cancels any exact source lifecycle, waits for its relay
@@ -517,17 +519,30 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 }
 
 func successorProviderSelector(source *session.Session, req ForkSuccessorRequest) (ProviderSelector, error) {
+	if req.ResetModel && (req.ProviderID != "" || req.ModelID != "") {
+		return ProviderSelector{}, fmt.Errorf("%w: reset_model cannot be combined with provider_id or model_id", ErrInvalidArgument)
+	}
+	if req.ResetReasoningEffort && req.ReasoningEffort != "" {
+		return ProviderSelector{}, fmt.Errorf("%w: reset_reasoning_effort cannot be combined with reasoning_effort", ErrInvalidArgument)
+	}
 	selector := storedProviderSelector(source)
-	if req.ProviderID != "" {
-		selector.ProviderID = req.ProviderID
-	}
-	if req.ModelID != "" {
-		if req.ProviderID == "" {
-			return ProviderSelector{}, fmt.Errorf("%w: model_id requires provider_id", ErrInvalidArgument)
+	if req.ResetModel {
+		selector.ProviderID = ""
+		selector.ModelID = ""
+	} else {
+		if req.ProviderID != "" {
+			selector.ProviderID = req.ProviderID
 		}
-		selector.ModelID = req.ModelID
+		if req.ModelID != "" {
+			if req.ProviderID == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: model_id requires provider_id", ErrInvalidArgument)
+			}
+			selector.ModelID = req.ModelID
+		}
 	}
-	if req.ReasoningEffort != "" {
+	if req.ResetReasoningEffort {
+		selector.ReasoningEffort = ""
+	} else if req.ReasoningEffort != "" {
 		selector.ReasoningEffort = req.ReasoningEffort
 	}
 	return selector, nil

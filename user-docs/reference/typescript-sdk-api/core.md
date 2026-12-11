@@ -2221,6 +2221,22 @@ Requested reasoning-effort tier for the forked session.
 reasoningEffort?: string;
 ```
 
+<Heading as="h4" id="api-forksessionoptions-resetmodel-propertysignature"><code>ForkSessionOptions.resetModel</code></Heading>
+
+Clear inherited provider/model overrides back to the server default.
+
+```ts
+resetModel?: boolean;
+```
+
+<Heading as="h4" id="api-forksessionoptions-resetreasoningeffort-propertysignature"><code>ForkSessionOptions.resetReasoningEffort</code></Heading>
+
+Clear inherited reasoning-effort override back to unset (server/alias default).
+
+```ts
+resetReasoningEffort?: boolean;
+```
+
 <Heading as="h4" id="api-forksessionoptions-title-propertysignature"><code>ForkSessionOptions.title</code></Heading>
 
 Human-readable title for the forked session.
@@ -5771,7 +5787,7 @@ export interface SetModelOptions
 
 <Heading as="h4" id="api-setmodeloptions-modelid-propertysignature"><code>SetModelOptions.modelId</code></Heading>
 
-New model on the session's own provider. A model of another provider is not a valid change here: fork the session with `client.sessions.fork` instead.
+New model on the session's own provider, or `""` to reset the explicit provider/model override back to the server's configured default on the same provider (advertised by `ServerFeature.SessionModelReset`). A provider change is not supported here: fork the session with `client.sessions.fork` instead.
 
 ```ts
 modelId?: string;
@@ -5779,7 +5795,7 @@ modelId?: string;
 
 <Heading as="h4" id="api-setmodeloptions-providerid-propertysignature"><code>SetModelOptions.providerId</code></Heading>
 
-The session's provider, when a client that picked a provider and model pair wants a different provider to fail instead of being switched to by accident.
+The session's provider, when a client that picked a provider and model pair wants a different provider to fail instead of being switched to by accident. Must not be non-empty when `modelId` is `""`.
 
 ```ts
 providerId?: string;
@@ -5787,7 +5803,7 @@ providerId?: string;
 
 <Heading as="h4" id="api-setmodeloptions-reasoningeffort-propertysignature"><code>SetModelOptions.reasoningEffort</code></Heading>
 
-New reasoning-effort tier, with the vocabulary of `CreateSessionOptions.reasoningEffort`. `""` clears it to unset, so the operator's reasoning-effort setting applies if there is one. `"auto"` is a tier of its own that overrides the operator setting and uses the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
+New reasoning-effort tier, with the vocabulary of `CreateSessionOptions.reasoningEffort`. `""` clears it to unset, so the operator's alias/slot or reasoning-effort setting applies if there is one. `"auto"` is a tier of its own that overrides the operator setting and uses the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
 
 ```ts
 reasoningEffort?: string;
@@ -7614,6 +7630,7 @@ ServerFeature: {
     readonly ServerInfo: "server_info";
     readonly SessionActivityInventory: "session_activity_inventory";
     readonly SessionAgentDefinitions: "session_agent_definitions";
+    readonly SessionModelReset: "session_model_reset";
     readonly SessionModelSwitch: "session_model_switch";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";

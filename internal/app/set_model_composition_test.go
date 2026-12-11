@@ -122,4 +122,76 @@ func TestSetModelDefaultProviderSessionPinsAndSurvivesRestart(t *testing.T) {
 	}
 }
 
+// TestSetModelResetRestoresDefaultAndPlanAliasEffort proves both #3208 impacts
+// through the real composition:
+//  1. Clearing an explicit (provider_id, model_id) pick via SetModel{ModelID: ""}
+//     restores models.default's alias effort — even when the explicit pick named
+//     the same model as models.default — and survives restart.
+//  2. Clearing a pinned "auto" effort via SetModel{ReasoningEffort: ""} restores
+//     models.slots.plan's alias effort in plan mode.
+func TestSetModelResetRestoresDefaultAndPlanAliasEffort(t *testing.T) {
+	ctx := context.Background()
+	storeDir, workspace := t.TempDir(), t.TempDir()
+	tune := func(cfg *Config) {
+		cfg.StoreDir, cfg.Workspace = storeDir, workspace
+		cfg.DefaultModel = "main"
+		cfg.ModelAliasTargets = ModelAliases{
+			"main": {ProviderID: "gateway", Model: "gw-reasoner", Effort: "medium"},
+			"plan": {ProviderID: "gateway", Model: "gw-reasoner-2", Effort: "high"},
+		}
+		cfg.ModelSlots = map[string]string{slotPlan: "plan"}
+	}
+	built, upstream := effortGatewayBuild(t, "openai-responses", "gw-reasoner", switchableGatewayListing, tune)
+
+	// (1) Explicit pick naming the same model as models.default drops default alias effort.
+	sess, err := built.Service.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "gateway", ModelID: "gw-reasoner"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	if got := switchedTurn(t, built, upstream, sess.ID); got != (effortCall{model: "gw-reasoner", effort: ""}) {
+		t.Fatalf("explicit pick turn = %+v, want gw-reasoner at Auto (no alias effort)", got)
+	}
+
+	// Reset model to server default in place: models.default's medium effort returns.
+	if _, err := built.Service.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("")}); err != nil {
+		t.Fatalf("SetModel(reset model): %v", err)
+	}
+	if rm := built.Service.ResolvedModel(sess.ID); rm.ModelID != "gw-reasoner" || rm.ReasoningEffort != "medium" {
+		t.Fatalf("ResolvedModel after model reset = %+v, want gw-reasoner at medium", rm)
+	}
+	if got := switchedTurn(t, built, upstream, sess.ID); got != (effortCall{model: "gw-reasoner", effort: "medium"}) {
+		t.Fatalf("post-reset turn = %+v, want gw-reasoner at medium (models.default alias effort)", got)
+	}
+
+	// (2) In plan mode, pinning "auto" overrides models.slots.plan's high effort,
+	// and clearing effort to "" restores plan's high effort.
+	planSess, err := built.Service.CreateSession(ctx, session.ModePlan, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession(plan): %v", err)
+	}
+	if got := switchedTurn(t, built, upstream, planSess.ID); got != (effortCall{model: "gw-reasoner-2", effort: "high"}) {
+		t.Fatalf("plan default turn = %+v, want gw-reasoner-2 at high", got)
+	}
+	if _, err := built.Service.SetModel(ctx, planSess.ID, server.ModelSwitch{ReasoningEffort: strp("auto")}); err != nil {
+		t.Fatalf("SetModel(auto): %v", err)
+	}
+	if got := switchedTurn(t, built, upstream, planSess.ID); got != (effortCall{model: "gw-reasoner-2", effort: ""}) {
+		t.Fatalf("plan pinned-auto turn = %+v, want gw-reasoner-2 at Auto", got)
+	}
+	if _, err := built.Service.SetModel(ctx, planSess.ID, server.ModelSwitch{ReasoningEffort: strp("")}); err != nil {
+		t.Fatalf("SetModel(clear effort): %v", err)
+	}
+	if got := switchedTurn(t, built, upstream, planSess.ID); got != (effortCall{model: "gw-reasoner-2", effort: "high"}) {
+		t.Fatalf("plan cleared-effort turn = %+v, want gw-reasoner-2 at high (models.slots.plan alias effort)", got)
+	}
+
+	// Restart persistence: the reset ordinary session still runs at models.default's medium effort.
+	built.Close()
+	restarted, upstream2 := effortGatewayBuild(t, "openai-responses", "gw-reasoner", switchableGatewayListing, tune)
+	if got := switchedTurn(t, restarted, upstream2, sess.ID); got != (effortCall{model: "gw-reasoner", effort: "medium"}) {
+		t.Fatalf("post-restart reset turn = %+v, want gw-reasoner at medium", got)
+	}
+}
+
 func strp(s string) *string { return &s }

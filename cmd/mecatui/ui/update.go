@@ -762,17 +762,27 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		// A /models pick sends no effort, so the server keeps the session's current one.
-		// The selection that seeds the next session and the saved workspace pick keep it
-		// too, or a later session in this workspace would silently drop back to the default.
+		// An ordinary /models pick sends no effort, so the server keeps the session's
+		// current one. Preserve an explicit client override (or the post-switch
+		// snapshot's effort when resuming a session with one), but NEVER overwrite
+		// an explicit /effort clear or a model-default reset (whose snapshot may
+		// carry an inherited models.default alias effort).
 		sel := msg.sel
-		if sel.ReasoningEffort == "" {
-			sel.ReasoningEffort = keptReasoningEffort(m.resolvedSessionModel, msg.snapshot.ResolvedModel)
+		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
+			if m.createModelSelection.ReasoningEffort != "" {
+				sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
+			} else {
+				sel.ReasoningEffort = msg.snapshot.ResolvedModel.RequestedReasoningEffort
+			}
 		}
 		m.resolvedEpoch++
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
 		m.pickedThisSession = sel
+		if msg.resetModel || sel.IsZero() {
+			m.deps.WorkspaceDefault = client.ModelSelection{}
+			m.deps.WorkspaceDefaultSet = false
+		}
 		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
 			// Applied verbatim, not merged: an effort switch keeps the model and
@@ -788,7 +798,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		if msg.fallback != nil && client.IsAgentBoundRefusal(msg.err) {
+		if msg.fallback != nil && (client.IsAgentBoundRefusal(msg.err) || client.IsProviderChangeRefusal(msg.err)) {
 			m.statusMsg = ""
 			return msg.fallback(m)
 		}
@@ -1214,15 +1224,6 @@ func withSessionCapabilities(current, session client.Capabilities) client.Capabi
 	current.Execution = session.Execution
 	current.SessionMediaPresent = true
 	return current
-}
-
-// keptReasoningEffort is the effort requested for the session after a switch that
-// sent none: the one in the server's snapshot, else the one the session had.
-func keptReasoningEffort(before, after client.ResolvedModel) string {
-	if after.RequestedReasoningEffort != "" {
-		return after.RequestedReasoningEffort
-	}
-	return before.RequestedReasoningEffort
 }
 
 // zeroCapabilities treats an empty execution list like the zero value.
@@ -2646,6 +2647,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		m = mm.(Model)
 		if surface, ok := m.modal.(*modelsState); ok {
 			surface.catalog.globalDefault = m.modelCatalog.globalDefault
+			surface.provenance = m.modelProvenanceLine()
 		}
 		return m, cmd, true, false
 	default:

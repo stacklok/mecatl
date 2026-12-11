@@ -23,28 +23,34 @@ import (
 // itself. Like /models it renders purely from client state (no proto in ui) and is
 // idle-only / esc-dismissable.
 //
-// # Vocab + the auto token
+// # Vocab + the default and auto tokens
 //
-// The neutral picker enum (in order) is auto, low, medium, high, xhigh, max. "auto"
-// asks for the provider default and is sent as the explicit "auto" token, so a fork
-// from a session at another level resets it instead of inheriting it (an empty
-// effort would). effortLabel maps the empty (unset) value back to "auto" for
-// display. The LIVE display reads m.resolvedSessionModel.ReasoningEffort (the
-// level the server applies), so the picker only ever sends the operator's REQUEST.
+// The neutral picker enum (in order) is default, auto, low, medium, high, xhigh,
+// max. "default" maps to "" (unset) and clears any session/saved effort override
+// so operator/alias/slot configuration (models.default, models.slots.plan)
+// applies again. "auto" sends the explicit "auto" token, pinning the provider
+// default even when an alias or slot configures an effort. effortLabel maps the
+// empty (unset) value to "default" for display. The LIVE display reads
+// m.resolvedSessionModel.ReasoningEffort (the level the server applies), so the
+// picker only ever sends the operator's REQUEST.
 //
 // # Per-model levels
 //
 // When the server reports per-model effort levels (Capabilities.ModelEffortLevels),
-// the picker offers auto plus the levels the session's model accepts, and says
-// why when that is fewer than all five (effortChoicesFor). Without the feature it
-// offers every tier. When the loaded inventory doesn't know the model's levels,
-// opening the picker lists models again (a gateway can list them only on demand),
-// and the rows follow the answer.
+// the picker offers default and auto plus the levels the session's model accepts,
+// and says why when that is fewer than all five (effortChoicesFor). Without the
+// feature it offers every tier. When the loaded inventory doesn't know the
+// model's levels, opening the picker lists models again (a gateway can list them
+// only on demand), and the rows follow the answer.
 
-// effortAuto is the picker label for the provider-default tier. It is sent as the
-// explicit "auto" token, and effortLabel shows an unset effort as auto (see the
-// package header). Named once so the tier list and effortLabel share one spelling.
-const effortAuto = "auto"
+// effortDefault is the picker label for the unset (server/alias/slot default)
+// selection, which maps to "" on the wire and in persisted state.
+// effortAuto is the picker label for the provider-default tier, sent as the
+// explicit "auto" token.
+const (
+	effortDefault = "default"
+	effortAuto    = "auto"
+)
 
 const (
 	effortMaxOuterWidth  = 128
@@ -54,9 +60,10 @@ const (
 	effortUnknownLevels  = "This model's effort levels are unknown; the provider may refuse a level"
 )
 
-// effortTiers is the neutral reasoning-effort vocabulary in picker order. "auto"
-// asks for the provider default; the rest are the real tiers the server understands.
-// FIXED order, locked by a test so the picker layout is stable.
+// effortTiers is the neutral reasoning-effort vocabulary in picker order.
+// "default" clears the override ("" -> inherit server/alias/slot config), "auto"
+// pins the provider default, and the rest are the concrete tiers the server
+// understands. FIXED order, locked by a test so the picker layout is stable.
 //
 // AUTHORITY: the canonical neutral vocabulary lives in composition —
 // internal/app/reasoning_effort.go (validReasoningEfforts / NormalizeReasoningEffort).
@@ -65,7 +72,7 @@ const (
 // sends, so a drift here degrades gracefully (an unknown token falls back to the
 // operator default),
 // but keep the two aligned.
-var effortTiers = []string{effortAuto, "low", "medium", "high", "xhigh", "max"}
+var effortTiers = []string{effortDefault, effortAuto, "low", "medium", "high", "xhigh", "max"}
 
 // effortChoices is what the picker offers for the session's model: the tiers, in
 // order with auto first, and an optional explanation shown under them.
@@ -141,7 +148,7 @@ func (s *effortState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 
 func (s *effortState) apply() {
 	if !s.compact && s.list.Valid() && s.deps.keys.Choose.Enabled() {
-		s.intent = effortSelectIntent{effort: s.list.CursorID()}
+		s.intent = effortSelectIntent{effort: effortWireValue(s.list.CursorID())}
 	}
 }
 
@@ -169,14 +176,37 @@ func (s *effortState) HandleWheel(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 	return nil, true
 }
 
+// effortWireValue converts a picker row ID into the wire/selection effort token:
+// "default" maps to "" (unset: inherit server/alias/slot config), while "auto"
+// and concrete tiers pass through verbatim.
+func effortWireValue(tier string) string {
+	if tier == effortDefault {
+		return ""
+	}
+	return tier
+}
+
 // effortLabel maps an effort value to its picker label: the empty (unset) value
-// displays as auto, every other value is itself. Used to mark the current row and
-// to find the cursor's initial position.
+// displays as default, every other value is itself. Used to mark the current row
+// and to find the cursor's initial position.
 func effortLabel(value string) string {
 	if value == "" {
-		return effortAuto
+		return effortDefault
 	}
 	return value
+}
+
+// currentEffortTier returns the picker row ID to mark as current: the server's
+// effective concrete tier when non-empty, "auto" when the client explicitly
+// pinned provider default, and "default" otherwise.
+func (m Model) currentEffortTier() string {
+	if m.resolvedSessionModel.ReasoningEffort != "" {
+		return effortLabel(m.resolvedSessionModel.ReasoningEffort)
+	}
+	if m.createModelSelection.ReasoningEffort == effortAuto {
+		return effortAuto
+	}
+	return effortDefault
 }
 
 // openEffort opens the picker, positioning the cursor on the CURRENT effective effort
@@ -216,10 +246,11 @@ func (m Model) refreshOpenEffort() {
 func (m Model) fillEffortChoices(s *effortState) {
 	cursor := s.list.CursorID()
 	s.choices = m.effortChoicesFor()
+	current := m.currentEffortTier()
 	items := make([]bounded.ListItem, len(s.choices.tiers))
 	for i, tier := range s.choices.tiers {
 		items[i] = bounded.ListItem{ID: tier, Text: effortRowText(tier)}
-		if tier == effortLabel(m.resolvedSessionModel.ReasoningEffort) {
+		if tier == current {
 			items[i].StatusCells[0] = "●"
 		}
 	}
@@ -227,12 +258,12 @@ func (m Model) fillEffortChoices(s *effortState) {
 	if cursor != "" && s.list.SelectID(cursor) {
 		return
 	}
-	s.list.SetCursor(effortCursorFor(s.choices.tiers, m.resolvedSessionModel.ReasoningEffort))
+	s.list.SetCursor(effortCursorFor(s.choices.tiers, current))
 }
 
 // effortCursorFor returns the index of the tier whose label matches the current
-// (effective) effort value, or 0 (auto) when none matches (an unknown/unset effort
-// lands on auto, the safe default).
+// effort value, or 0 (default) when none matches (an unknown/unset effort lands
+// on default, the safe default).
 func effortCursorFor(tiers []string, current string) int {
 	want := effortLabel(current)
 	for i, tier := range tiers {
@@ -265,15 +296,15 @@ func (m Model) effortChoicesFor() effortChoices {
 	case !info.EffortLevelsKnown:
 		return effortChoices{tiers: effortTiers, note: effortUnknownLevels}
 	}
-	choices := effortChoices{tiers: []string{effortAuto}}
-	for _, tier := range effortTiers[1:] {
+	choices := effortChoices{tiers: []string{effortDefault, effortAuto}}
+	for _, tier := range effortTiers[2:] {
 		if slices.Contains(info.EffortLevels, tier) {
 			choices.tiers = append(choices.tiers, tier)
 		}
 	}
 	requested := m.resolvedSessionModel.RequestedReasoningEffort
 	switch {
-	case len(choices.tiers) == 1:
+	case len(choices.tiers) == 2:
 		choices.note, choices.warning = effortNoLevels, true
 	case requested != "" && requested != effortAuto && !slices.Contains(choices.tiers, requested):
 		// The server sends the highest level the model lists below the request, or
@@ -323,26 +354,18 @@ func (m Model) currentModelNoReasoning() bool {
 	return false // not in the inventory → unknown → fail-open (no warning)
 }
 
-// effortSelection builds the ModelSelection for a restart that changes ONLY the
-// reasoning effort: it carries the CURRENT session's provider/model (the effective
-// model the server resolved, falling back to the pending createModelSelection) so the model
-// is preserved across the restart, with the new effort applied. When no model is
-// known yet (older server / mid-connect) it carries the bare effort over the
-// server-default provider — meaningful on its own (effort rides the
-// server-default provider), so this is not a zero selection.
+// effortSelection builds the ModelSelection for a switch that changes ONLY the
+// reasoning effort: it carries any explicit client model selection from
+// m.createModelSelection without pinning the server's resolved default model
+// into persisted state (which would suppress models.default alias effort on
+// future launches). When no explicit model was picked, ProviderID and ModelID
+// stay empty so clearing effort back to "" returns a zero selection.
 func (m Model) effortSelection(effort string) client.ModelSelection {
-	sel := client.ModelSelection{
-		ProviderID: m.resolvedSessionModel.ProviderID,
-		ModelID:    m.resolvedSessionModel.ModelID,
+	return client.ModelSelection{
+		ProviderID:      m.createModelSelection.ProviderID,
+		ModelID:         m.createModelSelection.ModelID,
+		ReasoningEffort: effort,
 	}
-	if sel.ProviderID == "" && sel.ModelID == "" {
-		// No server-resolved model yet — fall back to the pending next selection so a
-		// pre-connect effort change still preserves whatever model is queued.
-		sel.ProviderID = m.createModelSelection.ProviderID
-		sel.ModelID = m.createModelSelection.ModelID
-	}
-	sel.ReasoningEffort = effort
-	return sel
 }
 
 type effortControl struct {
@@ -395,7 +418,7 @@ func (s *effortState) footerLines(width int) []string {
 	if len(navigation) > 0 {
 		footer = append(footer, skillsTextLines(th.Style("muted"), strings.Join(navigation, " · "), width)...)
 	}
-	return append(footer, skillsTextLines(th.Style("muted"), "● current  ·  auto = provider default", width)...)
+	return append(footer, skillsTextLines(th.Style("muted"), "● current  ·  default = server/alias  ·  auto = provider default", width)...)
 }
 
 func (s *effortState) Render(width, height int) (string, []ClickableRegion) {
@@ -467,11 +490,16 @@ func (s *effortState) Render(width, height int) (string, []ClickableRegion) {
 	return strings.Join(result, "\n"), regions
 }
 
-// effortRowText is the per-tier row label: the tier name plus a short hint for the
-// sentinel so "auto" is self-explanatory in the list. ASCII-safe, layout-stable.
+// effortRowText is the per-tier row label: the tier name plus a short hint for
+// the sentinels so "default" and "auto" are self-explanatory in the list.
+// ASCII-safe, layout-stable.
 func effortRowText(tier string) string {
-	if tier == effortAuto {
-		return effortAuto + "    (provider default)"
+	switch tier {
+	case effortDefault:
+		return effortDefault + "  (inherit server/alias)"
+	case effortAuto:
+		return effortAuto + "     (pin provider default)"
+	default:
+		return tier
 	}
-	return tier
 }
