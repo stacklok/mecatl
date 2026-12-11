@@ -452548,6 +452548,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797006671662,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97a580025af3c9842a98075cbebb2157e1f1eb5c",
+          "message": "refactor(server): the scheduler behind a port (#3222)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T17:42:03+01:00",
+          "tree_id": "f14a4119d21a49e138f3558a84756ef126e022d5",
+          "url": "https://github.com/stacklok/mecatl/commit/97a580025af3c9842a98075cbebb2157e1f1eb5c"
+        },
+        "date": 1797008165429,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -652214,6 +652248,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797008161295,
+  "lastUpdate": 1797008166306,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
