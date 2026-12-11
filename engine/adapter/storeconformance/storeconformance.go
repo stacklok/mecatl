@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -550,6 +551,89 @@ func RunPrunable(t *testing.T, newStore func(t *testing.T) port.SessionStore) {
 			t.Errorf("Delete(unknown id) = %v, want nil (idempotent)", err)
 		}
 	})
+
+	t.Run("delete removes the event log the store doubles as", func(t *testing.T) {
+		st, p := prunable(t)
+		log, ok := st.(port.EventLog)
+		if !ok {
+			t.Skipf("store %T is not also a port.EventLog; an event log that is a separate value is removed through port.EventLogDeleter (see eventlogconformance)", st)
+		}
+		drop, keep := newSession("conf-prune-events-drop"), newSession("conf-prune-events-keep")
+		for _, s := range []*session.Session{drop, keep} {
+			if err := st.Save(ctx, s); err != nil {
+				t.Fatalf("Save(%q): %v", s.ID, err)
+			}
+		}
+		if err := plantEvents(ctx, log, drop.ID, keep.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Delete(ctx, drop.ID); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		if err := checkEventsRemoved(ctx, st, log, drop.ID, keep.ID, "Delete"); err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("delete of a session that never had events succeeds", func(t *testing.T) {
+		st, p := prunable(t)
+		s := newSession("conf-prune-no-events")
+		if err := st.Save(ctx, s); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if err := p.Delete(ctx, s.ID); err != nil {
+			t.Errorf("Delete(session without events) = %v, want nil", err)
+		}
+	})
+}
+
+// plantEvents appends two events under each id, so a later read can tell a
+// removed log from one that was never written.
+func plantEvents(ctx context.Context, log port.EventLog, ids ...session.SessionID) error {
+	for _, id := range ids {
+		for seq, text := range []string{"first", "second"} {
+			ev := session.Event{Type: session.EvMessageDelta, Seq: int64(seq) + 1, Text: string(id) + " " + text}
+			if err := log.Append(ctx, id, ev); err != nil {
+				return fmt.Errorf("Append(%q): %w", id, err)
+			}
+		}
+	}
+	return nil
+}
+
+// eventCount reads id's log and returns the number of events it holds.
+func eventCount(ctx context.Context, log port.EventLog, id session.SessionID) (int, error) {
+	var n int
+	for _, err := range log.Read(ctx, id) {
+		if err != nil {
+			return n, fmt.Errorf("Read(%q): %w", id, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
+// checkEventsRemoved reports how a store that is also the session's event log
+// broke the delete contract after op removed gone's session: the events planted
+// for gone must be removed together with the snapshot, and the ones planted for
+// kept must stay. The message names the contract so an adapter author knows what
+// to fix. It returns nil when the contract holds.
+func checkEventsRemoved(ctx context.Context, st port.SessionStore, log port.EventLog, gone, kept session.SessionID, op string) error {
+	left, err := eventCount(ctx, log, gone)
+	if err != nil {
+		return err
+	}
+	if left != 0 {
+		return fmt.Errorf("%s left %d event(s) behind for the deleted session %q: a store %T that is also the session's port.EventLog keeps the events as a sidecar record, so %s must remove them with the snapshot (port.PrunableStore contract)", op, left, gone, st, op)
+	}
+	keptLeft, err := eventCount(ctx, log, kept)
+	if err != nil {
+		return err
+	}
+	if keptLeft != 2 {
+		return fmt.Errorf("%s of %q left %d of 2 events for the unrelated session %q: it must remove the deleted session's events only", op, gone, keptLeft, kept)
+	}
+	return nil
 }
 
 // RunMetadataPager executes the shared optional metadata-pager contract against
@@ -667,6 +751,15 @@ func RunConditionalPrunable(t *testing.T, newStore func(t *testing.T) port.Sessi
 	if err := st.Save(ctx, s); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
+	// A store that is also the session's event log keeps its events as a
+	// sidecar: a kept candidate keeps them, a deleted one loses them.
+	log, hasLog := st.(port.EventLog)
+	const unrelated session.SessionID = "conditional-delete-unrelated"
+	if hasLog {
+		if err := plantEvents(ctx, log, s.ID, unrelated); err != nil {
+			t.Fatal(err)
+		}
+	}
 	page, err := pager.PageSessionMetadata(ctx, port.SessionMetadataPageRequest{Limit: 1, OwnershipEnforced: true, Owner: owner})
 	if err != nil || len(page.Sessions) != 1 {
 		t.Fatalf("PageSessionMetadata = %+v, %v", page, err)
@@ -682,6 +775,11 @@ func RunConditionalPrunable(t *testing.T, newStore func(t *testing.T) port.Sessi
 	if err != nil || deleted {
 		t.Fatalf("stale conditional delete = %v, %v; want false, nil", deleted, err)
 	}
+	if hasLog {
+		if n, err := eventCount(ctx, log, s.ID); err != nil || n != 2 {
+			t.Fatalf("events after a conditional delete that returned false = %d, %v; want the 2 planted events untouched", n, err)
+		}
+	}
 	page, err = pager.PageSessionMetadata(ctx, port.SessionMetadataPageRequest{Limit: 1, OwnershipEnforced: true, Owner: owner})
 	if err != nil || len(page.Sessions) != 1 {
 		t.Fatalf("PageSessionMetadata changed = %+v, %v", page, err)
@@ -692,6 +790,11 @@ func RunConditionalPrunable(t *testing.T, newStore func(t *testing.T) port.Sessi
 	}
 	if _, err := st.Load(ctx, s.ID); !errors.Is(err, port.ErrSessionNotFound) {
 		t.Fatalf("Load after conditional delete = %v, want not found", err)
+	}
+	if hasLog {
+		if err := checkEventsRemoved(ctx, st, log, s.ID, unrelated, "DeleteSessionIfUnchanged"); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

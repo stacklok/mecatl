@@ -57,7 +57,7 @@ require 'cd environment/microvm && go build ./...' "$ci"
 require 'cd environment/microvm && golangci-lint run --config ../../.golangci.yml' "$ci"
 require "if: needs.changes.outputs.microvm_relevant == 'true'" "$ci"
 # Ordinary workspace tests run through the Test job's per-module suite.
-require 'run: task --concurrency 3 test:race' "$ci"
+require 'run: task --concurrency 3 test:race:shard SHARD="$SHARD"' "$ci"
 require '    - environment/microvm' "$taskfile"
 require '    - integration/microvm' "$taskfile"
 
