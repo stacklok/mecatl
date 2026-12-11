@@ -1230,19 +1230,21 @@ tasks:
 
       govulncheck has no native allowlist, so the JSON stream is filtered through
       .github/scripts/govulncheck-gate.go (a `go run` filter — no jq/external
-      tool): it fails on any NEW reachable vuln while accepting a documented
-      allowlist. The ROOT module allowlist is EMPTY (the toolhive v0.31.0 bump
-      pulled a fixed docker/docker, clearing GO-2026-4887/4883/5617/5668/5746);
-      the ENGINE module is STRICT (no allowlist). `pipefail` + the gate's
-      fail-closed checks make a govulncheck error a hard fail, never a vacuous
-      pass. Supply-chain hygiene that travels with the engine library when
-      the downstream consumer pins it. See issue #118.
+      tool): it fails on any NEW reachable vuln or EXPIRED allowlist entry while
+      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT module
+      temporarily allowlists GO-2026-6810/6812/6813 (go-jose/v3 via
+      toolhive/pkg/authserver -> ory/fosite@v0.49.0, mitigated by ToolHive's
+      fositejose guards; see .github/workflows/ci.yml) until 2027-01-10; the
+      ENGINE and library modules are STRICT (no allowlist). `pipefail` + the
+      gate's fail-closed checks make a govulncheck error a hard fail, never a
+      vacuous pass. Supply-chain hygiene that travels with the engine library
+      when the downstream consumer pins it. See issue #118.
     cmds:
       # `set -o pipefail` per cmd: go-task does NOT enable it, so without it a
       # mid-scan govulncheck crash (after the JSON `config` preamble) would let
       # the gate see zero findings and pass green. pipefail propagates the
       # govulncheck failure, matching the CI job.
-      - cmd: set -o pipefail; go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run .github/scripts/govulncheck-gate.go # v1.8.0 — no allowlist (toolhive v0.31.0 cleared the docker/docker vulns)
+      - cmd: set -o pipefail; go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run .github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # engine/ is a separate module — `./...` from the root does NOT cross the
       # module boundary, so its scan is a second invocation against engine/go.mod.
       # No allowlist: the engine library's closure is clean and must stay clean.

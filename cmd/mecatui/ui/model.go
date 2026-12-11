@@ -88,6 +88,12 @@ type SessionCreator interface {
 	// returns the server-confirmed mode. Mid-turn attempts may be rejected; the ui
 	// defers and retries at the next prompt boundary.
 	SetMode(ctx context.Context, id, mode string) (string, error)
+	// SetModel changes the idle session id's model and/or reasoning effort in place
+	// on its own provider and returns the updated snapshot (resolved model and
+	// capabilities of the new model). The /models and /effort handoffs use it when
+	// the server advertises Capabilities.SessionModelSwitch; the session keeps its
+	// id, transcript, usage and server-side state, so nothing is closed or rebound.
+	SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error)
 	// ForkSession creates a peer session from srcID's conversation-history snapshot
 	// with an OPTIONAL reasoning-effort override (empty
 	// inherits the source's) and returns the new session id. The /effort fork-resume
@@ -713,6 +719,11 @@ type Model struct {
 	// modelSwitchRequestToken correlates the asynchronous create-and-hydrate handoff.
 	// A stale result must not replace a session selected by a later lifecycle action.
 	modelSwitchRequestToken uint64
+	// resolvedEpoch counts the in-place model switches of the bound session. A
+	// resolved-model refetch carries the value it started with and is dropped when a
+	// switch has landed since, so a reply fetched before the switch cannot put the old
+	// model back (the session id does not change across an in-place switch).
+	resolvedEpoch uint64
 	// createModelSelection is the client selection for future CreateSession calls. Zero uses the server default.
 	createModelSelection client.ModelSelection
 	// resolvedSessionModel is the server-resolved model for the bound session.

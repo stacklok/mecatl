@@ -169,7 +169,7 @@ func (m Model) openSessionDetails() (tea.Model, tea.Cmd) {
 	m.sessionDetailsOpen = true
 	m.prompt.Blur()
 	if m.deps.Session != nil {
-		return m, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID)
+		return m, m.refreshResolvedModel(m.sessionID)
 	}
 	return m, nil
 }
@@ -343,7 +343,7 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 	}
 	m.refreshView()
 	if m.deps.Session != nil {
-		cmd = tea.Batch(cmd, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, row.ID))
+		cmd = tea.Batch(cmd, m.refreshResolvedModel(row.ID))
 	}
 	cmd = tea.Batch(cmd, (&m).armLiveFeed())
 	return m, cmd, true
