@@ -6,7 +6,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 )
 
 // schedule.go is the *Service's THIN DELEGATING schedule surface:
@@ -21,9 +20,9 @@ import (
 //
 // Sentinel errors for the schedule surface are defined in errors.go (the
 // single error-classification chokepoint): ErrNoScheduleStore,
-// ErrSchedulerNotRunning, ErrScheduleDisabled (wraps
-// scheduler.ErrFireNowDisabled), ErrFireNowOverlap (wraps
-// scheduler.ErrFireNowOverlap). toStatus / writeServiceError map them in the
+// ErrSchedulerNotRunning, ErrScheduleDisabled (answers
+// port.ErrFireNowDisabled), ErrFireNowOverlap (wraps
+// port.ErrFireNowOverlap). toStatus / writeServiceError map them in the
 // one place alongside the team/session sentinels.
 
 // CreateSchedule delegates to the embedded scheduleManager (the single
@@ -261,8 +260,9 @@ func (s *Service) scheduleStore() port.ScheduleStore {
 // reads. Nil-safe (no manager wired → no-op, the no-scheduling
 // path). The Service's own s.mu is not involved (the manager's atomic
 // pointer is the single truth); Close/Drain read s.schedMgr.HasScheduler()
-// instead of a Service-held scheduler field.
-func (s *Service) SetScheduler(sch *scheduler.Scheduler) {
+// instead of a Service-held scheduler field. Only an untyped nil clears the
+// scheduler: a typed nil pointer in the interface counts as wired.
+func (s *Service) SetScheduler(sch ScheduleFirer) {
 	if m := s.schedMgr; m != nil {
 		m.SetScheduler(sch)
 	}
