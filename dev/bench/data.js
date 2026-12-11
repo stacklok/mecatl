@@ -451116,6 +451116,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796997761920,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "280093410+toolhive-release-app[bot]@users.noreply.github.com",
+            "name": "toolhive-release-app[bot]",
+            "username": "toolhive-release-app[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f05687c7d1dfedf906530a96c2f27a787fe177e9",
+          "message": "Release v0.0.58 (#3220)\n\nCo-authored-by: toolhive-release-app[bot] <280093410+toolhive-release-app[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-11T15:01:25Z",
+          "tree_id": "9fea38c78af68b0736a4387bf2c9b15eb4240fef",
+          "url": "https://github.com/stacklok/mecatl/commit/f05687c7d1dfedf906530a96c2f27a787fe177e9"
+        },
+        "date": 1797002007568,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -650170,6 +650204,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797002003777,
+  "lastUpdate": 1797002008339,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
