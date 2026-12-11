@@ -23,7 +23,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true'
+    # TEMPORARY measurement: also trim (without saving) on workflow_dispatch of the measurement branch.
+    - if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/shard-race-tests')
       shell: bash
       run: sh "$GITHUB_ACTION_PATH/../../scripts/go-cache-trim.sh" trim "$(go env GOCACHE)" "$RUNNER_TEMP/go-cache-marker"
     - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true'
