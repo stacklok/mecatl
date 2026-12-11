@@ -453588,6 +453588,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797008943725,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b231535065d47309f349a668f77d89c49bb8dbc",
+          "message": "build(deps): harden task deps:sync and reconcile Renovate config (#3224)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T12:07:10-08:00",
+          "tree_id": "7e847c6050567f93154c03c883a08e38c9ed1bc8",
+          "url": "https://github.com/stacklok/mecatl/commit/7b231535065d47309f349a668f77d89c49bb8dbc"
+        },
+        "date": 1797020462491,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -653674,6 +653708,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797020458049,
+  "lastUpdate": 1797020463241,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
