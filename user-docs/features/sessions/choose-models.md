@@ -233,17 +233,24 @@ The accepted reasoning-effort values are:
 auto, low, medium, high, xhigh, max
 ```
 
-`reasoning-effort` may be set as a server default or supplied per session. The
-important distinction is:
+Reasoning effort comes from the model's alias, the CLI, or the session. Set
+`effort` on a `models.aliases` entry (see [Set effort per alias](#set-effort-per-alias)),
+pass the `--reasoning-effort` flag, or supply a value per session. The top-level
+`reasoning-effort:` key in `settings.yaml` is deprecated: it applies only to
+`models.default`, and only when that alias sets no `effort`. The important
+distinction is:
 
-- omitted effort uses the server's configured default, or the provider default
-  when no server default exists;
-- explicit `auto` requests the provider's default effort; and
-- a valid non-empty per-session value overrides the server default.
+- omitted effort uses the effort configured for the default model (its alias
+  `effort`, else the deprecated top-level key), or the provider default when
+  none is configured;
+- explicit `auto` requests the provider's default effort;
+- a valid non-empty per-session value overrides the configured effort; and
+- the `--reasoning-effort` flag, when set, overrides the alias and the
+  deprecated key.
 
-An invalid server value is ignored with a warning and becomes unset. An invalid
-per-session value is ignored with a warning and falls back to the server
-default.
+An invalid configured value is ignored with a warning and becomes unset. An
+invalid per-session value is ignored with a warning and falls back to the
+configured default.
 
 Each request carries the effort level its model accepts. Mecatl learns a
 model's effort levels from the first source that knows them: the
@@ -268,10 +275,77 @@ without levels take no effort.
 
 The session keeps the level it requested, so a later model that accepts it gets
 it again. `resolved_model.reasoning_effort` reports the level the session's own
-model receives. Subagents, team members, and routed children inherit the
-session's requested level and check it against their own model. Compaction,
-title generation, the guardrail and ask reviewers, the model router's
-classifier, and learning run without an effort.
+model receives. A delegated child that inherits its parent's model inherits the
+parent's effort as well, and freezes that initial effort at creation so resuming
+the child never changes its effort. A child, slot, or session that selects a
+different model uses that target's own effort, or `auto` when none is set.
+
+#### Set effort per alias
+
+To assign different effort levels across roles, add an optional `effort` field
+to object entries under `models.aliases` in the operator's `settings.yaml`. The
+`provider` field is optional when `models.default_provider` or the session
+provider applies:
+
+```yaml
+models:
+  default_provider: openrouter
+  aliases:
+    main:
+      model: <MODEL_ID>
+      effort: medium
+    main-plan:
+      model: <MODEL_ID>
+      effort: xhigh
+    quick:
+      provider: <PROVIDER_ID>
+      model: <FAST_MODEL_ID>
+      effort: low
+  default: main
+  slots:
+    plan: main-plan
+    compaction: quick
+```
+
+Provider, model, and effort travel together as a unit. Inheriting a model (for
+example, an unset `plan` slot, `model: inherit`, a delegated child with no model
+override, or slot tier fallthrough such as `compaction` to `cheap`) inherits the
+full `(provider, model, effort)` tuple. An unset housekeeping slot with no tier
+fallthrough, such as `compaction`, `title`, or `reflection`, is not inheritance:
+it runs at `auto`. Selecting a model without specifying
+`effort` resolves to `auto` everywhere: `models.slots.plan`, housekeeping slots,
+`models.router.categories`, `models.subagent`, agent definitions that pin
+`model`, explicit tool-call model selectors, agent-bound roots, and explicit
+`/models` selections. Only `models.default` falls back to top-level YAML
+`reasoning-effort`, and that key is deprecated: set `effort` on the
+`models.default` alias instead. Unknown or empty `effort` values in
+`models.aliases` fail startup, and the server logs a startup warning when an
+alias's resolved model is known not to accept its configured level.
+
+Effort resolves in this order:
+
+- **Main session and plan mode:** per-session `/effort`
+  (`CreateSession.reasoning_effort` or `SetModel`), then CLI
+  `--reasoning-effort`, then the active alias's `effort` (`models.slots.plan` in
+  plan mode, otherwise `models.default` or `--model`), then, for
+  `models.default` only, top-level YAML `reasoning-effort` (deprecated), then
+  `auto`. Any explicit `(provider_id, model_id)` selection with omitted effort
+  resolves to `auto`, while still applying `models.slots.plan`'s alias effort if
+  plan mode activates on that provider.
+- **Delegated children:** a child that inherits its parent's model inherits the
+  parent session's effort. A child that selects a model (via
+  `models.router.categories`, `models.subagent`, an agent definition's `model`,
+  or an explicit tool-call selector) runs at that target's alias `effort`, or
+  `auto` when omitted, overriding parent `/effort`. Every newly created child
+  persists its initial effort so resuming it always runs at the effort it
+  started with.
+- **Housekeeping slots:** an alias with an explicit `effort` runs that slot at
+  that effort (through `effort_levels`); an alias without `effort` or with
+  `effort: auto` sends no effort.
+
+Every alias effort still passes through per-model `effort_levels` enforcement
+and step-down rules. See [Model routing](./model-routing.md) for alias, slot,
+and router configuration.
 
 To set the levels for a model that Mecatl doesn't know, or knows wrongly, list
 them per provider and model in the operator's `settings.yaml`. An empty list

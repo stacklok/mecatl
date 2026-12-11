@@ -233,8 +233,8 @@ func TestKeyValueListAsMapIsNilSafe(t *testing.T) {
 // defaulted) help text, and returns distinct bindings that parse independently.
 func TestRegisterModelFlagsRegistersBoth(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	aliases, providers, slots := RegisterModelFlags(fs, ModelFlagHelp{})
-	for _, name := range []string{"model-alias", "model-alias-provider", "model-slot"} {
+	aliases, providers, efforts, slots := RegisterModelFlags(fs, ModelFlagHelp{})
+	for _, name := range []string{"model-alias", "model-alias-provider", "model-alias-effort", "model-slot"} {
 		if f := fs.Lookup(name); f == nil {
 			t.Fatalf("flag --%s not registered", name)
 			return
@@ -244,9 +244,13 @@ func TestRegisterModelFlagsRegistersBoth(t *testing.T) {
 	if got := fs.Lookup("model-alias").Usage; got != DefaultModelFlagHelp.ModelAlias {
 		t.Errorf("model-alias help = %q, want the default", got)
 	}
+	if got := fs.Lookup("model-alias-effort").Usage; got != DefaultModelFlagHelp.ModelAliasEffort {
+		t.Errorf("model-alias-effort help = %q, want the default", got)
+	}
 
 	if err := fs.Parse([]string{
 		"--model-alias-provider", "fast=anthropic",
+		"--model-alias-effort", "fast=High",
 		"--model-alias", "fast=gpt-4o-mini",
 		"--model-slot", "compaction=cheap",
 	}); err != nil {
@@ -258,8 +262,18 @@ func TestRegisterModelFlagsRegistersBoth(t *testing.T) {
 	if got := providers.AsMap()["fast"]; got != "anthropic" {
 		t.Errorf("providers[fast] = %q, want anthropic", got)
 	}
+	if got := efforts.AsMap()["fast"]; got != "High" {
+		t.Errorf("efforts[fast] = %q, want High", got)
+	}
 	if got := slots.AsMap()["compaction"]; got != "cheap" {
 		t.Errorf("slots[compaction] = %q, want cheap", got)
+	}
+	targets := ModelAliasTargets(aliases, providers, efforts)
+	if got := targets["fast"]; got.ProviderID != "anthropic" || got.Model != "gpt-4o-mini" || got.Effort != "high" {
+		t.Errorf("ModelAliasTargets[fast] = %+v, want anthropic/gpt-4o-mini/high", got)
+	}
+	if scalar := ScalarModelAliases(aliases, providers, efforts); len(scalar) != 0 {
+		t.Errorf("ScalarModelAliases retained provider/effort-bearing alias: %v", scalar)
 	}
 }
 
@@ -268,7 +282,7 @@ func TestRegisterModelFlagsRegistersBoth(t *testing.T) {
 // still falling back.
 func TestRegisterModelFlagsHelpOverride(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	_, _, _ = RegisterModelFlags(fs, ModelFlagHelp{ModelAlias: "CUSTOM HELP"})
+	_, _, _, _ = RegisterModelFlags(fs, ModelFlagHelp{ModelAlias: "CUSTOM HELP"})
 	if got := fs.Lookup("model-alias").Usage; got != "CUSTOM HELP" {
 		t.Errorf("model-alias help = %q, want CUSTOM HELP", got)
 	}

@@ -539,7 +539,7 @@ func TestSessionScopedAgentIdentity_Scenario1_ProviderModelPairResolution(t *tes
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			childProvider, pid, mdl, windowFn, err := resolveAgentDefRootProviderModel(cfg, reg, tc.def, oa, providerOpenAI, tc.sel)
+			childProvider, pid, mdl, _, windowFn, err := resolveAgentDefRootProviderModel(cfg, reg, tc.def, oa, providerOpenAI, tc.sel)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -557,7 +557,7 @@ func TestSessionScopedAgentIdentity_Scenario1_ProviderModelPairResolution(t *tes
 
 	t.Run("case 5: an unavailable definition-pinned provider fails session creation", func(t *testing.T) {
 		def := agents.AgentDef{Name: "z", Provider: "vendor-unknown"}
-		_, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, def, oa, providerOpenAI, server.ProviderSelector{})
+		_, _, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, def, oa, providerOpenAI, server.ProviderSelector{})
 		if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 			t.Fatalf("an unavailable definition-pinned provider must fail session creation (never silently instantiate on another provider), got: %v", err)
 		}
@@ -565,14 +565,14 @@ func TestSessionScopedAgentIdentity_Scenario1_ProviderModelPairResolution(t *tes
 
 	t.Run("case 5 also covers case 2 (model_id alone still keys off the SAME unavailable base-pair provider)", func(t *testing.T) {
 		def := agents.AgentDef{Name: "z2", Provider: "vendor-unknown"}
-		_, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, def, oa, providerOpenAI, server.ProviderSelector{ModelID: "some-model"})
+		_, _, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, def, oa, providerOpenAI, server.ProviderSelector{ModelID: "some-model"})
 		if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 			t.Fatalf("case 2 shares case 1's base-pair provider, so it must fail identically when that provider is unavailable, got: %v", err)
 		}
 	})
 
 	t.Run("an unknown REQUESTED provider_id (case 3) is InvalidArgument, mirroring every other create path", func(t *testing.T) {
-		_, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, agents.AgentDef{Name: "f"}, oa, providerOpenAI,
+		_, _, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, agents.AgentDef{Name: "f"}, oa, providerOpenAI,
 			server.ProviderSelector{ProviderID: "no-such-provider"})
 		if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 			t.Fatalf("unknown provider_id must be InvalidArgument, got: %v", err)
@@ -580,7 +580,7 @@ func TestSessionScopedAgentIdentity_Scenario1_ProviderModelPairResolution(t *tes
 	})
 
 	t.Run("an unknown REQUESTED provider_id (case 4) is InvalidArgument, mirroring every other create path", func(t *testing.T) {
-		_, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, agents.AgentDef{Name: "g"}, oa, providerOpenAI,
+		_, _, _, _, _, err := resolveAgentDefRootProviderModel(cfg, reg, agents.AgentDef{Name: "g"}, oa, providerOpenAI,
 			server.ProviderSelector{ProviderID: "no-such-provider", ModelID: "m"})
 		if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 			t.Fatalf("unknown provider_id must be InvalidArgument, got: %v", err)

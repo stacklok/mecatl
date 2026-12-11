@@ -163,6 +163,7 @@ type config struct {
 	// bindings (cliconfig.RegisterModelFlags), threaded onto app.Config.
 	modelAliases        *cliconfig.KeyValueList
 	modelAliasProviders *cliconfig.KeyValueList
+	modelAliasEfforts   *cliconfig.KeyValueList
 	modelSlots          *cliconfig.KeyValueList
 	// mcpServers holds the repeatable --mcp-server name=URL entries (issue #341,
 	// the factory MCP wiring), via the SAME cliconfig.MCPServerList helper as
@@ -453,7 +454,7 @@ func parseFlags(argv []string) (config, error) {
 	fs.StringVar(&cfg.executionTLSCA, "execution-tls-ca", "", "Mounted CA bundle used only by the execution client")
 	fs.StringVar(&cfg.executionTLSCert, "execution-tls-cert", "", "Mounted execution-provider mTLS client certificate")
 	fs.StringVar(&cfg.executionTLSKey, "execution-tls-key", "", "Mounted execution-provider mTLS client private key")
-	fs.StringVar(&cfg.model, "model", "", "Model identifier sent to the provider. Empty uses the provider default")
+	fs.StringVar(&cfg.model, "model", "", "Model identifier or alias sent to the provider. Empty uses the provider default")
 	fs.StringVar(&cfg.defaultProvider, "default-provider", "", "Deployment-wide default provider ID, such as openai, openrouter, or anthropic. Invalid values prevent startup")
 	fs.StringVar(&cfg.defaultModel, "default-model", "", "Deployment-wide default model ID for the default provider. Invalid values prevent startup")
 	fs.BoolVar(&cfg.useOpenAI, "openai", false, "Use the OpenAI Responses provider. Reads OPENAI_API_KEY or --openai-bearer-token-file")
@@ -469,7 +470,7 @@ func parseFlags(argv []string) (config, error) {
 	// config file, so this is inert unless an operator mounts one or passes
 	// --toolhive-llm-base-url explicitly.
 	cfg.toolhiveLLMFlags = cliconfig.RegisterToolhiveLLMFlags(fs, cliconfig.DefaultToolhiveLLMFlagHelp)
-	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
+	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
 	// Remote MCP servers (issue #341): the shared repeatable name=URL flag +
 	// MCP_<NAME>_TOKEN bearer convention, identical to mecated/mecatequi.
 	cfg.mcpServers = cliconfig.RegisterMCPServerFlag(fs, "")
@@ -1075,8 +1076,8 @@ func appConfig(cfg config, diag port.Diagnostics, obs observability) app.Config 
 		RouterDisabled:                cfg.subagentModelRouterSet && !cfg.subagentModelRouter,
 		GuardrailsModel:               cfg.guardrailsModel,
 		GuardrailsDisabled:            cfg.guardrailsOff,
-		ModelAliases:                  cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets:             cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:                  cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets:             cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:                    cfg.modelSlots.AsMap(),
 		// Remote MCP servers (issue #341): the static name=URL entries (with any
 		// MCP_<NAME>_TOKEN bearer already resolved into Headers at parse time).

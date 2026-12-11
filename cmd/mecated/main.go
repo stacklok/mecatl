@@ -328,6 +328,7 @@ type config struct {
 	subagentModel       string
 	modelAliases        *cliconfig.KeyValueList
 	modelAliasProviders *cliconfig.KeyValueList
+	modelAliasEfforts   *cliconfig.KeyValueList
 	// modelSlots binds a named internal lightweight call (compaction/ask-reviewer/
 	// guardrail) — or a tier (cheap/fast/reasoning) a slot falls through to — to a
 	// model selector (an alias or a concrete id), via the repeatable --model-slot
@@ -1302,8 +1303,8 @@ func appConfig(cfg config, sink port.EventSink, recorder port.ToolCallRecorder, 
 		// flag cannot express a rule list.
 		GuardrailsModel:            cfg.guardrailsModel,
 		GuardrailsDisabled:         cfg.guardrailsOff,
-		ModelAliases:               cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets:          cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:               cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets:          cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:                 cfg.modelSlots.AsMap(),
 		CommandsDir:                cfg.commandsDir,
 		EnableCommands:             cfg.enableCommands,
@@ -1733,7 +1734,7 @@ func parseFlagsModeOut(mode commandMode, argv []string, out io.Writer) (*flag.Fl
 	fs.BoolVar(&cfg.lifetimeStdin, "lifetime-stdin", false,
 		"use piped standard input as the parent-liveness channel. EOF shuts down the daemon gracefully. Intended for supervisors that cannot assign a child file descriptor. Mutually exclusive with --lifetime-pipe-fd.")
 	fs.StringVar(&cfg.workspace, "workspace", cwd, "default session workspace root")
-	fs.StringVar(&cfg.model, "model", "", "model identifier sent to the provider (empty: use the provider-appropriate default)")
+	fs.StringVar(&cfg.model, "model", "", "model identifier or alias sent to the provider (empty: use the provider-appropriate default)")
 	fs.StringVar(&cfg.defaultProvider, "default-provider", "", "default provider identifier for sessions without a client selector. Client selectors override it. Startup fails if the provider is unavailable.")
 	fs.StringVar(&cfg.defaultModel, "default-model", "", "default model identifier for the default provider. Client defaults override it. Startup fails if the model is unavailable for that provider.")
 	fs.BoolVar(&cfg.useOpenAI, "openai", false, "use the OpenAI Responses provider (key from OPENAI_API_KEY)")
@@ -1855,7 +1856,7 @@ func parseFlagsModeOut(mode commandMode, argv []string, out io.Writer) (*flag.Fl
 	fs.StringVar(&cfg.subagentModel, "subagent-model", "", "default model for child subagents, parallel branches, and team members. Accepts a model identifier or --model-alias. Empty inherits --model; an unresolved value prevents startup.")
 	// Shared model alias/slot flags (cliconfig): mecated uses the default help
 	// wording, so a zero ModelFlagHelp is enough.
-	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
+	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
 	fs.StringVar(&cfg.subagentAskReviewer, "subagent-ask-reviewer", "", "model identifier or --model-alias for reviewing child permission requests in headless mode. An allow applies only to that request; denied or failed reviews deny it. Empty leaves reviews off, except that a headless auto or yolo permission mode turns them on by default (ask-reviewer model slot, else the session model); off disables reviews explicitly.")
 	fs.IntVar(&cfg.subagentAskReviewerMaxDenies, "subagent-ask-reviewer-max-denies", agent.DefaultAskReviewMaxDenies, "maximum consecutive denied, failed, or timed-out child-permission reviews before later requests are automatically denied. An allowed review resets the count. Values at or below 0 use the default of 3.")
 	fs.StringVar(&cfg.subagentAskReviewerPolicyFile, "subagent-ask-reviewer-policy", "", "path to a trusted policy file that replaces the built-in child-permission review rubric. Startup fails if the file is unreadable.")

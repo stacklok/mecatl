@@ -8,10 +8,13 @@ import (
 const reservedModelRouterProvider = "model-router"
 
 // ModelTarget is a composition-owned alias target. Empty ProviderID means the
-// model is relative to the consumer's contextual provider.
+// model is relative to the consumer's contextual provider. Effort is "" when
+// omitted (inherit / fall through), "auto" when explicitly pinned to the
+// provider default, or a normalized neutral effort tier.
 type ModelTarget struct {
 	ProviderID string
 	Model      string
+	Effort     string
 }
 
 // ModelAliases is the typed operator alias map retained inside composition.
@@ -39,8 +42,14 @@ func validateModelAliases(aliases ModelAliases, reg *providerRegistry) error {
 		name = strings.TrimSpace(name)
 		providerID := strings.TrimSpace(target.ProviderID)
 		model := strings.TrimSpace(target.Model)
+		effort := strings.TrimSpace(target.Effort)
 		if name == "" || model == "" {
 			return fmt.Errorf("model alias configuration is invalid: alias names and models must be non-empty")
+		}
+		if effort != "" {
+			if _, ok := NormalizeReasoningEffort(effort); !ok {
+				return fmt.Errorf("model alias %q names an unknown effort level %q", name, effort)
+			}
 		}
 		if providerID == "" {
 			continue

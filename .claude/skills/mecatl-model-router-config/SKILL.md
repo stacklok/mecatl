@@ -16,8 +16,9 @@ description: >-
 
 - The operator has a mecatl deployment and an API key for at least one provider
   (OpenRouter, Anthropic, or OpenAI). Scalar aliases use
-  `models.default_provider`; an object alias `{provider, model}` pins its own
-  provider for a new session's default or a routed delegation.
+  `models.default_provider`; an object alias `{model, provider?, effort?}` can
+  pin its own provider and/or reasoning effort (`auto`, `low`, `medium`, `high`,
+  `xhigh`, `max`) for defaults, plan mode, slots, or routed delegations.
 - Web search is available for live benchmark/pricing lookup.
 
 ## Workflow
@@ -110,8 +111,11 @@ schema and rules. Then build the config:
 1. **Aliases** — the spine. Define `heavy`/`coder`/`quick` (minimum) pointing at
    concrete provider model ids. Add `image` (or another specialty alias) only if
    the operator needs multimodal. Use scalar aliases on the chosen
-   provider unless the operator wants cross-provider routing; then use
-   `{provider, model}` aliases.
+   provider unless the operator wants cross-provider routing or per-role
+   reasoning effort; then use `{model, provider?, effort?}` object aliases
+   (for example, higher effort on `plan`/`large` and `low` on `small`/housekeeping).
+   Effort lives on the alias, not on a slot or router category, so give each role
+   its own alias and reference that alias from the slot or category.
 2. **`default`** — the session model. Usually the `heavy` alias (the strongest
    reasoning model), unless the operator wants a cheaper default.
 3. **Slots** — route the housekeeping calls (`compaction`/`ask-reviewer`/

@@ -27,6 +27,7 @@
     method func (*Engine).Model() string
     method func (*Engine).PrepareAfterAuthorization(ctx context.Context, sess *session.Session, env tool.Environment, authorization session.ExternalAuthorization, callID session.ToolCallID, results []session.ToolResult, resolution session.AuthorizationResolution) (*PreparedRun, error)
     method func (*Engine).PrepareAuthorizationContinuation(ctx context.Context, sess *session.Session, env tool.Environment, pending session.PendingAuthorization, resolution session.AuthorizationResolution) (*PreparedRun, error)
+    method func (*Engine).ReasoningEffort() string
     method func (*Engine).ResumeApproval(ctx context.Context, sess *session.Session, env tool.Environment, askID string, verdict session.ApprovalVerdict) *Run
     method func (*Engine).ResumeApprovalWith(ctx context.Context, sess *session.Session, env tool.Environment, askID string, verdict session.ApprovalVerdict, opts ResumeApprovalOptions) *Run
     method func (*Engine).RetryFailedStep(ctx context.Context, sess *session.Session, env tool.Environment) *Run
@@ -276,7 +277,7 @@ type ChildAskReviewRequest struct{Ask session.PendingAsk; Isolated bool}
 type ChildAskReviewer interface{Review(ctx context.Context, req ChildAskReviewRequest) (ChildAskReview, session.AuxiliaryUsage, error)}
 type Compactor interface{Compact(ctx context.Context, conv *session.Conversation) (compacted []session.Message, summary string, usage session.AuxiliaryUsage, err error)}
 type DelegationTightening struct{Tools []string "json:\"tools,omitempty\""; RemainingDelegationDepth *int "json:\"remaining_delegation_depth,omitempty\""; FileSystem *bool "json:\"filesystem,omitempty\""; DirectWrite *bool "json:\"direct_write,omitempty\""}
-type Deps struct{LLM port.LLMProvider; Catalog *tool.Catalog; Policy port.PermissionPolicy; AuthorityEvaluator port.AuthorityEvaluator; Hooks port.HookRunner; ToolReviewer ToolReviewer; ReviewEvidencePreparer ReviewEvidencePreparer; ReviewDetails ReviewDetailSink; ReviewTaskWindow int; PlanApprovals PlanApprovalStore; Store port.SessionStore; SessionLiveness port.SessionLiveness; Clock port.Clock; ToolCallRecorder port.ToolCallRecorder; Sink port.EventSink; EnableDurableEvidence bool; Diagnostics port.Diagnostics; LearningMode learning.Mode; LearningObserver learning.Observer; Compactor Compactor; TokenCounter TokenCounter; Instructions prompt.InstructionAssembler; ProjectInstructionMaxBytes int; CommandExpander prompt.CommandExpander; PromptConfig prompt.Config; PromptBuilder prompt.Builder; OperatorProfileSource prompt.OperatorProfileSource; Model string; ProviderModel session.ProviderModelID; AppliedReasoningEffort func(model string) string; ContextWindow func() int; CompactionRatio float64; Role string; MaxNoProgressNudges int; Interactive bool; PlanModeAutoApprove bool; ChildAskReviewer ChildAskReviewer; ChildAskReviewMaxDenies int; MaxRunTokens int; SubagentModelRouter *SubagentModelRouter; ProgressiveTools bool; DeliveryQueue port.DeliveryQueue; EnableSteer bool}
+type Deps struct{LLM port.LLMProvider; Catalog *tool.Catalog; Policy port.PermissionPolicy; AuthorityEvaluator port.AuthorityEvaluator; Hooks port.HookRunner; ToolReviewer ToolReviewer; ReviewEvidencePreparer ReviewEvidencePreparer; ReviewDetails ReviewDetailSink; ReviewTaskWindow int; PlanApprovals PlanApprovalStore; Store port.SessionStore; SessionLiveness port.SessionLiveness; Clock port.Clock; ToolCallRecorder port.ToolCallRecorder; Sink port.EventSink; EnableDurableEvidence bool; Diagnostics port.Diagnostics; LearningMode learning.Mode; LearningObserver learning.Observer; Compactor Compactor; TokenCounter TokenCounter; Instructions prompt.InstructionAssembler; ProjectInstructionMaxBytes int; CommandExpander prompt.CommandExpander; PromptConfig prompt.Config; PromptBuilder prompt.Builder; OperatorProfileSource prompt.OperatorProfileSource; Model string; ReasoningEffort string; ProviderModel session.ProviderModelID; AppliedReasoningEffort func(model string) string; ContextWindow func() int; CompactionRatio float64; Role string; MaxNoProgressNudges int; Interactive bool; PlanModeAutoApprove bool; ChildAskReviewer ChildAskReviewer; ChildAskReviewMaxDenies int; MaxRunTokens int; SubagentModelRouter *SubagentModelRouter; ProgressiveTools bool; DeliveryQueue port.DeliveryQueue; EnableSteer bool}
 type Engine struct{}
 type EngineAskReviewerOption func(*engineAskReviewer)
 type EngineJudgeOption func(*engineJudge)
@@ -297,8 +298,8 @@ type MemberSpec struct{Name string; AgentType string; Lead bool; Mutating bool; 
 type MemberStopReason string
 type ModelRouteCategory struct{Name string; Description string}
 type ModelRouteRequest struct{TaskPrompt string; Categories []ModelRouteCategory; Default string}
-type ModelRouteResult struct{Category string; Provider string; Model string; Usage session.AuxiliaryUsage; Reason string; OK bool; Confidence *float64}
-type ModelTarget struct{Provider string; Model string}
+type ModelRouteResult struct{Category string; Provider string; Model string; ReasoningEffort string; Usage session.AuxiliaryUsage; Reason string; OK bool; Confidence *float64}
+type ModelTarget struct{Provider string; Model string; ReasoningEffort string}
 type ParallelOption func(*ParallelTool)
 type ParallelTool struct{}
 type PermissionReviewPolicyProvider interface{GuardrailPermissionReviewEligible(session.ToolCall) bool}

@@ -1205,6 +1205,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 	res.childIncarnation = childSess.Incarnation()
 	childSess.ProviderID = branchProvider
 	childSess.ModelID = branchEngine.Model()
+	if effort := strings.TrimSpace(branchEngine.ReasoningEffort()); effort != "" {
+		childSess.ReasoningEffort = effort
+	}
 	// The branch is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
 	if caps.authorityBound {
@@ -1321,7 +1324,7 @@ func (t *ParallelTool) maybeRouteBranchModel(ctx context.Context, caps parentCap
 	}
 	routed := caps.routeConfigured(ctx, prompt)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }
