@@ -452906,6 +452906,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797008165429,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "78f866c054e6de09d1c035d9aac85bc2dd52be24",
+          "message": "chore(deps): update go dependencies (#3141)\n\nCo-authored-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T16:45:06Z",
+          "tree_id": "a603cfa9fa314a241be317cc7890d2b7c506ed1f",
+          "url": "https://github.com/stacklok/mecatl/commit/78f866c054e6de09d1c035d9aac85bc2dd52be24"
+        },
+        "date": 1797008943725,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -652725,6 +652759,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797008937605,
+  "lastUpdate": 1797008944502,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
