@@ -1665,11 +1665,19 @@ jobs:
     # the gate's own fail-closed checks make a govulncheck build/network error a
     # hard FAIL (never a vacuous pass).
     #
-    # ROOT ALLOWLIST: empty as of 2026-06-26 — the toolhive bump to v0.31.0
-    # pulled a fixed docker/docker, clearing GO-2026-4887/4883/5617/5668/5746.
-    # Re-add a dated entry here ONLY if a new reachable vuln has no upstream fix.
-    # ENGINE: STRICT — no allowlist; it is clean and must stay clean.
-    # See the allowlist rationale below + issue #118.
+    # ROOT ALLOWLIST (accepted-risk, reviewed 2026-12-11, expires 2027-01-10):
+    #   GO-2026-6810 (GHSA-mgcc-cww5-fp2q), GO-2026-6812 (GHSA-vvm8-gf78-28g4),
+    #   GO-2026-6813 (GHSA-6mp9-8xrw-74r4) — github.com/go-jose/go-jose/v3@v3.0.5
+    #   (final v3 release; fixes exist only in v4.1.5/v4.1.6+). Pulled into the
+    #   root module ONLY via github.com/stacklok/toolhive/pkg/authserver ->
+    #   github.com/ory/fosite@v0.49.0 (upstream migration PR ory/fosite#892 is
+    #   still open). ToolHive v0.77.0 already mitigates these in front of fosite
+    #   (pkg/authserver/internal/fositejose from toolhive#7012 and #7090), and
+    #   neither ToolHive nor fosite performs CBC-HMAC JWE decryption. Every
+    #   allowlist entry MUST carry `:until=YYYY-MM-DD`; drop early once ToolHive
+    #   ships a fosite/go-jose v4 release.
+    # ENGINE & LIBRARIES: STRICT — no allowlist; they are clean and must stay clean.
+    # See issue #118.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1708,7 +1716,10 @@ jobs:
         run: |
           set -o pipefail
           govulncheck -format json ./... \
-            | go run .github/scripts/govulncheck-gate.go # v1.8.0 — no allowlist (toolhive v0.31.0 cleared the docker/docker vulns)
+            | go run .github/scripts/govulncheck-gate.go \
+                GO-2026-6810:until=2027-01-10 \
+                GO-2026-6812:until=2027-01-10 \
+                GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
 
       - name: govulncheck (engine module — strict, no allowlist)
         shell: bash
