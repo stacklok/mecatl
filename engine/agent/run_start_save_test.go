@@ -165,3 +165,46 @@ func TestRunStartSaveIsOneExtraSaveAndNoEvent(t *testing.T) {
 		t.Fatalf("event types = %v, want %v", got, standardRunEvents)
 	}
 }
+
+// deadlineRecordingStore records whether the context of each Save carries a
+// deadline, and how long was left.
+type deadlineRecordingStore struct {
+	port.SessionStore
+	mu     sync.Mutex
+	limits []time.Duration // 0 when the Save context has no deadline
+}
+
+func (s *deadlineRecordingStore) Save(ctx context.Context, sess *session.Session) error {
+	var left time.Duration
+	if dl, ok := ctx.Deadline(); ok {
+		left = time.Until(dl)
+	}
+	s.mu.Lock()
+	s.limits = append(s.limits, left)
+	s.mu.Unlock()
+	return s.SessionStore.Save(ctx, sess)
+}
+
+// TestRunStartSaveIsBounded pins that the save at run start carries a deadline
+// of at most the persistence timeout, so a store that hangs on Save cannot hold
+// the run before its first model request. The later saves of a live run keep the
+// run's own context.
+func TestRunStartSaveIsBounded(t *testing.T) {
+	store := &deadlineRecordingStore{SessionStore: newStateRecordingStore()}
+	sess, env := newRunStartSession("run-start-bounded")
+	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: catalogWith(t), Policy: allowAll(), Model: "test", Store: store})
+	drain(engine.Run(t.Context(), sess, env, agent.RunRequest{Text: runStartPrompt}))
+
+	store.mu.Lock()
+	limits := slices.Clone(store.limits)
+	store.mu.Unlock()
+	if len(limits) < 2 {
+		t.Fatalf("saves = %d, want at least the run-start save and the terminal save", len(limits))
+	}
+	if limits[0] <= 0 || limits[0] > 5*time.Second {
+		t.Fatalf("run-start save deadline left = %v, want within (0, 5s]", limits[0])
+	}
+	if limits[len(limits)-1] != 0 {
+		t.Fatalf("terminal save of a live run has a deadline of %v, want the run's own context", limits[len(limits)-1])
+	}
+}

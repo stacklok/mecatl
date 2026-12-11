@@ -839,6 +839,9 @@ func TestSessionAffinityAndHandoff_Scenario7_RehydrateRepairAndContinue(t *testi
 	if err := session.ValidateToolPairing(capture.persistedMessages); err != nil {
 		t.Fatalf("snapshot visible at first successor provider request has unpaired tools: %v", err)
 	}
+	if len(capture.persistedMessages) == 0 {
+		t.Fatal("snapshot visible at first successor provider request has no messages, want the continuation prompt")
+	}
 	if last := capture.persistedMessages[len(capture.persistedMessages)-1]; last.Role != session.RoleUser || last.Text != "continue durable work" {
 		t.Fatalf("snapshot visible at first successor provider request ends with %q %q, want the continuation prompt", last.Role, last.Text)
 	}

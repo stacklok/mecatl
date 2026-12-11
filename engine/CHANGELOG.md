@@ -594,15 +594,20 @@ API snapshots live in [`engine/api/`](./api/).
 - **The session is saved when a run starts, so the prompt survives a crash** —
   the engine now makes one more `Store.Save` per run, right after the first
   `BeginTurn`. Before, the first save came only after the first model reply or
-  tool result, so a process that died during the first model call or a long
-  tool call left a snapshot without the prompt while the event log already held
-  it. The snapshot saved at run start has state `running` and contains the
-  prompt (and any boundary injection recorded before the first turn); a crash
-  then leaves the persisted `running` shape that `Session.Abandon` already
-  repairs. A store sees one extra `Save` per run, and it now runs before the
-  first model request, so a slow store delays that request by as long as
-  `Save` takes (a live run's save is bounded only by the run's own context). The snapshot format and the recorded events are
-  unchanged. Fixed (patch); no exported signatures changed.
+  tool result, so a process that died during the first model call or a long tool
+  call left a snapshot without the prompt while the event log already held it.
+  The snapshot saved at run start has state `running` and contains the prompt
+  (and any boundary injection recorded before the first turn); a crash then
+  leaves the persisted `running` shape that `Session.Abandon` already repairs. A
+  run that resumes from `awaiting` (an approved ask) saves the same way: its
+  stored snapshot becomes `running` when the resumed run starts, where before it
+  stayed `awaiting` until the next save, so a crash in that window is repaired
+  by `Abandon` like any other `running` snapshot. A store sees one extra `Save`
+  per run, and it runs before the first model request. That save is best effort
+  and bounded by a 5-second timeout, the same bound the terminal save gets after
+  cancellation, so a wedged store delays the first model request by at most that
+  long, and a failure logs a warning once per run. The snapshot format and the
+  recorded events are unchanged. Fixed (patch); no exported signatures changed.
 
 - **Delegation can no longer get around plan mode** — a child of a plan-mode
   parent (`Subagent`, `Parallel` branches, resumed children, and team members,

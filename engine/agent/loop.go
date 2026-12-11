@@ -4045,9 +4045,15 @@ func (e *Engine) emitResult(r *Run, _ *session.Session, reason session.StopReaso
 // of a distinct run entry, so the loop's first iteration is the run's first turn.
 // It is a helper only to keep runLoop under the cyclomatic-complexity limit.
 func (e *Engine) saveAtFirstTurn(ctx context.Context, r *Run, sess *session.Session, firstTurn bool) {
-	if firstTurn {
-		e.save(ctx, r, sess)
+	if !firstTurn {
+		return
 	}
+	// The save is best effort and sits before the first model request, so it is
+	// bounded like the terminal save: a wedged store delays the run by at most
+	// sessionPersistenceTimeout, and a failure only logs a warning.
+	saveCtx, cancel := context.WithTimeout(ctx, sessionPersistenceTimeout)
+	defer cancel()
+	e.save(saveCtx, r, sess)
 }
 
 const sessionPersistenceTimeout = 5 * time.Second
