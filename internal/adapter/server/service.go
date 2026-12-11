@@ -33,7 +33,6 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -1109,14 +1108,15 @@ type Config struct {
 	// gate (no new fires mid-tick during shutdown). The scheduler is STARTED by
 	// composition (app.Build) AFTER NewService — its FireFunc closes over the
 	// Service, so Build calls SetFire then Start; NewService does NOT start it.
-	// nil = no scheduling (the byte-identical default).
+	// nil = no scheduling (the byte-identical default). Only an untyped nil
+	// means that: a typed nil pointer in the interface counts as wired.
 	//
 	// NOTE: this field is the LEGACY late-attach path. The schedule surface now
 	// lives on the store-shaped scheduleManager — see ScheduleManager
 	// below. NewService still seeds the Service's manager-side scheduler reference
 	// from this field for byte-identical Close/Drain; composition attaches the
 	// scheduler via SetScheduler (delegated to the manager) AFTER NewService.
-	Scheduler *scheduler.Scheduler
+	Scheduler ScheduleFirer
 
 	// ScheduleManager is the pre-Service store-shaped schedule manager:
 	// the validated create/read/update/fire seam constructed BEFORE buildEngine
@@ -4114,7 +4114,7 @@ func (s *Service) Close() {
 	// wired, or no manager at all). Read via HasScheduler + the manager's
 	// atomic pointer — no s.mu (the manager's atomic is the single truth).
 	if m := s.schedMgr; m != nil {
-		if sch := m.scheduler.Load(); sch != nil {
+		if sch := m.activeScheduler(); sch != nil {
 			_ = sch.Stop()
 		}
 	}
@@ -4257,7 +4257,7 @@ func (s *Service) Drain() {
 	// The scheduler lives on the embedded scheduleManager as an
 	// atomic pointer; nil-safe (no scheduler wired, or no manager at all).
 	if m := s.schedMgr; m != nil {
-		if sch := m.scheduler.Load(); sch != nil {
+		if sch := m.activeScheduler(); sch != nil {
 			sch.Drain()
 		}
 	}

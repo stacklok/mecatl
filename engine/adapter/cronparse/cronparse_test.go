@@ -226,3 +226,22 @@ func TestNextFireImpossibleButParseable(t *testing.T) {
 		t.Errorf("error must mention the offending expression; got: %v", err)
 	}
 }
+
+func TestLoadLocation(t *testing.T) {
+	tests := []struct {
+		name string
+		tz   string
+		want string
+	}{
+		{name: "empty is UTC", tz: "", want: "UTC"},
+		{name: "invalid falls back to UTC", tz: "Not/AZone", want: "UTC"},
+		{name: "valid zone loads", tz: "America/New_York", want: "America/New_York"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := LoadLocation(tt.tz).String(); got != tt.want {
+				t.Errorf("LoadLocation(%q) = %q, want %q", tt.tz, got, tt.want)
+			}
+		})
+	}
+}

@@ -30,7 +30,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	_ "time/tzdata" // Standard embedded fallback for hosts without zoneinfo.
 
 	"github.com/stacklok/mecatl/engine/adapter/cronparse"
 	"github.com/stacklok/mecatl/engine/port"
@@ -62,6 +61,20 @@ func ManualFire(ctx context.Context) bool {
 	return manual
 }
 
+// fireNowError is a FireNow sentinel. Its text is the scheduler's own (it is
+// part of the message a client sees, so it never changes) and it unwraps to the
+// matching engine/port sentinel, so a host that may not import this package
+// recognises the rejection with errors.Is(err, port.ErrFireNow...). The scheduler
+// sentinels keep their identity: errors.Is(err, scheduler.ErrFireNowOverlap)
+// still matches.
+type fireNowError struct {
+	msg  string
+	port error
+}
+
+func (e *fireNowError) Error() string { return e.msg }
+func (e *fireNowError) Unwrap() error { return e.port }
+
 // ErrFireNowOverlap is returned by FireNow when the schedule's singleton
 // overlap check found a prior fire still running (its session lease is held by
 // any replica). The fire was SKIPPED, not claimed — the caller (composition's
@@ -70,17 +83,17 @@ func ManualFire(ctx context.Context) bool {
 // silent singleton skip, surfaced as an explicit error on the manual path (a
 // manual fire is a client-initiated request that deserves an explicit rejection,
 // unlike the tick loop's best-effort skip).
-var ErrFireNowOverlap = errors.New("scheduler: fire-now skipped (prior fire still running)")
+var ErrFireNowOverlap error = &fireNowError{msg: "scheduler: fire-now skipped (prior fire still running)", port: port.ErrFireNowOverlap}
 
 // ErrFireNowDisabled is returned by FireNow when the schedule is not Enabled
 // (paused or done). A paused/done schedule cannot be manually fired. The caller
 // maps it to FailedPrecondition.
-var ErrFireNowDisabled = errors.New("scheduler: fire-now rejected (schedule disabled)")
+var ErrFireNowDisabled error = &fireNowError{msg: "scheduler: fire-now rejected (schedule disabled)", port: port.ErrFireNowDisabled}
 
 // ErrFireNowExhausted is returned by FireNow when a one-shot schedule has
 // already fired (FireCount > 0). A one-shot fires once; a manual re-fire of a
 // completed one-shot is rejected. The caller maps it to FailedPrecondition.
-var ErrFireNowExhausted = errors.New("scheduler: fire-now rejected (one-shot already fired)")
+var ErrFireNowExhausted error = &fireNowError{msg: "scheduler: fire-now rejected (one-shot already fired)", port: port.ErrFireNowExhausted}
 
 // ErrNotLeader is returned by FireNow when this replica is not the scheduler
 // leader (a multi-replica deployment where a peer holds the `__scheduler__`
@@ -88,7 +101,7 @@ var ErrFireNowExhausted = errors.New("scheduler: fire-now rejected (one-shot alr
 // against the leader's tick loop. The caller maps it to FailedPrecondition and
 // SHOULD surface the current leader (Scheduler.LeaderOwner) so a client can
 // redirect. Nil-lease (single-replica) schedulers are always the leader.
-var ErrNotLeader = errors.New("scheduler: not the leader (a peer replica is; retry against the leader)")
+var ErrNotLeader error = &fireNowError{msg: "scheduler: not the leader (a peer replica is; retry against the leader)", port: port.ErrFireNowNotLeader}
 
 // Config wires the scheduler. All fields are set by composition;
 // the unit tests construct one directly with a stub Fire.
@@ -1940,26 +1953,20 @@ func (s *Scheduler) misfireGraceWindow() time.Duration {
 // recommended default for infra schedules, avoiding the 1–3am DST danger zone).
 // An invalid name is logged once (INFO) and the schedule fires in UTC.
 //
-// Exported as LoadLocation so composition's create-seam (internal/adapter/server)
-// can compute the first NextFireAt for a cron schedule via the SAME tz helper the
-// tick loop uses (DRY — one tz loader, not a composition-local mirror).
+// The create-seam (internal/adapter/server) computes the first NextFireAt for a
+// cron schedule via the SAME loader, cronparse.LoadLocation (DRY — one tz
+// loader, not a mirror).
 func scheduleLocation(tz string) *time.Location {
 	return LoadLocation(tz)
 }
 
 // LoadLocation loads the IANA timezone for a schedule's cron expression. An empty
-// or invalid timezone falls back to UTC (fail-safe). It is the exported seam for
-// composition's create-seam (the first NextFireAt computation) so it shares the
-// tick loop's tz loader rather than duplicating it.
+// or invalid timezone falls back to UTC (fail-safe). It is a thin wrapper over
+// cronparse.LoadLocation, the one loader shared with the server's create-seam
+// (the first NextFireAt computation) and with this tick loop; cronparse also
+// links the embedded time-zone database.
 func LoadLocation(tz string) *time.Location {
-	if tz == "" {
-		return time.UTC
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
+	return cronparse.LoadLocation(tz)
 }
 
 // isPriorFireLive does a TRIAL lease acquire on the prior fire's session id.

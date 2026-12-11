@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/cronparse"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 )
 
 // schedule_manager.go is the STORE-SHAPED schedule manager: the
@@ -129,7 +128,7 @@ type scheduleManager struct {
 	// scheduler is built AFTER NewService and attached here). nil when no
 	// scheduler is wired (the byte-identical default — FireNow distinguishes
 	// ErrNoScheduleStore from ErrSchedulerNotRunning).
-	scheduler atomic.Pointer[scheduler.Scheduler]
+	scheduler atomic.Pointer[ScheduleFirer]
 	// revokeGrant ends a schedule's grants at the identity broker, by the ID
 	// the broker knows the schedule by. DeleteSchedule calls it with deleted
 	// false before it removes the record, where a failure stops the delete so
@@ -671,7 +670,7 @@ func (m *scheduleManager) validateScheduleSpec(ctx context.Context, spec port.Sc
 // a cron expression, so the caller (validateScheduleSpec) reuses this return
 // value instead of parsing the identical expression a second time.
 func (m *scheduleManager) validateCronTrigger(spec port.ScheduleSpec, now time.Time) (time.Time, error) {
-	loc := scheduler.LoadLocation(spec.Timezone)
+	loc := cronparse.LoadLocation(spec.Timezone)
 	next, err := cronparse.NextFire(spec.Trigger.Cron, now, loc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: invalid cron expression %q: %v", ErrInvalidArgument, spec.Trigger.Cron, err)
@@ -1247,8 +1246,8 @@ func (m *scheduleManager) ListFires(ctx context.Context, scheduleName string) ([
 }
 
 // FireNow manually fires a schedule by name. It delegates to the scheduler's
-// FireNow (if wired) and maps the scheduler pkg's sentinels to the server
-// sentinels. When no scheduler is wired it distinguishes the two possible
+// FireNow (if wired) and maps the engine/port sentinels the scheduler returns
+// to the server sentinels. When no scheduler is wired it distinguishes the two possible
 // causes: no ScheduleStore at all (ErrNoScheduleStore — Create/List etc. don't
 // work either) vs a ScheduleStore present but no in-process scheduler driving
 // it (ErrSchedulerNotRunning — the store works fine, there's just nothing to
@@ -1257,8 +1256,8 @@ func (m *scheduleManager) FireNow(ctx context.Context, name string) (port.Schedu
 	if !m.requireCaller(ctx) {
 		return port.ScheduleFire{}, scheduleNotFoundErr(port.ErrScheduleNotFound, name)
 	}
-	schedPtr := m.scheduler.Load()
-	if schedPtr == nil {
+	sched := m.activeScheduler()
+	if sched == nil {
 		// The manager is only ever constructed with a non-nil schedStore, so
 		// this branch is always ErrSchedulerNotRunning (store present, no tick
 		// loop). The ErrNoScheduleStore arm is reachable only through the
@@ -1267,16 +1266,16 @@ func (m *scheduleManager) FireNow(ctx context.Context, name string) (port.Schedu
 		// reaching here).
 		return port.ScheduleFire{}, ErrSchedulerNotRunning
 	}
-	fire, err := schedPtr.FireNow(ctx, m.physicalScheduleName(ctx, name), m.now())
+	fire, err := sched.FireNow(ctx, m.physicalScheduleName(ctx, name), m.now())
 	if err != nil {
 		switch {
-		case errors.Is(err, scheduler.ErrFireNowDisabled):
+		case errors.Is(err, port.ErrFireNowDisabled):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrScheduleDisabled, err)
-		case errors.Is(err, scheduler.ErrFireNowOverlap):
+		case errors.Is(err, port.ErrFireNowOverlap):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrFireNowOverlap, err)
-		case errors.Is(err, scheduler.ErrFireNowExhausted):
+		case errors.Is(err, port.ErrFireNowExhausted):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrScheduleExhausted, err)
-		case errors.Is(err, scheduler.ErrNotLeader):
+		case errors.Is(err, port.ErrFireNowNotLeader):
 			return port.ScheduleFire{}, fmt.Errorf("%w: %v", ErrScheduleNotLeader, err)
 		default:
 			return port.ScheduleFire{}, scheduleNotFoundErr(err, name)
@@ -1290,8 +1289,20 @@ func (m *scheduleManager) FireNow(ctx context.Context, name string) (port.Schedu
 // the scheduled-tasks tick loop (issue #189): buildScheduler needs the
 // Service for the FireFunc, so the scheduler is built AFTER NewService and
 // attached here. Nil-safe.
-func (m *scheduleManager) SetScheduler(sch *scheduler.Scheduler) {
-	m.scheduler.Store(sch)
+func (m *scheduleManager) SetScheduler(sch ScheduleFirer) {
+	if sch == nil {
+		m.scheduler.Store(nil)
+		return
+	}
+	m.scheduler.Store(&sch)
+}
+
+// activeScheduler returns the wired scheduler, or nil when none is.
+func (m *scheduleManager) activeScheduler() ScheduleFirer {
+	if p := m.scheduler.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // SetScheduleMinInterval injects the scheduler cadence floor the create-seam

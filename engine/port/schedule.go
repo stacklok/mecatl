@@ -53,6 +53,24 @@ var ErrScheduleActiveFire = errors.New("port: schedule has an active fire")
 // "overlapping fire, try again later" from a genuine failure via errors.Is.
 var ErrFireNowOverlap = errors.New("port: fire-now skipped (prior fire still running)")
 
+// ErrFireNowDisabled is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when the schedule is not enabled (paused or done): a
+// paused or done schedule cannot be fired by hand. A host that may not import
+// the scheduler implementation maps it to its own "schedule disabled" error.
+var ErrFireNowDisabled = errors.New("port: fire-now rejected (schedule disabled)")
+
+// ErrFireNowExhausted is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when a one-shot schedule has already fired: a
+// one-shot fires once, and a manual re-fire of a completed one is rejected.
+var ErrFireNowExhausted = errors.New("port: fire-now rejected (one-shot already fired)")
+
+// ErrFireNowNotLeader is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when this replica is not the scheduler leader: in a
+// multi-replica deployment a peer holds the leadership lease, and a standby
+// replica fails a manual fire fast rather than double-firing against the
+// leader's tick loop. A host should redirect the caller to the leader.
+var ErrFireNowNotLeader = errors.New("port: fire-now rejected (not the scheduler leader)")
+
 // PendingFireSessionID is the single-source sentinel Claim stamps on
 // ScheduleState.LastFireSessionID — the placeholder the caller overwrites via
 // RecordFire with the real fire's session id. It is non-empty so the singleton
