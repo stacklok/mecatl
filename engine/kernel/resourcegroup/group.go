@@ -32,8 +32,7 @@ type Group struct {
 	gen      groupstorage.Generation
 	sendTime time.Time // sampled before the Claim that granted gen
 
-	// liveCtx is the ownership context exposed through Handle.Context and
-	// parent of every constructor's initCtx.
+	// liveCtx is the ownership context exposed through Handle.Context.
 	liveCtx    context.Context
 	liveCancel context.CancelFunc
 	// renewCtx stops the renewal loop, which closes renewDone on exit.
@@ -301,10 +300,9 @@ func (g *Group) isLeaseLost() bool {
 	return g.leaseLost
 }
 
-// closeAdmission snapshots resident resources and cancels every in-flight
-// constructor. Admission is already closed, so the snapshot is complete:
-// later constructor results are shut down by their own goroutines, which
-// teardown joins through ctors.
+// closeAdmission snapshots resident resources. Admission is already closed, so
+// the snapshot is complete: in-flight constructors that succeed later shut down
+// their own results, and teardown joins them through ctors.
 func (g *Group) closeAdmission() []Resource {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -312,9 +310,6 @@ func (g *Group) closeAdmission() []Resource {
 	for _, slot := range g.resources {
 		if slot.resident != nil {
 			residents = append(residents, slot.resident)
-		} else {
-			slot.loading.canceling = true
-			slot.loading.cancel()
 		}
 	}
 	return residents

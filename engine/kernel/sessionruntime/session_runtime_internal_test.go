@@ -29,7 +29,7 @@ func TestSnapshotFailsWhenOwnershipContextEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &SessionRuntime{handle: &resourcegroup.Handle{}, sessionID: id, sess: sess}
-	snap, err := r.Snapshot(context.Background())
+	snap, err := r.Snapshot()
 	if !errors.Is(err, context.Canceled) || snap.SessionID() != (sessionid.SessionID{}) {
 		t.Fatalf("Snapshot() = %v, %v; want zero, context.Canceled", snap.SessionID(), err)
 	}

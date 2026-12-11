@@ -203,7 +203,7 @@ func TestManagerLoadWaiterCancellationKeepsSharedOpen(t *testing.T) {
 	}
 }
 
-func TestManagerLoadLastWaiterCancelReleasesLateGrant(t *testing.T) {
+func TestManagerLoadLastWaiterCancelInstallsResidentGroup(t *testing.T) {
 	h := newHarness(t)
 	b := h.backend(h.gid)
 	entered, unblock := blockClaim(b)
@@ -215,18 +215,15 @@ func TestManagerLoadLastWaiterCancelReleasesLateGrant(t *testing.T) {
 	if got := recv(t, canceled); got.v != nil || !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("canceled Load() = %v, %v", got.v, got.err)
 	}
-	// A new loader waits for the abandoned open to settle, then opens afresh.
-	next := goResult(func() (*resourcegroup.Group, error) { return m.Load(context.Background(), h.gid) })
+	// Let the in-flight Claim finish with 0 waiters: it still installs the Group.
 	close(unblock)
-	got := recv(t, next)
-	if got.v == nil || got.err != nil {
-		t.Fatalf("next Load() = %v, %v", got.v, got.err)
+	eventually(t, "open installed resident group", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+	g, err := m.Load(context.Background(), h.gid)
+	if g == nil || err != nil {
+		t.Fatalf("next Load() = %v, %v", g, err)
 	}
-	if b.claims.Load() != 2 || b.releases.Load() != 1 {
-		t.Fatalf("claims %d releases %d; want 2 and 1", b.claims.Load(), b.releases.Load())
-	}
-	if b.acqs[0] == b.acqs[1] || b.gens[1] <= b.gens[0] {
-		t.Fatalf("acqs %v gens %v; want a fresh acquisition and successor generation", b.acqs, b.gens)
+	if b.claims.Load() != 1 || b.releases.Load() != 0 {
+		t.Fatalf("claims %d releases %d; want 1 and 0", b.claims.Load(), b.releases.Load())
 	}
 }
 
@@ -364,24 +361,159 @@ func TestManagerLoadRetriesLocallyExpiredClaimGrant(t *testing.T) {
 }
 
 func TestManagerOpenCancellationObserved(t *testing.T) {
-	t.Run("last waiter cancel cancels cooperative Claim", func(t *testing.T) {
+	t.Run("last waiter cancel does not cancel in-flight Claim", func(t *testing.T) {
 		h := newHarness(t)
 		b := h.backend(h.gid)
-		entered, canceled := make(chan struct{}), make(chan struct{})
-		b.claim = func(ctx context.Context, _ groupstorage.AcquisitionID, _ time.Duration) (groupstorage.Generation, error) {
+		entered, unblock := make(chan struct{}), make(chan struct{})
+		var claimCtxErr error
+		b.claim = func(ctx context.Context, acq groupstorage.AcquisitionID, ttl time.Duration) (groupstorage.Generation, error) {
 			close(entered)
-			<-ctx.Done()
-			close(canceled)
-			return 0, ctx.Err()
+			<-unblock
+			claimCtxErr = ctx.Err()
+			return b.innerClaim(ctx, acq, ttl)
 		}
 		m := h.manager()
 		ctx, cancel := context.WithCancel(context.Background())
 		res := goResult(func() (*resourcegroup.Group, error) { return m.Load(ctx, h.gid) })
 		recv(t, entered)
 		cancel()
-		recv(t, canceled)
 		if got := recv(t, res); !errors.Is(got.err, context.Canceled) {
 			t.Fatalf("Load() = %v, %v", got.v, got.err)
+		}
+		close(unblock)
+		eventually(t, "open installed resident group", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+		if claimCtxErr != nil {
+			t.Fatalf("in-flight Claim observed canceled ctx: %v", claimCtxErr)
+		}
+		if g, err := m.Load(context.Background(), h.gid); g == nil || err != nil || b.claims.Load() != 1 {
+			t.Fatalf("resident Load() = %v, %v; claims=%d", g, err, b.claims.Load())
+		}
+	})
+
+	t.Run("last waiter cancel stops retry after transient Claim error", func(t *testing.T) {
+		h := newHarness(t)
+		b := h.backend(h.gid)
+		entered, unblock := make(chan struct{}), make(chan struct{})
+		b.claim = func(ctx context.Context, acq groupstorage.AcquisitionID, ttl time.Duration) (groupstorage.Generation, error) {
+			if b.claims.Load() == 1 {
+				close(entered)
+				<-unblock
+				return 0, errTransient
+			}
+			return b.innerClaim(ctx, acq, ttl)
+		}
+		m := h.manager()
+		ctx, cancel := context.WithCancel(context.Background())
+		res := goResult(func() (*resourcegroup.Group, error) { return m.Load(ctx, h.gid) })
+		recv(t, entered)
+		cancel()
+		if got := recv(t, res); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("Load() = %v, %v", got.v, got.err)
+		}
+		close(unblock)
+		eventually(t, "failed slot removed", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+		if b.claims.Load() != 1 {
+			t.Fatalf("claims = %d, want 1 (no retry with 0 waiters)", b.claims.Load())
+		}
+		// Error is not cached: a fresh Load succeeds with a new AcquisitionID.
+		if g, err := m.Load(context.Background(), h.gid); g == nil || err != nil {
+			t.Fatalf("fresh Load() = %v, %v", g, err)
+		}
+		if b.claims.Load() != 2 || b.acqs[0] == b.acqs[1] {
+			t.Fatalf("claims=%d acqs=%v; want fresh acquisition", b.claims.Load(), b.acqs)
+		}
+	})
+
+	t.Run("last waiter cancel stops retry after RetryInterval", func(t *testing.T) {
+		h := newHarness(t)
+		b := h.backend(h.gid)
+		start := h.clock.Now()
+		b.claim = func(ctx context.Context, acq groupstorage.AcquisitionID, ttl time.Duration) (groupstorage.Generation, error) {
+			if b.claims.Load() == 1 {
+				return 0, errTransient
+			}
+			return b.innerClaim(ctx, acq, ttl)
+		}
+		m := h.manager()
+		ctx, cancel := context.WithCancel(context.Background())
+		res := goResult(func() (*resourcegroup.Group, error) { return m.Load(ctx, h.gid) })
+		h.clock.WaitForDeadline(t, start.Add(retryInterval))
+		cancel()
+		if got := recv(t, res); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("Load() = %v, %v", got.v, got.err)
+		}
+		h.clock.Advance(retryInterval)
+		eventually(t, "aborted slot removed", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+		if b.claims.Load() != 1 {
+			t.Fatalf("claims = %d, want 1 (no second Claim with 0 waiters)", b.claims.Load())
+		}
+		if g, err := m.Load(context.Background(), h.gid); g == nil || err != nil {
+			t.Fatalf("fresh Load() = %v, %v", g, err)
+		}
+		if b.claims.Load() != 2 || b.acqs[0] == b.acqs[1] {
+			t.Fatalf("claims=%d acqs=%v; want fresh acquisition", b.claims.Load(), b.acqs)
+		}
+	})
+
+	t.Run("last waiter cancel releases locally-expired grant and stops retry", func(t *testing.T) {
+		h := newHarness(t)
+		b := h.backend(h.gid)
+		entered, unblock := make(chan struct{}), make(chan struct{})
+		b.claim = func(ctx context.Context, acq groupstorage.AcquisitionID, ttl time.Duration) (groupstorage.Generation, error) {
+			if b.claims.Load() == 1 {
+				gen, err := b.innerClaim(ctx, acq, ttl)
+				h.clock.Advance(leaseDuration + time.Millisecond)
+				close(entered)
+				<-unblock
+				return gen, err
+			}
+			return b.innerClaim(ctx, acq, ttl)
+		}
+		m := h.manager()
+		ctx, cancel := context.WithCancel(context.Background())
+		res := goResult(func() (*resourcegroup.Group, error) { return m.Load(ctx, h.gid) })
+		recv(t, entered)
+		cancel()
+		if got := recv(t, res); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("Load() = %v, %v", got.v, got.err)
+		}
+		close(unblock)
+		eventually(t, "expired grant released and slot removed", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+		if b.claims.Load() != 1 || b.releases.Load() != 1 {
+			t.Fatalf("claims=%d releases=%d; want 1 and 1", b.claims.Load(), b.releases.Load())
+		}
+		if g, err := m.Load(context.Background(), h.gid); g == nil || err != nil {
+			t.Fatalf("fresh Load() = %v, %v", g, err)
+		}
+		if b.claims.Load() != 2 || b.acqs[0] == b.acqs[1] {
+			t.Fatalf("claims=%d acqs=%v; want fresh acquisition", b.claims.Load(), b.acqs)
+		}
+	})
+
+	t.Run("last waiter cancel during RetryInterval after locally-expired grant releases and stops", func(t *testing.T) {
+		h := newHarness(t)
+		b := h.backend(h.gid)
+		start := h.clock.Now()
+		b.claim = func(ctx context.Context, acq groupstorage.AcquisitionID, ttl time.Duration) (groupstorage.Generation, error) {
+			if b.claims.Load() == 1 {
+				gen, err := b.innerClaim(ctx, acq, ttl)
+				h.clock.Advance(leaseDuration + time.Millisecond)
+				return gen, err
+			}
+			return b.innerClaim(ctx, acq, ttl)
+		}
+		m := h.manager()
+		ctx, cancel := context.WithCancel(context.Background())
+		res := goResult(func() (*resourcegroup.Group, error) { return m.Load(ctx, h.gid) })
+		h.clock.WaitForDeadline(t, start.Add(leaseDuration+time.Millisecond+retryInterval))
+		cancel()
+		if got := recv(t, res); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("Load() = %v, %v", got.v, got.err)
+		}
+		h.clock.Advance(retryInterval)
+		eventually(t, "expired grant released and slot removed", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == -1 })
+		if b.claims.Load() != 1 || b.releases.Load() != 1 {
+			t.Fatalf("claims=%d releases=%d; want 1 and 1", b.claims.Load(), b.releases.Load())
 		}
 	})
 
@@ -430,7 +562,7 @@ func TestManagerOpenCancellationObserved(t *testing.T) {
 	})
 }
 
-func TestManagerLoadWaitsForAbandonedFlightToSettle(t *testing.T) {
+func TestManagerLoadJoinsInFlightOpenAfterWaiterLeaves(t *testing.T) {
 	h := newHarness(t)
 	b := h.backend(h.gid)
 	entered, unblock := blockClaim(b)
@@ -442,23 +574,20 @@ func TestManagerLoadWaitsForAbandonedFlightToSettle(t *testing.T) {
 	if got := recv(t, first); !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("first Load() = %v, %v", got.v, got.err)
 	}
-	// First flight is abandoned with 0 waiters, still blocked in Claim.
+	// First flight has 0 waiters, still blocked in Claim.
 	if got := resourcegroup.OpenWaiters(m, h.gid); got != 0 {
 		t.Fatalf("OpenWaiters = %d, want 0", got)
 	}
+	// A new loader joins the same in-flight open instead of restarting it.
 	second := goResult(func() (*resourcegroup.Group, error) { return m.Load(context.Background(), h.gid) })
-	// Wait until the second loader is actually blocked in Load/await before unblocking.
-	waitForBlockedIn(t, "resourcegroup.(*Manager).Load(")
-	if got := resourcegroup.OpenWaiters(m, h.gid); got != 0 {
-		t.Fatalf("second loader joined abandoned flight: waiters=%d", got)
-	}
+	eventually(t, "second loader joined", func() bool { return resourcegroup.OpenWaiters(m, h.gid) == 1 })
 	close(unblock)
 	got := recv(t, second)
 	if got.err != nil || got.v == nil {
 		t.Fatalf("second Load() = %v, %v", got.v, got.err)
 	}
-	if b.claims.Load() != 2 || b.releases.Load() != 1 {
-		t.Fatalf("claims=%d releases=%d; want 2 and 1", b.claims.Load(), b.releases.Load())
+	if b.claims.Load() != 1 || b.releases.Load() != 0 {
+		t.Fatalf("claims=%d releases=%d; want 1 and 0", b.claims.Load(), b.releases.Load())
 	}
 }
 

@@ -56,23 +56,25 @@ type Backend interface {
 	// or unknown future gen returns ErrInvalid.
 	Release(ctx context.Context, gen Generation) error
 
-	// Members returns one owned, bounded page of permanent members of kind. The
-	// request must validate for kind. There is no cross-page snapshot: concurrent
-	// additions behind the cursor may be omitted until a rescan. Errors return a
-	// zero MemberPage.
+	// Members returns one owned, bounded page of permanent members of kind. It is
+	// read-only and requires no active lease: it succeeds on unclaimed, expired,
+	// released, and externally held groups. The request must validate for kind.
+	// There is no cross-page snapshot: concurrent additions behind the cursor may
+	// be omitted until a rescan. Errors return a zero MemberPage.
 	Members(ctx context.Context, kind resourceid.Kind, req MemberPageRequest) (MemberPage, error)
 
 	// Bind returns a cheap, non-I/O history.Backend restricted to id and fenced by
-	// gen. Operations on any other ID, or with a zero bound id, return ErrInvalid.
-	// Operations on an id indexed to another group return ErrNotMember. Observe
-	// and Read are passive: they survive release and supersession, and an absent
-	// unindexed id observes zero and reads ErrNotFound. Append requires gen to be
-	// the current unreleased generation (ErrSuperseded, ErrReleased, or ErrInvalid
-	// for zero or unknown future gen) but not unexpired. A nonroot append to an
-	// absent unindexed id fails expected-head CAS with a zero Observation and
-	// creates no membership. Root commit acceptance atomically records permanent
-	// membership and the LookupGroup index; failed root appends record neither.
-	// Otherwise Bind satisfies the full history.Backend contract and exposes no
-	// unfenced storage.
+	// gen; binding does no I/O and requires no lease. Operations on any other ID, or
+	// with a zero bound id, return ErrInvalid. Operations on an id indexed to
+	// another group return ErrNotMember. Observe and Read are read-only and require
+	// no active lease (including with zero gen or on unclaimed, expired, released,
+	// or externally held groups), and an absent unindexed id observes zero and
+	// reads ErrNotFound. Append requires gen to be the current unreleased
+	// generation (ErrSuperseded, ErrReleased, or ErrInvalid for zero or unknown
+	// future gen) but not unexpired. A nonroot append to an absent unindexed id
+	// fails expected-head CAS with a zero Observation and creates no membership.
+	// Root commit acceptance atomically records permanent membership and the
+	// LookupGroup index; failed root appends record neither. Otherwise Bind
+	// satisfies the full history.Backend contract and exposes no unfenced storage.
 	Bind(gen Generation, id resourceid.ID) history.Backend
 }

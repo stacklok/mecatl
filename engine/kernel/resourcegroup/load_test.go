@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	engineid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/contentid"
@@ -14,29 +15,29 @@ import (
 )
 
 // gatedConstructor returns a constructor that counts calls, signals entered on
-// its first call, and waits for unblock, ignoring initCtx.
-func gatedConstructor() (fn func(context.Context, *resourcegroup.Handle) (*testResource, error), calls *atomic.Int32, entered <-chan struct{}, unblock chan<- struct{}) {
+// its first call, and waits for unblock.
+func gatedConstructor() (fn func(*resourcegroup.Handle) (*testResource, error), calls *atomic.Int32, entered <-chan struct{}, unblock chan<- struct{}) {
 	calls = new(atomic.Int32)
 	in, out := make(chan struct{}), make(chan struct{})
-	fn = func(initCtx context.Context, h *resourcegroup.Handle) (*testResource, error) {
+	fn = func(h *resourcegroup.Handle) (*testResource, error) {
 		if calls.Add(1) == 1 {
 			close(in)
 			<-out
 		}
-		return newResource(initCtx, h), nil
+		return newResource(h), nil
 	}
 	return fn, calls, in, out
 }
 
 // mustNotConstruct fails the test if called.
-func mustNotConstruct(t *testing.T) func(context.Context, *resourcegroup.Handle) (*testResource, error) {
-	return func(context.Context, *resourcegroup.Handle) (*testResource, error) {
+func mustNotConstruct(t *testing.T) func(*resourcegroup.Handle) (*testResource, error) {
+	return func(*resourcegroup.Handle) (*testResource, error) {
 		t.Error("unexpected constructor call")
 		return nil, errors.New("unexpected constructor call")
 	}
 }
 
-func loadAsync(ctx context.Context, g *resourcegroup.Group, id engineid.ID, fn func(context.Context, *resourcegroup.Handle) (*testResource, error)) <-chan result[*testResource] {
+func loadAsync(ctx context.Context, g *resourcegroup.Group, id engineid.ID, fn func(*resourcegroup.Handle) (*testResource, error)) <-chan result[*testResource] {
 	return goResult(func() (*testResource, error) { return resourcegroup.Load(ctx, g, id, fn) })
 }
 
@@ -51,7 +52,7 @@ func TestLoadCoalesces(t *testing.T) {
 		results[i] = loadAsync(context.Background(), g, id, fn)
 	}
 	recv(t, entered)
-	eventually(t, "all waiters joined", func() bool { return resourcegroup.ResourceWaiters(g, id) == n })
+	waitForBlockedCount(t, "resourcegroup.awaitResource[", n)
 	close(unblock)
 	first := recv(t, results[0])
 	if first.err != nil || first.v == nil {
@@ -81,7 +82,7 @@ func TestLoadJoinsCreate(t *testing.T) {
 		t.Fatalf("Create(in flight) = %v", err)
 	}
 	loaded := loadAsync(context.Background(), g, id, mustNotConstruct(t))
-	eventually(t, "Load joined", func() bool { return resourcegroup.ResourceWaiters(g, id) == 2 })
+	waitForBlockedCount(t, "resourcegroup.awaitResource[", 2)
 	close(unblock)
 	c, l := recv(t, created), recv(t, loaded)
 	if c.err != nil || l.err != nil || c.v != l.v {
@@ -99,9 +100,9 @@ func TestLoadTypeMismatch(t *testing.T) {
 	fn, _, entered, unblock := gatedConstructor()
 	created := goResult(func() (*testResource, error) { return resourcegroup.Create(context.Background(), g, id, fn) })
 	recv(t, entered)
-	other := func(context.Context, *resourcegroup.Handle) (*otherResource, error) { return &otherResource{}, nil }
+	other := func(*resourcegroup.Handle) (*otherResource, error) { return &otherResource{}, nil }
 	joined := goResult(func() (*otherResource, error) { return resourcegroup.Load(context.Background(), g, id, other) })
-	eventually(t, "Load joined", func() bool { return resourcegroup.ResourceWaiters(g, id) == 2 })
+	waitForBlockedCount(t, "resourcegroup.awaitResource[", 2)
 	close(unblock)
 	if got := recv(t, created); got.err != nil {
 		t.Fatal(got.err)
@@ -123,71 +124,84 @@ func TestLoadWaiterCancellationKeepsConstruction(t *testing.T) {
 	canceled := loadAsync(ctx, g, id, fn)
 	kept := loadAsync(context.Background(), g, id, fn)
 	recv(t, entered)
-	eventually(t, "both waiters joined", func() bool { return resourcegroup.ResourceWaiters(g, id) == 2 })
+	waitForBlockedCount(t, "resourcegroup.awaitResource[", 2)
 	cancel()
 	if got := recv(t, canceled); !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("canceled Load() = %v, %v", got.v, got.err)
 	}
 	close(unblock)
 	got := recv(t, kept)
-	if got.err != nil || got.v.initErr != nil {
-		t.Fatalf("kept Load() = %v, %v; initCtx canceled by a non-final waiter", got.v, got.err)
+	if got.err != nil || got.v.h.Context().Err() != nil {
+		t.Fatalf("kept Load() = %v, %v; Handle.Context canceled by waiter", got.v, got.err)
 	}
 }
 
 func TestLoadLateSuccessAfterAllWaitersCancel(t *testing.T) {
+	t.Run("later Load joins in-flight construction", func(t *testing.T) {
+		h := newHarness(t)
+		g := h.load(h.manager())
+		id := engineid.New(testKind)
+		fn, calls, entered, unblock := gatedConstructor()
+		ctx, cancel := context.WithCancel(context.Background())
+		canceled := loadAsync(ctx, g, id, fn)
+		recv(t, entered)
+		cancel()
+		if got := recv(t, canceled); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("canceled Load() = %v", got.err)
+		}
+		// Construction keeps running under Handle.Context; a new Load joins it.
+		next := loadAsync(context.Background(), g, id, mustNotConstruct(t))
+		waitForBlockedCount(t, "resourcegroup.awaitResource[", 1)
+		close(unblock)
+		got := recv(t, next)
+		if got.err != nil || got.v == nil || got.v.h.Context().Err() != nil || calls.Load() != 1 {
+			t.Fatalf("next Load() = %v, %v; calls=%d", got.v, got.err, calls.Load())
+		}
+	})
+
+	t.Run("completion with no waiters installs resident resource", func(t *testing.T) {
+		h := newHarness(t)
+		g := h.load(h.manager())
+		id := engineid.New(testKind)
+		fn, calls, entered, unblock := gatedConstructor()
+		ctx, cancel := context.WithCancel(context.Background())
+		canceled := loadAsync(ctx, g, id, fn)
+		recv(t, entered)
+		cancel()
+		if got := recv(t, canceled); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("canceled Load() = %v", got.err)
+		}
+		close(unblock)
+		eventually(t, "construction installed resident", func() bool { return !resourcegroup.ResourceLoading(g, id) })
+		got, err := resourcegroup.Load(context.Background(), g, id, mustNotConstruct(t))
+		if err != nil || got == nil || calls.Load() != 1 {
+			t.Fatalf("resident Load() = %v, %v; calls=%d", got, err, calls.Load())
+		}
+	})
+}
+
+func TestLoadRetriesAfterFailedConstructionWithoutWaiters(t *testing.T) {
 	h := newHarness(t)
 	g := h.load(h.manager())
 	id := engineid.New(testKind)
-	fn, _, entered, unblock := gatedConstructor()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	failing := func(*resourcegroup.Handle) (*testResource, error) {
+		close(entered)
+		<-unblock
+		return nil, errTransient
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	canceled := loadAsync(ctx, g, id, fn)
+	canceled := loadAsync(ctx, g, id, failing)
 	recv(t, entered)
 	cancel()
 	if got := recv(t, canceled); !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("canceled Load() = %v", got.err)
 	}
-	// A new Load waits for the canceled construction instead of joining it.
-	next := loadAsync(context.Background(), g, id, mustNotConstruct(t))
 	close(unblock)
-	got := recv(t, next)
-	if got.err != nil || got.v == nil || got.v.initErr == nil {
-		t.Fatalf("next Load() = %v, %v; want the late, canceled-init resource", got.v, got.err)
-	}
-}
-
-func TestLoadRetriesAfterCanceledConstructionFails(t *testing.T) {
-	h := newHarness(t)
-	g := h.load(h.manager())
-	id := engineid.New(testKind)
-	entered, initCanceled, unblock := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	honoring := func(initCtx context.Context, _ *resourcegroup.Handle) (*testResource, error) {
-		close(entered)
-		<-initCtx.Done()
-		close(initCanceled)
-		<-unblock
-		return nil, initCtx.Err()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	canceled := loadAsync(ctx, g, id, honoring)
-	recv(t, entered)
-	cancel()
-	recv(t, canceled)
-	recv(t, initCanceled)
-	// First flight is canceling with 0 waiters, still blocked on unblock.
-	if got := resourcegroup.ResourceWaiters(g, id); got != 0 {
-		t.Fatalf("ResourceWaiters = %d, want 0", got)
-	}
-	retried := loadAsync(context.Background(), g, id, construct)
-	// Wait until the new loader is actually blocked in Load/awaitResource before unblocking.
-	waitForBlockedIn(t, "resourcegroup.Load[")
-	if got := resourcegroup.ResourceWaiters(g, id); got != 0 {
-		t.Fatalf("new Load joined canceling flight: waiters=%d", got)
-	}
-	close(unblock)
-	got := recv(t, retried)
-	if got.err != nil || got.v == nil {
-		t.Fatalf("retried Load() = %v, %v", got.v, got.err)
+	eventually(t, "failed slot removed", func() bool { return !resourcegroup.ResourceLoading(g, id) })
+	got, err := resourcegroup.Load(context.Background(), g, id, construct)
+	if err != nil || got == nil {
+		t.Fatalf("retried Load() = %v, %v", got, err)
 	}
 }
 
@@ -196,17 +210,12 @@ func TestLoadLateSuccessDuringShutdown(t *testing.T) {
 	b := h.backend(h.gid)
 	g := h.load(h.manager())
 	waited, abandoned := engineid.New(testKind), engineid.New(testKind)
-	waitedIn := make(chan struct{})
-	waitedFn := func(initCtx context.Context, h *resourcegroup.Handle) (*testResource, error) {
-		close(waitedIn)
-		<-initCtx.Done() // canceled by teardown
-		return newResource(initCtx, h), nil
-	}
+	waitedFn, _, waitedIn, waitedGo := gatedConstructor()
 	abandonedFn, _, abandonedIn, abandonedGo := gatedConstructor()
 	var late [2]atomic.Pointer[testResource]
-	capture := func(i int, fn func(context.Context, *resourcegroup.Handle) (*testResource, error)) func(context.Context, *resourcegroup.Handle) (*testResource, error) {
-		return func(ctx context.Context, h *resourcegroup.Handle) (*testResource, error) {
-			r, err := fn(ctx, h)
+	capture := func(i int, fn func(*resourcegroup.Handle) (*testResource, error)) func(*resourcegroup.Handle) (*testResource, error) {
+		return func(h *resourcegroup.Handle) (*testResource, error) {
+			r, err := fn(h)
 			late[i].Store(r)
 			return r, err
 		}
@@ -228,6 +237,7 @@ func TestLoadLateSuccessDuringShutdown(t *testing.T) {
 	if _, err := resourcegroup.Create(context.Background(), g, engineid.New(testKind), construct); err != resourcegroup.ErrGroupShuttingDown {
 		t.Fatalf("Create() during shutdown = %v", err)
 	}
+	close(waitedGo)
 	close(abandonedGo)
 	if got := recv(t, waiter); got.v != nil || got.err != resourcegroup.ErrGroupShuttingDown {
 		t.Fatalf("waiting Load() = %v, %v", got.v, got.err)
@@ -244,13 +254,30 @@ func TestLoadLateSuccessDuringShutdown(t *testing.T) {
 		if ctx := recv(t, r.shutdownCtx); ctx.Err() == nil {
 			t.Fatalf("late resource %d shut down with live ctx", i)
 		}
-		if r.initErr == nil {
-			t.Fatalf("late resource %d initCtx not canceled by teardown", i)
-		}
 	}
 	if b.releases.Load() != 1 {
 		t.Fatalf("releases = %d", b.releases.Load())
 	}
+}
+
+func TestLoadConstructorObservesHandleContextOnLeaseLoss(t *testing.T) {
+	h := newHarness(t)
+	start := h.clock.Now()
+	g := h.load(h.manager())
+	entered := make(chan struct{})
+	id := engineid.New(testKind)
+	res := loadAsync(context.Background(), g, id, func(handle *resourcegroup.Handle) (*testResource, error) {
+		close(entered)
+		<-handle.Context().Done()
+		return nil, handle.Context().Err()
+	})
+	recv(t, entered)
+	h.clock.WaitForDeadline(t, start.Add(renewInterval))
+	h.clock.Advance(leaseDuration + time.Second)
+	if got := recv(t, res); got.v != nil || !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("Load() on lease loss = %v, %v", got.v, got.err)
+	}
+	recv(t, g.Done())
 }
 
 func TestLoadConstructorPanic(t *testing.T) {
@@ -258,7 +285,7 @@ func TestLoadConstructorPanic(t *testing.T) {
 	g := h.load(h.manager())
 	id := engineid.New(testKind)
 	entered, unblock := make(chan struct{}), make(chan struct{})
-	panicking := func(context.Context, *resourcegroup.Handle) (*testResource, error) {
+	panicking := func(*resourcegroup.Handle) (*testResource, error) {
 		close(entered)
 		<-unblock
 		panic("constructor boom")
@@ -271,7 +298,7 @@ func TestLoadConstructorPanic(t *testing.T) {
 		}()
 	}
 	recv(t, entered)
-	eventually(t, "both waiters joined", func() bool { return resourcegroup.ResourceWaiters(g, id) == 2 })
+	waitForBlockedCount(t, "resourcegroup.awaitResource[", 2)
 	close(unblock)
 	for range 2 {
 		if got := recv(t, recovered); got != "constructor boom" {
@@ -288,7 +315,7 @@ func TestLoadConstructorPanicWithoutWaiters(t *testing.T) {
 	g := h.load(h.manager())
 	id := engineid.New(testKind)
 	entered, unblock := make(chan struct{}), make(chan struct{})
-	panicking := func(context.Context, *resourcegroup.Handle) (*testResource, error) {
+	panicking := func(*resourcegroup.Handle) (*testResource, error) {
 		close(entered)
 		<-unblock
 		panic("constructor boom")
@@ -300,10 +327,10 @@ func TestLoadConstructorPanicWithoutWaiters(t *testing.T) {
 	if got := recv(t, gone); !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("canceled Load() = %v", got.err)
 	}
-	next := loadAsync(context.Background(), g, id, construct)
 	close(unblock)
-	if got := recv(t, next); got.err != nil || got.v == nil {
-		t.Fatalf("Load() after quiet panic = %v, %v", got.v, got.err)
+	eventually(t, "panicked slot removed", func() bool { return !resourcegroup.ResourceLoading(g, id) })
+	if got, err := resourcegroup.Load(context.Background(), g, id, construct); err != nil || got == nil {
+		t.Fatalf("Load() after quiet panic = %v, %v", got, err)
 	}
 	if err := g.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
@@ -315,11 +342,11 @@ func TestLoadConstructorErrors(t *testing.T) {
 	g := h.load(h.manager())
 	failure := errors.New("construct failed")
 	for name, test := range map[string]struct {
-		fn     func(context.Context, *resourcegroup.Handle) (*testResource, error)
+		fn     func(*resourcegroup.Handle) (*testResource, error)
 		target error
 	}{
-		"error":     {func(context.Context, *resourcegroup.Handle) (*testResource, error) { return nil, failure }, failure},
-		"typed nil": {func(context.Context, *resourcegroup.Handle) (*testResource, error) { return nil, nil }, resourcegroup.ErrInvalid},
+		"error":     {func(*resourcegroup.Handle) (*testResource, error) { return nil, failure }, failure},
+		"typed nil": {func(*resourcegroup.Handle) (*testResource, error) { return nil, nil }, resourcegroup.ErrInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := engineid.New(testKind)
@@ -336,7 +363,7 @@ func TestLoadConstructorErrors(t *testing.T) {
 		})
 	}
 	// A nil interface result is invalid too.
-	nilIface := func(context.Context, *resourcegroup.Handle) (resourcegroup.Resource, error) { return nil, nil }
+	nilIface := func(*resourcegroup.Handle) (resourcegroup.Resource, error) { return nil, nil }
 	if got, err := resourcegroup.Load(context.Background(), g, engineid.New(testKind), nilIface); got != nil || err != resourcegroup.ErrInvalid {
 		t.Fatalf("Load(nil interface) = %v, %v", got, err)
 	}

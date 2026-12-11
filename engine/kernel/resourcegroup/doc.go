@@ -10,9 +10,10 @@
 // by ShutdownTimeout.
 //
 // Domain packages construct resources with the generic Load and Create helpers.
-// Concurrent loads of one resource ID coalesce onto one constructor whose shared
-// construction survives individual waiter cancellation. A loaded resource stays
-// resident until its Group shuts down; there is no per-resource eviction.
+// Concurrent loads of one resource ID coalesce onto one constructor that runs
+// to completion under Handle.Context even if all waiters cancel. A loaded
+// resource stays resident until its Group shuts down; there is no per-resource
+// eviction.
 //
 // Group.Shutdown drains resident resources concurrently while the lease is still
 // renewed, stops renewal, and releases the lease only after a clean drain. Any

@@ -13,105 +13,100 @@ type resourceSlot struct {
 	loading  *resourceFlight
 }
 
-// resourceFlight is one shared constructor run. cancel and done are immutable;
-// other fields are guarded by Group.mu and final once done closes.
+// resourceFlight is one shared constructor run. Fields other than done are
+// written once before done closes and read-only afterwards.
 type resourceFlight struct {
-	cancel    context.CancelFunc
-	waiters   int
-	canceling bool // initCtx canceled; new loaders wait for done and retry
-	finished  bool
-	res       Resource
-	err       error
-	panicked  bool
-	panicVal  any
-	done      chan struct{}
+	res      Resource
+	err      error
+	panicked bool
+	panicVal any
+	done     chan struct{}
 }
 
 // Load returns the resident resource id in g, constructing it with fn if it is
 // neither resident nor constructing. Concurrent Loads, and Loads joining an
 // in-flight Create, share one constructor; the first constructor's fn wins.
-// ctx bounds only this caller's wait: construction continues while any waiter
-// remains and is canceled through initCtx when the last waiter leaves. A
-// result arriving after that still becomes resident while the Group is active.
+// ctx bounds only this caller's wait: once construction starts it runs to
+// completion using h.Context(), even if every waiter cancels, and installs the
+// result while the Group is active.
 //
-// fn's initCtx is canceled when every waiter leaves or teardown begins. A nil
-// or typed-nil result with a nil error is ErrInvalid. A panic in fn is
-// re-raised in every waiter and leaves no slot behind. A resident of another
-// type returns ErrResourceTypeMismatch. Shutdown in progress returns
+// A nil or typed-nil result with a nil error is ErrInvalid. A panic in fn is
+// re-raised in every waiting caller and leaves no slot behind. Failed
+// constructions remove the slot without caching the error. A resident of
+// another type returns ErrResourceTypeMismatch. Shutdown in progress returns
 // ErrGroupShuttingDown. A nil/zero g, zero id, or nil fn returns ErrInvalid.
-func Load[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(initCtx context.Context, h *Handle) (T, error)) (T, error) {
+func Load[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h *Handle) (T, error)) (T, error) {
 	var zero T
 	if g == nil || g.manager == nil || id == (engineid.ID{}) || fn == nil {
 		return zero, ErrInvalid
 	}
-	for {
-		g.mu.Lock()
-		if g.shuttingDown {
-			g.mu.Unlock()
-			return zero, ErrGroupShuttingDown
-		}
-		slot := g.resources[id]
-		switch {
-		case slot != nil && slot.resident != nil:
-			r := slot.resident
-			g.mu.Unlock()
-			return asResource[T](r)
-		case slot != nil && slot.loading.canceling:
-			done := slot.loading.done
-			g.mu.Unlock()
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return zero, ctx.Err()
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			g.mu.Unlock()
-			return zero, err
-		}
-		var f *resourceFlight
-		if slot != nil {
-			f = slot.loading
-			f.waiters++
-		} else {
-			f = g.startFlight(id, adapt(fn))
-		}
-		g.mu.Unlock()
-		return awaitResource[T](ctx, g, f)
+	res, f, err := g.lookupOrStartResource(ctx, id, adapt(fn))
+	if err != nil {
+		return zero, err
 	}
+	if res != nil {
+		return asResource[T](res)
+	}
+	return awaitResource[T](ctx, f)
+}
+
+// lookupOrStartResource returns id's resident resource, joins an in-flight
+// construction, or starts a new resourceFlight under g.mu.
+func (g *Group) lookupOrStartResource(ctx context.Context, id engineid.ID, ctor func(*Handle) (Resource, error)) (Resource, *resourceFlight, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.shuttingDown {
+		return nil, nil, ErrGroupShuttingDown
+	}
+	slot := g.resources[id]
+	if slot != nil && slot.resident != nil {
+		return slot.resident, nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if slot != nil {
+		return nil, slot.loading, nil
+	}
+	return nil, g.startFlight(id, ctor), nil
 }
 
 // Create constructs resource id in g with fn, failing with ErrResourceExists
-// if id is already resident or constructing. Waiting, cancellation, panic,
-// and result semantics match Load, and later Loads may join this construction.
-func Create[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(initCtx context.Context, h *Handle) (T, error)) (T, error) {
+// if id is already resident or constructing. Waiting, panic, failure, and
+// result semantics match Load, and later Loads may join this construction.
+func Create[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h *Handle) (T, error)) (T, error) {
 	var zero T
 	if g == nil || g.manager == nil || id == (engineid.ID{}) || fn == nil {
 		return zero, ErrInvalid
 	}
-	g.mu.Lock()
-	if g.shuttingDown {
-		g.mu.Unlock()
-		return zero, ErrGroupShuttingDown
-	}
-	if g.resources[id] != nil {
-		g.mu.Unlock()
-		return zero, ErrResourceExists
-	}
-	if err := ctx.Err(); err != nil {
-		g.mu.Unlock()
+	f, err := g.startCreateResource(ctx, id, adapt(fn))
+	if err != nil {
 		return zero, err
 	}
-	f := g.startFlight(id, adapt(fn))
-	g.mu.Unlock()
-	return awaitResource[T](ctx, g, f)
+	return awaitResource[T](ctx, f)
+}
+
+// startCreateResource starts a new resourceFlight for id under g.mu, failing
+// if admission is closed or id already has a slot.
+func (g *Group) startCreateResource(ctx context.Context, id engineid.ID, ctor func(*Handle) (Resource, error)) (*resourceFlight, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.shuttingDown {
+		return nil, ErrGroupShuttingDown
+	}
+	if g.resources[id] != nil {
+		return nil, ErrResourceExists
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return g.startFlight(id, ctor), nil
 }
 
 // adapt erases fn's result type and rejects nil results.
-func adapt[T Resource](fn func(context.Context, *Handle) (T, error)) func(context.Context, *Handle) (Resource, error) {
-	return func(ctx context.Context, h *Handle) (Resource, error) {
-		res, err := fn(ctx, h)
+func adapt[T Resource](fn func(*Handle) (T, error)) func(*Handle) (Resource, error) {
+	return func(h *Handle) (Resource, error) {
+		res, err := fn(h)
 		if err != nil {
 			return nil, err
 		}
@@ -122,29 +117,23 @@ func adapt[T Resource](fn func(context.Context, *Handle) (T, error)) func(contex
 	}
 }
 
-// startFlight installs a constructing slot for id with one waiter and starts
-// its constructor. The caller holds g.mu with admission open.
-func (g *Group) startFlight(id engineid.ID, ctor func(context.Context, *Handle) (Resource, error)) *resourceFlight {
-	initCtx, cancel := context.WithCancel(g.liveCtx)
-	f := &resourceFlight{
-		cancel:  cancel,
-		waiters: 1,
-		done:    make(chan struct{}),
-	}
+// startFlight installs a constructing slot for id and starts its constructor.
+// The caller holds g.mu with admission open.
+func (g *Group) startFlight(id engineid.ID, ctor func(*Handle) (Resource, error)) *resourceFlight {
+	f := &resourceFlight{done: make(chan struct{})}
 	g.resources[id] = &resourceSlot{loading: f}
 	g.ctors.Add(1)
-	go g.construct(initCtx, id, f, ctor)
+	go g.construct(id, f, ctor)
 	return f
 }
 
 // construct runs ctor and publishes its outcome. Success installs the resource
 // while admission is open; otherwise a successful result is shut down with a
 // canceled context before ctors.Done runs. Failure and panic remove the slot.
-func (g *Group) construct(initCtx context.Context, id engineid.ID, f *resourceFlight, ctor func(context.Context, *Handle) (Resource, error)) {
+func (g *Group) construct(id engineid.ID, f *resourceFlight, ctor func(*Handle) (Resource, error)) {
 	defer g.ctors.Done()
-	defer f.cancel()
 	h := &Handle{gid: g.gid, id: id, ctx: g.liveCtx, backend: g.backend.Bind(g.gen, id)}
-	res, panicked, panicVal, err := runConstructor(initCtx, h, ctor)
+	res, panicked, panicVal, err := runConstructor(h, ctor)
 
 	var late Resource
 	g.mu.Lock()
@@ -163,7 +152,6 @@ func (g *Group) construct(initCtx context.Context, id engineid.ID, f *resourceFl
 		g.resources[id] = &resourceSlot{resident: res}
 		f.res = res
 	}
-	f.finished = true
 	close(f.done)
 	g.mu.Unlock()
 	if late != nil {
@@ -172,38 +160,23 @@ func (g *Group) construct(initCtx context.Context, id engineid.ID, f *resourceFl
 }
 
 // runConstructor calls ctor, recovering a panic into panicked and panicVal.
-func runConstructor(ctx context.Context, h *Handle, ctor func(context.Context, *Handle) (Resource, error)) (res Resource, panicked bool, panicVal any, err error) {
+func runConstructor(h *Handle, ctor func(*Handle) (Resource, error)) (res Resource, panicked bool, panicVal any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			res, panicked, panicVal, err = nil, true, r, nil
 		}
 	}()
-	res, err = ctor(ctx, h)
+	res, err = ctor(h)
 	return res, false, nil, err
 }
 
-// awaitResource waits for f on behalf of one counted waiter. The last waiter
-// to leave cancels construction; a waiter whose ctx ends after f finished
-// still receives a successful result.
-func awaitResource[T Resource](ctx context.Context, g *Group, f *resourceFlight) (T, error) {
+// awaitResource waits for f or ctx.
+func awaitResource[T Resource](ctx context.Context, f *resourceFlight) (T, error) {
 	var zero T
 	select {
 	case <-f.done:
 	case <-ctx.Done():
-		g.mu.Lock()
-		if !f.finished {
-			f.waiters--
-			if f.waiters == 0 {
-				f.canceling = true
-				f.cancel()
-			}
-			g.mu.Unlock()
-			return zero, ctx.Err()
-		}
-		g.mu.Unlock()
-		if f.res == nil {
-			return zero, ctx.Err()
-		}
+		return zero, ctx.Err()
 	}
 	if f.panicked {
 		panic(f.panicVal)

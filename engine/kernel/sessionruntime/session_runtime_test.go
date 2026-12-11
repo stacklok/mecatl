@@ -298,7 +298,7 @@ func TestCreatePersistsRootCommitAndIndexesGroup(t *testing.T) {
 	if err != nil || len(page.Members) != 1 || page.Members[0] != sid.ResourceID() {
 		t.Fatalf("Members() = %v, %v", page.Members, err)
 	}
-	snap, err := rt.Snapshot(context.Background())
+	snap, err := rt.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,14 +453,14 @@ func TestHandoffRecoversSessionOnSecondManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	rtA, sid := mustCreate(t, h, gA)
-	snapA, err := rtA.Snapshot(ctx)
+	snapA, err := rtA.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := mA.Shutdown(ctx); err != nil {
 		t.Fatalf("Manager A Shutdown() = %v", err)
 	}
-	if _, err := rtA.Snapshot(ctx); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+	if _, err := rtA.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("retired runtime Snapshot() = %v", err)
 	}
 	// Already captured snapshots stay readable after the runtime is retired.
@@ -483,7 +483,7 @@ func TestHandoffRecoversSessionOnSecondManager(t *testing.T) {
 	if rtB == rtA || rtB.SessionID() != sid || rtB.GroupID() != gid {
 		t.Fatalf("reloaded runtime identity %v in %v", rtB.SessionID(), rtB.GroupID())
 	}
-	snapB, err := rtB.Snapshot(ctx)
+	snapB, err := rtB.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,19 +496,16 @@ func TestSnapshotFailsAfterShutdown(t *testing.T) {
 	h := newHost()
 	_, g := h.group(t)
 	rt, sid := mustCreate(t, h, g)
-	before, err := rt.Snapshot(context.Background())
+	before, err := rt.Snapshot()
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := rt.Snapshot(canceledContext()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Snapshot(canceled) = %v", err)
 	}
 	for range 2 { // Shutdown is idempotent.
 		if err := rt.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown() = %v", err)
 		}
 	}
-	snap, err := rt.Snapshot(context.Background())
+	snap, err := rt.Snapshot()
 	if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || snap.SessionID() != (sessionid.SessionID{}) {
 		t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
 	}
@@ -525,7 +522,7 @@ func TestSnapshotRacesShutdown(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 50 {
-				snap, err := rt.Snapshot(context.Background())
+				snap, err := rt.Snapshot()
 				if err != nil && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 					t.Errorf("Snapshot() = %v", err)
 				}
@@ -546,7 +543,7 @@ func TestGroupShutdownRetiresRuntime(t *testing.T) {
 	if err := g.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Group Shutdown() = %v", err)
 	}
-	if _, err := rt.Snapshot(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+	if _, err := rt.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Snapshot() = %v", err)
 	}
 }
@@ -582,7 +579,7 @@ func TestSnapshotFailsAfterLeaseLoss(t *testing.T) {
 	if !errors.Is(g.Err(), resourcegroup.ErrLeaseLost) {
 		t.Fatalf("Group.Err() = %v", g.Err())
 	}
-	if _, err := rt.Snapshot(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+	if _, err := rt.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Snapshot() = %v", err)
 	}
 }
@@ -609,7 +606,7 @@ func TestNilAndZeroRuntimesAreSafe(t *testing.T) {
 		if err := r.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown() = %v", err)
 		}
-		snap, err := r.Snapshot(context.Background())
+		snap, err := r.Snapshot()
 		if !errors.Is(err, resourcegroup.ErrInvalid) || snap.SessionID() != (sessionid.SessionID{}) {
 			t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
 		}

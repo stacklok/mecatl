@@ -32,9 +32,9 @@ func (e *environment) Shutdown(context.Context) error {
 // resourcegroup.Create that SessionRuntime uses; neither kind is registered.
 func createEnvironment(ctx context.Context, g *resourcegroup.Group) (*environment, error) {
 	id := engineid.New("ENV")
-	return resourcegroup.Create(ctx, g, id, func(initCtx context.Context, h *resourcegroup.Handle) (*environment, error) {
+	return resourcegroup.Create(ctx, g, id, func(h *resourcegroup.Handle) (*environment, error) {
 		ref := history.CommitRef{Sequence: 1, CID: contentid.Sum([]byte(id.String()))}
-		if _, err := h.Backend().Append(initCtx, id, history.CommitRef{}, history.ByteCommit{Ref: ref, Bytes: []byte{1}}); err != nil {
+		if _, err := h.Backend().Append(h.Context(), id, history.CommitRef{}, history.ByteCommit{Ref: ref, Bytes: []byte{1}}); err != nil {
 			return nil, err
 		}
 		return &environment{id: id}, nil
@@ -72,7 +72,7 @@ func Example_twoResourceKinds() {
 		fmt.Println(err)
 		return
 	}
-	snap, err := rt.Snapshot(ctx)
+	snap, err := rt.Snapshot()
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -91,7 +91,7 @@ func Example_twoResourceKinds() {
 		fmt.Println(err)
 		return
 	}
-	_, snapErr := rt.Snapshot(ctx)
+	_, snapErr := rt.Snapshot()
 	fmt.Println("environment shutdowns:", env.shutdowns.Load(), "session retired:", errors.Is(snapErr, resourcegroup.ErrGroupShuttingDown))
 	// Output:
 	// created: true recovered group: true
@@ -117,13 +117,13 @@ func TestTwoKindsCoexistAndShutDownTogether(t *testing.T) {
 		t.Fatalf("ENV members = %v, %v", page.Members, err)
 	}
 	// Each kind resolves through its own typed Load, to its own resident.
-	again, err := resourcegroup.Load(ctx, g, env.id, func(context.Context, *resourcegroup.Handle) (*environment, error) {
+	again, err := resourcegroup.Load(ctx, g, env.id, func(*resourcegroup.Handle) (*environment, error) {
 		return nil, errors.New("resident environment must not be reconstructed")
 	})
 	if err != nil || again != env {
 		t.Fatalf("environment Load() = %p, %v", again, err)
 	}
-	if _, err := resourcegroup.Load(ctx, g, sid.ResourceID(), func(context.Context, *resourcegroup.Handle) (*environment, error) {
+	if _, err := resourcegroup.Load(ctx, g, sid.ResourceID(), func(*resourcegroup.Handle) (*environment, error) {
 		return nil, errors.New("unreachable")
 	}); !errors.Is(err, resourcegroup.ErrResourceTypeMismatch) {
 		t.Fatalf("wrong-kind Load() = %v", err)
@@ -135,7 +135,7 @@ func TestTwoKindsCoexistAndShutDownTogether(t *testing.T) {
 	if env.shutdowns.Load() != 1 {
 		t.Fatalf("environment shutdowns = %d, want 1", env.shutdowns.Load())
 	}
-	if _, err := rt.Snapshot(ctx); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+	if _, err := rt.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Snapshot() = %v", err)
 	}
 }

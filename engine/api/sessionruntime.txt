@@ -4,7 +4,7 @@
     method func (*SessionRuntime).Run(context.Context, session.UserInput) error
     method func (*SessionRuntime).SessionID() id.SessionID
     method func (*SessionRuntime).Shutdown(context.Context) error
-    method func (*SessionRuntime).Snapshot(ctx context.Context) (session.Snapshot, error)
+    method func (*SessionRuntime).Snapshot() (session.Snapshot, error)
     method func (Config).Validate() error
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)

@@ -22,13 +22,10 @@ func ManagerClosed(m *Manager) bool {
 	return m.closed
 }
 
-// ResourceWaiters reports the counted waiters of id's in-flight constructor,
-// or -1.
-func ResourceWaiters(g *Group, id engineid.ID) int {
+// ResourceLoading reports whether id currently has an in-flight constructor.
+func ResourceLoading(g *Group, id engineid.ID) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if slot := g.resources[id]; slot != nil && slot.loading != nil {
-		return slot.loading.waiters
-	}
-	return -1
+	slot := g.resources[id]
+	return slot != nil && slot.loading != nil
 }

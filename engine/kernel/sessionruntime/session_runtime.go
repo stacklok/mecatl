@@ -84,7 +84,7 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 		return nil, sessionid.SessionID{}, err
 	}
 	id := sessionid.NewSessionID()
-	rt, err := resourcegroup.Create(ctx, g, id.ResourceID(), func(initCtx context.Context, h *resourcegroup.Handle) (*SessionRuntime, error) {
+	rt, err := resourcegroup.Create(ctx, g, id.ResourceID(), func(h *resourcegroup.Handle) (*SessionRuntime, error) {
 		hist, err := history.New(h.Backend(), cfg.History)
 		if err != nil {
 			return nil, err
@@ -101,7 +101,7 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 		if err := commit.Create(); err != nil {
 			return nil, err
 		}
-		if _, err := sess.SubmitCommit(initCtx, commit); err != nil {
+		if _, err := sess.SubmitCommit(h.Context(), commit); err != nil {
 			return nil, err
 		}
 		return &SessionRuntime{handle: h, sessionID: id, sess: sess}, nil
@@ -127,12 +127,12 @@ func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, c
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return resourcegroup.Load(ctx, g, id.ResourceID(), func(initCtx context.Context, h *resourcegroup.Handle) (*SessionRuntime, error) {
+	return resourcegroup.Load(ctx, g, id.ResourceID(), func(h *resourcegroup.Handle) (*SessionRuntime, error) {
 		hist, err := history.New(h.Backend(), cfg.History)
 		if err != nil {
 			return nil, err
 		}
-		sess, err := session.Load(initCtx, hist, id, cfg.Session)
+		sess, err := session.Load(h.Context(), hist, id, cfg.Session)
 		if err != nil {
 			return nil, err
 		}
@@ -144,15 +144,12 @@ func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, c
 // access. The returned snapshot retains immutable backing, may be read
 // concurrently, and stays readable after Shutdown or lease loss; it neither
 // pins residency nor needs further runtime access. A nil or zero runtime returns
-// resourcegroup.ErrInvalid, a canceled ctx its error, a runtime that Shutdown
-// has retired resourcegroup.ErrGroupShuttingDown, and a runtime whose group
-// ownership context has ended that context's error.
-func (r *SessionRuntime) Snapshot(ctx context.Context) (session.Snapshot, error) {
+// resourcegroup.ErrInvalid, a runtime that Shutdown has retired
+// resourcegroup.ErrGroupShuttingDown, and a runtime whose group ownership
+// context has ended that context's error.
+func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 	if r == nil || r.sess == nil || r.handle == nil {
 		return session.Snapshot{}, resourcegroup.ErrInvalid
-	}
-	if err := ctx.Err(); err != nil {
-		return session.Snapshot{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

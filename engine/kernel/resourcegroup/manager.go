@@ -48,14 +48,13 @@ type managerSlot struct {
 // is final; settled closes after any cleanup of a lease that will not become
 // resident, so Shutdown can wait for late grants to be released.
 type openFlight struct {
-	cancel    context.CancelFunc
-	waiters   int
-	abandoned bool // every waiter canceled; new loaders wait for settled
-	finished  bool
-	group     *Group
-	err       error
-	done      chan struct{}
-	settled   chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	finished bool
+	group    *Group
+	err      error
+	done     chan struct{}
+	settled  chan struct{}
 }
 
 // NewManager validates and copies cfg. Invalid configuration returns
@@ -69,67 +68,64 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 
 // Load returns the resident Group for gid, opening it if needed. Concurrent
 // loads share one open and one AcquisitionID. ctx bounds only this caller's
-// wait: canceling one waiter does not cancel the shared open, but canceling
-// the last waiter does, and a lease granted afterwards is released. A group
-// still tearing down returns ErrGroupShuttingDown; a closed Manager returns
-// ErrManagerClosed. Nil/zero receivers and zero gid return ErrInvalid.
+// wait: an in-flight Claim is canceled only by Manager.Shutdown, so a grant
+// obtained after all waiters leave still becomes resident. When no waiters
+// remain, retryable Claim errors and locally-expired grants are not retried
+// (any locally-expired grant is released instead). A group still tearing down
+// returns ErrGroupShuttingDown; a closed Manager returns ErrManagerClosed.
+// Nil/zero receivers and zero gid return ErrInvalid.
 //
 // Opening fails fast on storage resolution errors, a backend for another
 // group, groupstorage.ErrHeld, and groupstorage.ErrInvalid. Other Claim errors,
 // and grants already expired by local time, are retried after RetryInterval
-// with the same AcquisitionID so a lost response reconciles to the same
-// Generation.
+// with the same AcquisitionID while waiters remain, so a lost response
+// reconciles to the same Generation.
 func (m *Manager) Load(ctx context.Context, gid groupid.GroupID) (*Group, error) {
 	if m == nil || m.slots == nil || gid == (groupid.GroupID{}) {
 		return nil, ErrInvalid
 	}
-	for {
-		m.mu.Lock()
-		if m.closed {
-			m.mu.Unlock()
-			return nil, ErrManagerClosed
-		}
-		slot, ok := m.slots[gid]
-		if ok && slot.state == slotOpen {
-			m.mu.Unlock()
-			return slot.group, nil
-		}
-		if ok && slot.state == slotClosing {
-			m.mu.Unlock()
-			return nil, ErrGroupShuttingDown
-		}
-		if err := ctx.Err(); err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
-		var f *openFlight
-		switch {
-		case ok && slot.flight.abandoned:
-			settled := slot.flight.settled
-			m.mu.Unlock()
-			select {
-			case <-settled:
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		case ok:
-			f = slot.flight
-			f.waiters++
-		default:
-			openCtx, cancel := context.WithCancel(context.Background())
-			f = &openFlight{
-				cancel:  cancel,
-				waiters: 1,
-				done:    make(chan struct{}),
-				settled: make(chan struct{}),
-			}
-			m.slots[gid] = managerSlot{state: slotOpening, flight: f}
-			go m.open(openCtx, gid, f)
-		}
-		m.mu.Unlock()
-		return m.await(ctx, f)
+	g, f, err := m.lookupOrStartOpen(ctx, gid)
+	if err != nil || g != nil {
+		return g, err
 	}
+	return m.await(ctx, f)
+}
+
+// lookupOrStartOpen returns gid's resident Group, joins an in-flight open, or
+// starts a new openFlight under m.mu.
+func (m *Manager) lookupOrStartOpen(ctx context.Context, gid groupid.GroupID) (*Group, *openFlight, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, nil, ErrManagerClosed
+	}
+	if slot, ok := m.slots[gid]; ok {
+		switch slot.state {
+		case slotOpen:
+			return slot.group, nil, nil
+		case slotClosing:
+			return nil, nil, ErrGroupShuttingDown
+		case slotOpening:
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			slot.flight.waiters++
+			return nil, slot.flight, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	openCtx, cancel := context.WithCancel(context.Background())
+	f := &openFlight{
+		cancel:  cancel,
+		waiters: 1,
+		done:    make(chan struct{}),
+		settled: make(chan struct{}),
+	}
+	m.slots[gid] = managerSlot{state: slotOpening, flight: f}
+	go m.open(openCtx, gid, f)
+	return nil, f, nil
 }
 
 // await waits for f on behalf of one counted waiter. Once f installs a Group,
@@ -143,10 +139,6 @@ func (m *Manager) await(ctx context.Context, f *openFlight) (*Group, error) {
 	m.mu.Lock()
 	if !f.finished {
 		f.waiters--
-		if f.waiters == 0 {
-			f.abandoned = true
-			f.cancel()
-		}
 		m.mu.Unlock()
 		return nil, ctx.Err()
 	}
@@ -157,25 +149,29 @@ func (m *Manager) await(ctx context.Context, f *openFlight) (*Group, error) {
 	return nil, ctx.Err()
 }
 
-// open runs one shared open on its own goroutine. ctx is canceled when every
-// waiter leaves or the Manager shuts down.
+// open runs one shared open on its own goroutine. ctx is canceled only when the
+// Manager shuts down.
 func (m *Manager) open(ctx context.Context, gid groupid.GroupID, f *openFlight) {
 	defer f.cancel()
 	cfg := m.cfg
 	backend, err := m.resolve(ctx, gid)
 	if err != nil {
-		m.failOpen(gid, f, err)
+		m.failOpen(gid, f, nil, 0, err)
 		return
 	}
 	acq := groupstorage.NewAcquisitionID()
+	var unusedGen groupstorage.Generation
 	for {
+		if m.stopIfNoWaiters(gid, f, backend, &unusedGen) {
+			return
+		}
 		sendTime := cfg.Clock.Now()
 		attemptCtx, stop := withClockTimeout(ctx, cfg.Clock, cfg.AttemptTimeout)
 		gen, err := backend.Claim(attemptCtx, acq, cfg.LeaseDuration)
 		stop()
 		switch {
 		case err == nil && gen == 0:
-			m.failOpen(gid, f, ErrInvalid)
+			m.failOpen(gid, f, backend, unusedGen, ErrInvalid)
 			return
 		case err == nil && cfg.Clock.Now().Before(sendTime.Add(cfg.LeaseDuration)):
 			m.completeOpen(gid, f, backend, gen, sendTime)
@@ -183,23 +179,67 @@ func (m *Manager) open(ctx context.Context, gid groupid.GroupID, f *openFlight) 
 		case err == nil:
 			// The grant expired locally before installation. Retrying with the
 			// same acq refreshes it or mints a successor generation.
+			unusedGen = gen
 			if ctx.Err() != nil {
-				m.releaseUnused(backend, gen)
-				m.failOpen(gid, f, ctx.Err())
+				m.failOpen(gid, f, backend, unusedGen, ctx.Err())
 				return
 			}
 		case errors.Is(err, groupstorage.ErrHeld) || errors.Is(err, groupstorage.ErrInvalid):
-			m.failOpen(gid, f, err)
+			m.failOpen(gid, f, backend, unusedGen, err)
 			return
 		case ctx.Err() != nil:
-			m.failOpen(gid, f, ctx.Err())
+			m.failOpen(gid, f, backend, unusedGen, ctx.Err())
+			return
+		}
+		if m.stopIfNoWaiters(gid, f, backend, &unusedGen) {
 			return
 		}
 		if werr := cfg.Clock.Wait(ctx, cfg.Clock.Now().Add(cfg.RetryInterval)); werr != nil {
-			m.failOpen(gid, f, werr)
+			m.failOpen(gid, f, backend, unusedGen, werr)
 			return
 		}
 	}
+}
+
+// stopIfNoWaiters aborts f when no waiters remain, releasing any locally-expired
+// grant first. If a new waiter joins while Release is in flight, f stays open
+// and continues to retry.
+func (m *Manager) stopIfNoWaiters(gid groupid.GroupID, f *openFlight, backend groupstorage.Backend, unusedGen *groupstorage.Generation) bool {
+	m.mu.Lock()
+	if f.waiters > 0 {
+		m.mu.Unlock()
+		return false
+	}
+	if *unusedGen == 0 {
+		err := context.Canceled
+		if m.closed {
+			err = ErrManagerClosed
+		}
+		m.finishFlight(gid, f, err)
+		m.mu.Unlock()
+		close(f.settled)
+		return true
+	}
+	m.mu.Unlock()
+
+	m.releaseUnused(backend, *unusedGen)
+	*unusedGen = 0
+
+	m.mu.Lock()
+	if m.closed {
+		m.finishFlight(gid, f, ErrManagerClosed)
+		m.mu.Unlock()
+		close(f.settled)
+		return true
+	}
+	if f.waiters == 0 {
+		m.finishFlight(gid, f, context.Canceled)
+		m.mu.Unlock()
+		close(f.settled)
+		return true
+	}
+	m.mu.Unlock()
+	return false
 }
 
 // resolve obtains and verifies gid's backend within AttemptTimeout.
@@ -216,34 +256,34 @@ func (m *Manager) resolve(ctx context.Context, gid groupid.GroupID) (groupstorag
 	return backend, nil
 }
 
-// failOpen publishes a failed open with no lease to clean up.
-func (m *Manager) failOpen(gid groupid.GroupID, f *openFlight, err error) {
+// failOpen releases any unused grant, deletes f's slot, and publishes err.
+func (m *Manager) failOpen(gid groupid.GroupID, f *openFlight, backend groupstorage.Backend, unusedGen groupstorage.Generation, err error) {
+	if unusedGen != 0 {
+		m.releaseUnused(backend, unusedGen)
+	}
 	m.mu.Lock()
 	if m.closed {
 		err = ErrManagerClosed
 	}
-	m.finishFlight(gid, f, nil, err)
+	m.finishFlight(gid, f, err)
 	m.mu.Unlock()
 	close(f.settled)
 }
 
-// completeOpen installs a freshly claimed Group, unless the Manager closed or
-// every waiter left, in which case the grant is released before settling.
+// completeOpen installs a freshly claimed Group (even if all waiters left),
+// unless the Manager closed, in which case the grant is released before
+// settling.
 func (m *Manager) completeOpen(gid groupid.GroupID, f *openFlight, backend groupstorage.Backend, gen groupstorage.Generation, sendTime time.Time) {
 	m.mu.Lock()
-	if m.closed || f.abandoned {
-		err := ErrManagerClosed
-		if !m.closed {
-			err = context.Canceled
-		}
-		// Keep the opening slot until Release completes so a new loader waits
-		// for settled instead of racing the release with a fresh Claim.
-		f.finished, f.err = true, err
+	if m.closed {
+		// Publish ErrManagerClosed immediately, but keep the slot until
+		// Release completes so concurrent Shutdown calls wait on settled.
+		f.finished, f.err = true, ErrManagerClosed
 		close(f.done)
 		m.mu.Unlock()
 		m.releaseUnused(backend, gen)
 		m.mu.Lock()
-		m.finishFlight(gid, f, nil, err)
+		m.finishFlight(gid, f, ErrManagerClosed)
 		m.mu.Unlock()
 		close(f.settled)
 		return
@@ -257,14 +297,14 @@ func (m *Manager) completeOpen(gid groupid.GroupID, f *openFlight, backend group
 	close(f.settled)
 }
 
-// finishFlight removes f's opening slot and publishes its outcome once. The
+// finishFlight removes f's opening slot and publishes its failure once. The
 // caller holds m.mu.
-func (m *Manager) finishFlight(gid groupid.GroupID, f *openFlight, g *Group, err error) {
+func (m *Manager) finishFlight(gid groupid.GroupID, f *openFlight, err error) {
 	if slot, ok := m.slots[gid]; ok && slot.flight == f {
 		delete(m.slots, gid)
 	}
 	if !f.finished {
-		f.group, f.err, f.finished = g, err, true
+		f.err, f.finished = err, true
 		close(f.done)
 	}
 }

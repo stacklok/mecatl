@@ -63,19 +63,20 @@ func leakedGoroutines() string {
 	}
 }
 
-// waitForBlockedIn waits until some goroutine is blocked in a select whose
-// stack contains frame. Used to pin wait-then-retry barriers deterministically.
-func waitForBlockedIn(t *testing.T, frame string) {
+// waitForBlockedCount waits until want goroutines are blocked in a select whose
+// stack contains frame.
+func waitForBlockedCount(t *testing.T, frame string, want int) {
 	t.Helper()
-	eventually(t, "goroutine blocked in "+frame, func() bool {
+	eventually(t, fmt.Sprintf("%d goroutines blocked in %s", want, frame), func() bool {
 		buf := make([]byte, 1<<20)
 		buf = buf[:runtime.Stack(buf, true)]
+		count := 0
 		for g := range strings.SplitSeq(string(buf), "\n\n") {
 			if strings.Contains(g, "[select]:") && strings.Contains(g, frame) {
-				return true
+				count++
 			}
 		}
-		return false
+		return count == want
 	})
 }
 
@@ -230,17 +231,15 @@ func (h *harness) load(m *resourcegroup.Manager) *resourcegroup.Group {
 // runs after shutdownStarted closes.
 type testResource struct {
 	h               *resourcegroup.Handle
-	initErr         error // initCtx.Err() when construction returned
 	shutdownCalls   atomic.Int32
 	shutdownStarted chan struct{}
 	shutdownCtx     chan context.Context // buffered; receives the Shutdown ctx
 	onShutdown      func(ctx context.Context) error
 }
 
-func newResource(initCtx context.Context, h *resourcegroup.Handle) *testResource {
+func newResource(h *resourcegroup.Handle) *testResource {
 	return &testResource{
 		h:               h,
-		initErr:         initCtx.Err(),
 		shutdownStarted: make(chan struct{}),
 		shutdownCtx:     make(chan context.Context, 1),
 	}
@@ -263,16 +262,16 @@ type otherResource struct{}
 func (*otherResource) Shutdown(context.Context) error { return nil }
 
 // construct is a constructor returning a fresh testResource.
-func construct(initCtx context.Context, h *resourcegroup.Handle) (*testResource, error) {
-	return newResource(initCtx, h), nil
+func construct(h *resourcegroup.Handle) (*testResource, error) {
+	return newResource(h), nil
 }
 
 // createResource creates a fresh resource in g and fails the test on error.
 func createResource(t *testing.T, g *resourcegroup.Group, onShutdown func(context.Context) error) *testResource {
 	t.Helper()
 	r, err := resourcegroup.Create(context.Background(), g, engineid.New(testKind),
-		func(initCtx context.Context, h *resourcegroup.Handle) (*testResource, error) {
-			r := newResource(initCtx, h)
+		func(h *resourcegroup.Handle) (*testResource, error) {
+			r := newResource(h)
 			r.onShutdown = onShutdown
 			return r, nil
 		})
