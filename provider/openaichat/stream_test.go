@@ -446,3 +446,35 @@ func TestDecodeLengthFinishCarriesStopDetail(t *testing.T) {
 		t.Fatalf("done = {Stop:%q StopDetail:%q}, want {error length}", done.Stop, done.StopDetail)
 	}
 }
+
+// Some compatible endpoints send every parallel call at index 0, told apart only
+// by a new id and name. Those must not be merged into one call.
+func TestTranslateParallelToolCallsSharingIndex(t *testing.T) {
+	const sse = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"arguments":"\"a\"}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"b\"}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+	chunks, err := decodeSSE(strings.NewReader(sse))
+	if err != nil {
+		t.Fatalf("decodeSSE() error = %v", err)
+	}
+	var got []string
+	for _, c := range chunks {
+		if c.Kind == port.ChunkToolCall {
+			got = append(got, string(c.ToolCall.ID)+" "+c.ToolCall.Name+" "+string(c.ToolCall.Args))
+		}
+	}
+	want := []string{`call_a read {"path":"a"}`, `call_b read {"path":"b"}`}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("tool calls = %q, want %q", got, want)
+	}
+}
