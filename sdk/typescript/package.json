@@ -22,7 +22,7 @@
     "deno": ">=2.9.3 <3",
     "node": ">=22"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.28.0",
   "files": [
     "dist",
     "LICENSE"
@@ -62,7 +62,7 @@
     "prepack": "pnpm run build"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@microsoft/api-extractor": "7.60.2",
     "@playwright/test": "1.65.1",
     "typescript": "7.0.2",
@@ -72,8 +72,8 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
-    "@connectrpc/connect": "2.3.0",
-    "@connectrpc/connect-node": "2.3.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-node": "2.3.2",
     "@types/node": "24.19.4",
     "ajv": "8.20.0"
   },
