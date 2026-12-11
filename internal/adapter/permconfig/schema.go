@@ -181,15 +181,12 @@ type Config struct {
 	// means the key was absent. The composition layer reads the maps; permconfig only
 	// carries them.
 	Models *ModelsSection `yaml:"models"`
-	// ReasoningEffort is the OPERATOR-TIER reasoning-effort scalar (the
-	// neutral vocabulary "" / "auto" / "low" / "medium" / "high" / "xhigh" / "max").
-	// Like Posture it is honoured ONLY from the user-global + CLI tiers; a
-	// project-tier file's reasoning-effort: key is IGNORED with a WARN
-	// (operator-tier only, for consistency — a project cannot raise the model's
-	// reasoning spend). Empty = absent (the resolver returns "" and composition uses
-	// the provider default). The composition layer sends each request the level
-	// its model accepts: this one, or the highest the model lists below it;
-	// permconfig only reads the scalar.
+	// ReasoningEffort is the DEPRECATED operator-tier reasoning-effort scalar
+	// ("" / "auto" / "low" / "medium" / "high" / "xhigh" / "max"). Set effort on
+	// the models.default alias instead. When configured, it logs a startup
+	// deprecation warning and applies only as a fallback for models.default when
+	// that alias sets no effort. Project-tier occurrences are ignored with a
+	// warning.
 	ReasoningEffort string `yaml:"reasoning-effort"`
 	// PlanModeAutoApprove is the OPERATOR-TIER plan-mode-auto-approve flag (issue
 	// #206). Like Posture/ReasoningEffort it is honoured ONLY
@@ -1870,10 +1867,10 @@ type ModelsSection struct {
 	// effective configured default provider when present, otherwise contextual)
 	// or a strict object with required model and optional provider and effort
 	// fields. Optional provider pins the provider; optional effort (auto, low,
-	// medium, high, xhigh, max) pins the target reasoning effort (omitting
-	// effort inherits or falls through; explicit auto pins the provider
-	// default). CLI --model-alias replaces the whole lower-tier target with a
-	// contextual scalar; --model-alias-provider supplies its optional provider.
+	// medium, high, xhigh, max) sets the target reasoning effort (omitting
+	// effort uses auto). CLI --model-alias replaces the whole lower-tier target
+	// with a contextual scalar; --model-alias-provider and --model-alias-effort
+	// supply its optional provider and effort.
 	Aliases ModelAliases `yaml:"aliases"`
 	// Default is the operator-tier session-default model selector (alias or concrete
 	// id). A provider-aware alias selects the whole provider/model default; a

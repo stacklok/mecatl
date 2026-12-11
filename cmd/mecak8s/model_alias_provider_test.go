@@ -54,3 +54,29 @@ func TestModelAliasProviderStartupValidationAndWholeTargetReplacement(t *testing
 		t.Fatalf("CLI scalar target = %+v, want contextual cli-model with no inherited provider", target)
 	}
 }
+
+func TestModelAliasEffortFlagAndValidation(t *testing.T) {
+	cfg, err := parseFlags([]string{"--model-alias-effort", "fast=medium", "--model-alias", "fast=opaque/id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appCfg := appConfig(cfg, nil, observability{})
+	target, ok := appCfg.ModelAliasTargets["fast"]
+	if !ok || target.ProviderID != "" || target.Model != "opaque/id" || target.Effort != "medium" {
+		t.Fatalf("ModelAliasTargets[fast] = %+v, %v; want opaque/id medium", target, ok)
+	}
+	if _, ok := appCfg.ModelAliases["fast"]; ok {
+		t.Fatalf("ModelAliases retained effort-bearing alias: %v", appCfg.ModelAliases)
+	}
+
+	unmatched, err := parseFlags([]string{"--model-alias-effort", "fast=medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmatchedCfg := appConfig(unmatched, nil, observability{})
+	unmatchedCfg.Workspace, unmatchedCfg.UseMock, unmatchedCfg.NoSoul = t.TempDir(), true, true
+	if built, err := app.Build(context.Background(), unmatchedCfg); err == nil {
+		built.Close()
+		t.Fatal("startup accepted unmatched --model-alias-effort")
+	}
+}

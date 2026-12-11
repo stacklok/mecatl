@@ -96,11 +96,16 @@ func TestAliasEffortSessionAndPlanPrecedence(t *testing.T) {
 	}
 
 	// Explicit /models selection resets to Auto: neither models.default's alias effort nor the
-	// YAML reasoning-effort applies to another model. models.slots.plan alias effort still applies
-	// when entering Plan mode on the same provider.
+	// YAML reasoning-effort applies, even when the selector happens to name the configured
+	// default pair. models.slots.plan alias effort still applies when entering Plan mode on
+	// that provider.
 	explicitSel := server.ProviderSelector{ProviderID: providerOpenAI, ModelID: "gpt-other"}
 	if got := resolvedSessionProjection(baseCfg, reg, explicitSel, session.ModeDefault); got.RequestedReasoningEffort != "" {
 		t.Fatalf("explicit /models default mode = %+v, want Auto (not YAML high, not models.default medium)", got)
+	}
+	explicitDefaultPair := server.ProviderSelector{ProviderID: providerOpenAI, ModelID: "gpt-5"}
+	if got := resolvedSessionProjection(baseCfg, reg, explicitDefaultPair, session.ModeDefault); got.RequestedReasoningEffort != "" {
+		t.Fatalf("explicit selector matching default pair = %+v, want Auto", got)
 	}
 	if got := resolvedSessionProjection(baseCfg, reg, explicitSel, session.ModePlan); got.ModelID != "gpt-5" || got.RequestedReasoningEffort != "xhigh" {
 		t.Fatalf("explicit /models plan mode = %+v, want gpt-5 xhigh", got)
@@ -293,20 +298,30 @@ func TestAliasEffortDelegatedChildrenSameAndCrossProvider(t *testing.T) {
 	}
 
 	// 1. resolveChildProvider (agent defs & models.subagent):
+	// Model-inheriting child (unset/inherit model, no models.subagent) inherits parent xhigh.
+	cp, pid, model, _ := resolveChildProvider(cfg, reg, agents.AgentDef{Name: "inherit"}, parentProvider, providerOpenAI, "gpt-5")
+	if pid != providerOpenAI || model != "gpt-5" || requestedOf(t, cp) != "xhigh" {
+		t.Fatalf("model-inheriting child = (%q, %q, req=%q), want (openai, gpt-5, xhigh)", pid, model, requestedOf(t, cp))
+	}
+	// Agent def switching provider with no model selects that provider's default model at Auto.
+	cp, pid, _, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "switch-prov", Provider: providerAnthropic}, parentProvider, providerOpenAI, "gpt-5")
+	if pid != providerAnthropic || requestedOf(t, cp) != "" {
+		t.Fatalf("provider-switching def without model = (%q, req=%q), want (anthropic, Auto)", pid, requestedOf(t, cp))
+	}
 	// Same-provider child with explicit effort pins to low (overrides parent xhigh).
-	cp, pid, model, _ := resolveChildProvider(cfg, reg, agents.AgentDef{Name: "a", Model: "same-low"}, parentProvider, providerOpenAI, "gpt-5")
+	cp, pid, model, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "a", Model: "same-low"}, parentProvider, providerOpenAI, "gpt-5")
 	if pid != providerOpenAI || model != "gpt-5" || requestedOf(t, cp) != "low" {
 		t.Fatalf("same-provider pinned child = (%q, %q, req=%q), want (openai, gpt-5, low)", pid, model, requestedOf(t, cp))
 	}
-	// Same-provider child with explicit effort: auto breaks inheritEffort back to Auto.
+	// Same-provider child with explicit effort: auto runs at Auto.
 	cp, _, _, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "b", Model: "same-auto"}, parentProvider, providerOpenAI, "gpt-5")
 	if requestedOf(t, cp) != "" {
 		t.Fatalf("same-provider auto child requested = %q, want Auto", requestedOf(t, cp))
 	}
-	// Same-provider child omitting effort inherits parent xhigh.
+	// Same-provider child selecting an alias without effort resolves to Auto (tuple travels together).
 	cp, _, _, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "c", Model: "same-plain"}, parentProvider, providerOpenAI, "gpt-5")
-	if requestedOf(t, cp) != "xhigh" {
-		t.Fatalf("same-provider inherit child requested = %q, want xhigh", requestedOf(t, cp))
+	if requestedOf(t, cp) != "" {
+		t.Fatalf("same-provider plain-alias child requested = %q, want Auto", requestedOf(t, cp))
 	}
 	// Cross-provider child with explicit effort pins AND clamps via effortProvider (high -> medium for claude-haiku).
 	cp, pid, model, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "d", Model: "cross-high"}, parentProvider, providerOpenAI, "gpt-5")
@@ -316,15 +331,15 @@ func TestAliasEffortDelegatedChildrenSameAndCrossProvider(t *testing.T) {
 	if applied := appliedEffortReporter(cp)(model); applied != "medium" {
 		t.Fatalf("cross-provider clamped applied effort = %q, want medium", applied)
 	}
-	// Cross-provider child with explicit effort: auto breaks inheritEffort.
+	// Cross-provider child with explicit effort: auto runs at Auto.
 	cp, _, _, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "e", Model: "cross-auto"}, parentProvider, providerOpenAI, "gpt-5")
 	if requestedOf(t, cp) != "" {
 		t.Fatalf("cross-provider auto child requested = %q, want Auto", requestedOf(t, cp))
 	}
-	// Cross-provider child omitting effort keeps #2922 inheritEffort (parent xhigh).
+	// Cross-provider child selecting an alias without effort resolves to Auto (tuple travels together).
 	cp, _, _, _ = resolveChildProvider(cfg, reg, agents.AgentDef{Name: "f", Model: "cross-plain"}, parentProvider, providerOpenAI, "gpt-5")
-	if requestedOf(t, cp) != "xhigh" {
-		t.Fatalf("cross-provider inherit child requested = %q, want xhigh", requestedOf(t, cp))
+	if requestedOf(t, cp) != "" {
+		t.Fatalf("cross-provider plain-alias child requested = %q, want Auto", requestedOf(t, cp))
 	}
 
 	// 2. Explicit selector resolver + target factories (same-model different-effort categories):
@@ -334,12 +349,16 @@ func TestAliasEffortDelegatedChildrenSameAndCrossProvider(t *testing.T) {
 		t.Fatalf("router category quick = (%+v, %v), want gpt-5 low", selQuick, err)
 	}
 	selDeep, err := resolver("model-router", "deep")
-	if err != nil || selDeep.Target.Model != "gpt-5" || selDeep.Target.ReasoningEffort != "" {
-		t.Fatalf("router category deep = (%+v, %v), want gpt-5 inherit('')", selDeep, err)
+	if err != nil || selDeep.Target.Model != "gpt-5" || selDeep.Target.ReasoningEffort != "auto" {
+		t.Fatalf("router category deep (omitted effort) = (%+v, %v), want gpt-5 auto", selDeep, err)
 	}
 	selAuto, err := resolver("", "same-auto")
 	if err != nil || selAuto.Target.ReasoningEffort != "auto" {
 		t.Fatalf("direct alias same-auto = (%+v, %v), want auto", selAuto, err)
+	}
+	selLiteral, err := resolver("", "gpt-5")
+	if err != nil || selLiteral.Target.ReasoningEffort != "auto" {
+		t.Fatalf("direct literal model selector = (%+v, %v), want auto", selLiteral, err)
 	}
 
 	// Target engine factories apply target.ReasoningEffort on both same-provider and cross-provider targets.
@@ -601,5 +620,69 @@ func TestAliasEffortOperatorDefaultOverridesDefaultModelAliasEffort(t *testing.T
 				t.Fatalf("final default = (model=%q effort=%q), want (%q, %q)", cfg.Model, cfg.defaultAliasEffort, tc.wantModel, tc.wantEffort)
 			}
 		})
+	}
+}
+
+// Every newly created child freezes its concrete initial effort ("auto" or tier)
+// so resuming it after the parent changes /effort or leaves plan mode keeps the
+// child's original effort, while legacy empty ("") snapshots remain backward-compatible.
+func TestAliasEffortChildFrozenAtCreationAndLegacyResume(t *testing.T) {
+	reg, _ := twoProviderEffortRegistry("")
+	parentXHigh := sessionEffortProvider(reg, providerOpenAI, "gpt-5", effortXHigh)
+	parentAuto := sessionEffortProvider(reg, providerOpenAI, "gpt-5", "")
+	parentLow := sessionEffortProvider(reg, providerOpenAI, "gpt-5", effortLow)
+
+	cfg := Config{
+		Model: "gpt-5",
+		ModelAliasTargets: ModelAliases{
+			"low-alias":   {ProviderID: providerOpenAI, Model: "gpt-5", Effort: effortLow},
+			"plain-alias": {ProviderID: providerOpenAI, Model: "gpt-5"},
+		},
+	}
+
+	// effectiveChildEffort produces concrete tokens for every creation path:
+	if got := effectiveChildEffort(parentXHigh, ""); got != effortXHigh {
+		t.Fatalf("inherited child under xhigh parent = %q, want xhigh", got)
+	}
+	if got := effectiveChildEffort(parentAuto, ""); got != effortAuto {
+		t.Fatalf("inherited child under auto parent = %q, want auto", got)
+	}
+	if got := effectiveChildEffort(parentXHigh, effortLow); got != effortLow {
+		t.Fatalf("pinned child under xhigh parent = %q, want low", got)
+	}
+	if got := effectiveChildEffort(parentXHigh, effortAuto); got != effortAuto {
+		t.Fatalf("auto child under xhigh parent = %q, want auto", got)
+	}
+
+	// Named agent defs stamp their concrete initial effort into AgentMeta.ReasoningEffort:
+	agentReg := agents.NewRegistry([]agents.AgentDef{
+		{Name: "inherited", Description: "inherits parent model"},
+		{Name: "pinned-low", Description: "uses low-alias", Model: "low-alias"},
+		{Name: "selected-plain", Description: "uses plain-alias", Model: "plain-alias"},
+	})
+	_, meta, closeFn := buildAgentSubagentEngines(context.Background(), cfg, parentXHigh, reg, providerOpenAI, "gpt-5", agentReg, skillIndex{}, hookexec.New(nil), nil, nil)
+	if closeFn != nil {
+		t.Cleanup(func() { _ = closeFn() })
+	}
+	gotMeta := make(map[string]string, len(meta))
+	for _, m := range meta {
+		gotMeta[m.Name] = m.ReasoningEffort
+	}
+	if gotMeta["inherited"] != effortXHigh || gotMeta["pinned-low"] != effortLow || gotMeta["selected-plain"] != effortAuto {
+		t.Fatalf("AgentMeta.ReasoningEffort = %v, want inherited=xhigh pinned-low=low selected-plain=auto", gotMeta)
+	}
+
+	// Resuming under a different parent effort (parentLow):
+	// - frozen "xhigh" child stays at xhigh
+	// - frozen "auto" child stays at Auto ("")
+	// - legacy "" child snapshot falls back to inheriting current parentLow
+	if got := requestedOf(t, childEffortProvider(reg, parentLow, parentLow, providerOpenAI, effortXHigh)); got != effortXHigh {
+		t.Fatalf("resumed frozen xhigh child under low parent = %q, want xhigh", got)
+	}
+	if got := requestedOf(t, childEffortProvider(reg, parentLow, parentLow, providerOpenAI, effortAuto)); got != "" {
+		t.Fatalf("resumed frozen auto child under low parent = %q, want Auto", got)
+	}
+	if got := requestedOf(t, childEffortProvider(reg, parentLow, parentLow, providerOpenAI, "")); got != effortLow {
+		t.Fatalf("resumed legacy empty-effort child under low parent = %q, want low", got)
 	}
 }

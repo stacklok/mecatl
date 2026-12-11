@@ -39,15 +39,17 @@ models:
 
 ## Key rules
 
-- **Providers & effort.** Scalar aliases use `models.default_provider` (or the
-  session's provider). An object alias `{model, provider?, effort?}` accepts an
+- **Providers & effort.** Provider, model, and effort travel together as a unit.
+  Scalar aliases use `models.default_provider` (or the session's provider) and
+  `auto` effort. An object alias `{model, provider?, effort?}` accepts an
   optional `provider` (pinning its own provider for a new session's default or a
   routed delegation; plan mode stays on the session's persisted provider) and an
   optional `effort` (`auto`, `low`, `medium`, `high`, `xhigh`, `max`). Omitting
-  `effort` keeps parent inheritance for delegated children and `Auto` for
-  housekeeping slots; setting `effort` (including explicit `auto`) pins the
-  child or slot and overrides top-level `reasoning-effort:` on `models.default`
-  and `models.slots.plan` (still outranked by `--reasoning-effort` and `/effort`).
+  `effort` on a selected alias uses `auto` everywhere (delegated children, plan
+  mode, housekeeping slots, and defaults); only inheriting the parent's model
+  without selecting another alias inherits the parent's effort. Prefer setting
+  `effort` on `models.default`'s alias rather than the deprecated top-level
+  `reasoning-effort:` key.
 - **`<selector>`** everywhere is an alias name OR a concrete id, resolved through
   the alias map (`lookupModelAlias`). Using aliases (not raw ids) in categories is
   the idiomatic pattern.

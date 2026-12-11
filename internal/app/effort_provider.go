@@ -223,11 +223,11 @@ func sameProvider(a, b port.LLMProvider) bool {
 }
 
 // childEffortProvider returns the provider for a delegated child targeting
-// providerID with an optional alias effort. When effort is empty, the child
-// inherits the parent session's requested effort (same-provider keeps parent,
-// cross-provider wraps via inheritEffort). When effort is non-empty ("auto" or
-// a neutral tier), the child is pinned to that level on both same-provider and
-// cross-provider targets, overriding parent /effort and inheritEffort.
+// providerID with an optional target effort. When effort is non-empty ("auto"
+// or a neutral tier), the child is pinned to that level on both same-provider
+// and cross-provider targets, overriding parent /effort. When effort is empty
+// (a child inheriting the parent's model, or a legacy pre-freeze child snapshot
+// on resume), the child inherits the parent session's requested effort.
 func childEffortProvider(reg *providerRegistry, parent, base port.LLMProvider, providerID, effort string) port.LLMProvider {
 	effort = strings.TrimSpace(effort)
 	if effort == "" {
@@ -252,6 +252,23 @@ func childEffortProvider(reg *providerRegistry, parent, base port.LLMProvider, p
 		warned = from.warned
 	}
 	return wrapped.requesting(level, warned)
+}
+
+// effectiveChildEffort returns the concrete reasoning-effort token ("auto" or a
+// neutral tier) a newly created child runs at, so the child session freezes it
+// at creation time and resumes at the same effort even if the parent later
+// changes /effort, switches models, or enters/exits plan mode. When
+// resolvedEffort is non-empty (the child selected a model), it is returned
+// verbatim; when empty (the child inherited the parent's model), it resolves
+// to the parent's requested effort (or "auto" when the parent runs at Auto).
+func effectiveChildEffort(parentProvider port.LLMProvider, resolvedEffort string) string {
+	if resolvedEffort = strings.TrimSpace(resolvedEffort); resolvedEffort != "" {
+		return resolvedEffort
+	}
+	if ep, ok := parentProvider.(*effortProvider); ok {
+		return effortOrAuto(ep.requested)
+	}
+	return effortAuto
 }
 
 // slotEffortProvider returns the provider for a housekeeping slot targeting

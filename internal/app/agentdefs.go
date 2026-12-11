@@ -113,7 +113,7 @@ func resolveProviderModelTarget(cfg Config, provReg *providerRegistry, def agent
 	}
 	fallback := func() (string, string, string) {
 		if resolvedProvider != parentProviderID {
-			return resolvedProvider, provReg.DefaultModelFor(resolvedProvider), ""
+			return resolvedProvider, provReg.DefaultModelFor(resolvedProvider), effortAuto
 		}
 		return parentProviderID, parentModel, ""
 	}
@@ -146,7 +146,7 @@ func resolveProviderModelTarget(cfg Config, provReg *providerRegistry, def agent
 			"agent", def.Name, "origin", string(def.Origin))
 		return fallback()
 	}
-	return target.ProviderID, target.Model, strings.TrimSpace(target.Effort)
+	return target.ProviderID, target.Model, effortOrAuto(target.Effort)
 }
 
 // resolveChildProvider resolves a def to the (childProvider, model, windowFn)
@@ -1195,7 +1195,7 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 			Name:                     def.Name,
 			Description:              def.Description,
 			Provider:                 pid,
-			ReasoningEffort:          defEffort,
+			ReasoningEffort:          effectiveChildEffort(provider, defEffort),
 			Limits:                   defLimits(def, agent.DefaultChildLimits()),
 			AuthorityCeiling:         agentDefinitionAuthorityCeiling(def, names, resources, false),
 			WritableAuthorityCeiling: agentDefinitionAuthorityCeiling(def, writableNames, resources, true),

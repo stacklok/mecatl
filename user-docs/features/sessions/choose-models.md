@@ -268,11 +268,10 @@ without levels take no effort.
 
 The session keeps the level it requested, so a later model that accepts it gets
 it again. `resolved_model.reasoning_effort` reports the level the session's own
-model receives. Subagents, team members, and routed children inherit the
-session's requested level and check it against their own model unless their
-alias sets an `effort`. Compaction, title generation, the guardrail and ask
-reviewers, the model router's classifier, and reflection run without an effort
-unless their slot resolves to an alias that sets one.
+model receives. A delegated child that inherits its parent's model inherits the
+parent's effort as well, and freezes that initial effort at creation so resuming
+the child never changes its effort. A child, slot, or session that selects a
+different model uses that target's own effort, or `auto` when none is set.
 
 #### Set effort per alias
 
@@ -301,34 +300,38 @@ models:
     compaction: quick
 ```
 
-An alias's model and effort travel together. Omitting `effort` on the alias
-behind `models.slots.plan`, an agent definition's `model`, or a model chosen
-with `/models` resolves to `auto`; it does not fall back to top-level
-`reasoning-effort` or to another model's effort. Only `models.default` falls
-back to top-level `reasoning-effort`, and that key is deprecated: set `effort`
-on the `models.default` alias instead. Omitting `effort` on an alias for a
-delegated child still inherits the parent session's effort. Setting
-`effort: auto` explicitly pins the target to the provider default, overriding
-parent inheritance on delegated children and overriding top-level
-`reasoning-effort` on main or plan turns. Unknown or empty `effort` values in
+Provider, model, and effort travel together as a unit. Inheriting a model (for
+example, an unset slot, `model: inherit`, a delegated child with no model
+override, or slot tier fallthrough such as `compaction` to `cheap`) inherits the
+full `(provider, model, effort)` tuple. Selecting a model without specifying
+`effort` resolves to `auto` everywhere: `models.slots.plan`, housekeeping slots,
+`models.router.categories`, `models.subagent`, agent definitions that pin
+`model`, explicit tool-call model selectors, agent-bound roots, and explicit
+`/models` selections. Only `models.default` falls back to top-level YAML
+`reasoning-effort`, and that key is deprecated: set `effort` on the
+`models.default` alias instead. Unknown or empty `effort` values in
 `models.aliases` fail startup, and the server logs a startup warning when an
 alias's resolved model is known not to accept its configured level.
 
 Effort resolves in this order:
 
 - **Main session and plan mode:** per-session `/effort`
-  (`CreateSession.reasoning_effort`), then `--reasoning-effort`, then the active
-  alias's `effort` (`models.slots.plan` in plan mode, otherwise `models.default`
-  or `--model`), then, for `models.default` only, top-level `reasoning-effort`
-  (deprecated), then `auto`. Selecting a model directly with `/models` resets
-  the effort to `auto`, while still applying `models.slots.plan`'s alias effort
-  if plan mode activates on that provider.
-- **Delegated children:** an alias with an explicit `effort` (including `auto`)
-  pins the child's requested effort for both same-provider and cross-provider
-  targets, overriding parent `/effort`. An alias without `effort` inherits the
-  parent session's requested effort.
-- **Housekeeping slots:** an alias with an explicit `effort` overrides the
-  default no-effort behavior for that slot; an alias without `effort` or with
+  (`CreateSession.reasoning_effort` or `SetModel`), then CLI
+  `--reasoning-effort`, then the active alias's `effort` (`models.slots.plan` in
+  plan mode, otherwise `models.default` or `--model`), then, for
+  `models.default` only, top-level YAML `reasoning-effort` (deprecated), then
+  `auto`. Any explicit `(provider_id, model_id)` selection with omitted effort
+  resolves to `auto`, while still applying `models.slots.plan`'s alias effort if
+  plan mode activates on that provider.
+- **Delegated children:** a child that inherits its parent's model inherits the
+  parent session's effort. A child that selects a model (via
+  `models.router.categories`, `models.subagent`, an agent definition's `model`,
+  or an explicit tool-call selector) runs at that target's alias `effort`, or
+  `auto` when omitted, overriding parent `/effort`. Every newly created child
+  persists its initial effort so resuming it always runs at the effort it
+  started with.
+- **Housekeeping slots:** an alias with an explicit `effort` runs that slot at
+  that effort (through `effort_levels`); an alias without `effort` or with
   `effort: auto` sends no effort.
 
 Every alias effort still passes through per-model `effort_levels` enforcement

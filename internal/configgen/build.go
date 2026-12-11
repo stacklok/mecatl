@@ -446,13 +446,12 @@ func reasoningEffortSubtree(docs Docs) *Subtree {
 	return &Subtree{
 		Key:  "reasoning-effort",
 		Tier: TierOperator,
-		Doc: "OPERATOR-TIER reasoning-effort scalar: \"\" / \"auto\" (unset — " +
+		Doc: "DEPRECATED OPERATOR-TIER reasoning-effort scalar: \"\" / \"auto\" (unset — " +
 			"the provider default) / \"low\" / \"medium\" / \"high\" / \"xhigh\" / \"max\". " +
-			"Each request carries it only when its model accepts the level (models.effort_levels, " +
-			"the live listing, or the catalog decides); a model of unknown levels gets it. A per-session " +
-			"CreateSession.reasoning_effort out-ranks this default. A project-tier " +
-			"reasoning-effort: is IGNORED with a WARN (a project cannot raise the model's " +
-			"reasoning spend). Empty = keep the CLI/default (provider default).",
+			"Prefer setting effort on the models.default alias under models.aliases. When set, " +
+			"startup logs a deprecation warning and this value acts only as a fallback for " +
+			"models.default when that alias sets no effort. A per-session CreateSession.reasoning_effort " +
+			"or CLI --reasoning-effort out-ranks it. A project-tier reasoning-effort: is IGNORED with a WARN.",
 		CommentedOut: true,
 		Scalar:       true,
 		Fields: []*Field{{

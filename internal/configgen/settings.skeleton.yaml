@@ -120,13 +120,13 @@
 # posture: trusted
 
 #| === reasoning-effort === (tier: operator)
-#| OPERATOR-TIER reasoning-effort scalar: "" / "auto" (unset — the provider default) /
-#| "low" / "medium" / "high" / "xhigh" / "max". Each request carries it only when its
-#| model accepts the level (models.effort_levels, the live listing, or the catalog
-#| decides); a model of unknown levels gets it. A per-session
-#| CreateSession.reasoning_effort out-ranks this default. A project-tier
-#| reasoning-effort: is IGNORED with a WARN (a project cannot raise the model's
-#| reasoning spend). Empty = keep the CLI/default (provider default).
+#| DEPRECATED OPERATOR-TIER reasoning-effort scalar: "" / "auto" (unset — the provider
+#| default) / "low" / "medium" / "high" / "xhigh" / "max". Prefer setting effort on the
+#| models.default alias under models.aliases. When set, startup logs a deprecation
+#| warning and this value acts only as a fallback for models.default when that alias
+#| sets no effort. A per-session CreateSession.reasoning_effort or CLI
+#| --reasoning-effort out-ranks it. A project-tier reasoning-effort: is IGNORED with a
+#| WARN.
 # reasoning-effort: high
 
 #| === plan-mode-auto-approve === (tier: operator)
@@ -449,10 +449,10 @@
 #   # Aliases binds a short name to either a scalar model ID (bound to the effective
 #   # configured default provider when present, otherwise contextual) or a strict object
 #   # with required model and optional provider and effort fields. Optional provider pins
-#   # the provider; optional effort (auto, low, medium, high, xhigh, max) pins the target
-#   # reasoning effort (omitting effort inherits or falls through; explicit auto pins the
-#   # provider default). CLI --model-alias replaces the whole lower-tier target with a
-#   # contextual scalar; --model-alias-provider supplies its optional provider.
+#   # the provider; optional effort (auto, low, medium, high, xhigh, max) sets the target
+#   # reasoning effort (omitting effort uses auto). CLI --model-alias replaces the whole
+#   # lower-tier target with a contextual scalar; --model-alias-provider and
+#   # --model-alias-effort supply its optional provider and effort.
 #   aliases: {}
 #   # Default is the operator-tier session-default model selector (alias or concrete id).
 #   # A provider-aware alias selects the whole provider/model default; a separately

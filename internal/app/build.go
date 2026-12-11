@@ -3418,12 +3418,6 @@ func resolvedSessionTarget(cfg Config, reg *providerRegistry, sel server.Provide
 	} else if model == "" {
 		model = reg.ResolvedDefaultModel()
 	}
-	if cfg.Model != "" && providerID == reg.Default() && model == cfg.Model {
-		// Naming the configured default pair is not a different model: it keeps
-		// the default model's effort, so a client that always sends its selector
-		// does not drop the operator's default to Auto.
-		ordinaryAliasEffort = cfg.defaultAliasEffort
-	}
 	plan := resolvePlanSessionTarget(cfg, providerID, model, ordinaryAliasEffort, mode)
 	return providerID, plan.model, plan.aliasEffort, plan.crossProviderFallback
 }
@@ -3476,9 +3470,8 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 			provider, providerID = entry.provider, sel.ProviderID
 			model = selectedProviderModel(reg, providerID, sel.ModelID)
 			ordinaryAliasEffort = effortAuto
-			if cfg.Model != "" && providerID == reg.Default() && model == cfg.Model {
-				ordinaryAliasEffort = cfg.defaultAliasEffort
-			}
+		} else if sel.ModelID != "" {
+			ordinaryAliasEffort = effortAuto
 		}
 		plan := resolvePlanSessionTarget(cfg, providerID, model, ordinaryAliasEffort, mode)
 		model = plan.model
@@ -3486,7 +3479,7 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 		// Apply the session's own effort (selector, then alias ladder) to the provider the
 		// way an ordinary session does, so a debug session neither inherits the effort the
 		// default provider was minted with nor ignores the selector's effort.
-		provider, _, _ = sessionProviderOptionsForAlias(ctx, cfg, reg, provider, providerID, model, sel.ReasoningEffort, plan.aliasEffort)
+		provider, resolvedEffort, _ := sessionProviderOptionsForAlias(ctx, cfg, reg, provider, providerID, model, sel.ReasoningEffort, plan.aliasEffort)
 
 		cat := tool.NewCatalog()
 		cat.MustRegister(sessiondebug.NewBound(target, expectedFingerprint, expectedOwner, cfg.OwnershipEnforced, store, eventLog))
@@ -3525,6 +3518,7 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 		}
 		return server.SessionEngineResult{
 			Engine: agent.NewEngine(deps), Capabilities: modelCapability(reg, providerID, model),
+			ReasoningEffort: resolvedEffort.applied, RequestedReasoningEffort: resolvedEffort.requested,
 			ProviderID: providerID, ModelID: model, BuiltForMode: mode, RuntimeRevision: runtimeRevision, DebugMCPTools: mountedNames, Close: func() error { return nil },
 		}, nil
 	}
@@ -7849,7 +7843,7 @@ func buildModelRouterTask(cfg Config, provReg *providerRegistry, provider port.L
 		}
 		result.Provider = resolved.ProviderID
 		result.Model = resolved.Model
-		result.ReasoningEffort = strings.TrimSpace(resolved.Effort)
+		result.ReasoningEffort = effortOrAuto(resolved.Effort)
 		return result
 	}
 	if cfg.RouterBackend == routerBackendJev {
@@ -8047,7 +8041,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// Only the resolved ModelTarget crosses into engine/agent, not the registry.
 	opts = append(opts,
 		agent.WithSubagentProvider(defaultChildProviderID),
-		agent.WithSubagentDefaultReasoningEffort(defaultChildEffort),
+		agent.WithSubagentDefaultReasoningEffort(effectiveChildEffort(provider, defaultChildEffort)),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(buildSubagentTargetEngineFactory(cfg, provReg, provider, parentProviderID, sandboxedRunner)))
 	// agent+model override factory: rebuild a named specialist's SCOPED engine on the
@@ -8150,7 +8144,7 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 		agent.WithSubagentNoFSNote(),
 		agent.WithSubagentReadLedgerFactory(func() tool.ReadLedger { return memledger.New() }),
 		agent.WithSubagentProvider(childProviderID),
-		agent.WithSubagentDefaultReasoningEffort(defaultChildEffort),
+		agent.WithSubagentDefaultReasoningEffort(effectiveChildEffort(provider, defaultChildEffort)),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(func(target agent.ModelTarget) (*agent.Engine, bool) {
 			providerID := strings.TrimSpace(target.Provider)
@@ -8231,7 +8225,7 @@ func buildSubagentSelectorResolver(cfg Config, provReg *providerRegistry, parent
 		if _, ok := provReg.Lookup(target.ProviderID); !ok {
 			return agent.ModelTarget{}, "", fmt.Errorf("unknown or unavailable provider")
 		}
-		factoryTarget := agent.ModelTarget{Model: target.Model, ReasoningEffort: strings.TrimSpace(target.Effort)}
+		factoryTarget := agent.ModelTarget{Model: target.Model, ReasoningEffort: effortOrAuto(target.Effort)}
 		if explicitProvider != "" || target.ProviderID != parentProviderID {
 			factoryTarget.Provider = target.ProviderID
 		}

@@ -72,16 +72,17 @@ setting `effort` pins the target reasoning effort (see
 Subagent model uses the parent's provider. Model IDs are opaque and are not
 live-probed at startup.
 
-For a temporary CLI alias with a provider, use matching flags rather than
-splitting the model ID on `/`:
+For a temporary CLI alias with a provider or reasoning effort, use matching
+flags rather than splitting the model ID on `/`:
 
 ```sh
 mecated serve --model-alias heavy=openai/gpt-5.6-terra \
-  --model-alias-provider heavy=openrouter
+  --model-alias-provider heavy=openrouter \
+  --model-alias-effort heavy=xhigh
 ```
 
-The CLI model replaces the whole lower-tier alias target; its provider does not
-silently inherit from a YAML alias.
+The CLI model replaces the whole lower-tier alias target; its provider and
+effort do not silently inherit from a YAML alias.
 
 The router example uses Jev. Set `TYPESAFE_API_KEY` in the server process:
 eligible delegated task descriptions and category names and descriptions go to

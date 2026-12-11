@@ -163,6 +163,7 @@ type config struct {
 	// bindings (cliconfig.RegisterModelFlags), threaded onto app.Config.
 	modelAliases        *cliconfig.KeyValueList
 	modelAliasProviders *cliconfig.KeyValueList
+	modelAliasEfforts   *cliconfig.KeyValueList
 	modelSlots          *cliconfig.KeyValueList
 	// mcpServers holds the repeatable --mcp-server name=URL entries (issue #341,
 	// the factory MCP wiring), via the SAME cliconfig.MCPServerList helper as
@@ -469,7 +470,7 @@ func parseFlags(argv []string) (config, error) {
 	// config file, so this is inert unless an operator mounts one or passes
 	// --toolhive-llm-base-url explicitly.
 	cfg.toolhiveLLMFlags = cliconfig.RegisterToolhiveLLMFlags(fs, cliconfig.DefaultToolhiveLLMFlagHelp)
-	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
+	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{})
 	// Remote MCP servers (issue #341): the shared repeatable name=URL flag +
 	// MCP_<NAME>_TOKEN bearer convention, identical to mecated/mecatequi.
 	cfg.mcpServers = cliconfig.RegisterMCPServerFlag(fs, "")
@@ -1075,8 +1076,8 @@ func appConfig(cfg config, diag port.Diagnostics, obs observability) app.Config 
 		RouterDisabled:                cfg.subagentModelRouterSet && !cfg.subagentModelRouter,
 		GuardrailsModel:               cfg.guardrailsModel,
 		GuardrailsDisabled:            cfg.guardrailsOff,
-		ModelAliases:                  cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets:             cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:                  cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets:             cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:                    cfg.modelSlots.AsMap(),
 		// Remote MCP servers (issue #341): the static name=URL entries (with any
 		// MCP_<NAME>_TOKEN bearer already resolved into Headers at parse time).
