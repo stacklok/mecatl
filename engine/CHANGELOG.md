@@ -12,6 +12,17 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Scheduler rejections a host can recognise**: adds `port.ErrFireNowDisabled`,
+  `port.ErrFireNowExhausted` and `port.ErrNotLeader`, next to the existing
+  `port.ErrFireNowOverlap`. A scheduler's manual fire returns them (wrapped, matched
+  with `errors.Is`) when the schedule is paused or done, when a one-shot schedule has
+  already fired, and when the replica is not the scheduler leader. A host that may
+  not import the scheduler implementation maps them to its own errors. Also adds
+  `cronparse.LoadLocation`, the time-zone loader for a schedule's cron expression
+  (an empty or invalid name falls back to UTC); the `cronparse` package now links
+  the embedded time-zone database (`time/tzdata`), so a host without a system zone
+  database still resolves names such as `America/New_York`. Added (minor).
+
 - **Replacing a session's model labels between turns**: adds
   `session.Session.SetModelSelection`, which replaces the opaque provider, model
   and reasoning-effort labels of an idle session and, like `SetMode`, is refused
