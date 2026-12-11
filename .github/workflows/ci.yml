@@ -1024,6 +1024,7 @@ jobs:
       - name: go build (public persistence modules)
         run: |
           (cd internal/adaptersupport && go build ./...)
+          (cd contracts && go build ./...)
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
 
@@ -1418,6 +1419,7 @@ jobs:
       - name: golangci-lint (public persistence modules)
         run: |
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+          (cd contracts && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
 

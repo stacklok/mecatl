@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds execution/testdata/consumer as an outside host: engine resolves to the
-# published version the root go.mod requires.
+# published version the root go.mod requires. A sibling module the root pins at the
+# untagged placeholder v0.0.0 (contracts, before its first tag) resolves to the
+# checkout instead, because no proxy can serve it.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -15,6 +17,18 @@ go mod init example.test/consumer >/dev/null 2>&1
 go mod edit \
 	-require=github.com/stacklok/mecatl@v0.0.0 \
 	-replace=github.com/stacklok/mecatl="$root"
+# Go ignores the root's own replace directives when the root is a dependency, so a
+# sibling pinned at v0.0.0 has to be replaced here. Once the root pins a real
+# version this adds nothing and the sibling resolves from the proxy like the rest.
+(cd "$root" && go list -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all) >"$dir/siblings"
+while read -r module version; do
+	case "$module" in
+	github.com/stacklok/mecatl/*) ;;
+	*) continue ;;
+	esac
+	[ "$version" = v0.0.0 ] || continue
+	go mod edit -replace="$module=$root/${module#github.com/stacklok/mecatl/}"
+done <"$dir/siblings"
 go mod tidy
 selected=$(go list -m -f '{{.Version}}{{with .Replace}} => {{.Path}}{{end}}' "$engine")
 if [ "$selected" != "$required" ]; then
@@ -27,7 +41,11 @@ go vet ./...
 # relevant-changes.sh execution_shim lists this closure.
 go list -deps -f '{{with .Module}}{{.Path}} {{end}}{{.ImportPath}}' . >"$dir/deps"
 while read -r module pkg; do
-	[ "$module" = github.com/stacklok/mecatl ] || continue
+	# The root module and the contracts module, whose packages used to be the root's.
+	case "$module" in
+	github.com/stacklok/mecatl | github.com/stacklok/mecatl/contracts) ;;
+	*) continue ;;
+	esac
 	case "${pkg#github.com/stacklok/mecatl/}" in
 	execution | internal/adapter/kubernetes | internal/adapter/kubernetes/client) ;;
 	internal/executor/client) ;;

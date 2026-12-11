@@ -35,7 +35,11 @@ const (
 	serverClosurePackage = "github.com/stacklok/mecatl/internal/adapter/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
-	serverClosureFile    = "testdata/server_closure.txt"
+	// The contracts module holds the generated Harness API code and the
+	// session-affinity contract. It is the one repository module the server keeps
+	// requiring after it leaves the root, so it is listed like a third-party module.
+	serverClosureContracts = "github.com/stacklok/mecatl/contracts"
+	serverClosureFile      = "testdata/server_closure.txt"
 )
 
 // closure entry kinds.
@@ -85,6 +89,8 @@ func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok b
 	switch modulePath {
 	case serverClosureEngine:
 		return closureEntry{}, false
+	case serverClosureContracts:
+		return closureEntry{kind: kindModule, name: modulePath}, true
 	case serverClosureRoot:
 		if importPath == serverClosurePackage {
 			return closureEntry{}, false
@@ -348,6 +354,7 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
 		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		{serverClosureContracts, serverClosureContracts + "/gen/go/mecatl/v1", closureEntry{kind: kindModule, name: serverClosureContracts}, true},
 		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: serverClosureRoot + "/adapters"}, true},
 		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: serverClosureRoot + "/provider/openai"}, true},
 		{"github.com/stacklok/mecatlx", "github.com/stacklok/mecatlx/p", closureEntry{kind: kindModule, name: "github.com/stacklok/mecatlx"}, true},

@@ -197,6 +197,7 @@ require (
 	github.com/spiffe/go-spiffe/v2 v2.10.0 // indirect
 	github.com/stacklok/mecatl/adapters v0.2.3 // indirect
 	github.com/stacklok/mecatl/agentdef v0.1.0 // indirect
+	github.com/stacklok/mecatl/contracts v0.0.0 // indirect
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1 // indirect
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 // indirect
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0 // indirect
@@ -312,6 +313,8 @@ replace github.com/stacklok/mecatl/provider/openaichat => ../../provider/openaic
 replace github.com/stacklok/mecatl/provider/ssefilter => ../../provider/ssefilter
 
 replace github.com/stacklok/mecatl/adapters => ../../adapters
+
+replace github.com/stacklok/mecatl/contracts => ../../contracts
 
 replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ../../contracts/gen/go/mecatl/driver
 
