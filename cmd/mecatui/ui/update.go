@@ -640,7 +640,7 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	// title — it still may raise the footer window denominator, which is the
 	// existing footer-heal path's concern.)
 	if m.sessionID != "" && m.deps.Session != nil {
-		heal := client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID)
+		heal := m.refreshResolvedModel(m.sessionID)
 		cmd = tea.Batch(cmd, heal)
 	}
 	// Arm the live subscription for the active session so fire-result
@@ -757,6 +757,46 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.sessionTitleRevision = msg.snapshot.TitleRevision
 		m.refreshView()
 		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+	case modelSetReadyMsg:
+		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
+			return m, nil, true
+		}
+		m.phase = phaseIdle
+		// A /models pick sends no effort, so the server keeps the session's current one.
+		// The selection that seeds the next session and the saved workspace pick keep it
+		// too, or a later session in this workspace would silently drop back to the default.
+		sel := msg.sel
+		if sel.ReasoningEffort == "" {
+			sel.ReasoningEffort = keptReasoningEffort(m.resolvedSessionModel, msg.snapshot.ResolvedModel)
+		}
+		m.resolvedEpoch++
+		m.modelCatalog.active = sel
+		m.createModelSelection = sel
+		m.pickedThisSession = sel
+		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
+		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
+			// Applied verbatim, not merged: an effort switch keeps the model and
+			// changes only its effort, which the model-keyed merge would not take.
+			m.resolvedSessionModel = resolved
+		}
+		m.statusMsg = m.deps.Theme.Style("success").Render(msg.note)
+		focusCmd := m.prompt.Focus()
+		m.refreshView()
+		return m, tea.Batch(focusCmd, m.saveSelectionCmd(sel)), true
+	case modelSetFailedMsg:
+		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
+			return m, nil, true
+		}
+		m.phase = phaseIdle
+		if msg.fallback != nil && client.IsAgentBoundRefusal(msg.err) {
+			m.statusMsg = ""
+			return msg.fallback(m)
+		}
+		m.statusMsg = m.deps.Theme.Style("errorText").Render(
+			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
+		focusCmd := m.prompt.Focus()
+		m.refreshView()
+		return m, focusCmd, true
 	case effortHandoffFailedMsg:
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, nil, true
@@ -1163,6 +1203,28 @@ func mergeSessionCapabilities(current, incoming client.Capabilities) client.Capa
 	return incoming
 }
 
+// withSessionCapabilities takes only the session-scoped bits (media and execution)
+// from a SetModel snapshot. The snapshot carries no server-wide features, so merging
+// it as a whole would replace the known ones with an almost empty set.
+func withSessionCapabilities(current, session client.Capabilities) client.Capabilities {
+	if !session.SessionMediaPresent {
+		return current
+	}
+	current.Image, current.Audio = session.Image, session.Audio
+	current.Execution = session.Execution
+	current.SessionMediaPresent = true
+	return current
+}
+
+// keptReasoningEffort is the effort requested for the session after a switch that
+// sent none: the one in the server's snapshot, else the one the session had.
+func keptReasoningEffort(before, after client.ResolvedModel) string {
+	if after.RequestedReasoningEffort != "" {
+		return after.RequestedReasoningEffort
+	}
+	return before.RequestedReasoningEffort
+}
+
 // zeroCapabilities treats an empty execution list like the zero value.
 func zeroCapabilities(c client.Capabilities) bool {
 	if len(c.Execution) != 0 {
@@ -1170,6 +1232,25 @@ func zeroCapabilities(c client.Capabilities) bool {
 	}
 	c.Execution = nil
 	return reflect.DeepEqual(c, client.Capabilities{})
+}
+
+// refreshResolvedModel starts a GetSession refetch of id and stamps its reply with
+// the current switch epoch, so onResolvedModelMsg can drop a reply that started
+// before an in-place model switch.
+func (m Model) refreshResolvedModel(id string) tea.Cmd {
+	cmd := client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, id)
+	if cmd == nil {
+		return nil
+	}
+	epoch := m.resolvedEpoch
+	return func() tea.Msg {
+		msg := cmd()
+		if reply, ok := msg.(client.ResolvedModelMsg); ok {
+			reply.Epoch = epoch
+			return reply
+		}
+		return msg
+	}
 }
 
 // onResolvedModelMsg handles the ResolvedModelMsg from a GetSession refetch
@@ -1191,7 +1272,9 @@ func (m Model) onResolvedModelMsg(msg client.ResolvedModelMsg) (Model, tea.Cmd, 
 	// The refetch carries the new Mode + the new ResolvedModel; the reducer
 	// applies both so the header reflects the flipped state before the execution
 	// run starts.
-	if msg.Err != nil || msg.SessionID != m.sessionID {
+	//   - EPOCH-CORRELATED: an in-place /models or /effort switch keeps the session id,
+	//     so a refetch that started before the switch is dropped by its epoch instead.
+	if msg.Err != nil || msg.SessionID != m.sessionID || msg.Epoch != m.resolvedEpoch {
 		return m, nil, true
 	}
 	m.caps = mergeSessionCapabilities(m.caps, msg.Capabilities)
@@ -1329,7 +1412,7 @@ func (m Model) updateStreamEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// server-side resolver with --context-window-override; the gate remains purely
 		// "session live AND window still unknown".
 		if m.sessionID != "" && m.resolvedSessionModel.ContextWindow == 0 {
-			refresh := client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID)
+			refresh := m.refreshResolvedModel(m.sessionID)
 			return mm, tea.Batch(cmd, refresh)
 		}
 		return mm, cmd
@@ -1911,7 +1994,7 @@ func (m Model) applyResultBody(msg client.ResultMsg) (tea.Model, tea.Cmd) {
 		// The result lands as a ResolvedModelMsg on the update goroutine
 		// while the execution run is in progress; the ResolvedModelMsg arm
 		// applies both mode + model from the session snapshot (issue #206).
-		refresh := client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID)
+		refresh := m.refreshResolvedModel(m.sessionID)
 		dm, drainCmd := pm.drainQueue(msg.Stop)
 		return dm, tea.Batch(modeCmd, proceedCmd, drainCmd, refresh)
 	}
@@ -4154,7 +4237,7 @@ func (m Model) updateReconnectMsg(rm reconnectMsg) (tea.Model, tea.Cmd) {
 		// Re-arm the live reader off a FRESH live channel.
 		liveCmd := (&m).armLiveFeed()
 		if m.deps.Session != nil && m.sessionID != "" {
-			return m, tea.Batch(liveCmd, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID))
+			return m, tea.Batch(liveCmd, m.refreshResolvedModel(m.sessionID))
 		}
 		return m, liveCmd
 	case client.StreamClosedMsg, client.StreamErrMsg:

@@ -122,6 +122,10 @@ func (*sessionsLaunchCreator) SetMode(context.Context, string, string) (string, 
 	return "", nil
 }
 
+func (*sessionsLaunchCreator) SetModel(context.Context, string, client.ModelChange) (client.SessionSnapshot, error) {
+	return client.SessionSnapshot{}, errors.New("SetModel must not be called")
+}
+
 func (*sessionsLaunchCreator) ForkSession(context.Context, string, string) (string, error) {
 	return "", nil
 }
