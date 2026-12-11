@@ -502013,6 +502013,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797008170971,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "78f866c054e6de09d1c035d9aac85bc2dd52be24",
+          "message": "chore(deps): update go dependencies (#3141)\n\nCo-authored-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T16:45:06Z",
+          "tree_id": "a603cfa9fa314a241be317cc7890d2b7c506ed1f",
+          "url": "https://github.com/stacklok/mecatl/commit/78f866c054e6de09d1c035d9aac85bc2dd52be24"
+        },
+        "date": 1797008948820,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -652759,6 +652798,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797008944502,
+  "lastUpdate": 1797008949589,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
