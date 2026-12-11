@@ -92,7 +92,8 @@ count before CR publication, and missing or malformed authority fails closed.
 Ledgers contain JSON arrays of unique allocation names; `[]` is valid, while
 `null`, invalid names, and duplicate names block reservation, release, and chart
 rendering without rewriting retained state. Namespace
-ResourceQuota budgets are explicit operator configuration. Both the per-ID ledger
+ResourceQuota budgets are explicit operator configuration, or operator-owned
+when `resourceGovernance.enabled` is false. Both the per-ID ledger
 and combined template/history
 ConfigMap have a Kubernetes 1 MiB data limit. The selectable catalog remains
 bounded to 64 items while retained-only history is bounded by storage bytes.
