@@ -52,8 +52,9 @@ type streamState struct {
 //
 // Mapping:
 //   - delta.content            -> ChunkText (emitted per-chunk as it streams)
-//   - delta.reasoning_content  -> ChunkReasoning (display-only; read from raw JSON
-//     extra fields since the SDK has no typed field; never replayed)
+//   - delta.reasoning_content, else delta.reasoning -> ChunkReasoning
+//     (display-only; read from raw JSON extra fields since the SDK has no typed
+//     field; never replayed)
 //   - delta.tool_calls[]       -> accumulated by index (flushed by finalize)
 //   - finish_reason != ""      -> record the stop reason (terminal deferred)
 //   - usage (finish chunk OR a trailing choices:[] frame) -> captured
@@ -87,8 +88,8 @@ func translate(chunk oai.ChatCompletionChunk, st *streamState) ([]port.Chunk, er
 	// After finish_reason, Chat Completions sends no further content/tool-call
 	// deltas — guard defensively so a stray post-finish delta can't double-emit.
 	if !st.finished {
-		// reasoning_content (GLM/DeepSeek "thinking") is not in the openai-go typed
-		// delta — read it from the raw JSON extra fields and emit ChunkReasoning.
+		// The "thinking" delta (reasoning_content or reasoning) is not in the
+		// openai-go typed delta — read it from the raw JSON extra fields and emit ChunkReasoning.
 		// DISPLAY-ONLY and non-committing (never replayed; Chat Completions is
 		// stateless), but LOAD-BEARING for resilience: a mid-stream thinking phase
 		// that yielded nothing would look like a stall to llmresilience's idle
@@ -169,27 +170,23 @@ func (st *streamState) mergeToolCall(tc oai.ChatCompletionChunkChoiceDeltaToolCa
 	return nil
 }
 
-// reasoningText extracts the provider's reasoning_content delta from the raw-JSON
-// extra fields (the openai-go typed delta has no such member). Returns "" when
-// absent, null, or unparseable — fail-soft, never an error. See translate for why
-// this is emitted (display + resilience idle-watchdog progress) yet never replayed.
+// reasoningText extracts the provider's thinking delta from the raw-JSON extra
+// fields (the openai-go typed delta has no such member): "reasoning_content"
+// (GLM/DeepSeek), else "reasoning" (Ollama, vLLM, OpenRouter). Returns "" when
+// both are absent, null, or not a string — fail-soft, never an error. See
+// translate for why this is emitted (display + resilience idle-watchdog
+// progress) yet never replayed.
 func reasoningText(delta oai.ChatCompletionChunkChoiceDelta) string {
-	f, ok := delta.JSON.ExtraFields["reasoning_content"]
-	if !ok {
-		return ""
+	for _, name := range []string{"reasoning_content", "reasoning"} {
+		// NOTE: Field.Valid() is false for EXTRA (non-typed) fields even when
+		// present, so decode Raw() instead: "" = omitted, "null" = JSON null,
+		// else a raw JSON value (a quoted string).
+		var text string
+		if err := json.Unmarshal([]byte(delta.JSON.ExtraFields[name].Raw()), &text); err == nil && text != "" {
+			return text
+		}
 	}
-	// NOTE: Field.Valid() is false for EXTRA (non-typed) fields even when present,
-	// so gate on Raw() instead: "" = omitted, "null" = JSON null, else a raw JSON
-	// value (a quoted string) to unmarshal.
-	raw := f.Raw()
-	if raw == "" || raw == "null" {
-		return ""
-	}
-	var rc string
-	if err := json.Unmarshal([]byte(raw), &rc); err != nil {
-		return ""
-	}
-	return rc
+	return ""
 }
 
 // mapUsage maps the Chat Completions usage totals into the neutral session.Usage,

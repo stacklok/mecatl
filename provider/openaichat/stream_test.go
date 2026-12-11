@@ -243,6 +243,38 @@ func TestTranslateEmitsReasoning(t *testing.T) {
 	}
 }
 
+// TestTranslateEmitsReasoningField covers backends that name the thinking delta
+// "reasoning" (Ollama, vLLM, OpenRouter) instead of "reasoning_content". A
+// non-string value is ignored.
+func TestTranslateEmitsReasoningField(t *testing.T) {
+	for _, tc := range []struct {
+		name, delta, want string
+	}{
+		{"reasoning only", `{"content":"","reasoning":"thinking"}`, "thinking"},
+		{"reasoning_content null", `{"reasoning_content":null,"reasoning":"thinking"}`, "thinking"},
+		{"both, emitted once", `{"reasoning_content":"thinking","reasoning":"thinking"}`, "thinking"},
+		{"non-string reasoning", `{"reasoning":{"effort":"high"}}`, ""},
+		{"null reasoning", `{"reasoning":null}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sse := `data: {"choices":[{"index":0,"delta":` + tc.delta + `,"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+			chunks, err := decodeSSE(strings.NewReader(sse))
+			if err != nil {
+				t.Fatalf("decodeSSE: %v", err)
+			}
+			var got strings.Builder
+			for _, c := range chunks {
+				if c.Kind == port.ChunkReasoning {
+					got.WriteString(c.Text)
+				}
+			}
+			if got.String() != tc.want {
+				t.Errorf("reasoning = %q, want %q", got.String(), tc.want)
+			}
+		})
+	}
+}
+
 // TestTranslateTrailingUsageChunk proves the standard OpenAI include_usage shape
 // is counted: usage arrives in a trailing choices:[] chunk AFTER the finish chunk
 // (which itself carries usage:null). The terminal ChunkDone must still come LAST,
