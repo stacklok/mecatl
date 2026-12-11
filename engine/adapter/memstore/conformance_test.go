@@ -95,8 +95,8 @@ func TestMemstoreDeleteEventsWakesAParkedFollower(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	type outcome struct {
-		err    error
-		timedO bool
+		err      error
+		timedOut bool
 	}
 	caughtUp := make(chan struct{})
 	done := make(chan outcome, 1)
@@ -111,15 +111,19 @@ func TestMemstoreDeleteEventsWakesAParkedFollower(t *testing.T) {
 				close(caughtUp)
 			}
 		}
-		done <- outcome{timedO: ctx.Err() != nil}
+		done <- outcome{timedOut: ctx.Err() != nil}
 	}()
 	select {
 	case <-caughtUp:
 	case <-ctx.Done():
 		t.Fatal("the follower never read the recorded event")
 	}
-	// The follower now parks on the tail; wait for it to be parked before the
-	// delete so the wake-up, not the next read, is what it sees.
+	// The follower now parks on the tail. This external test package cannot see
+	// when it has parked, so it gives the follower a moment to do so. On a slow
+	// runner the delete can land first, and the follower then meets the delete
+	// through its next read instead of the wake-up. Both end in ErrCursorExpired,
+	// so the test cannot fail for that reason; it only pins the wake-up path when
+	// the follower is parked in time.
 	time.Sleep(50 * time.Millisecond)
 	if err := log.DeleteEvents(t.Context(), id); err != nil {
 		t.Fatalf("DeleteEvents: %v", err)
@@ -127,7 +131,7 @@ func TestMemstoreDeleteEventsWakesAParkedFollower(t *testing.T) {
 	select {
 	case got := <-done:
 		if !errors.Is(got.err, port.ErrCursorExpired) {
-			t.Fatalf("follower ended with (%v, timed out %v), want ErrCursorExpired once its log was deleted", got.err, got.timedO)
+			t.Fatalf("follower ended with (%v, timed out %v), want ErrCursorExpired once its log was deleted", got.err, got.timedOut)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the parked follower was not woken by DeleteEvents")

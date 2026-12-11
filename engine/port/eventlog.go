@@ -84,7 +84,17 @@ type EventLog interface {
 // DeleteSessionIfUnchanged returned true. A candidate that changed and was kept
 // never reaches it. A log that does not implement the interface keeps its
 // records for the id, and a host that wants them gone has to remove them itself.
-// The server logs a failed delete and does not retry it.
+// The server logs a failed delete and does not retry it, so removing the events
+// of a separate log is best effort: a delete that succeeds for the caller does
+// not prove the events are gone.
+//
+// The store delete comes first, so the id is free again before DeleteEvents runs.
+// A create of the same explicit id (server.WithSessionID) that saves its session
+// and appends its first event inside that window loses the event to DeleteEvents.
+// The window is normally short, and the server bounds the call at 10 seconds. The
+// create path takes no session lease, so the lease does not close it. A host that
+// reuses ids should not re-create an id right after deleting it, or should keep
+// the log in the store so that Delete removes both in one operation.
 type EventLogDeleter interface {
 	// DeleteEvents removes every record the log holds for id. It is IDEMPOTENT:
 	// an id with no records, and an id never appended to, is success. After it
