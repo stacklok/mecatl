@@ -172,7 +172,7 @@ func (m Model) modelProvenanceLine() string {
 // modelProvenance returns the best-effort provenance word for an effective model.
 func (m Model) modelProvenance(eff client.ModelSelection) string {
 	switch {
-	case !m.pickedThisSession.IsZero() && m.pickedThisSession == eff:
+	case !m.pickedThisSession.IsZero() && m.pickedThisSession.ProviderID == eff.ProviderID && m.pickedThisSession.ModelID == eff.ModelID:
 		return "picked this session"
 	case m.deps.Model != "" && m.deps.Model == eff.ModelID:
 		return "--model flag"
