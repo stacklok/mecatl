@@ -499234,6 +499234,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796987851649,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d99102270e5cd66dd1e0d8a8cb6d46f2bc9f8d97",
+          "message": "refactor(server): drop the cheap imports of the server package (#3203)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T12:28:05+01:00",
+          "tree_id": "a446d89206aa2c658ed662496bb504419890f560",
+          "url": "https://github.com/stacklok/mecatl/commit/d99102270e5cd66dd1e0d8a8cb6d46f2bc9f8d97"
+        },
+        "date": 1796989235058,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13202,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -649182,6 +649221,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796989230906,
+  "lastUpdate": 1796989235906,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
