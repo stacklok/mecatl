@@ -451832,6 +451832,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797003697338,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97b96074c7079eef2e9bb0e4a7bdcbd91ec5b2ba",
+          "message": "fix(server): make delete remove the event log (#3204)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T16:33:21+01:00",
+          "tree_id": "c0bbc5930a1d04fa92edf18725f1d23aab42823f",
+          "url": "https://github.com/stacklok/mecatl/commit/97b96074c7079eef2e9bb0e4a7bdcbd91ec5b2ba"
+        },
+        "date": 1797004473220,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -651192,6 +651226,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797004469045,
+  "lastUpdate": 1797004474058,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
