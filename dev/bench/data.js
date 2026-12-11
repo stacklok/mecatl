@@ -451474,6 +451474,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797002007568,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf765f094770f93c4d313bdb528084da6fa8f780",
+          "message": "ci: shard the race suite and trim per-shard race caches (#3216)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T16:28:11+01:00",
+          "tree_id": "8fb607c16c458602c9c830fd3e11a2605cb7a123",
+          "url": "https://github.com/stacklok/mecatl/commit/cf765f094770f93c4d313bdb528084da6fa8f780"
+        },
+        "date": 1797003697338,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -650681,6 +650715,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797003693312,
+  "lastUpdate": 1797003698423,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
