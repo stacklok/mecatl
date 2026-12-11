@@ -1215,7 +1215,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, root, modules]
+        # `cache` names the shard's cache family; parts of one split package share
+        # one family, saved by the part marked `save`.
+        include:
+          - {shard: dtogen1, cache: dtogen, save: true}
+          - {shard: dtogen2, cache: dtogen}
+          - {shard: dtogen3, cache: dtogen}
+          - {shard: tui1, cache: tui, save: true}
+          - {shard: tui2, cache: tui}
+          - {shard: tui3, cache: tui}
+          - {shard: app, cache: app, save: true}
+          - {shard: server, cache: server, save: true}
+          - {shard: root, cache: root, save: true}
+          - {shard: modules, cache: modules, save: true}
     # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
     # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
@@ -1245,22 +1257,25 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      # setup-go's own cache restores only an exact go.sum-hash match, so any
-      # dependency bump or evicted entry made the run cold. Go's caches are
-      # content-addressed, so a newer-or-older entry is still mostly valid: every
-      # shard restores the latest main entry by prefix. Only the `root` shard, which
-      # compiles nearly every package, saves it, and only from main, so shards and
-      # PR runs don't evict it under the repository cache quota. Drafts run -race
-      # too: a non-race build cannot reuse race objects.
+      # Each cache family holds only the build and test cache its shard used on its
+      # last main run: go-cache-trim.sh ages every restored entry, Go refreshes the
+      # ones it uses, and the unused ones are deleted before the save. One shared
+      # 2.6 GB race cache pushed the repository past its 10 GB quota, so GitHub
+      # evicted other families (the macOS ones first). Modules are not cached here:
+      # the proxy serves a shard's modules in seconds. Go's caches are content-
+      # addressed, so the newest entry by prefix is still mostly valid. Save only
+      # from main so PR runs don't evict it. Drafts run -race too: a non-race build
+      # cannot reuse race objects.
       - name: Restore Go race cache
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
-          restore-keys: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
+          path: ~/.cache/go-build
+          key: go-race-${{ matrix.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
+          restore-keys: go-race-${{ matrix.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
+      - name: Mark the restored Go race cache
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        run: sh .github/scripts/go-cache-trim.sh mark ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       # dtogen's tests run offline `go` children (GOPROXY=off) that load engine
       # packages, so engine's modules must be in the module cache even when the
       # restored cache missed them (about 44 MB).
@@ -1283,14 +1298,15 @@ jobs:
       - name: Verify Go module metadata freshness
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:module-metadata
+      - name: Trim the Go race cache to what this shard used
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.save && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: sh .github/scripts/go-cache-trim.sh trim ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       - name: Save Go race cache
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'root' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.save && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
+          path: ~/.cache/go-build
+          key: go-race-${{ matrix.cache }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
 
   analysis:
     name: Analysis
@@ -1520,9 +1536,12 @@ jobs:
       - name: Test microVM release scripts
         run: bash .github/scripts/microvm-ci-release_test.sh
 
-      # The race shards rely on content-derived mtimes to reuse the go test cache.
-      - name: Test content-derived mtimes
-        run: sh .github/scripts/content-mtimes_test.sh
+      # The race shards rely on content-derived mtimes to reuse the go test cache,
+      # and every Go cache family on the trim to stay within the cache quota.
+      - name: Test content-derived mtimes and Go cache trimming
+        run: |
+          sh .github/scripts/content-mtimes_test.sh
+          sh .github/scripts/go-cache-trim_test.sh
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save

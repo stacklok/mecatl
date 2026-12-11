@@ -85,7 +85,8 @@ vars:
   # is one long test binary that would otherwise set the length of the whole suite.
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
-  RACE_SHARD_APP: ./internal/app ./internal/adapter/server ./internal/identitybroker
+  RACE_SHARD_APP: ./internal/app
+  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybroker
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -567,15 +568,15 @@ tasks:
 
   # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
   # test binaries of up to 17 minutes under -race, so their top-level tests are
-  # split into parts; app runs the RACE_SHARD_APP packages; `root` runs every other
+  # split into parts; app and server run their RACE_SHARD_* packages; `root` runs every other
   # root package; `modules` runs every other module and the microvm_dev gates.
   # Together the shards run exactly test:race.
   test:race:shard:
-    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, root, or modules)
+    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, server, root, or modules)
     requires:
       vars:
         - name: SHARD
-          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, root, modules]
+          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, server, root, modules]
     cmds:
       - task: 'test:_race-shard-{{.SHARD}}'
 
@@ -621,6 +622,12 @@ tasks:
     cmds:
       - task: test:_race-packages
         vars: {PACKAGES: '{{.RACE_SHARD_APP}}'}
+
+  test:_race-shard-server:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_SERVER}}'}
 
   test:_race-shard-root:
     internal: true
@@ -671,7 +678,7 @@ tasks:
     cmds:
       - |
         set -eu -o pipefail
-        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}})"
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}} {{.RACE_SHARD_SERVER}})"
         packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
         # An empty list would make go test run only the current directory.
         test -n "$packages"
@@ -1425,6 +1432,7 @@ tasks:
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/content-mtimes_test.sh
+      - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py

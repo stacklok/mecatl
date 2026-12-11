@@ -4,6 +4,7 @@
 # only outside pull requests on refs/heads/main, and only when the exact key
 # missed. PR-scoped entries are readable by that PR alone, so saving them spends
 # the repository's 10 GB cache quota and evicts the main entries every PR reads.
+# Before saving, the build cache is trimmed to the entries this job used.
 name: Save Go caches
 description: Save Go module and build caches on main when the exact key missed.
 
@@ -22,6 +23,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true'
+      shell: bash
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/go-cache-trim.sh" trim "$(go env GOCACHE)" "$RUNNER_TEMP/go-cache-marker"
     - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

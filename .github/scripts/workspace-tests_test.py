@@ -379,7 +379,7 @@ elif name == "cosign":
 
         sharded = []
         for shard in ("dtogen1", "dtogen2", "dtogen3", "tui1", "tui2", "tui3", "app",
-                      "root", "modules"):
+                      "server", "root", "modules"):
             calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
             self.assertTrue(calls, shard)
             sharded += calls
