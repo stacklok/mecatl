@@ -521,6 +521,15 @@ var ErrPruneUnsupported = errors.New("port: store does not support retention pru
 //     the adapter keeps for it (e.g. jsonlstore's tool-call log). It is
 //     IDEMPOTENT: deleting an unknown id succeeds — callers tolerate
 //     List/Delete races by construction.
+//   - A store that is ALSO the session's EventLog (the same value passed as
+//     both, as the JSONL and Redis stores are) keeps the session's events as
+//     one of those sidecar records, so Delete and DeleteSessionIfUnchanged
+//     remove them in the same call, atomically where the backend allows. An
+//     EventLog that is a separate value is not reached by the store: the
+//     server deletes it afterwards through the optional EventLogDeleter, and
+//     a log without that interface keeps its records.
+//   - Leases are not sidecars. A store never removes a SessionLease record,
+//     and the server does not either: see SessionLease.
 type PrunableStore interface {
 	// List returns every stored session's id and last-modified time, in no
 	// guaranteed order.

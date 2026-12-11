@@ -174,6 +174,11 @@ func TestSDKRunControls_PersistedApprovalUsesGovernanceMemoryRoot(t *testing.T) 
 				SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 					return server.SessionEngineResult{Engine: engine}, nil
 				},
+				// The host decoration the composition root installs: the tool reads the
+				// workspace the hook binds, so a run entry that skips the hook shows here.
+				RunContext: func(ctx context.Context, info server.RunContextInfo) context.Context {
+					return memory.WithWorkspace(ctx, info.GovernanceRoot)
+				},
 				Now: func() time.Time { return time.Unix(0, 0) },
 			})
 			if err != nil {

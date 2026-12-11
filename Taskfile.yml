@@ -82,6 +82,12 @@ vars:
   GORELEASER_VERSION: v2.16.0
   # -race needs cgo on Linux.
   RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
+  # Root-module packages that test:race:shard runs on CI runners of their own: each
+  # is one long test binary that would otherwise set the length of the whole suite.
+  RACE_SHARD_DTOGEN: ./internal/dtogen
+  RACE_SHARD_TUI: ./cmd/mecatui/ui
+  RACE_SHARD_APP: ./internal/app
+  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybroker
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -561,6 +567,124 @@ tasks:
     cmds:
       - task: test:_suite
         vars: {RACE: '-race'}
+
+  # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
+  # test binaries of up to 17 minutes under -race, so their top-level tests are
+  # split into parts; app and server run their RACE_SHARD_* packages; `root` runs every other
+  # root package; `modules` runs every other module and the microvm_dev gates.
+  # Together the shards run exactly test:race.
+  test:race:shard:
+    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, server, root, or modules)
+    requires:
+      vars:
+        - name: SHARD
+          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, server, root, modules]
+    cmds:
+      - task: 'test:_race-shard-{{.SHARD}}'
+
+  # TestTaskGenerationAndFreshness alone takes about a third of dtogen under -race.
+  test:_race-shard-dtogen1:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '1', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-dtogen2:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '2', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-dtogen3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '3', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-tui1:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '1', PARTS: '3'}
+
+  test:_race-shard-tui2:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '2', PARTS: '3'}
+
+  test:_race-shard-tui3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '3', PARTS: '3'}
+
+  test:_race-shard-app:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_APP}}'}
+
+  test:_race-shard-server:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_SERVER}}'}
+
+  test:_race-shard-root:
+    internal: true
+    cmds:
+      - task: test:_race-root-rest
+
+  test:_race-shard-modules:
+    internal: true
+    vars:
+      MODULES: {ref: 'without .GO_MODULES "."'}
+    deps:
+      - for: {var: MODULES}
+        task: test:_module
+        vars: {MODULE: '{{.ITEM}}', RACE: '-race'}
+      - task: test:microvm-dev-tag
+        vars: {RACE: '-race'}
+
+  test:_race-packages:
+    internal: true
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - '{{.RACE_CGO}} go test -mod=readonly -timeout=20m -race {{.PACKAGES}}'
+
+  # Runs part PART of PARTS of one package's top-level tests, examples, and fuzz
+  # seed corpora. With SOLO, part 1 is that one test and the other parts share the
+  # rest. Listing with -race reuses the objects the run itself needs.
+  test:_race-split:
+    internal: true
+    requires:
+      vars: [PACKAGE, PART, PARTS]
+    vars:
+      SOLO: '{{default "" .SOLO}}'
+    cmds:
+      - |
+        set -eu -o pipefail
+        names="$({{.RACE_CGO}} go test -mod=readonly -race -list '.*' {{.PACKAGE}} | grep -E '^(Test|Example|Fuzz)' | awk -v parts={{.PARTS}} -v part={{.PART}} -v solo={{.SOLO | shellQuote}} '
+          solo == "" { if (NR % parts == part % parts) print; next }
+          $0 == solo { found = 1; if (part == 1) print; next }
+          part > 1 && (n++ % (parts - 1)) == part - 2 { print }
+          END { if (solo != "" && !found) exit 1 }')"
+        # An empty -run pattern would run every test of the package.
+        test -n "$names"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race -run "^($(printf '%s\n' "$names" | paste -sd '|' -))$" {{.PACKAGE}}
+
+  test:_race-root-rest:
+    internal: true
+    cmds:
+      - |
+        set -eu -o pipefail
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}} {{.RACE_SHARD_SERVER}})"
+        packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
+        # An empty list would make go test run only the current directory.
+        test -n "$packages"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race $packages
 
   # Unlike ordinary test tasks, workspace variants explicitly select this checkout.
   test:workspace:
@@ -1318,6 +1442,7 @@ tasks:
       - bash .github/scripts/ensure-perf-dashboard-noindex_test.sh
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
+      - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/check-release-sibling-pins_test.sh
       - sh .github/scripts/resolve-main-build_test.sh

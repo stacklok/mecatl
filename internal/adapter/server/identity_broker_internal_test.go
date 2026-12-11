@@ -608,7 +608,7 @@ func TestNewServiceRequiresIdentityDefinitionsWithABroker(t *testing.T) {
 
 // TestRootedRunContextCarriesTheSessionRun pins the run every server engine
 // entry hands the engine (a new run, a retry, an approval resume, and an
-// authorization continuation all pass through rootedRunContext): the
+// authorization continuation all pass through Service.rootedRunContext): the
 // session's run ID and the owner recorded with that run, not the session's
 // owner, and no run, masking any the caller's context carried, when the
 // session has no run ID or its run no recorded owner.
@@ -628,6 +628,7 @@ func TestRootedRunContextCarriesTheSessionRun(t *testing.T) {
 		return sess
 	}
 
+	svc := &Service{}
 	want := agentcredential.Run{ID: "run_a", Owner: identitybroker.Owner{Issuer: alice.Issuer, Subject: alice.Subject}}
 	for name, sess := range map[string]*session.Session{
 		"single owner": newSession(t, alice, alice, "run_a"),
@@ -636,7 +637,7 @@ func TestRootedRunContextCarriesTheSessionRun(t *testing.T) {
 		"session owner changed": newSession(t, bob, alice, "run_a"),
 		"no session owner":      newSession(t, nil, alice, "run_a"),
 	} {
-		ctx := rootedRunContext(outer, sess, "/ws")
+		ctx := svc.rootedRunContext(outer, sess, "/ws")
 		if got, ok := agentcredential.RunFromContext(ctx); !ok || got != want {
 			t.Errorf("%s: run = %+v, %v; want %+v", name, got, ok, want)
 		}
@@ -649,7 +650,7 @@ func TestRootedRunContextCarriesTheSessionRun(t *testing.T) {
 		"no run owner": newSession(t, alice, nil, "run_a"),
 		"no run ID":    newSession(t, alice, alice, ""),
 	} {
-		if got, ok := agentcredential.RunFromContext(rootedRunContext(outer, sess, "/ws")); ok {
+		if got, ok := agentcredential.RunFromContext(svc.rootedRunContext(outer, sess, "/ws")); ok {
 			t.Errorf("%s: run = %+v, want none, masking the caller's", name, got)
 		}
 	}

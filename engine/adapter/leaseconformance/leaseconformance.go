@@ -148,6 +148,31 @@ func Run(t *testing.T, newLease func(t *testing.T) (port.SessionLease, func(time
 		}
 	})
 
+	t.Run("token keeps growing when a released id is reused, whoever acquires it", func(t *testing.T) {
+		// Deleting a session never removes its lease record, and a deleted id can
+		// be reused (the caller of the server picks the id). The Release a delete
+		// follows may keep a tombstone, but the counter must outlive it: an
+		// Acquire for the reused id, by the owner that released and by another
+		// one, returns a token greater than every earlier grant, so a store that
+		// compares tokens never sees the counter restart.
+		l, _ := newLease(t)
+		const id session.SessionID = "conf-lease-token-reuse"
+		var last uint64
+		for i, owner := range []string{ownerA, ownerA, ownerB, ownerA} {
+			lease, err := l.Acquire(ctx, id, owner)
+			if err != nil {
+				t.Fatalf("Acquire #%d by %q for the reused id: %v", i, owner, err)
+			}
+			if lease.Token <= last {
+				t.Fatalf("Acquire #%d by %q token = %d, want strictly > %d: a released id's counter must not restart", i, owner, lease.Token, last)
+			}
+			last = lease.Token
+			if err := l.Release(ctx, lease); err != nil {
+				t.Fatalf("Release #%d: %v", i, err)
+			}
+		}
+	})
+
 	t.Run("acquire after ttl expiry succeeds with a strictly greater token", func(t *testing.T) {
 		l, advance := newLease(t)
 		const id session.SessionID = "conf-lease-token-expiry"

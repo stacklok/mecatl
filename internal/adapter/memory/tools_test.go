@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/engine/adapter/memorytools"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
@@ -408,5 +409,13 @@ func TestNewMemoryToolsNilStorePanics(t *testing.T) {
 			}()
 			_ = ctor(nil)
 		}()
+	}
+}
+
+// The compatibility constant is the engine adapter's, so a host that probes a
+// catalog by either name asks for the same tool.
+func TestRememberToolNameIsTheEngineAdapterName(t *testing.T) {
+	if RememberToolName != memorytools.RememberToolName {
+		t.Fatalf("memory.RememberToolName = %q, memorytools.RememberToolName = %q", RememberToolName, memorytools.RememberToolName)
 	}
 }

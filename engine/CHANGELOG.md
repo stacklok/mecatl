@@ -12,6 +12,33 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Deleting a session's event log**: adds the optional `port.EventLogDeleter`
+  (`DeleteEvents(ctx, id) error`, idempotent), discovered by type assertion like
+  `PrunableStore`. A host's server calls it on an event log that is a separate
+  value from the store, after the store deleted the session, so deleting a
+  session no longer leaves that log's events behind. `memstore.EventLog`
+  implements it. The `port` documentation now states the delete contract for a
+  store that is also the log and for a lease (a deleted ID keeps its lease
+  counter), and `storeconformance`, `eventlogconformance` (`RunDeleter`) and
+  `leaseconformance` gain cases for it. A log without the interface keeps its
+  records, as before. The new `SessionLease.Release` documentation (a released
+  id's token strictly increases on the next `Acquire`, by any owner) tightens
+  an implementer contract: `leaseconformance` already required it after a
+  release followed by another owner's `Acquire`, and now checks the releasing
+  owner too. No shipped lease changes.
+  Added (minor).
+
+- **Scheduler rejections a host can recognise**: adds `port.ErrFireNowDisabled`,
+  `port.ErrFireNowExhausted` and `port.ErrFireNowNotLeader`, next to the existing
+  `port.ErrFireNowOverlap`. A scheduler's manual fire returns them (wrapped, matched
+  with `errors.Is`) when the schedule is paused or done, when a one-shot schedule has
+  already fired, and when the replica is not the scheduler leader. A host that may
+  not import the scheduler implementation maps them to its own errors. Also adds
+  `cronparse.LoadLocation`, the time-zone loader for a schedule's cron expression
+  (an empty or invalid name falls back to UTC); the `cronparse` package now links
+  the embedded time-zone database (`time/tzdata`), so a host without a system zone
+  database still resolves names such as `America/New_York`. Added (minor).
+
 - **Replacing a session's model labels between turns**: adds
   `session.Session.SetModelSelection`, which replaces the opaque provider, model
   and reasoning-effort labels of an idle session and, like `SetMode`, is refused
@@ -574,6 +601,24 @@ API snapshots live in [`engine/api/`](./api/).
 - **`agent.WithSubagentReadLedgerFactory`, `agent.WithTeamReadLedgerFactory`, `agent.WithTeamToolReadLedgerFactory`** (repair-wave task 05) — inject factories that mint a fresh ledger for every child environment without importing a concrete adapter into `engine/agent`. **Added = minor**.
 
 ### Fixed
+
+- **The session is saved when a run starts, so the prompt survives a crash** —
+  the engine now makes one more `Store.Save` per run, right after the first
+  `BeginTurn`. Before, the first save came only after the first model reply or
+  tool result, so a process that died during the first model call or a long tool
+  call left a snapshot without the prompt while the event log already held it.
+  The snapshot saved at run start has state `running` and contains the prompt
+  (and any boundary injection recorded before the first turn); a crash then
+  leaves the persisted `running` shape that `Session.Abandon` already repairs. A
+  run that resumes from `awaiting` (an approved ask) saves the same way: its
+  stored snapshot becomes `running` when the resumed run starts, where before it
+  stayed `awaiting` until the next save, so a crash in that window is repaired
+  by `Abandon` like any other `running` snapshot. A store sees one extra `Save`
+  per run, and it runs before the first model request. That save is best effort
+  and bounded by a 5-second timeout, the same bound the terminal save gets after
+  cancellation, so a wedged store delays the first model request by at most that
+  long, and a failure logs a warning once per run. The snapshot format and the
+  recorded events are unchanged. Fixed (patch); no exported signatures changed.
 
 - **Delegation can no longer get around plan mode** — a child of a plan-mode
   parent (`Subagent`, `Parallel` branches, resumed children, and team members,
