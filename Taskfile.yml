@@ -81,6 +81,11 @@ vars:
   GORELEASER_VERSION: v2.16.0
   # -race needs cgo on Linux.
   RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
+  # Root-module packages that test:race:shard runs on CI runners of their own: each
+  # is one long test binary that would otherwise set the length of the whole suite.
+  RACE_SHARD_DTOGEN: ./internal/dtogen
+  RACE_SHARD_TUI: ./cmd/mecatui/ui
+  RACE_SHARD_APP: ./internal/app ./internal/adapter/server ./internal/identitybroker
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -559,6 +564,66 @@ tasks:
     cmds:
       - task: test:_suite
         vars: {RACE: '-race'}
+
+  # CI's `test` matrix runs test:race as these shards. The isolated shards run the
+  # RACE_SHARD_* root packages; `rest` runs every other root package, every other
+  # module, and the microvm_dev gates, so together the shards run exactly test:race.
+  test:race:shard:
+    desc: Run one CI shard of the race suite (SHARD=dtogen, tui, app, or rest)
+    requires:
+      vars:
+        - name: SHARD
+          enum: [dtogen, tui, app, rest]
+    cmds:
+      - task: 'test:_race-shard-{{.SHARD}}'
+
+  test:_race-shard-dtogen:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_DTOGEN}}'}
+
+  test:_race-shard-tui:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_TUI}}'}
+
+  test:_race-shard-app:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_APP}}'}
+
+  test:_race-shard-rest:
+    internal: true
+    vars:
+      MODULES: {ref: 'without .GO_MODULES "."'}
+    deps:
+      - task: test:_race-root-rest
+      - for: {var: MODULES}
+        task: test:_module
+        vars: {MODULE: '{{.ITEM}}', RACE: '-race'}
+      - task: test:microvm-dev-tag
+        vars: {RACE: '-race'}
+
+  test:_race-packages:
+    internal: true
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - '{{.RACE_CGO}} go test -mod=readonly -timeout=20m -race {{.PACKAGES}}'
+
+  test:_race-root-rest:
+    internal: true
+    cmds:
+      - |
+        set -eu -o pipefail
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}})"
+        packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
+        # An empty list would make go test run only the current directory.
+        test -n "$packages"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race $packages
 
   # Unlike ordinary test tasks, workspace variants explicitly select this checkout.
   test:workspace:
@@ -1307,6 +1372,7 @@ tasks:
       - bash .github/scripts/ensure-perf-dashboard-noindex_test.sh
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
+      - sh .github/scripts/content-mtimes_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py

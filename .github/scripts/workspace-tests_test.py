@@ -77,6 +77,11 @@ tagged = "-tags=microvm_dev" in sys.argv
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps({"module": module, "args": sys.argv[1:],
                           "gowork": os.environ.get("GOWORK")}) + "\\n")
+if sys.argv[1] == "list" and os.environ.get("ROOT_PACKAGES"):
+    patterns = [arg for arg in sys.argv[2:] if not arg.startswith("-")]
+    root = os.environ["ROOT_PACKAGES"].split(",")
+    for pattern in patterns:
+        print("\\n".join(root) if pattern == "./..." else root[0] + pattern[1:])
 if os.environ.get("PACKAGE_FIXTURE"):
     if sys.argv[1] == "build":
         Path(sys.argv[sys.argv.index("-o") + 1]).write_text("fixture binary\\n")
@@ -330,6 +335,40 @@ elif name == "cosign":
         for path in metadata:
             if path != selected:
                 self.assertEqual(path.read_bytes(), before[path])
+
+    def test_race_shards_run_exactly_the_race_suite(self):
+        self.fake_go()
+        module_path = "fixture.invalid/root"
+        root_packages = [module_path] + [module_path + "/" + package for package in (
+            "cmd/mecated", "internal/other", "internal/dtogen", "cmd/mecatui/ui",
+            "internal/app", "internal/adapter/server", "internal/identitybroker")]
+        self.env["ROOT_PACKAGES"] = ",".join(root_packages)
+
+        def units(calls):
+            tested = []
+            for call in (call for call in calls if call["args"][0] == "test"):
+                self.assertIn("-race", call["args"])
+                patterns = [arg for arg in call["args"][1:] if not arg.startswith("-")]
+                if "-tags=microvm_dev" in call["args"]:
+                    tested.append(("tag", tuple(sorted(patterns))))
+                elif call["module"] != ".":
+                    self.assertEqual(patterns, ["./..."])
+                    tested.append((call["module"], "./..."))
+                else:
+                    for pattern in patterns:
+                        expanded = (root_packages if pattern == "./..." else
+                                    [module_path + pattern[1:]] if pattern.startswith("./")
+                                    else [pattern])
+                        tested += [(".", package) for package in expanded]
+            return sorted(tested)
+
+        sharded = []
+        for shard in ("dtogen", "tui", "app", "rest"):
+            calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
+            self.assertTrue(calls, shard)
+            sharded += calls
+        self.assertEqual(sorted(sharded), units(self.dispatch("test:race", "")))
+        self.dispatch("test:race:shard", "", "SHARD=unknown", succeeds=False)
 
     def test_nested_and_tag_failures_propagate(self):
         self.fake_go()
