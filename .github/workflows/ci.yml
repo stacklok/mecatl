@@ -1201,7 +1201,7 @@ jobs:
           cache-hit: ${{ steps.go-cache.outputs.cache-hit }}
 
   test:
-    name: ${{ needs.changes.outputs.docs_only == 'true' && format('Test (docs-only, {0}, {1})', matrix.shard, matrix.runner) || format('Test (race, {0}, {1})', matrix.shard, matrix.runner) }}
+    name: ${{ needs.changes.outputs.docs_only == 'true' && format('Test (docs-only, {0})', matrix.shard) || format('Test (race, {0})', matrix.shard) }}
     needs: changes
     # !cancelled() still runs when `changes` fails, so the required context
     # reports and the first step fails it. Unlike always(), a cancelled
@@ -1216,14 +1216,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, rest]
-        # TEMPORARY measurement: compare the free x64 and arm64 standard runners.
-        # Keep one runner before review.
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        exclude:
-          # The microvm_dev gates support only linux/amd64 and darwin/arm64.
-          - shard: rest
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
+    # support only linux/amd64 and darwin/arm64.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Require successful change classification
@@ -1273,12 +1268,12 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
         working-directory: engine
         run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
-      # The infrastructure tests run on the `app` shard, the one with the most slack.
+      # The infrastructure tests run on the `rest` shard, the one with the most slack.
       - name: Test workspace task infrastructure
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'app'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest'
         run: task test:workspace-infrastructure
       - name: Test publication tooling and workspace inventory
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'app'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest'
         run: task test:module-publication-tools
       - name: Test modules
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
@@ -1289,8 +1284,7 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:module-metadata
       - name: Save Go race cache
-        # TEMPORARY measurement: also save from the measurement branch so its arm64 runs can be warm.
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && (matrix.shard == 'rest' || (github.ref == 'refs/heads/ci/shard-race-tests' && matrix.shard == 'app' && runner.arch == 'ARM64')) && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.ref == 'refs/heads/ci/shard-race-tests')
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
