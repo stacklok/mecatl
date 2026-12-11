@@ -10,7 +10,6 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 )
 
 const (
@@ -31,7 +30,7 @@ type MCPRefreshSnapshot struct {
 // MCPSourceStatus is the reconciler's cached public status. Sources are the
 // published/pre-shadow inventory and are never populated by a status-time probe.
 type MCPSourceStatus struct {
-	Sources     []source.SourceInfo
+	Sources     []MCPSourceInfo
 	Revision    uint64
 	Stale       bool
 	Reconciling bool

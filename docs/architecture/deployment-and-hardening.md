@@ -256,9 +256,10 @@ Coverage is split by the regression each layer can establish:
 
 **The classification guard.** Every boundary touching owned data is classified as
 caller-owned, derived (follows from the current authorized run), shared-infrastructure,
-or exempt, with a written rationale. `classification.go` covers the service and system
-roots; `internal/app/catalog_classification.go` covers model-facing tools at their real
-registration sites. `TestInvariant_owned_access_is_classified` and catalog assembly fail
+or exempt, with a written rationale. `classification.go` covers the service roots, and the
+system-root and caller-store tables sit beside their guard in
+`classification_boundaries_test.go`; `internal/app/catalog_classification.go` covers
+model-facing tools at their real registration sites. `TestInvariant_owned_access_is_classified` and catalog assembly fail
 on anything unclassified, so a new access path cannot skip ownership by being forgotten.
 
 **System principals are scoped.** Each syscaller root is shared-infrastructure for one
