@@ -450400,6 +450400,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796987844777,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d99102270e5cd66dd1e0d8a8cb6d46f2bc9f8d97",
+          "message": "refactor(server): drop the cheap imports of the server package (#3203)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T12:28:05+01:00",
+          "tree_id": "a446d89206aa2c658ed662496bb504419890f560",
+          "url": "https://github.com/stacklok/mecatl/commit/d99102270e5cd66dd1e0d8a8cb6d46f2bc9f8d97"
+        },
+        "date": 1796989230063,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -649148,6 +649182,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796989226012,
+  "lastUpdate": 1796989230906,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
