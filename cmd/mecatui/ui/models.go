@@ -376,9 +376,18 @@ func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 		}
 		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+effortLabel(effort),
 			"switching effort…", note, true, false, func(m Model) (tea.Model, tea.Cmd, bool) {
-				return m.forkOnEffort(sel)
+				// The in-place switch was refused (for example an agent-bound
+				// session). Take the route a not-in-place pick takes, so a server
+				// that cannot clear effort on a fork is not asked to.
+				return m.forkOrClearEffort(sel)
 			})
 	}
+	return m.forkOrClearEffort(sel)
+}
+
+// forkOrClearEffort forks the conversation at sel's effort. A clear against a
+// server without session_model_reset only clears the saved override instead.
+func (m Model) forkOrClearEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
 	if sel.ReasoningEffort == "" && !m.caps.SessionModelReset {
 		// An older server without session_model_switch or session_model_reset
 		// treats an empty ForkSession reasoning_effort as inherit rather than

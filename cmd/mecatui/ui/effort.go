@@ -355,17 +355,26 @@ func (m Model) currentModelNoReasoning() bool {
 }
 
 // effortSelection builds the ModelSelection for a switch that changes ONLY the
-// reasoning effort: it carries any explicit client model selection from
-// m.createModelSelection without pinning the server's resolved default model
-// into persisted state (which would suppress models.default alias effort on
-// future launches). When no explicit model was picked, ProviderID and ModelID
-// stay empty so clearing effort back to "" returns a zero selection.
+// reasoning effort. With no explicit client model pick (a server-default
+// session) ProviderID and ModelID stay empty, so the server's resolved default
+// is not pinned into persisted state, which would suppress models.default alias
+// effort on future launches, and clearing effort back to "" returns a zero
+// selection. With an explicit pick it keeps that pick, unless the session runs on
+// another provider (a resumed session can): then it names the session's own
+// model, because a provider mismatch would fork instead of switching in place and
+// save a model the session is not running.
 func (m Model) effortSelection(effort string) client.ModelSelection {
-	return client.ModelSelection{
-		ProviderID:      m.createModelSelection.ProviderID,
-		ModelID:         m.createModelSelection.ModelID,
-		ReasoningEffort: effort,
+	sel := client.ModelSelection{ReasoningEffort: effort}
+	if m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" {
+		return sel
 	}
+	sel.ProviderID = m.createModelSelection.ProviderID
+	sel.ModelID = m.createModelSelection.ModelID
+	if r := m.resolvedSessionModel; r.ProviderID != "" && r.ModelID != "" && r.ProviderID != sel.ProviderID {
+		sel.ProviderID = r.ProviderID
+		sel.ModelID = r.ModelID
+	}
+	return sel
 }
 
 type effortControl struct {

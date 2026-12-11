@@ -280,3 +280,29 @@ func TestEffortDefaultOnOlderServerClearsPersistedHonestly(t *testing.T) {
 		t.Fatalf("status = %q, want honest notice about clearing saved override", stripANSIstr(m.statusMsg))
 	}
 }
+
+// TestEffortSelectionFollowsSessionProviderOnMismatch proves an effort-only pick
+// names the model the session runs when the launch-time pick is on another
+// provider (a resumed session), so it can still switch in place, and keeps the
+// pick when the providers agree.
+func TestEffortSelectionFollowsSessionProviderOnMismatch(t *testing.T) {
+	picked := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), picked)
+
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "anthropic", ModelID: "claude-sonnet"}
+	got := m.effortSelection("high")
+	want := client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-sonnet", ReasoningEffort: "high"}
+	if got != want {
+		t.Fatalf("selection on a resumed session = %+v, want %+v", got, want)
+	}
+	if !m.canSwitchInPlace(got) {
+		t.Fatalf("selection %+v should switch in place on the session's provider", got)
+	}
+
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	got = m.effortSelection("high")
+	want = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+	if got != want {
+		t.Fatalf("selection on the same provider = %+v, want the pick kept: %+v", got, want)
+	}
+}

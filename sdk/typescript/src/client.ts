@@ -186,9 +186,17 @@ export interface ForkSessionOptions {
   providerId?: string;
   /** Requested reasoning-effort tier for the forked session. */
   reasoningEffort?: string;
-  /** Clear inherited provider/model overrides back to the server default. */
+  /**
+   * Clear inherited provider/model overrides back to the server default. Requires
+   * `ServerFeature.SessionModelReset`; otherwise the call throws
+   * `UnsupportedFeatureError`.
+   */
   resetModel?: boolean;
-  /** Clear inherited reasoning-effort override back to unset (server/alias default). */
+  /**
+   * Clear inherited reasoning-effort override back to unset (server/alias default).
+   * Requires `ServerFeature.SessionModelReset`; otherwise the call throws
+   * `UnsupportedFeatureError`.
+   */
   resetReasoningEffort?: boolean;
   /** Human-readable title for the forked session. */
   title?: string;
@@ -1289,6 +1297,16 @@ class ClientImpl implements Client {
         }
       },
       fork: async (sourceSessionId, input = {}, requestOptions) => {
+        if (input.resetModel === true || input.resetReasoningEffort === true) {
+          // An older gRPC server drops the unknown reset fields and would keep the
+          // source session's overrides, so refuse instead of succeeding silently.
+          const compatibility = await this.#compatibility(requestOptions, false);
+          if (!compatibility.features.has(ServerFeature.SessionModelReset)) {
+            throw new UnsupportedFeatureError(ServerFeature.SessionModelReset, {
+              transport: this.#transportKind,
+            });
+          }
+        }
         const response = await this.#unary(
           HarnessService.method.forkSession,
           {
