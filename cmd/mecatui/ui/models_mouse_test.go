@@ -373,8 +373,10 @@ func TestModelsMouseAvailabilityBindingsAndCompact(t *testing.T) {
 				}
 				// No mouse affects pointer routing, not keyboard semantics.
 				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-				if m.modal != nil || m.phase != phaseConnecting {
-					t.Fatal("no-mouse blocked keyboard")
+				// The session already runs the server default on this older server, so
+				// Server default only persists the cleared pick and keeps the conversation.
+				if m.modal != nil || m.phase != phaseIdle || !strings.Contains(stripANSIstr(m.statusMsg), "already on server default") {
+					t.Fatalf("no-mouse blocked keyboard: modal=%v phase=%v status=%q", m.modal != nil, m.phase, m.statusMsg)
 				}
 				return
 			}
