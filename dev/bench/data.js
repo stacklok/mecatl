@@ -503528,6 +503528,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797021211982,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8b29322575a5662d940fab94ae5a46ca624d83c",
+          "message": "feat(models): plumb reasoning effort into operator model aliases (#3183)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Gemini 4 Neon <noreply@google.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T00:02:25+01:00",
+          "tree_id": "2e17de34b8aa0cb43689822ca795f407d506abfc",
+          "url": "https://github.com/stacklok/mecatl/commit/c8b29322575a5662d940fab94ae5a46ca624d83c"
+        },
+        "date": 1797030903902,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -654730,6 +654769,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797030899688,
+  "lastUpdate": 1797030905097,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
