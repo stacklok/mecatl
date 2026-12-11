@@ -13,14 +13,14 @@ API snapshots live in [`engine/api/`](./api/).
 ### Added
 
 - **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
-  string field to `agent.ModelTarget` and `agent.ModelRouteResult` so
-  composition-resolved alias efforts survive routing, explicit subagent/parallel/
-  team target selection, and subagent resume without coupling `engine/agent` to
-  effort semantics (empty means inherit, `"auto"` pins the provider default,
-  and non-empty tokens pass through to target engine factories). Also adds
-  `agent.AgentMeta.ReasoningEffort` and `agent.WithSubagentDefaultReasoningEffort`
-  so pre-built specialist and default-explorer children persist their pinned
-  effort for resume. Added (minor).
+  string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and
+  `agent.Deps`, plus `(*agent.Engine).ReasoningEffort()`, so composition-
+  resolved alias efforts survive routing, explicit subagent/parallel/team target
+  selection, and child session creation/resume without coupling `engine/agent`
+  to effort semantics (empty means inherit, `"auto"` pins the provider default,
+  and non-empty tokens pass through to target engine factories; subagent,
+  parallel, and team child creation stamp `engine.ReasoningEffort()` alongside
+  `engine.Model()`). Added (minor).
 
 - **Deleting a session's event log**: adds the optional `port.EventLogDeleter`
   (`DeleteEvents(ctx, id) error`, idempotent), discovered by type assertion like

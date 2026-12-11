@@ -206,7 +206,7 @@ func TestContextualReviewerFactoryExcludesOrdinaryChildContext(t *testing.T) {
 
 	var ordinaryRequest port.LLMRequest
 	ordinaryProvider := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { ordinaryRequest = req })}, mockllm.TextTurn("done"))
-	ordinary := newChildEngineForProvider(cfg, "task", ordinaryProvider, session.ProviderModelID{ProviderID: "mock", ModelID: "review-model"}, fixedDefaultWindow, tool.NewCatalog(), prompt.Config{}, nil)
+	ordinary := newChildEngineForProvider(cfg, "task", ordinaryProvider, session.ProviderModelID{ProviderID: "mock", ModelID: "review-model"}, fixedDefaultWindow, tool.NewCatalog(), prompt.Config{})
 	runChildProfileTurn(t, ordinary, "ordinary-child", "ordinary task")
 	ordinaryContext := ordinaryRequest.System.Render()
 	for _, message := range ordinaryRequest.Messages {

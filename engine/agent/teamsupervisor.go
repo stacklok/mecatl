@@ -978,6 +978,9 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	}
 	sess.ProviderID = provider
 	sess.ModelID = eng.Model()
+	if effort := strings.TrimSpace(eng.ReasoningEffort()); effort != "" {
+		sess.ReasoningEffort = effort
+	}
 	if err := s.publishMemberSession(ctx, spec.Name, build.DefinitionName, sess, cleanup); err != nil {
 		return err
 	}

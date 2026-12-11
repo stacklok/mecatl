@@ -253,6 +253,12 @@ type Deps struct {
 
 	// Model is the provider model identifier sent on every request.
 	Model string
+	// ReasoningEffort is the reasoning-effort token bound to this engine (for
+	// example "auto", "low", ..., "max"), or "" when unspecified. The engine
+	// treats it as opaque metadata — child creation stamps it on fresh child
+	// sessions alongside Model so request manifests and resumes preserve the
+	// effort the child started with.
+	ReasoningEffort string
 	// ProviderModel is the exact immutable provider/model identity selected by
 	// composition for this engine's primary LLM calls. Utility-result collection uses
 	// it to attribute this engine's main usage; nested auxiliary usage retains its
@@ -528,6 +534,12 @@ func (e *Engine) ContextWindow() int {
 // adapter/proto type crosses here. Used by the Subagent / Parallel / Team delegation
 // emit sites to populate the generic Model field (issue #112).
 func (e *Engine) Model() string { return e.deps.Model }
+
+// ReasoningEffort returns the reasoning-effort token bound to this engine
+// (deps.ReasoningEffort), or "" when unspecified. Child creation sites stamp
+// it onto fresh child sessions alongside Model so request manifests and child
+// resumes stay consistent with the effort the child engine actually runs at.
+func (e *Engine) ReasoningEffort() string { return e.deps.ReasoningEffort }
 
 // HasTool reports whether a tool with the given registered name is present in
 // the Engine's catalog. It is the read-only seam a surface adapter uses to

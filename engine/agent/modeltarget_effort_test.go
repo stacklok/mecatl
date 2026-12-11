@@ -6,24 +6,37 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
+	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/team"
+	"github.com/stacklok/mecatl/engine/tool"
 )
+
+func markerEngineWithEffort(marker, effort string) *Engine {
+	return NewEngine(Deps{
+		LLM:             mockllm.New(mockllm.TextTurn(marker), mockllm.TextTurn(marker)),
+		Catalog:         tool.NewCatalog(),
+		Policy:          allowAllInt(),
+		Model:           marker,
+		ReasoningEffort: effort,
+	})
+}
 
 func TestModelTargetReasoningEffortForwardingAndResume(t *testing.T) {
 	store := memstore.New()
 	var built []ModelTarget
 	factory := func(target ModelTarget) (*Engine, bool) {
 		built = append(built, target)
-		return markerEngine(target.Model), true
+		return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
 	}
 
-	tool := NewSubagentTool(markerEngine("DEFAULT"),
+	st := NewSubagentTool(markerEngineWithEffort("DEFAULT", "auto"),
 		WithSubagentProvider("parent"),
 		WithSubagentStore(store),
 		WithSubagentEngineFactory(factory)).(*SubagentTool)
 
 	var childID session.SessionID
-	res, err := tool.ExecuteWithParent(t.Context(),
+	res, err := st.ExecuteWithParent(t.Context(),
 		session.NewToolCall("call-route", "Subagent", json.RawMessage(`{"prompt":"quick lookup"}`)),
 		memEnv("/ws"),
 		func(ev session.Event) {
@@ -64,7 +77,7 @@ func TestModelTargetReasoningEffortForwardingAndResume(t *testing.T) {
 
 	// Resuming the persisted child must re-pass its persisted ReasoningEffort to the factory.
 	resumeArgs, _ := json.Marshal(map[string]string{"prompt": "follow up", "resume": string(childID)})
-	res, err = tool.ExecuteWithParent(t.Context(),
+	res, err = st.ExecuteWithParent(t.Context(),
 		session.NewToolCall("call-resume", "Subagent", resumeArgs),
 		memEnv("/ws"),
 		nil,
@@ -80,17 +93,24 @@ func TestModelTargetReasoningEffortForwardingAndResume(t *testing.T) {
 }
 
 func TestModelTargetReasoningEffortParallelAndTeam(t *testing.T) {
+	parallelStore := memstore.New()
 	var parallelBuilt []ModelTarget
-	pt := NewParallelTool(markerEngine("DEFAULT"), routerForker{},
+	var branchChildID session.SessionID
+	pt := NewParallelTool(markerEngineWithEffort("DEFAULT", "medium"), routerForker{},
+		WithParallelStore(parallelStore),
 		WithParallelEngineFactory(func(target ModelTarget) (*Engine, bool) {
 			parallelBuilt = append(parallelBuilt, target)
-			return markerEngine("BRANCH"), true
+			return markerEngineWithEffort("BRANCH", target.ReasoningEffort), true
 		})).(*ParallelTool)
 
 	res, err := pt.ExecuteWithParent(t.Context(),
 		session.NewToolCall("p1", "Parallel", parallelArgsJSON("work")),
 		memEnv("/ws"),
-		nil,
+		func(ev session.Event) {
+			if ev.Type == session.EvParallelBranch && ev.Parallel != nil && ev.Parallel.ChildID != "" {
+				branchChildID = session.SessionID(ev.Parallel.ChildID)
+			}
+		},
 		parentCaps{
 			children: newChildRunRegistry(),
 			routeDecision: func(context.Context, string) modelRoutingResult {
@@ -110,10 +130,41 @@ func TestModelTargetReasoningEffortParallelAndTeam(t *testing.T) {
 	if len(parallelBuilt) != 1 || parallelBuilt[0] != want {
 		t.Fatalf("parallel targets = %+v, want %+v", parallelBuilt, want)
 	}
+	if branchChildID == "" {
+		t.Fatal("expected Parallel branch ChildID")
+	}
+	branchPersisted, err := parallelStore.Load(t.Context(), branchChildID)
+	if err != nil {
+		t.Fatalf("load parallel branch session: %v", err)
+	}
+	if branchPersisted.ReasoningEffort != "auto" {
+		t.Fatalf("parallel branch persisted ReasoningEffort = %q, want %q", branchPersisted.ReasoningEffort, "auto")
+	}
 
+	teamStore := memstore.New()
 	var teamBuilt ModelTarget
-	sup := &Supervisor{
-		caps: parentCaps{
+	teamTool := NewTeamTool(func(_ *team.Team, spec MemberSpec, _ string) MemberBuild {
+		if spec.Selector != nil {
+			teamBuilt = spec.Selector.Target
+		}
+		effort := ""
+		if spec.Selector != nil {
+			effort = spec.Selector.Target.ReasoningEffort
+		}
+		return MemberBuild{
+			Engine:   markerEngineWithEffort("claude-opus-5-5", effort),
+			Provider: "anthropic",
+		}
+	}, WithTeamToolStore(teamStore)).(*TeamTool)
+	args, _ := json.Marshal(teamArgs{Goal: "goal", Members: []TeamMemberArg{{Name: "arch", Role: "design"}}})
+	res, err = teamTool.ExecuteWithParent(t.Context(),
+		session.NewToolCall("team1", "Team", args),
+		memEnv(t.TempDir()),
+		nil,
+		parentCaps{
+			children:          newChildRunRegistry(),
+			parentSessionID:   "parent",
+			parentIncarnation: session.NewIncarnationID(),
 			routeDecision: func(context.Context, string) modelRoutingResult {
 				return modelRoutingResult{
 					category:        "deep",
@@ -123,20 +174,27 @@ func TestModelTargetReasoningEffortParallelAndTeam(t *testing.T) {
 					ok:              true,
 				}
 			},
-		},
+		})
+	if err != nil || res.IsError {
+		t.Fatalf("team failed: res=%+v err=%v", res, err)
 	}
-	cat, target, reason, _ := sup.maybeRouteMember(t.Context(), MemberSpec{Name: "arch", InitialPrompt: "design"})
-	teamBuilt = target
 	wantTeam := ModelTarget{Provider: "anthropic", Model: "claude-opus-5-5", ReasoningEffort: "xhigh"}
-	if cat != "deep" || reason != "" || teamBuilt != wantTeam {
-		t.Fatalf("team route = (%q, %+v, %q), want (deep, %+v, '')", cat, teamBuilt, reason, wantTeam)
+	if teamBuilt != wantTeam {
+		t.Fatalf("team routed target = %+v, want %+v", teamBuilt, wantTeam)
+	}
+	memberPersisted, err := teamStore.Load(t.Context(), "team-parent-team1-arch")
+	if err != nil {
+		t.Fatalf("load team member session: %v", err)
+	}
+	if memberPersisted.ReasoningEffort != "xhigh" {
+		t.Fatalf("team member persisted ReasoningEffort = %q, want %q", memberPersisted.ReasoningEffort, "xhigh")
 	}
 }
 
 func TestSubagentAgentModelPassesAliasEffortToFactory(t *testing.T) {
 	var got []ModelTarget
-	reviewer := markerEngine("REVIEWER")
-	tool := NewSubagentTool(markerEngine("DEFAULT"),
+	reviewer := markerEngineWithEffort("REVIEWER", "medium")
+	st := NewSubagentTool(markerEngineWithEffort("DEFAULT", "auto"),
 		WithSubagentStore(memstore.New()),
 		WithSubagentSelectorResolver(func(_, _ string) (ResolvedModelSelector, error) {
 			return ResolvedModelSelector{Target: ModelTarget{Model: "opus", ReasoningEffort: "max"}}, nil
@@ -144,9 +202,9 @@ func TestSubagentAgentModelPassesAliasEffortToFactory(t *testing.T) {
 		WithAgentEngines(map[string]*Engine{"reviewer": reviewer}, []AgentMeta{{Name: "reviewer"}}),
 		WithAgentModelEngineFactory(func(_ string, target ModelTarget) (*Engine, bool) {
 			got = append(got, target)
-			return markerEngine(target.Model), true
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
 		})).(*SubagentTool)
-	res, err := tool.ExecuteWithParent(t.Context(),
+	res, err := st.ExecuteWithParent(t.Context(),
 		session.NewToolCall("call-agent-model", "Subagent", json.RawMessage(`{"prompt":"x","agent":"reviewer","model":"deep"}`)),
 		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
 	if err != nil || res.IsError {
@@ -158,19 +216,16 @@ func TestSubagentAgentModelPassesAliasEffortToFactory(t *testing.T) {
 	}
 }
 
-func TestSubagentPrebuiltChildStampsAliasEffortForResume(t *testing.T) {
+func TestSubagentEngineReasoningEffortStampedOnFreshChildren(t *testing.T) {
 	store := memstore.New()
-	var built []ModelTarget
-	reviewer := markerEngine("REVIEWER")
-	tool := NewSubagentTool(markerEngine("DEFAULT"),
+	reviewer := markerEngineWithEffort("REVIEWER", "max")
+	st := NewSubagentTool(markerEngineWithEffort("DEFAULT", "high"),
 		WithSubagentProvider("parent"),
 		WithSubagentStore(store),
-		WithSubagentDefaultReasoningEffort("high"),
 		WithSubagentEngineFactory(func(target ModelTarget) (*Engine, bool) {
-			built = append(built, target)
-			return markerEngine(target.Model), true
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
 		}),
-		WithAgentEngines(map[string]*Engine{"reviewer": reviewer}, []AgentMeta{{Name: "reviewer", ReasoningEffort: "max"}})).(*SubagentTool)
+		WithAgentEngines(map[string]*Engine{"reviewer": reviewer}, []AgentMeta{{Name: "reviewer"}})).(*SubagentTool)
 
 	for _, tc := range []struct {
 		name, args, want string
@@ -179,7 +234,7 @@ func TestSubagentPrebuiltChildStampsAliasEffortForResume(t *testing.T) {
 		{"agent", `{"prompt":"x","agent":"reviewer"}`, "max"},
 	} {
 		var childID session.SessionID
-		res, err := tool.ExecuteWithParent(t.Context(),
+		res, err := st.ExecuteWithParent(t.Context(),
 			session.NewToolCall(session.ToolCallID("call-"+tc.name), "Subagent", json.RawMessage(tc.args)),
 			memEnv("/ws"),
 			func(ev session.Event) {
@@ -198,5 +253,31 @@ func TestSubagentPrebuiltChildStampsAliasEffortForResume(t *testing.T) {
 		if persisted.ReasoningEffort != tc.want {
 			t.Fatalf("%s persisted ReasoningEffort = %q, want %q", tc.name, persisted.ReasoningEffort, tc.want)
 		}
+	}
+
+	// Background child also stamps engine.ReasoningEffort().
+	reg := newChildRunRegistry()
+	var bgChildID session.SessionID
+	res, err := st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-bg", "Subagent", json.RawMessage(`{"prompt":"x","background":true}`)),
+		memEnv("/ws"),
+		func(ev session.Event) {
+			if ev.Type == session.EvSubagentStart && ev.Subagent != nil {
+				bgChildID = session.SessionID(ev.Subagent.ChildID)
+			}
+		},
+		parentCaps{children: reg})
+	if err != nil || res.IsError || bgChildID == "" {
+		t.Fatalf("background subagent failed: res=%+v err=%v", res, err)
+	}
+	if doneCh, ok := reg.doneChFor(string(bgChildID)); ok {
+		<-doneCh
+	}
+	bgPersisted, err := store.Load(t.Context(), bgChildID)
+	if err != nil {
+		t.Fatalf("load background child: %v", err)
+	}
+	if bgPersisted.ReasoningEffort != "high" {
+		t.Fatalf("background child persisted ReasoningEffort = %q, want %q", bgPersisted.ReasoningEffort, "high")
 	}
 }

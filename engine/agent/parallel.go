@@ -1205,6 +1205,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 	res.childIncarnation = childSess.Incarnation()
 	childSess.ProviderID = branchProvider
 	childSess.ModelID = branchEngine.Model()
+	if effort := strings.TrimSpace(branchEngine.ReasoningEffort()); effort != "" {
+		childSess.ReasoningEffort = effort
+	}
 	// The branch is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
 	if caps.authorityBound {

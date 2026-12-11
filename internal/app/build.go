@@ -6821,7 +6821,7 @@ func buildUserModelReviewEngine(cfg Config, reg *providerRegistry, providerID st
 	}
 	mustValidateClassifiedCatalog(classified, "user-model review tool catalog")
 	return newChildEngineForProvider(cfg, "usermodel-review", atAuto(provider), session.ProviderModelID{ProviderID: providerID, ModelID: cfg.Model},
-		reg.windowResolver(cfg, providerID, cfg.Model), classified.catalog, promptConfig(cfg, cfg.gitStatus), nil)
+		reg.windowResolver(cfg, providerID, cfg.Model), classified.catalog, promptConfig(cfg, cfg.gitStatus))
 }
 
 // braveSearchEndpoint is the Brave Web Search API endpoint the BRAVE_API_KEY tier
@@ -7290,8 +7290,8 @@ func childEngineDeps(cfg Config, role string, provider port.LLMProvider, provide
 // gets its switched model's window, and an INHERITED-DEFAULT child (a def that pins no
 // provider on a default session) now gets the PARENT model's REAL window too (issue
 // #64). Resolve-at-use: a post-construction live Swap self-corrects the child too.
-func newChildEngineForProvider(cfg Config, role string, provider port.LLMProvider, providerModel session.ProviderModelID, windowFn func() int, cat *tool.Catalog, pc prompt.Config, hooks port.HookRunner) *agent.Engine {
-	return agent.NewEngine(childEngineDepsForProvider(cfg, role, provider, providerModel, windowFn, cat, pc, hooks))
+func newChildEngineForProvider(cfg Config, role string, provider port.LLMProvider, providerModel session.ProviderModelID, windowFn func() int, cat *tool.Catalog, pc prompt.Config) *agent.Engine {
+	return agent.NewEngine(childEngineDepsForProvider(cfg, role, provider, providerModel, windowFn, cat, pc, nil))
 }
 
 // childEngineDepsForProvider builds the agent.Deps for a child/member engine bound
@@ -7430,9 +7430,11 @@ func buildChildEngine(cfg Config, provReg *providerRegistry, provider port.LLMPr
 // assert the resolved Deps directly (Model / PromptConfig.Env.Model /
 // ContextWindow are private once inside the engine).
 func childExplorerDeps(cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, runner tool.CommandRunner) agent.Deps {
-	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
-	return childEngineDepsForProvider(cfg, "task", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
+	childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+	deps := childEngineDepsForProvider(cfg, "task", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
 		readOnlyExplorerCatalog(runner, cfg.helperTools), explorerPromptConfig(modelCfgFor(cfg, model)), nil)
+	deps.ReasoningEffort = effort
+	return deps
 }
 
 // readOnlyExplorerCatalog builds the canonical read-only explorer tool surface a Subagent
@@ -7548,7 +7550,7 @@ func buildParallelChildEngine(cfg Config, provReg *providerRegistry, provider po
 // buildParallelChildEngine (the childExplorerDeps precedent) so a test can assert
 // the resolved Deps directly.
 func parallelChildDeps(cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, runner tool.CommandRunner) agent.Deps {
-	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+	childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 	// Start from the read-only explorer surface (Read/Grep/Glob + sandboxed Shell) then
 	// LAYER Edit/Write on top — a Parallel branch MAY mutate its OWN fork. Shell is
 	// workspace-aware (ShellTool reads its runner from the per-branch Environment bound to
@@ -7557,8 +7559,10 @@ func parallelChildDeps(cfg Config, provReg *providerRegistry, provider port.LLMP
 	// excluded — readOnlyExplorerCatalog never adds them — so a branch can't recurse.)
 	childCat := writableExplorerCatalog(runner, "parallel child tool catalog", cfg.helperTools)
 
-	return childEngineDepsForProvider(cfg, "parallel", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
+	deps := childEngineDepsForProvider(cfg, "parallel", childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn,
 		childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
+	deps.ReasoningEffort = effort
+	return deps
 }
 
 // buildWritableSubagentChildEngine constructs the child *Engine a mode:"read-write"
@@ -7577,8 +7581,8 @@ func parallelChildDeps(cfg Config, provReg *providerRegistry, provider port.LLMP
 // through the SAME def-less chain (SubagentModel > parentModel) as the read-only
 // explorer and Parallel branches.
 func buildWritableSubagentChildEngine(cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, runner tool.CommandRunner) *agent.Engine {
-	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
-	return agent.NewEngine(writableExplorerDeps(cfg, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, "task:read-write", windowFn, runner))
+	childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+	return agent.NewEngine(writableExplorerDeps(cfg, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, effort, "task:read-write", windowFn, runner))
 }
 
 // writableExplorerDeps builds the agent.Deps for a WRITABLE explorer child engine on a
@@ -7593,11 +7597,13 @@ func buildWritableSubagentChildEngine(cfg Config, provReg *providerRegistry, pro
 // distinguishable in raw role-tagged diagnostics. The caller owns model + windowFn
 // resolution (resolveDefaultChildModel for the default engine; the override id VERBATIM
 // with childWindowFor for the factory — the buildParallelEngineFactory discipline).
-func writableExplorerDeps(cfg Config, provider port.LLMProvider, providerModel session.ProviderModelID, role string, windowFn func() int, runner tool.CommandRunner) agent.Deps {
+func writableExplorerDeps(cfg Config, provider port.LLMProvider, providerModel session.ProviderModelID, effort, role string, windowFn func() int, runner tool.CommandRunner) agent.Deps {
 	model := providerModel.ModelID
 	childCat := writableExplorerCatalog(runner, "writable subagent tool catalog", cfg.helperTools)
-	return childEngineDepsForProvider(cfg, role, provider, providerModel, windowFn,
+	deps := childEngineDepsForProvider(cfg, role, provider, providerModel, windowFn,
 		childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
+	deps.ReasoningEffort = effort
+	return deps
 }
 
 // buildWritableSubagentTargetEngineFactory returns the provider-aware per-call override
@@ -7624,7 +7630,7 @@ func buildWritableSubagentTargetEngineFactory(cfg Config, provReg *providerRegis
 		}
 		provider := childEffortProvider(provReg, parentProvider, baseProvider, providerID, target.ReasoningEffort)
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
-		deps := writableExplorerDeps(cfg, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, "task:read-write:model="+model, windowFn, mainRunner)
+		deps := writableExplorerDeps(cfg, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, effectiveChildEffort(parentProvider, target.ReasoningEffort), "task:read-write:model="+model, windowFn, mainRunner)
 		return agent.NewEngine(deps), true
 	}
 }
@@ -7652,6 +7658,7 @@ func buildParallelTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
 		deps := childEngineDepsForProvider(cfg, "parallel:model="+model, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, windowFn,
 			childCat, promptConfig(modelCfgFor(cfg, model), cfg.gitStatus), nil)
+		deps.ReasoningEffort = effectiveChildEffort(parentProvider, target.ReasoningEffort)
 		return agent.NewEngine(deps), true
 	}
 }
@@ -7678,6 +7685,7 @@ func parallelJudgeDeps(cfg Config, reg *providerRegistry, providerID string, pro
 	providerModel := session.ProviderModelID{ProviderID: providerID, ModelID: cfg.Model}
 	deps := childEngineDepsForProvider(cfg, "parallel-judge", provider, providerModel,
 		reg.windowResolver(cfg, providerID, cfg.Model), tool.NewCatalog(), promptConfig(cfg, cfg.gitStatus), nil)
+	deps.ReasoningEffort = effectiveChildEffort(provider, "")
 	return deps
 }
 
@@ -7979,8 +7987,8 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// gets the HARDENED runner (the main session keeps its own unhardened runner). nil
 	// when Shell is disabled — then no shell, no forker.
 	sandboxedRunner := buildSandboxedCommandRunner(cfg)
-	_, defaultChildProviderID, _, _ := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
-	_, _, defaultChildEffort := resolveProviderModelTarget(cfg, provReg, agents.AgentDef{}, parentProviderID, parentModel)
+	defaultChildDeps := childExplorerDeps(cfg, provReg, provider, parentProviderID, parentModel, sandboxedRunner)
+	defaultChildProviderID := defaultChildDeps.ProviderModel.ProviderID
 	engines, meta, mcpClose := buildAgentSubagentEngines(ctx, cfg, provider, provReg, parentProviderID, parentModel, reg, skillIdx, hooks, sandboxedRunner, mainMgr)
 	opts := []agent.SubagentOption{
 		agent.WithSubagentStopHook(hooks),
@@ -8041,7 +8049,6 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// Only the resolved ModelTarget crosses into engine/agent, not the registry.
 	opts = append(opts,
 		agent.WithSubagentProvider(defaultChildProviderID),
-		agent.WithSubagentDefaultReasoningEffort(effectiveChildEffort(provider, defaultChildEffort)),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(buildSubagentTargetEngineFactory(cfg, provReg, provider, parentProviderID, sandboxedRunner)))
 	// agent+model override factory: rebuild a named specialist's SCOPED engine on the
@@ -8101,7 +8108,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	opts = append(opts,
 		agent.WithWritableEngineFactory(buildWritableSubagentTargetEngineFactory(cfg, provReg, provider, parentProviderID)))
 	return agent.NewSubagentTool(
-		buildChildEngine(cfg, provReg, provider, parentProviderID, parentModel, sandboxedRunner),
+		agent.NewEngine(defaultChildDeps),
 		opts...,
 	), mcpClose
 }
@@ -8129,14 +8136,13 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 // the same def-less chain as everywhere (SubagentModel > parent). The returned
 // tool has no close func (no inline MCP managers are connected on this path).
 func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, hooks port.HookRunner, store port.SessionStore, a catalogAssets) tool.Tool {
-	newNoFSChild := func(role string, childProvider port.LLMProvider, childProviderID, model string, windowFn func() int) *agent.Engine {
+	newNoFSChild := func(role string, childProvider port.LLMProvider, childProviderID, model, effort string, windowFn func() int) *agent.Engine {
 		pc := applyNoFSPosture(explorerPromptConfig(modelCfgFor(cfg, model)), noFSMemberNote)
-		return newChildEngineForProvider(cfg, role, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, noFSChildCatalog(ctx, cfg, a), pc, nil)
+		deps := childEngineDepsForProvider(cfg, role, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, noFSChildCatalog(ctx, cfg, a), pc, nil)
+		deps.ReasoningEffort = effort
+		return agent.NewEngine(deps)
 	}
-	childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
-	// Same default child effort as buildSubagentTool, so a resumed default no-FS child
-	// keeps its models.subagent alias effort.
-	_, _, defaultChildEffort := resolveProviderModelTarget(cfg, provReg, agents.AgentDef{}, parentProviderID, parentModel)
+	childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 	opts := []agent.SubagentOption{
 		agent.WithSubagentStopHook(hooks),
 		agent.WithSubagentStore(store),
@@ -8144,7 +8150,6 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 		agent.WithSubagentNoFSNote(),
 		agent.WithSubagentReadLedgerFactory(func() tool.ReadLedger { return memledger.New() }),
 		agent.WithSubagentProvider(childProviderID),
-		agent.WithSubagentDefaultReasoningEffort(effectiveChildEffort(provider, defaultChildEffort)),
 		agent.WithSubagentSelectorResolver(buildSubagentSelectorResolver(cfg, provReg, parentProviderID)),
 		agent.WithSubagentEngineFactory(func(target agent.ModelTarget) (*agent.Engine, bool) {
 			providerID := strings.TrimSpace(target.Provider)
@@ -8164,10 +8169,10 @@ func buildNoFSSubagentTool(ctx context.Context, cfg Config, provReg *providerReg
 				baseProvider = entry.provider
 			}
 			childProvider := childEffortProvider(provReg, provider, baseProvider, providerID, target.ReasoningEffort)
-			return newNoFSChild("task:model="+model, childProvider, providerID, model, childWindowFor(cfg, provReg, providerID, model)), true
+			return newNoFSChild("task:model="+model, childProvider, providerID, model, effectiveChildEffort(provider, target.ReasoningEffort), childWindowFor(cfg, provReg, providerID, model)), true
 		}),
 	}
-	return agent.NewSubagentTool(newNoFSChild("task", childProvider, childProviderID, model, windowFn), opts...)
+	return agent.NewSubagentTool(newNoFSChild("task", childProvider, childProviderID, model, effort, windowFn), opts...)
 }
 
 // buildSubagentEngineFactory returns the per-call model-override factory the Subagent tool
@@ -8284,9 +8289,10 @@ func buildSubagentTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 		provider := childEffortProvider(provReg, parentProvider, baseProvider, providerID, target.ReasoningEffort)
 		childCat := readOnlyExplorerCatalog(runner, cfg.helperTools)
 		windowFn := childWindowFor(cfg, provReg, providerID, model)
-		eng := newChildEngineForProvider(cfg, "task:model="+model, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, windowFn,
+		deps := childEngineDepsForProvider(cfg, "task:model="+model, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, windowFn,
 			childCat, explorerPromptConfig(modelCfgFor(cfg, model)), nil)
-		return eng, true
+		deps.ReasoningEffort = effectiveChildEffort(parentProvider, target.ReasoningEffort)
+		return agent.NewEngine(deps), true
 	}
 }
 
@@ -8313,7 +8319,7 @@ func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *pro
 		}
 		windowFn := childWindowFor(cfg, provReg, target.Provider, target.Model)
 		childProvider := childEffortProvider(provReg, parentProvider, entry.provider, target.Provider, target.ReasoningEffort)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, windowFn,
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, effectiveChildEffort(parentProvider, target.ReasoningEffort), windowFn,
 			baseSubagentTools(cfg), false /*allowMutating*/, runner != nil, skillIdx, defaultHooks, runner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
@@ -8348,7 +8354,7 @@ func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, prov
 			return nil, false
 		}
 		childProvider := childEffortProvider(provReg, parentProvider, entry.provider, target.Provider, target.ReasoningEffort)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, childWindowFor(cfg, provReg, target.Provider, target.Model),
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, effectiveChildEffort(parentProvider, target.ReasoningEffort), childWindowFor(cfg, provReg, target.Provider, target.Model),
 			baseSubagentTools(cfg), true /*allowMutating*/, mainRunner != nil, skillIdx, defaultHooks, mainRunner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
@@ -8377,8 +8383,8 @@ func buildAgentWritableEngineFactory(ctx context.Context, cfg Config, provReg *p
 				"agent", def.Name, "server", inline.Name)
 			return nil, false
 		}
-		childProvider, pid, model, windowFn := resolveChildProvider(cfg, provReg, def, provider, parentProviderID, parentModel)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable", reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: pid, ModelID: model}, windowFn,
+		childProvider, pid, model, effort, windowFn := resolveChildTarget(cfg, provReg, def, provider, parentProviderID, parentModel)
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable", reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: pid, ModelID: model}, effort, windowFn,
 			baseSubagentTools(cfg), true /*allowMutating*/, mainRunner != nil /*allowShell*/, skillIdx, defaultHooks, mainRunner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
@@ -8652,7 +8658,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			return agent.MemberBuild{}
 		}
 		if noFS {
-			childProvider, childProviderID, model, windowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+			childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 			if selectedModel := strings.TrimSpace(selected.Target.Model); selectedModel != "" {
 				model = selectedModel
 				selectedProvider := strings.TrimSpace(selected.Target.Provider)
@@ -8679,6 +8685,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 					}
 					childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
 				}
+				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 			}
 			// A member that names a definition keeps to its tool limit even
@@ -8708,7 +8715,9 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			}
 			mustValidateClassifiedCatalog(classified, "no-FS team member tool catalog")
 			pc := applyNoFSPosture(promptConfig(modelCfgFor(cfg, model), ""), noFSMemberNote)
-			eng := newChildEngineForProvider(cfg, "member:"+spec.Name, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, cat, pc, nil)
+			memberDeps := childEngineDepsForProvider(cfg, "member:"+spec.Name, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, cat, pc, nil)
+			memberDeps.ReasoningEffort = effort
+			eng := agent.NewEngine(memberDeps)
 			// retainHarnessGeneration returns a nil close when the harness
 			// instructions are not generation-backed, so guard it.
 			memberClose := generationClose
@@ -8732,7 +8741,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 		// LEAD INCLUDED (a lead-strong/member-cheap split is deferred — a lead that
 		// must stay on the strong model can pin it via an agent def today). A
 		// DEFINED member overrides all of this via resolveChildProvider below.
-		defaultProvider, defaultProviderID, defaultModel, defaultWindowFn := resolveChildProvider(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
+		defaultProvider, defaultProviderID, defaultModel, defaultEffort, defaultWindowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 		var (
 			// Default (undefined) member: inherit the parent provider + the resolved
 			// def-less model the call site supplied (the build-time default, or a
@@ -8742,6 +8751,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			pc              = promptConfig(modelCfgFor(cfg, defaultModel), cfg.gitStatus)
 			childProvider   = defaultProvider
 			childProviderID = defaultProviderID
+			effort          = defaultEffort
 			windowFn        = defaultWindowFn
 			mode            session.PermissionMode
 			// memberLimits carries ONLY the def-set per-round stop conditions (zero =
@@ -8842,9 +8852,19 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			// Resolve the def's (provider, model, window) via the SHARED helper: a
 			// pinned-and-known provider switches the member engine; a def pinning none
 			// inherits the parent. resolve ONCE; thread the model into agentPromptConfig.
-			childProvider, childProviderID, model, windowFn = resolveChildProvider(cfg, provReg, def, provider, parentProviderID, parentModel)
+			childProvider, childProviderID, model, effort, windowFn = resolveChildTarget(cfg, provReg, def, provider, parentProviderID, parentModel)
 			if selectedModel := strings.TrimSpace(selected.Target.Model); selectedModel != "" {
 				model = selectedModel
+				baseProvider := childProvider
+				if childProviderID == parentProviderID {
+					baseProvider = provider
+				} else if provReg != nil {
+					if entry, ok := provReg.Lookup(childProviderID); ok {
+						baseProvider = entry.provider
+					}
+				}
+				childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
+				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 			}
 			bodies, missing := preloadedSkillBodies(def, skillIdx)
@@ -8917,6 +8937,7 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 					}
 					childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
 				}
+				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 				pc = promptConfig(modelCfgFor(cfg, model), cfg.gitStatus)
 			}
@@ -8933,11 +8954,13 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 
 		pc = applyUntrustedMemberShellNote(cfg, spec, pc)
 
-		// Built through newChildEngineForProvider so a provider-switched member
+		// Built through childEngineDepsForProvider so a provider-switched member
 		// compacts/counts on its own model (contamination fix); an inherited-default
 		// member now resolves the parent model's REAL window via childWindowFor too
 		// (issue #64), flooring to 128k only for a genuinely uncatalogued model.
-		eng := newChildEngineForProvider(cfg, "member:"+spec.Name, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, cat, pc, memberHooks)
+		memberDeps := childEngineDepsForProvider(cfg, "member:"+spec.Name, childProvider, session.ProviderModelID{ProviderID: childProviderID, ModelID: model}, windowFn, cat, pc, memberHooks)
+		memberDeps.ReasoningEffort = effort
+		eng := agent.NewEngine(memberDeps)
 		memberClose := sync.OnceValue(func() error {
 			var mcpErr, generationErr error
 			if mcpClose != nil {

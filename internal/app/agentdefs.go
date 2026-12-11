@@ -149,28 +149,29 @@ func resolveProviderModelTarget(cfg Config, provReg *providerRegistry, def agent
 	return target.ProviderID, target.Model, effortOrAuto(target.Effort)
 }
 
-// resolveChildProvider resolves a def to the (childProvider, model, windowFn)
-// tuple a child-engine build needs: it runs resolveProviderModelTarget, then
-// looks up the target provider and wraps it via childEffortProvider (pinning
-// alias effort when set, otherwise inheriting parent effort), and derives the
-// context window through childWindowFor — the ONE rule every child resolution
-// site shares: the window is re-derived live-first for the child's resolved
-// (provider, model), whether or not it differs from the parent's (issue #64: a
-// full-inherit same-model child compacts on the parent's REAL window too, not the
-// 128k floor). It is the shared resolution step both
-// buildAgentSubagentEngines and buildMemberEngine use, so the per-def provider-switch
-// logic lives in ONE place (and keeps buildMemberEngine under the gocyclo budget).
-func resolveChildProvider(cfg Config, provReg *providerRegistry, def agents.AgentDef, parentProvider port.LLMProvider, parentProviderID, parentModel string) (childProvider port.LLMProvider, providerID, model string, windowFn func() int) {
-	pid, model, effort := resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
+// resolveChildTarget resolves a def to the (childProvider, providerID, model,
+// effort, windowFn) tuple a child-engine build needs: it runs
+// resolveProviderModelTarget, wraps the target provider via childEffortProvider,
+// computes the concrete effective effort ("auto" or a tier) the child stamps on
+// its session at creation, and derives the context window through childWindowFor.
+func resolveChildTarget(cfg Config, provReg *providerRegistry, def agents.AgentDef, parentProvider port.LLMProvider, parentProviderID, parentModel string) (childProvider port.LLMProvider, providerID, model, effort string, windowFn func() int) {
+	pid, model, rawEffort := resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
 	baseProvider := parentProvider
 	if pid != parentProviderID {
 		if entry, ok := provReg.Lookup(pid); ok {
 			baseProvider = entry.provider
 		}
 	}
-	childProvider = childEffortProvider(provReg, parentProvider, baseProvider, pid, effort)
+	childProvider = childEffortProvider(provReg, parentProvider, baseProvider, pid, rawEffort)
 	windowFn = childWindowFor(cfg, provReg, pid, model)
-	return childProvider, pid, model, windowFn
+	return childProvider, pid, model, effectiveChildEffort(parentProvider, rawEffort), windowFn
+}
+
+// resolveChildProvider resolves a def to (childProvider, providerID, model, windowFn),
+// delegating to resolveChildTarget for callers that do not need the effort token.
+func resolveChildProvider(cfg Config, provReg *providerRegistry, def agents.AgentDef, parentProvider port.LLMProvider, parentProviderID, parentModel string) (childProvider port.LLMProvider, providerID, model string, windowFn func() int) {
+	childProvider, providerID, model, _, windowFn = resolveChildTarget(cfg, provReg, def, parentProvider, parentProviderID, parentModel)
+	return childProvider, providerID, model, windowFn
 }
 
 // childWindowFor is the ONE context-window derivation rule every child-model
@@ -1173,10 +1174,9 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 		// startup-resolved (childProvider, model, windowFn) into buildAgentDefEngine; the
 		// per-call agent+model override path (buildAgentModelEngineFactory) resolves its OWN
 		// tuple to rebuild the SAME scoped engine on the override model.
-		childProvider, pid, model, windowFn := resolveChildProvider(cfg, provReg, def, provider, parentProviderID, parentModel)
-		_, _, defEffort := resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
+		childProvider, pid, model, effort, windowFn := resolveChildTarget(cfg, provReg, def, provider, parentProviderID, parentModel)
 
-		eng, mcpClose, names, resources, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: pid, ModelID: model}, windowFn, base, false /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr)
+		eng, mcpClose, names, resources, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: pid, ModelID: model}, effort, windowFn, base, false /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr)
 		engines[def.Name] = eng
 		closeFn = composeCloseErr(mcpClose, closeFn)
 
@@ -1195,7 +1195,6 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 			Name:                     def.Name,
 			Description:              def.Description,
 			Provider:                 pid,
-			ReasoningEffort:          effectiveChildEffort(provider, defEffort),
 			Limits:                   defLimits(def, agent.DefaultChildLimits()),
 			AuthorityCeiling:         agentDefinitionAuthorityCeiling(def, names, resources, false),
 			WritableAuthorityCeiling: agentDefinitionAuthorityCeiling(def, writableNames, resources, true),
@@ -1250,18 +1249,20 @@ func buildAgentSubagentEngines(ctx context.Context, cfg Config, provider port.LL
 // inline server) + the scoped tool NAMES + the preloaded-skill COUNT, so callers can log
 // the "agent def engine built" INFO with the same fields the pre-extraction inline path
 // carried (tools/preloaded_skills) — the extraction must not silently drop diagnostics.
-func buildAgentDefEngine(ctx context.Context, cfg Config, def agents.AgentDef, role, source string, childProvider port.LLMProvider, providerModel session.ProviderModelID, windowFn func() int, base map[string]tool.Tool, allowMutating, allowShell bool, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) (*agent.Engine, func() error, []string, []string, int) {
+func buildAgentDefEngine(ctx context.Context, cfg Config, def agents.AgentDef, role, source string, childProvider port.LLMProvider, providerModel session.ProviderModelID, effort string, windowFn func() int, base map[string]tool.Tool, allowMutating, allowShell bool, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) (*agent.Engine, func() error, []string, []string, int) {
 	model := providerModel.ModelID
 	// A Subagent-delegate child has no placement of its own distinct from its
 	// parent's, so "project" memory binds to cfg.Workspace — unchanged from
 	// pre-ADR-0353 behavior (see resolveAgentMemoryHead's sessionRoot docs).
 	cat, pc, hooks, mcpClose, names, resourceCapabilities, skillCount := resolvedAgentDefCatalog(ctx, cfg, def, source, model, base, allowMutating, allowShell, skillIdx, defaultHooks, runner, mainMgr, cfg.Workspace, defGatewayTools(ctx, cfg.diag(), def, cfg.helperTools))
 	// ProgressiveTools deliberately OFF: child catalogs are tiny and a ToolSearch
-	// tool would not be in the def allowlist. newChildEngineForProvider leaves it at
+	// tool would not be in the def allowlist. childEngineDepsForProvider leaves it at
 	// its zero value (off), matching the original explicit omission, AND routes the
 	// child's compactor/counter/window through the resolved provider+model
 	// (contamination fix).
-	eng := newChildEngineForProvider(cfg, role, childProvider, providerModel, windowFn, cat, pc, hooks)
+	deps := childEngineDepsForProvider(cfg, role, childProvider, providerModel, windowFn, cat, pc, hooks)
+	deps.ReasoningEffort = effort
+	eng := agent.NewEngine(deps)
 	return eng, mcpClose, names, resourceCapabilities, skillCount
 }
 

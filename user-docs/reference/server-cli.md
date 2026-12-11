@@ -276,8 +276,8 @@ Flags:
         path to a JSON mockllm script (offline; implies --mock and supports text, tool-
         call, and delayed turns)
   --model string
-        model identifier sent to the provider (empty: use the provider-appropriate
-        default)
+        model identifier or alias sent to the provider (empty: use the provider-
+        appropriate default)
   --model-alias model
         model alias mapping as name=model-id. Repeatable; for example, --model-alias
         fast=gpt-4o-mini. Agent definitions can use these aliases in their model field.
@@ -850,7 +850,7 @@ Usage: mecak8s [flags]
   --mock-script string
         Path to an offline JSON mock script. Implies --mock
   --model string
-        Model identifier sent to the provider. Empty uses the provider default
+        Model identifier or alias sent to the provider. Empty uses the provider default
   --model-alias model
         model alias mapping as name=model-id. Repeatable; for example, --model-alias
         fast=gpt-4o-mini. Agent definitions can use these aliases in their model field.

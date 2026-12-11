@@ -1734,7 +1734,7 @@ func parseFlagsModeOut(mode commandMode, argv []string, out io.Writer) (*flag.Fl
 	fs.BoolVar(&cfg.lifetimeStdin, "lifetime-stdin", false,
 		"use piped standard input as the parent-liveness channel. EOF shuts down the daemon gracefully. Intended for supervisors that cannot assign a child file descriptor. Mutually exclusive with --lifetime-pipe-fd.")
 	fs.StringVar(&cfg.workspace, "workspace", cwd, "default session workspace root")
-	fs.StringVar(&cfg.model, "model", "", "model identifier sent to the provider (empty: use the provider-appropriate default)")
+	fs.StringVar(&cfg.model, "model", "", "model identifier or alias sent to the provider (empty: use the provider-appropriate default)")
 	fs.StringVar(&cfg.defaultProvider, "default-provider", "", "default provider identifier for sessions without a client selector. Client selectors override it. Startup fails if the provider is unavailable.")
 	fs.StringVar(&cfg.defaultModel, "default-model", "", "default model identifier for the default provider. Client defaults override it. Startup fails if the model is unavailable for that provider.")
 	fs.BoolVar(&cfg.useOpenAI, "openai", false, "use the OpenAI Responses provider (key from OPENAI_API_KEY)")

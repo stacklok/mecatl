@@ -454,7 +454,7 @@ func parseFlags(argv []string) (config, error) {
 	fs.StringVar(&cfg.executionTLSCA, "execution-tls-ca", "", "Mounted CA bundle used only by the execution client")
 	fs.StringVar(&cfg.executionTLSCert, "execution-tls-cert", "", "Mounted execution-provider mTLS client certificate")
 	fs.StringVar(&cfg.executionTLSKey, "execution-tls-key", "", "Mounted execution-provider mTLS client private key")
-	fs.StringVar(&cfg.model, "model", "", "Model identifier sent to the provider. Empty uses the provider default")
+	fs.StringVar(&cfg.model, "model", "", "Model identifier or alias sent to the provider. Empty uses the provider default")
 	fs.StringVar(&cfg.defaultProvider, "default-provider", "", "Deployment-wide default provider ID, such as openai, openrouter, or anthropic. Invalid values prevent startup")
 	fs.StringVar(&cfg.defaultModel, "default-model", "", "Deployment-wide default model ID for the default provider. Invalid values prevent startup")
 	fs.BoolVar(&cfg.useOpenAI, "openai", false, "Use the OpenAI Responses provider. Reads OPENAI_API_KEY or --openai-bearer-token-file")
