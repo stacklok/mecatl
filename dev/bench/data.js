@@ -501616,6 +501616,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797006678125,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97a580025af3c9842a98075cbebb2157e1f1eb5c",
+          "message": "refactor(server): the scheduler behind a port (#3222)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T17:42:03+01:00",
+          "tree_id": "f14a4119d21a49e138f3558a84756ef126e022d5",
+          "url": "https://github.com/stacklok/mecatl/commit/97a580025af3c9842a98075cbebb2157e1f1eb5c"
+        },
+        "date": 1797008170971,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13192,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12902,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -652248,6 +652287,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797008166306,
+  "lastUpdate": 1797008172042,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
