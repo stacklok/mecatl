@@ -3098,6 +3098,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		PlanModeAutoApprove: cfg.PlanModeAutoApprove,
 		Interactive:         cfg.Interactive,
 	}
+	// Project memory is per caller and per workspace: bind each run's governance
+	// root to the context the memory adapter reads, unconditionally, so a session
+	// without one carries the empty workspace and fails closed there.
+	svcCfg.RunContext = func(ctx context.Context, info server.RunContextInfo) context.Context {
+		return memory.WithWorkspace(ctx, info.GovernanceRoot)
+	}
 	svcCfg.MCPBroker = broker.service
 	// The session code gets the same boundary Built.IdentityBroker exposes; nil
 	// when the flag is off.

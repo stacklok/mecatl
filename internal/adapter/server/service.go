@@ -22,6 +22,7 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/adapter/memorytools"
 	"github.com/stacklok/mecatl/engine/adapter/nofs"
 	"github.com/stacklok/mecatl/engine/adapter/skillfs"
 	"github.com/stacklok/mecatl/engine/agent"
@@ -32,7 +33,6 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
@@ -778,6 +778,17 @@ type Config struct {
 	// It is the same seam idiom as Commands. Optional and nil-safe: when nil (user
 	// model disabled) capabilities().UserModel is false and GetUserModel returns empty.
 	UserModel UserModelLister
+
+	// RunContext decorates the context of every run entry (start, retry, resume,
+	// authorization and plan-ask continuations) and of explicit reflection, so a
+	// host binds the values its own adapters read from the context (project memory
+	// reads the session's governance root this way). A run entry's hook receives a
+	// context that already carries the session as the causal root; reflection's
+	// receives the caller's context. It must return a context derived from its
+	// argument; nil, or a nil result, leaves the context as is.
+	// It cannot replace the run identity: the server sets the run after the hook.
+	// Optional.
+	RunContext func(ctx context.Context, info RunContextInfo) context.Context
 
 	// ReflectSession enables explicit completed-session reflection independently of
 	// automatic learning mode. Attempts expose only content-free lifecycle
@@ -3550,7 +3561,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 // register. Tool presence is checked by the tools' registered names via
 // Engine.HasTool, which is nil-safe (a nil engine/catalog yields the tool caps as
 // false). The names are referenced from each owning package's exported constant
-// — memory.RememberToolName (internal/adapter/memory.NewRememberTool),
+// — memorytools.RememberToolName (engine/adapter/memorytools),
 // skillfs.ToolName (engine/adapter/skillfs), tool.ShellToolName
 // (fstools.NewShellTool) — so the cap links to the registered name
 // at COMPILE time and cannot drift on a rename.
@@ -3585,7 +3596,7 @@ func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
 		// available"); opening the picker fires ListModels, which runs the refresher
 		// and populates the list, and the empty-list state is handled gracefully.
 		ModelSelection:      len(s.currentModels()) > 0 || s.modelsRefresher.Load() != nil,
-		Memory:              has(memory.RememberToolName),
+		Memory:              has(memorytools.RememberToolName),
 		Skills:              has(skillfs.ToolName),
 		Shell:               has(tool.ShellToolName),
 		Image:               pcaps.Image,
@@ -6170,7 +6181,7 @@ func (s *Service) RetryFailedRun(ctx context.Context, id session.SessionID) (*ag
 	if err != nil {
 		return nil, err
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	run, err := s.promoteRunAdmission(id, st, stopAdmission, func() *agent.Run {
 		return engine.RetryFailedStep(ctx, sess, env)
 	})
@@ -6520,7 +6531,7 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	if !leaseHeld() {
 		return nil, fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	run, err := s.promoteRunAdmission(id, st, stopAdmission, func() *agent.Run {
 		return engine.Run(ctx, sess, env, agent.RunRequest{Text: text, Parts: parts, RunID: runID, CanPresentAuthorization: canPresentAuthorization})
 	})
@@ -6832,7 +6843,7 @@ func (s *Service) resolvePersistedRunAsk(ctx context.Context, id session.Session
 		st.persistMu.Unlock()
 	}
 	run, err := s.promoteDetachedRunAdmission(ctx, id, st, stopRun, func() *agent.Run {
-		return engine.ResumeApproval(rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, resolution.AskID, resolution.Verdict)
+		return engine.ResumeApproval(s.rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, resolution.AskID, resolution.Verdict)
 	})
 	if err != nil {
 		if scoped {
@@ -8566,7 +8577,7 @@ func (s *Service) resumeFromAwaiting(ctx context.Context, id session.SessionID, 
 	if err != nil {
 		return nil, err
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	st.persistMu.Lock()
 	accepted := resolution
 	st.acceptedApproval = &accepted
@@ -10676,14 +10687,37 @@ func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose)
 	return session.PrincipalFromContext(ctx)
 }
 
+// RunContextInfo is what Config.RunContext receives for one run entry.
+type RunContextInfo struct {
+	// SessionID is the authoritative session of the entry. For a run entry the
+	// context handed to the hook already names it as the causal root.
+	SessionID session.SessionID
+	// GovernanceRoot is the session's private governance root; "" when it has none.
+	GovernanceRoot string
+}
+
+// decorateRunContext applies Config.RunContext to ctx. A nil hook, or a hook that
+// returns a nil context, leaves ctx undecorated.
+func (s *Service) decorateRunContext(ctx context.Context, id session.SessionID, governanceRoot string) context.Context {
+	if s.cfg.RunContext == nil {
+		return ctx
+	}
+	if decorated := s.cfg.RunContext(ctx, RunContextInfo{SessionID: id, GovernanceRoot: governanceRoot}); decorated != nil {
+		return decorated
+	}
+	return ctx
+}
+
 // rootedRunContext is the context every server run entry hands to the engine: the
 // authoritative session becomes the causal root (overwriting anything the caller's
-// ctx carried), memory writes bind to the session's governance root, and the
+// ctx carried), Config.RunContext decorates it (the host binds what it keys on the
+// session, for example memory writes to the governance root), and last the
 // session's current run, its ID and the owner recorded with it, becomes the main
-// agent's run, which gateway calls and helper delegations name. A session with no
-// run ID or no recorded run owner carries no run, so its gateway calls fail closed.
-func rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
-	ctx = memory.WithWorkspace(port.WithRootSessionID(ctx, sess.ID), governanceRoot)
+// agent's run, which gateway calls and helper delegations name. The run is set
+// after the hook so a hook cannot replace the run identity. A session with no run
+// ID or no recorded run owner carries no run, so its gateway calls fail closed.
+func (s *Service) rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
+	ctx = s.decorateRunContext(port.WithRootSessionID(ctx, sess.ID), sess.ID, governanceRoot)
 	if owner, ok := identityBrokerOwner(sess.RunOwner()); ok && sess.RunID() != "" {
 		return agentcredential.WithRun(ctx, agentcredential.Run{ID: sess.RunID(), Owner: owner})
 	}

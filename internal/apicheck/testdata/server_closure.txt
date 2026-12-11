@@ -3,7 +3,6 @@ repo     internal/adapter/childstore
 repo     internal/adapter/credentialstore
 repo     internal/adapter/mcp  # #3191
 repo     internal/adapter/mcp/jq
-repo     internal/adapter/memory  # #3191
 repo     internal/adapter/resourceurl
 repo     internal/adapter/scheduler  # #3191
 repo     internal/adapter/toolkit
