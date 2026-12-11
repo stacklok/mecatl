@@ -7,7 +7,7 @@ import (
 
 // Tool names are kept here for compatibility with root composition callers.
 const (
-	RememberToolName      = "Remember"
+	RememberToolName      = memorytools.RememberToolName
 	RecallToolName        = "Recall"
 	SearchMemoryToolName  = "SearchMemory"
 	InspectMemoryToolName = "InspectMemory"

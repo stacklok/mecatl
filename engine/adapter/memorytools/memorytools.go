@@ -14,6 +14,10 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 )
 
+// RememberToolName is the registered name of the project-scoped Remember tool.
+// Hosts probe a catalog for it to know whether project memory is wired.
+const RememberToolName = "Remember"
+
 const (
 	maxOutputBytes   = 25_000
 	maxPrefixMatches = 32
@@ -35,7 +39,7 @@ func namesFor(scope Scope) names {
 	if scope == ScopeUser {
 		return names{"RememberUser", "RecallUser", "SearchUserModel", "InspectUserMemory", "ForgetUserMemory", "UndoUserMemory", "user/"}
 	}
-	return names{"Remember", "Recall", "SearchMemory", "InspectMemory", "ForgetMemory", "UndoMemory", ""}
+	return names{RememberToolName, "Recall", "SearchMemory", "InspectMemory", "ForgetMemory", "UndoMemory", ""}
 }
 
 // Tools returns the six memory tools for scope.
