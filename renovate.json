@@ -27,7 +27,7 @@
   },
   "prConcurrentLimit": 10,
   "prHourlyLimit": 2,
-  "postUpdateOptions": ["gomodTidyAll", "gomodUpdateImportPaths"],
+  "postUpdateOptions": ["gomodUpdateImportPaths"],
   "packageRules": [
     {
       "description": "Unlike ignorePaths, matchFileNames supports negative patterns: keep other examples disabled while updating the released Slack bot image",
@@ -40,6 +40,7 @@
     {
       "description": "In-repo Go modules resolve through go.work and replace directives; their published version floors and the Helm chart's own image tag are bumped deliberately by the release process",
       "matchPackageNames": [
+        "github.com/stacklok/mecatl",
         "github.com/stacklok/mecatl/**",
         "ghcr.io/stacklok/mecatl/**"
       ],
