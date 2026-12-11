@@ -8,7 +8,7 @@
                ┃     default  (inherit server/alias)                                ┃
                ┃     auto     (pin provider default)                                ┃
                ┃     low                                                            ┃
-               ┃   ● medium                                                         ┃
+               ┃   ● medium  (server/alias)                                         ┃
                ┃  ▶  high                                                           ┃
                ┃     xhigh                                                          ┃
                ┃     max                                                            ┃

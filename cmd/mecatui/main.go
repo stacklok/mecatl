@@ -1880,6 +1880,10 @@ func (s *sessionAdapter) CreateSessionWithCarryover(ctx context.Context, sourceS
 	return s.cl.CreateSessionWithCarryover(ctx, sel, sourceSessionID)
 }
 
+func (s *sessionAdapter) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	return s.cl.ResetModelWithCarryover(ctx, sourceSessionID, reasoningEffort, resetEffort)
+}
+
 func (s *sessionAdapter) ClearSession(ctx context.Context, sourceID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error) {
 	return s.cl.ClearSession(ctx, sourceID, selector)
 }

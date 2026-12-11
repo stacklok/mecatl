@@ -18,6 +18,13 @@ type effortResetForker interface {
 	ForkSessionResetEffort(ctx context.Context, srcID string) (string, error)
 }
 
+// modelResetCarryover is an optional extension of SessionCreator implemented by
+// clients that can fork a session while explicitly resetting its inherited
+// provider/model override (and optionally clearing its reasoning effort).
+type modelResetCarryover interface {
+	ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error)
+}
+
 // models.go owns /models installation plus model-selection restart and persistence
 // effects. The dynamic picker state and rendering live in models_surface.go; durable
 // catalog state lives in models_catalog.go.
@@ -82,33 +89,41 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 }
 
 // resetModelToDefault clears the session's explicit provider/model override and
-// workspace selection back to the server default while preserving any explicit
-// client effort override. On a server with session_model_switch and
+// workspace selection back to the server default. For a session created or
+// switched by this client run it preserves any explicit client effort override;
+// for a resumed/adopted session (whose effort may differ from the workspace's
+// saved preference) it resets both model and effort together so server state
+// and persisted state never drift. On a server with session_model_switch and
 // session_model_reset it attempts SetModel in place and falls back to
-// ForkSession(reset_model) when resetting crosses providers or hits an
+// ResetModelWithCarryover when resetting crosses providers or hits an
 // agent-bound session. Older servers without session_model_reset restart onto a
 // fresh session with the zero model selector.
 func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
-	sel := client.ModelSelection{ReasoningEffort: m.createModelSelection.ReasoningEffort}
+	resetEffort := m.sessionSelectionAdopted
+	sel := client.ModelSelection{}
+	if !resetEffort {
+		sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
+	}
 	noteFor := func(suffix string) string {
-		note := "reset to server default — " + suffix
-		if !m.modelCatalog.globalDefault.IsZero() {
-			note += " (global default still set; " + firstKey(m.keys.SetGlobalDefault, "ctrl+g") + " on Server default to clear)"
-		}
-		return note
+		return "reset to server default — " + suffix
 	}
 	if m.sessionID != "" {
 		if m.caps.SessionModelSwitch && m.caps.SessionModelReset && m.deps.Session != nil {
-			return m.switchInPlace(sel, client.ModelChange{ResetModel: true}, "server default",
-				"resetting to server default…", noteFor("same session"), false, true,
+			change := client.ModelChange{ResetModel: true}
+			if resetEffort {
+				empty := ""
+				change.ReasoningEffort = &empty
+			}
+			return m.switchInPlace(sel, change, serverDefaultLabel,
+				"resetting to server default…", noteFor("same session"), resetEffort, true,
 				func(m Model) (tea.Model, tea.Cmd, bool) {
 					m.pendingModelSwitchNote = noteFor("conversation kept")
-					return m.restartOnModelWithCarryover(sel)
+					return m.resetModelWithCarryover(sel, resetEffort)
 				})
 		}
 		if m.caps.SessionModelReset {
 			m.pendingModelSwitchNote = noteFor("conversation kept")
-			return m.restartOnModelWithCarryover(sel)
+			return m.resetModelWithCarryover(sel, resetEffort)
 		}
 		m.pendingModelSwitchNote = noteFor("new session")
 		return m.restartOnModel(sel)
@@ -214,9 +229,10 @@ func (m Model) restartOnModel(sel client.ModelSelection) (tea.Model, tea.Cmd, bo
 	m.modelCatalog.active = sel
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
+	m.sessionSelectionAdopted = false
 	if sel.ProviderID == "" && sel.ModelID == "" {
 		m.deps.WorkspaceDefault = client.ModelSelection{}
-		m.deps.WorkspaceDefaultSet = false
+		m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 	}
 	// Suppress the first-run welcome splash for the rest of the run (resetSession
 	// empties the conversation; without this the restart's empty-idle frame re-fires
@@ -279,9 +295,10 @@ func (m Model) restartOnModelWithCarryover(sel client.ModelSelection) (tea.Model
 	m.modelCatalog.active = sel
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
+	m.sessionSelectionAdopted = false
 	if sel.ProviderID == "" && sel.ModelID == "" {
 		m.deps.WorkspaceDefault = client.ModelSelection{}
-		m.deps.WorkspaceDefaultSet = false
+		m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 	}
 	m.restartedThisRun = true
 	m.restartFailed = false
@@ -291,6 +308,29 @@ func (m Model) restartOnModelWithCarryover(sel client.ModelSelection) (tea.Model
 	m.statusMsg = "switching model — adopting server transcript…"
 	m.refreshView()
 	return m, tea.Batch(m.carryoverCmd(oldID, sel, m.modelSwitchRequestToken), m.saveSelectionCmd(sel), m.sp.Tick), true
+}
+
+// resetModelWithCarryover forks the bound session with an explicit server-side
+// reset_model flag (and optional reset_reasoning_effort) while keeping the
+// conversation transcript.
+func (m Model) resetModelWithCarryover(sel client.ModelSelection, resetEffort bool) (tea.Model, tea.Cmd, bool) {
+	m = m.endRun("")
+
+	oldID := m.sessionID
+	m.modelCatalog.active = sel
+	m.createModelSelection = sel
+	m.pickedThisSession = sel
+	m.sessionSelectionAdopted = false
+	m.deps.WorkspaceDefault = client.ModelSelection{}
+	m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
+	m.restartedThisRun = true
+	m.restartFailed = false
+	m.modelSwitchRequestToken++
+	m.disarmLiveFeed()
+	m.phase = phaseConnecting
+	m.statusMsg = "resetting to server default — adopting server transcript…"
+	m.refreshView()
+	return m, tea.Batch(m.carryoverCmdWithReset(oldID, sel, m.modelSwitchRequestToken, true, resetEffort), m.saveSelectionCmd(sel), m.sp.Tick), true
 }
 
 type modelSwitchReadyMsg struct {
@@ -322,13 +362,33 @@ type effortHandoffFailedMsg struct {
 	err      error
 }
 
-// and validated. The transcript is the server's post-carryover truth (including
-// cross-provider provider-state stripping), not the old local projection.
+// carryoverCmd forks sourceSessionID with explicit model overrides and loads the
+// authoritative target transcript.
 func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint64) tea.Cmd {
+	return m.carryoverCmdWithReset(oldID, sel, token, false, false)
+}
+
+// carryoverCmdWithReset forks sourceSessionID (optionally resetting model/effort
+// overrides) and validates the target's authoritative transcript.
+func (m Model) carryoverCmdWithReset(oldID string, sel client.ModelSelection, token uint64, resetModel, resetEffort bool) tea.Cmd {
 	deps := m.deps
 	mode := m.desiredMode()
 	return func() tea.Msg {
-		id, caps, resolved, err := deps.Session.CreateSessionWithCarryover(deps.Ctx, oldID, sel)
+		var (
+			id       string
+			caps     client.Capabilities
+			resolved client.ResolvedModel
+			err      error
+		)
+		if resetModel {
+			if resetter, ok := deps.Session.(modelResetCarryover); ok {
+				id, caps, resolved, err = resetter.ResetModelWithCarryover(deps.Ctx, oldID, sel.ReasoningEffort, resetEffort)
+			} else {
+				err = errors.New("session client does not support resetting model on fork")
+			}
+		} else {
+			id, caps, resolved, err = deps.Session.CreateSessionWithCarryover(deps.Ctx, oldID, sel)
+		}
 		if err != nil {
 			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: modelSelLabel(sel), err: err}
 		}
@@ -395,10 +455,11 @@ func (m Model) forkOrClearEffort(sel client.ModelSelection) (tea.Model, tea.Cmd,
 		// the active session.
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
+		m.sessionSelectionAdopted = false
 		if sel.IsZero() {
 			m.pickedThisSession = client.ModelSelection{}
 			m.deps.WorkspaceDefault = client.ModelSelection{}
-			m.deps.WorkspaceDefaultSet = false
+			m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 		}
 		m.statusMsg = m.deps.Theme.Style("warning").Render(
 			"saved effort override cleared for new sessions (server cannot clear effort on an active session)")
@@ -421,9 +482,10 @@ func (m Model) forkOnEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 	m.modelCatalog.active = sel
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
+	m.sessionSelectionAdopted = false
 	if sel.IsZero() {
 		m.deps.WorkspaceDefault = client.ModelSelection{}
-		m.deps.WorkspaceDefaultSet = false
+		m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 	}
 	// Suppress the first-run welcome splash for the rest of the run — the fork keeps
 	// the transcript, but a fork at turn 0 (empty conversation) would otherwise

@@ -124,7 +124,7 @@ func (s *modelsState) selectModel() bool {
 		return false
 	}
 	if s.isDefaultChosen() {
-		s.intent = modelsSelectIntent{selection: client.ModelSelection{}, label: "server default"}
+		s.intent = modelsSelectIntent{selection: client.ModelSelection{}, label: serverDefaultLabel}
 		return true
 	}
 	chosen, _ := s.chosen()
@@ -171,7 +171,7 @@ func (s *modelsState) modalMaxOuterWidth() int {
 	for _, line := range append(prefix, suffix...) {
 		width = max(width, ansi.StringWidth(terminaltext.ExpandTabs(line, terminaltext.DefaultTabWidth)))
 	}
-	if len(s.catalog.models) > 0 {
+	if len(s.catalog.models) > 0 || !s.catalog.active.IsZero() || !s.catalog.globalDefault.IsZero() {
 		width = max(width, 4+ansi.StringWidth(serverDefaultRowText))
 	}
 	for _, model := range s.catalog.models {
@@ -375,7 +375,8 @@ func (s *modelsState) listControl() *bounded.List {
 func (s *modelsState) syncFilter() {
 	s.hitItems, s.hitControls = nil, nil
 	s.filtered = filterModels(s.catalog.models, s.filter.Value())
-	s.includeDefault = len(s.catalog.models) > 0 && serverDefaultMatchesFilter(s.filter.Value())
+	hasAnyOverride := !s.catalog.active.IsZero() || !s.catalog.globalDefault.IsZero()
+	s.includeDefault = (len(s.catalog.models) > 0 || hasAnyOverride) && serverDefaultMatchesFilter(s.filter.Value())
 	list := s.listControl()
 	list.SetItems(modelsBoundedItems(s.catalog, s.filtered, s.includeDefault))
 	if s.rowCount() > 0 && list.CursorID() == "" {
@@ -523,7 +524,7 @@ func modelsPrefix(picker modelsState, prov string) (prefix []string) {
 			picker.deps.theme.Style("muted").Render(modelsErrorHint),
 		)
 	}
-	if len(picker.catalog.models) == 0 {
+	if len(picker.catalog.models) == 0 && !picker.includeDefault {
 		for _, line := range strings.Split(terminaltext.Sanitize(modelsEmptyCopy(picker.deps.caps, picker.catalog.statuses)), "\n") {
 			prefix = append(prefix, picker.deps.theme.Style("muted").Render(line))
 		}

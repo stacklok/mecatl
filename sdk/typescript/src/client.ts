@@ -187,15 +187,19 @@ export interface ForkSessionOptions {
   /** Requested reasoning-effort tier for the forked session. */
   reasoningEffort?: string;
   /**
-   * Clear inherited provider/model overrides back to the server default. Requires
-   * `ServerFeature.SessionModelReset`; otherwise the call throws
-   * `UnsupportedFeatureError`.
+   * Clear inherited provider/model overrides back to the server default.
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
    */
   resetModel?: boolean;
   /**
    * Clear inherited reasoning-effort override back to unset (server/alias default).
-   * Requires `ServerFeature.SessionModelReset`; otherwise the call throws
-   * `UnsupportedFeatureError`.
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
    */
   resetReasoningEffort?: boolean;
   /** Human-readable title for the forked session. */
@@ -209,9 +213,10 @@ export interface SetModelOptions {
   /**
    * New model on the session's own provider, or `""` to reset the explicit
    * provider/model override back to the server's configured default on the same
-   * provider (advertised by `ServerFeature.SessionModelReset`). A provider
-   * change is not supported here: fork the session with `client.sessions.fork`
-   * instead.
+   * provider. Resetting in place with `""` requires both
+   * `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`.
+   * A provider change is not supported here: fork the session with
+   * `client.sessions.fork` instead.
    */
   modelId?: string;
   /**

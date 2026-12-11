@@ -84,13 +84,14 @@ type effortChoices struct {
 
 // effortState owns the picker for one open lifetime; session effects stay on Model.
 type effortState struct {
-	deps       surfaceDeps
-	list       bounded.List
-	choices    effortChoices
-	intent     surfaceIntent
-	compact    bool   // view cache: refreshed from every Render offer
-	offer      [2]int // view cache: last Render geometry, for selection reveal on resize
-	hitTargets map[HitID]effortHit
+	deps          surfaceDeps
+	list          bounded.List
+	choices       effortChoices
+	inheritedTier string // non-empty when the effective concrete tier comes from server/alias config rather than a session override
+	intent        surfaceIntent
+	compact       bool   // view cache: refreshed from every Render offer
+	offer         [2]int // view cache: last Render geometry, for selection reveal on resize
+	hitTargets    map[HitID]effortHit
 }
 
 type effortHit struct {
@@ -113,6 +114,9 @@ func (s *effortState) modalMaxOuterWidth() int {
 	width := ansi.StringWidth("Reasoning effort")
 	for _, tier := range s.choices.tiers {
 		width = max(width, effortRowGutterWidth+ansi.StringWidth(effortRowText(tier)))
+	}
+	if s.inheritedTier != "" {
+		width = max(width, effortRowGutterWidth+ansi.StringWidth(s.inheritedTier+"  (server/alias)"))
 	}
 	for _, line := range s.footerLines(effortMaxOuterWidth - frame) {
 		width = max(width, ansi.StringWidth(line))
@@ -197,13 +201,15 @@ func effortLabel(value string) string {
 }
 
 // currentEffortTier returns the picker row ID to mark as current: the server's
-// effective concrete tier when non-empty, "auto" when the client explicitly
-// pinned provider default, and "default" otherwise.
+// effective concrete tier when non-empty, "auto" when this client explicitly
+// pinned provider default (ignored while the bound session is a resumed session
+// whose overrides did not come from m.createModelSelection), and "default"
+// otherwise.
 func (m Model) currentEffortTier() string {
 	if m.resolvedSessionModel.ReasoningEffort != "" {
 		return effortLabel(m.resolvedSessionModel.ReasoningEffort)
 	}
-	if m.createModelSelection.ReasoningEffort == effortAuto {
+	if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
 		return effortAuto
 	}
 	return effortDefault
@@ -247,9 +253,17 @@ func (m Model) fillEffortChoices(s *effortState) {
 	cursor := s.list.CursorID()
 	s.choices = m.effortChoicesFor()
 	current := m.currentEffortTier()
+	s.inheritedTier = ""
+	if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == "" && m.resolvedSessionModel.ReasoningEffort != "" {
+		s.inheritedTier = current
+	}
 	items := make([]bounded.ListItem, len(s.choices.tiers))
 	for i, tier := range s.choices.tiers {
-		items[i] = bounded.ListItem{ID: tier, Text: effortRowText(tier)}
+		text := effortRowText(tier)
+		if tier == s.inheritedTier && tier != effortDefault && tier != effortAuto {
+			text = tier + "  (server/alias)"
+		}
+		items[i] = bounded.ListItem{ID: tier, Text: text}
 		if tier == current {
 			items[i].StatusCells[0] = "●"
 		}

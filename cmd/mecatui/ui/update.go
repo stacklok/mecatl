@@ -763,25 +763,27 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.phase = phaseIdle
 		// An ordinary /models pick sends no effort, so the server keeps the session's
-		// current one. Preserve an explicit client override (or the post-switch
-		// snapshot's effort when resuming a session with one), but NEVER overwrite
-		// an explicit /effort clear or a model-default reset (whose snapshot may
-		// carry an inherited models.default alias effort).
+		// current one. Prefer the server's post-switch snapshot first so a resumed
+		// session's real effort outranks stale workspace state, falling back to an
+		// explicit "auto" override only on a session whose selection belongs to this
+		// run. Never overwrite an explicit /effort clear or a model-default reset
+		// (whose snapshot may carry an inherited models.default alias effort).
 		sel := msg.sel
 		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
-			if m.createModelSelection.ReasoningEffort != "" {
-				sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
-			} else {
-				sel.ReasoningEffort = msg.snapshot.ResolvedModel.RequestedReasoningEffort
+			if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
+				sel.ReasoningEffort = snapEffort
+			} else if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
+				sel.ReasoningEffort = effortAuto
 			}
 		}
 		m.resolvedEpoch++
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
 		m.pickedThisSession = sel
+		m.sessionSelectionAdopted = false
 		if msg.resetModel || sel.IsZero() {
 			m.deps.WorkspaceDefault = client.ModelSelection{}
-			m.deps.WorkspaceDefaultSet = false
+			m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
 		}
 		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {

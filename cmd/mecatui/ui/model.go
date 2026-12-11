@@ -587,6 +587,12 @@ type Model struct {
 	// freshSessionBinding is true only for a session created by this UI's initial
 	// create flow or /clear successor, never for adopted, resumed, or handoff bindings.
 	freshSessionBinding bool
+	// sessionSelectionAdopted is true while the bound session was resumed or
+	// continued from a stored session rather than created or switched by this
+	// client run. While true, m.createModelSelection reflects the workspace's
+	// saved preference rather than the resumed session's own overrides, so
+	// /effort and /models never project stale workspace overrides onto it.
+	sessionSelectionAdopted bool
 	// Cleanup job handles outlive the Sessions overlay. Reopening uses them only
 	// to refetch server-owned durable progress; the UI owns no job state.
 	maintenanceCleanupJobID string
@@ -1212,6 +1218,7 @@ func New(deps Deps) Model {
 		}
 		m.conv = conversationFromTranscript(resume.Transcript.Messages)
 		m.startupAdopted = true
+		m.sessionSelectionAdopted = true
 		m.restartedThisRun = true
 		m.statusMsg = "continuing chat " + terminaltext.Sanitize(resume.Row.Title) + " — type to add a turn"
 		if resume.Pending != nil {

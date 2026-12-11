@@ -100,8 +100,8 @@ func TestModelsResetToServerDefaultCrossProviderFallsBackToFork(t *testing.T) {
 	if len(conv.setModelCalls) != 1 || !conv.setModelCalls[0].change.ResetModel {
 		t.Fatalf("SetModel calls = %+v, want one ResetModel attempt before fork fallback", conv.setModelCalls)
 	}
-	if conv.carryoverCalls() != 1 || m.sessionID != "sess-test-0002" {
-		t.Fatalf("carryovers=%d session=%q, want 1 carryover to sess-test-0002", conv.carryoverCalls(), m.sessionID)
+	if conv.resetModelCarryover != 1 || conv.carryoverCalls() != 1 || m.sessionID != "sess-test-0002" {
+		t.Fatalf("resetModelCarryover=%d carryovers=%d session=%q, want 1/1/sess-test-0002", conv.resetModelCarryover, conv.carryoverCalls(), m.sessionID)
 	}
 	if !conv.createdSel.IsZero() || !m.createModelSelection.IsZero() {
 		t.Fatalf("carryover sel=%+v createModelSelection=%+v, want zero", conv.createdSel, m.createModelSelection)
@@ -304,5 +304,116 @@ func TestEffortSelectionFollowsSessionProviderOnMismatch(t *testing.T) {
 	want = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
 	if got != want {
 		t.Fatalf("selection on the same provider = %+v, want the pick kept: %+v", got, want)
+	}
+}
+
+// TestResumedSessionModelSwitchPrefersSnapshotEffortOverStaleWorkspace proves
+// that after resuming a session running at "high" while the workspace has "low"
+// saved, an in-place /models switch saves "high" (from the server snapshot)
+// rather than overwriting it with the stale workspace effort "low".
+func TestResumedSessionModelSwitchPrefersSnapshotEffortOverStaleWorkspace(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high",
+	}
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high", RequestedReasoningEffort: "high", ContextWindow: 128000,
+	}
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	m = feedCmd(t, mm.(Model), cmd)
+
+	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}
+	if m.createModelSelection != want || store.lastSel != want {
+		t.Fatalf("selection = %+v / saved %+v, want %+v (server snapshot effort beats stale workspace effort)", m.createModelSelection, store.lastSel, want)
+	}
+	if m.sessionSelectionAdopted {
+		t.Fatal("sessionSelectionAdopted should clear after an explicit model switch")
+	}
+}
+
+// TestResumedSessionResetClearsBothModelAndEffort proves that resetting a
+// resumed session via "Server default" sends both ResetModel and empty effort
+// so server state and persisted state stay aligned instead of drifting on stale
+// workspace effort.
+func TestResumedSessionResetClearsBothModelAndEffort(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"})
+	m.sessionSelectionAdopted = true
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium", RequestedReasoningEffort: "medium",
+	}
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 1 {
+		t.Fatalf("SetModel calls = %+v, want 1", conv.setModelCalls)
+	}
+	ch := conv.setModelCalls[0].change
+	if !ch.ResetModel || ch.ReasoningEffort == nil || *ch.ReasoningEffort != "" {
+		t.Fatalf("SetModel change on resumed reset = %+v, want ResetModel=true and ReasoningEffort=\"\"", ch)
+	}
+	if !m.createModelSelection.IsZero() || !store.lastSel.IsZero() {
+		t.Fatalf("selection=%+v saved=%+v, want zero", m.createModelSelection, store.lastSel)
+	}
+}
+
+// TestResumedSessionEffortMarkerIgnoresStaleWorkspaceAuto proves that on a
+// resumed session with unset effort, /effort does not falsely mark "auto" just
+// because the workspace's saved createModelSelection had "auto".
+func TestResumedSessionEffortMarkerIgnoresStaleWorkspaceAuto(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{ReasoningEffort: effortAuto})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
+
+	mm, _ := m.runEffort()
+	m = mm.(Model)
+	if got := m.modal.(*effortState).list.CursorID(); got != effortDefault {
+		t.Fatalf("resumed session /effort cursor = %q, want %q (not stale workspace auto)", got, effortDefault)
+	}
+}
+
+// TestEffortShowsInheritedServerAliasHint proves /effort visually distinguishes
+// a concrete tier inherited from server/alias config from a pinned override.
+func TestEffortShowsInheritedServerAliasHint(t *testing.T) {
+	// Inherited: no client effort override, server resolved "medium".
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{})
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium"}
+	mm, _ := m.runEffort()
+	if out := stripANSIstr(mm.(Model).View().Content); !strings.Contains(out, "medium  (server/alias)") {
+		t.Fatalf("inherited tier should show (server/alias) hint:\n%s", out)
+	}
+
+	// Pinned: client explicitly selected "medium".
+	m2 := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{ReasoningEffort: "medium"})
+	m2.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium"}
+	mm2, _ := m2.runEffort()
+	if out := stripANSIstr(mm2.(Model).View().Content); strings.Contains(out, "medium  (server/alias)") {
+		t.Fatalf("pinned tier must not show (server/alias) hint:\n%s", out)
+	}
+}
+
+// TestModelsShowsServerDefaultRowWhenCatalogEmptyButOverrideExists proves that
+// when providers list zero models, a user with a persisted workspace or global
+// override still gets the Server default row so they can clear it.
+func TestModelsShowsServerDefaultRowWhenCatalogEmptyButOverrideExists(t *testing.T) {
+	empty := &fakeModels{models: nil}
+	m := newModelsModel(t, empty, &fakeStore{}, resetCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"})
+	mm, cmd := m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	// Also test with a global default when active was reconciled away.
+	m.modelCatalog.globalDefault = client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+	m.closeModal()
+	mm, cmd = m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+
+	s := modelsSurface(t, m)
+	if !s.includeDefault || !s.isDefaultChosen() {
+		t.Fatalf("Server default row should be available to clear stale global default on empty catalog: includeDefault=%v", s.includeDefault)
 	}
 }

@@ -632,31 +632,53 @@ func TestSelectionStoreClearWorkspaceAndGlobalDefault(t *testing.T) {
 		t.Fatalf("SaveGlobalDefault: %v", err)
 	}
 
-	// Clear wsA: LoadWorkspace returns false, Load falls back to global default, wsB stays intact.
+	// Clear wsA while global default is set: wsA keeps an explicit empty workspace
+	// entry so subsequent launches in wsA stay on the server default instead of
+	// silently switching to the global default; unseen workspaces still inherit def,
+	// and wsB stays intact.
 	if err := store.Save(wsA, client.ModelSelection{}); err != nil {
 		t.Fatalf("Save(wsA, zero): %v", err)
 	}
-	if got, ok := store.LoadWorkspace(wsA); ok || !got.IsZero() {
-		t.Fatalf("LoadWorkspace(wsA) after clear = (%+v, %v), want (zero, false)", got, ok)
+	if got, ok := store.LoadWorkspace(wsA); !ok || !got.IsZero() {
+		t.Fatalf("LoadWorkspace(wsA) after reset with global default = (%+v, %v), want (zero, true)", got, ok)
 	}
-	if got := store.Load(wsA); got != def {
-		t.Fatalf("Load(wsA) after workspace clear = %+v, want fallback to global default %+v", got, def)
+	if got := store.Load(wsA); !got.IsZero() {
+		t.Fatalf("Load(wsA) after reset with global default = %+v, want zero (server default, not global default)", got)
+	}
+	wsUnseen := t.TempDir()
+	if got := store.Load(wsUnseen); got != def {
+		t.Fatalf("Load(wsUnseen) = %+v, want global default %+v", got, def)
 	}
 	if got, ok := store.LoadWorkspace(wsB); !ok || got != selB {
 		t.Fatalf("LoadWorkspace(wsB) = (%+v, %v), want (%+v, true)", got, ok, selB)
 	}
 
-	// Clear global default: LoadGlobalDefault returns zero, Load(wsA) returns zero (server default), wsB stays intact.
+	// Clear global default: LoadGlobalDefault returns zero, redundant empty wsA
+	// override is pruned, unseen workspaces revert to server default, wsB stays intact.
 	if err := store.SaveGlobalDefault(client.ModelSelection{}); err != nil {
 		t.Fatalf("SaveGlobalDefault(zero): %v", err)
 	}
 	if got := store.LoadGlobalDefault(); !got.IsZero() {
 		t.Fatalf("LoadGlobalDefault after clear = %+v, want zero", got)
 	}
+	if got, ok := store.LoadWorkspace(wsA); ok || !got.IsZero() {
+		t.Fatalf("LoadWorkspace(wsA) after global clear = (%+v, %v), want (zero, false) (redundant empty pruned)", got, ok)
+	}
 	if got := store.Load(wsA); !got.IsZero() {
 		t.Fatalf("Load(wsA) after global clear = %+v, want zero (server default)", got)
 	}
+	if got := store.Load(wsUnseen); !got.IsZero() {
+		t.Fatalf("Load(wsUnseen) after global clear = %+v, want zero (server default)", got)
+	}
 	if got, ok := store.LoadWorkspace(wsB); !ok || got != selB {
 		t.Fatalf("LoadWorkspace(wsB) after global clear = (%+v, %v), want (%+v, true)", got, ok, selB)
+	}
+
+	// Clear wsB with no global default set: wsB entry is deleted cleanly.
+	if err := store.Save(wsB, client.ModelSelection{}); err != nil {
+		t.Fatalf("Save(wsB, zero): %v", err)
+	}
+	if got, ok := store.LoadWorkspace(wsB); ok || !got.IsZero() {
+		t.Fatalf("LoadWorkspace(wsB) after clear with no global default = (%+v, %v), want (zero, false)", got, ok)
 	}
 }

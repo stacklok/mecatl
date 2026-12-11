@@ -194,6 +194,8 @@ type fakeConv struct {
 	carryoverFrom        string
 	carryoverCount       int
 	carryoverIDs         []string
+	resetModelCarryover  int
+	resetEffortCarryover int
 	forkResetEffortCount int
 	// recreated, when non-nil, is closed on the SECOND CreateSession (the restart-now
 	// handoff's re-create) — the deterministic signal a teatest sequences the model
@@ -492,6 +494,22 @@ func (c *fakeConv) ClearSession(ctx context.Context, sourceID string, selector *
 		placement.Label = "selected worktree"
 	}
 	return id, client.SessionSnapshot{Mode: c.mode, Placement: placement, ResolvedModel: resolved, Capabilities: caps}, nil
+}
+
+// ResetModelWithCarryover records an explicit fork-based reset of provider/model
+// (and optionally reasoning effort).
+func (c *fakeConv) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	c.mu.Lock()
+	c.resetModelCarryover++
+	if resetEffort {
+		c.resetEffortCarryover++
+	}
+	c.mu.Unlock()
+	sel := client.ModelSelection{}
+	if !resetEffort {
+		sel.ReasoningEffort = reasoningEffort
+	}
+	return c.CreateSessionWithCarryover(ctx, sourceSessionID, sel)
 }
 
 // carryoverCalls returns how many times CreateSessionWithCarryover was invoked

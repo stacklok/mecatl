@@ -2223,7 +2223,7 @@ reasoningEffort?: string;
 
 <Heading as="h4" id="api-forksessionoptions-resetmodel-propertysignature"><code>ForkSessionOptions.resetModel</code></Heading>
 
-Clear inherited provider/model overrides back to the server default.
+Clear inherited provider/model overrides back to the server default. Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws `UnsupportedFeatureError` rather than letting an older gRPC server silently drop the field (or an older HTTP server reject it with `400`).
 
 ```ts
 resetModel?: boolean;
@@ -2231,7 +2231,7 @@ resetModel?: boolean;
 
 <Heading as="h4" id="api-forksessionoptions-resetreasoningeffort-propertysignature"><code>ForkSessionOptions.resetReasoningEffort</code></Heading>
 
-Clear inherited reasoning-effort override back to unset (server/alias default).
+Clear inherited reasoning-effort override back to unset (server/alias default). Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws `UnsupportedFeatureError` rather than letting an older gRPC server silently drop the field (or an older HTTP server reject it with `400`).
 
 ```ts
 resetReasoningEffort?: boolean;
@@ -5787,7 +5787,7 @@ export interface SetModelOptions
 
 <Heading as="h4" id="api-setmodeloptions-modelid-propertysignature"><code>SetModelOptions.modelId</code></Heading>
 
-New model on the session's own provider, or `""` to reset the explicit provider/model override back to the server's configured default on the same provider (advertised by `ServerFeature.SessionModelReset`). A provider change is not supported here: fork the session with `client.sessions.fork` instead.
+New model on the session's own provider, or `""` to reset the explicit provider/model override back to the server's configured default on the same provider. Resetting in place with `""` requires both `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`. A provider change is not supported here: fork the session with `client.sessions.fork` instead.
 
 ```ts
 modelId?: string;

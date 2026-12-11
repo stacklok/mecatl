@@ -571,17 +571,40 @@ func isUpperHex(b byte) bool {
 
 // CreateSessionWithCarryover forks sourceSessionID with model overrides. Server
 // inheritance supplies placement, mode, limits, and any omitted model fields.
-// When both ProviderID and ModelID are empty, ResetModel is set so the fork
-// clears any inherited model override back to the server default.
 func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelection, sourceSessionID string) (string, Capabilities, ResolvedModel, error) {
 	if sourceSessionID == "" {
 		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: source session ID is required")
 	}
-	req := &mecatlv1.ForkSessionRequest{
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), &mecatlv1.ForkSessionRequest{
 		SourceSessionId: sourceSessionID, ProviderId: sel.ProviderID, ModelId: sel.ModelID, ReasoningEffort: sel.ReasoningEffort,
+	})
+	if err != nil {
+		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: %w", err)
 	}
-	if sel.ProviderID == "" && sel.ModelID == "" {
-		req.ResetModel = true
+	c.noteOpened(resp.GetSessionId())
+	snapshot, err := c.GetSession(ctx, resp.GetSessionId())
+	if err != nil {
+		return "", Capabilities{}, ResolvedModel{}, err
+	}
+	return resp.GetSessionId(), snapshot.Capabilities, snapshot.ResolvedModel, nil
+}
+
+// ResetModelWithCarryover forks sourceSessionID while explicitly resetting the
+// inherited provider/model override back to the server default (reset_model:
+// true). When resetEffort is true, it also clears any inherited reasoning
+// effort override (reset_reasoning_effort: true); otherwise a non-empty
+// reasoningEffort overrides the effort on the successor.
+func (c *Client) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, Capabilities, ResolvedModel, error) {
+	if sourceSessionID == "" {
+		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: source session ID is required")
+	}
+	req := &mecatlv1.ForkSessionRequest{
+		SourceSessionId:      sourceSessionID,
+		ResetModel:           true,
+		ResetReasoningEffort: resetEffort,
+	}
+	if !resetEffort {
+		req.ReasoningEffort = reasoningEffort
 	}
 	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), req)
 	if err != nil {

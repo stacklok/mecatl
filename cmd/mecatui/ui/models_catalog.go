@@ -169,6 +169,8 @@ func (m Model) modelProvenanceLine() string {
 	return line
 }
 
+const serverDefaultLabel = "server default"
+
 // modelProvenance returns the best-effort provenance word for an effective model.
 func (m Model) modelProvenance(eff client.ModelSelection) string {
 	switch {
@@ -178,12 +180,14 @@ func (m Model) modelProvenance(eff client.ModelSelection) string {
 		return "--model flag"
 	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault == eff:
 		return "workspace default"
+	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault.IsZero():
+		return serverDefaultLabel
 	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault == eff:
 		return "global default"
 	case statusAutoSelected(m.modelCatalog.statuses, eff.ProviderID):
 		return "auto-selected"
 	default:
-		return "server default"
+		return serverDefaultLabel
 	}
 }
 
