@@ -500822,6 +500822,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797003702647,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97b96074c7079eef2e9bb0e4a7bdcbd91ec5b2ba",
+          "message": "fix(server): make delete remove the event log (#3204)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T16:33:21+01:00",
+          "tree_id": "c0bbc5930a1d04fa92edf18725f1d23aab42823f",
+          "url": "https://github.com/stacklok/mecatl/commit/97b96074c7079eef2e9bb0e4a7bdcbd91ec5b2ba"
+        },
+        "date": 1797004478501,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13178,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12889,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -651226,6 +651265,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797004474058,
+  "lastUpdate": 1797004479472,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
