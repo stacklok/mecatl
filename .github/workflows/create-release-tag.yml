@@ -177,6 +177,15 @@ jobs:
           echo "should_tag=true" >> "$GITHUB_OUTPUT"
           echo "Verified: ${TAG} will be created at ${SHA}"
 
+      # For Go the pushed tag is the release: the module proxy can serve it as soon as it
+      # exists, so a root tag whose go.mod pins a sibling at v0.0.0 (or at a version with no
+      # nested tag) would already be out when release.yml's guard rejects it. Check before
+      # tagging; release.yml repeats the check on the tagged commit. The clone above has every
+      # tag and origin/main, and the script reads only the tip go.mod.
+      - name: Require published sibling module versions before tagging
+        if: steps.decide.outputs.should_tag == 'true'
+        run: sh .github/scripts/check-release-sibling-pins.sh
+
       # Revalidate the merged release commit immediately before tagging: a
       # checked-in base pin can change between PR dispatch and human merge.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

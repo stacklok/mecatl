@@ -43,8 +43,9 @@ a nested module with its own `go.mod` and its own tags, covered by the
 
 Root `v*` tags do not publish either module, and their versions are independent of
 root and engine releases. A root release can only be cut once its `go.mod` pins a
-tagged `contracts` version: the release workflow fails a root tag whose `go.mod`
-requires any Mecatl module at `v0.0.0` or at a version without its nested tag.
+tagged `contracts` version: the tag workflow refuses to create a root tag whose
+`go.mod` requires any Mecatl module at `v0.0.0` or at a version without its nested
+tag, and the release workflow checks the tagged commit again.
 
 The generated packages are `github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1`
 and its siblings; `v1` there names the protobuf package, not the Go module's major

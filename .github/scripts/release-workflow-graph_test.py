@@ -110,6 +110,11 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     release_tag = release_tag_path.read_text(encoding="utf-8")
     assert "timeout-minutes: 10" in release_tag
     assert release_tag.index("name: Decide whether to tag") < release_tag.index("name: Validate execution base images before tagging") < release_tag.index("name: Mint the release app token")
+    # The Go tag is the release, so the sibling-pin check must run before the tag exists.
+    assert release_tag.index("name: Decide whether to tag") < release_tag.index(
+        "name: Require published sibling module versions before tagging"
+    ) < release_tag.index("name: Create and push the tag")
+    assert "if: steps.decide.outputs.should_tag == 'true'\n        run: sh .github/scripts/check-release-sibling-pins.sh" in release_tag
     assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + validator in release_tag
     assert "Build execution images before tagging" not in release_tag
     assert 'docker buildx build --platform linux/amd64,linux/arm64 --file "$dockerfile" --output=type=cacheonly .' not in release_tag
