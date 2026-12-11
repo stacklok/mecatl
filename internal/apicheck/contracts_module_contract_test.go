@@ -119,9 +119,13 @@ func TestContractPackagesBelongToTheirModules(t *testing.T) {
 	slices.Sort(patterns)
 
 	cmd := checkoutGoCommand(repo, repo, append([]string{"list", "-f", "{{.ImportPath}} {{.Module.Path}}"}, patterns...)...)
-	output, err := cmd.CombinedOutput()
+	// Parse stdout only: on a cold module cache go writes "go: downloading ..."
+	// progress lines to stderr.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list %s: %v\n%s", strings.Join(patterns, " "), err, output)
+		t.Fatalf("go list %s: %v\n%s%s", strings.Join(patterns, " "), err, output, stderr.String())
 	}
 	got := make(map[string]string)
 	for line := range strings.SplitSeq(strings.TrimSpace(string(output)), "\n") {
