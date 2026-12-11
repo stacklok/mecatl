@@ -503131,6 +503131,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797020468269,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8007f59fdd1600b346207fbedc0554fc3215ef0",
+          "message": "docs(perf): document gh-pages baseline recovery and add gated refresh (#3227)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T20:11:40Z",
+          "tree_id": "182af8711da884e33abde1b06071785f3efd04a6",
+          "url": "https://github.com/stacklok/mecatl/commit/c8007f59fdd1600b346207fbedc0554fc3215ef0"
+        },
+        "date": 1797021211982,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13183.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -654219,6 +654258,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797021206946,
+  "lastUpdate": 1797021212947,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
