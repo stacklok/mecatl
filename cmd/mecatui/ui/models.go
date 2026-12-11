@@ -97,7 +97,8 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 // session_model_reset it attempts SetModel in place and falls back to
 // ResetModelWithCarryover when resetting crosses providers or hits an
 // agent-bound session. Older servers without session_model_reset restart onto a
-// fresh session with the zero model selector.
+// fresh session with the zero model selector, unless this run's session already
+// runs the server default, in which case only the cleared pick is persisted.
 func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
 	resetEffort := m.sessionSelectionAdopted
 	sel := client.ModelSelection{}
@@ -124,6 +125,18 @@ func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
 		if m.caps.SessionModelReset {
 			m.pendingModelSwitchNote = noteFor("conversation kept")
 			return m.resetModelWithCarryover(sel, resetEffort)
+		}
+		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" {
+			// The session already runs the server default (this run created it
+			// without a model pick): a restart would discard the conversation for
+			// nothing, so only persist the cleared pick.
+			m.modelCatalog.active = sel
+			m.pickedThisSession = sel
+			m.deps.WorkspaceDefault = client.ModelSelection{}
+			m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
+			m.statusMsg = m.deps.Theme.Style("success").Render(noteFor("already on server default"))
+			m.refreshView()
+			return m, m.saveSelectionCmd(sel), true
 		}
 		m.pendingModelSwitchNote = noteFor("new session")
 		return m.restartOnModel(sel)

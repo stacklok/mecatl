@@ -524,7 +524,10 @@ func modelsPrefix(picker modelsState, prov string) (prefix []string) {
 			picker.deps.theme.Style("muted").Render(modelsErrorHint),
 		)
 	}
-	if len(picker.catalog.models) == 0 && !picker.includeDefault {
+	if len(picker.catalog.models) == 0 {
+		// Shown even when the Server default row is offered: the row alone would
+		// hide why the saved pick's model is missing (unreachable provider, disabled
+		// selection).
 		for _, line := range strings.Split(terminaltext.Sanitize(modelsEmptyCopy(picker.deps.caps, picker.catalog.statuses)), "\n") {
 			prefix = append(prefix, picker.deps.theme.Style("muted").Render(line))
 		}

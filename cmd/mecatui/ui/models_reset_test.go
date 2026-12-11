@@ -417,3 +417,46 @@ func TestModelsShowsServerDefaultRowWhenCatalogEmptyButOverrideExists(t *testing
 		t.Fatalf("Server default row should be available to clear stale global default on empty catalog: includeDefault=%v", s.includeDefault)
 	}
 }
+
+// TestModelsResetOnServerDefaultSessionKeepsConversationOnOlderServer proves a
+// bare Enter on the Server default row does not discard the conversation when
+// the session already runs the server default and the server cannot reset in
+// place: only the cleared pick is persisted.
+func TestModelsResetOnServerDefaultSessionKeepsConversationOnOlderServer(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, inPlaceCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	id := m.sessionID
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	m = mm.(Model)
+	if msg, ok := runCmd(cmd).(selectionSavedMsg); !ok || msg.err != nil {
+		t.Fatalf("command result = %T, want a clean selectionSavedMsg", msg)
+	}
+
+	if m.sessionID != id || conv.createCount != 0 || len(conv.closedIDs) != 0 {
+		t.Fatalf("sessionID=%q creates=%d closes=%v, want the session kept (%q)", m.sessionID, conv.createCount, conv.closedIDs, id)
+	}
+	if len(conv.setModelCalls) != 0 {
+		t.Fatalf("SetModel called without session_model_reset: %+v", conv.setModelCalls)
+	}
+	if store.saves != 1 || !store.lastSel.IsZero() {
+		t.Fatalf("saves=%d lastSel=%+v, want one zero save", store.saves, store.lastSel)
+	}
+}
+
+// TestModelsEmptyCatalogKeepsCauseWithServerDefaultRow proves the empty-catalog
+// cause stays visible when a saved pick makes the Server default row appear.
+func TestModelsEmptyCatalogKeepsCauseWithServerDefaultRow(t *testing.T) {
+	m := newModelsModel(t, &fakeModels{models: nil}, &fakeStore{}, modelsCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"})
+	mm, cmd := m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+
+	out := stripANSIstr(m.View().Content)
+	if !strings.Contains(out, "No selectable models advertised.") {
+		t.Errorf("empty-catalog cause missing while the Server default row is offered:\n%s", out)
+	}
+	if !strings.Contains(out, "Server default") {
+		t.Errorf("Server default row missing on an empty catalog with a saved pick:\n%s", out)
+	}
+}
