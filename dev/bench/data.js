@@ -498440,6 +498440,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796935411623,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6378d55b924ce41b3f3ef9a82f4ec7a33cba263b",
+          "message": "chore(deps): bump golang.org/x/net to v0.65.0 and time-box go-jose/v3 govulncheck allowlist (#3212)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T11:27:42+01:00",
+          "tree_id": "89858c39c6c334a1eb994d1b204b4012a4dd7ef9",
+          "url": "https://github.com/stacklok/mecatl/commit/6378d55b924ce41b3f3ef9a82f4ec7a33cba263b"
+        },
+        "date": 1796985626594,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13187,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -648160,6 +648199,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796985623040,
+  "lastUpdate": 1796985627531,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
