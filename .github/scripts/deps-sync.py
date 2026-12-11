@@ -7,6 +7,8 @@ module's standalone requirements with GOWORK=off so every member's go.sum has
 both archive and `/go.mod` checksums for standalone (`GOWORK=off`) builds.
 """
 
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path

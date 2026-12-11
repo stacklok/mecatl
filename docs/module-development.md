@@ -101,6 +101,10 @@ git diff -- go.work '**/go.mod' '**/go.sum'
 Review, commit, and push the synchronized metadata before merging. Note that
 pushing a commit to a Renovate PR pauses Renovate's automatic rebasing on that
 branch until you tick its rebase/retry checkbox (which discards custom commits).
+Major-version Go updates still run Renovate's import-path rewriter (which runs
+standalone `go mod tidy`), so they may report a Renovate artifact failure when
+`main` imports an unreleased sibling package; resolve those with the same manual
+checkout and `task deps:sync` fix-up.
 
 Sync does not remove every unused requirement or add missing sibling requirements.
 When adding a sibling dependency, declare a real published baseline explicitly.
