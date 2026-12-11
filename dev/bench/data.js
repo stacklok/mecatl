@@ -454304,6 +454304,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797021205968,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8b29322575a5662d940fab94ae5a46ca624d83c",
+          "message": "feat(models): plumb reasoning effort into operator model aliases (#3183)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Gemini 4 Neon <noreply@google.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T00:02:25+01:00",
+          "tree_id": "2e17de34b8aa0cb43689822ca795f407d506abfc",
+          "url": "https://github.com/stacklok/mecatl/commit/c8b29322575a5662d940fab94ae5a46ca624d83c"
+        },
+        "date": 1797030898502,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -654696,6 +654730,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797030894451,
+  "lastUpdate": 1797030899688,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
