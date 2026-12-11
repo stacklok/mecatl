@@ -527,8 +527,14 @@ func successorProviderSelector(source *session.Session, req ForkSuccessorRequest
 	}
 	selector := storedProviderSelector(source)
 	if req.ResetModel {
-		selector.ProviderID = ""
-		selector.ModelID = ""
+		// An agent-bound session's definition owns its model (SetModel refuses it
+		// too), so a reset leaves the inherited provider and model in place. It
+		// also keeps carryover from reading "" as the server default provider and
+		// stripping replay state for a successor that stays on the agent's provider.
+		if source.AgentDefinitionName == "" {
+			selector.ProviderID = ""
+			selector.ModelID = ""
+		}
 	} else {
 		if req.ProviderID != "" {
 			selector.ProviderID = req.ProviderID

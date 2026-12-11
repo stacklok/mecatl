@@ -508,3 +508,21 @@ func TestModelsResetRestartsAfterEffortChangeOnResumedSessionOnOlderServer(t *te
 		t.Fatalf("phase = %v (status %q), want a restart, not the already-on-default shortcut", m.phase, m.statusMsg)
 	}
 }
+
+// TestReconcileKeepsEffortOnlyPick proves a catalog listing does not clear a saved
+// effort-only pick (no provider or model): it names nothing the catalog can lack.
+func TestReconcileKeepsEffortOnlyPick(t *testing.T) {
+	fm := &fakeModels{models: []client.ModelInfo{
+		{ID: "gpt-5", ProviderID: "openai", DisplayName: "GPT-5", ContextLimit: 200000},
+	}}
+	pick := client.ModelSelection{ReasoningEffort: "high"}
+	m := newModelsModel(t, fm, &fakeStore{}, modelsCaps(), pick)
+	mm, _, _ := m.updateModelsMsg(client.ModelsMsg{Models: fm.models})
+	m = mm.(Model)
+	if m.createModelSelection != pick {
+		t.Fatalf("createModelSelection = %+v, want the effort-only pick kept", m.createModelSelection)
+	}
+	if st := stripANSIstr(m.statusMsg); strings.Contains(st, "no longer available") {
+		t.Fatalf("status = %q, want no unavailable-model warning for an effort-only pick", st)
+	}
+}

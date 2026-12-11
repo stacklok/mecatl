@@ -109,6 +109,11 @@ func (m Model) reconcileSelection() Model {
 	if m.modelCatalog.active.IsZero() {
 		return m
 	}
+	// An effort-only pick (no provider or model) names nothing the catalog can
+	// lack: it rides the server default model, so a listing must not clear it.
+	if m.modelCatalog.active.ProviderID == "" && m.modelCatalog.active.ModelID == "" {
+		return m
+	}
 	providerAvailable := false
 	for _, mi := range m.modelCatalog.models {
 		if m.modelCatalog.active.Matches(mi) {
