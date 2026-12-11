@@ -1201,7 +1201,7 @@ jobs:
           cache-hit: ${{ steps.go-cache.outputs.cache-hit }}
 
   test:
-    name: ${{ needs.changes.outputs.docs_only == 'true' && format('Test (docs-only, {0})', matrix.shard) || format('Test (race, {0})', matrix.shard) }}
+    name: ${{ matrix.shard == 'skip' && 'Test (no Go changes)' || format('Test (race, {0})', matrix.shard) }}
     needs: changes
     # !cancelled() still runs when `changes` fails, so the required context
     # reports and the first step fails it. Unlike always(), a cancelled
@@ -1214,8 +1214,10 @@ jobs:
     # (pinned by workspace-tests_test.py).
     strategy:
       fail-fast: false
+      # Docs-only and non-Go changes run one `skip` shard that only reports the
+      # change classification, instead of ten idle runners.
       matrix:
-        shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, server, root, modules]
+        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","tui1","tui2","tui3","app","server","root","modules"]' || '["skip"]') }}
     # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
     # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
@@ -1282,12 +1284,10 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:module-metadata
       - name: Trim the Go race cache to what this shard used
-        # TEMPORARY measurement: also on workflow_dispatch of the measurement branch.
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/shard-race-tests'))
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: sh .github/scripts/go-cache-trim.sh trim ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       - name: Save Go race cache
-        # TEMPORARY measurement: also on workflow_dispatch of the measurement branch.
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/shard-race-tests'))
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build

@@ -377,9 +377,19 @@ elif name == "cosign":
                                    for package in expanded for name in selected]
             return sorted(tested)
 
+        # Pin CI's matrix and the Taskfile's shard list to each other.
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        matrix = re.search(r"^        shard: \$\{\{ fromJSON\(.*'(\[[^']+\])' \|\| '\[\"skip\"\]'\) \}\}$",
+                           workflow, re.M)
+        self.assertIsNotNone(matrix, "ci.yml test matrix shard list not found")
+        shards = json.loads(matrix[1])
+        taskfile = (ROOT / "Taskfile.yml").read_text()
+        enum = re.search(r"^  test:race:shard:\n(?:    .*\n)*?\s+enum: \[([^\]]+)\]", taskfile, re.M)
+        self.assertIsNotNone(enum, "test:race:shard SHARD enum not found")
+        self.assertEqual(shards, [name.strip() for name in enum[1].split(",")])
+
         sharded = []
-        for shard in ("dtogen1", "dtogen2", "dtogen3", "tui1", "tui2", "tui3", "app",
-                      "server", "root", "modules"):
+        for shard in shards:
             calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
             self.assertTrue(calls, shard)
             sharded += calls
