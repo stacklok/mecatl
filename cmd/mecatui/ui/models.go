@@ -126,9 +126,11 @@ func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
 			m.pendingModelSwitchNote = noteFor("conversation kept")
 			return m.resetModelWithCarryover(sel, resetEffort)
 		}
-		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" {
+		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" &&
+			m.selectionReconciledSessionID != m.sessionID {
 			// The session already runs the server default (this run created it
-			// without a model pick): a restart would discard the conversation for
+			// without a model pick, and no catalog reconcile cleared a pick the live
+			// session still runs): a restart would discard the conversation for
 			// nothing, so only persist the cleared pick.
 			m.modelCatalog.active = sel
 			m.pickedThisSession = sel

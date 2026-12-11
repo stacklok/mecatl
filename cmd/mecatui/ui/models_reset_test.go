@@ -460,3 +460,24 @@ func TestModelsEmptyCatalogKeepsCauseWithServerDefaultRow(t *testing.T) {
 		t.Errorf("Server default row missing on an empty catalog with a saved pick:\n%s", out)
 	}
 }
+
+// TestModelsResetRestartsWhenReconcileClearedLivePickOnOlderServer proves the
+// "already on server default" shortcut is not taken when a catalog reconcile
+// cleared the saved pick while the live session still runs it.
+func TestModelsResetRestartsWhenReconcileClearedLivePickOnOlderServer(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, &fakeModels{models: nil}, store, modelsCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"})
+	id := m.sessionID
+
+	mm, cmd := m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	if !m.createModelSelection.IsZero() {
+		t.Fatalf("createModelSelection = %+v, want it cleared by the catalog reconcile", m.createModelSelection)
+	}
+
+	mm, _, _ = m.chooseModel(client.ModelSelection{}, "server default")
+	m = mm.(Model)
+	if m.phase != phaseConnecting {
+		t.Fatalf("phase = %v (status %q), want a restart onto a fresh session, not the already-on-default shortcut (session %q)", m.phase, m.statusMsg, id)
+	}
+}

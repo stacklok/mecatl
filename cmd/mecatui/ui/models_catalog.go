@@ -127,6 +127,7 @@ func (m Model) reconcileSelection() Model {
 	}
 	m.modelCatalog.active = client.ModelSelection{}
 	m.createModelSelection = client.ModelSelection{}
+	m.selectionReconciledSessionID = m.sessionID
 	notice := "saved model " + terminaltext.Sanitize(gone) +
 		" is no longer available (provider key removed?) — using the server default"
 	if id := m.resolvedSessionModel.ModelID; id != "" {

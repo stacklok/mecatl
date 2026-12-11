@@ -732,6 +732,11 @@ type Model struct {
 	resolvedEpoch uint64
 	// createModelSelection is the client selection for future CreateSession calls. Zero uses the server default.
 	createModelSelection client.ModelSelection
+	// selectionReconciledSessionID is the bound session id at the moment
+	// reconcileSelection cleared createModelSelection mid-session. That session was
+	// created with the cleared pick and still runs it, so a zero createModelSelection
+	// does not mean it runs the server default while this equals sessionID.
+	selectionReconciledSessionID string
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
 	// providerRoute is the DOWNSTREAM provider the serving provider routed the LATEST
