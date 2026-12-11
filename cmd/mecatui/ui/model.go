@@ -735,9 +735,11 @@ type Model struct {
 	// liveSessionKeepsClearedPick is true when reconcileSelection cleared
 	// createModelSelection while a session was bound: that session was created with
 	// the cleared pick and still runs it, as does any /clear successor (the server
-	// carries the model over). A zero createModelSelection then does not mean the
-	// bound session runs the server default. Cleared when a session is (re)started
-	// with an explicit selector.
+	// carries the model over). It is also set when an effort-only switch drops
+	// sessionSelectionAdopted on a resumed session, whose own model the empty pick
+	// does not name. A zero createModelSelection then does not mean the bound
+	// session runs the server default. Cleared when a session is (re)started with
+	// an explicit selector.
 	liveSessionKeepsClearedPick bool
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel

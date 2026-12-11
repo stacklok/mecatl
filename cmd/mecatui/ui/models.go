@@ -148,6 +148,17 @@ func (m Model) resetModelToDefault() (tea.Model, tea.Cmd, bool) {
 	return m.restartOnModel(sel)
 }
 
+// keepAdoptedModelAcrossSelectionClear records, before an effort-only switch
+// drops sessionSelectionAdopted, that a resumed session may run a model that
+// createModelSelection does not name (an effort-only pick leaves the model
+// empty), so a zero createModelSelection afterwards still does not mean the
+// session runs the server default.
+func (m *Model) keepAdoptedModelAcrossSelectionClear() {
+	if m.sessionSelectionAdopted {
+		m.liveSessionKeepsClearedPick = true
+	}
+}
+
 // canSwitchInPlace reports whether sel can change the bound session's model or
 // effort with SetModel instead of a new session: the server advertises the
 // feature, and sel stays on the session's own provider. A session whose provider
@@ -474,6 +485,7 @@ func (m Model) forkOrClearEffort(sel client.ModelSelection) (tea.Model, tea.Cmd,
 		// the active session.
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
+		m.keepAdoptedModelAcrossSelectionClear()
 		m.sessionSelectionAdopted = false
 		if sel.IsZero() {
 			m.pickedThisSession = client.ModelSelection{}
@@ -501,6 +513,7 @@ func (m Model) forkOnEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 	m.modelCatalog.active = sel
 	m.createModelSelection = sel
 	m.pickedThisSession = sel
+	m.keepAdoptedModelAcrossSelectionClear()
 	m.sessionSelectionAdopted = false
 	if sel.IsZero() {
 		m.deps.WorkspaceDefault = client.ModelSelection{}

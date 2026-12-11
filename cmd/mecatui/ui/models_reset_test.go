@@ -485,3 +485,26 @@ func TestModelsResetRestartsWhenReconcileClearedLivePickOnOlderServer(t *testing
 		t.Fatalf("phase = %v (status %q), want a restart onto a fresh session, not the already-on-default shortcut (session %q)", m.phase, m.statusMsg, id)
 	}
 }
+
+// TestModelsResetRestartsAfterEffortChangeOnResumedSessionOnOlderServer proves an
+// /effort change on a resumed session does not make a later Server default pick
+// report "already on server default": the resumed session still runs its own
+// model, which the empty effort-only pick does not name.
+func TestModelsResetRestartsAfterEffortChangeOnResumedSessionOnOlderServer(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "anthropic", ModelID: "claude-opus"}
+
+	mm, cmd, _ := m.switchEffort(m.effortSelection("high"))
+	m = feedCmd(t, mm.(Model), cmd)
+	if m.sessionSelectionAdopted {
+		t.Fatal("sessionSelectionAdopted should clear after the effort change")
+	}
+
+	mm, _, _ = m.chooseModel(client.ModelSelection{}, "server default")
+	m = mm.(Model)
+	if m.phase != phaseConnecting {
+		t.Fatalf("phase = %v (status %q), want a restart, not the already-on-default shortcut", m.phase, m.statusMsg)
+	}
+}

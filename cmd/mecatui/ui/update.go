@@ -780,6 +780,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
 		m.pickedThisSession = sel
+		m.keepAdoptedModelAcrossSelectionClear()
 		m.sessionSelectionAdopted = false
 		if msg.resetModel || sel.IsZero() {
 			m.deps.WorkspaceDefault = client.ModelSelection{}
