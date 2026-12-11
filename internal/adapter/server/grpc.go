@@ -1815,10 +1815,13 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	// an event from a continuation. Record it before its first client delivery so
 	// status-only controls and failed-client continuations have the same durable
 	// result, exactly once.
-	recorder.Observe(result.Event)
 	if result.Run == nil {
+		// No continuation follows, so this event is the control's whole durable
+		// result, and the log may hold it already: record it only if it is missing.
+		h.svc.recordAuthorizationStatusOnce(logCtx, id, result.Event)
 		return send(toProto(result.Event))
 	}
+	recorder.Observe(result.Event)
 	defer h.svc.FinishRun(id, result.Run)
 
 	// The authoritative authorization status precedes its continuation. A control
