@@ -1,0 +1,53 @@
+repo     internal/adapter/apiaudit  # #3191
+repo     internal/adapter/childstore
+repo     internal/adapter/credentialstore
+repo     internal/adapter/mcp  # #3191
+repo     internal/adapter/mcp/jq
+repo     internal/adapter/memory  # #3191
+repo     internal/adapter/resourceurl
+repo     internal/adapter/scheduler  # #3191
+repo     internal/adapter/toolkit
+repo     internal/agentcredential
+repo     internal/creatediag
+repo     internal/identitybroker  # #3192
+repo     internal/mcpbroker
+repo     internal/sessionretention
+repo     internal/syscaller
+repo     mcp/oauthlogin
+contract contracts/gen/go/mecatl/v1  # #3190
+contract contracts/sessionaffinity  # #3190
+module   buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go
+module   github.com/asaskevich/govalidator
+module   github.com/cespare/xxhash/v2
+module   github.com/go-jose/go-jose/v4
+module   github.com/go-logr/logr
+module   github.com/go-logr/stdr
+module   github.com/goccy/go-yaml
+module   github.com/gofrs/flock
+module   github.com/golang-jwt/jwt/v5
+module   github.com/google/jsonschema-go
+module   github.com/google/uuid
+module   github.com/itchyny/gojq
+module   github.com/itchyny/timefmt-go
+module   github.com/modelcontextprotocol/go-sdk
+module   github.com/robfig/cron/v3
+module   github.com/segmentio/asm
+module   github.com/segmentio/encoding
+module   github.com/stacklok/toolhive  # stays in the first tag
+module   github.com/stacklok/toolhive-core  # stays in the first tag
+module   github.com/yosida95/uritemplate/v3
+module   go.opentelemetry.io/auto/sdk
+module   go.opentelemetry.io/otel
+module   go.opentelemetry.io/otel/log
+module   go.opentelemetry.io/otel/metric
+module   go.opentelemetry.io/otel/trace
+module   golang.org/x/net
+module   golang.org/x/oauth2
+module   golang.org/x/sync
+module   golang.org/x/sys
+module   golang.org/x/text
+module   golang.org/x/time
+module   google.golang.org/genproto/googleapis/rpc
+module   google.golang.org/grpc
+module   google.golang.org/protobuf
+module   mvdan.cc/sh/v3
