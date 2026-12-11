@@ -450042,6 +450042,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796985622106,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d9262c3c5cf776fe75a955d3f987c10ea7c493a0",
+          "message": "chore(server): guard the import closure of the server package (#3202)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T12:03:54+01:00",
+          "tree_id": "c04d2d86f2296e6a6d2d4d0c2b9594acf999d43d",
+          "url": "https://github.com/stacklok/mecatl/commit/d9262c3c5cf776fe75a955d3f987c10ea7c493a0"
+        },
+        "date": 1796987844777,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -648637,6 +648671,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796987839093,
+  "lastUpdate": 1796987846033,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
