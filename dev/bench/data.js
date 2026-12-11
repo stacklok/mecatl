@@ -449684,6 +449684,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1796935406494,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6378d55b924ce41b3f3ef9a82f4ec7a33cba263b",
+          "message": "chore(deps): bump golang.org/x/net to v0.65.0 and time-box go-jose/v3 govulncheck allowlist (#3212)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T11:27:42+01:00",
+          "tree_id": "89858c39c6c334a1eb994d1b204b4012a4dd7ef9",
+          "url": "https://github.com/stacklok/mecatl/commit/6378d55b924ce41b3f3ef9a82f4ec7a33cba263b"
+        },
+        "date": 1796985622106,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -648126,6 +648160,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1796985618588,
+  "lastUpdate": 1796985623040,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
