@@ -567,15 +567,15 @@ tasks:
 
   # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
   # test binaries of up to 17 minutes under -race, so their top-level tests are
-  # split into parts; app runs the RACE_SHARD_APP packages; `rest` runs every other
-  # root package, every other module, and the microvm_dev gates. Together the
-  # shards run exactly test:race.
+  # split into parts; app runs the RACE_SHARD_APP packages; `root` runs every other
+  # root package; `modules` runs every other module and the microvm_dev gates.
+  # Together the shards run exactly test:race.
   test:race:shard:
-    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, or rest)
+    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, root, or modules)
     requires:
       vars:
         - name: SHARD
-          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, rest]
+          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, root, modules]
     cmds:
       - task: 'test:_race-shard-{{.SHARD}}'
 
@@ -622,12 +622,16 @@ tasks:
       - task: test:_race-packages
         vars: {PACKAGES: '{{.RACE_SHARD_APP}}'}
 
-  test:_race-shard-rest:
+  test:_race-shard-root:
+    internal: true
+    cmds:
+      - task: test:_race-root-rest
+
+  test:_race-shard-modules:
     internal: true
     vars:
       MODULES: {ref: 'without .GO_MODULES "."'}
     deps:
-      - task: test:_race-root-rest
       - for: {var: MODULES}
         task: test:_module
         vars: {MODULE: '{{.ITEM}}', RACE: '-race'}

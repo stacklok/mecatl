@@ -1215,7 +1215,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, rest]
+        shard: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, root, modules]
     # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
     # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
@@ -1248,7 +1248,7 @@ jobs:
       # setup-go's own cache restores only an exact go.sum-hash match, so any
       # dependency bump or evicted entry made the run cold. Go's caches are
       # content-addressed, so a newer-or-older entry is still mostly valid: every
-      # shard restores the latest main entry by prefix. Only the `rest` shard, which
+      # shard restores the latest main entry by prefix. Only the `root` shard, which
       # compiles nearly every package, saves it, and only from main, so shards and
       # PR runs don't evict it under the repository cache quota. Drafts run -race
       # too: a non-race build cannot reuse race objects.
@@ -1268,12 +1268,12 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
         working-directory: engine
         run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
-      # The infrastructure tests run on the `rest` shard, the one with the most slack.
+      # The infrastructure tests run on the `modules` shard, the one with the most slack.
       - name: Test workspace task infrastructure
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
         run: task test:workspace-infrastructure
       - name: Test publication tooling and workspace inventory
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
         run: task test:module-publication-tools
       - name: Test modules
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
@@ -1284,7 +1284,7 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:module-metadata
       - name: Save Go race cache
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'root' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
