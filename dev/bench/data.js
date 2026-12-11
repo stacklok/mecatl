@@ -502734,6 +502734,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797008948820,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b231535065d47309f349a668f77d89c49bb8dbc",
+          "message": "build(deps): harden task deps:sync and reconcile Renovate config (#3224)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-11T12:07:10-08:00",
+          "tree_id": "7e847c6050567f93154c03c883a08e38c9ed1bc8",
+          "url": "https://github.com/stacklok/mecatl/commit/7b231535065d47309f349a668f77d89c49bb8dbc"
+        },
+        "date": 1797020468269,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13194,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12904,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -653708,6 +653747,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797020463241,
+  "lastUpdate": 1797020468896,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
