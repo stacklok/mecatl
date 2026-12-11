@@ -27,7 +27,10 @@ ORDER = (
     "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
-CONSUMERS = (".", "environment/microvm", "integration/microvm")
+# Never tagged here: root, runtime, test-only, and unpublished internal modules.
+# internal/identitybroker/contract stays unpublished until a consumer outside
+# this workspace needs it by tag; publishing it moves it to ORDER/IMPORTS.
+CONSUMERS = (".", "environment/microvm", "integration/microvm", "internal/identitybroker/contract")
 PREFIX = "github.com/stacklok/mecatl"
 REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {
@@ -359,7 +362,7 @@ def reconcile(args, versions, env):
     checkout(root, args.source, args.parent)
     modules = inventory(root, env)
     allowed = set()
-    for path in ORDER + ("environment/microvm", ".", "integration/microvm"):
+    for path in ORDER + ("internal/identitybroker/contract", "environment/microvm", ".", "integration/microvm"):
         entry = modules[path]
         if requirements(entry[2]).keys() & {identity(p) for p in versions}:
             tidy(root, entry, modules, versions, env, standalone=False)

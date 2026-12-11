@@ -1,13 +1,16 @@
-package identitybroker
+package contract
 
 import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"unicode/utf8"
 )
+
+// ErrInvalidDefinition is wrapped by every error DefinitionRecord.Validate
+// returns, and by identitybroker.New for an invalid definition record.
+var ErrInvalidDefinition = errors.New("identitybroker: invalid definition record")
 
 // DigestSHA256 is the only digest algorithm this package accepts.
 const DigestSHA256 = "sha256"
@@ -65,7 +68,7 @@ func (r DefinitionRef) validate() error {
 	if !isSegment(r.Name) {
 		return fmt.Errorf("name %q must match [A-Za-z0-9._-]+, be at most %d bytes, and not be '.' or '..'", r.Name, MaxSegmentBytes)
 	}
-	if !isToken(r.Revision) {
+	if !IsToken(r.Revision) {
 		return fmt.Errorf("revision %q must be non-empty printable text without spaces", r.Revision)
 	}
 	return nil
@@ -126,9 +129,10 @@ type DefinitionRecord struct {
 }
 
 // Validate reports whether r is a well-formed definition record, applying the
-// same rules as New. The returned error wraps ErrInvalidDefinition. A loader
-// that skips bad definitions, rather than failing startup, uses it to filter
-// records before calling New.
+// same rules as identitybroker.New. The returned error wraps
+// ErrInvalidDefinition. A loader that skips bad definitions, rather than
+// failing startup, uses it to filter records before calling
+// identitybroker.New.
 func (r DefinitionRecord) Validate() error {
 	if err := r.validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidDefinition, err)
@@ -141,11 +145,11 @@ func (r DefinitionRecord) validate() error {
 		return err
 	}
 	p := r.Provenance
-	if !isToken(p.Profile) {
+	if !IsToken(p.Profile) {
 		return fmt.Errorf("provenance profile %q must be non-empty printable text without spaces", p.Profile)
 	}
 	for k, v := range p.Metadata {
-		if !isToken(k) {
+		if !IsToken(k) {
 			return fmt.Errorf("provenance metadata key %q must be non-empty printable text without spaces", k)
 		}
 		if !utf8.ValidString(v) {
@@ -159,19 +163,6 @@ func (r DefinitionRecord) validate() error {
 		return fmt.Errorf("definition digest: %w", err)
 	}
 	return nil
-}
-
-func (r DefinitionRecord) clone() DefinitionRecord {
-	r.Provenance.Metadata = maps.Clone(r.Provenance.Metadata)
-	return r
-}
-
-func (r DefinitionRecord) equal(o DefinitionRecord) bool {
-	return r.Ref == o.Ref && r.Ceiling.equal(o.Ceiling) &&
-		r.Provenance.Profile == o.Provenance.Profile &&
-		r.Provenance.SourceDigest == o.Provenance.SourceDigest &&
-		r.Provenance.DefinitionDigest == o.Provenance.DefinitionDigest &&
-		maps.Equal(r.Provenance.Metadata, o.Provenance.Metadata)
 }
 
 // isIncarnation reports whether s has the syntax of a Mecatl incarnation: a

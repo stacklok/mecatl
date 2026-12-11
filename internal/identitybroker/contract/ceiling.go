@@ -1,4 +1,4 @@
-package identitybroker
+package contract
 
 import (
 	"maps"
@@ -271,11 +271,11 @@ func (c Ceiling) Allows(server, tool string) bool {
 	return ok && l.allows(tool)
 }
 
-// intersect returns the ceiling allowing exactly the calls both c and o
+// Intersect returns the ceiling allowing exactly the calls both c and o
 // allow: the servers both grant, each with the tools both allow on it. A
 // server on which they allow no tool of the server in common is not granted,
 // even when both allow its sign-in tool.
-func (c Ceiling) intersect(o Ceiling) Ceiling {
+func (c Ceiling) Intersect(o Ceiling) Ceiling {
 	out := Ceiling{servers: map[string]serverLimit{}}
 	for name, l := range c.servers {
 		other, ok := o.servers[name]
@@ -290,8 +290,8 @@ func (c Ceiling) intersect(o Ceiling) Ceiling {
 	return out
 }
 
-// equal reports whether c and o allow the same calls.
-func (c Ceiling) equal(o Ceiling) bool {
+// Equal reports whether c and o allow the same calls.
+func (c Ceiling) Equal(o Ceiling) bool {
 	return maps.EqualFunc(c.servers, o.servers, serverLimit.equal)
 }
 
@@ -400,28 +400,6 @@ func NewToolList(servers ...ToolListServer) ToolList {
 	return l
 }
 
-// scheduleTools returns a schedule's ceiling and tool list from the
-// definition's ceiling and the tools each server listed at setup, by their
-// name on the server: the tool list keeps the listed tools the ceiling
-// allows, other than GatewaySignInTool, which a run never offers, and the
-// ceiling is narrowed to the servers left with at least one, so a server that
-// listed only its sign-in tool is left out.
-func scheduleTools(ceiling Ceiling, listed map[string][]string) (Ceiling, ToolList) {
-	var kept []ToolListServer
-	var keptServers []CeilingServer
-	for server, tools := range listed {
-		allowed := slices.DeleteFunc(slices.Clone(tools), func(tool string) bool {
-			return tool == GatewaySignInTool || !ceiling.Allows(server, tool)
-		})
-		if len(allowed) == 0 {
-			continue
-		}
-		kept = append(kept, ToolListServer{Server: server, Tools: allowed})
-		keptServers = append(keptServers, CeilingServer{Server: server})
-	}
-	return ceiling.intersect(NewCeiling(keptServers...)), NewToolList(kept...)
-}
-
 // Servers returns l's servers, sorted, each with its tools sorted.
 func (l ToolList) Servers() []ToolListServer {
 	out := make([]ToolListServer, 0, len(l.servers))
@@ -456,20 +434,4 @@ func (l ToolList) String() string {
 		parts[i] = s.Server + "=" + strings.Join(names, ",")
 	}
 	return strings.Join(parts, "; ")
-}
-
-// checkCeiling is design step (6) check 7: the acting agent's stored
-// effective ceiling allows the call's exact server and tool, by its name on
-// the server, or, for a listing, the server. Its refusal does not name the
-// ceiling, which can hold a parent's exclusions; the decision record does.
-//
-// Shortcut: the ceiling is a plain set check, not generated Cedar policy, and decision records name no policy revision; removed by #2849, which also replaces the Ceiling value and its intersection with generated policy.
-func checkCeiling(c Ceiling, method, server, tool string) error {
-	switch {
-	case method == MethodToolsList && c.GrantsServer(server):
-		return nil
-	case method == MethodToolsCall && c.Allows(server, tool):
-		return nil
-	}
-	return deniedError("the agent's tool limit does not allow the call")
 }

@@ -54,7 +54,7 @@ func (s *brokerSession) runCeiling() (Ceiling, bool) {
 // schedule's ceiling when s is a run's session (runCeiling).
 func (s *brokerSession) boundByRun(c Ceiling) Ceiling {
 	if schedule, ok := s.runCeiling(); ok {
-		return c.intersect(schedule)
+		return c.Intersect(schedule)
 	}
 	return c
 }
@@ -303,7 +303,15 @@ func scheduleExchangeError(err error, after scheduleState, req OpenSessionReques
 func setupHost(setupID string) (host, incarnation string) {
 	sum := sha256.Sum256([]byte(setupID))
 	// 128 bits make 26 base32 characters whose last two bits are zero, the
-	// form isIncarnation accepts.
+	// form the contract accepts as an incarnation.
 	enc := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16]))
 	return "setup_" + enc, "inc_" + enc
+}
+
+// scheduleEndError returns ReasonError(reason, detail) marked with cause, the
+// end of a schedule's authority that refused a run.
+func scheduleEndError(reason Reason, cause ScheduleEndCause, detail string) *Error {
+	e := ReasonError(reason, detail)
+	e.ScheduleEnd = cause
+	return e
 }

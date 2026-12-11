@@ -427,14 +427,14 @@ func (b *Broker) refuseReport(workload Workload, req ReportCallRequest, err erro
 		RecordHeader: b.newHeader(TypeToolReportRejected),
 		CallReport:   CallReport{Workload: workload, Mismatch: MismatchInvalidReport, ReportProvenance: ProvenanceReportedByMecak8s},
 	}
-	if requireIDs("broker session", req.SessionID, "operation", req.OperationID, "attempt", req.AttemptID) == nil {
+	if isToken(req.SessionID) && isToken(req.OperationID) && isToken(req.AttemptID) {
 		rec.SessionID, rec.OperationID, rec.AttemptID = req.SessionID, req.OperationID, req.AttemptID
 	}
 	// The session's schedule marks the refusal, as its other reports are.
 	_, rec.ScheduleMark = b.sessionMark(workload, req.SessionID)
 	// The workload is checked first, so only a valid workload's refusal
 	// names the request's values as its cause.
-	if workload.Validate() == nil && !req.inSets() {
+	if workload.Validate() == nil && !req.InSets() {
 		rec.Mismatch = MismatchOutcomeNotInSet
 	}
 	return b.refuseInvalid(rec, err)

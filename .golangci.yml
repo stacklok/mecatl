@@ -991,9 +991,11 @@ linters:
             - '!**/internal/identitybroker/conformance/**.go'
             - '!**/internal/identitybroker/adapter/**.go'
             - '!**/internal/identitybroker/lineage/**.go'
+            - '!**/internal/identitybroker/contract/**.go'
             - '!$test'
           allow:
             - $gostd
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
             # Agent credentials are JWT-SVIDs; the library encodes, parses, and
             # verifies them rather than hand-rolled JWS code.
             - github.com/golang-jwt/jwt/v5$
@@ -1012,6 +1014,30 @@ linters:
               desc: 'the identity broker core receives explicit inputs; system calls belong in adapters'
             - pkg: testing
               desc: 'the identity broker core has no test helpers; contract tests live in identitybroker/conformance'
+        # The identity broker contract is its own standard-library-only module so a
+        # separate broker service can share it. It keeps the core's host-access bans.
+        internal-identitybroker-contract:
+          list-mode: strict
+          files:
+            - '**/internal/identitybroker/contract/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+          deny:
+            - pkg: crypto/tls
+              desc: 'the identity broker contract declares types; TLS connections belong in transport adapters'
+            - pkg: log
+              desc: 'the identity broker contract returns errors and has no logging surface'
+            - pkg: net
+              desc: 'the identity broker contract declares types; network access belongs in adapters'
+            - pkg: os
+              desc: 'the identity broker contract declares types; file, environment, and process access belong in startup adapters'
+            - pkg: plugin
+              desc: 'the identity broker contract never loads code at runtime'
+            - pkg: syscall
+              desc: 'the identity broker contract declares types; system calls belong in adapters'
+            - pkg: testing
+              desc: 'the identity broker contract has no test helpers; contract tests live in identitybroker/conformance'
         # The identity broker contract tests drive the abstract Service without host I/O.
         internal-identitybroker-conformance:
           list-mode: strict
@@ -1021,6 +1047,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
           deny:
             - pkg: net
               desc: 'identity broker conformance drives the abstract Service without network access'
@@ -1036,6 +1063,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
           deny:
             - pkg: crypto/tls
               desc: 'the lineage walk reads the records it is given; it makes no connections'
@@ -1061,6 +1089,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
           deny:
             - pkg: log
               desc: 'the agent credential holder returns errors and has no logging surface'
@@ -1085,6 +1114,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
             - github.com/golang-jwt/jwt/v5$
         # The audit sink writes the broker's records through toolhive-core's
         # audit logger, the format every component records in, so the broker
@@ -1097,6 +1127,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
             - github.com/stacklok/toolhive-core/audit$
         # The definition loader parses agent definitions with the shared
         # agentdef format module, which imports nothing from Mecatl, so the
@@ -1109,6 +1140,7 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
             - github.com/stacklok/mecatl/agentdef$
         # AS-1 is hosted on ToolHive's embedded authorization server; only the
         # authorization server packages it constructs are allowed.
@@ -1135,6 +1167,7 @@ linters:
             # calling the broker's CredentialVerifier.
             - github.com/stacklok/toolhive/pkg/authserver/server/tokenexchange$
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
         # The real-AS-1 test fixture shared by the broker, authserverclient,
         # app, and mecak8s tests. It reaches AS-1 only through as1server's
         # exported API and never ToolHive directly.
@@ -1147,6 +1180,7 @@ linters:
             - $gostd
             - github.com/golang-jwt/jwt/v5$
             - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/internal/identitybroker/contract$
             - github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server$
             - github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient$
             - github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest$

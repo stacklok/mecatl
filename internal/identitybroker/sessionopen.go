@@ -201,7 +201,7 @@ func OwnerFromSubjectIdentifier(raw []byte) (Owner, error) {
 		return Owner{}, invalid("the subject identifier's format is not iss_sub")
 	}
 	owner := Owner{Issuer: member("iss"), Subject: member("sub")}
-	if err := owner.validate(); err != nil {
+	if err := owner.Validate(); err != nil {
 		return Owner{}, err
 	}
 	return owner, nil

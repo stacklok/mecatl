@@ -1027,6 +1027,9 @@ jobs:
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
 
+      - name: go build (identity broker contract module)
+        run: cd internal/identitybroker/contract && go build ./...
+
       - name: go build (agentdef module)
         run: cd agentdef && go build ./...
 
@@ -1447,6 +1450,9 @@ jobs:
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+
+      - name: golangci-lint (identity broker contract module)
+        run: cd internal/identitybroker/contract && golangci-lint run --config ../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
       - name: golangci-lint (agentdef module)
         run: cd agentdef && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...

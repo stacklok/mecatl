@@ -286,11 +286,11 @@ func (b *Broker) effectiveCeilingLocked(s *brokerSession, req RegisterAgentReque
 	ceiling := b.definitions[req.Definition].Ceiling
 	if req.Parent.IsZero() {
 		if schedule, ok := s.runCeiling(); ok {
-			return ceiling.intersect(schedule)
+			return ceiling.Intersect(schedule)
 		}
 		return ceiling
 	}
-	return ceiling.intersect(b.sessions.agents[req.Parent.Subject].ceiling)
+	return ceiling.Intersect(b.sessions.agents[req.Parent.Subject].ceiling)
 }
 
 // recordLocked records a registration of identity in session sessionID, with
@@ -497,7 +497,7 @@ func ActorIssuer(trustDomain string) string { return "spiffe://" + trustDomain }
 // Owner. Every refusal after the credential's own checks has the same detail,
 // so an error passed on whole tells AS-1 nothing about the session's state.
 func (b *Broker) VerifyCredentialForOwner(_ context.Context, req VerifyCredentialForOwnerRequest) (VerifiedAgent, error) {
-	if req.Credential.IsZero() || req.Owner.validate() != nil {
+	if req.Credential.IsZero() || req.Owner.Validate() != nil {
 		return VerifiedAgent{}, deniedError("the request has no credential or no valid owner")
 	}
 	t := b.sessions
