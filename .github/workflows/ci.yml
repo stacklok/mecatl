@@ -1219,6 +1219,10 @@ jobs:
         # TEMPORARY measurement: compare the free x64 and arm64 standard runners.
         # Keep one runner before review.
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        exclude:
+          # The microvm_dev gates support only linux/amd64 and darwin/arm64.
+          - shard: rest
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -1262,6 +1266,13 @@ jobs:
             ~/go/pkg/mod
           key: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
           restore-keys: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
+      # dtogen's tests run offline `go` children (GOPROXY=off) that load engine
+      # packages, so engine's modules must be in the module cache even when the
+      # restored cache missed them (about 44 MB).
+      - name: Download engine modules for dtogen's offline builds
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
+        working-directory: engine
+        run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
       # The infrastructure tests run on the `app` shard, the one with the most slack.
       - name: Test workspace task infrastructure
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'app'
@@ -1279,7 +1290,7 @@ jobs:
         run: task test:module-metadata
       - name: Save Go race cache
         # TEMPORARY measurement: also save from the measurement branch so its arm64 runs can be warm.
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'rest' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.ref == 'refs/heads/ci/shard-race-tests')
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && (matrix.shard == 'rest' || (github.ref == 'refs/heads/ci/shard-race-tests' && matrix.shard == 'app' && runner.arch == 'ARM64')) && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.ref == 'refs/heads/ci/shard-race-tests')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
