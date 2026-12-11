@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/port"
@@ -148,5 +151,45 @@ func TestGRPCControlWithoutContinuationRecordsItsStatusOnce(t *testing.T) {
 				t.Fatalf("%s events = %d, want 1", tc.wantType, got)
 			}
 		})
+	}
+}
+
+// TestReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease pins that a caller who
+// does not own the session cannot make this replica drop a lease it holds: the
+// owner check refuses the control before it takes the lock or the lease, so
+// nothing is released for it.
+func TestReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease(t *testing.T) {
+	f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
+	alice := &session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
+	bob := &session.Principal{Issuer: alice.Issuer, Subject: "bob", GrantType: session.GrantTypeUser}
+	sess, err := f.store.Load(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Owner = alice
+	if err := f.store.Save(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.cfg.OwnershipEnforced = true
+	// The lease is held on purpose, with no run and no timer to show for it.
+	if lease.free(t, id) {
+		t.Fatal("precondition: this replica should hold the lease")
+	}
+	bobCtx := session.WithPrincipal(t.Context(), bob)
+	h := NewHarnessServer(f.svc)
+	for name, run := range map[string]func() error{
+		"recheck": func() error {
+			return h.RecheckMcpAuthorization(&recheckAuthorizationStream{ctx: bobCtx, requests: []*mecatlv1.RecheckMcpAuthorizationRequest{{SessionId: string(id), AuthorizationId: f.pending.Authorization.ID}}})
+		},
+		"cancel": func() error {
+			return h.CancelMcpAuthorization(&cancelAuthorizationStream{ctx: bobCtx, requests: []*mecatlv1.CancelMcpAuthorizationRequest{{SessionId: string(id), AuthorizationId: f.pending.Authorization.ID}}})
+		},
+	} {
+		if err := run(); status.Code(err) != codes.NotFound {
+			t.Fatalf("%s from a non-owner = %v, want NotFound", name, err)
+		}
+		if got := lease.releases.Load(); got != 0 {
+			t.Fatalf("%s from a non-owner released the lease (%d releases)", name, got)
+		}
 	}
 }

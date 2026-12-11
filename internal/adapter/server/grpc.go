@@ -1737,7 +1737,6 @@ func (h *HarnessServer) RecheckMcpAuthorization(stream grpc.BidiStreamingServer[
 	// The relay appends the status event before the lease goes.
 	result, err := h.svc.RecheckMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
 	if err != nil {
-		h.svc.releaseResolvedAuthorization(id, &result, &err)
 		return toStatus(err)
 	}
 	return h.relayMCPAuthorizationControl(stream.Context(), id, result,
@@ -1782,7 +1781,6 @@ func (h *HarnessServer) CancelMcpAuthorization(stream grpc.BidiStreamingServer[m
 	// The relay appends the status event before the lease goes.
 	result, err := h.svc.CancelMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
 	if err != nil {
-		h.svc.releaseResolvedAuthorization(id, &result, &err)
 		return toStatus(err)
 	}
 	return h.relayMCPAuthorizationControl(stream.Context(), id, result,

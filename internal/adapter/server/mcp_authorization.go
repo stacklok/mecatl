@@ -20,10 +20,12 @@ type MCPAuthorizationControl struct {
 	SessionID       session.SessionID
 	AuthorizationID string
 
-	// releaseByCaller leaves the Config.ReleaseWhenIdle release to the caller,
-	// which appends the control's status event first: an append is refused once
-	// the lease is released. The caller then calls releaseResolvedAuthorization
-	// with what the control returned, whether it returned a result or an error.
+	// releaseByCaller leaves the Config.ReleaseWhenIdle release of a control that
+	// resolved with no continuation to the caller, which appends the control's
+	// status event first: an append is refused once the lease is released. The
+	// caller then calls releaseResolvedAuthorization. A control that returns an
+	// error releases here, as before: only then is it known to have passed the
+	// owner check and taken the lease.
 	releaseByCaller bool
 }
 
@@ -114,9 +116,12 @@ func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.Sessio
 	lockWaitStart := time.Now()
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if !control.releaseByCaller {
-		defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
-	}
+	defer func() {
+		if control.releaseByCaller && err == nil && result.Run == nil {
+			return // the caller appends the status first, then releases
+		}
+		s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	}()
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization recheck: lock acquired",
 		"session", string(id), "authorization", control.AuthorizationID, "lock_wait", time.Since(lockWaitStart).String())
 	if err := s.acquireLease(ctx, id); err != nil {
@@ -204,9 +209,12 @@ func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.Session
 	}
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if !control.releaseByCaller {
-		defer s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
-	}
+	defer func() {
+		if control.releaseByCaller && err == nil && result.Run == nil {
+			return // the caller appends the status first, then releases
+		}
+		s.releaseResolvedAuthorizationLocked(id, nil, &result, &err)
+	}()
 	if err := s.acquireLease(ctx, id); err != nil {
 		return MCPAuthorizationResult{}, err
 	}
@@ -299,7 +307,7 @@ func (s *Service) recordAuthorizationStatusOnce(ctx context.Context, id session.
 
 // releaseResolvedAuthorization is releaseResolvedAuthorizationLocked for a caller
 // that asked a control to leave the release to it (releaseByCaller) and holds no
-// lock.
+// lock. It is called only for a control that returned a result.
 func (s *Service) releaseResolvedAuthorization(id session.SessionID, result *MCPAuthorizationResult, err *error) {
 	if !s.cfg.ReleaseWhenIdle {
 		return
