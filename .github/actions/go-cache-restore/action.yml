@@ -11,8 +11,6 @@
 # caches are content-addressed, so an entry from an older go.sum is still mostly
 # valid. Give jobs that compile with different flags (-race, -trimpath) or for
 # different modules distinct families so one job never seeds another's cache.
-# The build cache is aged after the restore, and go-cache-save trims it to the
-# entries the job used, so families stay within the repository's cache quota.
 name: Restore Go caches
 description: Restore Go module and build caches by family, with a prefix fallback.
 
@@ -52,7 +50,3 @@ runs:
         path: ${{ steps.env.outputs.path }}
         key: ${{ inputs.family }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.go-version }}-${{ hashFiles('**/go.sum', '!**/node_modules/**') }}
         restore-keys: ${{ inputs.family }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.go-version }}-
-    # Age the restored build cache so go-cache-save can keep only the entries this
-    # job used (see .github/scripts/go-cache-trim.sh).
-    - shell: bash
-      run: sh "$GITHUB_ACTION_PATH/../../scripts/go-cache-trim.sh" mark "$(go env GOCACHE)" "$RUNNER_TEMP/go-cache-marker"

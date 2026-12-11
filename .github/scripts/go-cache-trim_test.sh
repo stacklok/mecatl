@@ -31,7 +31,14 @@ sh "$script" trim "$GOCACHE" "$marker" >/dev/null
 gotest ./a | grep -q '(cached)' || fail "used package a lost its cached result"
 if gotest ./b | grep -q '(cached)'; then fail "unused package b kept its cached result"; fi
 
-# A missing cache is not an error; a missing marker is.
+# Cold start: a restore miss leaves no cache; mark, a build, and trim keep it all.
+export GOCACHE="$work/cold-cache"
+sh "$script" mark "$GOCACHE" "$work/cold-marker" >/dev/null
+gotest ./a >/dev/null
+sh "$script" trim "$GOCACHE" "$work/cold-marker" >/dev/null || fail "trim failed after a cold start"
+gotest ./a | grep -q '(cached)' || fail "cold-start build lost its cached result"
+
+# Trimming an absent cache is not an error; a missing marker is.
 sh "$script" trim "$work/absent" "$marker" >/dev/null || fail "missing cache failed"
 if sh "$script" trim "$GOCACHE" "$work/no-marker" 2>/dev/null; then fail "missing marker passed"; fi
 echo "go-cache-trim: ok"
