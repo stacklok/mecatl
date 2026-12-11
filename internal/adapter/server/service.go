@@ -23,6 +23,7 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/nofs"
+	"github.com/stacklok/mecatl/engine/adapter/skillfs"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
@@ -31,10 +32,8 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/mcp/source"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/skills"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/identitybroker"
@@ -633,7 +632,7 @@ type Config struct {
 	MCPProvider mcp.Provider
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
-	MCPSources []source.SourceInfo
+	MCPSources []MCPSourceInfo
 	// MCPRefresh reconciles direct MCP sources and returns the exact immutable
 	// runtime snapshot considered by this request. It is nil when direct refresh
 	// is unavailable. Shared reconciliation outlives caller cancellation.
@@ -1007,6 +1006,13 @@ type Config struct {
 	// (byte-identical to the pre-3a behaviour). The composition root wires the
 	// durable jsonlstore Store (which also implements EventLog) or an in-memory
 	// sibling when no store dir is configured.
+	//
+	// Deleting a session removes its events too. A log that is the Store value
+	// itself (the JSONL and Redis stores) loses them in the store's own Delete;
+	// a log that is a separate value loses them through the optional
+	// port.EventLogDeleter, which the service calls once the store delete
+	// succeeded. A failed event delete is logged and not retried. A log that
+	// does not implement it keeps its records.
 	EventLog port.EventLog
 
 	// Diagnostics is the operational logging sink the relay uses to WARN once per
@@ -3552,7 +3558,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 // Engine.HasTool, which is nil-safe (a nil engine/catalog yields the tool caps as
 // false). The names are referenced from each owning package's exported constant
 // — memory.RememberToolName (internal/adapter/memory.NewRememberTool),
-// skills.ToolName (internal/adapter/skills.NewTool), tool.ShellToolName
+// skillfs.ToolName (engine/adapter/skillfs), tool.ShellToolName
 // (fstools.NewShellTool) — so the cap links to the registered name
 // at COMPILE time and cannot drift on a rename.
 func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
@@ -3587,7 +3593,7 @@ func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
 		// and populates the list, and the empty-list state is handled gracefully.
 		ModelSelection:      len(s.currentModels()) > 0 || s.modelsRefresher.Load() != nil,
 		Memory:              has(memory.RememberToolName),
-		Skills:              has(skills.ToolName),
+		Skills:              has(skillfs.ToolName),
 		Shell:               has(tool.ShellToolName),
 		Image:               pcaps.Image,
 		Audio:               pcaps.Audio,
@@ -4549,7 +4555,37 @@ func (s *Service) deleteSessionFamily(ctx context.Context, id session.SessionID,
 	if !s.mutationLeaseHeld(id) {
 		return fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
-	return store.Delete(ctx, id)
+	if err := store.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.deleteSessionEvents(ctx, id)
+	return nil
+}
+
+// deleteSessionEvents removes id's durable events after the store deleted the
+// session, through the optional port.EventLogDeleter. It does nothing when no
+// event log is configured, when the log is the store itself (its Delete already
+// removed the events as a sidecar record), or when the log does not implement
+// the interface: such a log keeps its records, as the port documents.
+//
+// The session record is gone by now, so a failure cannot undo the delete and
+// nothing can find the orphaned events again: the failure is logged and the
+// delete still succeeds. The call is detached from the request's cancellation so
+// a caller that gives up after the store delete does not strand the events.
+func (s *Service) deleteSessionEvents(ctx context.Context, id session.SessionID) {
+	if s.cfg.EventLog == nil || EventLogDeletedWithSession(s.cfg.Store, s.cfg.EventLog) {
+		return
+	}
+	deleter, ok := s.cfg.EventLog.(port.EventLogDeleter)
+	if !ok {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := deleter.DeleteEvents(cleanupCtx, id); err != nil {
+		s.cfg.Diagnostics.Log(cleanupCtx, port.LevelWarn, "event log delete after session delete failed; the session's events are left behind",
+			"session", string(id), "err", err.Error())
+	}
 }
 
 // GetSession returns the persisted session under id, or ErrNotFound.
@@ -4760,8 +4796,10 @@ func (s *Service) RenameSession(ctx context.Context, id session.SessionID, title
 }
 
 // DeleteSession physically removes an owned main session and all store-managed
-// sidecars. Absence and foreign ownership are both idempotent success, preventing
-// deletion from becoming an ownership oracle. Infrastructure failures remain loud.
+// sidecars, then the session's events from a separate event log that implements
+// port.EventLogDeleter (a failure there is logged, not returned). Absence and
+// foreign ownership are both idempotent success, preventing deletion from
+// becoming an ownership oracle. Infrastructure failures remain loud.
 func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error {
 	absent, err := s.managementOwnershipPreflight(ctx, id, true)
 	if err != nil || absent {
@@ -4895,6 +4933,7 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 		s.cancelReferenceDelete(ctx, referenceDelete)
 		return errRetentionCandidateChanged
 	}
+	s.deleteSessionEvents(ctx, candidate.ID)
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
@@ -10786,11 +10825,11 @@ func (s *Service) ListMcpSources(_ context.Context) MCPSourceStatus {
 	return MCPSourceStatus{Sources: cloneMCPSourceInfos(s.cfg.MCPSources)}
 }
 
-func cloneMCPSourceInfos(in []source.SourceInfo) []source.SourceInfo {
-	out := make([]source.SourceInfo, len(in))
+func cloneMCPSourceInfos(in []MCPSourceInfo) []MCPSourceInfo {
+	out := make([]MCPSourceInfo, len(in))
 	for i := range in {
 		out[i] = in[i]
-		out[i].Servers = append([]source.ServerInfo(nil), in[i].Servers...)
+		out[i].Servers = append([]MCPServerInfo(nil), in[i].Servers...)
 		out[i].Diagnostics = append([]string(nil), in[i].Diagnostics...)
 	}
 	return out

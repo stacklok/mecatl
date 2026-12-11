@@ -22,6 +22,22 @@ API snapshots live in [`engine/api/`](./api/).
   so pre-built specialist and default-explorer children persist their pinned
   effort for resume. Added (minor).
 
+- **Deleting a session's event log**: adds the optional `port.EventLogDeleter`
+  (`DeleteEvents(ctx, id) error`, idempotent), discovered by type assertion like
+  `PrunableStore`. A host's server calls it on an event log that is a separate
+  value from the store, after the store deleted the session, so deleting a
+  session no longer leaves that log's events behind. `memstore.EventLog`
+  implements it. The `port` documentation now states the delete contract for a
+  store that is also the log and for a lease (a deleted ID keeps its lease
+  counter), and `storeconformance`, `eventlogconformance` (`RunDeleter`) and
+  `leaseconformance` gain cases for it. A log without the interface keeps its
+  records, as before. The new `SessionLease.Release` documentation (a released
+  id's token strictly increases on the next `Acquire`, by any owner) tightens
+  an implementer contract: `leaseconformance` already required it after a
+  release followed by another owner's `Acquire`, and now checks the releasing
+  owner too. No shipped lease changes.
+  Added (minor).
+
 - **Replacing a session's model labels between turns**: adds
   `session.Session.SetModelSelection`, which replaces the opaque provider, model
   and reasoning-effort labels of an idle session and, like `SetMode`, is refused

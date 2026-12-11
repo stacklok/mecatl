@@ -173,8 +173,11 @@ func otherIncarnation(t *SessionTranscript, ref TranscriptReference) *SessionTra
 // JSONL and Redis stores, whose Delete removes a session's events with its
 // record; only then does a compaction archive in log belong to the session's
 // current incarnation. The in-memory store's sibling log, a log behind an
-// event-log driver, and no log at all outlive a deleted session, so an
-// archive in them may be from an earlier session saved under the same ID.
+// event-log driver, and no log at all may outlive a deleted session, so an
+// archive in them may be from an earlier session saved under the same ID. A
+// separate log that implements port.EventLogDeleter is emptied by the
+// server's delete, but its failure is only logged and a session removed
+// before the interface existed left its records, so it is not counted here.
 // It is derived from the store and log the server holds, so composition
 // cannot set it apart from them.
 func EventLogDeletedWithSession(store port.SessionStore, log port.EventLog) bool {

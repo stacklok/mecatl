@@ -2669,7 +2669,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		ClientMCPOnCreate: cfg.ClientMCPOnCreate,
 		DefaultLimits:     defaultLimits(),
 		MCPProvider:       mcpProvider,
-		MCPSources:        mcpInventory,
+		MCPSources:        serverMCPSources(mcpInventory),
 		// Schedule manager: the pre-Service store-shaped schedule
 		// seam, constructed by buildEngine from the store (the eager bind —
 		// the SAME manager the shared catalog's Schedule tool factory

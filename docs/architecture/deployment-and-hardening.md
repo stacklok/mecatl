@@ -92,7 +92,8 @@ count before CR publication, and missing or malformed authority fails closed.
 Ledgers contain JSON arrays of unique allocation names; `[]` is valid, while
 `null`, invalid names, and duplicate names block reservation, release, and chart
 rendering without rewriting retained state. Namespace
-ResourceQuota budgets are explicit operator configuration. Both the per-ID ledger
+ResourceQuota budgets are explicit operator configuration, or operator-owned
+when `resourceGovernance.enabled` is false. Both the per-ID ledger
 and combined template/history
 ConfigMap have a Kubernetes 1 MiB data limit. The selectable catalog remains
 bounded to 64 items while retained-only history is bounded by storage bytes.
@@ -256,9 +257,10 @@ Coverage is split by the regression each layer can establish:
 
 **The classification guard.** Every boundary touching owned data is classified as
 caller-owned, derived (follows from the current authorized run), shared-infrastructure,
-or exempt, with a written rationale. `classification.go` covers the service and system
-roots; `internal/app/catalog_classification.go` covers model-facing tools at their real
-registration sites. `TestInvariant_owned_access_is_classified` and catalog assembly fail
+or exempt, with a written rationale. `classification.go` covers the service roots, and the
+system-root and caller-store tables sit beside their guard in
+`classification_boundaries_test.go`; `internal/app/catalog_classification.go` covers
+model-facing tools at their real registration sites. `TestInvariant_owned_access_is_classified` and catalog assembly fail
 on anything unclassified, so a new access path cannot skip ownership by being forgotten.
 
 **System principals are scoped.** Each syscaller root is shared-infrastructure for one

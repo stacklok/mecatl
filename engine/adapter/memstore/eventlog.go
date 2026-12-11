@@ -49,10 +49,11 @@ type memLog struct {
 	changed chan struct{}
 }
 
-// compile-time assertions that EventLog satisfies both ports.
+// compile-time assertions that EventLog satisfies its ports.
 var (
-	_ port.EventLog       = (*EventLog)(nil)
-	_ port.CursorEventLog = (*EventLog)(nil)
+	_ port.EventLog        = (*EventLog)(nil)
+	_ port.CursorEventLog  = (*EventLog)(nil)
+	_ port.EventLogDeleter = (*EventLog)(nil)
 )
 
 // NewEventLog constructs an empty in-memory event log.
@@ -227,6 +228,25 @@ func (l *EventLog) Reset(id session.SessionID) {
 	}
 	l.logs[id] = &memLog{generation: newGeneration(), changed: make(chan struct{})}
 	l.mu.Unlock()
+}
+
+// DeleteEvents removes the log recorded under id, so Read yields nothing and a
+// later Append starts a new log. It is the port.EventLogDeleter the server
+// calls after the in-memory Store deleted the session: this log is a separate
+// value from the Store, which cannot reach it. An id with no log is success.
+//
+// Like Reset it closes the outgoing broadcast channel so a parked follower wakes
+// at once. Unlike Reset it mints no replacement log: the entry is removed, and
+// the woken follower's next read recreates an empty one with a new generation,
+// so it sees its cursor expire.
+func (l *EventLog) DeleteEvents(_ context.Context, id session.SessionID) error {
+	l.mu.Lock()
+	if old := l.logs[id]; old != nil {
+		close(old.changed)
+		delete(l.logs, id)
+	}
+	l.mu.Unlock()
+	return nil
 }
 
 // newGeneration mints an opaque token identifying a log's positional basis.

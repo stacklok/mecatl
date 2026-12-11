@@ -451,7 +451,8 @@ func (h *HarnessServer) RenameSession(ctx context.Context, req *mecatlv1.RenameS
 	return &mecatlv1.RenameSessionResponse{Session: proto}, nil
 }
 
-// DeleteSession physically removes an idle main session and store-managed sidecars.
+// DeleteSession physically removes an idle main session, its store-managed
+// sidecars, and its events.
 func (h *HarnessServer) DeleteSession(ctx context.Context, req *mecatlv1.DeleteSessionRequest) (*mecatlv1.DeleteSessionResponse, error) {
 	if err := validateGRPCSessionAffinity(ctx, req.GetSessionId()); err != nil {
 		return nil, err

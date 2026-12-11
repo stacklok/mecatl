@@ -306,8 +306,9 @@ without generating a new revision; increasing it admits additional allocations,
 while decreasing it below current use only rejects new reservations. The chart
 requires explicit nonempty `resourceGovernance` budgets when enabled; the above
 example budgets 1,000 2Gi workspaces with provider headroom. Size these quotas for
-your own workloads and cluster capacity; the chart does not silently disable
-namespace quota. Each template ID has its own retained allocation ConfigMap (name
+your own workloads and cluster capacity. In a shared namespace, set
+`resourceGovernance.enabled: false` to skip the chart's quota and LimitRange and
+own those limits yourself. Each template ID has its own retained allocation ConfigMap (name
 `mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>`); the ledger for that ID
 and the combined rendered templates ConfigMap each have a Kubernetes 1 MiB data
 limit. The 1,000-workspace example is a budgeting example, not a measured
