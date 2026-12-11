@@ -64,10 +64,13 @@ task deps:sync
 git diff -- go.work '**/go.mod' '**/go.sum'
 ```
 
-This runs native `go work sync`, explicitly using this checkout's workfile even
-under an inherited `GOWORK` override. It raises relevant member requirements to
-the versions selected by the combined workspace graph. `task tidy` is an alias
-for this operation.
+This runs `go work sync` to a fixed point (local `replace` chains can need more
+than one pass to prune redundant indirects), explicitly using this checkout's
+workfile even under an inherited `GOWORK` override, and populates standalone
+`go.sum` checksums (`GOWORK=off go mod download`) for every workspace module so
+standalone (`GOWORK=off`) builds do not fail with missing checksums. It raises
+relevant member requirements to the versions selected by the combined workspace
+graph. `task tidy` is an alias for this operation.
 
 After committing intended metadata, verify synchronization:
 
@@ -79,6 +82,25 @@ CI Build and local `ci`/`check:pr` use this check. It runs sync and fails on sta
 unstaged, or untracked metadata changes, leaving any resulting edits for review.
 It can modify files even when it fails. `task test:module-metadata` checks only
 cleanliness; CI also runs it after tests to catch incidental metadata changes.
+
+### Renovate Go dependency PRs
+
+Renovate updates Go `require` versions in member `go.mod` files without running
+standalone `go mod tidy` (which ignores `go.work` and fails whenever `main`
+imports an unreleased sibling package) and without touching in-repo
+`github.com/stacklok/mecatl` module pins. Because Renovate cannot run
+`go work sync`, Go dependency PRs fail `task test:workspace-sync` until
+synchronized manually:
+
+```sh
+gh pr checkout <PR>
+task deps:sync
+git diff -- go.work '**/go.mod' '**/go.sum'
+```
+
+Review, commit, and push the synchronized metadata before merging. Note that
+pushing a commit to a Renovate PR pauses Renovate's automatic rebasing on that
+branch until you tick its rebase/retry checkbox (which discards custom commits).
 
 Sync does not remove every unused requirement or add missing sibling requirements.
 When adding a sibling dependency, declare a real published baseline explicitly.

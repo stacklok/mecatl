@@ -1479,9 +1479,9 @@ tasks:
       - cd {{.MODULE | shellQuote}} && GOWORK=off go mod tidy
 
   deps:sync:
-    desc: Synchronize member dependency versions with this checkout's workspace
+    desc: Synchronize member dependency versions and standalone checksums with this checkout's workspace
     cmds:
-      - GOWORK={{.GO_WORKFILE | shellQuote}} go work sync
+      - python3 .github/scripts/deps-sync.py {{.GO_WORKFILE | shellQuote}}
 
   tidy:
     desc: Alias for deps:sync (workspace synchronization, not standalone tidy)
