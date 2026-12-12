@@ -314,6 +314,7 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 	m = m.resetSession()
 	m = m.bindSessionID(row.ID)
 	m.freshSessionBinding = false
+	m.sessionSelectionAdopted = true
 	m.caps = snapshot.Capabilities
 	(&m).setResolvedSessionModel(snapshot.ResolvedModel)
 	m.activeMode = client.ModeString(client.ModeFromString(snapshot.Mode))

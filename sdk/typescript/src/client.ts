@@ -186,6 +186,22 @@ export interface ForkSessionOptions {
   providerId?: string;
   /** Requested reasoning-effort tier for the forked session. */
   reasoningEffort?: string;
+  /**
+   * Clear inherited provider/model overrides back to the server default.
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
+   */
+  resetModel?: boolean;
+  /**
+   * Clear inherited reasoning-effort override back to unset (server/alias default).
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
+   */
+  resetReasoningEffort?: boolean;
   /** Human-readable title for the forked session. */
   title?: string;
   /** Opaque source-scoped selector for an existing worktree. */
@@ -195,21 +211,26 @@ export interface ForkSessionOptions {
 /** Changes accepted by {@link Session.setModel}. Omitted fields keep their current value. @public */
 export interface SetModelOptions {
   /**
-   * New model on the session's own provider. A model of another provider is not
-   * a valid change here: fork the session with `client.sessions.fork` instead.
+   * New model on the session's own provider, or `""` to reset the explicit
+   * provider/model override back to the server's configured default on the same
+   * provider. Resetting in place with `""` requires both
+   * `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`.
+   * A provider change is not supported here: fork the session with
+   * `client.sessions.fork` instead.
    */
   modelId?: string;
   /**
    * The session's provider, when a client that picked a provider and model pair
    * wants a different provider to fail instead of being switched to by accident.
+   * Must not be non-empty when `modelId` is `""`.
    */
   providerId?: string;
   /**
    * New reasoning-effort tier, with the vocabulary of
    * {@link CreateSessionOptions.reasoningEffort}. `""` clears it to unset, so the
-   * operator's reasoning-effort setting applies if there is one. `"auto"` is a tier
-   * of its own that overrides the operator setting and uses the provider default,
-   * so a client with an "Auto" choice sends `"auto"`, not `""`.
+   * operator's alias/slot or reasoning-effort setting applies if there is one.
+   * `"auto"` is a tier of its own that overrides the operator setting and uses
+   * the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
    */
   reasoningEffort?: string;
 }
@@ -1281,6 +1302,16 @@ class ClientImpl implements Client {
         }
       },
       fork: async (sourceSessionId, input = {}, requestOptions) => {
+        if (input.resetModel === true || input.resetReasoningEffort === true) {
+          // An older gRPC server drops the unknown reset fields and would keep the
+          // source session's overrides, so refuse instead of succeeding silently.
+          const compatibility = await this.#compatibility(requestOptions, false);
+          if (!compatibility.features.has(ServerFeature.SessionModelReset)) {
+            throw new UnsupportedFeatureError(ServerFeature.SessionModelReset, {
+              transport: this.#transportKind,
+            });
+          }
+        }
         const response = await this.#unary(
           HarnessService.method.forkSession,
           {

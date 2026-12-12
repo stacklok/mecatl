@@ -293,11 +293,12 @@ func TestSetModelRefusalsSaveNothing(t *testing.T) {
 		change server.ModelSwitch
 		want   error
 	}{
-		"different provider": {server.ModelSwitch{ProviderID: strp("anthropic"), ModelID: strp("claude-opus")}, server.ErrInvalidArgument},
-		"unknown model":      {server.ModelSwitch{ModelID: strp("gpt-9")}, server.ErrInvalidArgument},
-		"empty model":        {server.ModelSwitch{ModelID: strp("")}, server.ErrInvalidArgument},
-		"neither field":      {server.ModelSwitch{ProviderID: strp("openai")}, server.ErrInvalidArgument},
-		"factory failure":    {server.ModelSwitch{ModelID: strp("gpt-5-broken")}, nil},
+		"different provider":        {server.ModelSwitch{ProviderID: strp("anthropic"), ModelID: strp("claude-opus")}, server.ErrInvalidArgument},
+		"unknown model":             {server.ModelSwitch{ModelID: strp("gpt-9")}, server.ErrInvalidArgument},
+		"whitespace model":          {server.ModelSwitch{ModelID: strp("   ")}, server.ErrInvalidArgument},
+		"provider with reset model": {server.ModelSwitch{ProviderID: strp("openai"), ModelID: strp("")}, server.ErrInvalidArgument},
+		"neither field":             {server.ModelSwitch{ProviderID: strp("openai")}, server.ErrInvalidArgument},
+		"factory failure":           {server.ModelSwitch{ModelID: strp("gpt-5-broken")}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.SetModel(ctx, sess.ID, tc.change)
@@ -455,5 +456,78 @@ func TestSetModelReplicaWithStaleEngineRebuilds(t *testing.T) {
 	}
 	if req := replicaProbe.lastRequest(t); req.Model != "gpt-5-mini" {
 		t.Fatalf("stale replica asked the provider for %q, want gpt-5-mini", req.Model)
+	}
+}
+
+// TestSetModelResetsToServerDefaultInPlace proves that ModelID == "" clears an
+// explicit same-provider (provider_id, model_id) override back to the server's
+// configured default on the same session, and that a cross-provider reset is
+// refused with ErrInvalidArgument directing the caller to ForkSession.
+func TestSetModelResetsToServerDefaultInPlace(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	store := memstore.New()
+	svc := modelSwitchService(t, store, probe)
+
+	// Same-provider session: openai/gpt-5-mini -> reset back to server default (openai/shared-model).
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	incarnation := sess.Incarnation()
+	if got := persistedTurn(t, svc, sess.ID, "turn one"); got != "reply-gpt-5-mini/high" {
+		t.Fatalf("turn-1 reply = %q, want reply-gpt-5-mini/high", got)
+	}
+
+	// Reset model only: clears ProviderID and ModelID to "", keeps ReasoningEffort ("high").
+	switched, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("")})
+	if err != nil {
+		t.Fatalf("SetModel(reset model): %v", err)
+	}
+	if switched.ID != sess.ID || switched.Incarnation() != incarnation {
+		t.Fatalf("reset changed identity: %s/%s -> %s/%s", sess.ID, incarnation, switched.ID, switched.Incarnation())
+	}
+	stored := mustLoad(t, svc, sess.ID)
+	if stored.ProviderID != "" || stored.ModelID != "" || stored.ReasoningEffort != "high" {
+		t.Fatalf("stored after model reset = %q/%q/%q, want //high", stored.ProviderID, stored.ModelID, stored.ReasoningEffort)
+	}
+	if got := persistedTurn(t, svc, sess.ID, "turn two"); got != "reply-shared-model/high" {
+		t.Fatalf("turn-2 reply = %q, want reply-shared-model/high", got)
+	}
+
+	// Reset both model and effort together: clears effort to "" as well.
+	if _, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp(""), ReasoningEffort: strp("")}); err != nil {
+		t.Fatalf("SetModel(reset model+effort): %v", err)
+	}
+	stored = mustLoad(t, svc, sess.ID)
+	if stored.ProviderID != "" || stored.ModelID != "" || stored.ReasoningEffort != "" {
+		t.Fatalf("stored after full reset = %q/%q/%q, want empty", stored.ProviderID, stored.ModelID, stored.ReasoningEffort)
+	}
+	if got := persistedTurn(t, svc, sess.ID, "turn three"); got != "reply-shared-model/" {
+		t.Fatalf("turn-3 reply = %q, want reply-shared-model/", got)
+	}
+
+	// Idempotent reset on already-default session builds nothing new.
+	builtBefore := len(probe.built())
+	if _, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("")}); err != nil {
+		t.Fatalf("idempotent SetModel(reset): %v", err)
+	}
+	if len(probe.built()) != builtBefore {
+		t.Fatalf("idempotent reset built %d extra engines, want 0", len(probe.built())-builtBefore)
+	}
+
+	// Cross-provider session (anthropic, while default is openai) must be refused.
+	other, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "anthropic", ModelID: "claude-opus"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider(anthropic): %v", err)
+	}
+	if _, err := svc.SetModel(ctx, other.ID, server.ModelSwitch{ModelID: strp("")}); !errors.Is(err, server.ErrInvalidArgument) {
+		t.Fatalf("cross-provider SetModel(reset) = %v, want ErrInvalidArgument", err)
+	}
+	still := mustLoad(t, svc, other.ID)
+	if still.ProviderID != "anthropic" || still.ModelID != "claude-opus" {
+		t.Fatalf("refused cross-provider reset mutated session: %q/%q", still.ProviderID, still.ModelID)
 	}
 }

@@ -548,7 +548,7 @@ func TestMecatuiBoundedScrollCursor_Scenario3_ModelClickSelectsEnterActivates(t 
 	m = feedCmd(t, mm.(Model), cmd)
 	s := modelsSurface(t, m)
 	s.filtered[1].DisplayName = strings.Repeat("wrapped model identity ", 5)
-	m = resize(m, 40, 35)
+	m = resize(m, 40, 38)
 	_ = m.View()
 	s = modelsSurface(t, m)
 	_, _ = s.Render(40, 12)
@@ -583,8 +583,8 @@ func TestMecatuiBoundedScrollCursor_Scenario3_ModelClickSelectsEnterActivates(t 
 	globalX, globalY := m.metrics.localToGlobal(first.rect.x0, first.rect.y0)
 	mm, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: globalX, Y: globalY})
 	m = mm.(Model)
-	if got := modelsSurface(t, m).list.Cursor(); got != 0 {
-		t.Fatalf("marker-cell click selected %d, want first model", got)
+	if got := modelsSurface(t, m).list.Cursor(); got != 1 {
+		t.Fatalf("marker-cell click selected %d, want first model (row 1 after Server default)", got)
 	}
 	// A consumed frame cannot serve another row hit until View publishes a new one.
 	_ = m.View()
@@ -602,7 +602,7 @@ func TestMecatuiBoundedScrollCursor_Scenario3_ModelClickSelectsEnterActivates(t 
 	mm, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: globalX, Y: globalY})
 	m = mm.(Model)
 	s = modelsSurface(t, m)
-	if s.list.Cursor() != 1 || s.intent != nil {
+	if s.list.Cursor() != 2 || s.intent != nil {
 		t.Fatalf("click should move cursor only: cursor=%d intent=%T", s.list.Cursor(), s.intent)
 	}
 	if s.list.Offset() != beforeClickOffset {
@@ -610,7 +610,7 @@ func TestMecatuiBoundedScrollCursor_Scenario3_ModelClickSelectsEnterActivates(t 
 	}
 	visible := false
 	for _, row := range s.list.View().Rows {
-		visible = visible || row.ItemIndex == 1 && row.Selected
+		visible = visible || row.ItemIndex == 2 && row.Selected
 	}
 	if !visible {
 		t.Fatal("clicked Model cursor was not revealed in its viewport")

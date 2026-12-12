@@ -319,3 +319,112 @@ func TestSetModelResponseDescribesTheNewModel(t *testing.T) {
 		t.Fatalf("HTTP status %d session_capabilities = %v, want image true for gpt-5-mini", code, out["session_capabilities"])
 	}
 }
+
+// TestSessionModelResetWireParity proves that session_model_reset is advertised,
+// SetModel clears model_id="" over both gRPC and HTTP, and ForkSession honors
+// reset_model and reset_reasoning_effort over both transports (including
+// cross-provider resets and conflict refusals).
+func TestSessionModelResetWireParity(t *testing.T) {
+	ctx := context.Background()
+	svc := modelSwitchService(t, memstore.New(), &modelSwitchProbe{})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	srv := httptest.NewServer(server.NewHTTPHandler(svc))
+	defer srv.Close()
+
+	info, err := client.GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
+	if err != nil {
+		t.Fatalf("GetCompatibilityInfo: %v", err)
+	}
+	if !slices.Contains(info.GetFeatures(), server.FeatureSessionModelReset) || server.FeatureSessionModelReset != "session_model_reset" {
+		t.Fatalf("features = %v, want session_model_reset advertised", info.GetFeatures())
+	}
+
+	// gRPC SetModel with model_id: "" resets same-provider session to server default.
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	resp, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{
+		SessionId: string(sess.ID), ModelId: strp(""), ReasoningEffort: strp(""),
+	})
+	if err != nil {
+		t.Fatalf("gRPC SetModel(reset): %v", err)
+	}
+	if rm := resp.GetSession().GetResolvedModel(); rm.GetProviderId() != "openai" || rm.GetModelId() != "shared-model" || rm.GetReasoningEffort() != "" {
+		t.Fatalf("gRPC SetModel(reset) resolved_model = %v, want openai/shared-model at empty effort", rm)
+	}
+	if got := mustLoad(t, svc, sess.ID); got.ProviderID != "" || got.ModelID != "" || got.ReasoningEffort != "" {
+		t.Fatalf("gRPC SetModel(reset) stored = %q/%q/%q, want empty", got.ProviderID, got.ModelID, got.ReasoningEffort)
+	}
+
+	// HTTP SetModel with model_id: "" resets same-provider session to server default.
+	sessHTTP, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "low"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider(http): %v", err)
+	}
+	code, out := setModelHTTP(t, svc, sessHTTP.ID, `{"model_id":"","reasoning_effort":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("HTTP SetModel(reset) status = %d: %v", code, out)
+	}
+	rm, _ := out["resolved_model"].(map[string]any)
+	if rm["model_id"] != "shared-model" || rm["provider_id"] != "openai" {
+		t.Fatalf("HTTP SetModel(reset) resolved_model = %v, want openai/shared-model", rm)
+	}
+
+	// Cross-provider ForkSession with reset_model + reset_reasoning_effort over gRPC.
+	cross, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "anthropic", ModelID: "claude-opus", ReasoningEffort: "auto"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider(anthropic): %v", err)
+	}
+	forkResp, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetModel: true, ResetReasoningEffort: true,
+	})
+	if err != nil {
+		t.Fatalf("gRPC ForkSession(reset): %v", err)
+	}
+	forked := mustLoad(t, svc, session.SessionID(forkResp.GetSessionId()))
+	if forked.ProviderID != "" || forked.ModelID != "" || forked.ReasoningEffort != "" {
+		t.Fatalf("gRPC ForkSession(reset) stored = %q/%q/%q, want empty", forked.ProviderID, forked.ModelID, forked.ReasoningEffort)
+	}
+	if _, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetModel: true, ProviderId: "openai",
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("gRPC ForkSession(reset_model + provider_id) = %v, want InvalidArgument", err)
+	}
+	if _, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetReasoningEffort: true, ReasoningEffort: "high",
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("gRPC ForkSession(reset_reasoning_effort + reasoning_effort) = %v, want InvalidArgument", err)
+	}
+
+	// Cross-provider ForkSession with reset_model + reset_reasoning_effort over HTTP.
+	httpFork := func(body string) (int, map[string]any) {
+		r, err := http.Post(srv.URL+"/v1/sessions/"+string(cross.ID)+"/fork", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST /fork: %v", err)
+		}
+		defer r.Body.Close()
+		var dec map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&dec)
+		return r.StatusCode, dec
+	}
+	fCode, fOut := httpFork(`{"reset_model":true,"reset_reasoning_effort":true}`)
+	if fCode != http.StatusCreated {
+		t.Fatalf("HTTP ForkSession(reset) status = %d: %v", fCode, fOut)
+	}
+	httpForkID, _ := fOut["session_id"].(string)
+	httpForked := mustLoad(t, svc, session.SessionID(httpForkID))
+	if httpForked.ProviderID != "" || httpForked.ModelID != "" || httpForked.ReasoningEffort != "" {
+		t.Fatalf("HTTP ForkSession(reset) stored = %q/%q/%q, want empty", httpForked.ProviderID, httpForked.ModelID, httpForked.ReasoningEffort)
+	}
+	if c, _ := httpFork(`{"reset_model":true,"model_id":"gpt-5"}`); c != http.StatusBadRequest {
+		t.Fatalf("HTTP ForkSession(reset_model + model_id) status = %d, want 400", c)
+	}
+	if c, _ := httpFork(`{"reset_reasoning_effort":true,"reasoning_effort":"high"}`); c != http.StatusBadRequest {
+		t.Fatalf("HTTP ForkSession(reset_reasoning_effort + reasoning_effort) status = %d, want 400", c)
+	}
+}

@@ -511,6 +511,7 @@ func (h *HarnessServer) ForkSession(ctx context.Context, req *mecatlv1.ForkSessi
 	id, err := h.svc.ForkSessionSuccessor(ctx, ForkSuccessorRequest{
 		Source: session.SessionID(req.GetSourceSessionId()), Placement: SuccessorPlacement{Selector: req.GetWorktreeSelector(), SelectorPresent: req.WorktreeSelector != nil},
 		Title: req.GetTitle(), ProviderID: req.GetProviderId(), ModelID: req.GetModelId(), ReasoningEffort: req.GetReasoningEffort(),
+		ResetModel: req.GetResetModel(), ResetReasoningEffort: req.GetResetReasoningEffort(),
 	})
 	if err != nil {
 		return nil, toStatus(err)

@@ -692,11 +692,13 @@ func (h *HTTPHandler) setModel(w http.ResponseWriter, r *http.Request) {
 }
 
 type successorBody struct {
-	WorktreeSelector *string `json:"worktree_selector,omitempty"`
-	Title            string  `json:"title,omitempty"`
-	ProviderID       string  `json:"provider_id,omitempty"`
-	ModelID          string  `json:"model_id,omitempty"`
-	ReasoningEffort  string  `json:"reasoning_effort,omitempty"`
+	WorktreeSelector     *string `json:"worktree_selector,omitempty"`
+	Title                string  `json:"title,omitempty"`
+	ProviderID           string  `json:"provider_id,omitempty"`
+	ModelID              string  `json:"model_id,omitempty"`
+	ReasoningEffort      string  `json:"reasoning_effort,omitempty"`
+	ResetModel           bool    `json:"reset_model,omitempty"`
+	ResetReasoningEffort bool    `json:"reset_reasoning_effort,omitempty"`
 }
 
 func decodeOptionalStrictJSON(r *http.Request, dst any) error {
@@ -748,6 +750,7 @@ func (h *HTTPHandler) forkSession(w http.ResponseWriter, r *http.Request) {
 	newID, err := h.svc.ForkSessionSuccessor(r.Context(), ForkSuccessorRequest{
 		Source: session.SessionID(r.PathValue("id")), Placement: SuccessorPlacement{Selector: selector, SelectorPresent: body.WorktreeSelector != nil},
 		Title: body.Title, ProviderID: body.ProviderID, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort,
+		ResetModel: body.ResetModel, ResetReasoningEffort: body.ResetReasoningEffort,
 	})
 	if err != nil {
 		writeServiceError(w, err)

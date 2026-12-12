@@ -5256,15 +5256,19 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 }
 
 // ModelSwitch is the in-place model and reasoning-effort change SetModel
-// applies. A nil field keeps the session's current value; a non-nil
-// ReasoningEffort that points at "" clears the effort to the unset selector,
-// the same meaning "" has on create.
+// applies. A nil field keeps the session's current value; a non-nil ModelID
+// that points at "" clears the explicit provider/model override back to the
+// server's configured default (which must be on the session's own provider);
+// a non-nil ReasoningEffort that points at "" clears the effort to the unset
+// selector, the same meaning "" has on create.
 type ModelSwitch struct {
 	// ProviderID, when non-nil and non-empty, must name the session's own
 	// provider. It exists so a client that picked a (provider, model) pair fails
-	// clearly instead of changing provider by accident.
+	// clearly instead of changing provider by accident. Cannot be non-empty when
+	// ModelID points at "".
 	ProviderID *string
-	// ModelID is the new model on the session's provider.
+	// ModelID is the new model on the session's provider, or "" to reset to the
+	// server's configured default on the same provider.
 	ModelID *string
 	// ReasoningEffort is the new effort tier, with the create vocabulary.
 	ReasoningEffort *string
@@ -5291,8 +5295,8 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if change.ModelID == nil && change.ReasoningEffort == nil {
 		return nil, fmt.Errorf("%w: model_id or reasoning_effort is required", ErrInvalidArgument)
 	}
-	if change.ModelID != nil && strings.TrimSpace(*change.ModelID) == "" {
-		return nil, fmt.Errorf("%w: model_id must not be empty when present", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID != "" && strings.TrimSpace(*change.ModelID) == "" {
+		return nil, fmt.Errorf("%w: model_id must not be whitespace", ErrInvalidArgument)
 	}
 	if s.cfg.SessionEngine == nil {
 		return nil, fmt.Errorf("%w: this server builds no per-session engines, so a model cannot be switched in place", ErrFailedPrecondition)
@@ -5363,7 +5367,7 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if next == prior {
 		return sess, nil
 	}
-	if change.ModelID != nil && next.ModelID != prior.ModelID {
+	if change.ModelID != nil && next.ModelID != "" && next.ModelID != prior.ModelID {
 		if err := s.checkModelKnown(next.ProviderID, next.ModelID); err != nil {
 			return nil, err
 		}
@@ -5395,22 +5399,40 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 
 // switchedSelector applies change to the session's current selector. A session
 // on the server-default provider (empty ProviderID label) is pinned to that
-// provider's registry id when its model changes, so the stored pair stays
-// unambiguous.
+// provider's registry id when its model changes to an explicit model, so the
+// stored pair stays unambiguous. An empty ModelID ("") clears both ProviderID
+// and ModelID back to the server's configured default, provided the session is
+// already on the server's default provider.
 func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch) (ProviderSelector, error) {
 	next := current
 	provider := current.ProviderID
 	if provider == "" {
 		provider = s.cfg.DefaultResolvedModel.ProviderID
 	}
-	if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
-		return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
-	}
-	if change.ModelID != nil {
-		if provider == "" {
-			return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID == "" {
+		if change.ProviderID != nil && *change.ProviderID != "" {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id cannot be set when clearing model_id to the server default", ErrInvalidArgument)
 		}
-		next.ProviderID, next.ModelID = provider, *change.ModelID
+		defaultProvider := s.cfg.DefaultResolvedModel.ProviderID
+		if current.ProviderID != "" {
+			if defaultProvider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the server's default provider cannot be determined, so resetting model_id is ambiguous", ErrInvalidArgument)
+			}
+			if current.ProviderID != defaultProvider {
+				return ProviderSelector{}, fmt.Errorf("%w: resetting to server default would change provider from %q to %q; a provider change needs ForkSession", ErrInvalidArgument, current.ProviderID, defaultProvider)
+			}
+		}
+		next.ProviderID, next.ModelID = "", ""
+	} else {
+		if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
+		}
+		if change.ModelID != nil {
+			if provider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+			}
+			next.ProviderID, next.ModelID = provider, *change.ModelID
+		}
 	}
 	if change.ReasoningEffort != nil {
 		next.ReasoningEffort = *change.ReasoningEffort

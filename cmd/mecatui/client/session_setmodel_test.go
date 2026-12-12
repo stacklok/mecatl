@@ -3,12 +3,24 @@ package client
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/engine/adapter/memstore"
+	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
+	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
 func (s *sessionCapabilitiesServer) SetModel(_ context.Context, req *mecatlv1.SetModelRequest) (*mecatlv1.SetModelResponse, error) {
@@ -34,6 +46,8 @@ func TestSetModelRequestMapsAbsentAndEmptyDistinctly(t *testing.T) {
 		"empty model id is absent":     {change: ModelChange{ProviderID: "openai", ReasoningEffort: &high}, wantProvider: &[]string{"openai"}[0], wantEffort: &high},
 		"empty provider id is absent":  {change: ModelChange{ModelID: "gpt-5-mini", ReasoningEffort: &empty}, wantModel: &[]string{"gpt-5-mini"}[0], wantEffort: &empty},
 		"provider and model both set":  {change: ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, wantProvider: &[]string{"openai"}[0], wantModel: &[]string{"gpt-5-mini"}[0]},
+		"reset model sends empty":      {change: ModelChange{ResetModel: true}, wantModel: &empty},
+		"reset model and effort":       {change: ModelChange{ResetModel: true, ReasoningEffort: &empty}, wantModel: &empty, wantEffort: &empty},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := &sessionCapabilitiesServer{}
@@ -87,5 +101,140 @@ func TestIsAgentBoundRefusal(t *testing.T) {
 		if got := IsAgentBoundRefusal(tc.err); got != tc.want {
 			t.Errorf("%s: IsAgentBoundRefusal = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestIsProviderChangeRefusal(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"cross-provider reset refusal", grpcstatus.Error(codes.InvalidArgument, `resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`), true},
+		{"ordinary different-provider refusal", grpcstatus.Error(codes.InvalidArgument, `provider_id "anthropic" is not the session's provider "openai"; a provider change needs ForkSession`), false},
+		{"agent-bound refusal", grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "s"`), false},
+		{"wrong code", grpcstatus.Error(codes.FailedPrecondition, "resetting to server default would change provider"), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range cases {
+		if got := IsProviderChangeRefusal(tc.err); got != tc.want {
+			t.Errorf("%s: IsProviderChangeRefusal = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestIsProviderChangeRefusalMatchesRealServer pins the server<->client wire
+// error text contract against a real HarnessServer: a cross-provider SetModel
+// reset produces an error that IsProviderChangeRefusal recognizes, while an
+// ordinary different-provider SetModel does not.
+func TestIsProviderChangeRefusalMatchesRealServer(t *testing.T) {
+	eng := agent.NewEngine(agent.Deps{
+		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "gpt-5",
+	})
+	svc, err := server.NewService(server.Config{
+		Engine:               eng,
+		Store:                memstore.New(),
+		PlacementProvider:    modeledPlacementProvider{},
+		PlacementScope:       "test-scope",
+		DefaultResolvedModel: server.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
+		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			return server.SessionEngineResult{
+				Engine: eng, ProviderID: sel.ProviderID, ModelID: sel.ModelID, BuiltForMode: mode,
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	t.Cleanup(svc.Close)
+
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	mecatlv1.RegisterHarnessServiceServer(gs, server.NewHarnessServer(svc))
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(func() { gs.Stop(); _ = lis.Close() })
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	cl := &Client{svc: mecatlv1.NewHarnessServiceClient(conn)}
+
+	sess, err := svc.CreateSessionWithProvider(t.Context(), session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "anthropic", ModelID: "claude-opus"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	_, resetErr := cl.SetModel(t.Context(), string(sess.ID), ModelChange{ResetModel: true})
+	if !IsProviderChangeRefusal(resetErr) {
+		t.Fatalf("real server cross-provider reset error = %v, want IsProviderChangeRefusal == true", resetErr)
+	}
+	_, otherProvErr := cl.SetModel(t.Context(), string(sess.ID), ModelChange{ProviderID: "openai", ModelID: "gpt-5"})
+	if IsProviderChangeRefusal(otherProvErr) {
+		t.Fatalf("ordinary different-provider error = %v, want IsProviderChangeRefusal == false", otherProvErr)
+	}
+}
+
+type forkCaptureServer struct {
+	mecatlv1.UnimplementedHarnessServiceServer
+	lastFork *mecatlv1.ForkSessionRequest
+}
+
+func (s *forkCaptureServer) ForkSession(_ context.Context, req *mecatlv1.ForkSessionRequest) (*mecatlv1.ForkSessionResponse, error) {
+	s.lastFork = req
+	return &mecatlv1.ForkSessionResponse{SessionId: "fork-1"}, nil
+}
+
+func (*forkCaptureServer) GetSession(_ context.Context, req *mecatlv1.GetSessionRequest) (*mecatlv1.GetSessionResponse, error) {
+	return &mecatlv1.GetSessionResponse{Session: &mecatlv1.Session{SessionId: req.GetSessionId()}}, nil
+}
+
+func (*forkCaptureServer) GetCompatibilityInfo(_ context.Context, _ *mecatlv1.GetCompatibilityInfoRequest) (*mecatlv1.GetCompatibilityInfoResponse, error) {
+	return &mecatlv1.GetCompatibilityInfoResponse{ApiMajor: 2, Features: []string{SessionModelResetFeature}}, nil
+}
+
+// TestCarryoverVsExplicitResetModelCarryover proves CreateSessionWithCarryover
+// never implicitly sets reset_model (empty selector keeps inheritance semantics),
+// while ResetModelWithCarryover sets reset_model (and optional reset_reasoning_effort).
+func TestCarryoverVsExplicitResetModelCarryover(t *testing.T) {
+	srv := &forkCaptureServer{}
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	mecatlv1.RegisterHarnessServiceServer(gs, srv)
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(func() { gs.Stop(); _ = lis.Close() })
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	cl := &Client{svc: mecatlv1.NewHarnessServiceClient(conn)}
+
+	if _, _, _, err := cl.CreateSessionWithCarryover(t.Context(), ModelSelection{}, "src-1"); err != nil {
+		t.Fatalf("CreateSessionWithCarryover: %v", err)
+	}
+	if srv.lastFork.GetResetModel() || srv.lastFork.GetResetReasoningEffort() {
+		t.Fatalf("CreateSessionWithCarryover(empty) unexpectedly set reset flags: %+v", srv.lastFork)
+	}
+
+	if _, _, _, err := cl.ResetModelWithCarryover(t.Context(), "src-1", "low", false); err != nil {
+		t.Fatalf("ResetModelWithCarryover(keep effort): %v", err)
+	}
+	if !srv.lastFork.GetResetModel() || srv.lastFork.GetResetReasoningEffort() || srv.lastFork.GetReasoningEffort() != "low" {
+		t.Fatalf("ResetModelWithCarryover(low, false) = %+v, want reset_model=true effort=low", srv.lastFork)
+	}
+
+	if _, _, _, err := cl.ResetModelWithCarryover(t.Context(), "src-1", "", true); err != nil {
+		t.Fatalf("ResetModelWithCarryover(reset effort): %v", err)
+	}
+	if !srv.lastFork.GetResetModel() || !srv.lastFork.GetResetReasoningEffort() || srv.lastFork.GetReasoningEffort() != "" {
+		t.Fatalf("ResetModelWithCarryover('', true) = %+v, want reset_model=true reset_reasoning_effort=true", srv.lastFork)
 	}
 }

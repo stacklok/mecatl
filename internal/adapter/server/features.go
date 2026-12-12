@@ -107,6 +107,13 @@ const (
 	// requested_reasoning_effort. Without it an empty effort_levels says nothing.
 	FeatureModelEffortLevels = "model_effort_levels"
 
+	// FeatureSessionModelReset reports that ForkSession honors reset_model and
+	// reset_reasoning_effort, and (when session_model_switch is also advertised)
+	// SetModel honors an empty model_id ("") to clear the session's explicit
+	// provider/model override back to the server's configured default on the
+	// session's own provider.
+	FeatureSessionModelReset = "session_model_reset"
+
 	// FeatureSessionModelSwitch reports that SetModel, on both transports, changes
 	// an idle session's model and reasoning effort in place on the session's own
 	// provider. It is advertised only where the deployment builds per-session
@@ -197,6 +204,7 @@ var allFeatures = []string{
 	FeatureServerInfo,
 	FeatureSessionActivityInventory,
 	FeatureSessionAgentDefinitions,
+	FeatureSessionModelReset,
 	FeatureSessionModelSwitch,
 	FeatureSessionPermissionModes,
 	FeatureSkillFiles,

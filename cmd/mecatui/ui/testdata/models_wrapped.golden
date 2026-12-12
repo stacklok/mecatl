@@ -15,8 +15,8 @@
 ┃  [enter Use model]         ┃
 ┃  [esc Clear filter]        ┃
 ┃  type to filter · ↑/↓/pgu  ┃
-┃  p move · ctrl+g set glob  ┃
-┃  al default                ┃
+┃  p move · ctrl+g set/clea  ┃
+┃  r global default          ┃
 ┃  ● current  ★ global defa  ┃
 ┃  ult                       ┃
 ┃  reason = emits reasoning  ┃

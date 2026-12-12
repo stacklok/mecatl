@@ -19,6 +19,20 @@ type modelCatalog struct {
 	configProvenanceProviderIDs map[string]bool
 	active                      client.ModelSelection
 	globalDefault               client.ModelSelection
+	// workspaceDefault / workspaceDefaultSet mirror the per-workspace entry of the
+	// state file: seeded from Deps at launch, then kept current by
+	// pinWorkspaceToServerDefault so the provenance line follows a reset.
+	workspaceDefault    client.ModelSelection
+	workspaceDefaultSet bool
+}
+
+// pinWorkspaceToServerDefault records that this workspace now explicitly follows
+// the server default. SelectionStore.Save stores that as an explicit empty
+// workspace entry whether or not a global default exists, so a later global
+// default never silently takes over this workspace.
+func (m *Model) pinWorkspaceToServerDefault() {
+	m.modelCatalog.workspaceDefault = client.ModelSelection{}
+	m.modelCatalog.workspaceDefaultSet = true
 }
 
 // reduceModelCatalog records a successful catalog response and reconciles the
@@ -109,6 +123,11 @@ func (m Model) reconcileSelection() Model {
 	if m.modelCatalog.active.IsZero() {
 		return m
 	}
+	// An effort-only pick (no provider or model) names nothing the catalog can
+	// lack: it rides the server default model, so a listing must not clear it.
+	if m.modelCatalog.active.ProviderID == "" && m.modelCatalog.active.ModelID == "" {
+		return m
+	}
 	providerAvailable := false
 	for _, mi := range m.modelCatalog.models {
 		if m.modelCatalog.active.Matches(mi) {
@@ -127,6 +146,7 @@ func (m Model) reconcileSelection() Model {
 	}
 	m.modelCatalog.active = client.ModelSelection{}
 	m.createModelSelection = client.ModelSelection{}
+	m.liveSessionKeepsClearedPick = m.sessionID != ""
 	notice := "saved model " + terminaltext.Sanitize(gone) +
 		" is no longer available (provider key removed?) — using the server default"
 	if id := m.resolvedSessionModel.ModelID; id != "" {
@@ -169,6 +189,8 @@ func (m Model) modelProvenanceLine() string {
 	return line
 }
 
+const serverDefaultLabel = "server default"
+
 // modelProvenance returns the best-effort provenance word for an effective model.
 func (m Model) modelProvenance(eff client.ModelSelection) string {
 	switch {
@@ -176,14 +198,16 @@ func (m Model) modelProvenance(eff client.ModelSelection) string {
 		return "picked this session"
 	case m.deps.Model != "" && m.deps.Model == eff.ModelID:
 		return "--model flag"
-	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault == eff:
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault == eff:
 		return "workspace default"
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault.IsZero():
+		return serverDefaultLabel
 	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault == eff:
 		return "global default"
 	case statusAutoSelected(m.modelCatalog.statuses, eff.ProviderID):
 		return "auto-selected"
 	default:
-		return "server default"
+		return serverDefaultLabel
 	}
 }
 
