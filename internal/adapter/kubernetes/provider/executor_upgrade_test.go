@@ -599,3 +599,80 @@ func TestUpgradeBackoffDoublesToACapAndResets(t *testing.T) {
 		t.Fatalf("retry after forget = %v", got)
 	}
 }
+
+func (f *upgradeFixture) attach(t *testing.T) (Allocation, error) {
+	t.Helper()
+	return f.store.Attach(t.Context(), upgradeRef, "client", "owner", "binding")
+}
+
+func TestAttachReportsOnlyExecutorReplacement(t *testing.T) {
+	f := newUpgradeFixture(t)
+	if a, err := f.attach(t); err != nil || !a.Ready {
+		t.Fatalf("outdated idle executor: Attach = %+v, %v", a, err)
+	}
+	_, err := f.acquire(t, "run")
+	requireExecutorReplacing(t, err)
+	for range 10 {
+		if !hasLifecycleOperation(f.get(t)) {
+			break
+		}
+		_, err := f.attach(t)
+		requireExecutorReplacing(t, err)
+		f.reconcile(t)
+	}
+	if a, err := f.attach(t); err != nil || !a.Ready {
+		t.Fatalf("after replacement: Attach = %+v, %v", a, err)
+	}
+
+	env := f.get(t)
+	setConditionObject(env, "Ready", false, "ExecutorUnavailable", "executor Pod unavailable")
+	_, err = f.environments().UpdateStatus(t.Context(), env, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.attach(t)
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		controlled.Retryable {
+		t.Fatalf("not ready without replacement: Attach = %v", err)
+	}
+}
+
+func TestAttachDuringAdministratorReplacementReportsReplacing(t *testing.T) {
+	f := newUpgradeFixture(t)
+	q := upgradeRequest(f.get(t))
+	q.Environment, q.OwnerHash, q.Client, q.OperationID = upgradeRef, "owner", "client", "admin"
+	if err := f.store.ReplaceExecutor(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.attach(t)
+	requireExecutorReplacing(t, err)
+	env := f.get(t)
+	_ = unstructured.SetNestedField(env.Object, fenceUnknown, "status", "fenceState")
+	if _, err := f.environments().UpdateStatus(t.Context(), env, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.attach(t)
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		controlled.Retryable {
+		t.Fatalf("fenced replacement: Attach = %v, want non-retryable NotReady", err)
+	}
+}
+
+func TestAttachDuringReplacementFailsFastForUnattachedBinding(t *testing.T) {
+	f := newUpgradeFixture(t)
+	q := upgradeRequest(f.get(t))
+	q.Environment, q.OwnerHash, q.Client, q.OperationID = upgradeRef, "owner", "client", "admin"
+	if err := f.store.ReplaceExecutor(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.attach(t)
+	requireExecutorReplacing(t, err)
+	_, err = f.store.Attach(t.Context(), upgradeRef, "client", "owner", "unattached")
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotFound ||
+		controlled.Retryable {
+		t.Fatalf("unattached binding: Attach = %v, want non-retryable NotFound", err)
+	}
+}

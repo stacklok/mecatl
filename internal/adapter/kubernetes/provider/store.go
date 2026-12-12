@@ -453,6 +453,20 @@ func (s *Store) Attach(ctx context.Context, ref kubernetes.EnvironmentRef, clien
 			return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment revision unavailable"}
 		}
 		if !a.Ready {
+			if textNested(o.Object, statusField, "lifecycleOperation", "type") == replaceExecutor &&
+				textNested(o.Object, statusField, "fenceState") == fenceHealthy {
+				replacingRefs, replacingErr := referenceRecords(o)
+				if replacingErr != nil {
+					return replacingErr
+				}
+				if !attachedReference(replacingRefs, binding) {
+					return &kubernetes.Error{
+						Code:    kubernetes.CodeNotFound,
+						Message: environmentNotFoundMessage,
+					}
+				}
+				return errExecutorReplacing
+			}
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "environment is not ready at requested epoch"}
 		}
 		refs, refsErr := referenceRecords(o)
