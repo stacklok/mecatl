@@ -262,8 +262,7 @@ workspace data you need first.
    `mecatl-executor` image, as in
    [Configure the provider](native-execution.md#configure-the-provider-and-execution-templates).
    Choose each template's image as in
-   [Choose an environment image](native-execution.md#choose-an-environment-image);
-   an image you built from the old release's workload image still qualifies.
+   [Choose an environment image](native-execution.md#choose-an-environment-image).
    Regenerate each recipe using the new release's
    [`deploy/execution-templates`](native-execution.md#author-and-validate-template-revisions-offline).
    Replace `template-values.yaml` with the generated file rather than merging

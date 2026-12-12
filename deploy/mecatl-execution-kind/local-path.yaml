@@ -1,6 +1,6 @@
 # Recovery fixture for a Kind local-path provisioner whose helper image was
 # changed during an interrupted qualification setup. Fresh clusters do not need
-# this manifest. The workload image supplies /bin/sh, mkdir, and chown.
+# this manifest.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,5 +29,5 @@ data:
       - operator: Exists
       containers:
       - name: helper-pod
-        image: WORKLOAD_IMAGE
+        image: GO_IMAGE
         imagePullPolicy: IfNotPresent

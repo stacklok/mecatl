@@ -416,7 +416,13 @@ func TestProductionHelmInstallsCurrentCRDAndCanonicalTemplates(t *testing.T) {
 }
 
 func TestDerivativeBuildUsesVerifiedLocalBaseForDockerAndPodman(t *testing.T) {
-	build := scriptRange(t, "run.sh", "# Give BuildKit a resolvable, run-unique local name", "\nimage_step_done incompatible_derivative_build")
+	build := scriptRange(
+		t,
+		"run.sh",
+		"# Give BuildKit resolvable, run-unique local names",
+		"\nimage_step_done incompatible_derivative_build",
+	)
+	pullPolicy := map[string]string{"docker": "--pull=false", "podman": "--pull=never"}
 	for _, runtime := range []string{"docker", "podman"} {
 		t.Run(runtime, func(t *testing.T) {
 			root := t.TempDir()
@@ -425,17 +431,36 @@ func TestDerivativeBuildUsesVerifiedLocalBaseForDockerAndPodman(t *testing.T) {
 set -eu
 case "$1" in
 image) test "$2" = inspect; printf 'sha256:%064d\n' 0 ;;
-tag) test "$2" = "$WORKLOAD_TAG"; test "$3" = "$BASE_REF" ;;
+tag)
+  case "$2 $3" in
+  "$GO_TAG $ENVIRONMENT_REF"|"$EXECUTOR_TAG $EXECUTOR_REF") ;;
+  *) exit 1 ;;
+  esac ;;
 build)
   test "$2" = "$PULL_POLICY"
   shift 2
   if [ "$1" = --target ]; then test "$2" = incompatible; shift 2; fi
-  test "$1" = --build-arg; test "$2" = "EXECUTOR_BASE=$BASE_REF" ;;
+  test "$1 $2" = "--build-arg ENVIRONMENT_BASE=$ENVIRONMENT_REF"
+  test "$3 $4" = "--build-arg EXECUTOR_BASE=$EXECUTOR_REF" ;;
 *) exit 1 ;;
 esac
 `, 0o700)
-			base := "localhost/mecatl-execution-base:qual-owned"
-			out, err := runStep(t, root, "set -eu\nimage_step_done() { :; }\n"+build, "PATH="+root+":"+os.Getenv("PATH"), "runtime="+runtime, "run_id=owned", "workload_tag=localhost/workload:e2e", "WORKLOAD_TAG=localhost/workload:e2e", "BASE_REF="+base, "PULL_POLICY="+map[string]string{"docker": "--pull=false", "podman": "--pull=never"}[runtime], "root="+root)
+			out, err := runStep(
+				t,
+				root,
+				"set -eu\nimage_step_done() { :; }\n"+build,
+				"PATH="+root+":"+os.Getenv("PATH"),
+				"runtime="+runtime,
+				"run_id=owned",
+				"go_tag=localhost/go:e2e",
+				"GO_TAG=localhost/go:e2e",
+				"executor_tag=localhost/executor:e2e",
+				"EXECUTOR_TAG=localhost/executor:e2e",
+				"ENVIRONMENT_REF=localhost/mecatl-execution-base:qual-owned",
+				"EXECUTOR_REF=localhost/mecatl-executor-base:qual-owned",
+				"PULL_POLICY="+pullPolicy[runtime],
+				"root="+root,
+			)
 			if err != nil {
 				t.Fatalf("derivative local FROM: %v: %s", err, out)
 			}
@@ -477,7 +502,9 @@ func TestQualifiedLiveHandoffRejectsDriftBeforeCredentialLoader(t *testing.T) {
 				proof.WriteString(name + "=ko.local/" + name + "@" + digest + "\n")
 				aliases.WriteString("ko.local/" + name + "@" + digest + " type " + digest + "\nko.local/" + name + ":head type " + digest + "\n")
 			}
-			aliases.WriteString("localhost/mecatl-execution-workload:e2e type " + digest + "\nlocalhost/mecatl-execution-workload@" + digest + " type " + digest + "\n")
+			goImage := "localhost/mecatl-execution-go"
+			aliases.WriteString(goImage + ":e2e type " + digest + "\n")
+			aliases.WriteString(goImage + "@" + digest + " type " + digest + "\n")
 			writeFixture(t, filepath.Join(state, "images/proof"), proof.String(), 0o600)
 			writeFixture(t, filepath.Join(root, "aliases"), aliases.String(), 0o600)
 			writeFixture(t, filepath.Join(root, "fault"), "", 0o600)
@@ -704,13 +731,13 @@ handoff_digest
 }
 
 var fixtureImages = []string{
-	"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible", "executor",
+	"provider", "agent", "oidc", "netprobe", "go", "derivative", "incompatible", "executor",
 	"upgrade_provider", "upgrade_executor", "python",
 }
 
 func TestProductionThenLiveImageAlias(t *testing.T) {
 	// The alias fixture exercises the load loop without the runner's timing helper.
-	production := "image_step_done() { :; }\n" +
+	production := "image_step_done() { :; }\n. \"$root/deploy/mecatl-execution-kind/images.sh\"\n" +
 		scriptRange(t, "run.sh", "load_index=0\nfor item in", "printf '%s\\n' \"provider=")
 	live := scriptRange(t, "live.sh", ". \"$root/deploy/mecatl-execution-kind/images.sh\"", "\nif [ \"$qualified\" = 1 ]; then")
 	helper, err := os.ReadFile("images.sh")
@@ -847,7 +874,7 @@ helm_kube() {
   printf '%s\n' "$profile" >> "$MARKER"
 }
 `+live, "root="+root, "state="+root, "MARKER="+marker, "KUBE_MARKER="+kubeMarker, "DEV_MARKER="+devMarker,
-		"agent_image=ko.local/mecak8s@"+digest, "provider_image=synthetic", "workload_image=synthetic", "go_image=synthetic",
+		"agent_image=ko.local/mecak8s@"+digest, "provider_image=synthetic",
 		"kubeconfig=synthetic", "context=synthetic", "go_revision=v1-"+strings.Repeat("a", 64),
 		"cluster=owned", "MECATL_EXECUTION_CREDENTIAL_FILE=unused")
 	if err != nil {

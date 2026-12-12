@@ -85,15 +85,6 @@ lookup, add this optional line to the image's `/etc/passwd`:
 nonroot:x:65532:65532::/workspace:/bin/sh
 ```
 
-:::note[`mecatl-execution-workload` is deprecated]
-
-`ghcr.io/stacklok/mecatl/mecatl-execution-workload` is published for one more
-release as a ready-made environment image, then removed. An image you built
-`FROM` it keeps working as an environment image; the provider doesn't use the
-executor copy it contains.
-
-:::
-
 ### Example: run commands in `python:3.13-slim`
 
 The official `python:3.13-slim` image meets the contract unmodified. Look up
@@ -176,7 +167,7 @@ recipes:
     display:
       name: Coding workspace
       description: Approved development toolchain
-    image: <WORKLOAD_IMAGE>@sha256:<WORKLOAD_DIGEST>
+    image: <ENVIRONMENT_IMAGE>@sha256:<ENVIRONMENT_DIGEST>
     storageClass: <STORAGE_CLASS>
     storageSize: 2Gi
     cpuRequest: 100m
@@ -231,7 +222,7 @@ templates:
           name: Coding workspace
           description: Approved development toolchain
         execution:
-          image: <WORKLOAD_IMAGE>@sha256:<WORKLOAD_DIGEST>
+          image: <ENVIRONMENT_IMAGE>@sha256:<ENVIRONMENT_DIGEST>
           storageClass: <STORAGE_CLASS>
           storageSize: 2Gi
           cpuRequest: 100m
