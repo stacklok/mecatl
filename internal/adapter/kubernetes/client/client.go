@@ -632,8 +632,15 @@ func decodeError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		// The peer can enforce the propagated deadline before ctx's timer fires.
+		deadline, ok := ctx.Deadline()
+		if ok && status.Code(err) == codes.DeadlineExceeded && !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
 	}
 	st, ok := status.FromError(err)
 	if !ok || len(st.Details()) != 1 {
@@ -644,7 +651,8 @@ func decodeError(ctx context.Context, err error) error {
 		return sanitizedProviderError()
 	}
 	code := kubernetes.ErrorCode(detail.Code)
-	if !code.Valid() || st.Code() != grpcCodeForError(code) || (detail.Retryable && code != kubernetes.CodeNotReady && code != kubernetes.CodeUnauthenticated) {
+	if !code.Valid() || st.Code() != grpcCodeForError(code) ||
+		(detail.Retryable && !code.MayRetry()) {
 		return sanitizedProviderError()
 	}
 	return &kubernetes.Error{
@@ -674,7 +682,7 @@ func grpcCodeForError(code kubernetes.ErrorCode) codes.Code {
 		return codes.AlreadyExists
 	case kubernetes.CodeConflict, kubernetes.CodeVersionMismatch, kubernetes.CodeDirectoryNotEmpty:
 		return codes.Aborted
-	case kubernetes.CodeNotReady:
+	case kubernetes.CodeNotReady, kubernetes.CodeExecutorReplacing:
 		return codes.Unavailable
 	case kubernetes.CodeFenceUnknown:
 		return codes.FailedPrecondition
