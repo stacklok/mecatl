@@ -27,6 +27,8 @@ data:
     $executorClient.secretName }}
 {{- $caSecret := required "provider.executorClientTLS.caSecretName is required"
     $executorClient.caSecretName }}
+{{- $executorImage := required "provider.executorImage must be digest-pinned"
+    .Values.provider.executorImage }}
 {{- $providerSecrets := list $clientSecret }}
 {{- with .Values.provider.securitySecretName }}
 {{- $providerSecrets = append $providerSecrets . }}
@@ -141,6 +143,7 @@ spec:
         - --executor-trust-configmap={{ include "mecatl-execution.executorTrustConfigMap" . }}
         - --executor-keepalive-interval={{ .Values.provider.executorKeepalive.interval }}
         - --executor-keepalive-timeout={{ .Values.provider.executorKeepalive.timeout }}
+        - --executor-image={{ $executorImage }}
         ports:
         - {name: grpc, containerPort: 8443}
         - {name: health, containerPort: {{ .Values.provider.healthPort }}}
