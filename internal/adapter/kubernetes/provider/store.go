@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/buildinfo"
 )
 
 // ExecutionEnvironmentGVR identifies the private execution-environment CRD.
@@ -45,6 +46,7 @@ type Store struct {
 	security  *SecurityManager
 	namespace string
 	now       func() time.Time
+	buildID   string
 }
 
 // NewStore constructs a namespace-scoped execution state store.
@@ -54,6 +56,7 @@ func NewStore(client dynamic.Interface, namespace string, profiles *Profiles) *S
 		profiles:  profiles,
 		namespace: namespace,
 		now:       func() time.Time { return time.Now().UTC() },
+		buildID:   buildinfo.BuildID,
 	}
 }
 

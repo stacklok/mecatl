@@ -210,7 +210,7 @@ An outdated environment:
   - The reconciler finds it idle (no run claim, fence `Healthy`). A concurrency cap stops it replacing every environment at once after an upgrade.
 - **Admission:** the existing idle rule. Reuses the `ReplaceExecutor` phases unchanged; they never touch the PVC and any UID mismatch fences.
 - **Operation ID:** derived from the old Pod UID, so it is deterministic across replicas and retries and distinct per replacement. (`reconcilerOperationID`, `controller_reclaim.go:15`, keys on the environment UID, which would repeat across replacements.)
-- **Not replaced:** revoked or retired environments.
+- **Not replaced:** revoked, retired, retiring, or fenced environments.
 - The administrator `ReplaceExecutor` RPC keeps working.
 - Deadline and cap values are implementation details.
 
@@ -247,8 +247,8 @@ An outdated environment:
 
 - The provider labels each executor Pod with its release version.
 - A replica refuses to replace a Pod labelled with a newer version than its own. This blocks downgrades by stale replicas.
-- Tampering with the label can only block a replacement, never force one.
-- An unstamped development build (`internal/buildinfo.BuildID` is `dev` or `dev+<revision>`, with an optional `.dirty` suffix; `resolveBuildID`, `internal/buildinfo/buildinfo.go:26`) skips the guard. Only Kind and local clusters run those; released provider images are stamped.
+- The label is advisory: changing it can block or allow a replacement, but editing it needs Pod write access, which already allows deleting the Pod.
+- Only releases compare: a build ID or Pod label that is a plain `vX.Y.Z`. Anything else skips the guard, including `dev` builds and the `git describe` IDs that Kind and Taskfile builds stamp (`v0.9.0-4-gabc1234` parses as a prerelease and sorts below `v0.9.0`). Released provider images are stamped with their tag.
 
 ### Mixed versions
 

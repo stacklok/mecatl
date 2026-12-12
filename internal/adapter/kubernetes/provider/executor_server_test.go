@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -195,7 +197,7 @@ func TestExecutorDriftCheckRequiresTheServer(t *testing.T) {
 	if err := validatePod(env, profile, inputs, pod); err != nil {
 		t.Fatal(err)
 	}
-	for name, mutate := range map[string]func(*corev1.Pod){
+	release := map[string]func(*corev1.Pod){
 		"sleep command": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Command = []string{
 				"/bin/sh", "-c", "trap : TERM INT; sleep infinity & wait",
@@ -204,12 +206,6 @@ func TestExecutorDriftCheckRequiresTheServer(t *testing.T) {
 		},
 		"image entrypoint": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Command = nil
-		},
-		"never restart": func(p *corev1.Pod) {
-			p.Spec.RestartPolicy = corev1.RestartPolicyNever
-		},
-		"restart on failure": func(p *corev1.Pod) {
-			p.Spec.RestartPolicy = corev1.RestartPolicyOnFailure
 		},
 		"listen address": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Args[0] = "-listen=:8443"
@@ -244,17 +240,16 @@ func TestExecutorDriftCheckRequiresTheServer(t *testing.T) {
 			args := p.Spec.Containers[0].Args
 			p.Spec.Containers[0].Args = args[:len(args)-1]
 		},
-		"legacy probe": func(p *corev1.Pod) {
-			p.Spec.Containers[0].ReadinessProbe = legacyReadinessProbe()
+		"one-shot helper": func(p *corev1.Pod) {
+			p.Spec.Containers[0].Command = []string{"/mecatl-executor"}
 		},
-		"legacy probe without health port": func(p *corev1.Pod) {
-			p.Spec.Containers[0].ReadinessProbe = legacyReadinessProbe()
-			p.Spec.Containers[0].Ports = p.Spec.Containers[0].Ports[:1]
+	}
+	other := map[string]func(*corev1.Pod){
+		"never restart": func(p *corev1.Pod) {
+			p.Spec.RestartPolicy = corev1.RestartPolicyNever
 		},
-		"legacy args and ports": func(p *corev1.Pod) {
-			c := &p.Spec.Containers[0]
-			c.Args = c.Args[:len(c.Args)-1]
-			c.Ports = c.Ports[:1]
+		"restart on failure": func(p *corev1.Pod) {
+			p.Spec.RestartPolicy = corev1.RestartPolicyOnFailure
 		},
 		"liveness probe": func(p *corev1.Pod) {
 			p.Spec.Containers[0].LivenessProbe = &corev1.Probe{}
@@ -265,36 +260,39 @@ func TestExecutorDriftCheckRequiresTheServer(t *testing.T) {
 		"lifecycle hook": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{}
 		},
-		"one-shot helper": func(p *corev1.Pod) {
-			p.Spec.Containers[0].Command = []string{"/mecatl-executor"}
-		},
-	} {
+	}
+	requireDrift(t, env, profile, inputs, pod, release, true)
+	requireDrift(t, env, profile, inputs, pod, other, false)
+}
+
+func requireDrift(
+	t *testing.T,
+	env *unstructured.Unstructured,
+	profile resolvedProfile,
+	inputs executorPodInputs,
+	pod *corev1.Pod,
+	cases map[string]func(*corev1.Pod),
+	outdated bool,
+) {
+	t.Helper()
+	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			changed := pod.DeepCopy()
 			mutate(changed)
-			if err := validatePod(env, profile, inputs, changed); err == nil {
-				t.Fatal("drifted executor server accepted")
+			err := validatePod(env, profile, inputs, changed)
+			if err == nil || errors.Is(err, errExecutorOutdated) != outdated {
+				t.Fatalf("validatePod = %v, want outdated %t", err, outdated)
 			}
 		})
 	}
 }
 
-func TestExecutorDriftCheckAcceptsPodsFromBeforeTheHealthServer(t *testing.T) {
-	ctx := t.Context()
-	env := testEnvironment()
-	k := kubefake.NewSimpleClientset()
-	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
+func TestPodsFromBeforeTheHealthServerAreOutdated(t *testing.T) {
+	f := newCertificateFixture(t)
+	f.reconcile(t)
+	env := f.get(t)
 	profiles := testProfiles()
-	r := NewReconciler(d, k, "ns", profiles)
-	for range 2 {
-		if err := r.Reconcile(ctx, env.GetName()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pod, err := k.CoreV1().Pods("ns").Get(ctx, "executor-test", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	pod := f.executorPod(t)
 	legacy := pod.DeepCopy()
 	c := &legacy.Spec.Containers[0]
 	c.Args = slices.DeleteFunc(c.Args, func(a string) bool { return a == healthListenArg })
@@ -309,8 +307,10 @@ func TestExecutorDriftCheckAcceptsPodsFromBeforeTheHealthServer(t *testing.T) {
 		FailureThreshold: 3,
 	}
 	profile, _ := profiles.get("go")
-	if err := validatePod(env, profile, testPodInputs(profiles, pod), legacy); err != nil {
-		t.Fatalf("Pod from before the health server rejected: %v", err)
+	inputs := testPodInputs(profiles, pod)
+	inputs.pvc = resourceName("workspace", f.env)
+	if err := validatePod(env, profile, inputs, legacy); !errors.Is(err, errExecutorOutdated) {
+		t.Fatalf("Pod from before the health server: %v", err)
 	}
 }
 
