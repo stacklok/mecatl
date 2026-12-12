@@ -1,6 +1,7 @@
 #!/bin/sh
-# Smoke-tests the executor workload image: builds it, starts mecatl-executor
-# serve with throwaway mTLS certificates, and checks it through mecaexec.
+# Smoke-tests the executor image: builds it, mounts it read-only at /.mecatl in a
+# third-party environment image, starts mecatl-executor serve with throwaway
+# mTLS certificates, and checks it through mecaexec.
 # With --keep, leaves the container and certificates for manual testing;
 # EXECUTOR_SMOKE_PORT pins the host port so it survives a docker restart.
 set -eu
@@ -12,6 +13,9 @@ cd "$(git rev-parse --show-toplevel)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/executor-smoke.XXXXXX")
 name=executor-smoke-$$
 image=mecatl-executor:smoke
+# Any image with /bin/sh; pinned by hand, since Renovate doesn't read this file.
+env_digest=sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+env_image=docker.io/library/python:3.13-slim@$env_digest
 client_uri=spiffe://mecatl.test/provider
 failed=0
 passed=false
@@ -50,12 +54,24 @@ printf '%s\n' "$client_uri" >"$work/provider/client-uri"
 chmod 644 "$work/tls/tls.key"
 
 go build -o "$work/mecaexec" ./cmd/mecaexec
-docker build -q -t "$image" -f build/execution-workload/Dockerfile . >/dev/null
+docker build -q -t "$image" -f build/execution-executor/Dockerfile . >/dev/null
+docker pull -q "$env_image" >/dev/null
+mount=type=image,source=$image,target=/.mecatl,readonly
+if ! docker run --rm --mount "$mount" "$env_image" true >/dev/null 2>&1; then
+	echo "no image mounts in this Docker; bind-mounting the executor instead"
+	docker build -q -o "type=local,dest=$work/executor" \
+		-f build/execution-executor/Dockerfile . >/dev/null
+	mount=type=bind,source=$work/executor,target=/.mecatl,readonly
+fi
 docker run -d --name "$name" -p "127.0.0.1:${EXECUTOR_SMOKE_PORT:-}:7443" \
+	--user 65532:65532 --read-only --mount "$mount" \
+	--tmpfs /workspace:exec,uid=65532,gid=65532 --tmpfs /tmp:exec -w /workspace \
 	-v "$work/tls:/etc/mecatl-executor/tls:ro" \
 	-v "$work/provider:/etc/mecatl-executor/provider:ro" \
+	-e HOME=/workspace -e TMPDIR=/tmp -e USER=nonroot -e LOGNAME=nonroot \
 	-e EXECUTOR_SMOKE_ENV=inherited \
-	"$image" -listen 0.0.0.0:7443 -files -commands >/dev/null
+	--entrypoint /.mecatl/mecatl-executor \
+	"$env_image" serve -listen 0.0.0.0:7443 -files -commands >/dev/null
 addr=$(docker port "$name" 7443/tcp | head -1)
 
 mx() {
@@ -87,10 +103,18 @@ check() { # name want got
 
 echo smoke | mx create smoke.txt || true
 check "file round trip" smoke "$(mx read smoke.txt 2>&1)"
-check "commands run as the image user" 65532 "$(mx run 'id -u' 2>/dev/null)"
+check "executor runs from /.mecatl" /.mecatl/mecatl-executor \
+	"$(mx run "tr '\\0' '\\n' </proc/1/cmdline | head -1" 2>/dev/null)"
+check "/.mecatl is read-only" refused \
+	"$(mx run 'touch /.mecatl/x 2>/dev/null || echo refused' 2>/dev/null)"
+check "commands run as UID 65532" 65532 "$(mx run 'id -u' 2>/dev/null)"
 check "commands inherit the container environment" \
 	"$(docker exec "$name" sh -c 'printf %s "$PATH"') inherited" \
 	"$(mx run 'printf "%s %s" "$PATH" "$EXECUTOR_SMOKE_ENV"' 2>/dev/null)"
+image_env=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$env_image" |
+	sed -n 's/^PYTHON_VERSION=//p')
+check "commands see the environment image's ENV" "${image_env:-unset in the image}" \
+	"$(mx run 'printf %s "$PYTHON_VERSION"' 2>/dev/null)"
 rc=0
 out=$(mx run 'echo out; exit 3' 2>/dev/null) || rc=$?
 check "command output" out "$out"

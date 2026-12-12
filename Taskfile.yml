@@ -874,8 +874,9 @@ tasks:
 
   executor:smoke:
     desc: |
-      Build the executor workload image, serve it with throwaway mTLS certificates,
-      and check files, commands, and client authentication through mecaexec. Pass
+      Build the executor image, serve it from /.mecatl in a third-party image with
+      throwaway mTLS certificates, and check files, commands, environment, and client
+      authentication through mecaexec. Pass
       `-- --keep` to leave the container running for manual testing. NOT part of
       `task test`.
     preconditions:

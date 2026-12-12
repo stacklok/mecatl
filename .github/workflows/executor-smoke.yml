@@ -1,12 +1,10 @@
-# Starts the executor workload image with test mTLS certificates and checks
-# it from the host. The in-process suites cover the services' semantics; this
-# covers the image: entrypoint, user, certificate mounts, and command helper.
+# Image-level checks the in-process executor suites can't make.
 name: executor-smoke
 
 on:
   pull_request:
     paths:
-      - build/execution-workload/**
+      - build/execution-executor/**
       - cmd/mecatl-executor/**
       - internal/executor/supervisor/**
       - internal/adapter/kubernetes/*

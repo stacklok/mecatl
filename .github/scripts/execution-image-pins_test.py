@@ -11,7 +11,9 @@ import tempfile
 
 
 def test_execution_image_pin_validation(root: Path, validator: Path) -> None:
-    paths = [Path(f"build/execution-{role}/Dockerfile") for role in ("provider", "workload")]
+    paths = [Path(f"build/execution-{role}/Dockerfile")
+             for role in ("provider", "workload", "executor")]
+    runtimes = paths[:2]
     originals = {path: (root / path).read_text() for path in paths}
     (root / ".scratch").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="execution-image-test-", dir=root / ".scratch") as tmp:
@@ -66,11 +68,14 @@ print(os.environ["MANIFEST"])
         for path, content in originals.items():
             # Native Dockerfile extraction resolves these global ARG-backed FROMs.
             assert "FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build" in content
-            assert "FROM ${RUNTIME_IMAGE}" in content
             assert "ARG TARGETOS\nARG TARGETARCH" in content
-            assert "CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build" in content
-            assert "\nRUN " not in content.split("FROM ${RUNTIME_IMAGE}", 1)[1]
-            for name in ("GO_IMAGE", "RUNTIME_IMAGE"):
+            assert "CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH" in content
+            names = ["GO_IMAGE"]
+            if path in runtimes:
+                assert "FROM ${RUNTIME_IMAGE}" in content
+                assert "\nRUN " not in content.split("FROM ${RUNTIME_IMAGE}", 1)[1]
+                names.append("RUNTIME_IMAGE")
+            for name in names:
                 default = f"ARG {name}={pin(content, name)}"
                 for bad in ("", "example.invalid/image:latest",
                             f"example.invalid/image@sha256:{digest}",
@@ -84,8 +89,9 @@ print(os.environ["MANIFEST"])
                 run({path: content.replace(default, f"{default}\nARG  {name}=example.invalid/image:latest")})
                 run({path: content.replace(default, f"{default}\nARG\t{name}=example.invalid/image:latest")})
         assert not (fixture / "sourced").exists()
-        run({paths[1]: originals[paths[1]].replace(expected[0],
-             f"docker.io/library/golang:1.27.3@sha256:{digest}")})
+        for path in paths[1:]:
+            run({path: originals[path].replace(expected[0],
+                 f"docker.io/library/golang:1.27.3@sha256:{digest}")})
         for index, image in enumerate(expected, 1):
             run(FAIL_IMAGE=image, registry_calls=index)
         for bad in ("not json", "{}", '{"manifests":[]}',
@@ -103,6 +109,9 @@ print(os.environ["MANIFEST"])
         assert "ENV HOME=/workspace TMPDIR=/tmp\n" in workload
         assert '\nENTRYPOINT ["/mecatl-executor", "serve"]\n' in workload
         assert "\nCMD " not in workload
+        executor = originals[paths[2]].split("\nFROM scratch\n", 1)[1]
+        assert executor == ("COPY --from=build --chmod=0555 /out/mecatl-executor"
+                            " /mecatl-executor\n")
         fixture_image = (root / "deploy/mecatl-execution-kind/fixture/derivative"
                          / "Dockerfile").read_text()
         assert "ENTRYPOINT" not in fixture_image and "\nCMD " not in fixture_image
