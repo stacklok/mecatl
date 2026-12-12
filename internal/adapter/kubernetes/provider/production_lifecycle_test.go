@@ -755,7 +755,16 @@ func TestLifecycleStatusWritersRejectStaleObservations(t *testing.T) {
 		setConditionObject(current, "Ready", false, "Quiescing", "replacement admitted")
 		client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), current)
 		r := NewReconciler(client, kubefake.NewSimpleClientset(), "ns", testProfiles())
-		if err := r.updateRuntimeStatus(t.Context(), stale, retainedPVC(), terminalExecutor(), true); err == nil {
+		err := r.updateRuntimeStatus(
+			t.Context(),
+			stale,
+			retainedPVC(),
+			terminalExecutor(),
+			true,
+			false,
+			"",
+		)
+		if err == nil {
 			t.Fatal("ordinary reconcile overwrote lifecycle admission")
 		}
 		got, _ := client.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), "env", metav1.GetOptions{})

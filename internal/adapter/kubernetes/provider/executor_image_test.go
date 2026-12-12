@@ -78,6 +78,8 @@ func TestExecutorDriftCheckCoversTheExecutorImage(t *testing.T) {
 	env := testEnvironment()
 	profiles := testProfiles()
 	pod := reconciledExecutorPod(t, profiles, env)
+	pod.UID = "pod-uid"
+	_ = unstructured.SetNestedField(env.Object, "pod-uid", "status", "pod", "uid")
 	profile, _ := profiles.get("go")
 	inputs := testPodInputs(profiles, pod)
 	mount := slices.IndexFunc(pod.Spec.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool {
@@ -97,21 +99,12 @@ func TestExecutorDriftCheckCoversTheExecutorImage(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	for name, mutate := range map[string]func(*corev1.Pod){
+	release := map[string]func(*corev1.Pod){
 		"other executor image": func(p *corev1.Pod) {
 			p.Spec.Volumes[4].Image.Reference = strings.Replace(testExecutorImage, "b", "c", 1)
 		},
 		"pull policy": func(p *corev1.Pod) {
 			p.Spec.Volumes[4].Image.PullPolicy = corev1.PullAlways
-		},
-		"renamed volume": func(p *corev1.Pod) {
-			p.Spec.Volumes[4].Name = "executor"
-		},
-		"sixth volume": func(p *corev1.Pod) {
-			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{
-				Name:         "extra",
-				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-			})
 		},
 		"writable mount": func(p *corev1.Pod) {
 			p.Spec.Containers[0].VolumeMounts[mount].ReadOnly = false
@@ -129,17 +122,6 @@ func TestExecutorDriftCheckCoversTheExecutorImage(t *testing.T) {
 		"no env": func(p *corev1.Pod) {
 			p.Spec.Containers[0].Env = nil
 		},
-		"env from Secret": func(p *corev1.Pod) {
-			p.Spec.Containers[0].Env[2].Value = ""
-			p.Spec.Containers[0].Env[2].ValueFrom = &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{Key: "user"},
-			}
-		},
-		"envFrom": func(p *corev1.Pod) {
-			p.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{
-				ConfigMapRef: &corev1.ConfigMapEnvSource{},
-			}}
-		},
 		"executor from the environment image": func(p *corev1.Pod) {
 			c := &p.Spec.Containers[0]
 			c.Command = []string{"/mecatl-executor", "serve"}
@@ -152,15 +134,63 @@ func TestExecutorDriftCheckCoversTheExecutorImage(t *testing.T) {
 			p.Spec.Volumes = p.Spec.Volumes[:4]
 			delete(p.Labels, "execution.mecatl.dev/provider-version")
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			changed := pod.DeepCopy()
-			mutate(changed)
-			if err := validatePod(env, profile, inputs, changed); err == nil {
-				t.Fatal("drifted executor image accepted")
-			}
-		})
 	}
+	other := map[string]func(*corev1.Pod){
+		"renamed volume": func(p *corev1.Pod) {
+			p.Spec.Volumes[4].Name = "executor"
+		},
+		"other volume source": func(p *corev1.Pod) {
+			p.Spec.Volumes[4].VolumeSource = corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{},
+			}
+		},
+		"sixth volume": func(p *corev1.Pod) {
+			p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{
+				Name:         "extra",
+				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+			})
+		},
+		"env from Secret": func(p *corev1.Pod) {
+			p.Spec.Containers[0].Env[2].Value = ""
+			p.Spec.Containers[0].Env[2].ValueFrom = &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{Key: "user"},
+			}
+		},
+		"envFrom": func(p *corev1.Pod) {
+			p.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{
+				ConfigMapRef: &corev1.ConfigMapEnvSource{},
+			}}
+		},
+		"environment image": func(p *corev1.Pod) {
+			p.Spec.Containers[0].Image = "example@sha256:" + strings.Repeat("c", 64)
+		},
+		"security context": func(p *corev1.Pod) {
+			p.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem = new(false)
+		},
+		"workspace mount": func(p *corev1.Pod) {
+			p.Spec.Containers[0].VolumeMounts[0].MountPath = "/home"
+		},
+		"pre-executor-image Pod on another node selector": func(p *corev1.Pod) {
+			p.Spec.Volumes = p.Spec.Volumes[:4]
+			p.Spec.NodeSelector = map[string]string{"pool": "other"}
+		},
+	}
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"environment image": other["environment image"],
+		"Pod security context": func(p *corev1.Pod) {
+			p.Spec.SecurityContext.RunAsNonRoot = new(false)
+		},
+	} {
+		other["outdated with another "+name] = func(p *corev1.Pod) {
+			release["Pod from before the executor image"](p)
+			mutate(p)
+		}
+	}
+	requireDrift(t, env, profile, inputs, pod, release, true)
+	requireDrift(t, env, profile, inputs, pod, other, false)
+	unrecorded := env.DeepCopy()
+	unstructured.RemoveNestedField(unrecorded.Object, "status", "pod")
+	requireDrift(t, unrecorded, profile, inputs, pod, release, false)
 }
 
 func TestTemplatesWithDifferentImagesShareTheExecutorImage(t *testing.T) {

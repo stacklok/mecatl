@@ -35,7 +35,7 @@ func (r *Reconciler) reconcileLifecycle(ctx context.Context, env *unstructured.U
 	if kind == deleteRetiredEnvironment {
 		return r.reconcileRetainedDelete(ctx, env, op, pvcName, pvcUID)
 	}
-	if kind == "ReplaceExecutor" {
+	if kind == replaceExecutor {
 		if _, ok := r.replacementProfile(env); !ok {
 			return r.setLifecycleFenceUnknown(ctx, env, "replacement profile is unavailable")
 		}
@@ -211,6 +211,7 @@ func (r *Reconciler) finishReplacement(ctx context.Context, env *unstructured.Un
 		_ = unstructured.SetNestedMap(o.Object, map[string]any{"name": pod.Name, "uid": string(pod.UID)}, "status", "pod")
 		_ = unstructured.SetNestedMap(o.Object, map[string]any{operationIDField: operationID, "previousPodUID": text(op, "expectedPodUID"), "replacementPodUID": string(pod.UID), "pvcUID": text(op, "expectedPVCUID"), "previousEpoch": intNested(op, "expectedEpoch"), "replacementEpoch": epoch + 1}, "status", "lastReplacement")
 		unstructured.RemoveNestedField(o.Object, "status", "lifecycleOperation")
+		removeConditionObject(o, executorOutdated)
 		setConditionObject(o, "Ready", true, "ReplacementReady", "replacement executor is ready on the retained workspace")
 		return nil
 	})

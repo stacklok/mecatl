@@ -222,7 +222,9 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 		return kubernetes.RunClaim{}, err
 	}
 	var out kubernetes.RunClaim
+	replacing := false
 	err = s.retryUpdateStatusRaw(ctx, ref.ID, func(o *unstructured.Unstructured) error {
+		replacing = false
 		if textNested(o.Object, "spec", "ownerHash") != owner || textNested(o.Object, "spec", "clientHash") != hashText(client) || textNested(o.Object, "spec", "revision") != ref.Revision {
 			return &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: environmentNotFoundMessage}
 		}
@@ -234,6 +236,9 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 		}
 		if !s.clientPolicyCurrent(ctx, client, o) {
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "client policy is unavailable or revoked"}
+		}
+		if textNested(o.Object, "status", "lifecycleOperation", "type") == replaceExecutor {
+			return errExecutorReplacing
 		}
 		if textNested(o.Object, "status", "lifecycleOperation", "id") != "" {
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: transitioningMessage}
@@ -260,6 +265,11 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 				return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment has an active run"}
 			}
 		}
+		var upgradeErr error
+		replacing, upgradeErr = s.upgradeForRun(ctx, o)
+		if replacing || upgradeErr != nil {
+			return upgradeErr
+		}
 		epoch, ok := epochValue(o)
 		if !ok || epoch >= math.MaxInt64 {
 			return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment epoch is invalid"}
@@ -284,6 +294,9 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 		out = kubernetes.RunClaim{Environment: ref, BindingID: binding, RunID: runID, ClaimID: claimID, Epoch: epoch, GrantGeneration: uint64(generation), ExpiresAt: expires}
 		return nil
 	})
+	if err == nil && replacing {
+		return kubernetes.RunClaim{}, errExecutorReplacing
+	}
 	return out, err
 }
 

@@ -1,0 +1,428 @@
+package provider
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+)
+
+var upgradeRef = kubernetes.EnvironmentRef{ID: "exec-test", Revision: "rev"}
+
+type upgradeFixture struct {
+	*certificateFixture
+	store *Store
+}
+
+// newUpgradeFixture leaves a ready, idle environment whose Pod predates the
+// executor image volume; the reconciler starts no replacement until limit rises.
+func newUpgradeFixture(t *testing.T) *upgradeFixture {
+	t.Helper()
+	f := &upgradeFixture{certificateFixture: newCertificateFixture(t)}
+	f.r.upgrades.limit = 0
+	terminateOnDelete(f.kube)
+	f.store = NewStore(f.dynamic, "ns", f.r.profiles).WithKubeClient(f.kube)
+	env := f.get(t)
+	spec := env.Object["spec"].(map[string]any)
+	spec["ownerHash"], spec["clientHash"] = "owner", hashText("client")
+	_ = unstructured.SetNestedField(env.Object, int64(1), "status", "grantGeneration")
+	addPublishedReference(env)
+	if _, err := f.environments().Update(t.Context(), env, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	f.reconcile(t)
+	f.outdatePod(t)
+	f.reconcile(t)
+	return f
+}
+
+func (f *upgradeFixture) outdatePod(t *testing.T) {
+	t.Helper()
+	pod := f.executorPod(t)
+	c := &pod.Spec.Containers[0]
+	c.Command = []string{"/mecatl-executor", "serve"}
+	c.Env = nil
+	c.VolumeMounts = withoutExecutorImageMount(c.VolumeMounts)
+	pod.Spec.Volumes = pod.Spec.Volumes[:4]
+	delete(pod.Labels, providerVersionLabel)
+	if _, err := f.podClient().Update(t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *upgradeFixture) acquire(t *testing.T, runID string) (kubernetes.RunClaim, error) {
+	t.Helper()
+	return f.store.AcquireRun(
+		t.Context(),
+		upgradeRef,
+		"client",
+		"owner",
+		"binding",
+		runID,
+		"acquire-"+runID,
+		time.Minute,
+	)
+}
+
+func (f *upgradeFixture) operation(t *testing.T) map[string]any {
+	t.Helper()
+	op, _, _ := unstructured.NestedMap(f.get(t).Object, "status", "lifecycleOperation")
+	return op
+}
+
+func (f *upgradeFixture) settle(t *testing.T) {
+	t.Helper()
+	for range 10 {
+		f.reconcile(t)
+		if !hasLifecycleOperation(f.get(t)) {
+			return
+		}
+	}
+	t.Fatalf("replacement did not finish: %v", f.get(t).Object["status"])
+}
+
+// terminateOnDelete keeps a Pod with finalizers as a terminated Pod, as the
+// kubelet would, instead of removing it.
+func terminateOnDelete(k *kubefake.Clientset) {
+	pods := corev1.SchemeGroupVersion.WithResource("pods")
+	k.PrependReactor("delete", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		obj, err := k.Tracker().Get(pods, "ns", a.(k8stesting.DeleteAction).GetName())
+		if err != nil || len(obj.(*corev1.Pod).Finalizers) == 0 {
+			return false, nil, nil
+		}
+		pod := obj.(*corev1.Pod).DeepCopy()
+		pod.DeletionTimestamp = new(metav1.Now())
+		pod.Status = corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "executor",
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 143},
+				},
+			}},
+		}
+		return true, nil, k.Tracker().Update(pods, pod, "ns")
+	})
+}
+
+func requireRetryableNotReady(t *testing.T, err error) {
+	t.Helper()
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		!controlled.Retryable {
+		t.Fatalf("err = %v, want retryable NotReady", err)
+	}
+}
+
+func TestPodFromBeforeTheExecutorImageIsOutdatedAndReady(t *testing.T) {
+	f := newUpgradeFixture(t)
+	env := f.get(t)
+	if !conditionTrue(env, "Ready") || !conditionTrue(env, executorOutdated) ||
+		hasLifecycleOperation(env) {
+		t.Fatalf("status = %v", env.Object["status"])
+	}
+	if f.executorPod(t).DeletionTimestamp != nil {
+		t.Fatal("outdated executor was stopped")
+	}
+}
+
+func TestAcquireRunReplacesAnIdleOutdatedExecutor(t *testing.T) {
+	f := newUpgradeFixture(t)
+	before := f.get(t)
+	oldPod := textNested(before.Object, "status", "pod", "uid")
+	pvcUID := textNested(before.Object, "status", "pvc", "uid")
+	epoch := intNested(before.Object, "status", "epoch")
+	f.kube.ClearActions()
+	_, err := f.acquire(t, "run")
+	requireRetryableNotReady(t, err)
+	op := f.operation(t)
+	if text(op, "type") != replaceExecutor || text(op, "id") != "upgrade/ReplaceExecutor/"+oldPod ||
+		text(op, "phase") != "Quiescing" {
+		t.Fatalf("operation = %v", op)
+	}
+	peer := NewStore(f.dynamic, "ns", f.r.profiles).WithKubeClient(f.kube)
+	for _, s := range []*Store{f.store, peer, f.store} {
+		_, err := s.AcquireRun(
+			t.Context(),
+			upgradeRef,
+			"client",
+			"owner",
+			"binding",
+			"run",
+			"acquire-run",
+			time.Minute,
+		)
+		requireRetryableNotReady(t, err)
+		if got := f.operation(t); text(got, "id") != text(op, "id") {
+			t.Fatalf("operation changed to %v", got)
+		}
+	}
+	f.settle(t)
+	claim, err := f.acquire(t, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := f.get(t)
+	newPod := textNested(after.Object, "status", "pod", "uid")
+	if newPod == oldPod || newPod != string(f.executorPod(t).UID) ||
+		textNested(after.Object, "status", "pvc", "uid") != pvcUID ||
+		intNested(after.Object, "status", "lastReplacement", "replacementEpoch") != epoch+1 ||
+		claim.Epoch != uint64(epoch+2) || conditionPresent(after, executorOutdated) {
+		t.Fatalf("claim = %+v, status = %v", claim, after.Object["status"])
+	}
+	for _, action := range f.kube.Actions() {
+		if action.GetResource().Resource == "persistentvolumeclaims" && action.GetVerb() != "get" &&
+			action.GetVerb() != "list" && action.GetVerb() != "watch" {
+			t.Fatalf("workspace PVC touched: %s", describeAction(action))
+		}
+	}
+}
+
+func TestReconcilerReplacesIdleOutdatedExecutorsUnderACap(t *testing.T) {
+	f := newUpgradeFixture(t)
+	for i, id := range []string{"upgrade/ReplaceExecutor/a", "upgrade/ReplaceExecutor/b", "admin"} {
+		peer := testEnvironment()
+		peer.SetName("exec-peer-" + string(rune('a'+i)))
+		_ = unstructured.SetNestedMap(peer.Object, map[string]any{
+			"id": id, "type": replaceExecutor, "phase": "Quiescing",
+		}, "status", "lifecycleOperation")
+		_, err := f.environments().Create(t.Context(), peer, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.r.upgrades.limit = 2
+	f.reconcile(t)
+	if hasLifecycleOperation(f.get(t)) {
+		t.Fatal("replacement admitted above the cap")
+	}
+	f.r.upgrades.limit = 3
+	f.reconcile(t)
+	oldPod := textNested(f.get(t).Object, "status", "pod", "uid")
+	if op := f.operation(t); text(op, "id") != upgradeOperationID(oldPod) {
+		t.Fatalf("operation = %v", op)
+	}
+	if !slices.ContainsFunc(f.diag.records, func(r string) bool {
+		return strings.Contains(r, "outdated executor replacement admitted")
+	}) {
+		t.Fatalf("diagnostics = %q", f.diag.records)
+	}
+	f.settle(t)
+	if conditionPresent(f.get(t), executorOutdated) {
+		t.Fatal("replacement left the environment outdated")
+	}
+}
+
+func TestExecutorNewerThanTheProviderIsNotReplaced(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.r.buildID, f.store.buildID = "v1.2.0", "v1.2.0"
+	f.r.upgrades.limit = defaultUpgradeLimit
+	pod := f.executorPod(t)
+	pod.Labels[providerVersionLabel] = "v1.3.0"
+	if _, err := f.podClient().Update(t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	_, err := f.acquire(t, "run")
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		controlled.Retryable {
+		t.Fatalf("AcquireRun = %v", err)
+	}
+	env := f.get(t)
+	if hasLifecycleOperation(env) || !conditionTrue(env, executorOutdated) ||
+		!strings.Contains(conditionMessage(env, executorOutdated), "newer") {
+		t.Fatalf("status = %v", env.Object["status"])
+	}
+	f.r.buildID = "dev+0123456789ab.dirty"
+	f.reconcile(t)
+	if !hasLifecycleOperation(f.get(t)) {
+		t.Fatal("development build kept the version guard")
+	}
+}
+
+func conditionMessage(o *unstructured.Unstructured, name string) string {
+	conds, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+	for _, raw := range conds {
+		if m, ok := raw.(map[string]any); ok && text(m, "type") == name {
+			return text(m, "message")
+		}
+	}
+	return ""
+}
+
+func TestExecutorVersionRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		provider, pod string
+		refused       bool
+	}{
+		{"v1.2.0", "", false},
+		{"v1.2.0", "dev_0123456789ab.dirty", false},
+		{"v1.2.0", "1.3.0", false},
+		{"v1.2.0", "v1.1.9", false},
+		{"v1.2.0", "v1.2.0", false},
+		{"v1.2.0", "v1.2.1-rc.1", true},
+		{"v1.2.0", "v1.3.0", true},
+		{"v1.2.0-rc.1", "v1.2.0", true},
+		{"dev", "v9.0.0", false},
+		{"dev+0123456789ab.dirty", "v9.0.0", false},
+		{"0123456", "", false},
+		{"0123456", "dev_0123456789ab", false},
+		{"0123456", "v0.0.1", true},
+	} {
+		got := executorVersionRefusal(tc.provider, tc.pod)
+		if (got != "") != tc.refused {
+			t.Errorf("provider %q, Pod %q: refusal %q", tc.provider, tc.pod, got)
+		}
+	}
+}
+
+func TestUnsafeOutdatedEnvironmentsAreNotReplaced(t *testing.T) {
+	for name, mutate := range map[string]func(*upgradeFixture, *unstructured.Unstructured){
+		"revoked": func(f *upgradeFixture, _ *unstructured.Unstructured) {
+			revision := f.r.profiles.defaultRevision["go"]
+			f.r.profiles.eligibility["go"][revision] = TemplatePolicy{Revoked: true}
+		},
+		"retired": func(_ *upgradeFixture, o *unstructured.Unstructured) {
+			setConditionObject(o, "Retired", true, "WorkspaceRetained", "")
+		},
+		"retiring": func(_ *upgradeFixture, o *unstructured.Unstructured) {
+			o.Object["spec"].(map[string]any)["desired"] = "Retiring"
+		},
+		"fenced": func(_ *upgradeFixture, o *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(o.Object, fenceUnknown, "status", "fenceState")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			f.r.upgrades.limit = defaultUpgradeLimit
+			env := f.get(t)
+			mutate(f, env)
+			_, err := f.environments().Update(t.Context(), env, metav1.UpdateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = f.r.Reconcile(t.Context(), f.env)
+			_, err = f.acquire(t, "run")
+			var controlled *kubernetes.Error
+			if !errors.As(err, &controlled) || controlled.Retryable {
+				t.Fatalf("AcquireRun = %v", err)
+			}
+			if op := f.operation(t); text(op, "type") == replaceExecutor {
+				t.Fatalf("operation = %v", op)
+			}
+		})
+	}
+}
+
+func TestActiveClaimDefersReplacement(t *testing.T) {
+	for name, finish := range map[string]func(*upgradeFixture, time.Time){
+		"reconciler after expiry": func(f *upgradeFixture, expired time.Time) {
+			f.r.now = func() time.Time { return expired }
+			f.reconcile(t)
+		},
+		"AcquireRun after expiry": func(f *upgradeFixture, expired time.Time) {
+			f.store.now = func() time.Time { return expired }
+			_, err := f.acquire(t, "next")
+			requireRetryableNotReady(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			f.r.upgrades.limit = defaultUpgradeLimit
+			env := f.get(t)
+			removeConditionObject(env, executorOutdated)
+			_, err := f.environments().UpdateStatus(t.Context(), env, metav1.UpdateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim, err := f.acquire(t, "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.reconcile(t)
+			if !conditionTrue(f.get(t), executorOutdated) || hasLifecycleOperation(f.get(t)) {
+				t.Fatalf("live claim did not defer replacement: %v", f.get(t).Object["status"])
+			}
+			if replay, err := f.acquire(t, "run"); err != nil || replay.ClaimID != claim.ClaimID {
+				t.Fatalf("replay = %+v, %v", replay, err)
+			}
+			if _, err := f.acquire(t, "other"); err == nil {
+				t.Fatal("second run granted beside a live claim")
+			}
+			rc := kubernetes.RequestContext{
+				Environment:     upgradeRef,
+				BindingID:       claim.BindingID,
+				RunID:           claim.RunID,
+				ClaimID:         claim.ClaimID,
+				Epoch:           claim.Epoch,
+				GrantGeneration: claim.GrantGeneration,
+			}
+			_, err = f.store.ExecutorRoute(t.Context(), "client", "owner", rc, CapabilityFilesystem)
+			if err != nil {
+				t.Fatalf("outdated executor stopped serving its run: %v", err)
+			}
+			finish(f, claim.ExpiresAt.Add(time.Second))
+			if op := f.operation(t); text(op, "type") != replaceExecutor {
+				t.Fatalf("operation = %v", op)
+			}
+		})
+	}
+}
+
+func TestAdministratorReplacesAnOutdatedExecutor(t *testing.T) {
+	f := newUpgradeFixture(t)
+	env := f.get(t)
+	q := upgradeRequest(env)
+	q.Environment, q.OwnerHash, q.Client, q.OperationID = upgradeRef, "owner", "client", "admin"
+	if err := f.store.ReplaceExecutor(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	if op := f.operation(t); text(op, "id") != "admin" {
+		t.Fatalf("operation = %v", op)
+	}
+	f.settle(t)
+	if conditionPresent(f.get(t), executorOutdated) || !conditionTrue(f.get(t), "Ready") {
+		t.Fatalf("status = %v", f.get(t).Object["status"])
+	}
+}
+
+func TestCompletedReplacementReceiptIsNotReportedAsReplacing(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.r.upgrades.limit = defaultUpgradeLimit
+	env := f.get(t)
+	q := upgradeRequest(env)
+	_ = unstructured.SetNestedMap(env.Object, map[string]any{
+		operationIDField: q.OperationID,
+		"previousPodUID": q.ExpectedPodUID,
+		"pvcUID":         q.ExpectedPVCUID,
+		"previousEpoch":  int64(q.ExpectedEpoch),
+	}, "status", "lastReplacement")
+	_, err := f.environments().UpdateStatus(t.Context(), env, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile(t)
+	_, err = f.acquire(t, "run")
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		controlled.Retryable {
+		t.Fatalf("AcquireRun = %v", err)
+	}
+	if hasLifecycleOperation(f.get(t)) || slices.ContainsFunc(f.diag.records, func(r string) bool {
+		return strings.Contains(r, "replacement admitted")
+	}) {
+		t.Fatalf("status = %v, diagnostics = %q", f.get(t).Object["status"], f.diag.records)
+	}
+}
