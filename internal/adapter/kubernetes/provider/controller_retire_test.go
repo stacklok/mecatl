@@ -613,15 +613,21 @@ func TestReleasedClaimOnUnreferencedEnvironmentEnqueues(t *testing.T) {
 	}
 	refs := []any{map[string]any{"bindingID": "b"}}
 	for name, tc := range map[string]struct {
-		refs []any
-		want int
+		refs     []any
+		outdated bool
+		want     int
 	}{
-		"unreferenced": {[]any{}, 1},
-		"referenced":   {refs, 0},
+		"unreferenced":        {[]any{}, false, 1},
+		"referenced":          {refs, false, 0},
+		"referenced outdated": {refs, true, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := unreferencedReconciler(t, testProfiles(), testEnvironment())
-			r.enqueueUpdate(claimed(tc.refs), lifecycleAdminEnvironment(3, tc.refs))
+			released := lifecycleAdminEnvironment(3, tc.refs)
+			if tc.outdated {
+				setExecutorOutdated(released, true, "")
+			}
+			r.enqueueUpdate(claimed(tc.refs), released)
 			if r.queue.Len() != tc.want {
 				t.Fatalf("queue length=%d", r.queue.Len())
 			}

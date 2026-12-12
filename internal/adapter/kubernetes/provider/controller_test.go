@@ -569,7 +569,7 @@ func TestRuntimeStatusKeepsAConcurrentFence(t *testing.T) {
 	t.Cleanup(r.queue.ShutDown)
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "workspace-test"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "executor-test"}}
-	if err := r.updateRuntimeStatus(ctx, observed, pvc, pod, true); err != nil {
+	if err := r.updateRuntimeStatus(ctx, observed, pvc, pod, true, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	requireFenced(t, d, observed.GetName())

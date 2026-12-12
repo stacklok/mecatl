@@ -49,6 +49,8 @@ type Reconciler struct {
 	ready       atomic.Bool
 	now         func() time.Time
 	diagnostics port.Diagnostics
+	buildID     string
+	upgrades    executorUpgrades
 }
 
 // NewReconciler constructs a reconciler for one namespace.
@@ -62,6 +64,8 @@ func NewReconciler(d dynamic.Interface, k clientset.Interface, namespace string,
 			workqueue.DefaultTypedControllerRateLimiter[string]()),
 		now:         func() time.Time { return time.Now().UTC() },
 		diagnostics: port.NopDiagnostics{},
+		buildID:     buildinfo.BuildID,
+		upgrades:    defaultExecutorUpgrades(),
 	}
 }
 
@@ -83,6 +87,7 @@ func (r *Reconciler) Initialize(ctx context.Context) error {
 		}
 		factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, r.namespace, nil)
 		environments := factory.ForResource(ExecutionEnvironmentGVR).Informer()
+		r.upgrades.environments = environments.GetStore()
 		_, err := environments.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: r.enqueue, UpdateFunc: r.enqueueUpdate})
 		if err != nil {
 			r.initErr = err
@@ -204,13 +209,13 @@ func reconcileInputsEqual(oldEnv, newEnv *unstructured.Unstructured) bool {
 			return false
 		}
 	}
-	return !claimReleasedUnreferenced(oldEnv, newEnv)
+	return !claimReleasedIdle(oldEnv, newEnv)
 }
 
-// claimReleasedUnreferenced lets automatic retirement follow a run release
-// instead of waiting for the claim's expiry.
-func claimReleasedUnreferenced(oldEnv, newEnv *unstructured.Unstructured) bool {
-	return unreferenced(newEnv) &&
+// claimReleasedIdle lets automatic retirement and outdated executor
+// replacement follow a run release instead of waiting for the claim's expiry.
+func claimReleasedIdle(oldEnv, newEnv *unstructured.Unstructured) bool {
+	return (unreferenced(newEnv) || conditionTrue(newEnv, executorOutdated)) &&
 		textNested(oldEnv.Object, statusField, "activeRun", "claimID") != "" &&
 		textNested(newEnv.Object, statusField, "activeRun", "claimID") == ""
 }
@@ -333,7 +338,8 @@ func (r *Reconciler) reconcileEnvironment(
 		return r.setFenceUnknown(ctx, env, "workspace volume is lost")
 	}
 	pod, err := r.ensurePod(ctx, env, p, podName, pvcName)
-	if err != nil {
+	outdated := errors.Is(err, errExecutorOutdated)
+	if err != nil && !outdated {
 		message := "executor Pod unavailable"
 		if errors.Is(err, errServerCertificatePruned) {
 			message = errServerCertificatePruned.Error()
@@ -342,11 +348,19 @@ func (r *Reconciler) reconcileEnvironment(
 		return errors.Join(err, conditionErr)
 	}
 	ready := podReady(pod)
-	if err := r.updateRuntimeStatus(ctx, env, pvc, pod, ready); err != nil {
+	refusal := ""
+	if outdated {
+		refusal = executorVersionRefusal(r.buildID, pod.Labels[providerVersionLabel])
+	}
+	if err := r.updateRuntimeStatus(ctx, env, pvc, pod, ready, outdated, refusal); err != nil {
 		return err
 	}
 	if !ready {
 		r.queue.AddAfter(name, time.Second)
+		return nil
+	}
+	if outdated && refusal == "" {
+		return r.replaceOutdatedExecutor(ctx, env, pod)
 	}
 	return nil
 }
@@ -430,10 +444,14 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 	if err == nil {
 		pin := readServerCertificatePin(env)
 		inputs.tlsSecret = pin.SecretName
-		if err := validatePod(env, p, inputs, cur); err != nil {
+		drift := validatePod(env, p, inputs, cur)
+		if drift != nil && !errors.Is(drift, errExecutorOutdated) {
+			return cur, drift
+		}
+		if err := r.recordPinnedPod(ctx, env, pin, cur); err != nil {
 			return cur, err
 		}
-		return cur, r.recordPinnedPod(ctx, env, pin, cur)
+		return cur, drift
 	}
 	if !apierrors.IsNotFound(err) {
 		return nil, err
@@ -652,7 +670,7 @@ func validatePod( //nolint:gocyclo // Every security-sensitive immutable field i
 		len(pod.Spec.Containers) != 1 ||
 		len(pod.Spec.InitContainers) != 0 ||
 		len(pod.Spec.EphemeralContainers) != 0 ||
-		len(pod.Spec.Volumes) != 5 {
+		len(pod.Spec.Volumes) != 4 && len(pod.Spec.Volumes) != 5 {
 		return errors.New("pod immutable specification mismatch")
 	}
 	psc := pod.Spec.SecurityContext
@@ -662,8 +680,11 @@ func validatePod( //nolint:gocyclo // Every security-sensitive immutable field i
 	c := pod.Spec.Containers[0]
 	if c.Name != "executor" ||
 		c.Image != p.Spec.Image ||
-		!validExecutorServer(&c, inputs.serverArgs) ||
-		!reflect.DeepEqual(c.VolumeMounts, executorVolumeMounts()) {
+		!validExecutorHooks(&c) ||
+		!reflect.DeepEqual(
+			withoutExecutorImageMount(c.VolumeMounts),
+			withoutExecutorImageMount(executorVolumeMounts()),
+		) {
 		return errors.New("executor container specification mismatch")
 	}
 	cs := c.SecurityContext
@@ -684,17 +705,34 @@ func validatePod( //nolint:gocyclo // Every security-sensitive immutable field i
 	if !validExecutorTLSVolumes(pod.Spec.Volumes[2:4], inputs.tlsSecret, inputs.trust) {
 		return errors.New("executor certificate or provider trust volume mismatch")
 	}
-	if inputs.executorImage == "" ||
-		!reflect.DeepEqual(pod.Spec.Volumes[4], newExecutorImageVolume(inputs.executorImage)) {
+	volumes := pod.Spec.Volumes
+	if inputs.executorImage == "" || len(volumes) == 5 && !isExecutorImageVolume(volumes[4]) {
 		return errors.New("executor image volume mismatch")
 	}
-	return nil
+	wantImage := []corev1.Volume{newExecutorImageVolume(inputs.executorImage)}
+	if currentExecutorServer(&c, inputs.serverArgs) &&
+		reflect.DeepEqual(volumes[4:], wantImage) &&
+		reflect.DeepEqual(c.VolumeMounts, executorVolumeMounts()) {
+		return nil
+	}
+	if storedUID == "" {
+		return errors.New("unrecorded executor Pod does not match this provider release")
+	}
+	return errExecutorOutdated
 }
 
 func (r *Reconciler) reconcileDeletion(ctx context.Context, _ dynamic.ResourceInterface, env *unstructured.Unstructured) error {
 	return r.setCondition(ctx, env, "DeletionBlocked", true, "ExactLifecycleRequired", "deletion requires the exact retained-environment lifecycle operation")
 }
-func (r *Reconciler) updateRuntimeStatus(ctx context.Context, env *unstructured.Unstructured, pvc *corev1.PersistentVolumeClaim, pod *corev1.Pod, ready bool) error {
+func (r *Reconciler) updateRuntimeStatus(
+	ctx context.Context,
+	env *unstructured.Unstructured,
+	pvc *corev1.PersistentVolumeClaim,
+	pod *corev1.Pod,
+	ready bool,
+	outdated bool,
+	refusal string,
+) error {
 	return r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
 		if !runtimeObservationMatches(o, env) {
 			return lifecycleConflict()
@@ -706,6 +744,7 @@ func (r *Reconciler) updateRuntimeStatus(ctx context.Context, env *unstructured.
 		_ = unstructured.SetNestedMap(o.Object, map[string]any{"name": pod.Name, "uid": string(pod.UID)}, "status", "pod")
 		_ = unstructured.SetNestedField(o.Object, o.GetGeneration(), "status", "observedGeneration")
 		setConditionObject(o, "Ready", ready, "Reconciled", map[bool]string{true: "PVC and executor Pod are ready", false: "waiting for executor Pod readiness"}[ready])
+		setExecutorOutdated(o, outdated, refusal)
 		return nil
 	})
 }
