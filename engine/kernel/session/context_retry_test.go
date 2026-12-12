@@ -40,8 +40,8 @@ func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	mustBatch(t, b.ReplaceToolCatalog(scope, catalog))
 	mustBatch(t, b.ReplaceModelBinding(scope, binding))
 	mustBatch(t, b.AddEffectiveInput(run, effective))
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, cause) {
-		t.Fatalf("unknown: %v", err)
+	if res, err := s.SubmitCommit(context.Background(), b); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, cause) {
+		t.Fatalf("unknown: %+v, %v", res, err)
 	}
 	instructions.Blocks[0].Source.WorkspaceFile.Path = "mutated"
 	clear(catalog.Tools[0].ArgumentSchema)

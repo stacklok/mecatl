@@ -52,8 +52,9 @@ func TestHistoryMetadataExcludedFromLogicalRequest(t *testing.T) {
 				t.Fatal("diagnostic history metadata changed logical canonical bytes or CID")
 			}
 			forbidden = false
-			head, err := s.SubmitCommit(t.Context(), b)
+			submitted, err := s.SubmitCommit(t.Context(), b)
 			requireConstruction(t, err)
+			head := submitted.Proposal
 			if originalHead == (history.CommitRef{}) {
 				originalHead = head
 			} else if head.CID == originalHead.CID {

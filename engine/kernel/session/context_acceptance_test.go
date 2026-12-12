@@ -167,8 +167,8 @@ func TestContextIndependentReplacementDoesNotMergeStaleHead(t *testing.T) {
 	loser := beginBatch(t, other)
 	mustBatch(t, loser.ReplaceToolCatalog(scope, session.ToolCatalog{}))
 	head := submitBatch(t, s, winner)
-	if ref, err := other.SubmitCommit(context.Background(), loser); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("stale independent replacement: %v, %v", ref, err)
+	if res, err := other.SubmitCommit(context.Background(), loser); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != head || !res.ReloadRequired || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("stale independent replacement: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(before, captureRejectedSnapshot(other.Snapshot())) {
 		t.Fatal("conflicting catalog published partial state")

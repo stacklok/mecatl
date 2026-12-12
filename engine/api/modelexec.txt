@@ -1,0 +1,26 @@
+    ifacemethod func (Invoker).Invoke(ctx context.Context, req modelrequest.Request) (Outcome, error)
+    method func (*Interaction).Execute(opCtx context.Context) (Result, error)
+    method func (*Interaction).Retry(opCtx context.Context) (Result, error)
+    method func (OutcomeKind).String() string
+    method func (Stage).String() string
+const OutcomeFailure OutcomeKind = 2
+const OutcomeNone OutcomeKind = 0
+const OutcomeResponse OutcomeKind = 1
+const StageAdmission Stage = 2
+const StageCaptureFailed Stage = 5
+const StageCompleted Stage = 6
+const StageInitial Stage = 0
+const StageInvoke Stage = 3
+const StageOutcomeCommit Stage = 4
+const StageRequestCommit Stage = 1
+func New(gate *sessiongate.Gate, invoker Invoker, input StepInput) (*Interaction, error)
+type Interaction struct{}
+type Invoker interface{Invoke(ctx context.Context, req modelrequest.Request) (Outcome, error)}
+type Outcome struct{Response *session.ModelResponse; Failure *session.InvocationFailure; Usage *session.UsageReport}
+type OutcomeKind int
+type Result struct{Stage Stage; RunID session.RunID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; PendingUsage *session.UsageReport}
+type Stage int
+type StepInput struct{Prepare func(*session.SessionCommit) error; Parameters format.ParametersV1; Limits codec.Limits; UsagePurpose string}
+var ErrCaptureFailed error
+var ErrInteractionComplete error
+var ErrInvalid error

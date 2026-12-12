@@ -481,7 +481,7 @@ func TestSessionRun24CloseoutCapacity(t *testing.T) {
 	if run != allocatedRun(t, testSessionID(t), 24) {
 		t.Fatal("width-boundary provisional run")
 	}
-	if ref, err := short.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, captureRejectedSnapshot(short.Snapshot())) {
+	if ref, err := short.SubmitCommit(context.Background(), b); ref != (CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, captureRejectedSnapshot(short.Snapshot())) {
 		t.Fatalf("width-boundary writer reservation: %v, %v", ref, err)
 	}
 	applyRecords(t, short, all[70:72]...)
