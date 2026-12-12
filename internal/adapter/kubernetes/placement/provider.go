@@ -337,59 +337,103 @@ func (p *Provider) AcquireRun(ctx context.Context, req server.ExecutionRunReques
 	return handle, nil
 }
 
-// acquireClaim polls while the provider replaces the executor. The operation ID
-// stays fixed so a claim whose response was lost is replayed, not refused.
+// acquireClaim keeps the operation ID fixed so a claim whose response was
+// lost is replayed, not refused.
 func (p *Provider) acquireClaim(
 	ctx context.Context,
 	req kubernetes.RunClaimRequest,
 ) (kubernetes.RunClaim, error) {
+	return waitForExecutor(
+		ctx,
+		p,
+		claimWait,
+		func(ctx context.Context) (kubernetes.RunClaim, error) {
+			return p.client.AcquireRun(ctx, req)
+		},
+	)
+}
+
+type executorWait struct {
+	waiting string
+	ended   string
+	success string
+}
+
+var (
+	claimWait = executorWait{
+		waiting: "execution run waiting for executor",
+		ended:   "execution run wait ended",
+		success: "claimed",
+	}
+	reattachWait = executorWait{
+		waiting: "execution reattach waiting for executor",
+		ended:   "execution reattach wait ended",
+		success: "attached",
+	}
+)
+
+// waitForExecutor repeats call while the provider replaces the executor.
+func waitForExecutor[T any](
+	ctx context.Context,
+	p *Provider,
+	w executorWait,
+	call func(context.Context) (T, error),
+) (T, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, p.runWait)
 	defer cancel()
 	start, delay := time.Now(), runPollMin
 	for calls := 1; ; calls++ {
-		claim, err := p.client.AcquireRun(waitCtx, req)
+		out, err := call(waitCtx)
 		var remote *kubernetes.Error
 		waiting := errors.As(err, &remote) && remote.Code == kubernetes.CodeNotReady &&
 			remote.Retryable
 		if !waiting {
 			if calls > 1 {
-				p.noteRunWait(ctx, runWaitOutcome(waitCtx, err), calls, start)
+				p.noteExecutorWait(ctx, w, executorWaitOutcome(waitCtx, w, err), calls, start)
 			}
-			return claim, mapPlacementError(err)
+			return out, mapPlacementError(err)
 		}
 		if calls == 1 {
-			p.diag.Log(ctx, port.LevelInfo, "execution run waiting for executor")
+			p.diag.Log(ctx, port.LevelInfo, w.waiting)
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-waitCtx.Done():
 			timer.Stop()
-			p.noteRunWait(ctx, runWaitOutcome(waitCtx, waitCtx.Err()), calls, start)
-			return kubernetes.RunClaim{}, server.ErrPlacementUnavailable
+			outcome := executorWaitOutcome(waitCtx, w, waitCtx.Err())
+			p.noteExecutorWait(ctx, w, outcome, calls, start)
+			var zero T
+			return zero, server.ErrPlacementUnavailable
 		case <-timer.C:
 		}
 		delay = min(2*delay, runPollMax)
 	}
 }
 
-func (p *Provider) noteRunWait(ctx context.Context, outcome string, calls int, start time.Time) {
+func (p *Provider) noteExecutorWait(
+	ctx context.Context,
+	w executorWait,
+	outcome string,
+	calls int,
+	start time.Time,
+) {
 	level := port.LevelInfo
-	if outcome != "claimed" {
+	if outcome != w.success {
 		level = port.LevelWarn
 	}
 	p.diag.Log(
 		ctx,
 		level,
-		"execution run wait ended",
+		w.ended,
 		"outcome", outcome,
 		"calls", calls,
 		"elapsed_ms", time.Since(start).Milliseconds(),
 	)
 }
 
-func runWaitOutcome(waitCtx context.Context, err error) string {
+func executorWaitOutcome(waitCtx context.Context, w executorWait, err error) string {
 	if err == nil {
-		return "claimed"
+		return w.success
 	}
 	return bindingPollState(waitCtx, false, err)
 }
@@ -479,7 +523,8 @@ func (p *Provider) Bind(ctx context.Context, req server.PlacementBindRequest) (s
 	return p.waitForBinding(ctx, owner, string(req.BindingID), ensured.Environment, operationID)
 }
 
-// Reattach exactly resolves a persisted remote environment for its binding.
+// Reattach exactly resolves a persisted remote environment for its binding,
+// waiting while the provider replaces its executor.
 func (p *Provider) Reattach(ctx context.Context, req server.PlacementReattachRequest) (server.PlacementBinding, error) {
 	if req.BindingID == "" {
 		return server.PlacementBinding{}, server.ErrInvalidPlacementSelection
@@ -488,10 +533,24 @@ func (p *Provider) Reattach(ctx context.Context, req server.PlacementReattachReq
 	if err != nil {
 		return server.PlacementBinding{}, err
 	}
-	ref := kubernetes.EnvironmentRef{ID: req.Ref.ID, Revision: req.Ref.Revision}
-	attached, err := p.client.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: ref, Owner: owner, BindingID: string(req.BindingID)}, Purpose: kubernetes.PurposeSession})
+	attachReq := kubernetes.AttachEnvironmentRequest{
+		Context: kubernetes.RequestContext{
+			Environment: kubernetes.EnvironmentRef{ID: req.Ref.ID, Revision: req.Ref.Revision},
+			Owner:       owner,
+			BindingID:   string(req.BindingID),
+		},
+		Purpose: kubernetes.PurposeSession,
+	}
+	attached, err := waitForExecutor(
+		ctx,
+		p,
+		reattachWait,
+		func(ctx context.Context) (kubernetes.AttachEnvironmentResponse, error) {
+			return p.client.Attach(ctx, attachReq)
+		},
+	)
 	if err != nil {
-		return server.PlacementBinding{}, mapPlacementError(err)
+		return server.PlacementBinding{}, err
 	}
 	if toSessionRef(attached.Environment) != req.Ref {
 		return server.PlacementBinding{}, server.ErrPlacementChanged
