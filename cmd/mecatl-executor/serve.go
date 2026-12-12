@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"syscall"
 	"time"
@@ -217,7 +218,7 @@ func newCommandServer(
 	}
 	supervisor := execsupervisor.NewCommandSupervisor(
 		[]string{"/proc/self/exe", superviseMode},
-		[]string{},
+		os.Environ(),
 		root,
 	)
 	commands, err := commandsserver.New(
