@@ -62,7 +62,7 @@ For the **`v1-` execution-template contract**, preserve these runtime requiremen
 | Identity | The Pod runs as UID **65532**, GID **65532**, with filesystem group **65532**. Added programs must be executable by that identity without privilege escalation or Linux capabilities. |
 | Startup | The provider overrides the image entrypoint and runs `/mecatl-executor serve` as the container's main process, listening on TCP port 7443, with readiness on port 7444. Kubernetes restarts the container in the same Pod if the server exits. Keep `/bin/sh`; foreground commands use it. |
 | Writable paths | `/workspace` is the persistent workspace PVC; `/tmp` is a size-bounded ephemeral `emptyDir`. The image root filesystem is read-only. Put caches and generated files on those writable mounts, and install utilities into the image at build time. Image contents under the mount points are hidden by the mounts. |
-| Foreground commands | The executor invokes `/bin/sh -c` in `/workspace` with only `HOME=/workspace`, `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, `TMPDIR=/tmp`, and `GOTMPDIR=/tmp`. Image `ENV` additions and provider credentials are not inherited by these commands. |
+| Foreground commands | The executor invokes `/bin/sh -c` in `/workspace` with the container's environment: the image `ENV`, including `PATH`, plus variables Kubernetes injects, such as service links. Install tools on the image `PATH`. The workload image sets `HOME=/workspace` and `TMPDIR=/tmp`. The provider puts no credentials in container environment variables. |
 
 Add utilities without replacing the executor. For example, after replacing the
 digest placeholder, build this Dockerfile with a reviewed executable named
