@@ -14,7 +14,7 @@ metadata:
 
 For an application release, a release is a `vX.Y.Z` git tag. Pushing that tag triggers
 `.github/workflows/release.yml`, which publishes signed images (`mecated`, `mecatui`,
-`mecak8s`, execution provider/workload/executor, Studio, and the Slack-bot example), Helm
+`mecak8s`, execution provider/executor, Studio, and the Slack-bot example), Helm
 charts, and versioned microVM and Brood Box artifacts. It also publishes a **GitHub
 Release** carrying `darwin`/`linux` x
 `amd64`/`arm64` CLI archives, a `checksums.txt`, cosign bundles, SBOMs, and build
@@ -65,11 +65,11 @@ Run from the repo root.
    gh run watch "$(gh run list --workflow=create-release-pr.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
    ```
    The workflow validates the tracked `ARG` defaults in
-   `build/execution-{provider,workload,executor}/Dockerfile` on `main`: the
-   shared Go builder, static provider runtime, and Brood Box workload runtime
-   must have tagged digest pins available for Linux amd64 and arm64. The
-   executor image is `FROM scratch` and has no runtime pin.
-   It does not build the images: `execution-images.yml` builds all three for amd64
+   `build/execution-{provider,executor}/Dockerfile` on `main`: the shared Go
+   builder and static provider runtime must have tagged digest pins available
+   for Linux amd64 and arm64. The executor image is `FROM scratch` and has no
+   runtime pin.
+   It does not build the images: `execution-images.yml` builds both for amd64
    and arm64, without publishing, on every push to `main`. The tag workflow repeats the
    pin and availability validation on the merged commit before tagging. Renovate
    updates the pins through its native Dockerfile manager; no image repository
@@ -111,7 +111,7 @@ Run from the repo root.
 
 6. **Confirm the release run started, then wait for every publishing job.** A
    successful CLI archive or one green image is not a complete release. In
-   particular, check the `mecated`, execution provider/workload/executor, Brood Box
+   particular, check the `mecated`, execution provider/executor, Brood Box
    resolution, microVM, mecak8s/execution/Studio chart, and CLI/Homebrew jobs
    before reporting success:
    ```sh

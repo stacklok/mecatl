@@ -400,24 +400,62 @@ func TestNativeWorkflowCleanupOwnership(t *testing.T) {
 	}
 }
 
-func TestLiveImageDigestUsesRuntimeSpecificInspect(t *testing.T) {
-	data, err := os.ReadFile("live.sh")
+func TestGoBaseIsTheExecutorBuilderPinByDigest(t *testing.T) {
+	dockerfile, err := os.ReadFile("../../build/execution-executor/Dockerfile")
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := strings.Index(string(data), "if [ \"$runtime\" = podman ]; then\n  podman image exists")
-	end := strings.Index(string(data), "\nworkload_tag=")
-	if start < 0 || end < start {
-		t.Fatal("image build preparation missing")
+	helper, err := os.ReadFile("images.sh")
+	if err != nil {
+		t.Fatal(err)
 	}
+	_, pin, _ := strings.Cut(string(dockerfile), "ARG GO_IMAGE=docker.io/library/golang:")
+	_, pin, _ = strings.Cut(pin, "@")
+	pin, _, _ = strings.Cut(pin, "\n")
+	if !strings.HasPrefix(pin, "sha256:") || len(pin) != 71 {
+		t.Fatalf("executor builder Go pin = %q", pin)
+	}
+	want := "docker.io/library/golang@" + pin
 	for _, runtime := range []string{"docker", "podman"} {
-		t.Run(runtime, func(t *testing.T) {
-			root := t.TempDir()
-			writeFixture(t, filepath.Join(root, runtime), "#!/bin/sh\ncase \"$*\" in\n  'image exists docker.io/library/golang:1.27.3'|'image inspect docker.io/library/golang:1.27.3') exit 0 ;;\n  'image inspect docker.io/library/golang:1.27.3 --format {{.Digest}}') test \"$RUNTIME\" = podman || exit 1; printf 'sha256:fake' ;;\n  'image inspect docker.io/library/golang:1.27.3 --format {{index .RepoDigests 0}}') test \"$RUNTIME\" = docker || exit 1; printf 'golang@sha256:fake' ;;\n  *) exit 1 ;;\nesac\n", 0o700)
-			out, err := runStep(t, root, string(data[start:end])+"\ntest \"$go_image\" = docker.io/library/golang@sha256:fake", "PATH="+root+":"+os.Getenv("PATH"), "runtime="+runtime, "RUNTIME="+runtime)
-			if err != nil {
-				t.Fatalf("digest selection: %v: %s", err, out)
-			}
-		})
+		for _, present := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/present=%t", runtime, present), func(t *testing.T) {
+				root := t.TempDir()
+				build := filepath.Join(root, "build/execution-executor")
+				if err := os.MkdirAll(build, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFixture(t, filepath.Join(build, "Dockerfile"), string(dockerfile), 0o600)
+				calls := filepath.Join(root, "calls")
+				writeFixture(t, filepath.Join(root, runtime), `#!/bin/sh
+printf '%s\n' "$*" >> "$CALLS"
+case "$*" in
+  "image inspect $WANT") test "$PRESENT" = true ;;
+  "pull $WANT"|"tag $WANT localhost/go:e2e") ;;
+  *) exit 1 ;;
+esac
+`, 0o700)
+				out, err := runStep(
+					t,
+					root,
+					string(helper)+"\npull_go_base localhost/go:e2e",
+					"PATH="+root+":"+os.Getenv("PATH"),
+					"runtime="+runtime,
+					"root="+root,
+					"CALLS="+calls,
+					"WANT="+want,
+					fmt.Sprintf("PRESENT=%t", present),
+				)
+				if err != nil || strings.TrimSpace(string(out)) != want {
+					t.Fatalf("Go base: %v: %s", err, out)
+				}
+				log, err := os.ReadFile(calls)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pulled := strings.Contains(string(log), "pull "); pulled == present {
+					t.Fatalf("pull when present=%t: %s", present, log)
+				}
+			})
+		}
 	}
 }

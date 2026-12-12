@@ -12,8 +12,8 @@ import tempfile
 
 def test_execution_image_pin_validation(root: Path, validator: Path) -> None:
     paths = [Path(f"build/execution-{role}/Dockerfile")
-             for role in ("provider", "workload", "executor")]
-    runtimes = paths[:2]
+             for role in ("provider", "executor")]
+    runtimes = paths[:1]
     originals = {path: (root / path).read_text() for path in paths}
     (root / ".scratch").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="execution-image-test-", dir=root / ".scratch") as tmp:
@@ -61,9 +61,8 @@ print(os.environ["MANIFEST"])
                         if line.startswith(f"ARG {name}="))
 
         expected = [pin(originals[paths[0]], "GO_IMAGE"),
-                    pin(originals[paths[0]], "RUNTIME_IMAGE"),
-                    pin(originals[paths[1]], "RUNTIME_IMAGE")]
-        assert run(succeeds=True, registry_calls=3) == expected
+                    pin(originals[paths[0]], "RUNTIME_IMAGE")]
+        assert run(succeeds=True, registry_calls=2) == expected
         digest = "0" * 64
         for path, content in originals.items():
             # Native Dockerfile extraction resolves these global ARG-backed FROMs.
@@ -103,13 +102,7 @@ print(os.environ["MANIFEST"])
                     '{"platform":{"os":"linux","architecture":"amd64"}},'
                     '{"platform":{"os":"linux","architecture":"arm64"}}]}'):
             run(MANIFEST=bad, registry_calls=1)
-        workload = originals[paths[1]]
-        assert " /mecatl-executor\n" in workload
-        assert "USER 65532:65532" in workload
-        assert "ENV HOME=/workspace TMPDIR=/tmp\n" in workload
-        assert '\nENTRYPOINT ["/mecatl-executor", "serve"]\n' in workload
-        assert "\nCMD " not in workload
-        executor = originals[paths[2]].split("\nFROM scratch\n", 1)[1]
+        executor = originals[paths[1]].split("\nFROM scratch\n", 1)[1]
         assert executor == ("COPY --from=build --chmod=0555 /out/mecatl-executor"
                             " /mecatl-executor\n")
         fixture_image = (root / "deploy/mecatl-execution-kind/fixture/derivative"

@@ -26,7 +26,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 	if len(args) != 2 && len(args) != 5 && len(args) != 6 {
 		return fmt.Errorf("usage: execution-templates RECIPE_FILE " +
-			"[WORKLOAD_IMAGE DERIVATIVE_IMAGE INCOMPATIBLE_IMAGE [PYTHON_IMAGE]] OUTPUT_FILE; " +
+			"[ENVIRONMENT_IMAGE DERIVATIVE_IMAGE INCOMPATIBLE_IMAGE [PYTHON_IMAGE]] OUTPUT_FILE; " +
 			"or execution-templates -validate TEMPLATES_FILE")
 	}
 	fixture := len(args) >= 5
@@ -86,14 +86,14 @@ func run(args []string, stdout io.Writer) error {
 }
 
 // fixtureControls names the recipes the Kind harness gives their own images,
-// in argument order after the workload image.
+// in argument order after ENVIRONMENT_IMAGE.
 var fixtureControls = []string{"operator-utility", "incompatible-derivative", "python"}
 
-func fixtureImage(id, workload string, controls []string) string {
+func fixtureImage(id, environment string, controls []string) string {
 	if i := slices.Index(fixtureControls, id); i >= 0 && i < len(controls) {
 		return controls[i]
 	}
-	return workload
+	return environment
 }
 
 // revisionEntry moves revision fields outside the hashed recipe into the entry.

@@ -285,27 +285,17 @@ test_build_start=$(date +%s)
 ) &
 test_build_pid=$!
 
-# Resolve the public Go base from the local OCI store, then feed its observed
-# digest to the production workload recipe without weakening its pin check.
-if [ "$runtime" = podman ]; then
-  podman image exists docker.io/library/golang:1.27.3 || podman pull docker.io/library/golang:1.27.3 >/dev/null
-  go_digest=$(podman image inspect docker.io/library/golang:1.27.3 --format '{{.Digest}}')
-else
-  docker image inspect docker.io/library/golang:1.27.3 >/dev/null 2>&1 || docker pull docker.io/library/golang:1.27.3 >/dev/null
-  go_ref=$(docker image inspect docker.io/library/golang:1.27.3 --format '{{index .RepoDigests 0}}')
-  go_digest=${go_ref#*@}
-fi
-go_image="docker.io/library/golang@${go_digest}"
+# Resolve the public Go base: the executor builder and the go templates' environment.
+. "$root/deploy/mecatl-execution-kind/images.sh"
+go_tag="localhost/mecatl-execution-go:e2e"
+go_base=$(pull_go_base "$go_tag")
 image_step_done base_image
-workload_tag="localhost/mecatl-execution-workload:e2e"
-"$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-workload/Dockerfile" -t "$workload_tag" "$root" >/dev/null
-image_step_done workload_build
 executor_tag="localhost/mecatl-executor:e2e"
-"$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-executor/Dockerfile" \
+"$runtime" build --build-arg GO_IMAGE="$go_base" -f "$root/build/execution-executor/Dockerfile" \
   -t "$executor_tag" "$root" >/dev/null
 image_step_done executor_build
 upgrade_executor_tag="localhost/mecatl-executor:e2e-upgrade"
-"$runtime" build --build-arg GO_IMAGE="$go_image" --label dev.mecatl.qualification=upgrade \
+"$runtime" build --build-arg GO_IMAGE="$go_base" --label dev.mecatl.qualification=upgrade \
   -f "$root/build/execution-executor/Dockerfile" -t "$upgrade_executor_tag" "$root" >/dev/null
 image_step_done upgrade_executor_build
 # A third-party environment image, used unmodified (python:3.13-slim).
@@ -319,23 +309,36 @@ python_path=$("$runtime" image inspect --format '{{range .Config.Env}}{{println 
   "$python_tag" | sed -n 's/^PATH=//p')
 [ -n "$python_path" ] || { echo "python image declares no PATH" >&2; exit 1; }
 image_step_done python_pull
-# Give BuildKit a resolvable, run-unique local name; verify it still names the
-# exact built image before using it as FROM (a raw config ID is not a FROM ref).
-executor_base="localhost/mecatl-execution-base:qual-$run_id"
-base_id=$("$runtime" image inspect "$workload_tag" --format '{{.Id}}')
-printf '%s\n' "$base_id" | grep -Eq '^(sha256:)?[0-9a-f]{64}$' || { echo "executor base image ID unavailable" >&2; exit 1; }
-"$runtime" tag "$workload_tag" "$executor_base"
-[ "$("$runtime" image inspect "$executor_base" --format '{{.Id}}')" = "$base_id" ] || { echo "executor base image identity changed" >&2; exit 1; }
+# Give BuildKit resolvable, run-unique local names; verify each still names the
+# exact image before using it as FROM (a raw config ID is not a FROM ref).
+verified_base() {
+  base="$2:qual-$run_id"
+  base_id=$("$runtime" image inspect "$1" --format '{{.Id}}') || return 1
+  printf '%s\n' "$base_id" | grep -Eq '^(sha256:)?[0-9a-f]{64}$' ||
+    { echo "$1 image ID unavailable" >&2; return 1; }
+  "$runtime" tag "$1" "$base" || return 1
+  [ "$("$runtime" image inspect "$base" --format '{{.Id}}')" = "$base_id" ] ||
+    { echo "$1 image identity changed" >&2; return 1; }
+  printf '%s\n' "$base"
+}
+environment_base=$(verified_base "$go_tag" localhost/mecatl-execution-base)
+executor_base=$(verified_base "$executor_tag" localhost/mecatl-executor-base)
 derivative_tag="localhost/mecatl-execution-operator-utility:e2e"
 if [ "$runtime" = podman ]; then
   pull_policy=--pull=never
 else
   pull_policy=--pull=false
 fi
-"$runtime" build "$pull_policy" --build-arg EXECUTOR_BASE="$executor_base" -f "$root/deploy/mecatl-execution-kind/fixture/derivative/Dockerfile" -t "$derivative_tag" "$root/deploy/mecatl-execution-kind/fixture/derivative" >/dev/null
+derivative_dir="$root/deploy/mecatl-execution-kind/fixture/derivative"
+"$runtime" build "$pull_policy" --build-arg ENVIRONMENT_BASE="$environment_base" \
+  --build-arg EXECUTOR_BASE="$executor_base" -f "$derivative_dir/Dockerfile" \
+  -t "$derivative_tag" "$derivative_dir" >/dev/null
 image_step_done derivative_build
 incompatible_tag="localhost/mecatl-execution-incompatible:e2e"
-"$runtime" build "$pull_policy" --target incompatible --build-arg EXECUTOR_BASE="$executor_base" -f "$root/deploy/mecatl-execution-kind/fixture/derivative/Dockerfile" -t "$incompatible_tag" "$root/deploy/mecatl-execution-kind/fixture/derivative" >/dev/null
+"$runtime" build "$pull_policy" --target incompatible \
+  --build-arg ENVIRONMENT_BASE="$environment_base" \
+  --build-arg EXECUTOR_BASE="$executor_base" -f "$derivative_dir/Dockerfile" \
+  -t "$incompatible_tag" "$derivative_dir" >/dev/null
 image_step_done incompatible_derivative_build
 
 load_index=0
@@ -347,20 +350,20 @@ for item in "$provider_tag" "$agent_tag" "$oidc_tag" "$netprobe_tag" "$executor_
   load_index=$((load_index + 1))
   image_step_done "archive_load_$load_index"
 done
-# The workload and both derivatives share the Go base layers. One archive
+# The Go image and both derivatives share its layers. One archive
 # carries and imports those layers once instead of three times.
 multi_archive=
 [ "$runtime" = docker ] || multi_archive=--multi-image-archive
-archive="$state/images/$(printf '%s\n' "$workload_tag" "$derivative_tag" "$incompatible_tag" | sha256sum | cut -c1-16).tar"
-"$runtime" save ${multi_archive:+"$multi_archive"} "$workload_tag" "$derivative_tag" "$incompatible_tag" -o "$archive" >/dev/null
+set -- "$go_tag" "$derivative_tag" "$incompatible_tag"
+archive="$state/images/$(printf '%s\n' "$@" | sha256sum | cut -c1-16).tar"
+"$runtime" save ${multi_archive:+"$multi_archive"} "$@" -o "$archive" >/dev/null
 kind load image-archive "$archive" --name "$cluster"
-image_step_done archive_load_workload_family
-. "$root/deploy/mecatl-execution-kind/images.sh"
+image_step_done archive_load_go_family
 provider_image=$(pin_loaded "$provider_tag")
 agent_image=$(pin_loaded "$agent_tag")
 oidc_image=$(pin_loaded "$oidc_tag")
 netprobe_image=$(pin_loaded "$netprobe_tag")
-workload_image=$(pin_loaded "$workload_tag")
+go_image=$(pin_loaded "$go_tag")
 derivative_image=$(pin_loaded "$derivative_tag")
 incompatible_image=$(pin_loaded "$incompatible_tag")
 executor_image=$(pin_loaded "$executor_tag")
@@ -368,9 +371,9 @@ upgrade_provider_image=$(pin_loaded "$upgrade_provider_tag")
 upgrade_executor_image=$(pin_loaded "$upgrade_executor_tag")
 python_image=$(pin_loaded "$python_tag")
 printf '%s\n' "provider=$provider_image" "agent=$agent_image" "oidc=$oidc_image" \
-  "netprobe=$netprobe_image" "workload=$workload_image" "derivative=$derivative_image" \
+  "netprobe=$netprobe_image" "go=$go_image" "derivative=$derivative_image" \
   "incompatible=$incompatible_image" "executor=$executor_image" "python=$python_image" \
-  "go_base=$go_image" >"$state/images/proof"
+  "go_base=$go_base" >"$state/images/proof"
 printf '%s\n' "provider=$upgrade_provider_image" "executor=$upgrade_executor_image" \
   "version=$upgrade_version" >"$state/images/upgrade"
 printf 'path=%s\n' "$python_path" >"$state/images/python"
@@ -510,7 +513,7 @@ fi
 # canonical encoding and validate the result with its real loader before install.
 template_values="$state/templates-values-$run_id.yaml"
 go_revision=$(dev env CGO_ENABLED=0 go run -trimpath ./deploy/execution-templates \
-  "$root/deploy/mecatl-execution-kind/template-recipes.yaml" "$workload_image" \
+  "$root/deploy/mecatl-execution-kind/template-recipes.yaml" "$go_image" \
   "$derivative_image" "$incompatible_image" "$python_image" "$template_values")
 case "$go_revision" in v1-*) ;; *) echo "missing generated go template revision" >&2; exit 1 ;; esac
 printf '%s\n' "$go_revision" >"$state/go-template-revision"

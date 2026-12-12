@@ -1061,7 +1061,6 @@ jobs:
       matrix:
         include:
           - {name: provider, dockerfile: build/execution-provider/Dockerfile, image: mecatl-execution-provider}
-          - {name: workload, dockerfile: build/execution-workload/Dockerfile, image: mecatl-execution-workload}
           - name: executor
             dockerfile: build/execution-executor/Dockerfile
             image: mecatl-executor

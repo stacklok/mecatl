@@ -77,7 +77,6 @@ on:
       - deploy/mecatl-execution-kind/**
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
-      - build/execution-workload/Dockerfile
       - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
@@ -122,7 +121,6 @@ on:
       - deploy/mecatl-execution-kind/**
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
-      - build/execution-workload/Dockerfile
       - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
