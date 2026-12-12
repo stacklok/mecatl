@@ -17,7 +17,7 @@ import (
 	"time"
 
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	openaioption "github.com/openai/openai-go/v3/option"
+	openaioption "github.com/openai/openai-go/v4/option"
 
 	agents "github.com/stacklok/mecatl/engine/adapter/agentfs"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"

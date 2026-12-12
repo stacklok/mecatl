@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4/option"
 )
 
 // filtered wraps r in the production keepalive stripper.
