@@ -19,6 +19,20 @@ type modelCatalog struct {
 	configProvenanceProviderIDs map[string]bool
 	active                      client.ModelSelection
 	globalDefault               client.ModelSelection
+	// workspaceDefault / workspaceDefaultSet mirror the per-workspace entry of the
+	// state file: seeded from Deps at launch, then kept current by
+	// pinWorkspaceToServerDefault so the provenance line follows a reset.
+	workspaceDefault    client.ModelSelection
+	workspaceDefaultSet bool
+}
+
+// pinWorkspaceToServerDefault records that this workspace now explicitly follows
+// the server default. SelectionStore.Save stores that as an explicit empty
+// workspace entry whether or not a global default exists, so a later global
+// default never silently takes over this workspace.
+func (m *Model) pinWorkspaceToServerDefault() {
+	m.modelCatalog.workspaceDefault = client.ModelSelection{}
+	m.modelCatalog.workspaceDefaultSet = true
 }
 
 // reduceModelCatalog records a successful catalog response and reconciles the
@@ -184,9 +198,9 @@ func (m Model) modelProvenance(eff client.ModelSelection) string {
 		return "picked this session"
 	case m.deps.Model != "" && m.deps.Model == eff.ModelID:
 		return "--model flag"
-	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault == eff:
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault == eff:
 		return "workspace default"
-	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault.IsZero():
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault.IsZero():
 		return serverDefaultLabel
 	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault == eff:
 		return "global default"

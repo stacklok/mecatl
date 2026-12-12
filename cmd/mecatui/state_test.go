@@ -600,18 +600,17 @@ func TestSelectionStoreNoStateDir(t *testing.T) {
 }
 
 // TestSelectionStoreClearWorkspaceAndGlobalDefault proves that saving a zero
-// ModelSelection deletes the per-workspace entry (preserving other workspaces
-// and the global default) and saving a zero global default clears default:
-// (preserving per-workspace entries), and both are no-ops when no state file exists.
+// ModelSelection stores an explicit empty per-workspace entry (preserving other
+// workspaces and the global default), that saving a zero global default clears
+// default: while preserving every per-workspace entry, and that clearing the
+// global default is a no-op when no state file exists.
 func TestSelectionStoreClearWorkspaceAndGlobalDefault(t *testing.T) {
 	stateHome := t.TempDir()
 	wsA, wsB := t.TempDir(), t.TempDir()
 	store := newSelectionStore(fakeStateEnv(stateHome))
 
-	// Clearing before any file exists is a clean no-op (creates no file).
-	if err := store.Save(wsA, client.ModelSelection{}); err != nil {
-		t.Fatalf("Save(zero, absent): %v", err)
-	}
+	// Clearing the global default before any file exists is a clean no-op
+	// (creates no file).
 	if err := store.SaveGlobalDefault(client.ModelSelection{}); err != nil {
 		t.Fatalf("SaveGlobalDefault(zero, absent): %v", err)
 	}
@@ -653,16 +652,17 @@ func TestSelectionStoreClearWorkspaceAndGlobalDefault(t *testing.T) {
 		t.Fatalf("LoadWorkspace(wsB) = (%+v, %v), want (%+v, true)", got, ok, selB)
 	}
 
-	// Clear global default: LoadGlobalDefault returns zero, redundant empty wsA
-	// override is pruned, unseen workspaces revert to server default, wsB stays intact.
+	// Clear global default: LoadGlobalDefault returns zero, the empty wsA pin is
+	// kept (it is explicit, not redundant), unseen workspaces revert to server
+	// default, wsB stays intact.
 	if err := store.SaveGlobalDefault(client.ModelSelection{}); err != nil {
 		t.Fatalf("SaveGlobalDefault(zero): %v", err)
 	}
 	if got := store.LoadGlobalDefault(); !got.IsZero() {
 		t.Fatalf("LoadGlobalDefault after clear = %+v, want zero", got)
 	}
-	if got, ok := store.LoadWorkspace(wsA); ok || !got.IsZero() {
-		t.Fatalf("LoadWorkspace(wsA) after global clear = (%+v, %v), want (zero, false) (redundant empty pruned)", got, ok)
+	if got, ok := store.LoadWorkspace(wsA); !ok || !got.IsZero() {
+		t.Fatalf("LoadWorkspace(wsA) after global clear = (%+v, %v), want (zero, true) (explicit pin kept)", got, ok)
 	}
 	if got := store.Load(wsA); !got.IsZero() {
 		t.Fatalf("Load(wsA) after global clear = %+v, want zero (server default)", got)
@@ -674,11 +674,59 @@ func TestSelectionStoreClearWorkspaceAndGlobalDefault(t *testing.T) {
 		t.Fatalf("LoadWorkspace(wsB) after global clear = (%+v, %v), want (%+v, true)", got, ok, selB)
 	}
 
-	// Clear wsB with no global default set: wsB entry is deleted cleanly.
+	// Clear wsB with no global default set: it still gets the explicit empty pin,
+	// so the outcome does not depend on whether a global default exists yet.
 	if err := store.Save(wsB, client.ModelSelection{}); err != nil {
 		t.Fatalf("Save(wsB, zero): %v", err)
 	}
-	if got, ok := store.LoadWorkspace(wsB); ok || !got.IsZero() {
-		t.Fatalf("LoadWorkspace(wsB) after clear with no global default = (%+v, %v), want (zero, false)", got, ok)
+	if got, ok := store.LoadWorkspace(wsB); !ok || !got.IsZero() {
+		t.Fatalf("LoadWorkspace(wsB) after clear with no global default = (%+v, %v), want (zero, true)", got, ok)
+	}
+}
+
+// TestSelectionStoreWorkspaceResetIsOrderIndependent proves a workspace reset to
+// the server default stays pinned to it whichever order the global default is
+// set, cleared or replaced in, including a reset on a fresh install.
+func TestSelectionStoreWorkspaceResetIsOrderIndependent(t *testing.T) {
+	def := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+	other := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	cases := []struct {
+		name  string
+		steps func(t *testing.T, store *selectionStore, ws string)
+	}{
+		{"reset then set global", func(t *testing.T, store *selectionStore, ws string) {
+			mustSave(t, store.Save(ws, client.ModelSelection{}))
+			mustSave(t, store.SaveGlobalDefault(def))
+		}},
+		{"set global then reset", func(t *testing.T, store *selectionStore, ws string) {
+			mustSave(t, store.SaveGlobalDefault(def))
+			mustSave(t, store.Save(ws, client.ModelSelection{}))
+		}},
+		{"reset, set, clear, set again", func(t *testing.T, store *selectionStore, ws string) {
+			mustSave(t, store.Save(ws, client.ModelSelection{}))
+			mustSave(t, store.SaveGlobalDefault(def))
+			mustSave(t, store.SaveGlobalDefault(client.ModelSelection{}))
+			mustSave(t, store.SaveGlobalDefault(other))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := t.TempDir()
+			store := newSelectionStore(fakeStateEnv(t.TempDir()))
+			tc.steps(t, store, ws)
+			if got, ok := store.LoadWorkspace(ws); !ok || !got.IsZero() {
+				t.Fatalf("LoadWorkspace = (%+v, %v), want (zero, true)", got, ok)
+			}
+			if got := store.Load(ws); !got.IsZero() {
+				t.Fatalf("Load = %+v, want zero (pinned to the server default, not the global default)", got)
+			}
+		})
+	}
+}
+
+func mustSave(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("save: %v", err)
 	}
 }

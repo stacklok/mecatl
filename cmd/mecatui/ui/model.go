@@ -102,6 +102,16 @@ type SessionCreator interface {
 	// and model ALWAYS inherit). The caller owns closing the source session and the
 	// GetSession refetch for the fork's resolved-model echo.
 	ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error)
+	// ForkSessionResetEffort forks srcID like ForkSession but clears the source's
+	// reasoning-effort override instead of inheriting it, so the successor runs the
+	// server/alias default. A server without session_model_reset treats an empty
+	// ForkSession effort as inherit, so callers gate this on that capability.
+	ForkSessionResetEffort(ctx context.Context, srcID string) (string, error)
+	// ResetModelWithCarryover forks sourceSessionID like CreateSessionWithCarryover
+	// but resets the inherited provider/model override to the server default
+	// (and, when resetEffort is set, clears the reasoning-effort override too;
+	// otherwise reasoningEffort is the explicit effort to keep, empty inheriting).
+	ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error)
 }
 
 // SelectionStore persists + loads the client-side model selection (last-used). It
@@ -1172,7 +1182,10 @@ func New(deps Deps) Model {
 		// surfaces a loud warning (connectFallbackMsg) — connect still completes.
 		createModelSelection: deps.InitialModel,
 		activeMode:           initialActiveMode(deps),
-		modelCatalog:         modelCatalog{active: deps.InitialModel, globalDefault: deps.GlobalDefault},
+		modelCatalog: modelCatalog{
+			active: deps.InitialModel, globalDefault: deps.GlobalDefault,
+			workspaceDefault: deps.WorkspaceDefault, workspaceDefaultSet: deps.WorkspaceDefaultSet,
+		},
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.
 		pendingInitialPrompt: deps.InitialPrompt,

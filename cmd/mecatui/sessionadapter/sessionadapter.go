@@ -78,18 +78,6 @@ func (s *Adapter) CreateSessionWithCarryover(ctx context.Context, sourceSessionI
 	return s.cl.CreateSessionWithCarryover(ctx, sel, sourceSessionID)
 }
 
-// ResetModelWithCarryover forks sourceSessionID while resetting its provider/model
-// override back to the server default (and optionally clearing reasoning effort).
-func (s *Adapter) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
-	resetter, ok := s.cl.(interface {
-		ResetModelWithCarryover(context.Context, string, string, bool) (string, client.Capabilities, client.ResolvedModel, error)
-	})
-	if !ok {
-		return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("session client does not support resetting model on fork")
-	}
-	return resetter.ResetModelWithCarryover(ctx, sourceSessionID, reasoningEffort, resetEffort)
-}
-
 // CloseSession releases a server-side session.
 func (s *Adapter) CloseSession(ctx context.Context, id string) error {
 	return s.cl.CloseSession(ctx, id)
@@ -113,15 +101,4 @@ func (s *Adapter) SetModel(ctx context.Context, id string, change client.ModelCh
 // ForkSession forks a session while preserving its title and model.
 func (s *Adapter) ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error) {
 	return s.cl.ForkSession(ctx, srcID, "", reasoningEffort)
-}
-
-// ForkSessionResetEffort forks a session while clearing its inherited reasoning effort.
-func (s *Adapter) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
-	resetter, ok := s.cl.(interface {
-		ForkSessionResetEffort(context.Context, string, string) (string, error)
-	})
-	if !ok {
-		return "", errors.New("session client does not support resetting reasoning effort on fork")
-	}
-	return resetter.ForkSessionResetEffort(ctx, srcID, "")
 }

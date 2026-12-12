@@ -783,8 +783,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.keepAdoptedModelAcrossSelectionClear()
 		m.sessionSelectionAdopted = false
 		if msg.resetModel || sel.IsZero() {
-			m.deps.WorkspaceDefault = client.ModelSelection{}
-			m.deps.WorkspaceDefaultSet = !m.modelCatalog.globalDefault.IsZero()
+			m.pinWorkspaceToServerDefault()
 		}
 		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {

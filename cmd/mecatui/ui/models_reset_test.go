@@ -20,15 +20,15 @@ func resetCaps() client.Capabilities {
 
 // TestModelsResetToServerDefaultInPlace proves picking "Server default" in
 // /models resets the active session in place via SetModel{ResetModel: true},
-// deletes the workspace override (saves zero), clears WorkspaceDefault
-// provenance, and does NOT persist the server's inherited models.default alias
+// saves the zero selection (an explicit empty workspace entry), pins the
+// workspace default provenance to the server default, and does NOT persist the server's inherited models.default alias
 // effort as a workspace override.
 func TestModelsResetToServerDefaultInPlace(t *testing.T) {
 	store := &fakeStore{}
 	picked := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
 	m := newModelsModel(t, sampleModels(), store, resetCaps(), picked)
-	m.deps.WorkspaceDefault = picked
-	m.deps.WorkspaceDefaultSet = true
+	m.modelCatalog.workspaceDefault = picked
+	m.modelCatalog.workspaceDefaultSet = true
 	conv := m.deps.Session.(*fakeConv)
 	// Server's models.default alias resolves to openai/gpt-5 with alias effort "high".
 	conv.setModelResolved = client.ResolvedModel{
@@ -64,8 +64,9 @@ func TestModelsResetToServerDefaultInPlace(t *testing.T) {
 	if store.saves != 1 || !store.lastSel.IsZero() {
 		t.Fatalf("store saves=%d lastSel=%+v, want 1 zero save (clear workspace)", store.saves, store.lastSel)
 	}
-	if m.deps.WorkspaceDefaultSet {
-		t.Fatal("WorkspaceDefaultSet must be cleared after reset")
+	if !m.modelCatalog.workspaceDefaultSet || !m.modelCatalog.workspaceDefault.IsZero() {
+		t.Fatalf("workspace default = (%+v, set=%v) after reset, want an explicit empty entry (pinned to server default)",
+			m.modelCatalog.workspaceDefault, m.modelCatalog.workspaceDefaultSet)
 	}
 	if m.resolvedSessionModel.ModelID != "gpt-5" || m.resolvedSessionModel.ReasoningEffort != "high" {
 		t.Fatalf("resolvedSessionModel = %+v, want openai/gpt-5 at high", m.resolvedSessionModel)
@@ -278,6 +279,39 @@ func TestEffortDefaultOnOlderServerClearsPersistedHonestly(t *testing.T) {
 	}
 	if !strings.Contains(stripANSIstr(m.statusMsg), "saved effort override cleared") {
 		t.Fatalf("status = %q, want honest notice about clearing saved override", stripANSIstr(m.statusMsg))
+	}
+}
+
+// TestEffortDefaultAgentBoundRefusalOnOlderServerClearsWithoutFork proves the
+// /effort default fallback on a server that has session_model_switch but not
+// session_model_reset: when SetModel refuses an agent-bound session, the fallback
+// must not fork (an older ForkSession treats an empty effort as inherit and would
+// keep the old effort), and instead clears the saved override with the honest
+// notice.
+func TestEffortDefaultAgentBoundRefusalOnOlderServerClearsWithoutFork(t *testing.T) {
+	store := &fakeStore{}
+	caps := inPlaceCaps()
+	caps.SessionModelReset = false
+	m := newModelsModel(t, sampleModels(), store, caps, client.ModelSelection{ReasoningEffort: "high"})
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
+
+	mm, cmd, _ := m.switchEffort(m.effortSelection(""))
+	m = feedCmd(t, mm.(Model), cmd)
+
+	if len(conv.setModelCalls) != 1 {
+		t.Fatalf("SetModel calls = %d, want the one in-place attempt before the fallback", len(conv.setModelCalls))
+	}
+	assertNoSessionCreated(t, conv, 0)
+	if !m.createModelSelection.IsZero() || !store.lastSel.IsZero() {
+		t.Fatalf("selection=%+v saved=%+v, want zero", m.createModelSelection, store.lastSel)
+	}
+	status := stripANSIstr(m.statusMsg)
+	if !strings.Contains(status, "saved effort override cleared") {
+		t.Fatalf("status = %q, want the cleared-override notice", status)
+	}
+	if strings.Contains(status, "could not switch") {
+		t.Fatalf("status = %q, the agent-bound refusal should fall back, not error", status)
 	}
 }
 
