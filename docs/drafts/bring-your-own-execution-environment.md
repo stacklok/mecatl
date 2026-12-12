@@ -13,7 +13,7 @@ Code references are on `origin/main` (`c8b29322575a`). Bare file names are under
 
 ## Problem today
 
-- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Build a downstream workload image](../../user-docs/operating/mecak8s/native-execution.md#build-a-downstream-workload-image)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
+- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Configure Kubernetes execution](../../user-docs/operating/mecak8s/native-execution.md)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
 - **Commands get a fixed environment.** `commandEnv` (`internal/executor/supervisor/command_linux.go:26`) hardcodes `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, and `runShell` uses it as the whole environment (`command_linux.go:54`). Interpreters in `/opt/conda/bin` or a `pyenv` shim directory aren't found. Image variables such as `JAVA_HOME`, `PYTHONPATH`, `CONDA_PREFIX` are dropped.
 - **The helper gets no environment either.** `newCommandServer` passes `[]string{}` as the helper's environment (`cmd/mecatl-executor/serve.go:218-221`).
 
@@ -87,7 +87,7 @@ What an operator's image needs, and nothing else:
 - Runs as UID/GID 65532 (forced by the Pod). Tools must be readable and executable by that user; tools under a private home such as `/root` won't work.
 - Works on a read-only root filesystem. Only `/workspace` and `/tmp` are writable, so packages are installed at build time.
 - `ENTRYPOINT` and `CMD` are ignored; the provider sets `command`.
-- Anything the image has at `/.mecatl`, `/workspace`, `/tmp` or `/etc/mecatl-executor` is hidden by mounts.
+- Anything the image has at `/.mecatl`, `/workspace`, `/tmp`, `/etc/mecatl-executor/tls` or `/etc/mecatl-executor/provider` is hidden by mounts.
 
 Recommended, not required: an `/etc/passwd` entry for UID 65532.
 
@@ -264,7 +264,7 @@ An outdated environment:
 
 ## Not doing
 
-- Kubernetes version check: no chart `kubeVersion`, no startup check, no documented minimum. We expect to require 1.37 soon. Without image-volume support, Pod creation or validation fails closed anyway.
+- Kubernetes version check: the docs require 1.36, but there is no chart `kubeVersion` and no startup check. Without image-volume support, Pod creation or validation fails closed anyway.
 - [Wire API compatibility assessment](../architecture/api-surface.md#wire-api-compatibility). The provider RPCs are unchanged, but `executor_replacing` is a new error code: an older `mecak8s` decodes it as a non-retryable internal error and fails the turn, as it already did for `NotReady`.
 - ADR.
 - CRI-O node verification: CRI-O support rests on source reading and CRI conformance (see [Why `noexec` doesn't block this](#why-noexec-doesnt-block-this)), not a run on a real node.
