@@ -111,6 +111,7 @@ func run() error {
 			flushTelemetry(os.Stderr, obs, cfg.otlpShutdownTimeout)
 			return providerErr
 		}
+		provider.SetDiagnostics(diag)
 		composition.PlacementProvider = provider
 		composition.PlacementScope = "remote-execution"
 	}

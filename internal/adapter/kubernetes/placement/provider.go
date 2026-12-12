@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
@@ -38,11 +39,21 @@ func bindOperationID(owner kubernetes.Owner, binding, profile string) string {
 	return "bind-v1-" + hex.EncodeToString(sum[:])
 }
 
+// runWaitDeadline covers executor termination grace, scheduling, volume
+// reattachment, and a first image pull.
+const (
+	runWaitDeadline = 3 * time.Minute
+	runPollMin      = 100 * time.Millisecond
+	runPollMax      = 2 * time.Second
+)
+
 // Provider adapts the execution service to server placement binding.
 type Provider struct {
 	client   *kubeclient.Client
 	profile  string
 	revision string
+	diag     port.Diagnostics
+	runWait  time.Duration
 }
 
 // NewTemplateProvider pins the deployment default to an exact execution revision.
@@ -53,7 +64,20 @@ func NewTemplateProvider(client *kubeclient.Client, id, revision string) (*Provi
 	if _, err := hex.DecodeString(revision[3:]); err != nil {
 		return nil, errors.New("execution client: template ID and exact v1 revision are required")
 	}
-	return &Provider{client: client, profile: id, revision: revision}, nil
+	return &Provider{
+		client:   client,
+		profile:  id,
+		revision: revision,
+		diag:     port.NopDiagnostics{},
+		runWait:  runWaitDeadline,
+	}, nil
+}
+
+// SetDiagnostics injects the sink for content-free run acquisition progress.
+func (p *Provider) SetDiagnostics(diag port.Diagnostics) {
+	if diag != nil {
+		p.diag = diag
+	}
 }
 
 type referenceDeleteHandle struct {
@@ -279,9 +303,9 @@ func (p *Provider) AcquireRun(ctx context.Context, req server.ExecutionRunReques
 		return nil, server.ErrPlacementUnavailable
 	}
 	claimReq := kubernetes.RunClaimRequest{Environment: kubernetes.EnvironmentRef{ID: req.Ref.ID, Revision: req.Ref.Revision}, Owner: owner, BindingID: string(req.BindingID), RunID: req.RunID, OperationID: op, TTL: kubernetes.DefaultRunTTL}
-	claim, err := p.client.AcquireRun(ctx, claimReq)
+	claim, err := p.acquireClaim(ctx, claimReq)
 	if err != nil {
-		return nil, mapPlacementError(err)
+		return nil, err
 	}
 	if toSessionRef(claim.Environment) != req.Ref || claim.BindingID != string(req.BindingID) || claim.RunID != req.RunID {
 		return nil, server.ErrPlacementChanged
@@ -311,6 +335,63 @@ func (p *Provider) AcquireRun(ctx context.Context, req server.ExecutionRunReques
 	handle := &runHandle{provider: p, owner: owner, claim: claimReq, credentials: credentials, environment: env}
 	credentials.renewClaim = handle.Renew
 	return handle, nil
+}
+
+// acquireClaim polls while the provider replaces the executor. The operation ID
+// stays fixed so a claim whose response was lost is replayed, not refused.
+func (p *Provider) acquireClaim(
+	ctx context.Context,
+	req kubernetes.RunClaimRequest,
+) (kubernetes.RunClaim, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, p.runWait)
+	defer cancel()
+	start, delay := time.Now(), runPollMin
+	for calls := 1; ; calls++ {
+		claim, err := p.client.AcquireRun(waitCtx, req)
+		var remote *kubernetes.Error
+		waiting := errors.As(err, &remote) && remote.Code == kubernetes.CodeNotReady &&
+			remote.Retryable
+		if !waiting {
+			if calls > 1 {
+				p.noteRunWait(ctx, runWaitOutcome(waitCtx, err), calls, start)
+			}
+			return claim, mapPlacementError(err)
+		}
+		if calls == 1 {
+			p.diag.Log(ctx, port.LevelInfo, "execution run waiting for executor")
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			p.noteRunWait(ctx, runWaitOutcome(waitCtx, waitCtx.Err()), calls, start)
+			return kubernetes.RunClaim{}, server.ErrPlacementUnavailable
+		case <-timer.C:
+		}
+		delay = min(2*delay, runPollMax)
+	}
+}
+
+func (p *Provider) noteRunWait(ctx context.Context, outcome string, calls int, start time.Time) {
+	level := port.LevelInfo
+	if outcome != "claimed" {
+		level = port.LevelWarn
+	}
+	p.diag.Log(
+		ctx,
+		level,
+		"execution run wait ended",
+		"outcome", outcome,
+		"calls", calls,
+		"elapsed_ms", time.Since(start).Milliseconds(),
+	)
+}
+
+func runWaitOutcome(waitCtx context.Context, err error) string {
+	if err == nil {
+		return "claimed"
+	}
+	return bindingPollState(waitCtx, false, err)
 }
 
 func (p *Provider) ListExecutionTemplates(ctx context.Context, principal *session.Principal) ([]server.ExecutionTemplateInfo, string, error) {
@@ -458,7 +539,7 @@ func (p *Provider) waitForBinding(ctx context.Context, owner kubernetes.Owner, b
 }
 
 func bindingPollState(ctx context.Context, ready bool, err error) string {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return "deadline"
 	}
 	if ctx.Err() != nil {

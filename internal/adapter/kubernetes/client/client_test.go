@@ -228,6 +228,17 @@ func TestDecodeErrorAcceptsClosedTypedErrorAndLocalCancellation(t *testing.T) {
 	if got := decodeError(ctx, status.Error(codes.Canceled, "peer text")); !errors.Is(got, context.Canceled) {
 		t.Fatalf("local cancellation=%v", got)
 	}
+	expired := expiredContext{context.Background()}
+	got := decodeError(expired, status.Error(codes.DeadlineExceeded, "peer text"))
+	if !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("peer-enforced deadline=%v", got)
+	}
+}
+
+type expiredContext struct{ context.Context }
+
+func (expiredContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(-time.Millisecond), true
 }
 
 func TestEndpointRejectsHTTPAndAlternateResolvers(t *testing.T) {
