@@ -79,11 +79,19 @@ Don't use this procedure for an upgrade from v0.0.52 or earlier. Follow
 
 :::
 
-For a compatible provider upgrade:
+A compatible upgrade keeps your templates and their images. In
+`execution-values.yaml`, set `provider.image` and `provider.executorImage` to
+the new release's `mecatl-execution-provider` and `mecatl-executor` images,
+both pinned by digest. Template revisions, environment images, and the
+`mecak8s` `execution.templateRevision` pin stay as they are, so you don't
+regenerate recipes or rebuild images.
 
 1. Stop new client traffic and finish or explicitly fence active work,
    including any executor replacement or retirement in progress. Stop all
-   provider replicas before Helm reads the ledgers:
+   provider replicas before Helm reads the ledgers. Providers from different
+   releases must not run at the same time: a replica from the old release
+   doesn't accept the executor Pods that the new release creates, and stops
+   runs on their environments.
 
    ```sh
    kubectl --namespace <NAMESPACE> scale deployment/mecatl-execution --replicas=0
@@ -124,6 +132,35 @@ For a compatible provider upgrade:
    mismatch; do not reset or delete them to bypass validation. Run the same
    provider version on all replicas.
 
+After the upgrade, retained environments still run the previous executor. Each
+reports `Ready=True` with an `ExecutorOutdated` condition, and the provider
+replaces its executor Pod, keeping the workspace PVC, at the environment's next
+turn or once it's idle, whichever comes first. The provider limits how many
+idle environments it replaces at once. A turn already running keeps the old
+executor until it ends. During the replacement the environment reports
+`Ready=False` with reason `Quiescing`. List the environments still waiting for
+replacement:
+
+```sh
+kubectl --namespace <NAMESPACE> get executionenvironments \
+  -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,OUTDATED:.status.conditions[?(@.type=="ExecutorOutdated")].status,REASON:.status.conditions[?(@.type=="ExecutorOutdated")].reason'
+```
+
+An environment shows `True` under `OUTDATED` until its executor is replaced.
+The first turn after an upgrade can take longer, because it waits for the
+replacement: the old Pod's 30-second termination grace, scheduling, volume
+reattachment, and the node's first pull of the new `mecatl-executor` image.
+`mecak8s` waits up to 3 minutes; if the replacement takes longer, the turn fails
+and a retried turn waits for the same replacement.
+
+A reason of `ReplacementRefused` means the provider won't replace that executor
+Pod: its `execution.mecatl.dev/provider-version` label names a newer release
+than the provider's own, as after a rollback, or the provider build isn't a
+release. The condition message names both versions. The environment gets no
+new runs until a provider release at least as new as that Pod runs, or until
+you [replace the executor](#replace-or-retire-an-executor) yourself. That
+section also lists the environments the provider never replaces automatically.
+
 ### Upgrade from v0.0.52 or earlier
 
 :::warning[This upgrade deletes every workspace]
@@ -135,8 +172,7 @@ workspace data you need first.
 
 :::
 
-The new workload image carries a new executor, so every template revision
-changes, and `mecak8s` must come from the same release as the provider.
+`mecak8s` must come from the same release as the provider.
 
 1. While the old `mecak8s` and provider are still running, delete every session
    that uses an execution environment, including forks. The provider can't retire
@@ -222,14 +258,17 @@ changes, and `mecak8s` must come from the same release as the provider.
    kubectl --namespace <NAMESPACE> get executionenvironments
    ```
 
-4. Rebuild each derivative workload image from the new release's
-   `mecatl-execution-workload` image, as in
-   [Build a downstream workload image](native-execution.md#build-a-downstream-workload-image).
-   Regenerate each recipe with the new image digest using the new release's
+4. Set `provider.executorImage` in `execution-values.yaml` to the new release's
+   `mecatl-executor` image, as in
+   [Configure the provider](native-execution.md#configure-the-provider-and-execution-templates).
+   Choose each template's image as in
+   [Choose an environment image](native-execution.md#choose-an-environment-image);
+   an image you built from the old release's workload image still qualifies.
+   Regenerate each recipe using the new release's
    [`deploy/execution-templates`](native-execution.md#author-and-validate-template-revisions-offline).
    Replace `template-values.yaml` with the generated file rather than merging
    it: no environment uses an old revision, and the generated file sets each
-   template ID's `default` to its new revision. A recipe without
+   template ID's `default` to its generated revision. A recipe without
    `workspaceRetention` produces a `Delete` revision, so add
    `workspaceRetention: Retain` to each recipe whose workspaces must outlive
    their sessions.
@@ -244,6 +283,14 @@ changes, and `mecak8s` must come from the same release as the provider.
      -o jsonpath='{.data.lifetime\.json}' |
      jq '{maintenance: {pruneRevisions: (.definitions | map_values(keys))}}' \
      > prune-values.yaml
+   ```
+
+   If `template-values.yaml` still defines a revision key from the retained
+   history, because its recipe didn't change, delete that key from
+   `prune-values.yaml`; the chart refuses to prune a revision that is still
+   defined.
+
+   ```sh
    HELM_APPLY_MODE=
    case "$(helm version --template '{{.Version}}')" in
      v4.*) HELM_APPLY_MODE=--server-side=false ;;
@@ -557,6 +604,13 @@ grpcurl -cacert "$CA_FILE" -cert "$CERT_FILE" -key "$KEY_FILE" \
   -d '{"environment":{"id":"<ENVIRONMENT_ID>","revision":"<REVISION>"},"owner":{"issuer":"<OWNER_ISSUER>","subject":"<OWNER_SUBJECT>"},"expectedExecutionEpoch":"<EPOCH>","expectedPodUid":"<POD_UID>","expectedPvcUid":"<PVC_UID>","operationId":"replace-<STABLE_UUID>"}' \
   "$EXECUTION_ENDPOINT" mecatl.execution.v1.ExecutionProviderService/ReplaceExecutor
 ```
+
+The provider replaces an outdated executor itself after an upgrade, as
+described in [Upgrade a compatible release](#upgrade-a-compatible-release), and
+`ReplaceExecutor` also works on an environment that reports `ExecutorOutdated`.
+The provider doesn't automatically replace the executor of a fenced or retired
+environment, an environment that is retiring, or one whose template revision is
+revoked.
 
 To retire and then delete storage on a `Retain` or revoked revision, call
 `RetireEnvironment` with the same identity fields and a new stable operation ID.

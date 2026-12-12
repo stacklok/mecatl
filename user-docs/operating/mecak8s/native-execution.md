@@ -30,9 +30,9 @@ RuntimeClass that supplies your platform's required isolation.
 
 Before installation, prepare:
 
-- Digest-pinned provider, `mecatl-executor`, and workload images. The workload
-  image must contain `/mecatl-executor`, `/bin/sh`, and the toolchain used by
-  foreground commands.
+- Digest-pinned `mecatl-execution-provider` and `mecatl-executor` images from the
+  same release, and a digest-pinned
+  [environment image](#choose-an-environment-image) for each template.
 - Security files in operator-owned Kubernetes Secrets. Use `securitySecretName`
   for one Secret or `securitySources` for mappings from multiple Secrets. The
   provider mounts projected files without `subPath`; your Secret delivery system
@@ -48,52 +48,93 @@ See
 [native Kubernetes lifecycle and retention](/features/security-and-execution/execution-environments.md#native-kubernetes-lifecycle-and-retention)
 for restart recovery, fencing, and capacity behavior.
 
-## Build a downstream workload image
+<span id="build-a-downstream-workload-image"></span>
 
-Use `ghcr.io/stacklok/mecatl/mecatl-execution-workload` from the same release as
-`mecatl-execution-provider`, pinned by digest. The release image matrix is
-**Linux AMD64 (`linux/amd64`) and Linux ARM64 (`linux/arm64`)**. Match the executor
-binary and every added native utility to the target architecture.
+## Choose an environment image
 
-For the **`v1-` execution-template contract**, preserve these runtime requirements:
+A template's `image` is its environment image: the interpreters, tools, and
+libraries that agent commands run with. Any image that meets the requirements
+below works, including an unmodified public image, and it doesn't need a rebuild
+when you upgrade Mecatl. The provider mounts the executor into each Pod from the
+separate `mecatl-executor` image that you pin in
+[`provider.executorImage`](#configure-the-provider-and-execution-templates).
 
-| Requirement | Downstream image contract |
+| Requirement | Environment image contract |
 | --- | --- |
-| Executor compatibility | Keep `/mecatl-executor` from the selected release. The provider calls the executor's private gRPC server, which has no separate version negotiation. Pair provider and executor from the same release and requalify upgrades rather than assuming cross-release helper compatibility. |
-| Identity | The Pod runs as UID **65532**, GID **65532**, with filesystem group **65532**. Added programs must be executable by that identity without privilege escalation or Linux capabilities. |
-| Startup | The provider overrides the image entrypoint and runs `/mecatl-executor serve` as the container's main process, listening on TCP port 7443, with readiness on port 7444. Kubernetes restarts the container in the same Pod if the server exits. Keep `/bin/sh`; foreground commands use it. |
-| Writable paths | `/workspace` is the persistent workspace PVC; `/tmp` is a size-bounded ephemeral `emptyDir`. The image root filesystem is read-only. Put caches and generated files on those writable mounts, and install utilities into the image at build time. Image contents under the mount points are hidden by the mounts. |
-| Foreground commands | The executor invokes `/bin/sh -c` in `/workspace` with the container's environment: the image `ENV`, including `PATH`, plus variables Kubernetes injects, such as service links. Install tools on the image `PATH`. The workload image sets `HOME=/workspace` and `TMPDIR=/tmp`. The provider puts no credentials in container environment variables. |
+| Shell | A POSIX `/bin/sh`. Every template provides foreground commands, and the executor runs each one with `/bin/sh -c` in `/workspace`. |
+| Identity | The Pod runs as UID **65532**, GID **65532**, with filesystem group **65532**, without privilege escalation or Linux capabilities. Tools must be readable and executable by that identity; a tool under a private home such as `/root` doesn't run. |
+| Writable paths | The root filesystem is read-only. `/workspace` is the persistent workspace PVC and `/tmp` is a size-bounded ephemeral `emptyDir`; nothing else is writable, so install packages and tools at build time. |
+| Startup | The provider ignores the image's `ENTRYPOINT` and `CMD`. It runs `/.mecatl/mecatl-executor serve` as the container's main process, listening on TCP port 7443, with readiness on port 7444. Kubernetes restarts the container in the same Pod if the server exits. |
+| Reserved paths | Mounts hide anything the image has at `/.mecatl`, `/workspace`, `/tmp`, or `/etc/mecatl-executor`. |
+| Architecture | The image must run on your nodes' architecture. The `mecatl-executor` image is published for `linux/amd64` and `linux/arm64`. |
 
-Add utilities without replacing the executor. For example, after replacing the
-digest placeholder, build this Dockerfile with a reviewed executable named
-`reviewed-utility` in the build context:
+Commands inherit the container's environment: the image's `ENV`, including its
+`PATH`, and the variables Kubernetes injects, such as service links. Mecatl sets
+no `PATH`, so the agent runs any tool on the image's `PATH` by plain name, such
+as `python`, `node`, or `Rscript`. The provider sets `HOME=/workspace`,
+`TMPDIR=/tmp`, `USER=nonroot`, and `LOGNAME=nonroot`, which override the image's
+values. Credentials never arrive as environment variables; the provider
+delivers them as files.
 
-```dockerfile
-FROM ghcr.io/stacklok/mecatl/mecatl-execution-workload@sha256:<BASE_IMAGE_DIGEST>
-COPY --chown=65532:65532 --chmod=755 reviewed-utility /usr/local/bin/reviewed-utility
-USER 65532:65532
-WORKDIR /workspace
+Programs that look up the current user by UID, such as `whoami`, fail when the
+image's `/etc/passwd` has no entry for UID 65532. Programs that read `USER`,
+such as Python's `getpass.getuser()`, work without one. For tools that need the
+lookup, add this optional line to the image's `/etc/passwd`:
+
+```text
+nonroot:x:65532:65532::/workspace:/bin/sh
 ```
 
-Publish the derivative through your image pipeline, then use its immutable
-reference, such as `registry.example.com/team/toolchain@sha256:<DERIVATIVE_DIGEST>`,
-as the recipe's `image`. A tag or catalog description is not compatibility proof.
+:::note[`mecatl-execution-workload` is deprecated]
 
-Use the [deployed-image smoke test](#smoke-test-the-deployed-image) to check your
-selected derivative through a real session. Repository contributor/base-image
-qualification uses `task e2e:k8s:execution:production` from a matching checkout
-with the Taskfile's Kind prerequisites. That cluster test builds its own base,
-utility derivative, and incompatible-executor control; it does not accept an
-arbitrary deployed image. Its tested lifecycle and fencing assertions are
-separate from the operator smoke test and do not establish general production
-readiness or hostile-tenant isolation.
+`ghcr.io/stacklok/mecatl/mecatl-execution-workload` is published for one more
+release as a ready-made environment image, then removed. An image you built
+`FROM` it keeps working as an environment image; the provider doesn't use the
+executor copy it contains.
+
+:::
+
+### Example: run commands in `python:3.13-slim`
+
+The official `python:3.13-slim` image meets the contract unmodified. Look up
+its current digest:
+
+```sh
+docker buildx imagetools inspect docker.io/library/python:3.13-slim
+```
+
+Copy the `Digest` value from the output and set it as the `image` of the
+`coding` recipe when you
+[author the template revision](#author-and-validate-template-revisions-offline):
+
+```yaml
+recipes:
+  coding:
+    image: docker.io/library/python:3.13-slim@sha256:<PYTHON_DIGEST>
+```
+
+Commands in this template's environments run `python` and `pip` from the
+image's `PATH`. To add libraries or the recommended `/etc/passwd` entry, build a
+small image on top of it and use that image's digest instead:
+
+```dockerfile
+FROM docker.io/library/python:3.13-slim@sha256:<PYTHON_DIGEST>
+RUN pip install --no-cache-dir <PACKAGES> \
+ && echo 'nonroot:x:65532:65532::/workspace:/bin/sh' >> /etc/passwd
+```
+
+A tag or catalog description doesn't pin an image; the provider accepts only a
+digest-pinned `image`. After deployment, check the image through a real session
+with the [deployed-image smoke test](#smoke-test-the-deployed-image).
 
 ## Prepare registry access
 
-For private registry pulls, create pull Secrets in the execution namespace
-before installing the provider chart. Import a locally prepared Docker config
-without putting credential contents in Helm values or command arguments:
+Each node pulls the environment image and the `mecatl-executor` image with its
+own registry credentials by default: a kubelet credential provider or the
+node's registry configuration. For a registry the nodes can't pull from, create
+pull Secrets in the execution namespace before installing the provider chart.
+Import a locally prepared Docker config without putting credential contents in
+Helm values or command arguments:
 
 ```sh
 kubectl --namespace <NAMESPACE> create secret generic provider-registry \
@@ -103,11 +144,15 @@ kubectl --namespace <NAMESPACE> create secret generic provider-registry \
 
 Set `provider.imagePullSecrets: [provider-registry]` for the provider image and
 `templates.<id>.revisions.<revision>.execution.imagePullSecrets: [workload-registry]`
-for each workload image that needs one. Each optional list accepts up to eight
-unique Kubernetes Secret names. The chart creates a release-derived executor
-ServiceAccount with no RBAC and token automount disabled, retained while executor
-Pods may survive provider removal; executor Pods also disable token automount.
-Keep registry credentials out of workload environment variables. Template
+for each template that needs one. A template's pull Secrets also cover the
+`mecatl-executor` image, which Kubernetes pulls as an image volume of the same
+Pod. If you mirror `mecatl-executor` to a private registry, give every template
+a pull Secret for that registry, even when its environment image is public.
+Each optional list accepts up to eight unique Kubernetes Secret names.
+
+The chart creates a release-derived executor ServiceAccount with no RBAC, no
+pull Secrets, and token automount disabled, retained while executor Pods may
+survive provider removal; executor Pods also disable token automount. Template
 execution definitions are immutable while retained allocations exist; publish a
 new pinned revision for changed pull Secrets and retain the old definition.
 
@@ -295,6 +340,15 @@ resourceGovernance:
   limitsMemory: 1100Gi
   limitsEphemeralStorage: 1100Gi
 ```
+
+Set `provider.executorImage` to `ghcr.io/stacklok/mecatl/mecatl-executor` from
+the same release as `provider.image`, pinned by digest; the chart refuses a
+missing or unpinned value. The provider mounts it read-only at `/.mecatl` in
+every executor Pod. The provider and executor have no version negotiation, so
+change both together in every
+[upgrade](execution-provider-lifecycle.md#upgrade-a-compatible-release). The
+executor image isn't part of any template revision, so changing it creates no
+new revision.
 
 `nodeSelector` and `tolerations` are optional, immutable, operator-only
 execution settings; clients cannot select or change them. Omit either when
@@ -597,23 +651,23 @@ filesystem execution are outside this deployment.
 
 ## Smoke-test the deployed image
 
-Use this check after installing the derivative's generated revision and updating
-`mecak8s` values. It exercises the deployed image, not repository fixtures.
+Use this check after installing the environment image's generated revision and
+updating `mecak8s` values. It exercises the deployed image, not repository fixtures.
 Prerequisites are an authorized OIDC account, available template capacity, and
 session capabilities that include `filesystem` and `foreground-command`, so
 `mecak8s` must run without `--no-shell`. Configure an
-operator permission rule to **Ask** for the utility command, following
+operator permission rule to **Ask** for the tool command, following
 [Permissions and posture](/features/security-and-execution/permissions-and-posture.md).
-Choose a harmless, deterministic invocation of your added utility; the example
-below assumes `reviewed-utility --version` reports a known version without
-network access.
+Choose a harmless, deterministic invocation of a tool from your environment
+image; the example below assumes the `python:3.13-slim` image, where
+`python --version` reports a known version without network access.
 
 1. Connect to the authenticated deployment with
    [mecatui](/mecatui/remote-servers.md) or [Studio](/operating/studio.md).
    In the [TUI execution picker](/mecatui/using-the-tui.md#start-a-session-with-an-execution-choice)
    or [Studio Execution menu](/operating/studio.md#choose-execution-for-a-new-chat),
-   select `coding` and the exact generated revision containing your derivative
-   digest. Record that revision and the resulting session ID; a display name
+   select `coding` and the exact generated revision containing your environment
+   image digest. Record that revision and the resulting session ID; a display name
    alone does not identify the image.
 2. As the operator, identify the allocation by its `spec.bindingID` (the session
    ID) and verify its selected revision and readiness:
@@ -631,25 +685,25 @@ network access.
    Use Write to create smoke-<UNIQUE_ID>.txt containing "image smoke one\n".
    Read that file. Use Edit to replace exactly "image smoke one" with
    "image smoke two", then Read it again. Use foreground Shell to run
-   reviewed-utility --version. Do not install anything or access credentials.
+   python --version. Do not install anything or access credentials.
    ```
 
    Review the actual tool calls and results, not only the model's summary.
-   Approve only the expected utility command when prompted. Expect Write and
-   Edit success, final file content `image smoke two`, and exit code 0 with your
-   utility's expected version. A denied permission is not an image failure;
+   Approve only the expected tool command when prompted. Expect Write and
+   Edit success, final file content `image smoke two`, and exit code 0 with the
+   tool's expected version. A denied permission is not an image failure;
    investigate the policy rather than bypassing it.
 4. Wait for the run to finish, disconnect, and reopen **the same session** using
    the same account and server. With the TUI, use
    `mecatui connect <ADDRESS> --resume <SESSION_ID>` and the same TLS/login
    options as the initial connection. In Studio, reload and open that chat from
-   history. Ask for another `Read` of the file and another approved utility
-   invocation. Expect the edited contents and the same utility version. Unless
+   history. Ask for another `Read` of the file and another approved tool
+   invocation. Expect the edited contents and the same tool version. Unless
    `redis.readLedger.enabled` is `true`, read again before any subsequent Edit;
    each prompt starts without read-version evidence, but file contents remain.
 
-This smoke test checks file operations, the added utility, approvals, and
-same-session reattachment. It is not production qualification, a fencing proof,
+This smoke test checks file operations, the environment image's tools,
+approvals, and same-session reattachment. It is not production qualification, a fencing proof,
 or a test of node-loss recovery. Keep the test session until its evidence is
 reviewed; deleting it deletes its workspace unless the revision sets `Retain`.
 Use the
@@ -697,7 +751,11 @@ If allocation reports `Ready=false` with `PVCUnavailable` or
 executor Pod's events. For a private-image pull failure, use
 `kubectl --namespace <NAMESPACE> get pods` and
 `kubectl --namespace <NAMESPACE> describe pod <POD_NAME>` for the provider or
-executor Pod; check the named pull Secret and image digest. Correct the failed
+executor Pod; check the named pull Secret and the digests of both the
+environment image and `provider.executorImage`. If the executor itself doesn't
+start, see
+[Diagnose an executor that doesn't start](observe-and-troubleshoot.md#diagnose-an-executor-that-doesnt-start).
+Correct the failed
 prerequisite and wait for `Ready=True`. The controller keeps retrying through
 its rate-limited queue while the allocation exists; no reference edit, restart,
 or manual reconciliation is needed. Missing authoritative PVCs or Pods and
@@ -733,7 +791,6 @@ their own safety checks.
 The executor Pod is ready only while `/workspace` accepts a new file within
 30 seconds. The executor checks every 2 seconds and serves the result over
 plaintext gRPC health on port 7444, which the kubelet's readiness probe calls.
-Pods created before this check keep their TCP readiness probe until replaced.
 A full volume stays ready so the agent can delete files; its writes fail with a
 `workspace storage is full` tool error. The Pod also stays ready when the agent
 removes write permission from `/workspace`, so the agent can restore it.
