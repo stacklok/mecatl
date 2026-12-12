@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,53 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	}
 	waitReady(t, ctx, client, owner, quotaBinding, quota.Environment)
 	logQualificationStage(t, &stageStarted, "provision_and_probe", "prepare_upgrade_fixture")
+	// Lazy replacement: a mecak8s session takes the first turn after the
+	// upgrade, and one Pod claims a provider release newer than the upgrade.
+	upgrade := readUpgradeImages(t, state)
+	turnCall := borrowedCall("upgrade-turn", "Shell", map[string]any{
+		"command": "cat upgrade-sentinel.txt > upgrade-turn.txt",
+	})
+	installBorrowedScript(
+		t,
+		ctx,
+		kubeconfig,
+		turnCall,
+		borrowedScriptTurn{Text: "upgrade turn complete"},
+	)
+	runKubectl(t, ctx, kubeconfig, "rollout", "restart", "deployment/mecak8s", "-n", namespace)
+	runKubectl(
+		t,
+		ctx,
+		kubeconfig,
+		"rollout",
+		"status",
+		"deployment/mecak8s",
+		"-n",
+		namespace,
+		"--timeout=240s",
+	)
+	upgradeAgent := portForward(t, ctx, kubeconfig, "service/mecak8s", 8081)
+	defer upgradeAgent.stop()
+	turnOwner := kubernetes.Owner{Issuer: owner.Issuer, Subject: "alice"}
+	turnToken := aliceFixtureToken(t, ctx, state, kubeconfig)
+	turnSession := createSessionAfterProviderReload(t, ctx, upgradeAgent.addr, turnToken)
+	turnRef := environmentForBinding(t, ctx, kubeconfig, turnSession)
+	turnReady := waitReady(t, ctx, client, turnOwner, turnSession, turnRef)
+	newerOwner, newerBinding, newer := createProductionEnvironment(t, ctx, client, "upgrade-newer")
+	newerPod := executorPod(t, ctx, kubeconfig, newer.Environment.ID).Name
+	newerLabel := providerVersionLabel + "=" + newerRelease(t, upgrade.version)
+	runKubectl(
+		t,
+		ctx,
+		kubeconfig,
+		"label",
+		"pod/"+newerPod,
+		"-n",
+		namespace,
+		"--overwrite",
+		newerLabel,
+	)
+	newerBefore := readExecutionStatus(t, ctx, kubeconfig, newer.Environment.ID)
 
 	before := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
 	envUID := kubeValue(t, ctx, kubeconfig, "get", "executionenvironment", attached.Environment.ID, "-n", namespace, "-o", "jsonpath={.metadata.uid}")
@@ -124,6 +172,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		return err
 	}
 	var restoreDefaultChoice func() error
+	baseImage, baseExecutor := provider["image"], provider["executorImage"]
 	t.Cleanup(func() {
 		cleanupStarted := time.Now()
 		t.Log("stage=helm_cleanup starting")
@@ -135,6 +184,16 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 				t.Error("restore default template selection failed:", err)
 				return
 			}
+		}
+		// The qualified images, not the upgrade target, stay deployed for later phases.
+		provider["image"], provider["executorImage"] = baseImage, baseExecutor
+		content, err := json.Marshal(values)
+		if err == nil {
+			err = os.WriteFile(valuesPath, content, 0o600)
+		}
+		if err != nil {
+			t.Error("restore qualified provider images failed:", err)
+			return
 		}
 		if err := restore(cleanupCtx); err != nil {
 			t.Error("restore owned release/current authority failed:", err)
@@ -171,6 +230,34 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		t.Fatal("rejected live upgrade changed runtime identity or status")
 	}
 	logQualificationStage(t, &stageStarted, "live_upgrade_rejection", "compatible_upgrade")
+	provider["image"], provider["executorImage"] = upgrade.provider, upgrade.executor
+	raw, err = json.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(valuesPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Until this run is released the reconciler may not replace the executor,
+	// so its outdated state is observable.
+	hold, err := client.AcquireRun(ctx, kubernetes.RunClaimRequest{
+		Environment: turnReady.Environment, Owner: turnOwner, BindingID: turnSession,
+		RunID: "upgrade-hold", OperationID: "acquire-upgrade-hold", TTL: kubernetes.MaxRunTTL,
+	})
+	if err != nil {
+		t.Fatal("hold a run across the upgrade:", remoteErrorCode(err))
+	}
+	held := kubernetes.RequestContext{
+		Environment: hold.Environment, Owner: turnOwner, BindingID: turnSession,
+		RunID: hold.RunID, ClaimID: hold.ClaimID, Epoch: hold.Epoch,
+		GrantGeneration: hold.GrantGeneration,
+	}
+	const upgradeSentinel = "written before the provider upgrade\n"
+	_, err = client.Workspace(held).CreateFile(ctx, "upgrade-sentinel.txt", []byte(upgradeSentinel))
+	if err != nil {
+		t.Fatal("write upgrade sentinel:", remoteErrorCode(err))
+	}
+	heldStatus := readExecutionStatus(t, ctx, kubeconfig, turnRef.ID)
 	// Quiesce all writers before lookup snapshots are rendered into the upgrade.
 	if err := restore(ctx); err != nil {
 		t.Fatal("compatible Helm upgrade failed:", err)
@@ -197,7 +284,117 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if len(policies) < 2 {
 		t.Fatal("workload policies missing before uninstall")
 	}
-	logQualificationStage(t, &stageStarted, "compatible_upgrade", "uninstall_and_retained_workload")
+	logQualificationStage(t, &stageStarted, "compatible_upgrade", "lazy_executor_replacement")
+	upgraded, _ := productionClient(t, ctx, state, kubeconfig)
+	outdated := func(s executionStatus) bool {
+		return s.Outdated && s.OutdatedReason == "ProviderUpgraded" && s.Ready &&
+			s.OperationID == ""
+	}
+	turnBefore := waitExecutionStatus(t, ctx, kubeconfig, turnRef.ID, outdated)
+	if turnBefore.PodUID != heldStatus.PodUID || turnBefore.PVCUID != heldStatus.PVCUID ||
+		turnBefore.Epoch != heldStatus.Epoch {
+		t.Fatal("outdated executor changed before any turn")
+	}
+	turnToken = aliceFixtureToken(t, ctx, state, kubeconfig)
+	waitAgentCatalog(t, ctx, upgradeAgent.addr, turnToken)
+	err = upgraded.ReleaseRun(ctx, kubernetes.RunClaimRequest{
+		Environment: hold.Environment, Owner: turnOwner, BindingID: turnSession,
+		RunID: hold.RunID, ClaimID: hold.ClaimID, Epoch: hold.Epoch,
+		GrantGeneration: hold.GrantGeneration, OperationID: "release-upgrade-hold",
+	})
+	if err != nil {
+		t.Fatal("release the held run:", remoteErrorCode(err))
+	}
+	turnStarted := time.Now()
+	prompt(t, ctx, upgradeAgent.addr, turnSession, turnToken, "read the sentinel after the upgrade")
+	// The release also wakes the reconciler, which may finish the replacement
+	// before the turn's first AcquireRun; then mecak8s logs no wait.
+	waits := runWaits(t, ctx, kubeconfig, time.Since(turnStarted))
+	waited := slices.ContainsFunc(waits, func(w runWait) bool {
+		return w.Outcome == "claimed" && w.Calls > 1
+	})
+	if len(waits) > 0 && !waited {
+		t.Fatalf("the first turn after the upgrade did not claim after waiting: %+v", waits)
+	}
+	t.Logf("first turn after the upgrade waited for the replacement: %t", waited)
+	waitAgentRunReleased(t, ctx, kubeconfig, turnRef.ID)
+	turnAfter := waitUpgradeReplaced(
+		t,
+		ctx,
+		kubeconfig,
+		turnRef.ID,
+		upgrade,
+		turnBefore,
+		time.Minute,
+	)
+	if turnAfter.Epoch < turnBefore.Epoch+2 {
+		t.Fatalf(
+			"turn did not claim the replaced executor: epoch=%d replacement epoch=%d",
+			turnAfter.Epoch,
+			turnBefore.Epoch+1,
+		)
+	}
+	turnAttached := waitReady(t, ctx, upgraded, turnOwner, turnSession, turnRef)
+	turnRun, turnDone := acquireRun(
+		t,
+		ctx,
+		upgraded,
+		turnOwner,
+		turnSession,
+		turnAttached,
+		"upgrade-turn-read",
+	)
+	waitFileContent(
+		t,
+		ctx,
+		upgraded,
+		turnRun,
+		"upgrade-turn.txt",
+		upgradeSentinel,
+		"turn on the replaced executor",
+	)
+	turnDone()
+	// Behind the cap of 4 concurrent replacements, the idle environment may
+	// wait several 15s requeues.
+	idle := waitUpgradeReplaced(
+		t,
+		ctx,
+		kubeconfig,
+		attached.Environment.ID,
+		upgrade,
+		before,
+		8*time.Minute,
+	)
+	if idle.Epoch != before.Epoch+1 {
+		t.Fatalf("idle replacement epoch=%d want %d", idle.Epoch, before.Epoch+1)
+	}
+	before = idle
+	// Minutes after the upgrade, so many 15s requeues have passed.
+	isRefused := func(s executionStatus) bool {
+		return s.Outdated && s.OutdatedReason == "ReplacementRefused" && s.Ready
+	}
+	refused := waitExecutionStatus(t, ctx, kubeconfig, newer.Environment.ID, isRefused)
+	if refused.PodUID != newerBefore.PodUID || refused.OperationID != "" {
+		t.Fatal("executor labelled with a newer provider release was replaced")
+	}
+	_, err = upgraded.AcquireRun(ctx, kubernetes.RunClaimRequest{
+		Environment: newer.Environment, Owner: newerOwner, BindingID: newerBinding,
+		RunID: "upgrade-newer", OperationID: "acquire-upgrade-newer", TTL: time.Minute,
+	})
+	if remote := remoteError(err); remote == nil || remote.Code != kubernetes.CodeNotReady ||
+		remote.Retryable {
+		t.Fatal(
+			"newer-labelled executor accepted a run or refused it as retryable:",
+			remoteErrorCode(err),
+		)
+	}
+	waitUpgradeSettled(t, ctx, kubeconfig)
+	logQualificationStage(
+		t,
+		&stageStarted,
+		"lazy_executor_replacement",
+		"uninstall_and_retained_workload",
+	)
 	if _, err := helmLifetime(ctx, kubeconfig, "uninstall", "mecatl-execution", "--wait", "--timeout=2m"); err != nil {
 		t.Fatal("uninstall owned release failed:", err)
 	}
@@ -372,6 +569,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if _, err := deprecatedClient.ValidateTemplate(ctx, "go", oldRevision); err == nil {
 		t.Fatal("deprecated revision remained eligible for new binding")
 	}
+	waitAgentCatalog(t, ctx, agentForward.addr, aliceToken)
 	countsBeforeRejectedBind := map[string]int{}
 	identities := func(resource string, args ...string) map[string]string {
 		t.Helper()

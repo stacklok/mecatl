@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
@@ -154,7 +155,12 @@ func fakeProvider(t *testing.T, rpc executionv1.ExecutionProviderServiceServer) 
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	return &Provider{client: client, profile: "coding"}
+	return &Provider{
+		client:  client,
+		profile: "coding",
+		diag:    port.NopDiagnostics{},
+		runWait: runWaitDeadline,
+	}
 }
 
 func TestExclusiveSuccessorAbortsWhenAttachFailsAfterReservation(t *testing.T) {

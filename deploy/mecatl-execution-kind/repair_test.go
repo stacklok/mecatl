@@ -246,7 +246,18 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "templates.yaml")
 		derivative := "example.invalid/derivative@sha256:" + strings.Repeat("c", 64)
 		incompatible := "example.invalid/incompatible@sha256:" + strings.Repeat("d", 64)
-		cmd := exec.Command("go", "run", "../execution-templates", "template-recipes.yaml", image, derivative, incompatible, path)
+		python := "example.invalid/python@sha256:" + strings.Repeat("e", 64)
+		cmd := exec.Command(
+			"go",
+			"run",
+			"../execution-templates",
+			"template-recipes.yaml",
+			image,
+			derivative,
+			incompatible,
+			python,
+			path,
+		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("render template fixture: %v: %s", err, out)
@@ -261,6 +272,11 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 		}
 		if registry.DefaultRevision("incompatible-derivative") == "" || registry.DefaultRevision("incompatible-derivative") == registry.DefaultRevision("operator-utility") {
 			t.Fatal("incompatible fixture must have its own exact image revision")
+		}
+		pythonRevision := registry.DefaultRevision("python")
+		if pythonRevision == "" || pythonRevision == revision ||
+			pythonRevision == registry.DefaultRevision("operator-utility") {
+			t.Fatal("python fixture must have its own exact image revision")
 		}
 		previous = revision
 	}
@@ -689,6 +705,7 @@ handoff_digest
 
 var fixtureImages = []string{
 	"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible", "executor",
+	"upgrade_provider", "upgrade_executor", "python",
 }
 
 func TestProductionThenLiveImageAlias(t *testing.T) {

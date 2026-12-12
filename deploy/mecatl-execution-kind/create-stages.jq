@@ -12,5 +12,12 @@ def count: type == "number" and . >= 0 and . <= 1000000000000 and floor == .;
   select(.operation == "delete_retired" or .operation == "ensure_template") |
   select(.reason | member(["invalid_argument","unauthenticated","permission_denied","not_found","already_exists","conflict","version_mismatch","directory_not_empty","not_ready","fence_unknown","resource_exhausted","internal","invalid","timeout","rate_limited","forbidden","unauthorized","unavailable","cancelled","other"]))) | .[-128:][] |
   {kind:"backend_failure", source:$source, operation, reason}),
+($rows | map(select(.msg == "execution run wait ended" and (.level == "INFO" or .level == "WARN")) |
+  select(.outcome | member(["claimed","deadline","cancelled","not_ready_retryable",
+    "not_ready_nonretryable","remote_retryable","remote_terminal","transport_error"])) |
+  select((.elapsed_ms | count) and (.calls | count))) | .[-128:][] |
+  {kind:"run_wait", source:$source, outcome, elapsed_ms, calls}),
+($rows | map(select(.msg == "outdated executor replacement admitted" and .level == "INFO")) |
+  length | select(. > 0) | {kind:"executor_upgrade", source:$source, admitted:.}),
 {kind:"log_collection", source:$source, unavailable:any($rows[]; .collector_unavailable == true)},
 (if any($rows[]; .collector_unavailable == true) then "" | halt_error(1) else empty end)

@@ -426,3 +426,52 @@ func TestCompletedReplacementReceiptIsNotReportedAsReplacing(t *testing.T) {
 		t.Fatalf("status = %v, diagnostics = %q", f.get(t).Object["status"], f.diag.records)
 	}
 }
+
+func (f *upgradeFixture) attach(t *testing.T) (Allocation, error) {
+	t.Helper()
+	return f.store.Attach(t.Context(), upgradeRef, "client", "owner", "binding")
+}
+
+func TestAttachWaitsOnlyForExecutorReplacement(t *testing.T) {
+	f := newUpgradeFixture(t)
+	if a, err := f.attach(t); err != nil || !a.Ready {
+		t.Fatalf("outdated idle executor: Attach = %+v, %v", a, err)
+	}
+	_, err := f.acquire(t, "run")
+	requireRetryableNotReady(t, err)
+	for range 10 {
+		if !hasLifecycleOperation(f.get(t)) {
+			break
+		}
+		_, err := f.attach(t)
+		requireRetryableNotReady(t, err)
+		f.reconcile(t)
+	}
+	if a, err := f.attach(t); err != nil || !a.Ready {
+		t.Fatalf("after replacement: Attach = %+v, %v", a, err)
+	}
+
+	env := f.get(t)
+	setConditionObject(env, "Ready", false, "ExecutorUnavailable", "executor Pod unavailable")
+	_, err = f.environments().UpdateStatus(t.Context(), env, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.attach(t)
+	var controlled *kubernetes.Error
+	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
+		controlled.Retryable {
+		t.Fatalf("not ready without replacement: Attach = %v", err)
+	}
+}
+
+func TestAttachDuringAdministratorReplacementIsRetryable(t *testing.T) {
+	f := newUpgradeFixture(t)
+	q := upgradeRequest(f.get(t))
+	q.Environment, q.OwnerHash, q.Client, q.OperationID = upgradeRef, "owner", "client", "admin"
+	if err := f.store.ReplaceExecutor(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.attach(t)
+	requireRetryableNotReady(t, err)
+}
