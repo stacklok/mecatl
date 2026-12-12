@@ -110,6 +110,74 @@ Review [per-step limits and provider costs](/features/sessions/choose-models.md#
 and the remaining [resilience controls](/features/runtime/observability-and-resilience.md#model-call-resilience)
 before changing this policy.
 
+## Diagnose an executor that doesn't start
+
+Each executor Pod runs `/.mecatl/mecatl-executor` from the `mecatl-executor`
+image, which Kubernetes mounts as a read-only image volume named `mecatl`. When
+an [execution environment](native-execution.md) stays `Ready=False` with the
+message `waiting for executor Pod readiness`, find its Pod in the provider's
+namespace and read its events:
+
+```sh
+kubectl --namespace <NAMESPACE> get pods \
+  --selector execution.mecatl.dev/environment=<ENVIRONMENT_ID>
+kubectl --namespace <NAMESPACE> describe pod <POD_NAME>
+```
+
+If the events report a failed pull of the `mecatl-executor` image, check that
+`provider.executorImage` names a digest from the provider's release and that
+the node can pull it, with node credentials or the template's
+[pull Secrets](native-execution.md#prepare-registry-access).
+
+If the image is pulled but the container fails to start with a permission error
+for `/.mecatl/mecatl-executor`, the container runtime on that node mounted the
+image volume `noexec`. Check the mount flags with a throwaway Pod on the same
+kind of node. Replace the placeholders with the template's environment image
+and RuntimeClass, the provider's `provider.executorImage`, and any pull Secret
+or `nodeSelector` the template uses:
+
+```yaml title="mount-check.yaml"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: executor-mount-check
+spec:
+  restartPolicy: Never
+  runtimeClassName: <RUNTIME_CLASS>
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: check
+      image: <ENVIRONMENT_IMAGE>@sha256:<ENVIRONMENT_DIGEST>
+      command: ['/bin/sh', '-c', "grep ' /.mecatl ' /proc/mounts"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: mecatl, mountPath: /.mecatl, readOnly: true }
+  volumes:
+    - name: mecatl
+      image: { reference: '<EXECUTOR_IMAGE>@sha256:<EXECUTOR_DIGEST>' }
+```
+
+```sh
+kubectl --namespace <NAMESPACE> apply -f mount-check.yaml
+kubectl --namespace <NAMESPACE> wait --for=jsonpath='{.status.phase}'=Succeeded \
+  pod/executor-mount-check --timeout=2m
+kubectl --namespace <NAMESPACE> logs executor-mount-check
+kubectl --namespace <NAMESPACE> delete pod executor-mount-check
+```
+
+The log shows one line for the `/.mecatl` mount. If its options include
+`noexec`, the executor can't run on that node's runtime; run executor Pods on
+nodes or a RuntimeClass whose runtime mounts image volumes without `noexec`.
+If the options don't include `noexec`, check the image digest and the Pod's
+events for another cause.
+
 ## Next steps
 
 - [Scale, recover, and upgrade](/operating/mecak8s/scale-recover-and-upgrade.md).

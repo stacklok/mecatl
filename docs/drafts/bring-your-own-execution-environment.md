@@ -13,7 +13,7 @@ Code references are on `origin/main` (`c8b29322575a`). Bare file names are under
 
 ## Problem today
 
-- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Build a downstream workload image](../../user-docs/operating/mecak8s/native-execution.md#build-a-downstream-workload-image)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
+- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Configure Kubernetes execution](../../user-docs/operating/mecak8s/native-execution.md)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
 - **Commands get a fixed environment.** `commandEnv` (`internal/executor/supervisor/command_linux.go:26`) hardcodes `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, and `runShell` uses it as the whole environment (`command_linux.go:54`). Interpreters in `/opt/conda/bin` or a `pyenv` shim directory aren't found. Image variables such as `JAVA_HOME`, `PYTHONPATH`, `CONDA_PREFIX` are dropped.
 - **The helper gets no environment either.** `newCommandServer` passes `[]string{}` as the helper's environment (`cmd/mecatl-executor/serve.go:218-221`).
 
