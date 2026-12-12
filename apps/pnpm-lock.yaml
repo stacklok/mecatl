@@ -218,16 +218,16 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 2.1.11
-        version: 2.1.11(hono@4.13.23)
+        version: 2.1.11(hono@5.0.0)
       '@hono/zod-openapi':
         specifier: 1.6.3
-        version: 1.6.3(hono@4.13.23)(zod@4.6.7)
+        version: 1.6.3(hono@5.0.0)(zod@4.6.7)
       '@stacklok-oss/mecatl-sdk':
         specifier: file:../../sdk/typescript
         version: file:../sdk/typescript
       hono:
-        specifier: 4.13.23
-        version: 4.13.23
+        specifier: 5.0.0
+        version: 5.0.0
       openid-client:
         specifier: 6.9.1
         version: 6.9.1
@@ -2206,9 +2206,9 @@ packages:
   hast-util-whitespace@3.0.0:
     resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
 
-  hono@4.13.23:
-    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.0:
+    resolution: {integrity: sha512-+EP4+PFiq78pifh+iQKBQFkavoP37i+ZAPaV1cVdU+fpBRe25Sp1M2pwZb01Ixt5d3GL5Hndtv9V9pGHgw7hxw==}
+    engines: {node: '>=22.12.0'}
 
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
@@ -3356,21 +3356,21 @@ snapshots:
 
   '@hey-api/types@0.1.4': {}
 
-  '@hono/node-server@2.1.11(hono@4.13.23)':
+  '@hono/node-server@2.1.11(hono@5.0.0)':
     dependencies:
-      hono: 4.13.23
+      hono: 5.0.0
 
-  '@hono/zod-openapi@1.6.3(hono@4.13.23)(zod@4.6.7)':
+  '@hono/zod-openapi@1.6.3(hono@5.0.0)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.1(hono@4.13.23)(zod@4.6.7)
-      hono: 4.13.23
+      '@hono/zod-validator': 0.9.1(hono@5.0.0)(zod@4.6.7)
+      hono: 5.0.0
       openapi3-ts: 4.6.2
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.23)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.1(hono@5.0.0)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.23
+      hono: 5.0.0
       zod: 4.6.7
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -4701,7 +4701,7 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
 
-  hono@4.13.23: {}
+  hono@5.0.0: {}
 
   html-url-attributes@3.0.1: {}
 
