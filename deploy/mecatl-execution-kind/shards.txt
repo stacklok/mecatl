@@ -36,6 +36,7 @@
 2 TestKindExecutionDerivativeUtility 40
 2 TestKindExecutionProductionPendingDeleteOutageRecovery 28
 2 TestKindExecutionProductionWorkspaceRetentionDelete
+2 TestKindExecutionThirdPartyEnvironmentImage
 
 3 TestKindExecutionProductionHelmLifetime 186
 3 TestKindExecutionProductionClearForkLifecycle 124

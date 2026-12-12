@@ -68,7 +68,11 @@ func TestForwardRestoreTrustBundleSupportsFixtureClient(t *testing.T) {
 		if manifest.TLS.CertificateFile != tc.cert || manifest.TLS.PrivateKeyFile != tc.key || manifest.TLS.ClientCAFile != tc.ca {
 			t.Errorf("%s must reference the projected TLS and trust paths", tc.file)
 		}
-		if len(manifest.Clients) == 0 || manifest.Clients[0].URI != "spiffe://mecatl.test/client/mecak8s" || !slices.Contains(manifest.Clients[0].ExecutionTemplates, "operator-utility") || !slices.Contains(manifest.Clients[0].ExecutionTemplates, "incompatible-derivative") {
+		if len(manifest.Clients) == 0 ||
+			manifest.Clients[0].URI != "spiffe://mecatl.test/client/mecak8s" ||
+			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "operator-utility") ||
+			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "incompatible-derivative") ||
+			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "python") {
 			t.Errorf("%s lost a fixture derivative template grant", tc.file)
 		}
 		foundQualification := false

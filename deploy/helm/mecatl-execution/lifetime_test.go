@@ -633,8 +633,8 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 13 {
-		t.Fatalf("retained resources=%d, want ten ConfigMaps, two workload policies, "+
+	if len(retained) != 14 {
+		t.Fatalf("retained resources=%d, want eleven ConfigMaps, two workload policies, "+
 			"and executor ServiceAccount", len(retained))
 	}
 	authority := "ConfigMap/test-mecatl-execution-security-authority"

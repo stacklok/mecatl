@@ -56,7 +56,7 @@ handoff_digest() (
     kube config view --minify -o json >"$tmp/object" || exit 1
     jq -ceS 'select((.users | length) == 1 and (.users[0].user | keys) == ["client-certificate-data","client-key-data"])' "$tmp/object" || exit 1
     images=$("$runtime" exec "${cluster}-control-plane" ctr -n k8s.io images ls) || exit 1
-    for key in provider agent oidc netprobe workload derivative incompatible executor; do
+    for key in provider agent oidc netprobe workload derivative incompatible executor python; do
       image=$(handoff_image "$key") || exit 1
       descriptor=$(printf '%s\n' "$images" | awk -v ref="$image" '$1 == ref {print $2 " " $3; count++} END {if(count != 1) exit 1}') || exit 1
       [ "${descriptor##* }" = "${image##*@}" ] || exit 1

@@ -1052,6 +1052,9 @@ type executionStatus struct {
 	ActiveGrantGeneration              uint64
 	Ready, Retired, ExecutorTerminated bool
 	ReadyReason                        string
+	Outdated                           bool
+	OutdatedReason                     string
+	OperationType, OperationID         string
 }
 
 func replacementProofRequests(ref kubernetes.EnvironmentRef, owner kubernetes.Owner, staleStatus, current executionStatus) (kubernetes.RetireEnvironmentRequest, kubernetes.RetireEnvironmentRequest, kubernetes.RetireEnvironmentRequest) {
@@ -1120,12 +1123,28 @@ func readExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name str
 		Retired:               condition("Retired"),
 		ExecutorTerminated:    condition("ExecutorTerminated"),
 		ReadyReason:           conditionReason("Ready"),
+		Outdated:              condition("ExecutorOutdated"),
+		OutdatedReason:        conditionReason("ExecutorOutdated"),
+		OperationType:         text("status", "lifecycleOperation", "type"),
+		OperationID:           text("status", "lifecycleOperation", "id"),
 	}
 }
 
 func waitExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name string, accept func(executionStatus) bool) executionStatus {
 	t.Helper()
-	deadline := time.Now().Add(4 * time.Minute)
+	return waitExecutionStatusWithin(t, ctx, kubeconfig, name, 4*time.Minute, accept)
+}
+
+func waitExecutionStatusWithin(
+	t *testing.T,
+	ctx context.Context,
+	kubeconfig string,
+	name string,
+	within time.Duration,
+	accept func(executionStatus) bool,
+) executionStatus {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	var last executionStatus
 	for time.Now().Before(deadline) {
 		last = readExecutionStatus(t, ctx, kubeconfig, name)
@@ -1135,8 +1154,9 @@ func waitExecutionStatus(t *testing.T, ctx context.Context, kubeconfig, name str
 		time.Sleep(time.Second)
 	}
 	t.Fatalf("execution status did not reach required lifecycle state: "+
-		"environment=%q ready=%t ready_reason=%q fence_state=%q",
-		name, last.Ready, last.ReadyReason, last.FenceState)
+		"environment=%q ready=%t ready_reason=%q fence_state=%q outdated=%q operation=%q",
+		name, last.Ready, last.ReadyReason, last.FenceState, last.OutdatedReason,
+		last.OperationType)
 	return executionStatus{}
 }
 

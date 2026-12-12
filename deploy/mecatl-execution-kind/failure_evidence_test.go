@@ -259,3 +259,41 @@ esac
 		t.Fatal("log API failure lost safe partial evidence or skipped resources")
 	}
 }
+
+func TestUpgradeEvidenceKeepsOnlyClosedVocabulary(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
+	const private = "PRIVATE-ENVIRONMENT-OPERATION"
+	env := `{"items":[{"kind":"ExecutionEnvironment","metadata":{"name":"` + private + `"},` +
+		`"status":{"lifecycleOperation":{"type":"ReplaceExecutor","phase":"Quiescing",` +
+		`"id":"upgrade/ReplaceExecutor/` + private + `"},"conditions":[` +
+		`{"type":"ExecutorOutdated","status":"True","reason":"ReplacementRefused",` +
+		`"message":"` + private + `"}]}}]}`
+	logs := `{"msg":"execution run wait ended","level":"INFO","outcome":"claimed","calls":3,` +
+		`"elapsed_ms":900,"environment":"` + private + `"}` + "\n" +
+		`{"msg":"execution run wait ended","level":"WARN","outcome":"` + private + `",` +
+		`"calls":3,"elapsed_ms":900}` + "\n" +
+		`{"msg":"outdated executor replacement admitted","level":"INFO","environment":"` +
+		private + `","operationID":"` + private + `"}` + "\n"
+	for _, tc := range []struct {
+		args        []string
+		input, want string
+	}{
+		{[]string{"-cs", "-f", "failure-evidence.jq"}, env, `"upgrade_operation":true,` +
+			`"conditions":[{"type":"ExecutorOutdated","status":"True",` +
+			`"reason":"ReplacementRefused"}]`},
+		{[]string{"-Rnc", "--arg", "source", "mecak8s", "-f", "create-stages.jq"}, logs,
+			`{"kind":"run_wait","source":"mecak8s","outcome":"claimed",` +
+				`"elapsed_ms":900,"calls":3}` + "\n" +
+				`{"kind":"executor_upgrade","source":"mecak8s","admitted":1}`},
+	} {
+		cmd := exec.CommandContext(t.Context(), "jq", tc.args...)
+		cmd.Stdin = strings.NewReader(tc.input)
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.Contains(string(out), private) ||
+			!strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s: err=%v output=%s", tc.args[len(tc.args)-1], err, out)
+		}
+	}
+}
