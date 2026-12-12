@@ -16,3 +16,4 @@ rely on them for how Mecatl works.
 | [contextual-guardrails-capacity.md](contextual-guardrails-capacity.md) | Juan Antonio Osorio | Work record of capacity calibration evidence for contextual guardrails. | **2026-11-06** |
 | [kubernetes-execution/README.md](kubernetes-execution/README.md) | Michelangelo Mori | Proposal for live shared files and shell access across separate Kubernetes Pods. | **2026-11-06** |
 | [session-history/](session-history/README.md) | Joe Beda | Design proposal, contracts, domain models, and prior-art research for committed session history and shared interaction. | **2026-11-06** |
+| [bring-your-own-execution-environment.md](bring-your-own-execution-environment.md) | Michelangelo Mori | Design for running agent commands in an operator-chosen environment image, with the executor mounted from a provider-pinned image volume and replaced lazily on upgrade. | **2027-01-15** |
