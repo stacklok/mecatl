@@ -70,10 +70,8 @@ func TestForwardRestoreTrustBundleSupportsFixtureClient(t *testing.T) {
 		}
 		if len(manifest.Clients) == 0 ||
 			manifest.Clients[0].URI != "spiffe://mecatl.test/client/mecak8s" ||
-			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "operator-utility") ||
-			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "incompatible-derivative") ||
 			!slices.Contains(manifest.Clients[0].ExecutionTemplates, "python") {
-			t.Errorf("%s lost a fixture derivative template grant", tc.file)
+			t.Errorf("%s lost a fixture template grant", tc.file)
 		}
 		foundQualification := false
 		for _, client := range manifest.Clients {

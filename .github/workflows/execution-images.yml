@@ -37,7 +37,7 @@ jobs:
         run: sh .github/scripts/validate-execution-base-images.sh
       - name: Build execution images without publishing
         run: |
-          for role in provider workload executor; do
+          for role in provider executor; do
             dockerfile=build/execution-$role/Dockerfile
             docker buildx build --platform linux/amd64,linux/arm64 --file "$dockerfile" --output=type=cacheonly .
           done

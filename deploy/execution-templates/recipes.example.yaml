@@ -1,0 +1,28 @@
+# Example input to deploy/execution-templates; never pass directly to Helm.
+# Copy it, replace <STORAGE_CLASS> and <RUNTIME_CLASS> with your cluster's
+# classes, then generate and validate template values:
+#   go run ./deploy/execution-templates recipes.yaml template-values.yaml
+#   go run ./deploy/execution-templates -validate template-values.yaml
+#
+# The image is the recommended default environment image, the Brood Box base.
+# Mecatl qualifies this pin for each release and Renovate keeps it current.
+recipes:
+  coding:
+    maxEnvironments: 1000
+    display:
+      name: Coding workspace
+      description: Approved development toolchain
+    image: ghcr.io/stacklok/brood-box/base:latest@sha256:d5157b0cc2ab880939a4481ab3cfd0dc9662a28031d72201dccbcaac39a89802
+    storageClass: <STORAGE_CLASS>
+    storageSize: 2Gi
+    cpuRequest: 100m
+    memoryRequest: 128Mi
+    cpuLimit: '1'
+    memoryLimit: 1Gi
+    ephemeralStorageRequest: 64Mi
+    ephemeralStorageLimit: 1Gi
+    tmpSizeLimit: 256Mi
+    runtimeClassName: <RUNTIME_CLASS>
+    maxFileBytes: 5242880
+    maxCommandBytes: 1048576
+    maxCommandDuration: 5m

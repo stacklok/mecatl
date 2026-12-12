@@ -41,6 +41,15 @@
       "depNameTemplate": "pnpm",
       "datasourceTemplate": "npm",
       "versioningTemplate": "npm"
+    },
+    {
+      "description": "The example recipe is the single source of the default environment image pin; the Kind harness and pin validator read it from there",
+      "customType": "regex",
+      "managerFilePatterns": ["/^deploy/execution-templates/recipes\\.example\\.yaml$/"],
+      "matchStrings": [
+        "image: (?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [

@@ -121,7 +121,9 @@ maintenance:
 #         # Delete (default) reclaims the workspace after its last reference; Retain keeps it.
 #         workspaceRetention: Delete
 #         execution:
-#           image: registry.example/workload@sha256:<image digest>
+#           # Default environment image: copy the image line of
+#           # deploy/execution-templates/recipes.example.yaml.
+#           image: ghcr.io/stacklok/brood-box/base:latest@sha256:<IMAGE_DIGEST>
 #           storageClass: standard
 #           storageSize: 2Gi
 #           cpuRequest: 100m
