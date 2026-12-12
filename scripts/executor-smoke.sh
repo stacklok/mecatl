@@ -54,6 +54,7 @@ docker build -q -t "$image" -f build/execution-workload/Dockerfile . >/dev/null
 docker run -d --name "$name" -p "127.0.0.1:${EXECUTOR_SMOKE_PORT:-}:7443" \
 	-v "$work/tls:/etc/mecatl-executor/tls:ro" \
 	-v "$work/provider:/etc/mecatl-executor/provider:ro" \
+	-e EXECUTOR_SMOKE_ENV=inherited \
 	"$image" -listen 0.0.0.0:7443 -files -commands >/dev/null
 addr=$(docker port "$name" 7443/tcp | head -1)
 
@@ -87,6 +88,9 @@ check() { # name want got
 echo smoke | mx create smoke.txt || true
 check "file round trip" smoke "$(mx read smoke.txt 2>&1)"
 check "commands run as the image user" 65532 "$(mx run 'id -u' 2>/dev/null)"
+check "commands inherit the container environment" \
+	"$(docker exec "$name" sh -c 'printf %s "$PATH"') inherited" \
+	"$(mx run 'printf "%s %s" "$PATH" "$EXECUTOR_SMOKE_ENV"' 2>/dev/null)"
 rc=0
 out=$(mx run 'echo out; exit 3' 2>/dev/null) || rc=$?
 check "command output" out "$out"

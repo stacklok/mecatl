@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,7 +44,7 @@ func supervisorClient(t *testing.T, root, spare string) executorv1.CommandServic
 	t.Helper()
 	supervisor := NewCommandSupervisor(
 		[]string{os.Args[0], "-test.run=^TestCommandSupervisorHelper$"},
-		[]string{helperEnv + "=1", spareEnv + "=" + spare, "MECATL_LEAK_SENTINEL=leaked"},
+		[]string{helperEnv + "=1", spareEnv + "=" + spare, "PATH=" + os.Getenv("PATH")},
 		root)
 	srv, err := commands.New(supervisor)
 	if err != nil {
@@ -123,10 +124,10 @@ func runCommand(
 	}
 }
 
-func TestCommandSupervisorKeepsMinimalEnvironmentAndIdentity(t *testing.T) {
+func TestCommandSupervisorKeepsIdentity(t *testing.T) {
 	root := t.TempDir()
 	client := supervisorClient(t, root, "")
-	out, res := runCommand(t, client, "env; echo uid=$(id -u); echo pwd=$(pwd -P)", 0)
+	out, res := runCommand(t, client, "echo uid=$(id -u); echo pwd=$(pwd -P)", 0)
 	if res.GetState() != executorv1.CommandState_COMMAND_STATE_SUCCEEDED {
 		t.Fatalf("result %v: %s", res, out)
 	}
@@ -134,16 +135,48 @@ func TestCommandSupervisorKeepsMinimalEnvironmentAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"HOME=/workspace\n", "TMPDIR=/tmp\n",
-		fmt.Sprintf("uid=%d\n", os.Getuid()), "pwd=" + resolved + "\n",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("output lacks %q:\n%s", want, out)
+	want := fmt.Sprintf("uid=%d\npwd=%s\n", os.Getuid(), resolved)
+	if out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
+func TestCommandSupervisorInheritsHelperEnvironment(t *testing.T) {
+	bin := t.TempDir()
+	probe := filepath.Join(bin, "mecatl-env-probe")
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\nexec env\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		helperEnv + "=1",
+		"PATH=" + bin + ":/usr/bin:/bin",
+		"JAVA_HOME=/opt/java 21",
+	}
+	srv, err := commands.New(NewCommandSupervisor(
+		[]string{os.Args[0], "-test.run=^TestCommandSupervisorHelper$"},
+		env,
+		t.TempDir(),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, res := runCommand(t, commandsconformance.NewClient(t, srv), "mecatl-env-probe", 0)
+	if res.GetState() != executorv1.CommandState_COMMAND_STATE_SUCCEEDED {
+		t.Fatalf("result %v: %s", res, out)
+	}
+	got := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	for _, want := range env {
+		if !slices.Contains(got, want) {
+			t.Errorf("command environment lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "MECATL_") {
-		t.Fatalf("helper environment leaked into the command:\n%s", out)
+	// The shell itself may export these.
+	shellOwned := []string{"PWD", "OLDPWD", "SHLVL", "_"}
+	for _, kv := range got {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(env, kv) && !slices.Contains(shellOwned, name) {
+			t.Errorf("command environment adds %q", kv)
+		}
 	}
 }
 
@@ -321,7 +354,7 @@ func sweep(marker string) int {
 func TestDroppedConnectionKillsCommand(t *testing.T) {
 	supervisor := NewCommandSupervisor(
 		[]string{os.Args[0], "-test.run=^TestCommandSupervisorHelper$"},
-		[]string{helperEnv + "=1"},
+		[]string{helperEnv + "=1", "PATH=" + os.Getenv("PATH")},
 		t.TempDir())
 	srv, err := commands.New(supervisor)
 	if err != nil {
