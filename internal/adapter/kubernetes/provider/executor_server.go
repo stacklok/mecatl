@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
@@ -26,8 +27,50 @@ const (
 var healthListenArg = "-" + kubernetes.HealthListenFlag + "=:" +
 	strconv.Itoa(kubernetes.ExecutorHealthPort)
 
+const (
+	executorImageVolume    = "mecatl"
+	executorImageMountPath = "/.mecatl"
+)
+
 func executorServerCommand() []string {
-	return []string{"/mecatl-executor", "serve"}
+	return []string{executorImageMountPath + "/mecatl-executor", "serve"}
+}
+
+// newExecutorImageVolume spells out the defaulted pull policy so the created
+// Pod compares equal.
+func newExecutorImageVolume(ref string) corev1.Volume {
+	return corev1.Volume{Name: executorImageVolume, VolumeSource: corev1.VolumeSource{
+		Image: &corev1.ImageVolumeSource{Reference: ref, PullPolicy: corev1.PullIfNotPresent},
+	}}
+}
+
+const providerVersionLabel = "execution.mecatl.dev/provider-version"
+
+// providerVersionLabelValue fits a build ID into a label value: development
+// IDs (dev+<revision>) contain '+'.
+func providerVersionLabelValue(buildID string) string {
+	value := []byte(buildID)
+	for i, b := range value {
+		if !isLabelValueByte(b) {
+			value[i] = '_'
+		}
+	}
+	value = value[:min(len(value), validation.LabelValueMaxLength)]
+	return strings.Trim(string(value), "-_.")
+}
+
+func isLabelValueByte(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
+		b == '-' || b == '_' || b == '.'
+}
+
+func executorEnv() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "HOME", Value: "/workspace"},
+		{Name: "TMPDIR", Value: "/tmp"},
+		{Name: "USER", Value: "nonroot"},
+		{Name: "LOGNAME", Value: "nonroot"},
+	}
 }
 
 // executorServerArgs enables only the admitted services.
@@ -101,6 +144,8 @@ func validExecutorServer(c *corev1.Container, args []string) bool {
 		return arg == healthListenArg
 	})
 	return reflect.DeepEqual(c.Command, executorServerCommand()) &&
+		reflect.DeepEqual(c.Env, executorEnv()) &&
+		len(c.EnvFrom) == 0 &&
 		len(args) != 0 &&
 		(serverShape(c, args, executorServerPorts(), executorReadinessProbe()) ||
 			serverShape(c, legacyArgs, executorServerPorts()[:1], legacyReadinessProbe())) &&

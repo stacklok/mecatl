@@ -79,7 +79,10 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     execution = "\n".join(job_lines["publish-execution-images"])
     assert 'ref: "${{ needs.guard.outputs.commit }}"' in execution
     assert execution.index("actions/checkout@") < execution.index("docker/setup-buildx-action@") < execution.index(validator) < execution.index("docker/login-action@") < execution.index("docker/build-push-action@")
-    assert "build-args:" not in execution
+    build_args = execution.split("build-args: |\n", 1)[1].split("\n", 2)
+    assert execution.count("build-args:") == 1
+    assert build_args[0].strip() == "BUILD_ID=${{ env.VERSION }}"
+    assert build_args[1].lstrip().startswith("- name:")
     assert "vars.EXECUTION_" not in execution
     assert "setup-qemu" not in execution
     release_pr = release_pr_path.read_text(encoding="utf-8")

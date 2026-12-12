@@ -30,8 +30,9 @@ RuntimeClass that supplies your platform's required isolation.
 
 Before installation, prepare:
 
-- Digest-pinned provider and workload images. The workload image must contain
-  `/mecatl-executor`, `/bin/sh`, and the toolchain used by foreground commands.
+- Digest-pinned provider, `mecatl-executor`, and workload images. The workload
+  image must contain `/mecatl-executor`, `/bin/sh`, and the toolchain used by
+  foreground commands.
 - Security files in operator-owned Kubernetes Secrets. Use `securitySecretName`
   for one Secret or `securitySources` for mappings from multiple Secrets. The
   provider mounts projected files without `subPath`; your Secret delivery system
@@ -238,6 +239,7 @@ fullnameOverride: mecatl-execution
 provider:
   image: <PROVIDER_IMAGE>@sha256:<PROVIDER_DIGEST>
   imagePullPolicy: IfNotPresent
+  executorImage: <EXECUTOR_IMAGE>@sha256:<EXECUTOR_DIGEST>
   replicas: 2
   securitySecretName: <PROJECTED_SECURITY_SECRET>
   securityManifest: |

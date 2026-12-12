@@ -847,11 +847,15 @@ func testProfiles() *Profiles {
 		capacityLimit:          map[string]int{"go": 100},
 		executorServiceAccount: "test-mecatl-execution-executor",
 		executorTrust:          testExecutorTrust(),
+		executorImage:          testExecutorImage,
 		retention: map[string]map[string]WorkspaceRetention{
 			"go": {revision: WorkspaceRetain},
 		},
 	}
 }
+
+const testExecutorImage = "registry.test/mecatl-executor@sha256:" +
+	"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 func testExecutorTrust() ExecutorTrust {
 	return ExecutorTrust{
@@ -866,6 +870,7 @@ func testPodInputs(profiles *Profiles, pod *corev1.Pod) executorPodInputs {
 		pvc:            "workspace-test",
 		serviceAccount: profiles.executorServiceAccount,
 		trust:          profiles.executorTrust,
+		executorImage:  profiles.executorImage,
 		serverArgs:     testServerArgs(),
 	}
 	for _, volume := range pod.Spec.Volumes {

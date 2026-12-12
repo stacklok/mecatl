@@ -160,7 +160,7 @@ func TestExecutorCertificateIsPinnedBeforePodAndBoundToItsUID(t *testing.T) {
 		t.Fatalf("secret ownership: %+v", secret.ObjectMeta)
 	}
 	pod := f.executorPod(t)
-	if !validExecutorTLSVolumes(pod.Spec.Volumes[2:], pin.SecretName, testExecutorTrust()) {
+	if !validExecutorTLSVolumes(pod.Spec.Volumes[2:4], pin.SecretName, testExecutorTrust()) {
 		t.Fatalf("pod does not mount the pinned Secret and provider trust: %+v", pod.Spec.Volumes)
 	}
 	raw, _ := json.Marshal(got.Object)
@@ -287,6 +287,7 @@ func TestExecutorDriftCheckCoversCertificateAndTrustVolumes(t *testing.T) {
 		serviceAccount: profiles.executorServiceAccount,
 		tlsSecret:      readServerCertificatePin(env).SecretName,
 		trust:          testExecutorTrust(),
+		executorImage:  testExecutorImage,
 		serverArgs:     testServerArgs(),
 	}
 	if err := validatePod(env, profile, inputs, pod); err != nil {

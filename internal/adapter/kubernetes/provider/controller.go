@@ -26,6 +26,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/buildinfo"
 )
 
 const (
@@ -406,6 +407,9 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 	if !r.profiles.executorTrust.valid() {
 		return nil, errors.New("executor provider trust sources are not configured")
 	}
+	if err := ValidateExecutorImage(r.profiles.executorImage); err != nil {
+		return nil, err
+	}
 	admitted, err := r.profiles.admittedCapabilities(env)
 	if err != nil {
 		return nil, err
@@ -414,6 +418,7 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 		pvc:            pvc,
 		serviceAccount: r.profiles.executorServiceAccount,
 		trust:          r.profiles.executorTrust,
+		executorImage:  r.profiles.executorImage,
 		serverArgs: executorServerArgs(
 			admitted,
 			p.Spec.MaxFileBytes,
@@ -473,6 +478,7 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 			Labels: map[string]string{
 				"execution.mecatl.dev/environment": env.GetName(),
 				"execution.mecatl.dev/template-id": templateID,
+				providerVersionLabel:               providerVersionLabelValue(buildinfo.BuildID),
 			},
 			Finalizers: []string{executorFinalizer},
 			OwnerReferences: []metav1.OwnerReference{{
@@ -506,6 +512,7 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 				ImagePullPolicy: corev1.PullIfNotPresent,
 				Command:         executorServerCommand(),
 				Args:            slices.Clone(inputs.serverArgs),
+				Env:             executorEnv(),
 				Ports:           executorServerPorts(),
 				ReadinessProbe:  executorReadinessProbe(),
 				SecurityContext: &corev1.SecurityContext{
@@ -531,9 +538,10 @@ func (r *Reconciler) ensurePod(ctx context.Context, env *unstructured.Unstructur
 				},
 				VolumeMounts: executorVolumeMounts(),
 			}},
-			Volumes: append(
+			Volumes: append(append(
 				[]corev1.Volume{workspaceVolume, tmpVolume},
 				executorTLSVolumes(pin.SecretName, r.profiles.executorTrust)...),
+				newExecutorImageVolume(inputs.executorImage)),
 		},
 	}
 	created, err := pods.Create(ctx, pod, metav1.CreateOptions{})
@@ -554,6 +562,7 @@ type executorPodInputs struct {
 	serviceAccount string
 	tlsSecret      string
 	trust          ExecutorTrust
+	executorImage  string
 	serverArgs     []string
 }
 
@@ -643,7 +652,7 @@ func validatePod( //nolint:gocyclo // Every security-sensitive immutable field i
 		len(pod.Spec.Containers) != 1 ||
 		len(pod.Spec.InitContainers) != 0 ||
 		len(pod.Spec.EphemeralContainers) != 0 ||
-		len(pod.Spec.Volumes) != 4 {
+		len(pod.Spec.Volumes) != 5 {
 		return errors.New("pod immutable specification mismatch")
 	}
 	psc := pod.Spec.SecurityContext
@@ -672,8 +681,12 @@ func validatePod( //nolint:gocyclo // Every security-sensitive immutable field i
 		tmp.EmptyDir.SizeLimit.Cmp(p.TmpSizeLimit) != 0 {
 		return errors.New("executor resources or volumes mismatch")
 	}
-	if !validExecutorTLSVolumes(pod.Spec.Volumes[2:], inputs.tlsSecret, inputs.trust) {
+	if !validExecutorTLSVolumes(pod.Spec.Volumes[2:4], inputs.tlsSecret, inputs.trust) {
 		return errors.New("executor certificate or provider trust volume mismatch")
+	}
+	if inputs.executorImage == "" ||
+		!reflect.DeepEqual(pod.Spec.Volumes[4], newExecutorImageVolume(inputs.executorImage)) {
+		return errors.New("executor image volume mismatch")
 	}
 	return nil
 }

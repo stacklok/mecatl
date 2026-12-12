@@ -76,3 +76,12 @@ builds:
       - '{{with index .Env "MECATL_METRICS_INGEST_KEY"}}-X github.com/stacklok/mecatl/internal/adapter/productmetrics.bakedKey={{.}}{{end}}'
       - -X main.version={{.Env.VERSION}}
       - -X main.microVMReleaseDefaultsB64={{.Env.MICROVM_RELEASE_DEFAULTS_B64}}
+  - id: mecatl-execution-provider
+    main: ./cmd/mecatl-execution-provider
+    flags:
+      - -trimpath
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w
+      - '{{with index .Env "VERSION"}}-X github.com/stacklok/mecatl/internal/buildinfo.BuildID={{.}}{{end}}'

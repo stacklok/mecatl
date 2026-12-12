@@ -1300,6 +1300,8 @@ func renderLifetimeWithFile(t *testing.T, objects map[string]map[string]any, val
 		"--kubeconfig", config, "--kube-context", "offline", "--namespace", "ns",
 		"-f", values,
 		"--set-string", "provider.image=example.invalid/provider@sha256:" + strings.Repeat("a", 64),
+		"--set-string", "provider.executorImage=example.invalid/executor@sha256:" +
+			strings.Repeat("e", 64),
 		"--set", "provider.securitySecretName=synthetic",
 		"--set", "provider.executorClientTLS.secretName=synthetic-executor-client",
 		"--set", "provider.executorClientTLS.uri=spiffe://mecatl.test/provider/executor-client",
