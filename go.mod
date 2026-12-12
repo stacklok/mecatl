@@ -26,7 +26,7 @@ require (
 	github.com/gofrs/flock v0.13.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/jsonschema-go v0.4.4
-	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086
+	github.com/google/pprof v0.0.0-20261211224611-a146631e369a
 	github.com/google/uuid v1.6.0
 	github.com/itchyny/gojq v0.12.20
 	github.com/modelcontextprotocol/go-sdk v1.9.0
@@ -75,7 +75,7 @@ require (
 	golang.org/x/time v0.16.0
 	golang.org/x/tools v0.54.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
