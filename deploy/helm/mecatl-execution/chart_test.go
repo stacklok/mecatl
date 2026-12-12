@@ -2,8 +2,12 @@ package chart_test
 
 import (
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestChartRetainsCRDAndScopesSecretAPI(t *testing.T) {
@@ -94,5 +98,47 @@ func TestChartPassesThePolicyRecheckInterval(t *testing.T) {
 	if !strings.Contains(string(provider), arg) ||
 		!strings.Contains(string(values), "\n  policyRecheckInterval: 10s\n") {
 		t.Fatal("chart must pass provider.policyRecheckInterval, default 10s")
+	}
+}
+
+func TestChartRequiresADigestPinnedExecutorImage(t *testing.T) {
+	for _, image := range []string{"", "example.invalid/executor:v1"} {
+		_, err := renderLifetime(t, nil, "--set-string", "provider.executorImage="+image)
+		if err == nil || !strings.Contains(err.Error(), "executorImage") {
+			t.Fatalf("%q: render error = %v", image, err)
+		}
+	}
+}
+
+func TestChartExecutorImageChangesNoTemplateRevision(t *testing.T) {
+	fresh, err := renderLifetime(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := map[string]map[string]any{}
+	for _, obj := range fresh {
+		u := &unstructured.Unstructured{Object: obj}
+		if u.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
+			retained[u.GetKind()+"/"+u.GetName()] = obj
+		}
+	}
+	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] =
+		map[string]any{"state.json": `{"generation":1}`}
+	image := "example.invalid/executor@sha256:" + strings.Repeat("f", 64)
+	updated, err := renderLifetime(t, retained, "--set-string", "provider.executorImage="+image)
+	if err != nil {
+		t.Fatalf("executor image change rejected: %v", err)
+	}
+	templates := "ConfigMap/test-mecatl-execution-templates"
+	if !reflect.DeepEqual(fresh[templates]["data"], updated[templates]["data"]) {
+		t.Fatal("executor image changed the template revisions")
+	}
+	containers, _, _ := unstructured.NestedSlice(
+		updated["Deployment/test-mecatl-execution"],
+		"spec", "template", "spec", "containers",
+	)
+	args, _, _ := unstructured.NestedStringSlice(containers[0].(map[string]any), "args")
+	if !slices.Contains(args, "--executor-image="+image) {
+		t.Fatalf("provider args = %q", args)
 	}
 }

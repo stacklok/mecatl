@@ -345,6 +345,7 @@ func executorVolumeMounts() []corev1.VolumeMount {
 		{Name: "tmp", MountPath: "/tmp"},
 		{Name: serverTLSVolume, MountPath: serverTLSMountPath, ReadOnly: true},
 		{Name: providerTrustVolume, MountPath: providerTrustMountPath, ReadOnly: true},
+		{Name: executorImageVolume, MountPath: executorImageMountPath, ReadOnly: true},
 	}
 }
 

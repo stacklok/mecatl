@@ -78,6 +78,7 @@ on:
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
       - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum
@@ -122,6 +123,7 @@ on:
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
       - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum
