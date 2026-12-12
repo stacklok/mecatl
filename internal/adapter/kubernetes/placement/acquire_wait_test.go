@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,19 +14,23 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
+	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 )
 
 // replacingBackend answers NotReady to the first notReady AcquireRun calls,
 // or to every call when notReady is negative. Call terminalAt answers a
-// non-retryable NotReady; calls from hangFrom on block until cancelled.
+// non-retryable NotReady; calls from hangFrom on block until cancelled. With
+// reattach, Attach calls after Bind answer instead.
 type replacingBackend struct {
 	integrationBackend
 	notReady   int
 	retryable  bool
 	terminalAt int
 	hangFrom   int
+	reattach   bool
+	armed      atomic.Bool
 	opsMu      sync.Mutex
 	ops        []string
 	polled     chan struct{}
@@ -41,6 +46,30 @@ func (b *replacingBackend) AcquireRun(
 	operationID string,
 	ttl time.Duration,
 ) (kubernetes.RunClaim, error) {
+	if !b.reattach {
+		if refused, err := b.refusal(ctx, operationID); refused {
+			return kubernetes.RunClaim{}, err
+		}
+	}
+	return b.integrationBackend.AcquireRun(ctx, ref, client, owner, binding, run, operationID, ttl)
+}
+
+func (b *replacingBackend) Attach(
+	ctx context.Context,
+	ref kubernetes.EnvironmentRef,
+	client string,
+	owner string,
+	binding string,
+) (kubeprovider.Allocation, error) {
+	if b.reattach && b.armed.Load() {
+		if refused, err := b.refusal(ctx, "attach"); refused {
+			return kubeprovider.Allocation{}, err
+		}
+	}
+	return b.integrationBackend.Attach(ctx, ref, client, owner, binding)
+}
+
+func (b *replacingBackend) refusal(ctx context.Context, operationID string) (bool, error) {
 	b.opsMu.Lock()
 	b.ops = append(b.ops, operationID)
 	calls := len(b.ops)
@@ -50,16 +79,16 @@ func (b *replacingBackend) AcquireRun(
 	}
 	if b.hangFrom > 0 && calls >= b.hangFrom {
 		<-ctx.Done()
-		return kubernetes.RunClaim{}, ctx.Err()
+		return true, ctx.Err()
 	}
 	if b.notReady < 0 || calls <= b.notReady {
-		return kubernetes.RunClaim{}, &kubernetes.Error{
+		return true, &kubernetes.Error{
 			Code:      kubernetes.CodeNotReady,
 			Message:   "PRIVATE-ERROR-SENTINEL",
 			Retryable: b.retryable && calls != b.terminalAt,
 		}
 	}
-	return b.integrationBackend.AcquireRun(ctx, ref, client, owner, binding, run, operationID, ttl)
+	return false, nil
 }
 
 func (b *replacingBackend) operations() []string {
@@ -68,11 +97,21 @@ func (b *replacingBackend) operations() []string {
 	return append([]string(nil), b.ops...)
 }
 
-func acquireAfterBind(
+type afterBindStep func(
+	context.Context,
+	*Provider,
+	server.PlacementBinding,
+	*session.Principal,
+) error
+
+// afterBind binds through a real fixture, then runs step and returns the
+// provider's diagnostics.
+func afterBind(
 	t *testing.T,
 	backend *replacingBackend,
 	wait time.Duration,
-) (server.ExecutionRunHandle, string, error) {
+	step afterBindStep,
+) (string, error) {
 	t.Helper()
 	fx := startFixture(t, backend, nil)
 	t.Cleanup(fx.Stop)
@@ -101,6 +140,7 @@ func acquireAfterBind(
 	if err != nil {
 		t.Fatal(err)
 	}
+	backend.armed.Store(true)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if backend.polled != nil {
@@ -109,16 +149,41 @@ func acquireAfterBind(
 			cancel()
 		}()
 	}
-	handle, err := provider.AcquireRun(ctx, server.ExecutionRunRequest{
-		Ref:       binding.Ref,
-		Principal: principal,
-		BindingID: "PRIVATE-BINDING",
-		RunID:     "PRIVATE-RUN",
-	})
+	err = step(ctx, provider, binding, principal)
 	if strings.Contains(logs.String(), "PRIVATE") || strings.Contains(logs.String(), "env-real") {
-		t.Fatalf("run wait diagnostics leaked private data: %s", logs.String())
+		t.Fatalf("executor wait diagnostics leaked private data: %s", logs.String())
 	}
-	return handle, logs.String(), err
+	return logs.String(), err
+}
+
+func acquireAfterBind(
+	t *testing.T,
+	backend *replacingBackend,
+	wait time.Duration,
+) (server.ExecutionRunHandle, string, error) {
+	t.Helper()
+	var handle server.ExecutionRunHandle
+	logs, err := afterBind(
+		t,
+		backend,
+		wait,
+		func(
+			ctx context.Context,
+			provider *Provider,
+			binding server.PlacementBinding,
+			principal *session.Principal,
+		) error {
+			var err error
+			handle, err = provider.AcquireRun(ctx, server.ExecutionRunRequest{
+				Ref:       binding.Ref,
+				Principal: principal,
+				BindingID: "PRIVATE-BINDING",
+				RunID:     "PRIVATE-RUN",
+			})
+			return err
+		},
+	)
+	return handle, logs, err
 }
 
 func TestAcquireRunWaitsForExecutorReplacement(t *testing.T) {
