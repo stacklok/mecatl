@@ -311,6 +311,35 @@ linters:
           deny:
             - pkg: os
               desc: 'group storage contracts must not access host state'
+        core-kernel-sessiongate:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/sessiongate/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/session/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
+          deny:
+            - pkg: os
+              desc: 'session gate must not access host state'
+        core-kernel-modelexec:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/modelexec/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+          deny:
+            - pkg: os
+              desc: 'model execution boundary must not access host state'
         core-kernel-sessionruntime:
           list-mode: strict
           files:
@@ -318,7 +347,12 @@ linters:
             - '!$test'
           allow:
             - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
             - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
             - github.com/stacklok/mecatl/engine/kernel/session$
             - github.com/stacklok/mecatl/engine/kernel/session/id$
             - github.com/stacklok/mecatl/engine/kernel/resourcegroup$

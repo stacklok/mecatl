@@ -1,6 +1,6 @@
     method func (*Session).BeginCommit() (*SessionCommit, error)
     method func (*Session).Snapshot() Snapshot
-    method func (*Session).SubmitCommit(ctx context.Context, b *SessionCommit) (history.CommitRef, error)
+    method func (*Session).SubmitCommit(ctx context.Context, b *SessionCommit) (CommitResult, error)
     method func (*SessionCommit).AddEffectiveInput(run RunID, v EffectiveInput) error
     method func (*SessionCommit).AddInvocationFailure(request ModelRequestID, v InvocationFailure) error
     method func (*SessionCommit).AddModelRequest(run RunID, source CommitView, v ModelRequest) (ModelRequestID, error)
@@ -356,6 +356,7 @@ type AttributedInputView struct{}
 type CaptureFailureEvidence = format.CaptureFailureEvidence
 type CaptureFailureEvidenceView struct{}
 type CommitMetadata struct{}
+type CommitResult struct{Proposal history.CommitRef; Accepted bool; Head history.CommitRef; ReloadRequired bool}
 type CommitView struct{}
 type Config struct{Policy Policy; InstanceID uint64; Now func() time.Time}
 type ConstructionRecipe = format.ConstructionRecipe

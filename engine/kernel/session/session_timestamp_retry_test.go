@@ -68,9 +68,9 @@ func TestSessionTimestampFrozenRetries(t *testing.T) {
 				} else {
 					backend.loseAck = true
 				}
-				ref, err := s.SubmitCommit(ctx, b)
-				if ref != (history.CommitRef{}) || !errors.Is(err, ErrAcceptanceUnknown) || calls != before+1 || !b.frozen {
-					t.Fatalf("initial uncertain submission: %v; calls=%d", err, calls-before)
+				unknown, err := s.SubmitCommit(ctx, b)
+				if unknown.Accepted || unknown.Head != (history.CommitRef{}) || unknown.ReloadRequired || !errors.Is(err, ErrAcceptanceUnknown) || calls != before+1 || !b.frozen {
+					t.Fatalf("initial uncertain submission: %+v, %v; calls=%d", unknown, err, calls-before)
 				}
 				if canceled && len(backend.attempts) != priorAttempts {
 					t.Fatal("canceled preparation reached backend")
@@ -88,12 +88,13 @@ func TestSessionTimestampFrozenRetries(t *testing.T) {
 				config.InstanceID = 99
 				cancelCtx, cancel := context.WithCancel(t.Context())
 				cancel()
-				if _, err := s.SubmitCommit(cancelCtx, b); !errors.Is(err, ErrAcceptanceUnknown) {
-					t.Fatalf("second canceled retry: %v", err)
+				if again, err := s.SubmitCommit(cancelCtx, b); !errors.Is(err, ErrAcceptanceUnknown) || again != unknown || unknown.Proposal != proposal.ref {
+					t.Fatalf("second canceled retry: %+v, %v", again, err)
 				}
-				ref, err = s.SubmitCommit(t.Context(), b)
+				result, err := s.SubmitCommit(t.Context(), b)
 				interactionCheck(t, err)
-				if ref != proposal.ref || calls != before+1 {
+				ref := result.Proposal
+				if ref != proposal.ref || !result.Accepted || calls != before+1 {
 					t.Fatal("frozen retry changed identity or sampled clock")
 				}
 				for _, attempt := range backend.attempts[priorAttempts:] {

@@ -151,7 +151,7 @@ func TestSessionFutureCloseoutEnvelopeSequenceWidth(t *testing.T) {
 				s.state = detachedSessionState(prefix.state)
 				before := detachedSessionState(s.state)
 				attempts := backend.appends
-				var ref history.CommitRef
+				var ref CommitResult
 				switch path {
 				case "prepare":
 					var p prepared
@@ -172,7 +172,7 @@ func TestSessionFutureCloseoutEnvelopeSequenceWidth(t *testing.T) {
 						t.Fatalf("start addition: %v", addErr)
 					}
 					ref, err = s.SubmitCommit(context.Background(), b)
-					if !exact && ref != (history.CommitRef{}) {
+					if !exact && ref != (CommitResult{}) {
 						t.Fatal("rejected submit returned accepted ref")
 					}
 				case "apply":
@@ -244,7 +244,7 @@ func TestSessionFutureCloseoutEnvelopeSequenceWidth(t *testing.T) {
 					t.Fatal(err)
 				}
 				ref, err = s.SubmitCommit(context.Background(), b)
-				if err != nil || ref != p.ref || ref.Sequence != 24 || s.Snapshot().ActiveRun() != (RunID{}) {
+				if err != nil || ref.Proposal != p.ref || !ref.Accepted || ref.Head != p.ref || ref.ReloadRequired || ref.Proposal.Sequence != 24 || s.Snapshot().ActiveRun() != (RunID{}) {
 					t.Fatalf("exact-fit closeout submit: %v", err)
 				}
 			})

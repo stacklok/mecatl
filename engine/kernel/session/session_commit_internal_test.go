@@ -28,6 +28,30 @@ func (b afterAcceptBackend) Append(ctx context.Context, id resourceid.ID, expect
 	return o, err
 }
 
+// TestSessionCommitResultLiveBatchOnReloadRequiredSession covers a live handle
+// whose Session became reload-required: nothing is prepared or appended, and the
+// handle keeps its slot (it is not frozen).
+func TestSessionCommitResultLiveBatchOnReloadRequiredSession(t *testing.T) {
+	s, err := New(newSessionHistory(t), testSessionID(t), testConfigFor(sessionPolicy()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.BeginCommit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Create(); err != nil {
+		t.Fatal(err)
+	}
+	s.reload = true
+	if res, err := s.SubmitCommit(context.Background(), b); res != (CommitResult{ReloadRequired: true}) || !errors.Is(err, ErrReloadRequired) {
+		t.Fatalf("live handle on reload-required Session: %+v, %v", res, err)
+	}
+	if b.frozen || s.batch != b {
+		t.Fatal("reload-required rejection prepared or released the batch")
+	}
+}
+
 func TestSessionCommitAcceptedLocalApplyFailure(t *testing.T) {
 	limits := codec.Limits{MaxBytes: 4096, MaxStringBytes: 128, MaxByteStringBytes: 1024,
 		MaxArrayElements: 16, MaxMapPairs: 8, MaxDepth: 8, MaxNodes: 512, MaxCollectionElements: 128}
@@ -60,9 +84,10 @@ func TestSessionCommitAcceptedLocalApplyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := s.Snapshot()
-	ref, err := s.SubmitCommit(context.Background(), b)
-	if ref == (history.CommitRef{}) || !errors.Is(err, ErrAcceptedApply) {
-		t.Fatalf("acceptance lost: %v, %v", ref, err)
+	result, err := s.SubmitCommit(context.Background(), b)
+	ref := result.Proposal
+	if ref == (history.CommitRef{}) || !result.Accepted || result.Head != ref || !result.ReloadRequired || !errors.Is(err, ErrAcceptedApply) {
+		t.Fatalf("acceptance lost: %+v, %v", result, err)
 	}
 	head, err := h.Head(context.Background(), id.ResourceID())
 	if err != nil || head != ref || !reflect.DeepEqual(before, s.Snapshot()) {
@@ -71,8 +96,8 @@ func TestSessionCommitAcceptedLocalApplyFailure(t *testing.T) {
 	if _, err := s.BeginCommit(); !errors.Is(err, ErrReloadRequired) {
 		t.Fatal("local failure did not fence writes")
 	}
-	if _, err := s.SubmitCommit(context.Background(), b); !errors.Is(err, ErrBatch) {
-		t.Fatal("accepted-but-unapplied batch resubmitted")
+	if again, err := s.SubmitCommit(context.Background(), b); !errors.Is(err, ErrBatch) || again != (CommitResult{ReloadRequired: true}) {
+		t.Fatalf("accepted-but-unapplied batch resubmitted: %+v, %v", again, err)
 	}
 	if err := s.writeBarrier(); !errors.Is(err, ErrReloadRequired) {
 		t.Fatal("write barrier ignored reload")

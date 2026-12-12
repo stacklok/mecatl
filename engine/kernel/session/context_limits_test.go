@@ -9,7 +9,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/history/mem"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
-	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
@@ -47,8 +46,8 @@ func TestContextActualReserveAndSoftBounds(t *testing.T) {
 				batchRun(t, b)
 				mustBatch(t, b.ReplaceRootInstructions(scope, instructions))
 				if mode == "one-short" {
-					if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 0 || s.Snapshot().Created() {
-						t.Fatalf("actual context reserve one short: %v, %v", ref, err)
+					if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 0 || s.Snapshot().Created() {
+						t.Fatalf("actual context reserve one short: %+v, %v", ref, err)
 					}
 					mustBatch(t, beginBatch(t, s).Discard())
 					return
@@ -61,8 +60,8 @@ func TestContextActualReserveAndSoftBounds(t *testing.T) {
 					if mode == "soft-mixed" {
 						mustBatch(t, b.AddRunEnded(s.Snapshot().ActiveRun(), session.RunEnded{Reason: session.RunEndedCaptureFailed, BulkToolCloseout: true}))
 					}
-					if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 1 || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
-						t.Fatalf("context soft rejection: %v, %v", ref, err)
+					if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 1 || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
+						t.Fatalf("context soft rejection: %+v, %v", ref, err)
 					}
 				}
 				b = beginBatch(t, s)

@@ -55,9 +55,9 @@ func batchInput(t testing.TB, b *SessionCommit, run RunID, content []byte) UserI
 }
 func submitBatch(t testing.TB, s *Session, b *SessionCommit) history.CommitRef {
 	t.Helper()
-	ref, err := s.SubmitCommit(context.Background(), b)
+	result, err := s.SubmitCommit(context.Background(), b)
 	mustBatch(t, err)
-	return ref
+	return result.Proposal
 }
 func assertHistoryHead(t testing.TB, h *history.History, want history.CommitRef) {
 	t.Helper()
