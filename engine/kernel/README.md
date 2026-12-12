@@ -34,21 +34,26 @@ authority (`mem.New`) alongside its reusable conformance suite.
 `Manager` opens and renews group leases using an injected `Clock`, coalesces
 concurrent `Load` calls, and coordinates shutdown; `Group` hosts resident
 `Resource` instances through generic `Load` and `Create`, bounds teardown, and
-handles involuntary lease loss. [`sessiongate`](sessiongate/doc.go)
-serializes a hosted Session's authoring, synchronous commit attempts, explicit
-`Retry`/`Reload`, and final execution admission, with bounded `Shutdown`.
+handles involuntary lease loss.
+
+[`sessiongate`](sessiongate/doc.go) serializes a hosted Session's authoring,
+synchronous commit attempts, explicit `Retry`/`Reload`, and final execution
+admission, with bounded `Shutdown`.
+
 [`modelexec`](modelexec/doc.go) defines the provisional provider-neutral
 `Invoker` and drives one synchronous model interaction through a gate: atomic
 request commitment, final admission, at-most-once invocation, and outcome
-capture with best-effort usage. [`sessionruntime`](sessionruntime/doc.go) is
-the live Session owner on `resourcegroup`: `Create`, `Load`, non-blocking
-`Snapshot`, idle-only out-of-band `Commit`, provisional single-turn `Run` with
-explicit `Cancel` and detached `Wait*`/`Retry*` observation, explicit `Reload`,
-and ordered `Shutdown` that lets an interrupted run close out before the gate
-closes. Tool calls are stubbed as not invoked, the caller-wait `Run`/`WaitRun`/
-`RetryRun` shape is provisional pending streaming/subscriptions, and recovery
-of runs it does not drive is deferred. The [two-kind example](sessionruntime/example_test.go) demonstrates
-coexisting resource kinds in one Group without registration.
+capture with best-effort usage.
+
+[`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
+`resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
+out-of-band `Commit`, provisional single-turn `Run` with explicit `Cancel` and
+detached `Wait*`/`Retry*` observation, explicit `Reload`, and ordered `Shutdown`
+that lets an interrupted run close out before the gate closes. Tool calls are
+stubbed as not invoked, the caller-wait `Run`/`WaitRun`/`RetryRun` shape is
+provisional pending streaming/subscriptions, and recovery of runs it does not
+drive is deferred. The [two-kind example](sessionruntime/example_test.go)
+demonstrates coexisting resource kinds in one Group without registration.
 
 Each layer's `format` package owns mutable persistence DTOs, generated codecs,
 and payload-local validation. Aggregates own cross-record legality; valid encoding
