@@ -503925,6 +503925,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797030903902,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01f9a8ce997de554bd1b75c44931644a084f5fee",
+          "message": "feat(executor): run commands with the container's environment (#3242)\n\nForeground commands ran with a fixed environment (`HOME`, `PATH`,\n`TMPDIR`, `GOTMPDIR`), so tools outside the hardcoded `PATH` were not\nfound and image variables such as `JAVA_HOME` were dropped.\n\nRemove `commandEnv` from the supervisor: `runShell` now starts\n`/bin/sh -c` with the helper's own environment, and `serve` passes\n`os.Environ()` to the helper instead of an empty list. Mecatl sets no\n`PATH` and no `GOTMPDIR`; the workload image keeps `HOME=/workspace`\nand `TMPDIR=/tmp` in its `ENV` until the Pod spec provides them, and\nthe image-pin check expects that `ENV` line.\n\nThe supervisor tests assert that a command sees the helper's custom\n`PATH` and extra variables unchanged and gains nothing beyond what the\nshell exports. `executor:smoke` checks that a container variable and\nthe image `PATH` reach commands, and the native-execution guide\ndescribes the inherited environment.\n\nCloses: #3233",
+          "timestamp": "2026-12-13T16:43:17Z",
+          "tree_id": "409d84ab58bbc71c9afd88eb39db8ed3ea1349a1",
+          "url": "https://github.com/stacklok/mecatl/commit/01f9a8ce997de554bd1b75c44931644a084f5fee"
+        },
+        "date": 1797181034708,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13206.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12916,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -655241,6 +655280,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797181030287,
+  "lastUpdate": 1797181035995,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
