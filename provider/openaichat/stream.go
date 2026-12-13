@@ -181,8 +181,12 @@ func reasoningText(delta oai.ChatCompletionChunkChoiceDelta) string {
 		// NOTE: Field.Valid() is false for EXTRA (non-typed) fields even when
 		// present, so decode Raw() instead: "" = omitted, "null" = JSON null,
 		// else a raw JSON value (a quoted string).
+		raw := delta.JSON.ExtraFields[name].Raw()
+		if raw == "" || raw == "null" {
+			continue // most deltas: skip the failing (allocating) decode
+		}
 		var text string
-		if err := json.Unmarshal([]byte(delta.JSON.ExtraFields[name].Raw()), &text); err == nil && text != "" {
+		if err := json.Unmarshal([]byte(raw), &text); err == nil && text != "" {
 			return text
 		}
 	}

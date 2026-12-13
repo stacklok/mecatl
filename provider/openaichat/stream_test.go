@@ -253,6 +253,8 @@ func TestTranslateEmitsReasoningField(t *testing.T) {
 		{"reasoning only", `{"content":"","reasoning":"thinking"}`, "thinking"},
 		{"reasoning_content null", `{"reasoning_content":null,"reasoning":"thinking"}`, "thinking"},
 		{"both, emitted once", `{"reasoning_content":"thinking","reasoning":"thinking"}`, "thinking"},
+		{"reasoning_content empty", `{"reasoning_content":"","reasoning":"thinking"}`, "thinking"},
+		{"both differ, reasoning_content wins", `{"reasoning_content":"a","reasoning":"b"}`, "a"},
 		{"non-string reasoning", `{"reasoning":{"effort":"high"}}`, ""},
 		{"null reasoning", `{"reasoning":null}`, ""},
 	} {
