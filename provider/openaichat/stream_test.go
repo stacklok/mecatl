@@ -478,3 +478,55 @@ data: [DONE]
 		t.Errorf("tool calls = %q, want %q", got, want)
 	}
 }
+
+// Fragments at one index that do not carry both a new id and a name continue the
+// call already open there.
+func TestTranslateToolCallFragmentsStayOneCall(t *testing.T) {
+	tests := []struct {
+		name          string
+		first, second string // the two tool_calls entries, both at index 0
+		want          string
+	}{
+		{
+			name:   "repeated id with a name",
+			first:  `{"index":0,"id":"call_a","function":{"name":"read","arguments":"{\"path\":"}}`,
+			second: `{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"\"a\"}"}}`,
+			want:   `call_a read_file {"path":"a"}`,
+		},
+		{
+			name:   "changed id without a name",
+			first:  `{"index":0,"id":"call_a","function":{"name":"read","arguments":"{\"path\":"}}`,
+			second: `{"index":0,"id":"call_b","function":{"arguments":"\"a\"}"}}`,
+			want:   `call_b read {"path":"a"}`,
+		},
+		{
+			name:   "name only, then id and name",
+			first:  `{"index":0,"function":{"name":"read","arguments":"{\"path\":"}}`,
+			second: `{"index":0,"id":"call_a","function":{"name":"read","arguments":"\"a\"}"}}`,
+			want:   `call_a read {"path":"a"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sse strings.Builder
+			for _, call := range []string{tt.first, tt.second} {
+				sse.WriteString(`data: {"choices":[{"index":0,"delta":{"tool_calls":[` + call + `]}}]}` + "\n\n")
+			}
+			sse.WriteString(`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n")
+
+			chunks, err := decodeSSE(strings.NewReader(sse.String()))
+			if err != nil {
+				t.Fatalf("decodeSSE() error = %v", err)
+			}
+			var got []string
+			for _, c := range chunks {
+				if c.Kind == port.ChunkToolCall {
+					got = append(got, string(c.ToolCall.ID)+" "+c.ToolCall.Name+" "+string(c.ToolCall.Args))
+				}
+			}
+			if len(got) != 1 || got[0] != tt.want {
+				t.Errorf("tool calls = %q, want [%q]", got, tt.want)
+			}
+		})
+	}
+}
