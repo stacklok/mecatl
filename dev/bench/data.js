@@ -655090,9 +655090,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797030893335,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01f9a8ce997de554bd1b75c44931644a084f5fee",
+          "message": "feat(executor): run commands with the container's environment (#3242)\n\nForeground commands ran with a fixed environment (`HOME`, `PATH`,\n`TMPDIR`, `GOTMPDIR`), so tools outside the hardcoded `PATH` were not\nfound and image variables such as `JAVA_HOME` were dropped.\n\nRemove `commandEnv` from the supervisor: `runShell` now starts\n`/bin/sh -c` with the helper's own environment, and `serve` passes\n`os.Environ()` to the helper instead of an empty list. Mecatl sets no\n`PATH` and no `GOTMPDIR`; the workload image keeps `HOME=/workspace`\nand `TMPDIR=/tmp` in its `ENV` until the Pod spec provides them, and\nthe image-pin check expects that `ENV` line.\n\nThe supervisor tests assert that a command sees the helper's custom\n`PATH` and extra variables unchanged and gains nothing beyond what the\nshell exports. `executor:smoke` checks that a container variable and\nthe image `PATH` reach commands, and the native-execution guide\ndescribes the inherited environment.\n\nCloses: #3233",
+          "timestamp": "2026-12-13T16:43:17Z",
+          "tree_id": "409d84ab58bbc71c9afd88eb39db8ed3ea1349a1",
+          "url": "https://github.com/stacklok/mecatl/commit/01f9a8ce997de554bd1b75c44931644a084f5fee"
+        },
+        "date": 1797181023736,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 786.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3110,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32196,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2207,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1797181018109,
+  "lastUpdate": 1797181025045,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
