@@ -100,7 +100,7 @@ print(os.environ["MANIFEST"])
         workload = originals[paths[1]]
         assert " /mecatl-executor\n" in workload
         assert "USER 65532:65532" in workload
-        assert "ENV HOME=/workspace TMPDIR=/tmp GOTMPDIR=/tmp" in workload
+        assert "ENV HOME=/workspace TMPDIR=/tmp\n" in workload
         assert '\nENTRYPOINT ["/mecatl-executor", "serve"]\n' in workload
         assert "\nCMD " not in workload
         fixture_image = (root / "deploy/mecatl-execution-kind/fixture/derivative"

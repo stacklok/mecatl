@@ -15,5 +15,5 @@ COPY --from=build --chown=65532:65532 /out/mecatl-executor /mecatl-executor
 COPY --from=build --chown=65532:65532 /out/workspace /workspace
 USER 65532:65532
 WORKDIR /workspace
-ENV HOME=/workspace TMPDIR=/tmp GOTMPDIR=/tmp
+ENV HOME=/workspace TMPDIR=/tmp
 ENTRYPOINT ["/mecatl-executor", "serve"]
