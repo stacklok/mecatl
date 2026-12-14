@@ -504322,6 +504322,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797181034708,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f8e01b29f41d0eb0f5c2ff4b284a40cf9535ede",
+          "message": "chore(deps): update dependency hono to v5 (#3231)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-14T09:59:31+01:00",
+          "tree_id": "3b8c8966c70ee0595626507ed16a9bf77727e39c",
+          "url": "https://github.com/stacklok/mecatl/commit/2f8e01b29f41d0eb0f5c2ff4b284a40cf9535ede"
+        },
+        "date": 1797239481322,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13187,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -655752,6 +655791,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797239477099,
+  "lastUpdate": 1797239482212,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
