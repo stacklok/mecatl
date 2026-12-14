@@ -133,6 +133,12 @@ type GrantRequest struct {
 	// client_assertion, assertion, and actor_token; IssuedToken is the
 	// access_token of a success response, even a lost one.
 	ClientAssertion, Assertion, ActorToken, IssuedToken string
+	// SubjectToken is the request's subject_token: for the broker's ID-JAG
+	// exchange, the refresh token of the grant the exchange draws on, so a
+	// test can tell which grant a session used without reading the broker's
+	// private state. For a session open's exchange it is the access token
+	// converted.
+	SubjectToken string
 	// Operation is the operation_id of the call entry an ID-JAG exchange
 	// carries in authorization_details, empty when it carries none or a
 	// list entry.
@@ -262,7 +268,7 @@ func (f *FaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	form, _ := url.ParseQuery(string(body))
 	rec := GrantRequest{
 		Kind: f.kind(form), GrantType: form.Get("grant_type"), ClientAssertion: form.Get("client_assertion"), Assertion: form.Get("assertion"),
-		ActorToken: form.Get("actor_token"), Operation: entryOperation(form.Get("authorization_details")),
+		ActorToken: form.Get("actor_token"), SubjectToken: form.Get("subject_token"), Operation: entryOperation(form.Get("authorization_details")),
 		AuthorizationDetails: form.Get("authorization_details"), HasAuthorizationDetails: form.Has("authorization_details"),
 	}
 	q := f.pop(rec.Kind)

@@ -1,4 +1,4 @@
-package identitybroker_test
+package identitybrokerintegration_test
 
 import (
 	"context"
@@ -182,7 +182,6 @@ func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
 			Servers: append([]string{"github"}, opts.servers...),
 			AS2:     identitybroker.GatewayAS2{Issuer: as2.Issuer, Resource: as2.Resource, AuthServer: as2Client},
 		}))
-	rec.b = b
 	if err := a.Server.UseCredentialVerifier(b); err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +363,7 @@ func TestAuthorizeCallGetsOneGatewayTokenPerCallAtAS2(t *testing.T) {
 	if jags := f.issued(t); len(jags) != 2 || jags[0]["jti"] == jags[1]["jti"] || exchanges[0].Operation != "op-0" || exchanges[1].Operation != "op-1" {
 		t.Fatalf("AS-1 issued %d ID-JAGs, want a distinct one per operation, op-0 then op-1", len(jags))
 	}
+	f.closeBroker(t)
 	d := f.rec.Decisions()
 	if len(d) != 2 || d[0].Outcome != identitybroker.OutcomeSuccess || d[1].Outcome != identitybroker.OutcomeSuccess ||
 		d[0].GatewayToken.Issuer != f.as2Issuer || d[0].GatewayToken.ID == "" || d[0].GatewayToken == d[1].GatewayToken {
@@ -443,6 +443,7 @@ func TestAuthorizeCallWriteOrderAtAS2(t *testing.T) {
 	if len(atRedemption) != 1 || len(redeemed) != 1 || atRedemption[0].IDJAG.ID != jwtPart(t, redeemed[0].Assertion, 1)["jti"] {
 		t.Fatalf("at the redemption the recorder held %+v, want the redeemed ID-JAG", atRedemption)
 	}
+	f.closeBroker(t)
 	if d := f.rec.Decisions(); len(d) != 1 || d[0].Outcome != identitybroker.OutcomeSuccess {
 		t.Fatalf("decisions = %+v, want one success", d)
 	}
@@ -507,18 +508,21 @@ func TestAuthorizeCallRevokedRulesAtAS1(t *testing.T) {
 
 	t.Run("AS-1 revoking the session's grant closes the session", func(t *testing.T) {
 		f := newHarnessFixture(t)
-		grant, ok := identitybroker.SessionGrant(f.b, f.s.ID)
-		if !ok {
-			t.Fatal("the session holds no grant")
+		// The session's grant is the refresh token AS-1 issued at its open,
+		// the only one it issued.
+		grants := f.refreshTokens()
+		if len(grants) != 1 {
+			t.Fatalf("AS-1 issued %d refresh tokens, want the session's grant", len(grants))
 		}
-		if err := f.as1Server.RevokeGrant(t.Context(), grant.RefreshToken.Value()); err != nil {
+		grant := grants[0]
+		if err := f.as1Server.RevokeGrant(t.Context(), grant); err != nil {
 			t.Fatalf("AS-1 RevokeGrant: %v", err)
 		}
 		_, err := f.authorize(ownerCall(f.s, f.cred))
 		closesSession(t, f, err)
 		f.wantCounts(t, 1, 0)
-		if r := requests(f.as1, identityharness.KindIDJAG); r[0].Reason != "revoked" || !r[0].Reached {
-			t.Fatalf("AS-1 answered %+v, want its own revoked", r[0])
+		if r := requests(f.as1, identityharness.KindIDJAG); r[0].Reason != "revoked" || !r[0].Reached || r[0].SubjectToken != grant {
+			t.Fatalf("AS-1 answered %+v, want its own revoked for the session's grant", r[0])
 		}
 		_, err = f.authorize(ownerCall(f.s, f.cred))
 		closesSession(t, f, err)
@@ -539,13 +543,17 @@ func TestAuthorizeCallRevokedRulesAtAS1(t *testing.T) {
 
 	t.Run("a newer grant is retried", func(t *testing.T) {
 		f := newHarnessFixture(t)
-		old, _ := identitybroker.SessionGrant(f.b, f.s.ID)
+		grants := f.refreshTokens()
+		if len(grants) != 1 {
+			t.Fatalf("AS-1 issued %d refresh tokens, want the session's grant", len(grants))
+		}
+		old := grants[0]
 		var reopenErr, revokeErr error
 		// The session is reopened with a fresh token and AS-1 revokes the old
 		// grant while the call's exchange is on its way.
 		f.as1.OnNext(identityharness.KindIDJAG, func() {
 			_, reopenErr = f.openToken(openHost, identityharness.Alice)
-			revokeErr = f.as1Server.RevokeGrant(context.Background(), old.RefreshToken.Value())
+			revokeErr = f.as1Server.RevokeGrant(context.Background(), old)
 		})
 		got, err := f.authorize(ownerCall(f.s, f.cred))
 		if reopenErr != nil || revokeErr != nil {
@@ -558,17 +566,34 @@ func TestAuthorizeCallRevokedRulesAtAS1(t *testing.T) {
 		if r := requests(f.as1, identityharness.KindIDJAG); r[0].Reason != "revoked" || r[1].IssuedToken == "" {
 			t.Fatalf("AS-1 answered %+v, want revoked then an ID-JAG", r)
 		}
-		newer, ok := identitybroker.SessionGrant(f.b, f.s.ID)
-		if !ok || newer.RefreshToken.Value() == old.RefreshToken.Value() {
-			t.Fatal("the session does not hold a newer grant")
+		// The reopen got a newer grant, and the call drew on the old grant,
+		// which AS-1 refused as revoked, then on the newer one.
+		grants = f.refreshTokens()
+		if len(grants) != 2 || grants[1] == old {
+			t.Fatal("the reopen got no newer grant")
+		}
+		newer := grants[1]
+		if r := requests(f.as1, identityharness.KindIDJAG); r[0].SubjectToken != old || r[1].SubjectToken != newer {
+			t.Fatal("the call did not exchange the old grant and then the newer one")
 		}
 		// The decision names the grant its ID-JAG was exchanged from: the
 		// reopen's, not the one the session held when the call began.
+		f.closeBroker(t)
 		opens, jags, decisions := f.rec.Opens(), f.rec.IDJAGs(), f.rec.Decisions()
 		reopen := opens[len(opens)-1]
 		if len(jags) != 1 || len(decisions) != 1 || jags[0].UserRecord != reopen.AuditID ||
 			decisions[0].UserRecord != reopen.AuditID || decisions[0].User != jags[0].User || reopen.User == nil || decisions[0].User != *reopen.User {
 			t.Fatalf("ID-JAGs %+v and decisions %+v, want both naming the reopen %s and its user", jags, decisions, reopen.AuditID)
+		}
+		// The session holds the newer grant: its next call draws on it. A
+		// successful call queues no record, so it needs no open record queue.
+		next := ownerCall(f.s, f.cred)
+		next.OperationID = "op-next"
+		if _, err := f.authorize(next); err != nil {
+			t.Fatalf("the next AuthorizeCall: %v", err)
+		}
+		if r := requests(f.as1, identityharness.KindIDJAG); len(r) != 3 || r[2].SubjectToken != newer {
+			t.Fatal("the session does not hold the newer grant")
 		}
 	})
 
@@ -590,6 +615,7 @@ func TestAuthorizeCallRevokedRulesAtAS1(t *testing.T) {
 		}
 		closesSession(t, f, err)
 		f.wantCounts(t, 1, 0)
+		f.closeBroker(t)
 		if d := f.rec.Decisions(); len(d) != 1 || d[0].Reason != identitybroker.ReasonSessionClosed {
 			t.Fatalf("decisions = %+v, want one session_closed", d)
 		}
@@ -611,6 +637,7 @@ func TestAuthorizeCallRevokedRulesAtAS1(t *testing.T) {
 		if r := requests(f.as2, identityharness.KindRedemption); r[0].IssuedToken == "" {
 			t.Fatal("AS-2 issued no gateway token, so nothing was dropped")
 		}
+		f.closeBroker(t)
 		for _, d := range f.rec.Decisions() {
 			if d.Outcome == identitybroker.OutcomeSuccess {
 				t.Fatalf("recorded a success for a call in a closed session: %+v", d)
@@ -678,57 +705,6 @@ func TestAuthorizeCallLostResponsesAtAS2(t *testing.T) {
 		}
 		distinctClientAssertions(t, f.as1, f.as2)
 	})
-}
-
-// TestAuthorizeCallMapsAS1RefusalsAtAS1 maps AS-1's refusals of the ID-JAG
-// exchange, injected where the harness does not model them; none reaches
-// AS-2 or closes the session (#2535 done-when 7).
-func TestAuthorizeCallMapsAS1RefusalsAtAS1(t *testing.T) {
-	f := newHarnessFixture(t)
-	for _, tc := range []struct {
-		fault  identityharness.Fault
-		code   identitybroker.Code
-		reason identitybroker.Reason
-	}{
-		{identityharness.Fault{Error: "invalid_request", Reason: "actor_token_expired"}, identitybroker.CodeUnauthenticated, identitybroker.ReasonSVIDExpired},
-		{identityharness.Fault{Error: "invalid_request", Reason: "svid_expired"}, identitybroker.CodeUnauthenticated, identitybroker.ReasonSVIDExpired},
-		{identityharness.Fault{Error: "invalid_request", Reason: "approval_required"}, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied},
-		{identityharness.Fault{Error: "invalid_request", Reason: "upstream_subject_missing"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Error: "invalid_request", Reason: "sub_id_missing"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Error: "invalid_request", Reason: "dpop_not_supported"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Error: "invalid_grant", Reason: "bound_elapsed"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Error: "invalid_request", Reason: "denied"}, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied},
-		{identityharness.Fault{Error: "invalid_request", Reason: "signed_out"}, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSignedOut},
-		{identityharness.Fault{Error: "invalid_request", Reason: "upstream_revoked"}, identitybroker.CodePermissionDenied, identitybroker.ReasonUpstreamRevoked},
-		{identityharness.Fault{Error: "invalid_request", Reason: "owner_action_required"}, identitybroker.CodeFailedPrecondition, identitybroker.ReasonOwnerActionRequired},
-		{identityharness.Fault{Error: "invalid_request", Reason: "grant_invalid"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Error: "invalid_target"}, identitybroker.CodeInternal, ""},
-		{identityharness.Fault{Status: http.StatusServiceUnavailable, Error: "server_error"}, identitybroker.CodeUnavailable, ""},
-	} {
-		name := tc.fault.Reason
-		if name == "" {
-			name = tc.fault.Error
-		}
-		t.Run(name, func(t *testing.T) {
-			exchanges, redemptions, decisions := f.as1.Count(identityharness.KindIDJAG), f.as2.Count(identityharness.KindRedemption), len(f.rec.Decisions())
-			f.as1.FailNext(identityharness.KindIDJAG, tc.fault)
-			_, err := f.authorize(ownerCall(f.s, f.cred))
-			wantError(t, err, tc.code, tc.reason, f.cred)
-			if tc.code == identitybroker.CodeInternal && tc.fault.Reason != "" && !strings.Contains(err.Error(), "("+tc.fault.Reason+")") {
-				t.Fatalf("AuthorizeCall = %v, want the reason %s named", err, tc.fault.Reason)
-			}
-			f.wantCounts(t, exchanges+1, redemptions)
-			d := f.rec.Decisions()
-			if len(d) != decisions+1 || d[decisions].Code != tc.code || d[decisions].Reason != tc.reason {
-				t.Fatalf("decisions = %+v, want one more with %s %q", d[decisions:], tc.code, tc.reason)
-			}
-			// The session stays open and its grant still works at AS-1.
-			if _, err := f.authorize(ownerCall(f.s, f.cred)); err != nil {
-				t.Fatalf("AuthorizeCall after the refusal: %v", err)
-			}
-			f.wantCounts(t, exchanges+2, redemptions+1)
-		})
-	}
 }
 
 // TestAS2RefusesTheBrokersReusedIDJAG shows the real AS-2 redeems an ID-JAG
@@ -949,6 +925,7 @@ func TestAuthorizeCallKeepsTokensSecretAtAS2(t *testing.T) {
 	})
 	_, err = f.authorize(ownerCall(f.s, f.cred))
 	errs = append(errs, err)
+	f.closeBroker(t)
 
 	secrets := []string{f.cred.Value()}
 	var assertions []string

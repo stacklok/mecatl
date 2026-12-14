@@ -1,4 +1,4 @@
-package identitybroker_test
+package identitybrokerintegration_test
 
 import (
 	"bytes"
@@ -76,7 +76,7 @@ func TestAuditWalkReachesAScheduledRunsOwner(t *testing.T) {
 	renewal := f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
 	firstAfterRenewal := first("op-first-after")
 	afterRenewal := run("hostRun58", "inc_hbcdefghijklmnopqrstuvwxya")("op-after")
-	identitybroker.WaitRecords(f.b)
+	f.closeBroker(t)
 
 	lines := audit.bytes()
 	gateway := map[string]helperCall{}
@@ -161,7 +161,7 @@ func TestAuditWalkFromAScheduledRunsReport(t *testing.T) {
 	if err := report(after, "calendar"); err == nil {
 		t.Fatal("a report naming a server off the tool list passed")
 	}
-	identitybroker.WaitRecords(f.b)
+	f.closeBroker(t)
 	lines := audit.bytes()
 
 	for _, c := range []struct {
