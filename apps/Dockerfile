@@ -96,7 +96,7 @@ RUN rm -rf node_modules contracts/node_modules server/node_modules web/node_modu
 # ---------------------------------------------------------------------------
 # Multi-arch index digest of `latest` (linux/amd64 + linux/arm64); the digest is
 # what is pulled. Its Node major is checked against `engines` in CI, not here.
-FROM cgr.dev/chainguard/node:latest@sha256:dfb7a1e2b45044c6c52630bf9b706c6d1702c2babbb5702aa2c0092b51b7330a
+FROM cgr.dev/chainguard/node:latest@sha256:a07f4b39140d6747807c61cfd6e79edd13a05ca24052f49d07ab286a1e96761f
 
 # A fresh root-owned directory: the base image's /app is world-writable, which
 # would let the non-root server replace its own code. WORKDIR creates the
