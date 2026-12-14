@@ -161,6 +161,41 @@ func TestEffectiveModelSetterUpdatesApprovalIdentityOnly(t *testing.T) {
 	}
 }
 
+// TestEffectiveModelSetterSyncsOverridesOnSameModel proves a same-model update
+// replaces the explicit override fields rather than keeping the previous
+// session's, whether the incoming session inherits the default or resolves the
+// same model ID on another provider.
+func TestEffectiveModelSetterSyncsOverridesOnSameModel(t *testing.T) {
+	m := planAskModel(t, true)
+	(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "high",
+	})
+	// A server-default session resolving to the same model ID clears the overrides.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high"}) {
+		t.Fatal("same-model update that clears overrides should report changed=true")
+	}
+	if got := m.resolvedSessionModel; got.OverrideProviderID != "" || got.OverrideModelID != "" || got.OverrideReasoningEffort != "" {
+		t.Fatalf("overrides after a server-default same-model update = (%q,%q,%q), want empty",
+			got.OverrideProviderID, got.OverrideModelID, got.OverrideReasoningEffort)
+	}
+	// The same model ID on another provider replaces the whole identity.
+	(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "auto",
+	})
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "azure", ModelID: "gpt-5", ContextWindow: 1000,
+		OverrideProviderID: "azure", OverrideModelID: "gpt-5",
+	}) {
+		t.Fatal("cross-provider same-model update should report changed=true")
+	}
+	got := m.resolvedSessionModel
+	if got.ProviderID != "azure" || got.OverrideProviderID != "azure" || got.OverrideReasoningEffort != "" || got.ContextWindow != 1000 {
+		t.Fatalf("after cross-provider same-model update: %+v, want azure identity with replaced overrides", got)
+	}
+}
+
 func TestApprovalExpandOpensDetailsWithoutChangingModelExpandState(t *testing.T) {
 	m := approvalModel(t, pendingAsk{AskID: "diff", Tool: "Edit", Args: `{"path":"a","old_string":"a","new_string":"b"}`, offerAlways: true})
 	m.expandConversation = false

@@ -8181,10 +8181,14 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	default:
 		rm = s.resolveModelWindow(s.cfg.DefaultResolvedModel)
 	}
-	sel := storedProviderSelector(sess)
-	rm.OverrideProviderID = sel.ProviderID
-	rm.OverrideModelID = sel.ModelID
-	rm.OverrideReasoningEffort = sel.ReasoningEffort
+	// An agent-bound session's model and effort belong to its agent definition,
+	// not to an explicit per-session override, so the override fields stay empty.
+	if sess.AgentDefinitionName == "" {
+		sel := storedProviderSelector(sess)
+		rm.OverrideProviderID = sel.ProviderID
+		rm.OverrideModelID = sel.ModelID
+		rm.OverrideReasoningEffort = sel.ReasoningEffort
+	}
 	return rm
 }
 

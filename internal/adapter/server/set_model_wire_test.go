@@ -263,6 +263,17 @@ func TestSetModelAgentBoundIsInvalidArgumentOnBothTransports(t *testing.T) {
 	}
 	built := len(probe.built())
 
+	// The agent definition owns an agent-bound session's model and effort, so
+	// GetSession reports it as the resolved model and leaves override_* empty.
+	snap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(agent-bound): %v", err)
+	}
+	if rm := snap.GetSession().GetResolvedModel(); rm.GetModelId() != "def-model" ||
+		rm.GetOverrideProviderId() != "" || rm.GetOverrideModelId() != "" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("agent-bound resolved_model = %v, want def-model with empty override_* fields", rm)
+	}
+
 	_, grpcErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ModelId: strp("gpt-5-mini")})
 	if status.Code(grpcErr) != codes.InvalidArgument {
 		t.Fatalf("gRPC SetModel on an agent-bound session = %v, want InvalidArgument", grpcErr)

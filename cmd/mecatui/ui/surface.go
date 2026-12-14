@@ -176,11 +176,14 @@ func (m *Model) closeModal() {
 }
 
 // setResolvedSessionModel applies server-authoritative model information. A model-ID
-// change replaces the complete identity and updates an open plan review; a
-// same-model update raises the known context window and refreshes effort fields
-// when the incoming update carries a concrete model identity.
+// or provider change replaces the complete identity and updates an open plan
+// review; a same-model update raises the known context window and refreshes the
+// effort and explicit-override fields when the incoming update carries a concrete
+// model identity.
 func (m *Model) setResolvedSessionModel(resolved client.ResolvedModel) (changed bool) {
-	if resolved.ModelID != "" && resolved.ModelID != m.resolvedSessionModel.ModelID {
+	prev := m.resolvedSessionModel
+	if resolved.ModelID != "" &&
+		(resolved.ModelID != prev.ModelID || (resolved.ProviderID != "" && resolved.ProviderID != prev.ProviderID)) {
 		m.resolvedSessionModel = resolved
 		if s := approvalSurfaceFor(m); s != nil && isPlanAsk(s.ask.Tool) {
 			s.modelID = resolved.ModelID
@@ -192,10 +195,16 @@ func (m *Model) setResolvedSessionModel(resolved client.ResolvedModel) (changed 
 		changed = true
 	}
 	if resolved.ModelID != "" &&
-		(resolved.ReasoningEffort != m.resolvedSessionModel.ReasoningEffort ||
-			resolved.RequestedReasoningEffort != m.resolvedSessionModel.RequestedReasoningEffort) {
+		(resolved.ReasoningEffort != prev.ReasoningEffort ||
+			resolved.RequestedReasoningEffort != prev.RequestedReasoningEffort ||
+			resolved.OverrideProviderID != prev.OverrideProviderID ||
+			resolved.OverrideModelID != prev.OverrideModelID ||
+			resolved.OverrideReasoningEffort != prev.OverrideReasoningEffort) {
 		m.resolvedSessionModel.ReasoningEffort = resolved.ReasoningEffort
 		m.resolvedSessionModel.RequestedReasoningEffort = resolved.RequestedReasoningEffort
+		m.resolvedSessionModel.OverrideProviderID = resolved.OverrideProviderID
+		m.resolvedSessionModel.OverrideModelID = resolved.OverrideModelID
+		m.resolvedSessionModel.OverrideReasoningEffort = resolved.OverrideReasoningEffort
 		changed = true
 	}
 	return changed

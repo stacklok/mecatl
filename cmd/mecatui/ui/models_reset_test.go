@@ -321,6 +321,23 @@ func TestEffortDefaultAgentBoundRefusalOnOlderServerClearsWithoutFork(t *testing
 	}
 }
 
+// TestEffortSelectionOmitsAgentDefinitionModel proves an effort pick on an
+// agent-bound session, whose server-reported override_* fields are empty because
+// the agent definition owns its model, names no provider or model. The /effort
+// fallback therefore cannot persist the agent's model into models.yaml.
+func TestEffortSelectionOmitsAgentDefinitionModel(t *testing.T) {
+	caps := inPlaceCaps()
+	caps.SessionModelReset = true
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, caps, client.ModelSelection{})
+	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "def-model", ReasoningEffort: "high", RequestedReasoningEffort: "auto"}
+
+	got := m.effortSelection("high")
+	want := client.ModelSelection{ReasoningEffort: "high"}
+	if got != want {
+		t.Fatalf("effortSelection = %+v, want %+v (no agent definition model)", got, want)
+	}
+}
+
 // TestEffortSelectionFollowsSessionProviderOnMismatch proves an effort-only pick
 // names the model the session runs when the launch-time pick is on another
 // provider (a resumed session), so it can still switch in place, and keeps the
