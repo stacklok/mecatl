@@ -147,7 +147,32 @@ func TestRequestAuditorIsCalledOncePerRequest(t *testing.T) {
 	if id := admittedGRPCAuditID(t, auth); id != "rec_counted" {
 		t.Fatalf("gRPC handler saw audit ID %q, want rec_counted", id)
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.request != 2 {
 		t.Fatalf("APIRequest called %d times for 2 requests", a.request)
+	}
+}
+
+// TestStreamInterceptorCarriesTheAuditID pins the stream path of the request
+// auditor: with an auditor the handler's stream context carries the ID the
+// auditor returned, and with none it carries no ID.
+func TestStreamInterceptorCarriesTheAuditID(t *testing.T) {
+	a := &countingAuditor{}
+	audited := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static", Audit: a})
+	ctx, err := callStream(audited, "static")
+	if err != nil {
+		t.Fatalf("audited stream: %v", err)
+	}
+	if id := server.AuditRequestID(ctx); id != "rec_counted" {
+		t.Fatalf("audited stream saw audit ID %q, want rec_counted", id)
+	}
+	unaudited := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static"})
+	ctx, err = callStream(unaudited, "static")
+	if err != nil {
+		t.Fatalf("unaudited stream: %v", err)
+	}
+	if id := server.AuditRequestID(ctx); id != "" {
+		t.Fatalf("unaudited stream saw audit ID %q, want none", id)
 	}
 }

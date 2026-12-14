@@ -533,8 +533,9 @@ type Config struct {
 	// existing caller-selected ID, and the store must implement port.SessionCreator
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
-	// Audit, when non-nil and OwnershipEnforced is on, records each check
-	// that an API request's caller owns a host session as an audit event.
+	// Audit, when non-nil, records two things. With OwnershipEnforced on, it
+	// records each check that an API request's caller owns a host session.
+	// It records each session deletion whether or not OwnershipEnforced is on.
 	// Checks made for the harness's own work are not recorded. Nil means
 	// auditing is off; a non-nil value must be callable.
 	Audit SessionAuditor

@@ -40,7 +40,9 @@ type SessionAuditor interface {
 // RequestAuditor records each API request the edge admits or refuses. It is
 // called by the Authenticator only, never by the Service.
 type RequestAuditor interface {
-	// APIRequest records req and returns the record's audit ID.
+	// APIRequest records req and returns the record's audit ID. An empty ID
+	// means no record was written: the handler's context then carries no audit
+	// request ID, as for a request the recorder skipped.
 	APIRequest(req AuditRequest) string
 }
 
