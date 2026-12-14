@@ -456810,6 +456810,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797272224413,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9472c908aec7f0b7007b42f72450f671fb9b027a",
+          "message": "fix(skills): follow top-level symlinks for user and explicit skill tiers (#3260)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-14T11:18:40-08:00",
+          "tree_id": "6da7999f1a99cf9a8e10a9cd7f3887f16887ac97",
+          "url": "https://github.com/stacklok/mecatl/commit/9472c908aec7f0b7007b42f72450f671fb9b027a"
+        },
+        "date": 1797276656622,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -658273,6 +658307,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797276652242,
+  "lastUpdate": 1797276657723,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
