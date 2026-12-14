@@ -40,7 +40,7 @@ const (
 
 // closure entry kinds.
 const (
-	kindRepo     = "repo"     // a package of the root module, by path relative to its root
+	kindRepo     = "repo"     // a package of a module of this repository, by path relative to the repository
 	kindContract = "contract" // a package under contracts/ of the root module
 	kindModule   = "module"   // a third-party module path
 )
@@ -82,26 +82,21 @@ func compareClosure(allowed, reached []closureEntry) (added, stale []closureEntr
 // allowlist entry. ok is false for the server itself and for engine packages: the
 // engine module is bounded by its own layering test.
 func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok bool) {
-	switch modulePath {
-	case serverClosureEngine:
+	if modulePath == serverClosureEngine || importPath == serverClosurePackage {
 		return closureEntry{}, false
-	case serverClosureRoot:
-		if importPath == serverClosurePackage {
-			return closureEntry{}, false
-		}
-		rel := strings.TrimPrefix(importPath, serverClosureRoot+"/")
-		if strings.HasPrefix(rel, "contracts/") {
-			return closureEntry{kind: kindContract, name: rel}, true
-		}
-		return closureEntry{kind: kindRepo, name: rel}, true
-	default:
-		if strings.HasPrefix(modulePath, serverClosureRoot+"/") {
-			// Another module of this repository (go.work): it counts like a root
-			// package, so reaching one fails the test instead of only being logged.
-			return closureEntry{kind: kindRepo, name: modulePath}, true
-		}
+	}
+	// A package of the root module, or of another module of this repository
+	// (go.work), is listed by its path relative to the repository: another
+	// module's packages count like root packages, one by one, so reaching a new
+	// one fails the test instead of hiding behind its module's line.
+	if modulePath != serverClosureRoot && !strings.HasPrefix(modulePath, serverClosureRoot+"/") {
 		return closureEntry{kind: kindModule, name: modulePath}, true
 	}
+	rel := strings.TrimPrefix(importPath, serverClosureRoot+"/")
+	if strings.HasPrefix(rel, "contracts/") {
+		return closureEntry{kind: kindContract, name: rel}, true
+	}
+	return closureEntry{kind: kindRepo, name: rel}, true
 }
 
 // parseClosureLine parses one allowlist line. isEntry is false for blank lines and
@@ -348,8 +343,10 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
 		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
-		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: serverClosureRoot + "/adapters"}, true},
-		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: serverClosureRoot + "/provider/openai"}, true},
+		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: "adapters/x"}, true},
+		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: "provider/openai"}, true},
+		{serverClosureRoot + "/identitybroker", serverClosureRoot + "/identitybroker/contract", closureEntry{kind: kindRepo, name: "identitybroker/contract"}, true},
+		{serverClosureRoot + "/contracts/gen/go/mecatl/driver", serverClosureRoot + "/contracts/gen/go/mecatl/driver", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/driver"}, true},
 		{"github.com/stacklok/mecatlx", "github.com/stacklok/mecatlx/p", closureEntry{kind: kindModule, name: "github.com/stacklok/mecatlx"}, true},
 		{"github.com/stacklok/toolhive", "github.com/stacklok/toolhive/pkg/auth", closureEntry{kind: kindModule, name: "github.com/stacklok/toolhive"}, true},
 	}

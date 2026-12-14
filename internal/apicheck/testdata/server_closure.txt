@@ -1,4 +1,5 @@
-repo     github.com/stacklok/mecatl/identitybroker  # its own module now; #3192 narrows it to the contract
+repo     identitybroker  # its own module; #3192 narrows the server to the contract
+repo     identitybroker/contract
 repo     internal/adapter/childstore
 repo     internal/adapter/credentialstore
 repo     internal/adapter/mcp  # #3191
