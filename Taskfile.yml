@@ -817,6 +817,14 @@ tasks:
       - cd engine && GOWORK=off go build ./...
       - cd engine && GOWORK=off go test ./...
 
+  test:identitybroker-standalone:
+    desc: |
+      Prove the identity broker module builds + tests with NO workspace
+      (GOWORK=off): it, tests included, never reaches the root module or engine.
+    cmds:
+      - cd identitybroker && GOWORK=off go build ./...
+      - cd identitybroker && GOWORK=off go test ./...
+
   test:provider-standalone:
     desc: |
       Prove the opt-in provider/ submodules build + test with NO workspace
@@ -1366,8 +1374,8 @@ tasks:
       govulncheck has no native allowlist, so the JSON stream is filtered through
       .github/scripts/govulncheck-gate.go (a `go run` filter — no jq/external
       tool): it fails on any NEW reachable vuln or EXPIRED allowlist entry while
-      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT module
-      temporarily allowlists GO-2026-6810/6812/6813 (go-jose/v3 via
+      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT and
+      identity broker modules temporarily allowlist GO-2026-6810/6812/6813 (go-jose/v3 via
       toolhive/pkg/authserver -> ory/fosite@v0.49.0, mitigated by ToolHive's
       fositejose guards; see .github/workflows/ci.yml) until 2027-01-10; the
       ENGINE and library modules are STRICT (no allowlist). `pipefail` + the
@@ -1385,6 +1393,8 @@ tasks:
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
+      - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0

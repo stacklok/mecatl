@@ -1242,6 +1242,8 @@ linters:
             - github.com/stacklok/mecatl/identitybroker/testutil/identityharness$
             - github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser$
           deny:
+            - pkg: github.com/stacklok/mecatl/identitybroker
+              desc: 'the harness is an independent stand-in; it never imports the code under test'
             - pkg: github.com/stacklok/mecatl/internal
               desc: 'the harness is an independent stand-in; it never imports the code under test'
         # The shared test browser approves consent pages for the identity
