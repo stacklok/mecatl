@@ -1548,6 +1548,11 @@ type Service struct {
 	// one-time idempotent signal.
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
+	// drainCtx ends when Drain arms, stopping run entries' executor waits.
+	drainCtx    context.Context
+	drainCancel context.CancelFunc
+	// executorWait overrides runWaitDeadline in tests.
+	executorWait time.Duration
 
 	// detachedControlMu closes acknowledgement-only resumed-run admission before
 	// Close waits for detachedControlWG. Every accepted relay adds itself while
@@ -1961,10 +1966,13 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, fmt.Errorf("server: initialize cleanup token signer: %w", err)
 	}
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	drainCtx, drainCancel := context.WithCancel(context.Background())
 	svc := &Service{
 		cfg:                      cfg,
 		placementBinder:          placementBinder,
 		shutdownCtx:              shutdownCtx,
+		drainCtx:                 drainCtx,
+		drainCancel:              drainCancel,
 		attachedPlacements:       make(map[session.EnvironmentRef]*servicePlacementAttachment),
 		shutdownCancel:           shutdownCancel,
 		runs:                     make(map[session.SessionID]*runState),
@@ -4258,6 +4266,9 @@ func (s *Service) Drain() {
 	// after the drain gate wins.
 	s.mu.Lock()
 	s.draining.Store(true)
+	if s.drainCancel != nil {
+		s.drainCancel()
+	}
 	type provisionalRun struct {
 		id session.SessionID
 		st *runState
@@ -6160,10 +6171,19 @@ func (s *Service) StartScheduledRunContent(ctx context.Context, id session.Sessi
 // FinishRun, exactly as for StartRunContent. Eligibility is derived exclusively from the
 // persisted typed terminal metadata and is consumed only after every fallible setup step
 // has succeeded and the recovered idle snapshot has been saved.
-//
-//nolint:gocyclo // Retry entry keeps preflight, lease, adopted-snapshot gates, and launch in one ordered transaction.
 func (s *Service) RetryFailedRun(ctx context.Context, id session.SessionID) (*agent.Run, error) {
 	generation := s.captureRunEntryGeneration(id)
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		return s.retryFailedRun(ctx, id, generation)
+	})
+}
+
+//nolint:gocyclo // Retry entry keeps preflight, lease, adopted-snapshot gates, and launch in one ordered transaction.
+func (s *Service) retryFailedRun(
+	ctx context.Context,
+	id session.SessionID,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
 	if s.draining.Load() {
 		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
 	}
@@ -6352,9 +6372,21 @@ func (s *Service) startRunContent(ctx context.Context, id session.SessionID, tex
 	// purpose authorization, and terminal-state recovery. When enabled, the
 	// preflight above keeps foreign callers out of this owner-correlated lock; this
 	// reload prevents the preflight from becoming a durable grant.
-	unlock := s.runEntryMu.lock(id)
-	defer unlock()
-	return s.startRunContentLocked(ctx, id, text, parts, purpose, generation, canPresentAuthorization, serverOwnedPlanContinuation)
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		unlock := s.runEntryMu.lock(id)
+		defer unlock()
+		return s.startRunContentLocked(
+			ctx,
+			id,
+			text,
+			parts,
+			purpose,
+			generation,
+			canPresentAuthorization,
+			serverOwnedPlanContinuation,
+			nil,
+		)
+	})
 }
 
 // deregisterTerminalRunForEntry removes an old terminal run only after ruling
@@ -6396,7 +6428,17 @@ func (s *Service) deregisterTerminalRunForEntry(id session.SessionID, sess *sess
 // prevents a competing prompt from taking the continuation's place.
 //
 //nolint:gocyclo // Run-entry repair, lease, engine resolve, and launch share one ordered transaction.
-func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionID, text string, parts []session.Content, purpose runPurpose, generation runEntryGeneration, canPresentAuthorization, serverOwnedPlanContinuation bool) (*agent.Run, error) {
+func (s *Service) startRunContentLocked(
+	ctx context.Context,
+	id session.SessionID,
+	text string,
+	parts []session.Content,
+	purpose runPurpose,
+	generation runEntryGeneration,
+	canPresentAuthorization bool,
+	serverOwnedPlanContinuation bool,
+	admitAdopted func(*session.Session) error,
+) (*agent.Run, error) {
 	if err := s.validateRunEntryGeneration(id, generation); err != nil {
 		return nil, err
 	}
@@ -6464,6 +6506,11 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	ctx = admissionCtx
 	if sess, err = s.adoptLeasedSession(ctx, id, st, sess); err != nil {
 		return nil, err
+	}
+	if admitAdopted != nil {
+		if err := admitAdopted(sess); err != nil {
+			return nil, err
+		}
 	}
 	// Repeat the entry gates against the adopted aggregate before recovery can
 	// mutate or persist it.
@@ -6576,6 +6623,11 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
 	runOwner := newRunOwner(ctx, sess, purpose)
+	// Acquire first: an entry re-entered after ErrExecutorReplacing lists once.
+	env, err = s.acquireExecution(ctx, st, sess, runID, env)
+	if err != nil {
+		return nil, err
+	}
 	// A scheduled run lists its gateway tools as this run, before the model's
 	// first turn, and runs on the engine rebuilt over them.
 	if rebuilt, err := s.prepareScheduledRunCatalogue(ctx, sess, runID, runOwner); err != nil {
@@ -6584,10 +6636,6 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 		engine = rebuilt
 	}
 	sess.BeginRunFor(runID, runOwner)
-	env, err = s.acquireExecution(ctx, st, sess, runID, env)
-	if err != nil {
-		return nil, err
-	}
 	if !leaseHeld() {
 		return nil, fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
@@ -6790,8 +6838,28 @@ func (s *Service) validatePersistedRunAsk(sess *session.Session, expectedRunID s
 	return s.validatePersistedWorkspace(sess)
 }
 
+func (s *Service) resolvePersistedRunAsk(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	resolution agent.ApprovalResolution,
+	scoped bool,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (RunAskAcknowledgement, error) {
+		return s.resolvePersistedRunAskOnce(ctx, id, expectedRunID, resolution, scoped, generation)
+	})
+}
+
 //nolint:gocyclo // restart resolution keeps validation, admission, context transfer, and exact-once relay together.
-func (s *Service) resolvePersistedRunAsk(ctx context.Context, id session.SessionID, expectedRunID string, resolution agent.ApprovalResolution, scoped bool, generation runEntryGeneration) (RunAskAcknowledgement, error) {
+func (s *Service) resolvePersistedRunAskOnce(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	resolution agent.ApprovalResolution,
+	scoped bool,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
 	resumeUnlock := s.resumeMu.lock(id)
 	defer resumeUnlock()
 	entryUnlock := s.runEntryMu.lock(id)
@@ -8544,9 +8612,26 @@ func (s *Service) validateAwaitingResume(sess *session.Session, resolution agent
 // mirrors rehydrateSession's loser-teardown/MaxSessionEngines guard via
 // engineAndEnvironmentFor; the resumed run is registered into s.runs like any other so
 // a concurrent Cancel/Approve reaches it and FinishRun cleans it up.
-//
+func (s *Service) resumeFromAwaiting(
+	ctx context.Context,
+	id session.SessionID,
+	resolution agent.ApprovalResolution,
+	expectedRunID string,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		return s.resumeFromAwaitingOnce(ctx, id, resolution, expectedRunID, generation)
+	})
+}
+
 //nolint:gocyclo // Approval resume keeps generation, lock ordering, lease, and exact-once launch in one transaction.
-func (s *Service) resumeFromAwaiting(ctx context.Context, id session.SessionID, resolution agent.ApprovalResolution, expectedRunID string, generation runEntryGeneration) (*agent.Run, error) {
+func (s *Service) resumeFromAwaitingOnce(
+	ctx context.Context,
+	id session.SessionID,
+	resolution agent.ApprovalResolution,
+	expectedRunID string,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
 	if s.draining.Load() {
 		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
 	}

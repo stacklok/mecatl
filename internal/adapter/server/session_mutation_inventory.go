@@ -64,7 +64,7 @@ var sessionMutationInventory = map[string]SessionMutationEntry{
 	"reopenLoadedSession":                   {SessionMutationLeaseProven, "all callers hold the target session mutation lease before terminal recovery"},
 	"prepareFailedStepRetry":                {SessionMutationLeaseProven, "retry entry already holds the durable session lease before preparation save"},
 	"startRunContent":                       {SessionMutationLeaseOwned, "run-entry owns runEntryMu then acquires the durable session lease before repair and drive"},
-	"RetryFailedRun":                        {SessionMutationLeaseOwned, "retry entry owns runEntryMu then acquires the same durable session lease"},
+	"retryFailedRun":                        {SessionMutationLeaseOwned, "retry entry owns runEntryMu then acquires the same durable session lease"},
 	"GracefulDrain":                         {SessionMutationLeaseProven, "shutdown persists only joined runs while their previously acquired session lease remains valid"},
 	"Persist":                               {SessionMutationLeaseProven, "relay persistence is admitted only while the registered run's held lease remains valid"},
 	"saveSession":                           {SessionMutationLeaseProven, "single pre-backend snapshot-save gate revalidates the current process-local mutation capability"},

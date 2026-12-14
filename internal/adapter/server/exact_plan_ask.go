@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -119,9 +120,28 @@ func (s *Service) validatePersistedPlanAsk(sess *session.Session, expectedRunID,
 
 // resolvePersistedPlanAsk rechecks authority after acquiring the distributed
 // lease. Its request context ends at acceptance; both relays are server-owned.
-//
+func (s *Service) resolvePersistedPlanAsk(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	askID string,
+	verdict session.ApprovalVerdict,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (RunAskAcknowledgement, error) {
+		return s.resolvePersistedPlanAskOnce(ctx, id, expectedRunID, askID, verdict, generation)
+	})
+}
+
 //nolint:gocyclo // Lease, provenance, admission, and relay gates form one ordered transaction.
-func (s *Service) resolvePersistedPlanAsk(ctx context.Context, id session.SessionID, expectedRunID, askID string, verdict session.ApprovalVerdict, generation runEntryGeneration) (RunAskAcknowledgement, error) {
+func (s *Service) resolvePersistedPlanAskOnce(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	askID string,
+	verdict session.ApprovalVerdict,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
 	resumeUnlock := s.resumeMu.lock(id)
 	defer resumeUnlock()
 	entryUnlock := s.runEntryMu.lock(id)
@@ -288,7 +308,8 @@ func (s *Service) finishExactPlanRun(ctx context.Context, id session.SessionID, 
 	// The reservation was counted before verdict acceptance. Pass both that
 	// ownership and the still-held run-entry lock to the detached worker. A
 	// competing prompt stays behind this exact continuation even after the old
-	// stream has closed; Close joins the worker through detachedControlWG.
+	// stream has closed, unless the continuation releases the lock to wait for
+	// its executor; Close joins the worker through detachedControlWG.
 	go s.startExactPlanContinuation(id, continuation, entryUnlock)
 	return true
 }
@@ -297,7 +318,29 @@ func (s *Service) startExactPlanContinuation(id session.SessionID, continuation 
 	unlockOnce := sync.OnceFunc(entryUnlock)
 	defer continuation.release(s)
 	defer unlockOnce()
-	proceed, err := s.startRunContentLocked(continuation.ctx, id, agent.PlanApprovedProceedText, nil, runPurposeChat, continuation.generation, false, false)
+	ctx, relock := continuation.ctx, false
+	proceed, err := reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		if relock {
+			unlock := s.runEntryMu.lock(id)
+			defer unlock()
+		}
+		run, err := s.startRunContentLocked(
+			ctx,
+			id,
+			agent.PlanApprovedProceedText,
+			nil,
+			runPurposeChat,
+			continuation.generation,
+			false,
+			false,
+			continuation.current,
+		)
+		if errors.Is(err, ErrExecutorReplacing) {
+			unlockOnce()
+			relock = true
+		}
+		return run, err
+	})
 	if err != nil {
 		s.recordPlanContinuationFailure(continuation.ctx, id, continuation)
 		// Admission errors may contain provider or user content. Keep the durable
@@ -307,6 +350,15 @@ func (s *Service) startExactPlanContinuation(id session.SessionID, continuation 
 	}
 	unlockOnce()
 	s.relayDetachedControlRun(continuation.ctx, id, proceed)
+}
+
+// current refuses a session that a run or plan mode superseded during the
+// executor wait.
+func (c *planContinuation) current(sess *session.Session) error {
+	if sess.RunID() != c.planRunID || sess.Mode == session.ModePlan {
+		return fmt.Errorf("%w: the plan continuation was superseded", ErrFailedPrecondition)
+	}
+	return nil
 }
 
 func (s *Service) recordPlanContinuationFailure(ctx context.Context, id session.SessionID, continuation *planContinuation) {

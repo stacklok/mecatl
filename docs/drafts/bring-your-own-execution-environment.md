@@ -206,7 +206,7 @@ An outdated environment:
 ```
 
 - **Triggers**, whichever comes first:
-  - `AcquireRun` on an outdated environment: the provider admits the replacement itself and answers a retryable `NotReady`.
+  - `AcquireRun` on an outdated environment: the provider admits the replacement itself and answers `executor_replacing`.
   - The reconciler finds it idle (no run claim, fence `Healthy`). A concurrency cap stops it replacing every environment at once after an upgrade.
 - **Admission:** the existing idle rule. Reuses the `ReplaceExecutor` phases unchanged; they never touch the PVC and any UID mismatch fences.
 - **Operation ID:** derived from the old Pod UID, so it is deterministic across replicas and retries and distinct per replacement. (`reconcilerOperationID`, `controller_reclaim.go:15`, keys on the environment UID, which would repeat across replacements.)
@@ -214,28 +214,36 @@ An outdated environment:
 - The administrator `ReplaceExecutor` RPC keeps working.
 - Deadline and cap values are implementation details.
 
-### Waiting instead of failing
+##### Waiting instead of failing
 
 ```
- mecak8s (placement)        provider                       Kubernetes
-    │  AcquireRun              │                                │
-    │─────────────────────────►│ outdated and idle: admit       │
-    │◄── NotReady (retryable) ─│── delete old Pod (30s grace) ─►│
-    │                          │                                │
-    │  AcquireRun (polling)    │                                │
-    │─────────────────────────►│◄──────────── old Pod gone ─────│
-    │◄── NotReady (retryable) ─│── create Pod, new executor ───►│
-    │          ...             │                                │
-    │                          │◄──────────── new Pod ready ────│
-    │  AcquireRun              │ epoch+1                        │
-    │─────────────────────────►│                                │
-    │◄── run claim granted ────│                                │
+ mecak8s server             placement        provider               Kubernetes
+    │ prompt, under the        │                │                       │
+    │ session lock             │                │                       │
+    │── AcquireRun ───────────►│───────────────►│ outdated, idle: admit │
+    │◄─ ErrExecutorReplacing ──│◄─ executor_ ───│── delete old Pod ────►│
+    │                          │   replacing    │                       │
+    │ undo admission,          │                │                       │
+    │ release the lock         │                │                       │
+    │── AwaitExecutor ────────►│── Attach ─────►│                       │
+    │                          │◄─ executor_ ───│── create new Pod ────►│
+    │          ...             │   replacing    │                       │
+    │                          │── Attach ─────►│◄──── new Pod ready ───│
+    │◄─ ready ─────────────────│◄─ attached ────│ epoch+1               │
+    │                          │                │                       │
+    │ re-enter the prompt from │                │                       │
+    │ the top, same inputs     │                │                       │
+    │── AcquireRun ───────────►│───────────────►│                       │
+    │◄─ run claim granted ─────│◄───────────────│                       │
 ```
 
-- `placement` polls `AcquireRun` with a deadline on retryable `NotReady`, like `waitForBinding` does for attach (`placement/provider.go:421`). Today `AcquireRun` calls once (`placement/provider.go:282`).
+- Only `executor_replacing` means "wait". Any other `NotReady` (provider unready, allocation conflict) fails fast, as before.
+- `placement` makes a single `AcquireRun` or `Reattach` call and maps the code to `ErrExecutorReplacing`, which wraps `ErrPlacementUnavailable`.
+- The server waits outside the session lock, so other calls on the session aren't blocked. It undoes the admission, polls `AwaitExecutor` (100ms to 2s backoff), then re-runs the entry: a prompt or schedule, `RetryFailedRun`, an ask or plan-ask answer, or resume. The wait ends after 3 minutes, on caller cancellation, or on drain.
+- Calls that need the executor but don't start a run fail fast with `ErrExecutorReplacing`.
 - The deadline must cover 30s termination grace, scheduling, volume reattach, and the first executor image pull on the node.
 
-### Version guard
+# Version guard
 
 - The provider labels each executor Pod with its release version.
 - A replica refuses to replace a Pod labelled with a newer version than its own. This blocks downgrades by stale replicas.
@@ -257,7 +265,7 @@ An outdated environment:
 ## Not doing
 
 - Kubernetes version check: no chart `kubeVersion`, no startup check, no documented minimum. We expect to require 1.37 soon. Without image-volume support, Pod creation or validation fails closed anyway.
-- Wire API change, and so no [wire API compatibility assessment](../architecture/api-surface.md#wire-api-compatibility): the executor and provider RPCs and their status codes are unchanged, and `AcquireRun` already answers `NotReady`.
+- [Wire API compatibility assessment](../architecture/api-surface.md#wire-api-compatibility). The provider RPCs are unchanged, but `executor_replacing` is a new error code: an older `mecak8s` decodes it as a non-retryable internal error and fails the turn, as it already did for `NotReady`.
 - ADR.
 - CRI-O node verification: CRI-O support rests on source reading and CRI conformance (see [Why `noexec` doesn't block this](#why-noexec-doesnt-block-this)), not a run on a real node.
 - Sidecar running the executor: it can't start processes in another container's rootfs.

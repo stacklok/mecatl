@@ -192,3 +192,9 @@ func WatchTerminalForTest(gapped bool, recorded error) error {
 // UnsignedCredentialForTest returns an unsigned JWT naming subject: a
 // credential the holder accepts as naming that agent, which no broker issued.
 var UnsignedCredentialForTest = unsignedTestCredential
+
+// SetExecutorWaitForTest overrides how long a run entry waits for executor
+// replacement. Call it before the service handles requests.
+func (s *Service) SetExecutorWaitForTest(d time.Duration) {
+	s.executorWait = d
+}
