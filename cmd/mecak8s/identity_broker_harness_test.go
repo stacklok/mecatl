@@ -928,9 +928,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	}
 	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl"), calendar: calendar}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
-	as1HTTP := a.HTTPClient()
-	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
-	as1HTTP.Transport = faults
+	as1HTTP, faults := a.GrantHTTPClient()
 	t.Setenv(gatewayClientSecretEnv, "construction-only-secret")
 	settings := filepath.Join(t.TempDir(), "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(t.TempDir(), "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))

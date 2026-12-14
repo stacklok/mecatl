@@ -19,8 +19,11 @@ import (
 	"github.com/stacklok/mecatl/identitybroker/lineage"
 )
 
-// The helpers here are copies of the broker module's test helpers of the
-// same names, which the broker's own tests keep using.
+// Most helpers here are copies of the broker module's test helpers of the
+// same names, which the broker's own tests keep using. decisionRecorder is
+// not: unlike the broker's, it does not wait for queued records, so a test
+// reads them after closeBroker. cloneOpen, closeBroker, refreshTokens and
+// testClockSkew are this package's own.
 
 var (
 	testWorkload = identitybroker.Workload{Name: "system:serviceaccount:mecatl:mecak8s"}

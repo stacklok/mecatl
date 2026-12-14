@@ -75,9 +75,7 @@ func buildWithRealAS1(t *testing.T, trustAS1 bool, gateways []identitybroker.Gat
 	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, as1servertest.IssueIDJAGs(brokerconfigtest.TrustDomain, as2TestIssuer, as2TestIssuer+"/mcp"))
 	access := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
-	as1HTTP := a.HTTPClient()
-	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
-	as1HTTP.Transport = faults
+	as1HTTP, faults := a.GrantHTTPClient()
 	cfg := Config{
 		UseMock: true, NoSoul: true, NoShell: true,
 		IdentityBroker: true, MCPAuthority: protectedBrokerAuthority(),

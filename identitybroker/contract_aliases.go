@@ -7,6 +7,10 @@ import "github.com/stacklok/mecatl/identitybroker/contract"
 // broker. The declarations below keep every name
 // it exports, except IsToken, resolving here: types and constants are
 // aliases, and functions forward.
+//
+// They are a bridge for the move, not the long-term surface: they give every
+// contract name a second spelling. #3192 points callers at package contract;
+// before the module's first tag, remove them or record why they stay.
 
 type (
 	// AgentRef is contract.AgentRef.

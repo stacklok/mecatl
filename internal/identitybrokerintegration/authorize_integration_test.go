@@ -149,9 +149,7 @@ func newHarnessFixtureWith(t *testing.T, opts harnessOptions) *harnessFixture {
 		as2Users[user] = sub
 	}
 
-	as1HTTP := a.HTTPClient()
-	as1Faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
-	as1HTTP.Transport = as1Faults
+	as1HTTP, as1Faults := a.GrantHTTPClient()
 	as1, err := authserverclient.New(authserverclient.Config{
 		Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), Assertions: signer, HTTPClient: as1HTTP,
 	})
