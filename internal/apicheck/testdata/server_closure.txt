@@ -7,6 +7,7 @@ repo     internal/adapter/toolkit
 repo     internal/agentcredential
 repo     internal/creatediag
 repo     internal/identitybroker  # #3192
+repo     internal/mcpapi  # leaf, stdlib only; moves into the module at the cut (#3191), at a path outside any internal/ of the server, because the MCP adapter imports it
 repo     internal/mcpbroker
 repo     internal/sessionretention
 repo     internal/syscaller

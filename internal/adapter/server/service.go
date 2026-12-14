@@ -35,6 +35,7 @@ import (
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -468,6 +469,24 @@ type ExecutionWorkspaceAcquirer func(context.Context) (tool.Workspace, func() er
 // keys from the tools, while a non-nil empty slice requests a frozen empty set.
 type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
 
+// MCPProvider is what the Service calls on the connected MCP servers: the
+// catalog-level resource and prompt inspection RPCs. It is deliberately narrower
+// than the MCP adapter's own Provider, which also has CallTool; the Service never
+// calls a tool through it. The adapter's Manager satisfies it (asserted in
+// internal/app, which imports both). An unknown server name must come back as an
+// error that wraps mcpapi.ErrUnknownServer; the Service maps that to a client error.
+//
+// ListResources and ListPrompts take a server name; the empty name means every
+// connected server and returns the union of their snapshots, while a named server
+// returns only its own (or an error wrapping mcpapi.ErrUnknownServer when the name
+// is not connected).
+type MCPProvider interface {
+	ListResources(ctx context.Context, server string) ([]mcpapi.Resource, error)
+	ReadResource(ctx context.Context, server, uri string) (mcpapi.ResourceContents, error)
+	ListPrompts(ctx context.Context, server string) ([]mcpapi.Prompt, error)
+	GetPrompt(ctx context.Context, server, name string, args map[string]string) (mcpapi.PromptResult, error)
+}
+
 // Config wires the Service's collaborators and resolved composition values.
 type Config struct {
 	// BuildID is the composed binary build identity exposed by GetServerInfo only.
@@ -629,7 +648,7 @@ type Config struct {
 	// MCPProvider exposes the connected MCP servers' resources/prompts to the
 	// catalog-level inspection RPCs. Optional and nil-safe: when nil, the list
 	// RPCs return empty and the read/get RPCs return ErrNoMCPProvider.
-	MCPProvider mcp.Provider
+	MCPProvider MCPProvider
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
 	MCPSources []MCPSourceInfo
@@ -3744,7 +3763,7 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 // place a non-empty one comes from.
 //
 // Header values never appear in the returned error (they are secret-shaped).
-func (s *Service) ClientMCPFromWire(servers []mcp.ClientServer) (ClientMCPGrant, error) {
+func (s *Service) ClientMCPFromWire(servers []mcpapi.ClientServer) (ClientMCPGrant, error) {
 	if len(servers) == 0 {
 		return ClientMCPGrant{}, nil
 	}
@@ -10777,7 +10796,7 @@ func (s *Service) rootedRunContext(ctx context.Context, sess *session.Session, g
 
 // ListMcpResources returns the resource snapshots for server (empty = union of
 // all servers). Returns nil with no provider configured.
-func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcp.Resource, error) {
+func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcpapi.Resource, error) {
 	if s.cfg.MCPProvider == nil {
 		return nil, nil
 	}
@@ -10792,23 +10811,23 @@ func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcp.Re
 // and uri must be non-empty; a nil provider yields ErrNoMCPProvider; an unknown
 // server name yields ErrInvalidArgument; a read/transport fault on a known
 // server yields ErrInternal.
-func (s *Service) ReadMcpResource(ctx context.Context, server, uri string) (mcp.ResourceContents, error) {
+func (s *Service) ReadMcpResource(ctx context.Context, server, uri string) (mcpapi.ResourceContents, error) {
 	if server == "" || uri == "" {
-		return mcp.ResourceContents{}, fmt.Errorf("%w: server and uri are required", ErrInvalidArgument)
+		return mcpapi.ResourceContents{}, fmt.Errorf("%w: server and uri are required", ErrInvalidArgument)
 	}
 	if s.cfg.MCPProvider == nil {
-		return mcp.ResourceContents{}, ErrNoMCPProvider
+		return mcpapi.ResourceContents{}, ErrNoMCPProvider
 	}
 	c, err := s.cfg.MCPProvider.ReadResource(ctx, server, uri)
 	if err != nil {
-		return mcp.ResourceContents{}, classifyMCPError(err)
+		return mcpapi.ResourceContents{}, classifyMCPError(err)
 	}
 	return c, nil
 }
 
 // ListMcpPrompts returns the prompt snapshots for server (empty = union of all
 // servers). Returns nil with no provider configured.
-func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcp.Prompt, error) {
+func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcpapi.Prompt, error) {
 	if s.cfg.MCPProvider == nil {
 		return nil, nil
 	}
@@ -10823,29 +10842,29 @@ func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcp.Prom
 // name must be non-empty; a nil provider yields ErrNoMCPProvider; an unknown
 // server name yields ErrInvalidArgument; an unknown prompt, missing required
 // arg, or other expansion fault on a known server yields ErrInternal.
-func (s *Service) GetMcpPrompt(ctx context.Context, server, name string, args map[string]string) (mcp.PromptResult, error) {
+func (s *Service) GetMcpPrompt(ctx context.Context, server, name string, args map[string]string) (mcpapi.PromptResult, error) {
 	if server == "" || name == "" {
-		return mcp.PromptResult{}, fmt.Errorf("%w: server and name are required", ErrInvalidArgument)
+		return mcpapi.PromptResult{}, fmt.Errorf("%w: server and name are required", ErrInvalidArgument)
 	}
 	if s.cfg.MCPProvider == nil {
-		return mcp.PromptResult{}, ErrNoMCPProvider
+		return mcpapi.PromptResult{}, ErrNoMCPProvider
 	}
 	res, err := s.cfg.MCPProvider.GetPrompt(ctx, server, name, args)
 	if err != nil {
-		return mcp.PromptResult{}, classifyMCPError(err)
+		return mcpapi.PromptResult{}, classifyMCPError(err)
 	}
 	return res, nil
 }
 
 // classifyMCPError maps a provider error to the right service sentinel so the
 // network surfaces can distinguish a client mistake from a downstream fault. An
-// unknown-server name (mcp.ErrUnknownServer) is genuinely a client error →
+// unknown-server name (mcpapi.ErrUnknownServer) is genuinely a client error →
 // ErrInvalidArgument (InvalidArgument / HTTP 400). Anything else is a
 // transport/protocol fault on a connected server → ErrInternal (Internal /
 // HTTP 500). Empty-required-field validation is handled by the callers before
 // the provider is consulted and stays InvalidArgument.
 func classifyMCPError(err error) error {
-	if errors.Is(err, mcp.ErrUnknownServer) {
+	if errors.Is(err, mcpapi.ErrUnknownServer) {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	return fmt.Errorf("%w: %v", ErrInternal, err)

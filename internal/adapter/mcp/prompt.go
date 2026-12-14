@@ -9,41 +9,24 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
-// Prompt is the adapter's value-object view of a prompt template advertised by a
-// remote MCP server. Like Resource it carries no SDK types so non-adapter layers
-// (and a later gRPC stage) can consume it freely. Server records the owning
-// connected server.
-type Prompt struct {
-	Server      string
-	Name        string
-	Title       string
-	Description string
-	Arguments   []PromptArgument
-}
+// Prompt is defined in the leaf package internal/mcpapi so the session server can
+// name it without importing this adapter. The alias names the identical type.
+type Prompt = mcpapi.Prompt
 
-// PromptArgument describes a single templating argument a prompt accepts.
-type PromptArgument struct {
-	Name        string
-	Title       string
-	Description string
-	Required    bool
-}
+// PromptArgument is defined in the leaf package internal/mcpapi; the alias names the
+// identical type.
+type PromptArgument = mcpapi.PromptArgument
 
-// PromptResult is the adapter's view of an expanded prompt: its optional
-// description plus the rendered messages.
-type PromptResult struct {
-	Description string
-	Messages    []PromptMessage
-}
+// PromptResult is defined in the leaf package internal/mcpapi; the alias names the
+// identical type.
+type PromptResult = mcpapi.PromptResult
 
-// PromptMessage is one role-tagged message of an expanded prompt. Role is the
-// MCP role string ("user"/"assistant"); Text is the flattened textual content.
-type PromptMessage struct {
-	Role string
-	Text string
-}
+// PromptMessage is defined in the leaf package internal/mcpapi; the alias names the
+// identical type.
+type PromptMessage = mcpapi.PromptMessage
 
 // promptFromSDK translates an SDK *Prompt into the adapter value object, tagging
 // it with the owning server. A nil input yields the zero value.

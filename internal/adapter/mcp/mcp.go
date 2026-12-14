@@ -44,14 +44,13 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // ErrUnknownServer is returned (wrapped) by the Provider routing methods when a
-// caller names a server that is not connected. It is a CLIENT error (the name is
-// wrong), distinct from a transport/protocol fault on a known server — callers
-// at the network surface map it to InvalidArgument, while other faults map to
-// Internal/Unavailable.
-var ErrUnknownServer = errors.New("mcp: unknown server")
+// caller names a server that is not connected. It is the value defined in the leaf
+// package internal/mcpapi, so errors.Is matches either name.
+var ErrUnknownServer = mcpapi.ErrUnknownServer
 
 // defaultConnectTimeout bounds the initialize handshake and initial tool
 // listing so an unresponsive server cannot stall startup indefinitely.
