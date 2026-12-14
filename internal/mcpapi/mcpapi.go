@@ -2,8 +2,8 @@
 // MCP client adapter: the resource, prompt and client-server value objects, and the
 // unknown-server sentinel.
 //
-// It is a leaf. It imports only the standard library, so the server can name these
-// types without reaching the MCP SDK, the OAuth stack or the credential store.
+// It is a leaf. It imports only the standard library, so a package that names these
+// types does not reach the MCP SDK, the OAuth stack or the credential store.
 // internal/adapter/mcp aliases every type here, so both packages name one type and
 // one error value.
 package mcpapi
@@ -17,7 +17,7 @@ import "errors"
 // Internal/Unavailable.
 var ErrUnknownServer = errors.New("mcp: unknown server")
 
-// Resource is the adapter's value-object view of a single resource advertised by
+// Resource is the value-object view of a single resource advertised by
 // a remote MCP server. It is deliberately a plain struct (no SDK types) so the
 // rest of the harness — and a later gRPC stage — can consume it without taking a
 // dependency on the MCP SDK. Server records which connected server owns it.
@@ -36,11 +36,10 @@ type Resource struct {
 	ReadOnly    bool
 }
 
-// ResourceContents is the adapter's view of one chunk of a read resource's body.
-// Text holds UTF-8 textual content; Blob holds raw binary bytes. Exactly one is
-// normally populated per chunk by a well-behaved server. The harness never
-// base64-dumps Blob into the model context — readResource summarizes binary
-// chunks instead (see flattenResourceContents).
+// ResourceContents is one chunk of a read resource's body. Text holds UTF-8
+// textual content; Blob holds raw binary bytes. Exactly one is normally populated
+// per chunk by a well-behaved server. The harness never base64-dumps Blob into the
+// model context: the resource-reading tool summarizes binary chunks instead.
 type ResourceContents struct {
 	URI      string
 	MIMEType string
@@ -48,7 +47,7 @@ type ResourceContents struct {
 	Blob     []byte
 }
 
-// Prompt is the adapter's value-object view of a prompt template advertised by a
+// Prompt is the value-object view of a prompt template advertised by a
 // remote MCP server. Like Resource it carries no SDK types so non-adapter layers
 // (and a later gRPC stage) can consume it freely. Server records the owning
 // connected server.
@@ -68,7 +67,7 @@ type PromptArgument struct {
 	Required    bool
 }
 
-// PromptResult is the adapter's view of an expanded prompt: its optional
+// PromptResult is an expanded prompt: its optional
 // description plus the rendered messages.
 type PromptResult struct {
 	Description string
