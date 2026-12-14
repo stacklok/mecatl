@@ -71,8 +71,9 @@ func TestAcceptedRecordMetadataTraversalAndLifetime(t *testing.T) {
 		want[i] = proposed.RecordAt(i).MutableClone()
 	}
 	now = -9
-	ref, err := s.SubmitCommit(t.Context(), b)
+	result, err := s.SubmitCommit(t.Context(), b)
 	interactionCheck(t, err)
+	ref := result.Proposal
 	pinned := s.Snapshot()
 	pinnedRun := pinned.RunAt(0)
 	between, err := pinned.RecordsBetween(history.CommitRef{}, ref)
@@ -255,19 +256,23 @@ func TestRecordMetadataUncertainSubmission(t *testing.T) {
 	interactionCheck(t, err)
 	interactionCheck(t, b.Create())
 	proposed := captureCommit(t, b).RecordAt(0)
-	if _, err := s.SubmitCommit(t.Context(), b); !errors.Is(err, ErrAcceptanceUnknown) {
+	unknown, err := s.SubmitCommit(t.Context(), b)
+	if !errors.Is(err, ErrAcceptanceUnknown) {
 		t.Fatalf("expected uncertain acceptance: %v", err)
 	}
 	if _, ok := proposed.Commit(); ok || s.Snapshot().RecordCount() != 0 {
 		t.Fatal("uncertainty published local metadata")
 	}
-	ref, err := s.SubmitCommit(t.Context(), b)
+	result, err := s.SubmitCommit(t.Context(), b)
 	interactionCheck(t, err)
+	if unknown.Proposal == (history.CommitRef{}) || result.Proposal != unknown.Proposal {
+		t.Fatal("retry did not reuse the exact prepared proposal")
+	}
 	if _, ok := proposed.Commit(); ok {
 		t.Fatal("retry mutated retained proposal")
 	}
 	got, ok := s.Snapshot().RecordAt(0).Commit()
-	if !ok || got.Ref() != ref {
+	if !ok || got.Ref() != result.Proposal {
 		t.Fatal("retry did not publish accepted metadata")
 	}
 }

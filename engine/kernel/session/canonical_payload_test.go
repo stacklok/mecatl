@@ -54,8 +54,8 @@ func canonicalOK(t *testing.T, err error) {
 func canonicalSubmit(t *testing.T, s *session.Session, b *session.SessionCommit) {
 	t.Helper()
 	ref, err := s.SubmitCommit(context.Background(), b)
-	if err != nil || ref == (history.CommitRef{}) {
-		t.Fatalf("submit: %v, %v", ref, err)
+	if err != nil || ref.Proposal == (history.CommitRef{}) || !ref.Accepted {
+		t.Fatalf("submit: %+v, %v", ref, err)
 	}
 }
 

@@ -1,13 +1,40 @@
-    method func (*SessionRuntime).Cancel(context.Context) error
+    method func (*Authoring).AddUsage(run *session.RunID, request *session.ModelRequestID, purpose string, report session.UsageReport) (session.UsageID, error)
+    method func (*Authoring).ReplaceModelBinding(v session.ModelBinding) error
+    method func (*Authoring).ReplaceRootInstructions(v session.RootInstructions) error
+    method func (*Authoring).ReplaceToolCatalog(v session.ToolCatalog) error
+    method func (*Authoring).ReplaceUsage(id session.UsageID, report session.UsageReport) error
+    method func (*Authoring).ReplaceUserInstructions(v session.UserInstructions) error
+    method func (*SessionRuntime).Cancel(ctx context.Context) error
+    method func (*SessionRuntime).Commit(waitCtx context.Context, fn func(*Authoring) error) (session.CommitResult, error)
     method func (*SessionRuntime).GroupID() id.GroupID
     method func (*SessionRuntime).ID() id.SessionID
-    method func (*SessionRuntime).Run(context.Context, session.UserInput) error
+    method func (*SessionRuntime).Reload(ctx context.Context) error
+    method func (*SessionRuntime).RetryCommit(waitCtx context.Context) (session.CommitResult, error)
+    method func (*SessionRuntime).RetryRun(waitCtx context.Context) (RunResult, error)
+    method func (*SessionRuntime).Run(waitCtx context.Context, in RunInput) (RunResult, error)
     method func (*SessionRuntime).SessionID() id.SessionID
-    method func (*SessionRuntime).Shutdown(context.Context) error
+    method func (*SessionRuntime).Shutdown(drainCtx context.Context) error
     method func (*SessionRuntime).Snapshot() (session.Snapshot, error)
+    method func (*SessionRuntime).WaitCommit(waitCtx context.Context) (session.CommitResult, error)
+    method func (*SessionRuntime).WaitRun(waitCtx context.Context) (RunResult, error)
     method func (Config).Validate() error
+    method func (RunStage).String() string
+const RunStageAdmission RunStage = 2
+const RunStageCaptureFailed RunStage = 5
+const RunStageCloseout RunStage = 6
+const RunStageCompleted RunStage = 7
+const RunStageInitial RunStage = 0
+const RunStageInvoke RunStage = 3
+const RunStageOutcomeCommit RunStage = 4
+const RunStageRequestCommit RunStage = 1
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
-type Config struct{Session session.Config; History history.Policy}
+type Authoring struct{}
+type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; Invoker modelexec.Invoker}
+type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string}
+type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
+type RunStage int
 type SessionRuntime struct{}
-var ErrNotImplemented error
+var ErrNoActiveRun error
+var ErrNoInvoker error
+var ErrToolsNotImplemented error

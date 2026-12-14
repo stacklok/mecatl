@@ -155,8 +155,8 @@ func TestLoadAfterAcceptedBeforeLocalApply(t *testing.T) {
 	run := batchRun(t, b)
 	input := batchInput(t, b, run, []byte("accepted"))
 	before := s.Snapshot()
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, lostAck) {
-		t.Fatalf("uncertain: %v, %v", ref, err)
+	if res, err := s.SubmitCommit(context.Background(), b); res.Proposal != backend.attempts[0].commit.Ref || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, lostAck) {
+		t.Fatalf("uncertain: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(s.Snapshot(), before) || len(backend.attempts) != 1 {
 		t.Fatal("hidden retry/publication")

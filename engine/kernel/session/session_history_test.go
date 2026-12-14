@@ -140,8 +140,8 @@ func TestSessionRealHistoryCompetingStarts(t *testing.T) {
 	batchInput(t, second, otherRun, []byte("second"))
 	before := other.Snapshot()
 	accepted := submitBatch(t, s, first)
-	if ref, err := other.SubmitCommit(context.Background(), second); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) {
-		t.Fatalf("competing start: %v, %v", ref, err)
+	if res, err := other.SubmitCommit(context.Background(), second); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != accepted || !res.ReloadRequired || !errors.Is(err, session.ErrConflict) {
+		t.Fatalf("competing start: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(before, other.Snapshot()) {
 		t.Fatal("loser published")
