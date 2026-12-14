@@ -957,8 +957,8 @@ func TestGatewayCallRefusesWhatTheGatewayRefuses(t *testing.T) {
 // refuses before running them, with 413 for their size or with 400 for
 // member names that differ only by case at any depth
 // (TestRealVMCPRefusesCaseCollidingArgumentsBeforeRunningThem in
-// identitybroker), are refused as refused_arguments before anything
-// is claimed or authorized.
+// internal/identitybrokerintegration), are refused as refused_arguments
+// before anything is claimed or authorized.
 func TestGatewayCallRefusesArgumentsTheVMCPWouldRefuse(t *testing.T) {
 	for name, args := range map[string]string{
 		"over the size limit":      string(paddedArguments(MaxGatewayArgumentBytes + 1)),

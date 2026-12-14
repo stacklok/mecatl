@@ -189,6 +189,19 @@ func (a *AS1) HTTPClient() *http.Client {
 	}
 }
 
+// GrantHTTPClient returns HTTPClient behind an identityharness.FaultTransport
+// that tells AS-1's grants apart, and that transport. It records ID-JAG
+// exchanges as identityharness.KindIDJAG and other token exchanges, such as
+// session opens and schedule exchanges, with no kind; it never records
+// identityharness.KindExchange. A check that a call did not reach AS-1 counts
+// every request it recorded.
+func (a *AS1) GrantHTTPClient() (*http.Client, *identityharness.FaultTransport) {
+	c := a.HTTPClient()
+	faults := identityharness.NewFaultTransport(c.Transport, a.Server.TokenEndpoint())
+	c.Transport = faults
+	return c, faults
+}
+
 // Client returns the broker's authorization-server client for AS-1: it
 // authenticates as the delegate with Signer on the wall clock and reaches
 // AS-1 through HTTPClient.

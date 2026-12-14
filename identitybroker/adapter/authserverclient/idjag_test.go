@@ -59,9 +59,8 @@ func startIDJAGAS1(t *testing.T, as2Issuer, as2Resource string) *idjagAS1 {
 	if err := a.Server.UseCredentialVerifier(realAS1Verifier{alice: identitybroker.Owner{Issuer: alice.Issuer, Subject: alice.Subject}, actor: x.actor}); err != nil {
 		t.Fatal(err)
 	}
-	hc := a.HTTPClient()
-	x.faults = identityharness.NewFaultTransport(hc.Transport, a.Server.TokenEndpoint())
-	hc.Transport = x.faults
+	var hc *http.Client
+	hc, x.faults = a.GrantHTTPClient()
 	var err error
 	if x.client, err = authserverclient.New(authserverclient.Config{
 		Issuer: a.Issuer(), TokenEndpoint: a.Server.TokenEndpoint(), Assertions: a.Signer, HTTPClient: hc,

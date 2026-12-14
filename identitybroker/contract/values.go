@@ -26,8 +26,9 @@ const MaxToolCallIDBytes = 256
 // so the broker can become its own service, and it keeps the rule here
 // rather than import it. It does not share IsToken with the broker's other
 // fields, so changing those rules leaves this one alone;
-// identitybroker's TestTheBrokerRecordsTheToolCallIDsATranscriptReadFollows
-// pins both copies to the same accepted IDs.
+// TestTheBrokerRecordsTheToolCallIDsATranscriptReadFollows, in the root
+// module's internal/identitybrokerintegration, pins both copies to the same
+// accepted IDs.
 func ValidToolCallID(id string) bool {
 	if id == "" || len(id) > MaxToolCallIDBytes || !utf8.ValidString(id) {
 		return false
