@@ -30,12 +30,12 @@ func TestScheduledRunToolListIsPerServer(t *testing.T) {
 	if _, err := f.authorize(call("calendar", "list_events", "op-cal")); err != nil {
 		t.Fatalf("AuthorizeCall of calendar's listed tool: %v", err)
 	}
-	before := f.as1.Count(identityharness.KindExchange)
+	before := len(f.as1.Requests())
 	req := call("calendar", listedTool, "op-cross")
 	_, err := f.authorize(req)
 	wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, root.Credential)
 	wantDetail(t, err, "tool list")
-	if f.as1.Count(identityharness.KindExchange) != before {
+	if len(f.as1.Requests()) != before {
 		t.Fatal("a tool listed only on another server reached AS-1")
 	}
 	f.closeBroker(t)
