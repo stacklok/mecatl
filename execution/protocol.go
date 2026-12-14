@@ -46,6 +46,7 @@ const (
 	CodeVersionMismatch   = kubernetes.CodeVersionMismatch
 	CodeDirectoryNotEmpty = kubernetes.CodeDirectoryNotEmpty
 	CodeNotReady          = kubernetes.CodeNotReady
+	CodeExecutorReplacing = kubernetes.CodeExecutorReplacing
 	CodeFenceUnknown      = kubernetes.CodeFenceUnknown
 	CodeResourceExhausted = kubernetes.CodeResourceExhausted
 	CodeInternal          = kubernetes.CodeInternal

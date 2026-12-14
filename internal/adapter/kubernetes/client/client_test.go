@@ -228,6 +228,52 @@ func TestDecodeErrorAcceptsClosedTypedErrorAndLocalCancellation(t *testing.T) {
 	if got := decodeError(ctx, status.Error(codes.Canceled, "peer text")); !errors.Is(got, context.Canceled) {
 		t.Fatalf("local cancellation=%v", got)
 	}
+	expired := expiredContext{context.Background()}
+	got := decodeError(expired, status.Error(codes.DeadlineExceeded, "peer text"))
+	if !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("peer-enforced deadline=%v", got)
+	}
+	st, err = status.New(codes.Aborted, "peer text").WithDetails(
+		&executionv1.ErrorDetail{Code: string(kubernetes.CodeConflict)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decodeError(expired, st.Err()); !errors.As(got, &remote) ||
+		remote.Code != kubernetes.CodeConflict {
+		t.Fatalf("definite answer after deadline=%v", got)
+	}
+}
+
+func TestDecodeErrorKeepsExecutorReplacing(t *testing.T) {
+	detail := &executionv1.ErrorDetail{
+		Code:      string(kubernetes.CodeExecutorReplacing),
+		Retryable: true,
+	}
+	st, err := status.New(codes.Unavailable, "peer text").WithDetails(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote *kubernetes.Error
+	got := decodeError(context.Background(), st.Err())
+	if !errors.As(got, &remote) || remote.Code != kubernetes.CodeExecutorReplacing ||
+		!remote.Retryable {
+		t.Fatalf("executor_replacing=%v", got)
+	}
+	st, err = status.New(codes.Internal, "peer text").WithDetails(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = decodeError(context.Background(), st.Err())
+	if !errors.As(got, &remote) || remote.Code != kubernetes.CodeInternal {
+		t.Fatalf("mismatched status=%v", got)
+	}
+}
+
+type expiredContext struct{ context.Context }
+
+func (expiredContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(-time.Millisecond), true
 }
 
 func TestEndpointRejectsHTTPAndAlternateResolvers(t *testing.T) {

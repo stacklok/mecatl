@@ -74,7 +74,7 @@ func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 			backend.accept = accepted
 			backend.fail = codec.ErrLimitExceeded
 			ref, err := s.SubmitCommit(context.Background(), b)
-			if ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
+			if ref.Proposal == (history.CommitRef{}) || ref.Accepted || ref.Head != (history.CommitRef{}) || ref.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatalf("unknown limit-shaped result: %v", err)
 			}
 			if got, err := b.View(); !errors.Is(err, session.ErrBatch) || !reflect.DeepEqual(got, session.CommitView{}) {

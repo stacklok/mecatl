@@ -152,6 +152,21 @@ func (p *profilePlacementProvider) AcquireRun(ctx context.Context, req server.Ex
 	return access.AcquireRun(ctx, req)
 }
 
+func (p *profilePlacementProvider) AwaitExecutor(
+	ctx context.Context,
+	req server.ExecutorAwaitRequest,
+) error {
+	awaiter, ok := p.remote.(server.ExecutorAwaiter)
+	if !ok {
+		return server.ErrPlacementUnavailable
+	}
+	if (p.allowed != nil || p.ownerAllowed != nil) &&
+		(p.ownerAllowed == nil || !p.ownerAllowed(req.Principal)) {
+		return server.ErrPlacementNotFound
+	}
+	return awaiter.AwaitExecutor(ctx, req)
+}
+
 // localPlacementProvider is the trusted composition default. It owns exactly
 // one configured local record plus the no-FS attenuation; it has no inventory
 // registry or path-derived public identifier.

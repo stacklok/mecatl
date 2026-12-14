@@ -29,6 +29,9 @@ var (
 	ErrPlacementUnavailable = errors.New("server: placement unavailable")
 	// ErrPlacementChanged reports an inventory revision race during Bind.
 	ErrPlacementChanged = errors.New("server: placement changed during bind")
+	// ErrExecutorReplacing reports a placement whose executor the provider is
+	// replacing; run entries wait for it without the session's locks.
+	ErrExecutorReplacing = fmt.Errorf("%w: executor is being replaced", ErrPlacementUnavailable)
 	// ErrInvalidPlacementBinding reports unsafe or internally inconsistent provider output.
 	ErrInvalidPlacementBinding = errors.New("server: invalid placement binding")
 )
@@ -235,6 +238,20 @@ type ExecutionAccess interface {
 	AcquireRun(context.Context, ExecutionRunRequest) (ExecutionRunHandle, error)
 }
 
+// ExecutorAwaitRequest names the binding whose executor AwaitExecutor awaits.
+type ExecutorAwaitRequest struct {
+	Ref       session.EnvironmentRef
+	Principal *session.Principal
+	BindingID session.SessionID
+}
+
+// ExecutorAwaiter is an optional ExecutionAccess capability. AwaitExecutor
+// returns nil once the provider no longer reports the executor as replacing,
+// and an error when ctx ends first. It changes no state.
+type ExecutorAwaiter interface {
+	AwaitExecutor(context.Context, ExecutorAwaitRequest) error
+}
+
 // sourceWorkspace exposes the content-reading Workspace surface while refusing
 // mutations and withholding optional namespace mutation capabilities.
 type sourceWorkspace struct{ tool.Workspace }
@@ -420,7 +437,8 @@ func sanitizePlacementProviderError(err error) error {
 	} else {
 		for _, candidate := range []error{
 			ErrInvalidPlacementSelection, ErrPlacementNotFound, ErrPlacementStale,
-			ErrPlacementUnavailable, ErrPlacementChanged, ErrInvalidPlacementBinding,
+			ErrExecutorReplacing, ErrPlacementUnavailable, ErrPlacementChanged,
+			ErrInvalidPlacementBinding,
 		} {
 			if errors.Is(err, candidate) {
 				public = candidate

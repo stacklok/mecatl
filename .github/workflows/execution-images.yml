@@ -1,4 +1,4 @@
-# No-publish amd64 + arm64 builds of the execution provider and workload images,
+# No-publish amd64 + arm64 builds of the execution images,
 # on every push to main (as ToolHive and the registry server build their images).
 #
 # release.yml publishes these images only after the release tag exists, and a
@@ -37,6 +37,7 @@ jobs:
         run: sh .github/scripts/validate-execution-base-images.sh
       - name: Build execution images without publishing
         run: |
-          for dockerfile in build/execution-provider/Dockerfile build/execution-workload/Dockerfile; do
+          for role in provider workload executor; do
+            dockerfile=build/execution-$role/Dockerfile
             docker buildx build --platform linux/amd64,linux/arm64 --file "$dockerfile" --output=type=cacheonly .
           done

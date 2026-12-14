@@ -31,8 +31,8 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 			mustBatch(t, err)
 			captured := captureCommit(t, b)
 			backend.accept, backend.fail = accepted, codec.ErrLimitExceeded
-			if ref, err := s.SubmitCommit(t.Context(), b); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !reflect.DeepEqual(s.Snapshot(), before) {
-				t.Fatalf("uncertain usage publication: %v", err)
+			if res, err := s.SubmitCommit(t.Context(), b); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !reflect.DeepEqual(s.Snapshot(), before) {
+				t.Fatalf("uncertain usage publication: %+v, %v", res, err)
 			}
 			attempt := backend.attempts[len(backend.attempts)-1]
 			*report.Buckets[0].Counters.Output = 99
@@ -87,8 +87,8 @@ func TestUsageConflictDoesNotPublishOrMerge(t *testing.T) {
 	_, err = loser.AddUsage(nil, nil, "loser", session.UsageReport{State: session.UsageReportActive})
 	mustBatch(t, err)
 	head := submitBatch(t, s, winner)
-	if ref, err := other.SubmitCommit(t.Context(), loser); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("conflicting accounting: %v", err)
+	if res, err := other.SubmitCommit(t.Context(), loser); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != head || !res.ReloadRequired || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("conflicting accounting: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(before, other.Snapshot()) {
 		t.Fatal("conflict published accounting prefix")

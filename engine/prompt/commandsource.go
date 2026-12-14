@@ -76,10 +76,13 @@ func NewSourceExpander(src CommandSource) *SourceExpander {
 // Expand implements CommandExpander: a non-command input passes through
 // unchanged; an unknown command name passes through unchanged (found=false is
 // normal); a backend fault is returned as an error; otherwise the body is
-// frontmatter-stripped and placeholder-substituted exactly like a file-backed
-// command.
+// frontmatter-stripped, placeholder-substituted, and given the fallback
+// ARGUMENTS: block when trailing arguments were not consumed by any
+// placeholder, matching DirCommandExpander. For CommandPostExpansionSource,
+// truncatePostExpansion caps post + substituted body before any fallback
+// ARGUMENTS: block is appended so oversized skills do not drop user input.
 func (e *SourceExpander) Expand(ctx context.Context, input string) (string, bool, error) {
-	name, args, ok := parseCommand(input)
+	name, rawArgs, args, ok := parseCommand(input)
 	if !ok {
 		return input, false, nil
 	}
@@ -91,7 +94,8 @@ func (e *SourceExpander) Expand(ctx context.Context, input string) (string, bool
 		if !found {
 			return input, false, nil
 		}
-		return truncatePostExpansion(post + substitute(stripFrontmatter(body), args)), true, nil
+		out, consumed := substitute(stripFrontmatter(body), rawArgs, args)
+		return appendFallbackArguments(truncatePostExpansion(post+out), rawArgs, consumed), true, nil
 	}
 	body, found, err := e.src.CommandBody(ctx, name)
 	if err != nil {
@@ -100,7 +104,8 @@ func (e *SourceExpander) Expand(ctx context.Context, input string) (string, bool
 	if !found {
 		return input, false, nil
 	}
-	return substitute(stripFrontmatter(body), args), true, nil
+	out, consumed := substitute(stripFrontmatter(body), rawArgs, args)
+	return appendFallbackArguments(out, rawArgs, consumed), true, nil
 }
 
 // List implements CommandLister as a passthrough to the source's live listing.
@@ -125,8 +130,9 @@ const (
 
 // truncatePostExpansion preserves the established tool-output truncation
 // behavior: retain a rune-safe prefix of the ceiling and append its explicit
-// marker. It is applied after post metadata, frontmatter stripping, and
-// substitution, so the complete model-facing expansion is bounded.
+// marker. It is applied to post metadata plus the frontmatter-stripped,
+// substituted body before any fallback ARGUMENTS: block is appended, so the
+// skill activation payload stays bounded without dropping user arguments.
 func truncatePostExpansion(s string) string {
 	if len(s) <= maxPostExpansionBytes {
 		return s

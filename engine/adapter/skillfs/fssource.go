@@ -247,7 +247,9 @@ func (s *FSSource) Discovered() []Skill {
 
 // skillBaseDir returns the directory containing the skill's SKILL.md, or ""
 // when the skill has no source path. It is private adapter state used to list
-// and read logical assets; it is never exposed to a consumer.
+// and read logical assets; it is never exposed to a consumer. Any symlinked
+// path component is resolved once here, so later asset reads stay pinned to the
+// construction-time target even if a symlink is retargeted.
 func skillBaseDir(path string) string {
 	if path == "" {
 		return ""
@@ -256,5 +258,9 @@ func skillBaseDir(path string) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Clean(dir)
+	dir = filepath.Clean(dir)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
 }

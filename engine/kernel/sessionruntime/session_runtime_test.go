@@ -3,6 +3,7 @@ package sessionruntime_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
+	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
@@ -24,6 +26,7 @@ const (
 	leaseDuration  = 10 * time.Second
 	renewInterval  = 4 * time.Second
 	attemptTimeout = time.Second
+	commitTimeout  = 5 * time.Second
 	// testTimeout is a wall-clock safety net that fails a hung test; tests never
 	// rely on it for ordering.
 	testTimeout = 10 * time.Second
@@ -100,6 +103,13 @@ func (c *fakeClock) Advance(d time.Duration) {
 // WaitForDeadline blocks until some goroutine waits for exactly at.
 func (c *fakeClock) WaitForDeadline(t *testing.T, at time.Time) {
 	t.Helper()
+	if err := c.waitForDeadline(at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitForDeadline is WaitForDeadline for use off the test goroutine.
+func (c *fakeClock) waitForDeadline(at time.Time) error {
 	timeout := time.After(testTimeout)
 	for {
 		c.mu.Lock()
@@ -110,28 +120,32 @@ func (c *fakeClock) WaitForDeadline(t *testing.T, at time.Time) {
 		changed := c.changed
 		c.mu.Unlock()
 		if found {
-			return
+			return nil
 		}
 		select {
 		case <-changed:
 		case <-timeout:
-			t.Fatalf("timed out waiting for clock deadline %v", at)
+			return fmt.Errorf("timed out waiting for clock deadline %v", at)
 		}
 	}
 }
 
 // host wires Managers to one fake clock and one mem store, the shared storage
-// authority that lets a second Manager take over a group.
+// authority that lets a second Manager take over a group. Commit attempts use
+// a separate clock so lease-time advances never expire them.
 type host struct {
-	clock *fakeClock
-	store *mem.Store
+	clock       *fakeClock
+	commitClock *fakeClock
+	store       *mem.Store
 	// wrap, when set before use, decorates each resolved group backend.
 	wrap func(groupstorage.Backend) groupstorage.Backend
+	// tweak, when set before use, adjusts each config.
+	tweak func(*sessionruntime.Config)
 }
 
 func newHost() *host {
 	clock := newFakeClock()
-	return &host{clock: clock, store: mem.New(clock.Now)}
+	return &host{clock: clock, commitClock: newFakeClock(), store: mem.New(clock.Now)}
 }
 
 func (h *host) resolve(ctx context.Context, gid groupid.GroupID) (groupstorage.Backend, error) {
@@ -180,21 +194,29 @@ func (h *host) group(t *testing.T) (*resourcegroup.Manager, *resourcegroup.Group
 	return m, g
 }
 
+// testLimits bound records, commits, and request construction; the depth
+// admits multi-turn requests.
 func testLimits() codec.Limits {
-	return codec.Limits{MaxBytes: 4096, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 16, MaxMapPairs: 16, MaxDepth: 8, MaxNodes: 512, MaxCollectionElements: 128}
+	return codec.Limits{MaxBytes: 4096, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 16, MaxMapPairs: 16, MaxDepth: 12, MaxNodes: 512, MaxCollectionElements: 128}
 }
 
 // config returns a valid Config whose Session clock is h's fake clock.
 func (h *host) config() sessionruntime.Config {
 	limits := testLimits()
-	return sessionruntime.Config{
+	cfg := sessionruntime.Config{
 		Session: session.Config{
 			Policy:     session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 32768, SoftMaxDecodedWork: 1 << 24, MaxRetainedRecords: 128, MaxPayloadBytes: 32768, MaxDecodedWork: 1 << 24},
 			InstanceID: 1,
 			Now:        h.clock.Now,
 		},
-		History: history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+		History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+		Clock:         h.commitClock,
+		CommitTimeout: commitTimeout,
 	}
+	if h.tweak != nil {
+		h.tweak(&cfg)
+	}
+	return cfg
 }
 
 func canceledContext() context.Context {
@@ -244,6 +266,19 @@ func TestConfigValidate(t *testing.T) {
 	badHistory.History = history.Policy{}
 	if err := badHistory.Validate(); !errors.Is(err, history.ErrInvalid) {
 		t.Fatalf("zero history policy = %v", err)
+	}
+	noClock = good
+	noClock.Clock = nil
+	if err := noClock.Validate(); !errors.Is(err, sessiongate.ErrInvalid) {
+		t.Fatalf("nil Clock = %v", err)
+	}
+	noTimeout := good
+	noTimeout.CommitTimeout = 0
+	if err := noTimeout.Validate(); !errors.Is(err, sessiongate.ErrInvalid) {
+		t.Fatalf("zero CommitTimeout = %v", err)
+	}
+	if good.Invoker != nil {
+		t.Fatal("test config unexpectedly has an Invoker")
 	}
 }
 
@@ -584,31 +619,93 @@ func TestSnapshotFailsAfterLeaseLoss(t *testing.T) {
 	}
 }
 
-func TestRunAndCancelAreNotImplemented(t *testing.T) {
-	h := newHost()
-	_, g := h.group(t)
-	rt, _ := mustCreate(t, h, g)
-	for _, r := range []*sessionruntime.SessionRuntime{rt, nil, {}} {
-		if err := r.Run(context.Background(), session.UserInput{}); !errors.Is(err, sessionruntime.ErrNotImplemented) {
-			t.Fatalf("Run() = %v", err)
-		}
-		if err := r.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNotImplemented) {
-			t.Fatalf("Cancel() = %v", err)
-		}
-	}
-}
-
 func TestNilAndZeroRuntimesAreSafe(t *testing.T) {
+	ctx := context.Background()
 	for _, r := range []*sessionruntime.SessionRuntime{nil, {}} {
 		if r.GroupID() != (groupid.GroupID{}) || r.SessionID() != (sessionid.SessionID{}) || r.ID() != (sessionid.SessionID{}) {
 			t.Fatal("unconstructed runtime has identity")
 		}
-		if err := r.Shutdown(context.Background()); err != nil {
+		if err := r.Shutdown(ctx); err != nil {
 			t.Fatalf("Shutdown() = %v", err)
 		}
 		snap, err := r.Snapshot()
 		if !errors.Is(err, resourcegroup.ErrInvalid) || snap.SessionID() != (sessionid.SessionID{}) {
 			t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
 		}
+		for name, err := range map[string]error{
+			"Run":         second(r.Run(ctx, sessionruntime.RunInput{})),
+			"WaitRun":     second(r.WaitRun(ctx)),
+			"RetryRun":    second(r.RetryRun(ctx)),
+			"Cancel":      r.Cancel(ctx),
+			"Reload":      r.Reload(ctx),
+			"Commit":      second(r.Commit(ctx, func(*sessionruntime.Authoring) error { return nil })),
+			"WaitCommit":  second(r.WaitCommit(ctx)),
+			"RetryCommit": second(r.RetryCommit(ctx)),
+		} {
+			if !errors.Is(err, resourcegroup.ErrInvalid) {
+				t.Errorf("%s() = %v, want resourcegroup.ErrInvalid", name, err)
+			}
+		}
+	}
+}
+
+// second returns a two-value call's error.
+func second[T any](_ T, err error) error { return err }
+
+func TestNilContextsAreInvalid(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	rt, _ := mustCreate(t, h, g)
+	var nilCtx context.Context
+	for name, err := range map[string]error{
+		"Run":         second(rt.Run(nilCtx, sessionruntime.RunInput{})),
+		"WaitRun":     second(rt.WaitRun(nilCtx)),
+		"RetryRun":    second(rt.RetryRun(nilCtx)),
+		"Cancel":      rt.Cancel(nilCtx),
+		"Reload":      rt.Reload(nilCtx),
+		"Commit":      second(rt.Commit(nilCtx, func(*sessionruntime.Authoring) error { return nil })),
+		"nil fn":      second(rt.Commit(context.Background(), nil)),
+		"WaitCommit":  second(rt.WaitCommit(nilCtx)),
+		"RetryCommit": second(rt.RetryCommit(nilCtx)),
+		"Shutdown":    rt.Shutdown(nilCtx),
+	} {
+		if !errors.Is(err, resourcegroup.ErrInvalid) {
+			t.Errorf("%s() = %v, want resourcegroup.ErrInvalid", name, err)
+		}
+	}
+	// Nothing is owned, so the observers report idleness.
+	if _, err := rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+		t.Fatalf("WaitRun() = %v", err)
+	}
+	if _, err := rt.RetryRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+		t.Fatalf("RetryRun() = %v", err)
+	}
+	if err := rt.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+		t.Fatalf("Cancel() = %v", err)
+	}
+	if _, err := rt.WaitCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+		t.Fatalf("WaitCommit() = %v", err)
+	}
+	if _, err := rt.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+		t.Fatalf("RetryCommit() = %v", err)
+	}
+	if err := rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrNotReloadRequired) {
+		t.Fatalf("Reload() = %v", err)
+	}
+	if _, err := rt.Run(context.Background(), sessionruntime.RunInput{}); !errors.Is(err, sessionruntime.ErrNoInvoker) {
+		t.Fatalf("Run() without Invoker = %v", err)
+	}
+	// After Shutdown every operation refuses new work.
+	if err := rt.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Cancel(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Cancel() after Shutdown = %v", err)
+	}
+	if _, err := rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Commit() after Shutdown = %v", err)
+	}
+	if err := rt.Reload(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Reload() after Shutdown = %v", err)
 	}
 }

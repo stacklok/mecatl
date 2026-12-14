@@ -338,10 +338,33 @@ func TestHandlerWithNilBackendRejectsEveryRPCWithoutPanicking(t *testing.T) {
 	}
 	for i, call := range calls {
 		for _, valid := range []bool{false, true} {
-			if err := call(valid); status.Code(err) != codes.Unavailable {
+			err := call(valid)
+			if status.Code(err) != codes.Unavailable {
 				t.Fatalf("RPC %d valid=%t code=%v", i, valid, status.Code(err))
 			}
+			details := status.Convert(err).Details()
+			if len(details) != 1 ||
+				details[0].(*executionv1.ErrorDetail).Code != string(kubernetes.CodeNotReady) {
+				t.Fatalf("RPC %d valid=%t detail=%v, want not_ready", i, valid, details)
+			}
 		}
+	}
+}
+
+func TestWireErrorCarriesExecutorReplacing(t *testing.T) {
+	err := backendError(&kubernetes.Error{
+		Code:      kubernetes.CodeExecutorReplacing,
+		Message:   "private-detail",
+		Retryable: true,
+	})
+	st := status.Convert(err)
+	details := st.Details()
+	if st.Code() != codes.Unavailable || len(details) != 1 {
+		t.Fatalf("code=%v details=%v", st.Code(), details)
+	}
+	detail := details[0].(*executionv1.ErrorDetail)
+	if detail.Code != string(kubernetes.CodeExecutorReplacing) || !detail.Retryable {
+		t.Fatalf("detail=%v, want retryable executor_replacing", detail)
 	}
 }
 

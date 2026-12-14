@@ -75,8 +75,9 @@ func TestSessionRecordTimestampsAndSampling(t *testing.T) {
 	if calls != before {
 		t.Fatal("inspection sampled clock")
 	}
-	ref, err := s.SubmitCommit(t.Context(), b)
+	submitted, err := s.SubmitCommit(t.Context(), b)
 	interactionCheck(t, err)
+	ref := submitted.Proposal
 	if calls != before+1 {
 		t.Fatalf("submission/reservation sampled %d times", calls-before)
 	}
@@ -132,8 +133,9 @@ func TestSessionRecordTimestampsAndSampling(t *testing.T) {
 	b, err = loaded.BeginCommit()
 	interactionCheck(t, err)
 	interactionCheck(t, b.AddInvocationFailure(request, InvocationFailure{Class: InvocationFailureTransport}))
-	ref, err = loaded.SubmitCommit(t.Context(), b)
+	submitted, err = loaded.SubmitCommit(t.Context(), b)
 	interactionCheck(t, err)
+	ref = submitted.Proposal
 	// Seven newly admitted records plus four first submissions, with no samples
 	// for preparation simulations, BeginCommit, capture, or replay.
 	if newCalls != 11 {
@@ -290,7 +292,7 @@ func TestSessionSubmissionClockFailureReleasesSlot(t *testing.T) {
 	calls := 0
 	s.config.Now = func() time.Time { calls++; return time.Time{} }
 	ref, err := s.SubmitCommit(t.Context(), b)
-	if !errors.Is(err, codec.ErrInvalidData) || ref != (history.CommitRef{}) || calls != 1 || !reflect.DeepEqual(before, detachedSessionState(s.state)) {
+	if !errors.Is(err, codec.ErrInvalidData) || ref != (CommitResult{}) || calls != 1 || !reflect.DeepEqual(before, detachedSessionState(s.state)) {
 		t.Fatalf("invalid submission clock: %v", err)
 	}
 	if s.batch != nil || b.proposal.ref != (history.CommitRef{}) {

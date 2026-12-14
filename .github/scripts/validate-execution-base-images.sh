@@ -48,13 +48,15 @@ check_platforms() {
 
 provider_go=$(read_pin build/execution-provider/Dockerfile GO_IMAGE)
 workload_go=$(read_pin build/execution-workload/Dockerfile GO_IMAGE)
+executor_go=$(read_pin build/execution-executor/Dockerfile GO_IMAGE)
 provider_runtime=$(read_pin build/execution-provider/Dockerfile RUNTIME_IMAGE)
 workload_runtime=$(read_pin build/execution-workload/Dockerfile RUNTIME_IMAGE)
 check_image provider/GO_IMAGE "$provider_go"
 check_image workload/GO_IMAGE "$workload_go"
+check_image executor/GO_IMAGE "$executor_go"
 check_image provider/RUNTIME_IMAGE "$provider_runtime"
 check_image workload/RUNTIME_IMAGE "$workload_runtime"
-if [ "$provider_go" != "$workload_go" ]; then
+if [ "$provider_go" != "$workload_go" ] || [ "$provider_go" != "$executor_go" ]; then
   echo "execution images must use the same Go builder pin" >&2
   exit 1
 fi

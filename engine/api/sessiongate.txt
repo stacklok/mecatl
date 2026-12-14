@@ -1,0 +1,19 @@
+    method func (*Admission).Context() context.Context
+    method func (*Admission).Release()
+    method func (*Gate).Admit(opCtx context.Context) (*Admission, error)
+    method func (*Gate).Commit(author func(*session.SessionCommit) error) (session.CommitResult, error)
+    method func (*Gate).Reload(ctx context.Context) error
+    method func (*Gate).Retry() (session.CommitResult, error)
+    method func (*Gate).Shutdown(drainCtx context.Context) error
+    method func (*Gate).Snapshot() (session.Snapshot, error)
+    method func (Config).Validate() error
+func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate, error)
+type Admission struct{}
+type Config struct{Clock resourcegroup.Clock; CommitTimeout time.Duration; Reload func(context.Context) (*session.Session, error)}
+type Gate struct{}
+var ErrBusy error
+var ErrInvalid error
+var ErrNoPendingCommit error
+var ErrNotReloadRequired error
+var ErrPendingCommit error
+var ErrUnresolvedWork error
