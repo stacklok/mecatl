@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
-	"github.com/stacklok/mecatl/engine/kernel/history"
 )
 
 func TestContextHardOnlyReplayDetachedOracle(t *testing.T) {
@@ -70,7 +69,7 @@ func TestContextHardOnlyReplayDetachedOracle(t *testing.T) {
 			if err := b.EndRun(RunEndedInterrupted); err != nil {
 				t.Fatal(err)
 			}
-			if ref, err := loaded.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, ErrAcceptanceUnknown) {
+			if ref, err := loaded.SubmitCommit(context.Background(), b); ref != (CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, ErrAcceptanceUnknown) {
 				t.Fatalf("hard-full closeout: %v, %v", ref, err)
 			}
 			if !reflect.DeepEqual(before, detachedSessionState(loaded.state)) || !reflect.DeepEqual(before, detachedSessionState(s.state)) {
