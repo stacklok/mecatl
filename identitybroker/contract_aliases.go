@@ -3,7 +3,7 @@ package identitybroker
 import "github.com/stacklok/mecatl/identitybroker/contract"
 
 // The broker's contract lives in package contract, which imports only the
-// standard library, so a caller can depend on it without depending on the
+// standard library and golang-jwt/jwt/v5, so a caller can depend on it without depending on the
 // broker. The declarations below keep every name
 // it exports, except IsToken, resolving here: types and constants are
 // aliases, and functions forward.
@@ -241,3 +241,9 @@ func NewToken(value string) Token { return contract.NewToken(value) }
 
 // ValidToolCallID is contract.ValidToolCallID.
 func ValidToolCallID(id string) bool { return contract.ValidToolCallID(id) }
+
+// ValidateTrustDomain is contract.ValidateTrustDomain.
+func ValidateTrustDomain(td string) error { return contract.ValidateTrustDomain(td) }
+
+// CheckRegistration is contract.CheckRegistration.
+func CheckRegistration(reg Registration) error { return contract.CheckRegistration(reg) }

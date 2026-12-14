@@ -1,7 +1,6 @@
 package identitybroker
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -23,9 +22,6 @@ const MaxCredentialLifetime = time.Hour
 // the broker accept a credential AS-1 then answers with a server error, so the
 // agent never renews it.
 const MaxClockSkew = 60 * time.Second
-
-// maxTrustDomainBytes is the SPIFFE-ID trust domain length limit.
-const maxTrustDomainBytes = 255
 
 // Config is the operator-supplied identity configuration. The caller resolves
 // it from whatever configuration source it uses; New validates it. Config holds
@@ -178,24 +174,6 @@ func (l Limits) Validate(config Config, host Host) error {
 	if host.AS1 && l.ScheduleGrantMaxLifetime != 0 && config.ClockSkew*skewsPerGrantMaxLifetime > l.ScheduleGrantMaxLifetime {
 		return fmt.Errorf("%w: the clock skew %s must be at most a tenth of the schedule grant maximum lifetime %s: the broker ends every schedule's grant one skew before its horizon",
 			ErrInvalidConfig, config.ClockSkew, l.ScheduleGrantMaxLifetime)
-	}
-	return nil
-}
-
-// ValidateTrustDomain applies the SPIFFE-ID trust domain grammar to td, a
-// trust domain name without the spiffe:// scheme: lowercase letters, digits,
-// '.', '-' and '_', at most 255 bytes.
-func ValidateTrustDomain(td string) error {
-	if td == "" {
-		return errors.New("trust domain is required")
-	}
-	if len(td) > maxTrustDomainBytes {
-		return fmt.Errorf("trust domain exceeds %d bytes", maxTrustDomainBytes)
-	}
-	for _, r := range td {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '.' && r != '-' && r != '_' {
-			return fmt.Errorf("trust domain %q may contain only lowercase letters, digits, '.', '-' and '_'", td)
-		}
 	}
 	return nil
 }
