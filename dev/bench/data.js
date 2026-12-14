@@ -455020,6 +455020,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797181029226,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f8e01b29f41d0eb0f5c2ff4b284a40cf9535ede",
+          "message": "chore(deps): update dependency hono to v5 (#3231)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-14T09:59:31+01:00",
+          "tree_id": "3b8c8966c70ee0595626507ed16a9bf77727e39c",
+          "url": "https://github.com/stacklok/mecatl/commit/2f8e01b29f41d0eb0f5c2ff4b284a40cf9535ede"
+        },
+        "date": 1797239476132,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -655718,6 +655752,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797239471042,
+  "lastUpdate": 1797239477099,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
