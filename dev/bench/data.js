@@ -457168,6 +457168,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797276656622,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "94baf0e39611b6e2dd37899d52d2b858614be91b",
+          "message": "fix(prompt): preserve trailing arguments when expanding skills/commands without placeholders (#3261)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-14T11:34:04-08:00",
+          "tree_id": "e75c7b71558f12a66c1a7ea861436aa5a110144c",
+          "url": "https://github.com/stacklok/mecatl/commit/94baf0e39611b6e2dd37899d52d2b858614be91b"
+        },
+        "date": 1797277605550,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -658784,6 +658818,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797277601200,
+  "lastUpdate": 1797277606403,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
