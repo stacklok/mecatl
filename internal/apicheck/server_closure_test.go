@@ -13,13 +13,16 @@ import (
 // The session server package (internal/adapter/server) is meant to leave the root
 // module (#3093). That works only when it stops reaching the rest of the root
 // module. This ratchet records what it reaches today in
-// testdata/server_closure.txt. The file can only shrink: a root package or contract
-// package that is not listed fails the test, and so does such a line the server no
-// longer reaches, so a PR that removes an import deletes the matching lines in the
-// same change. Third-party module lines are informative: a dependency bump that
+// testdata/server_closure.txt. The file can only shrink: a package of this
+// repository that is not listed fails the test, and so does such a line the
+// server no longer reaches, so a PR that removes an import deletes the matching
+// lines in the same change. Repository packages are listed one by one, whether
+// they belong to the root module or to another module of the repository (engine
+// aside), so a new package of the identity broker module fails the test like a new
+// root package does. Third-party module lines are informative: a dependency bump that
 // adds or drops a transitive module (a routine Renovate PR) is logged by the test
 // and does not fail it, because nobody can run -update on a bot's branch. What the
-// server imports from the root module is what must not grow.
+// server imports from this repository is what must not grow.
 //
 // The numbers come from the same query a reader can run by hand from the root of a
 // checkout (standard library, engine and the server itself are not counted). It is
@@ -40,8 +43,8 @@ const (
 
 // closure entry kinds.
 const (
-	kindRepo     = "repo"     // a package of a module of this repository, by path relative to the repository
-	kindContract = "contract" // a package under contracts/ of the root module
+	kindRepo     = "repo"     // a package of a module of this repository outside contracts/, by path relative to the repository
+	kindContract = "contract" // a package under contracts/, of the root module or of its own module (the driver)
 	kindModule   = "module"   // a third-party module path
 )
 
@@ -237,7 +240,7 @@ func readSources(t *testing.T, dir string) {
 	}
 }
 
-// splitDrift separates the drift that fails the test (root packages and contracts)
+// splitDrift separates the drift that fails the test (repository packages and contracts)
 // from the drift that is only reported (third-party modules).
 func splitDrift(entries []closureEntry) (fatal, informative []closureEntry) {
 	for _, e := range entries {

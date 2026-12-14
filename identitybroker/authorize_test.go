@@ -124,16 +124,25 @@ func withClaim(token identitybroker.Token, name string, value json.RawMessage) i
 
 // signedClaim returns claim name of a compact JWT, nil when it has none.
 func signedClaim(token, name string) json.RawMessage {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims map[string]json.RawMessage
-	if err != nil || json.Unmarshal(payload, &claims) != nil {
+	if decodeJWTPayload(token, &claims) != nil {
 		return nil
 	}
 	return claims[name]
+}
+
+// decodeJWTPayload unmarshals the payload of compact JWT token into v. It
+// reads the claims without checking the signature.
+func decodeJWTPayload(token string, v any) error {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return fmt.Errorf("a JWT has %d parts, want a compact JWS", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(payload, v)
 }
 
 func (f *fakeIssuer) requests() []identitybroker.IDJAGRequest {

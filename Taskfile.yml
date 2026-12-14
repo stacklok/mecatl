@@ -792,7 +792,7 @@ tasks:
       - sh .github/scripts/execution-consumer.sh
 
   server:closure:
-    desc: Check and count what internal/adapter/server reaches in the root module and third-party modules (#3093).
+    desc: Check and count what internal/adapter/server reaches in this repository's modules and third-party modules (#3093).
     cmds:
       - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
 
@@ -819,10 +819,32 @@ tasks:
 
   test:identitybroker-standalone:
     desc: |
-      Prove the identity broker module builds + tests with NO workspace
+      Prove the identity broker module builds, vets + tests with NO workspace
       (GOWORK=off): it, tests included, never reaches the root module or engine.
+      Its go.mod must not require either, its module graph must not hold either
+      (a require adds it without failing the build), and no package in its
+      `go list -deps -test` closure may belong to either. CI's Build job runs it.
     cmds:
+      - cmd: |
+          cd identitybroker
+          if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl(/engine)?"'; then
+            echo "identitybroker/go.mod requires the root module or engine" >&2
+            exit 1
+          fi
       - cd identitybroker && GOWORK=off go build ./...
+      - cd identitybroker && GOWORK=off go vet ./...
+      - cmd: |
+          cd identitybroker
+          modules="$(GOWORK=off go list -m all)" || exit 1
+          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl(/engine)? '; then
+            echo "the identity broker module's graph holds the root module or engine" >&2
+            exit 1
+          fi
+          deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
+          if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl(/engine)?$'; then
+            echo "the identity broker module, tests included, reaches root module or engine packages" >&2
+            exit 1
+          fi
       - cd identitybroker && GOWORK=off go test ./...
 
   test:provider-standalone:

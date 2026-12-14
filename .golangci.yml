@@ -1027,7 +1027,7 @@ linters:
         # nearest deny entry that sorts before it, so a child entry such as
         # os/exec would let siblings such as os/user through. Each parent entry
         # covers all of its subpackages, including net/url.
-        internal-identitybroker:
+        identitybroker:
           list-mode: strict
           files:
             - '**/identitybroker/**.go'
@@ -1062,7 +1062,7 @@ linters:
         # JWT library CheckRegistration reads credentials with, so a separate
         # broker service and its callers can share it. It keeps the core's
         # host-access bans.
-        internal-identitybroker-contract:
+        identitybroker-contract:
           list-mode: strict
           files:
             - '**/identitybroker/contract/**.go'
@@ -1086,7 +1086,7 @@ linters:
             - pkg: testing
               desc: 'the identity broker contract has no test helpers; contract tests live in identitybroker/conformance'
         # The identity broker contract tests drive the abstract Service without host I/O.
-        internal-identitybroker-conformance:
+        identitybroker-conformance:
           list-mode: strict
           files:
             - '**/identitybroker/conformance/**.go'
@@ -1102,7 +1102,7 @@ linters:
               desc: 'identity broker conformance drives the abstract Service without host I/O'
         # The lineage walk reads the broker's audit records, never its live
         # state; it lives under the broker so the broker moves as one tree.
-        internal-identitybroker-lineage:
+        identitybroker-lineage:
           list-mode: strict
           files:
             - '**/identitybroker/lineage/**.go'
@@ -1150,7 +1150,7 @@ linters:
         # standard library, never on the rest of Mecatl; the definition loader
         # below also uses the separately published engine module's
         # agent-definition parser.
-        internal-identitybroker-adapter:
+        identitybroker-adapter:
           list-mode: strict
           files:
             - '**/identitybroker/adapter/**.go'
@@ -1166,7 +1166,7 @@ linters:
         # The audit sink writes the broker's records through toolhive-core's
         # audit logger, the format every component records in, so the broker
         # still moves into its own service as one tree.
-        internal-identitybroker-adapter-auditsink:
+        identitybroker-adapter-auditsink:
           list-mode: strict
           files:
             - '**/identitybroker/adapter/auditsink/**.go'
@@ -1179,7 +1179,7 @@ linters:
         # The definition loader parses agent definitions with the shared
         # agentdef format module, which imports nothing from Mecatl, so the
         # broker still moves into its own service as one tree.
-        internal-identitybroker-adapter-definitionloader:
+        identitybroker-adapter-definitionloader:
           list-mode: strict
           files:
             - '**/identitybroker/adapter/definitionloader/**.go'
@@ -1191,7 +1191,7 @@ linters:
             - github.com/stacklok/mecatl/agentdef$
         # AS-1 is hosted on ToolHive's embedded authorization server; only the
         # authorization server packages it constructs are allowed.
-        internal-identitybroker-adapter-as1server:
+        identitybroker-adapter-as1server:
           list-mode: strict
           files:
             - '**/identitybroker/adapter/as1server/**.go'
@@ -1218,7 +1218,7 @@ linters:
         # The real-AS-1 test fixture shared by the broker, authserverclient,
         # app, and mecak8s tests. It reaches AS-1 only through as1server's
         # exported API and never ToolHive directly.
-        internal-identitybroker-adapter-as1server-as1servertest:
+        identitybroker-adapter-as1server-as1servertest:
           list-mode: strict
           files:
             - '**/identitybroker/adapter/as1server/as1servertest/**.go'
@@ -1236,7 +1236,7 @@ linters:
         # never imports the code under test, so a broker bug cannot also bend
         # the stand-in. Its external tests import the harness itself, and it
         # approves consent pages through oauthbrowser, the shared test browser.
-        internal-testutil-identityharness:
+        identitybroker-testutil-identityharness:
           list-mode: lax
           files:
             - '**/identitybroker/testutil/identityharness/**.go'
@@ -1252,7 +1252,7 @@ linters:
         # harness and the MCP broker's tests. It imports only the standard
         # library and an HTML parser, so the harness stays independent of the
         # code under test through it too.
-        internal-testutil-oauthbrowser:
+        identitybroker-testutil-oauthbrowser:
           list-mode: strict
           files:
             - '**/identitybroker/testutil/oauthbrowser/**.go'
@@ -1331,7 +1331,7 @@ linters:
               desc: 'the shim is for outside hosts; use the internal packages'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
-        internal-identitybroker-adapter-importers:
+        identitybroker-adapter-importers:
           list-mode: lax
           files:
             - $all
@@ -1343,7 +1343,7 @@ linters:
               desc: 'only internal/app wires the identity broker adapters; use the broker boundary instead'
         # as1servertest and brokerconfigtest are test fixtures; production code
         # never imports them.
-        internal-identitybroker-as1servertest-importers:
+        identitybroker-as1servertest-importers:
           list-mode: lax
           files:
             - '**/internal/app/**.go'
