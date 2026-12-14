@@ -39,7 +39,7 @@ func newAgentDefBoundService(t *testing.T) *Service {
 			res.BuiltForMode = mode
 			return res, nil
 		},
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -75,7 +75,7 @@ func newAgentDefBoundServiceOverStore(t *testing.T, store *memstore.Store) *Serv
 			res.BuiltForMode = mode
 			return res, nil
 		},
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -127,7 +127,7 @@ func TestSessionScopedAgentIdentity_Scenario3_LoadSessionWithMCPRejected(t *test
 	svc := newAgentDefBoundService(t)
 	sess := createAgentDefBoundSession(t, svc, "release-reviewer")
 
-	specs := []mcp.ServerConfig{{Name: "srv", URL: "https://example.invalid/mcp"}}
+	specs := []MCPServerSpec{mcp.ServerConfig{Name: "srv", URL: "https://example.invalid/mcp"}}
 	if _, err := svc.LoadSessionWithMCP(context.Background(), sess.ID, specs); err == nil || !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("LoadSessionWithMCP with client MCP servers on an agent-bound session = %v, want an ErrInvalidArgument rejection", err)
 	}

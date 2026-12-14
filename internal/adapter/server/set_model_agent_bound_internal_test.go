@@ -7,7 +7,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 // TestSetModelRefusesAgentBoundSession proves the agent-bound half of
@@ -24,7 +23,7 @@ func TestSetModelRefusesAgentBoundSession(t *testing.T) {
 		PlacementScope:        "test",
 		OwnershipEnforced:     true,
 		AgentDefSessionEngine: agentDefLimitsEngine(10),
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			factoryCalls++
 			return brokerEngineResult(), nil
 		},

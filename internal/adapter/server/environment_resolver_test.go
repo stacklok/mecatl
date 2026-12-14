@@ -19,7 +19,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/remoteenv"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
@@ -89,7 +88,7 @@ func newEnvTestServiceWithLLM(t *testing.T, resolver func(context.Context, sessi
 		Now:               func() time.Time { return time.Unix(0, 0) },
 		PlacementProvider: resolverPlacementProvider{resolve: resolver},
 		PlacementScope:    "test",
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			factoryCalls++
 			return server.SessionEngineResult{Engine: shared}, nil
 		},
@@ -373,7 +372,7 @@ func newEnvTestServiceWithFactory(t *testing.T, resolver func(context.Context, s
 		Now:               func() time.Time { return time.Unix(0, 0) },
 		PlacementProvider: resolverPlacementProvider{resolve: resolver},
 		PlacementScope:    "test",
-		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			factoryCalls++
 			// Mirror a real composition factory: build a per-session engine on the
 			// selector's provider/model. For the remote-ref rehydration test the
@@ -557,7 +556,7 @@ func TestNoFSCreateSessionStampsNoFSRef(t *testing.T) {
 
 		DefaultLimits: session.Limits{MaxTurns: 5},
 		Now:           func() time.Time { return time.Unix(0, 0) },
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: perSession, Close: func() error { return nil }}, nil
 		},
 	})

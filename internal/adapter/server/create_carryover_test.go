@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -25,7 +24,7 @@ import (
 // selector it was handed. It is the per-session engine for a selector carryover
 // session (the source and the seeded new session each rehydrate one).
 func carryoverFactory(reply string, seen *atomic.Value) server.SessionEngineFactory {
-	return func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		if seen != nil {
 			seen.Store(sel)
 		}

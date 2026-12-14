@@ -19,7 +19,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -433,7 +432,7 @@ func TestHTTPSessionSnapshotsEchoPerSessionCapabilities(t *testing.T) {
 	capsFor := func(_ string, model string) port.ProviderCapabilities {
 		return port.ProviderCapabilities{Image: model != "text-only"}
 	}
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		caps := capsFor(sel.ProviderID, sel.ModelID)
 		eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: sel.ModelID})
 		return server.SessionEngineResult{Engine: eng, ProviderID: sel.ProviderID, ModelID: sel.ModelID, Capabilities: caps, BuiltForMode: mode, Close: func() error { return nil }}, nil

@@ -9,7 +9,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -36,7 +35,7 @@ func brokerTools(local *localBrokerAttachment) []tool.Tool {
 	return tools
 }
 
-func (s *Service) callSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string, forkSource ...session.SessionID) (SessionEngineResult, error) {
+func (s *Service) callSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string, forkSource ...session.SessionID) (SessionEngineResult, error) {
 	if s.cfg.SessionContextEngine != nil {
 		var source session.SessionID
 		if len(forkSource) > 0 {

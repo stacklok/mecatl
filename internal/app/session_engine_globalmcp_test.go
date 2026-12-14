@@ -187,7 +187,7 @@ func TestSessionEngineFactorySelectorCloseKeepsGlobalMCP(t *testing.T) {
 // EvSubagentTool{ToolName, IsError} — the factory-observable discriminator: a
 // resolved ref ⇒ a non-error mcp__globe__echo subagent-tool event; an unresolved one
 // ⇒ IsError (the child dispatched an "unknown tool").
-func runSelectorSubagentRefAndCheckEcho(t *testing.T, globalMgr *mcp.Manager, specs []mcp.ServerConfig) bool {
+func runSelectorSubagentRefAndCheckEcho(t *testing.T, globalMgr *mcp.Manager, specs []server.MCPServerSpec) bool {
 	t.Helper()
 	const toolName = "mcp__globe__echo"
 	defs := agents.NewRegistry([]agents.AgentDef{{
@@ -269,7 +269,7 @@ func TestSelectorSubagentRefResolvesClientMCPWhenNoGlobal(t *testing.T) {
 
 	// No global manager; the "globe" server arrives as a CLIENT spec, so the factory
 	// connects a per-session client mgr and refMgr falls back to it.
-	if !runSelectorSubagentRefAndCheckEcho(t, nil, []mcp.ServerConfig{{Name: "globe", URL: url}}) {
+	if !runSelectorSubagentRefAndCheckEcho(t, nil, []server.MCPServerSpec{mcp.ServerConfig{Name: "globe", URL: url}}) {
 		t.Fatal("with no global manager, the Subagent `reference: globe` did not resolve against the per-session CLIENT manager (refMgr==nil → mgr fallback regressed)")
 	}
 }
@@ -311,7 +311,7 @@ func TestSelectorClientToolCollisionGlobalWins(t *testing.T) {
 	factory := sessionEngineFactory(Config{Model: "default-model"}, reg, oa, store, policy, hookexec.New(nil), nil, prompt.RootAssembler{}, catalogAssets{globalMgr: globalMgr}, nil)
 
 	res, err := factory(context.Background(), server.ProviderSelector{ProviderID: providerOpenRouter},
-		[]mcp.ServerConfig{{Name: "globe", URL: cURL}, {Name: "other", URL: oURL}}, server.ProfileDefault, "", session.ModeDefault)
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "globe", URL: cURL}, mcp.ServerConfig{Name: "other", URL: oURL}}, server.ProfileDefault, "", session.ModeDefault)
 	if err != nil {
 		t.Fatalf("factory(collision): %v", err)
 	}

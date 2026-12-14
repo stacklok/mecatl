@@ -11,7 +11,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 // TestSessionScopedAgentIdentity_Scenario2_ForkClearPreserveBindingAndCatalog
@@ -65,7 +64,7 @@ func TestSessionScopedAgentIdentity_Scenario2_ForkClearPreserveBindingAndCatalog
 				// ordinary catalog path, the test fails on the precise engine-identity
 				// assertion below rather than on an unrelated "no session-engine
 				// factory configured" config error.
-				SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+				SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 					t.Fatal("agent-bound successor used the ordinary SessionEngine factory — the deployment default catalog leaked in")
 					return SessionEngineResult{}, nil
 				},

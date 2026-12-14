@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -43,11 +42,12 @@ func clientMCPServiceWithRealAuthority(t *testing.T, llm *mockllm.Provider) *ser
 		Model:   "test-model",
 	})
 	cfg := server.Config{
-		Engine:            shared,
-		Store:             memstore.New(),
-		SharedEngineRoot:  "/ws",
-		Now:               func() time.Time { return time.Unix(0, 0) },
-		ClientMCPOnCreate: true,
+		Engine:             shared,
+		Store:              memstore.New(),
+		SharedEngineRoot:   "/ws",
+		Now:                func() time.Time { return time.Unix(0, 0) },
+		ClientMCPOnCreate:  true,
+		ClientMCPPartition: partitionClientMCP,
 		// Bound (non-empty Provenance), otherwise session.Authority is never
 		// considered "bound" and authority enforcement never engages at all --
 		// see the fixture's doc comment above for why every other test's
@@ -58,14 +58,14 @@ func clientMCPServiceWithRealAuthority(t *testing.T, llm *mockllm.Provider) *ser
 				Provenance:    "test_root",
 			}
 		},
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, specs []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, specs []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			cat := tool.NewCatalog()
 			var mounted []string
 			var mountedTools []string
 			for _, s := range specs {
-				name := "mcp__" + s.Name + "__ping"
-				cat.MustRegister(&scriptTool{name: name, readOnly: true, content: "pong from " + s.Name})
-				mounted = append(mounted, s.Name)
+				name := "mcp__" + s.MCPServerName() + "__ping"
+				cat.MustRegister(&scriptTool{name: name, readOnly: true, content: "pong from " + s.MCPServerName()})
+				mounted = append(mounted, s.MCPServerName())
 				mountedTools = append(mountedTools, name)
 			}
 			return server.SessionEngineResult{

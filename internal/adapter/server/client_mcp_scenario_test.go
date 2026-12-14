@@ -62,10 +62,10 @@ func (r *mcpSpecRecorder) closeCount() int {
 	return r.closes
 }
 
-func (r *mcpSpecRecorder) record(specs []mcp.ServerConfig) {
+func (r *mcpSpecRecorder) record(specs []server.MCPServerSpec) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, slices.Clone(specs))
+	r.calls = append(r.calls, mcpConfigs(specs))
 }
 
 func (r *mcpSpecRecorder) last(t *testing.T) []mcp.ServerConfig {
@@ -147,8 +147,9 @@ func clientMCPServiceUnreachable(t *testing.T, permit bool, rec *mcpSpecRecorder
 		// The deployment policy under test. Derived by mecated from listener
 		// topology; here it is set directly so a test can hold every other input
 		// fixed and vary ONLY the policy.
-		ClientMCPOnCreate: permit,
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, specs []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		ClientMCPOnCreate:  permit,
+		ClientMCPPartition: partitionClientMCP,
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, specs []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			if rec != nil {
 				rec.record(specs)
 			}
@@ -157,15 +158,15 @@ func clientMCPServiceUnreachable(t *testing.T, permit bool, rec *mcpSpecRecorder
 			for _, s := range specs {
 				// An unreachable server contributes neither a tool nor a name, exactly
 				// as a failed mcp.Connect does in composition.
-				if slices.Contains(unreachable, s.Name) {
+				if slices.Contains(unreachable, s.MCPServerName()) {
 					continue
 				}
 				cat.MustRegister(&scriptTool{
-					name:     "mcp__" + s.Name + "__ping",
+					name:     "mcp__" + s.MCPServerName() + "__ping",
 					readOnly: true,
-					content:  "pong from " + s.Name,
+					content:  "pong from " + s.MCPServerName(),
 				})
-				mounted = append(mounted, s.Name)
+				mounted = append(mounted, s.MCPServerName())
 			}
 			return server.SessionEngineResult{
 				Engine: agent.NewEngine(agent.Deps{
@@ -435,7 +436,7 @@ func TestSDKServerEnablers_Scenario9_ClientMCPRefusalIsWireScoped(t *testing.T) 
 	rec := &mcpSpecRecorder{}
 	svc := clientMCPService(t, false, rec, nil, mockllm.New(mockllm.TextTurn("ok")))
 
-	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{}, []mcp.ServerConfig{{
+	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{}, []server.MCPServerSpec{mcp.ServerConfig{
 		Name: "notes", URL: "https://mcp.example/mcp", Timeout: mcp.ClientConnectTimeout,
 	}}); err != nil {
 		t.Fatalf("the in-process ACP entry was refused by a WIRE deployment policy: %v", err)
@@ -1089,9 +1090,9 @@ func TestSDKServerEnablers_Scenario9_PartialMountToleratedOnACPPath(t *testing.T
 	rec := &mcpSpecRecorder{}
 	svc := clientMCPServiceUnreachable(t, true, rec, nil, mockllm.New(mockllm.TextTurn("ok")), []string{"calendar"})
 
-	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{}, []mcp.ServerConfig{
-		{Name: "notes", URL: "https://notes.example/mcp", Timeout: mcp.ClientConnectTimeout},
-		{Name: "calendar", URL: "https://cal.example/mcp", Timeout: mcp.ClientConnectTimeout},
+	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{}, []server.MCPServerSpec{
+		mcp.ServerConfig{Name: "notes", URL: "https://notes.example/mcp", Timeout: mcp.ClientConnectTimeout},
+		mcp.ServerConfig{Name: "calendar", URL: "https://cal.example/mcp", Timeout: mcp.ClientConnectTimeout},
 	})
 	if err != nil {
 		t.Fatalf("the ACP entry must tolerate a partial mount, but it failed: %v", err)
@@ -1117,11 +1118,12 @@ func TestSDKServerEnablers_Scenario9_UnreportedMountFailsClosed(t *testing.T) {
 		Engine: sharedTestEngine(),
 		Store:  memstore.New(),
 
-		SharedEngineRoot:  "/ws",
-		Now:               func() time.Time { return time.Unix(0, 0) },
-		ClientMCPOnCreate: true,
+		SharedEngineRoot:   "/ws",
+		Now:                func() time.Time { return time.Unix(0, 0) },
+		ClientMCPOnCreate:  true,
+		ClientMCPPartition: partitionClientMCP,
 		// A factory that mounts specs but never populates MountedClientMCP.
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{
 				Engine: sharedTestEngine(),
 				Close:  func() error { return nil },

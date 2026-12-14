@@ -9,7 +9,6 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -48,11 +47,11 @@ func TestCreateSessionWithBrokerInvalidIDRejected(t *testing.T) {
 				Engine: brokerEngineResult().Engine, Store: store,
 				NewID:             func() session.SessionID { return tc.id },
 				PlacementProvider: placement, PlacementScope: "test",
-				SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+				SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 					factoryCalls++
 					return brokerEngineResult(), nil
 				},
-				SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+				SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 					factoryCalls++
 					return brokerEngineResult(), nil
 				},

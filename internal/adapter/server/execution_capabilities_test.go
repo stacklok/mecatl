@@ -28,7 +28,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -195,7 +194,7 @@ func (f *capabilityFactory) engine(names []string, ok bool) *agent.Engine {
 func (f *capabilityFactory) build(
 	ctx context.Context,
 	_ server.ProviderSelector,
-	_ []mcp.ServerConfig,
+	_ []server.MCPServerSpec,
 	_ server.SessionProfile,
 	_ string,
 	mode session.PermissionMode,

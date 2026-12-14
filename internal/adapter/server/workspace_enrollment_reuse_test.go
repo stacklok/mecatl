@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
@@ -53,10 +52,10 @@ func newReuseFixtureWithStore(t *testing.T, store port.SessionStore) *reuseFixtu
 	t.Helper()
 	f := &reuseFixture{}
 	svc, broker, created := newWorkspaceEnrollmentServiceWithStore(t, false, store, func(cfg *Config) {
-		cfg.SessionEngine = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		cfg.SessionEngine = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		}
-		cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			f.mu.Lock()
 			f.builds = append(f.builds, toolNames(tools))
 			f.mu.Unlock()
@@ -374,7 +373,7 @@ func TestPendingPollsAfterASameProcessReloadOpenNothing(t *testing.T) {
 	identity := &findCountingBroker{Service: convertingBroker(t, &switchableAS1{})}
 	svc, _, created := newWorkspaceEnrollmentServiceWithStore(t, true, memstore.New(), func(cfg *Config) {
 		cfg.IdentityBroker, cfg.IdentityDefinitions, cfg.IdentityBrokerListings = identity, conformance.DefinitionRefs(), true
-		cfg.SessionEngine = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		cfg.SessionEngine = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		}
 	})
@@ -418,7 +417,7 @@ func restartedEnrollmentService(t *testing.T, store *memstore.Store, configure f
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	}

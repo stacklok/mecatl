@@ -22,7 +22,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 const adrPrivateRoot = "/srv/private/repository"
@@ -109,7 +108,7 @@ func newPlacementContractService(t *testing.T) *Service {
 		Engine: eng, Store: memstore.New(),
 		Now: func() time.Time { return time.Unix(1, 0) }, PlacementProvider: provider, PlacementScope: "test",
 
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return SessionEngineResult{Engine: eng, Close: func() error { return nil }}, nil
 		},
 	})

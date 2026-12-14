@@ -12,7 +12,6 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 type failedCreateSourceResolver struct {
@@ -40,11 +39,11 @@ func TestHarnessContextGeneratedIDCollisionAfterClose(t *testing.T) {
 		NewID:             func() session.SessionID { return "repeated-generated-id" },
 		PlacementProvider: &repairPlacementProvider{binding: PlacementBinding{Ref: ref, Environment: tool.MustEnvironment(ref, memfs.NewWorkspace("/bound"), memledger.New(), nil)}}, PlacementScope: "test", SharedEngineRoot: "/bound",
 		Commands: resolver, OnCloseSession: resolver.Retire,
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("legacy factory called")
 			return SessionEngineResult{}, nil
 		},
-		SessionContextEngine: func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error) {
+		SessionContextEngine: func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error) {
 			builds++
 			return SessionEngineResult{Engine: eng, Close: func() error { closes++; return nil }}, nil
 		},
@@ -123,11 +122,11 @@ func TestHarnessContextGeneratedIDPublicationCollision(t *testing.T) {
 				NewID:             func() session.SessionID { return "generated-publication-race" },
 				PlacementProvider: placement, PlacementScope: "test", SharedEngineRoot: "/bound",
 				Commands: resolver,
-				SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+				SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 					t.Fatal("legacy factory called")
 					return SessionEngineResult{}, nil
 				},
-				SessionContextEngine: func(ctx context.Context, id session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (SessionEngineResult, error) {
+				SessionContextEngine: func(ctx context.Context, id session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (SessionEngineResult, error) {
 					// The losing Service has already observed absence and reserved its ID.
 					var err error
 					winner, err = winnerService.CreateSessionWithProfile(ctx, tc.mode, session.Limits{}, ProviderSelector{}, ProfileDefault, WithSessionID(id), WithOwner(tc.winnerOwner))
@@ -185,11 +184,11 @@ func TestHarnessContextUnpublishedCreateRetiresBinding(t *testing.T) {
 		Engine: eng, Store: failingPlacementStore{Store: memstore.New(), err: errors.New("create failed")},
 		PlacementProvider: &repairPlacementProvider{binding: PlacementBinding{Ref: ref, Environment: tool.MustEnvironment(ref, memfs.NewWorkspace("/bound"), memledger.New(), nil)}}, PlacementScope: "test", SharedEngineRoot: "/bound",
 		Commands: resolver,
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("legacy factory called")
 			return SessionEngineResult{}, nil
 		},
-		SessionContextEngine: func(_ context.Context, id session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (SessionEngineResult, error) {
+		SessionContextEngine: func(_ context.Context, id session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (SessionEngineResult, error) {
 			bound = id
 			return SessionEngineResult{Engine: eng, Close: func() error { closed = true; return nil }}, nil
 		},

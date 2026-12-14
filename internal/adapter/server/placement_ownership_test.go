@@ -14,7 +14,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 type ownershipPlacementProvider struct {
@@ -181,7 +180,7 @@ func TestFailedFactoryCreateRollsBackUnpublishedPlacement(t *testing.T) {
 	provider := &ownershipPlacementProvider{ref: ref}
 	svc, err := NewService(Config{
 		Engine: repairEngine(), Store: memstore.New(), PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/owned",
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return SessionEngineResult{}, errors.New("factory failed")
 		},
 	})
@@ -202,7 +201,7 @@ func TestCapacityFailurePrecedesPlacementProvisioning(t *testing.T) {
 	provider := &ownershipPlacementProvider{ref: ref}
 	svc, err := NewService(Config{
 		Engine: repairEngine(), Store: memstore.New(), PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/owned", MaxSessionEngines: 1,
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return SessionEngineResult{Engine: repairEngine()}, nil
 		},
 	})
@@ -238,7 +237,7 @@ func TestCollisionAfterProvisioningRollsBackUnpublishedPlacement(t *testing.T) {
 			sel := ProviderSelector{}
 			if perSession {
 				sel.ProviderID = "test"
-				cfg.SessionEngine = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+				cfg.SessionEngine = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 					return SessionEngineResult{Engine: repairEngine()}, nil
 				}
 			}

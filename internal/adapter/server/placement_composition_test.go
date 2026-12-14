@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	microvmadapter "github.com/stacklok/mecatl/internal/adapter/microvm"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
@@ -74,7 +73,7 @@ func placementLifecycleConfig(provider server.PlacementProvider, store *memstore
 	return server.Config{
 		Engine: agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: tool.NewCatalog()}),
 		Store:  store, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/host/shared",
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: tool.NewCatalog()})}, nil
 		},
 		NewID: func() session.SessionID {
@@ -282,7 +281,7 @@ func TestRemotePlacementWithoutGovernanceRootNeverUsesGuestRoot(t *testing.T) {
 			provider := &placementLifecycleSpy{kind: kind}
 			cfg := placementLifecycleConfig(provider, memstore.New())
 			var roots []string
-			cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, governanceRoot string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+			cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, governanceRoot string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 				roots = append(roots, governanceRoot)
 				return server.SessionEngineResult{Engine: cfg.Engine}, nil
 			}
@@ -337,7 +336,7 @@ func TestGuestExecutionRootNeverBecomesHostGovernanceRoot(t *testing.T) {
 	provider := &placementLifecycleSpy{governanceRoot: hostSource}
 	store := memstore.New()
 	cfg := placementLifecycleConfig(provider, store)
-	cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, governanceRoot string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, governanceRoot string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		if profile == server.ProfileNoFS {
 			if governanceRoot != "" {
 				return server.SessionEngineResult{}, errors.New("no-fs received host composition root")

@@ -149,7 +149,7 @@ func (h *HarnessServer) CreateSession(ctx context.Context, req *mecatlv1.CreateS
 // clientMCPFromProto maps the wire McpServerSpec list onto the transport-neutral
 // mcpapi.ClientServer shape the shared classifier consumes. It is a pure field
 // mapping and makes NO decisions: no defaulting, no normalisation, no
-// classification — those all belong to mcp.PartitionClientServers, which the ACP
+// classification — those all belong to the host's client MCP classifier, which the ACP
 // surface reaches through its own equivalent mapping.
 //
 // GetHeaders() is passed through as-is; header VALUES are secret-shaped and are

@@ -27,7 +27,7 @@ import (
 // profile it was called with and serves a fresh per-session engine replying
 // with reply.
 func profileRecordingFactory(reply string, got *atomic.Value, calls *atomic.Int32) server.SessionEngineFactory {
-	return func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		calls.Add(1)
 		got.Store(profile)
 		eng := agent.NewEngine(agent.Deps{
@@ -192,7 +192,7 @@ func TestNoFSSessionUsesWorkspaceOverride(t *testing.T) {
 
 		DefaultLimits: session.Limits{MaxTurns: 5},
 		Now:           func() time.Time { return time.Unix(0, 0) },
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: perSession, Close: func() error { return nil }}, nil
 		},
 	})
@@ -373,7 +373,7 @@ func TestLoadSessionWithMCPDerivesNoFSProfile(t *testing.T) {
 		calls      atomic.Int32
 	)
 	svc := noFSServiceOverStore(t, store, profileRecordingFactory("NOFS-MCP", &gotProfile, &calls), &factoryRoots)
-	if _, err := svc.LoadSessionWithMCP(ctx, sess.ID, []mcp.ServerConfig{{Name: "c", URL: "http://127.0.0.1:0"}}); err != nil {
+	if _, err := svc.LoadSessionWithMCP(ctx, sess.ID, []server.MCPServerSpec{mcp.ServerConfig{Name: "c", URL: "http://127.0.0.1:0"}}); err != nil {
 		t.Fatalf("LoadSessionWithMCP: %v", err)
 	}
 	if got := gotProfile.Load(); got != server.ProfileNoFS {

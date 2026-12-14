@@ -2667,9 +2667,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		// decided by the cmd/ main from its listener topology, passed through here,
 		// never inferred from the server package's socket state.
 		ClientMCPOnCreate: cfg.ClientMCPOnCreate,
-		DefaultLimits:     defaultLimits(),
-		MCPProvider:       mcpProvider,
-		MCPSources:        serverMCPSources(mcpInventory),
+		// The same classifier the ACP surface uses; without it the server refuses
+		// every client MCP list.
+		ClientMCPPartition: clientMCPPartition,
+		DefaultLimits:      defaultLimits(),
+		MCPProvider:        mcpProvider,
+		MCPSources:         serverMCPSources(mcpInventory),
 		// Schedule manager: the pre-Service store-shaped schedule
 		// seam, constructed by buildEngine from the store (the eager bind —
 		// the SAME manager the shared catalog's Schedule tool factory
@@ -3583,7 +3586,7 @@ func sessionEngineFactory(
 	guardrailWaiver *modelhook.WaiverHolder,
 ) server.SessionEngineFactory {
 	withTools := sessionEngineFactoryWithTools(cfg, reg, provider, store, policy, hooks, mcpProvider, instructions, assets, guardrailWaiver)
-	return func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		return withTools(ctx, sel, specs, profile, workspace, mode, nil, nil)
 	}
 }
@@ -3614,7 +3617,11 @@ func sessionEngineFactoryWithTools(
 	assets catalogAssets,
 	guardrailWaiver *modelhook.WaiverHolder,
 ) server.SessionEngineWithToolsFactory {
-	build := func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (server.SessionEngineResult, error) {
+	build := func(ctx context.Context, sel server.ProviderSelector, mcpSpecs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (server.SessionEngineResult, error) {
+		specs, err := mcpServerConfigs(mcpSpecs)
+		if err != nil {
+			return server.SessionEngineResult{}, err
+		}
 		cfg := cfg // Permission resolver overrides belong to this invocation, not the shared closure.
 		cfg.guardrailSessionMode = mode
 		cfg.NoShell = cfg.NoShell || !foregroundCommandAdmitted(ctx)
@@ -4771,7 +4778,7 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 	// session (AC1.6).
 	assets.agentDefSessionEngine = agentDefSessionEngineFactory(cfg, reg, provider, engineStore, sharedPolicy, hooks, mcpProvider, instructions, assets, guardrailWaiver)
 	if cfg.harnessResolver != nil {
-		assets.sessionContextFactory = func(ctx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, selector server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode, extra []tool.Tool, sessionToolKeys []string, forkSource session.SessionID) (server.SessionEngineResult, error) {
+		assets.sessionContextFactory = func(ctx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, selector server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode, extra []tool.Tool, sessionToolKeys []string, forkSource session.SessionID) (server.SessionEngineResult, error) {
 			// Reject an invalid selector before principal-scoped source binding creates
 			// unpublished state that cannot be adopted by a session.
 			if selector.ProviderID != "" {

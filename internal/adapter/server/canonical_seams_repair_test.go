@@ -21,7 +21,6 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 func TestInvariant_canonical_placement_seams_remove_legacy_authority(t *testing.T) {
@@ -406,7 +405,7 @@ func TestInvariant_filesystem_placement_root_selects_policy_engine_for_every_kin
 	factoryCalls := 0
 	svc, err := NewService(Config{
 		Engine: repairEngine(), Store: memstore.New(), PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/root-a",
-		SessionEngine: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, workspace string, _ session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, workspace string, _ session.PermissionMode) (SessionEngineResult, error) {
 			factoryCalls++
 			if workspace != "/root-b" {
 				t.Fatalf("factory workspace = %q, want verified placement root", workspace)
