@@ -507895,6 +507895,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797280344260,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6c182a424aa2bc3e9fb2f82b858bce31d382ddf0",
+          "message": "feat(kernel): implement commit-gated model execution boundary (#2891) (#3253)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-14T12:40:56-08:00",
+          "tree_id": "1773f33d313d1f8f6f92757171f90fde0d9b903c",
+          "url": "https://github.com/stacklok/mecatl/commit/6c182a424aa2bc3e9fb2f82b858bce31d382ddf0"
+        },
+        "date": 1797281639445,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -660351,6 +660390,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797281635359,
+  "lastUpdate": 1797281640323,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
