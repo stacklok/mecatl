@@ -1031,21 +1031,12 @@ jobs:
         run: cd identitybroker && go build ./...
 
       # The workspace resolves any workspace module without a require, so only
-      # GOWORK=off proves the broker, tests included, builds on its own go.mod.
-      # Its module graph must not hold the root module or engine either, which
-      # a require of either would add without failing the vet.
-      - name: Vet the identity broker module without the workspace
-        working-directory: identitybroker
+      # GOWORK=off proves the broker, tests included, builds on its own go.mod
+      # and never reaches the root module or engine. The task owns the checks.
+      - name: Check the identity broker module without the workspace
         env:
-          GOWORK: 'off'
           GOFLAGS: -mod=readonly
-        run: |
-          go vet ./...
-          modules=$(go list -m all)
-          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl(/engine)? '; then
-            echo "the identity broker module's graph holds the root module or engine" >&2
-            exit 1
-          fi
+        run: task test:identitybroker-standalone
 
       - name: go build (agentdef module)
         run: cd agentdef && go build ./...

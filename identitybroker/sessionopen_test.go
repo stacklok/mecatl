@@ -213,12 +213,8 @@ type accessClaims struct {
 
 func readClaims(t *testing.T, token identitybroker.Token) accessClaims {
 	t.Helper()
-	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(token.Value(), ".")[1])
-	if err != nil {
-		t.Fatal(err)
-	}
 	var c accessClaims
-	if err := json.Unmarshal(raw, &c); err != nil {
+	if err := decodeJWTPayload(token.Value(), &c); err != nil {
 		t.Fatal(err)
 	}
 	return c

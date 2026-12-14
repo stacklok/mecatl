@@ -3,7 +3,6 @@ package identitybroker_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -135,14 +134,8 @@ func fakeAS2Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var claims map[string]json.RawMessage
-	parts := strings.Split(r.PostForm.Get("assertion"), ".")
-	if len(parts) != 3 {
-		refuse("invalid_grant")
-		return
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	var exp int64
-	if err != nil || json.Unmarshal(payload, &claims) != nil || json.Unmarshal(claims["exp"], &exp) != nil || exp == 0 {
+	if decodeJWTPayload(r.PostForm.Get("assertion"), &claims) != nil || json.Unmarshal(claims["exp"], &exp) != nil || exp == 0 {
 		refuse("invalid_grant")
 		return
 	}
@@ -222,17 +215,9 @@ func (f *harnessFixture) issued(t *testing.T) []map[string]any {
 		if r.Kind != identityharness.KindIDJAG || r.Fault == identityharness.FaultDuplicate || r.IssuedToken == "" {
 			continue
 		}
-		parts := strings.Split(r.IssuedToken, ".")
-		if len(parts) != 3 {
-			t.Fatalf("an ID-JAG has %d parts, want a compact JWS", len(parts))
-		}
-		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-		if err != nil {
-			t.Fatal(err)
-		}
 		var claims map[string]any
-		if err := json.Unmarshal(raw, &claims); err != nil {
-			t.Fatal(err)
+		if err := decodeJWTPayload(r.IssuedToken, &claims); err != nil {
+			t.Fatalf("an ID-JAG: %v", err)
 		}
 		out = append(out, claims)
 	}
