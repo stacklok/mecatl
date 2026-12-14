@@ -506704,6 +506704,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797276662027,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "94baf0e39611b6e2dd37899d52d2b858614be91b",
+          "message": "fix(prompt): preserve trailing arguments when expanding skills/commands without placeholders (#3261)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-14T11:34:04-08:00",
+          "tree_id": "e75c7b71558f12a66c1a7ea861436aa5a110144c",
+          "url": "https://github.com/stacklok/mecatl/commit/94baf0e39611b6e2dd37899d52d2b858614be91b"
+        },
+        "date": 1797277610761,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13188.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12898,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -658818,6 +658857,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797277606403,
+  "lastUpdate": 1797277611586,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
