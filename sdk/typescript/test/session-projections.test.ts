@@ -37,6 +37,9 @@ function session() {
     resolvedModel: {
       contextWindow: 128_000n,
       modelId: "model",
+      overrideModelId: "override-model",
+      overrideProviderId: "override-provider",
+      overrideReasoningEffort: "auto",
       providerId: "provider",
       reasoningEffort: "high",
       requestedReasoningEffort: "max",
@@ -96,6 +99,9 @@ describe("session projections", () => {
       resolvedModel: {
         contextWindow: 128_000n,
         modelId: "model",
+        overrideModelId: "override-model",
+        overrideProviderId: "override-provider",
+        overrideReasoningEffort: "auto",
         providerId: "provider",
         reasoningEffort: "high",
         requestedReasoningEffort: "max",

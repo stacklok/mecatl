@@ -201,13 +201,19 @@ func effortLabel(value string) string {
 }
 
 // currentEffortTier returns the picker row ID to mark as current: the server's
-// effective concrete tier when non-empty, "auto" when this client explicitly
-// pinned provider default (ignored while the bound session is a resumed session
-// whose overrides did not come from m.createModelSelection), and "default"
+// effective concrete tier when non-empty, "auto" when explicitly pinned to
+// provider default (from the server's OverrideReasoningEffort when advertised,
+// falling back to m.createModelSelection on older servers), and "default"
 // otherwise.
 func (m Model) currentEffortTier() string {
 	if m.resolvedSessionModel.ReasoningEffort != "" {
 		return effortLabel(m.resolvedSessionModel.ReasoningEffort)
+	}
+	if overrides, ok := m.serverReportedOverrides(); ok {
+		if overrides.ReasoningEffort == effortAuto {
+			return effortAuto
+		}
+		return effortDefault
 	}
 	if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
 		return effortAuto
@@ -254,7 +260,11 @@ func (m Model) fillEffortChoices(s *effortState) {
 	s.choices = m.effortChoicesFor()
 	current := m.currentEffortTier()
 	s.inheritedTier = ""
-	if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == "" && m.resolvedSessionModel.ReasoningEffort != "" {
+	effortInherited := !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == ""
+	if overrides, ok := m.serverReportedOverrides(); ok {
+		effortInherited = overrides.ReasoningEffort == ""
+	}
+	if effortInherited && m.resolvedSessionModel.ReasoningEffort != "" {
 		s.inheritedTier = current
 	}
 	items := make([]bounded.ListItem, len(s.choices.tiers))
@@ -379,6 +389,11 @@ func (m Model) currentModelNoReasoning() bool {
 // save a model the session is not running.
 func (m Model) effortSelection(effort string) client.ModelSelection {
 	sel := client.ModelSelection{ReasoningEffort: effort}
+	if overrides, ok := m.serverReportedOverrides(); ok {
+		sel.ProviderID = overrides.ProviderID
+		sel.ModelID = overrides.ModelID
+		return sel
+	}
 	if m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" {
 		return sel
 	}

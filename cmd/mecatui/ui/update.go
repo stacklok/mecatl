@@ -763,14 +763,17 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.phase = phaseIdle
 		// An ordinary /models pick sends no effort, so the server keeps the session's
-		// current one. Prefer the server's post-switch snapshot first so a resumed
-		// session's real effort outranks stale workspace state, falling back to an
-		// explicit "auto" override only on a session whose selection belongs to this
-		// run. Never overwrite an explicit /effort clear or a model-default reset
-		// (whose snapshot may carry an inherited models.default alias effort).
+		// current explicit effort override. Under session_model_reset, read the
+		// server's exact OverrideReasoningEffort directly so inherited plan-slot or
+		// CLI effort is never leaked into models.yaml while a resumed session's real
+		// override (including "auto") is preserved verbatim. Older servers fall back
+		// to RequestedReasoningEffort / local auto tracking. Never overwrite an
+		// explicit /effort clear or a model-default reset.
 		sel := msg.sel
 		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
-			if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
+			if m.caps.SessionModelReset {
+				sel.ReasoningEffort = msg.snapshot.ResolvedModel.OverrideReasoningEffort
+			} else if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
 				sel.ReasoningEffort = snapEffort
 			} else if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
 				sel.ReasoningEffort = effortAuto

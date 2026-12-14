@@ -200,14 +200,10 @@ func IsAgentBoundRefusal(err error) bool {
 
 // IsProviderChangeRefusal reports whether err is the server refusing a
 // SetModel reset because resetting back to the server default would change the
-// session's provider and therefore needs ForkSession.
+// session's provider and therefore needs ForkSession (stable reason
+// "model_reset_requires_fork").
 func IsProviderChangeRefusal(err error) bool {
-	var se interface{ GRPCStatus() *grpcstatus.Status }
-	if !errors.As(err, &se) {
-		return false
-	}
-	st := se.GRPCStatus()
-	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "resetting to server default would change provider")
+	return hasServerReason(err, codes.InvalidArgument, "model_reset_requires_fork")
 }
 
 // ServerErrorText is the server's reason for a failed call, without the

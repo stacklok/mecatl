@@ -33,7 +33,7 @@ func (m Model) openModels() (tea.Model, tea.Cmd) {
 	m.modal = &modelsState{
 		view:         modelsPanel,
 		requestToken: requestToken,
-		catalog:      m.modelCatalog,
+		catalog:      m.pickerModelCatalog(),
 		provenance:   m.modelProvenanceLine(),
 		loading:      true,
 		filter:       ti,

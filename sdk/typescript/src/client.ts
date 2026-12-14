@@ -394,7 +394,15 @@ export interface Session {
    * provider change is not supported here and needs `client.sessions.fork`.
    *
    * Servers advertise support as `ServerFeature.SessionModelSwitch`; check
-   * `client.server.compatibility()` first and fork when it is absent.
+   * `client.server.compatibility()` first and fork when it is absent. Clearing
+   * `modelId` to `""` resets an explicit provider/model override back to the
+   * server default on the same provider (requires both
+   * `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`; a
+   * cross-provider reset fails with error code `model_reset_requires_fork`, so
+   * fall back to `client.sessions.fork(id, { resetModel: true })`). Clearing
+   * `reasoningEffort` to `""` clears the explicit effort override back to
+   * server/alias/slot defaults (`fork` accepts `resetReasoningEffort: true` for
+   * the same reset across forks).
    *
    * @param change - New model and/or reasoning effort. At least one is required.
    * @param options - Request headers, cancellation signal, and deadline.

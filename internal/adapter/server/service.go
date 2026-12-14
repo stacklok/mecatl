@@ -259,6 +259,14 @@ type ResolvedModel struct {
 	// for Auto (sessionEngine.requestedReasoningEffort). It differs from
 	// ReasoningEffort when the model doesn't accept the level.
 	RequestedReasoningEffort string
+	// OverrideProviderID, OverrideModelID, and OverrideReasoningEffort echo the
+	// session's explicit stored selector overrides (empty when inherited from
+	// server/alias/slot configuration; "auto" when effort is pinned to provider
+	// default). Carried under session_model_reset so clients never have to guess
+	// explicit overrides from resolved or requested effective values.
+	OverrideProviderID      string
+	OverrideModelID         string
+	OverrideReasoningEffort string
 }
 
 // SessionEngineFactory builds a PER-SESSION agent engine over a non-default
@@ -5419,7 +5427,7 @@ func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch)
 				return ProviderSelector{}, fmt.Errorf("%w: the server's default provider cannot be determined, so resetting model_id is ambiguous", ErrInvalidArgument)
 			}
 			if current.ProviderID != defaultProvider {
-				return ProviderSelector{}, fmt.Errorf("%w: resetting to server default would change provider from %q to %q; a provider change needs ForkSession", ErrInvalidArgument, current.ProviderID, defaultProvider)
+				return ProviderSelector{}, fmt.Errorf("%w: resetting to server default would change provider from %q to %q; a provider change needs ForkSession", ErrModelResetRequiresFork, current.ProviderID, defaultProvider)
 			}
 		}
 		next.ProviderID, next.ModelID = "", ""
@@ -8153,27 +8161,31 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	if sess == nil {
 		return s.cfg.DefaultResolvedModel
 	}
+	var rm ResolvedModel
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
 	// A cached engine built for another selector (a switch whose save failed, or
 	// another replica's switch) does not describe the stored session.
-	if ok && !engineSelectorStale(se, sess) {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
-	}
-	if sess.AgentDefinitionName != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
+	switch {
+	case ok && !engineSelectorStale(se, sess):
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
+	case sess.AgentDefinitionName != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
 			ReasoningEffort:          s.appliedReasoningEffort(sess.ProviderID, sess.ModelID, sess.ReasoningEffort),
 			RequestedReasoningEffort: sess.ReasoningEffort})
+	case s.cfg.ResolveSessionModel != nil:
+		rm = s.resolveModelWindow(s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode))
+	case sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
+	default:
+		rm = s.resolveModelWindow(s.cfg.DefaultResolvedModel)
 	}
-	if s.cfg.ResolveSessionModel != nil {
-		rm := s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode)
-		return s.resolveModelWindow(rm)
-	}
-	if sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
-	}
-	return s.resolveModelWindow(s.cfg.DefaultResolvedModel)
+	sel := storedProviderSelector(sess)
+	rm.OverrideProviderID = sel.ProviderID
+	rm.OverrideModelID = sel.ModelID
+	rm.OverrideReasoningEffort = sel.ReasoningEffort
+	return rm
 }
 
 // appliedReasoningEffort is the effort a session that requests requested sends

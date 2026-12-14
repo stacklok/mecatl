@@ -520,7 +520,11 @@ service HarnessService {
   // saved, so a failed call changes nothing. The session keeps its id,
   // incarnation, history, counters, usage and owner. A provider change still
   // uses ForkSession. Advertised by the session_model_switch feature; a client
-  // that does not see it forks as before.
+  // that does not see it forks as before. Clearing model_id to "" resets the
+  // session's explicit provider/model override back to the server's configured
+  // default on the same provider (requires both session_model_switch and
+  // session_model_reset; returns model_reset_requires_fork when resetting would
+  // change providers).
   rpc SetModel(SetModelRequest) returns (SetModelResponse);
 }
 
@@ -1017,6 +1021,19 @@ message ResolvedModel {
   // the level; a later model that accepts it gets it. Additive (feature
   // model_effort_levels).
   string requested_reasoning_effort = 5;
+  // override_provider_id is the session's explicit stored provider override, or
+  // "" when the session inherits the server's configured default provider.
+  // Additive (feature session_model_reset).
+  string override_provider_id = 6;
+  // override_model_id is the session's explicit stored model override, or ""
+  // when the session inherits the server's configured default model. Additive
+  // (feature session_model_reset).
+  string override_model_id = 7;
+  // override_reasoning_effort is the session's explicit stored reasoning-effort
+  // override ("auto" or a tier), or "" when effort is inherited from server,
+  // alias, or slot configuration (such as models.default, models.slots.plan, or
+  // --reasoning-effort). Additive (feature session_model_reset).
+  string override_reasoning_effort = 8;
 }
 
 // SessionCapabilities is the per-session effective capability projection.

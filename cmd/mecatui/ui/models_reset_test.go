@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
@@ -87,8 +88,13 @@ func TestModelsResetToServerDefaultCrossProviderFallsBackToFork(t *testing.T) {
 	m.caps = resetCaps()
 	m.createModelSelection = client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus"}
 	m.modelCatalog.active = m.createModelSelection
-	conv.setModelErr = grpcstatus.Error(codes.InvalidArgument,
-		`resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`)
+	st, err := grpcstatus.New(codes.InvalidArgument,
+		`resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`).
+		WithDetails(&errdetails.ErrorInfo{Domain: "mecatl.stacklok.com", Reason: "model_reset_requires_fork"})
+	if err != nil {
+		t.Fatalf("WithDetails: %v", err)
+	}
+	conv.setModelErr = st.Err()
 
 	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
 	m = mm.(Model)
@@ -190,7 +196,7 @@ func TestEffortDefaultVsAutoDistinctlyClearsOrPins(t *testing.T) {
 	conv := m.deps.Session.(*fakeConv)
 
 	// (1) Pick "auto" (index 1): pins "auto" without pinning provider/model.
-	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
+	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", OverrideReasoningEffort: "auto"}
 	mm, _ := m.runEffort()
 	m = pressEffortKey(t, mm.(Model), tea.KeyPressMsg{Code: tea.KeyDown})
 	if got := m.modal.(*effortState).list.CursorID(); got != effortAuto {
@@ -351,10 +357,12 @@ func TestResumedSessionModelSwitchPrefersSnapshotEffortOverStaleWorkspace(t *tes
 	m.sessionSelectionAdopted = true
 	m.resolvedSessionModel = client.ResolvedModel{
 		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "high",
 	}
 	conv := m.deps.Session.(*fakeConv)
 	conv.setModelResolved = client.ResolvedModel{
 		ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high", RequestedReasoningEffort: "high", ContextWindow: 128000,
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5-mini", OverrideReasoningEffort: "high",
 	}
 
 	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
@@ -425,7 +433,7 @@ func TestEffortShowsInheritedServerAliasHint(t *testing.T) {
 
 	// Pinned: client explicitly selected "medium".
 	m2 := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{ReasoningEffort: "medium"})
-	m2.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium"}
+	m2.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium", OverrideReasoningEffort: "medium"}
 	mm2, _ := m2.runEffort()
 	if out := stripANSIstr(mm2.(Model).View().Content); strings.Contains(out, "medium  (server/alias)") {
 		t.Fatalf("pinned tier must not show (server/alias) hint:\n%s", out)
@@ -558,5 +566,119 @@ func TestReconcileKeepsEffortOnlyPick(t *testing.T) {
 	}
 	if st := stripANSIstr(m.statusMsg); strings.Contains(st, "no longer available") {
 		t.Fatalf("status = %q, want no unavailable-model warning for an effort-only pick", st)
+	}
+}
+
+// TestPlanModeModelSwitchDoesNotLeakSlotEffortIntoWorkspace proves that an
+// ordinary /models pick while plan mode (or CLI --reasoning-effort) supplies an
+// effective/requested effort (e.g. models.slots.plan at xhigh) does NOT persist
+// that inherited effort into models.yaml when the server reports
+// OverrideReasoningEffort == "" under session_model_reset.
+func TestPlanModeModelSwitchDoesNotLeakSlotEffortIntoWorkspace(t *testing.T) {
+	store := &fakeStore{}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{})
+	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID:               "openai",
+		ModelID:                  "gpt-5-mini",
+		ReasoningEffort:          "xhigh",
+		RequestedReasoningEffort: "xhigh",
+		ContextWindow:            128000,
+		OverrideProviderID:       "openai",
+		OverrideModelID:          "gpt-5-mini",
+		OverrideReasoningEffort:  "", // inherited from models.slots.plan, not a session override
+	}
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	m = feedCmd(t, mm.(Model), cmd)
+
+	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	if m.createModelSelection != want || store.lastSel != want {
+		t.Fatalf("selection = %+v / saved %+v, want %+v (plan-slot xhigh must not leak into saved effort)", m.createModelSelection, store.lastSel, want)
+	}
+}
+
+// TestResumedAutoSessionMarksAutoInEffortPicker proves that a resumed session
+// explicitly pinned to "auto" marks ● on "auto" (not "default") in /effort when
+// the server reports OverrideReasoningEffort == "auto".
+func TestResumedAutoSessionMarksAutoInEffortPicker(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID:              "openai",
+		ModelID:                 "gpt-5",
+		ReasoningEffort:         "",
+		OverrideReasoningEffort: effortAuto,
+	}
+
+	mm, _ := m.runEffort()
+	m = mm.(Model)
+	if got := m.modal.(*effortState).list.CursorID(); got != effortAuto {
+		t.Fatalf("resumed auto session /effort cursor = %q, want %q", got, effortAuto)
+	}
+}
+
+// TestResumedSessionEffortShowsInheritedAliasHintFromOverride proves that on a
+// resumed session under session_model_reset, /effort labels inherited concrete
+// effort with "(server/alias)" when OverrideReasoningEffort is empty, and omits
+// the label when OverrideReasoningEffort is explicitly set.
+func TestResumedSessionEffortShowsInheritedAliasHintFromOverride(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{ReasoningEffort: "low"})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID:              "openai",
+		ModelID:                 "gpt-5",
+		ReasoningEffort:         "medium",
+		OverrideReasoningEffort: "",
+	}
+	mm, _ := m.runEffort()
+	if out := stripANSIstr(mm.(Model).View().Content); !strings.Contains(out, "medium  (server/alias)") {
+		t.Fatalf("resumed inherited effort should show (server/alias) hint:\n%s", out)
+	}
+
+	m2 := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{})
+	m2.sessionSelectionAdopted = true
+	m2.resolvedSessionModel = client.ResolvedModel{
+		ProviderID:              "openai",
+		ModelID:                 "gpt-5",
+		ReasoningEffort:         "medium",
+		OverrideReasoningEffort: "medium",
+	}
+	mm2, _ := m2.runEffort()
+	if out := stripANSIstr(mm2.(Model).View().Content); strings.Contains(out, "medium  (server/alias)") {
+		t.Fatalf("resumed pinned effort must not show (server/alias) hint:\n%s", out)
+	}
+}
+
+// TestResumedSessionModelsPickerMarksServerReportedOverride proves /models marks
+// the resumed session's authoritative model override from the server snapshot
+// rather than the workspace's launch-time pick.
+func TestResumedSessionModelsPickerMarksServerReportedOverride(t *testing.T) {
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, resetCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"})
+	m.sessionSelectionAdopted = true
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID:         "openai",
+		ModelID:            "gpt-5",
+		OverrideProviderID: "",
+		OverrideModelID:    "",
+	}
+	mm, cmd := m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	if !modelsSurface(t, m).catalog.active.IsZero() {
+		t.Fatalf("picker active = %+v, want zero (resumed session runs server default)", modelsSurface(t, m).catalog.active)
+	}
+
+	m.closeModal()
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID:         "anthropic",
+		ModelID:            "claude-opus",
+		OverrideProviderID: "anthropic",
+		OverrideModelID:    "claude-opus",
+	}
+	mm, cmd = m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	want := client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus"}
+	if got := modelsSurface(t, m).catalog.active; got != want {
+		t.Fatalf("picker active = %+v, want %+v", got, want)
 	}
 }

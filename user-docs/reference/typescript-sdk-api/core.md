@@ -5017,7 +5017,7 @@ Returns: `Promise<SessionSnapshot>`: The resulting authoritative snapshot.
 
 <Heading as="h4" id="api-session-setmodel-methodsignature"><code>Session.setModel</code></Heading>
 
-Changes the model and/or reasoning effort of an idle session in place, on the session's own provider. The session keeps its identity, history and usage; a provider change is not supported here and needs `client.sessions.fork`. Servers advertise support as `ServerFeature.SessionModelSwitch`; check `client.server.compatibility()` first and fork when it is absent.
+Changes the model and/or reasoning effort of an idle session in place, on the session's own provider. The session keeps its identity, history and usage; a provider change is not supported here and needs `client.sessions.fork`. Servers advertise support as `ServerFeature.SessionModelSwitch`; check `client.server.compatibility()` first and fork when it is absent. Clearing `modelId` to `""` resets an explicit provider/model override back to the server default on the same provider (requires both `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`; a cross-provider reset fails with error code `model_reset_requires_fork`, so fall back to `client.sessions.fork(id, { resetModel: true })`). Clearing `reasoningEffort` to `""` clears the explicit effort override back to server/alias/slot defaults (`fork` accepts `resetReasoningEffort: true` for the same reset across forks).
 
 ```ts
 setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
@@ -5348,6 +5348,30 @@ readonly contextWindow: bigint;
 
 ```ts
 readonly modelId: string;
+```
+
+<Heading as="h4" id="api-sessionresolvedmodel-overridemodelid-propertysignature"><code>SessionResolvedModel.overrideModelId</code></Heading>
+
+The session's explicit stored model override; absent when inheriting the server's configured default model. Reported under `session_model_reset`.
+
+```ts
+readonly overrideModelId?: string;
+```
+
+<Heading as="h4" id="api-sessionresolvedmodel-overrideproviderid-propertysignature"><code>SessionResolvedModel.overrideProviderId</code></Heading>
+
+The session's explicit stored provider override; absent when inheriting the server's configured default provider. Reported under `session_model_reset`.
+
+```ts
+readonly overrideProviderId?: string;
+```
+
+<Heading as="h4" id="api-sessionresolvedmodel-overridereasoningeffort-propertysignature"><code>SessionResolvedModel.overrideReasoningEffort</code></Heading>
+
+The session's explicit stored reasoning-effort override (`"auto"` or a tier); absent when effort is inherited from server, alias, or slot configuration. Reported under `session_model_reset`.
+
+```ts
+readonly overrideReasoningEffort?: string;
 ```
 
 <Heading as="h4" id="api-sessionresolvedmodel-providerid-propertysignature"><code>SessionResolvedModel.providerId</code></Heading>
@@ -7567,7 +7591,7 @@ MECATL_ATTACH_FILTERED_KINDS: readonly ["approval", "compaction.archive", "netwo
 Stable server error codes, kept in parity with the Go registry.
 
 ```ts
-MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "bearer_rejected", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_session_refused", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_changed", "schedule_disabled", "schedule_exhausted", "schedule_needs_owner_action", "schedule_not_found", "schedule_not_leader", "schedule_setup_unavailable", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "sign_in_required", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"]
+MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "bearer_rejected", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_session_refused", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "model_reset_requires_fork", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_changed", "schedule_disabled", "schedule_exhausted", "schedule_needs_owner_action", "schedule_not_found", "schedule_not_leader", "schedule_setup_unavailable", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "sign_in_required", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"]
 ```
 
 <Heading as="h3" id="api-mecatl-event-kinds-variable"><code>MECATL_EVENT_KINDS</code></Heading>

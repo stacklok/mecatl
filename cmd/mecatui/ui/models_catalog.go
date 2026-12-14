@@ -35,6 +35,35 @@ func (m *Model) pinWorkspaceToServerDefault() {
 	m.modelCatalog.workspaceDefaultSet = true
 }
 
+// serverReportedOverrides reports the live session's authoritative stored
+// overrides when the server advertises session_model_reset and has reported a
+// resolved model. Clients prefer this over local flags so plan/CLI effort and
+// resumed sessions never drift from server state.
+func (m Model) serverReportedOverrides() (client.ModelSelection, bool) {
+	if !m.caps.SessionModelReset || m.resolvedSessionModel.ProviderID == "" {
+		return client.ModelSelection{}, false
+	}
+	return client.ModelSelection{
+		ProviderID:      m.resolvedSessionModel.OverrideProviderID,
+		ModelID:         m.resolvedSessionModel.OverrideModelID,
+		ReasoningEffort: m.resolvedSessionModel.OverrideReasoningEffort,
+	}, true
+}
+
+// pickerModelCatalog returns the modelCatalog snapshot shown in /models. For an
+// adopted/resumed session on a server advertising session_model_reset, its
+// active marker reflects the live session's authoritative model overrides rather
+// than the workspace's launch-time pick.
+func (m Model) pickerModelCatalog() modelCatalog {
+	cat := m.modelCatalog
+	if m.sessionSelectionAdopted {
+		if overrides, ok := m.serverReportedOverrides(); ok {
+			cat.active = overrides
+		}
+	}
+	return cat
+}
+
 // reduceModelCatalog records a successful catalog response and reconciles the
 // next session selection against its available providers. It is independent of
 // whether the /models picker is open.
@@ -89,7 +118,7 @@ func (m Model) applyModelsCatalog(msg client.ModelsMsg) (tea.Model, tea.Cmd, boo
 	}
 	m = m.reduceModelCatalog(msg)
 	if surface, ok := m.modal.(*modelsState); ok {
-		surface.catalog = m.modelCatalog
+		surface.catalog = m.pickerModelCatalog()
 		surface.provenance = m.modelProvenanceLine()
 	}
 	m.refreshOpenEffort()

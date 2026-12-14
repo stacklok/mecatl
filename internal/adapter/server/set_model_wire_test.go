@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -346,14 +347,24 @@ func TestSessionModelResetWireParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSessionWithProvider: %v", err)
 	}
+	// Before reset, GetSession echoes the explicit stored overrides over gRPC and HTTP.
+	preGRPC, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(pre-reset): %v", err)
+	}
+	if rm := preGRPC.GetSession().GetResolvedModel(); rm.GetOverrideProviderId() != "openai" || rm.GetOverrideModelId() != "gpt-5-mini" || rm.GetOverrideReasoningEffort() != "high" {
+		t.Fatalf("gRPC pre-reset overrides = (%q,%q,%q), want (openai,gpt-5-mini,high)",
+			rm.GetOverrideProviderId(), rm.GetOverrideModelId(), rm.GetOverrideReasoningEffort())
+	}
 	resp, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{
 		SessionId: string(sess.ID), ModelId: strp(""), ReasoningEffort: strp(""),
 	})
 	if err != nil {
 		t.Fatalf("gRPC SetModel(reset): %v", err)
 	}
-	if rm := resp.GetSession().GetResolvedModel(); rm.GetProviderId() != "openai" || rm.GetModelId() != "shared-model" || rm.GetReasoningEffort() != "" {
-		t.Fatalf("gRPC SetModel(reset) resolved_model = %v, want openai/shared-model at empty effort", rm)
+	if rm := resp.GetSession().GetResolvedModel(); rm.GetProviderId() != "openai" || rm.GetModelId() != "shared-model" || rm.GetReasoningEffort() != "" ||
+		rm.GetOverrideProviderId() != "" || rm.GetOverrideModelId() != "" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("gRPC SetModel(reset) resolved_model = %v, want openai/shared-model with empty overrides", rm)
 	}
 	if got := mustLoad(t, svc, sess.ID); got.ProviderID != "" || got.ModelID != "" || got.ReasoningEffort != "" {
 		t.Fatalf("gRPC SetModel(reset) stored = %q/%q/%q, want empty", got.ProviderID, got.ModelID, got.ReasoningEffort)
@@ -365,6 +376,16 @@ func TestSessionModelResetWireParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSessionWithProvider(http): %v", err)
 	}
+	preHTTPResp, err := http.Get(srv.URL + "/v1/sessions/" + string(sessHTTP.ID))
+	if err != nil {
+		t.Fatalf("HTTP GetSession(pre-reset): %v", err)
+	}
+	var preHTTPOut map[string]any
+	_ = json.NewDecoder(preHTTPResp.Body).Decode(&preHTTPOut)
+	_ = preHTTPResp.Body.Close()
+	if preRM, _ := preHTTPOut["resolved_model"].(map[string]any); preRM["override_provider_id"] != "openai" || preRM["override_model_id"] != "gpt-5-mini" || preRM["override_reasoning_effort"] != "low" {
+		t.Fatalf("HTTP pre-reset overrides = %v, want openai/gpt-5-mini/low", preRM)
+	}
 	code, out := setModelHTTP(t, svc, sessHTTP.ID, `{"model_id":"","reasoning_effort":""}`)
 	if code != http.StatusOK {
 		t.Fatalf("HTTP SetModel(reset) status = %d: %v", code, out)
@@ -373,12 +394,44 @@ func TestSessionModelResetWireParity(t *testing.T) {
 	if rm["model_id"] != "shared-model" || rm["provider_id"] != "openai" {
 		t.Fatalf("HTTP SetModel(reset) resolved_model = %v, want openai/shared-model", rm)
 	}
+	if _, has := rm["override_provider_id"]; has {
+		t.Fatalf("HTTP post-reset resolved_model should omit empty override_provider_id: %v", rm)
+	}
+	if _, has := rm["override_reasoning_effort"]; has {
+		t.Fatalf("HTTP post-reset resolved_model should omit empty override_reasoning_effort: %v", rm)
+	}
 
-	// Cross-provider ForkSession with reset_model + reset_reasoning_effort over gRPC.
+	// Cross-provider SetModel reset returns stable error code model_reset_requires_fork
+	// over both gRPC (ErrorInfo) and HTTP (RFC 9457 problem code).
 	cross, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
 		server.ProviderSelector{ProviderID: "anthropic", ModelID: "claude-opus", ReasoningEffort: "auto"})
 	if err != nil {
 		t.Fatalf("CreateSessionWithProvider(anthropic): %v", err)
+	}
+	crossSnap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(cross.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(cross): %v", err)
+	}
+	if crossRM := crossSnap.GetSession().GetResolvedModel(); crossRM.GetOverrideReasoningEffort() != "auto" {
+		t.Fatalf("cross explicit auto override_reasoning_effort = %q, want auto", crossRM.GetOverrideReasoningEffort())
+	}
+	_, crossResetErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(cross.ID), ModelId: strp("")})
+	st, _ := status.FromError(crossResetErr)
+	if st.Code() != codes.InvalidArgument {
+		t.Fatalf("gRPC cross-provider reset code = %v, want InvalidArgument", st.Code())
+	}
+	foundReason := false
+	for _, d := range st.Details() {
+		if ei, ok := d.(*errdetails.ErrorInfo); ok && ei.GetDomain() == "mecatl.stacklok.com" && ei.GetReason() == "model_reset_requires_fork" {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Fatalf("gRPC cross-provider reset details = %v, want ErrorInfo reason model_reset_requires_fork", st.Details())
+	}
+	httpCrossCode, httpCrossOut := setModelHTTP(t, svc, cross.ID, `{"model_id":""}`)
+	if httpCrossCode != http.StatusBadRequest || httpCrossOut["code"] != "model_reset_requires_fork" {
+		t.Fatalf("HTTP cross-provider reset = (%d, %v), want (400, code=model_reset_requires_fork)", httpCrossCode, httpCrossOut)
 	}
 	forkResp, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
 		SourceSessionId: string(cross.ID), ResetModel: true, ResetReasoningEffort: true,
@@ -426,5 +479,17 @@ func TestSessionModelResetWireParity(t *testing.T) {
 	}
 	if c, _ := httpFork(`{"reset_reasoning_effort":true,"reasoning_effort":"high"}`); c != http.StatusBadRequest {
 		t.Fatalf("HTTP ForkSession(reset_reasoning_effort + reasoning_effort) status = %d, want 400", c)
+	}
+
+	// HTTP /clear rejects fork-only reset fields rather than silently ignoring them.
+	for _, body := range []string{`{"reset_model":true}`, `{"reset_reasoning_effort":true}`} {
+		r, err := http.Post(srv.URL+"/v1/sessions/"+string(cross.ID)+"/clear", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST /clear(%s): %v", body, err)
+		}
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /clear(%s) status = %d, want 400", body, r.StatusCode)
+		}
 	}
 }

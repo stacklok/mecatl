@@ -6,6 +6,7 @@ import (
 	"net"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -105,15 +106,23 @@ func TestIsAgentBoundRefusal(t *testing.T) {
 }
 
 func TestIsProviderChangeRefusal(t *testing.T) {
+	withReason := func(code codes.Code, domain, reason, msg string) error {
+		st, err := grpcstatus.New(code, msg).WithDetails(&errdetails.ErrorInfo{Domain: domain, Reason: reason})
+		if err != nil {
+			t.Fatalf("WithDetails: %v", err)
+		}
+		return st.Err()
+	}
 	cases := []struct {
 		name string
 		err  error
 		want bool
 	}{
-		{"cross-provider reset refusal", grpcstatus.Error(codes.InvalidArgument, `resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`), true},
-		{"ordinary different-provider refusal", grpcstatus.Error(codes.InvalidArgument, `provider_id "anthropic" is not the session's provider "openai"; a provider change needs ForkSession`), false},
-		{"agent-bound refusal", grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "s"`), false},
-		{"wrong code", grpcstatus.Error(codes.FailedPrecondition, "resetting to server default would change provider"), false},
+		{"model_reset_requires_fork reason", withReason(codes.InvalidArgument, "mecatl.stacklok.com", "model_reset_requires_fork", "any text"), true},
+		{"unstructured matching text without ErrorInfo", grpcstatus.Error(codes.InvalidArgument, `resetting to server default would change provider from "anthropic" to "openai"; a provider change needs ForkSession`), false},
+		{"other reason", withReason(codes.InvalidArgument, "mecatl.stacklok.com", "invalid_argument", "reset"), false},
+		{"wrong domain", withReason(codes.InvalidArgument, "other.example", "model_reset_requires_fork", "reset"), false},
+		{"wrong code", withReason(codes.FailedPrecondition, "mecatl.stacklok.com", "model_reset_requires_fork", "reset"), false},
 		{"nil", nil, false},
 	}
 	for _, tc := range cases {

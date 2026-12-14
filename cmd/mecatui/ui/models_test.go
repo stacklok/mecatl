@@ -54,12 +54,18 @@ func newModelsModelSized(t *testing.T, fm *fakeModels, store SelectionStore, cap
 	// Deliver an effective model in the create response so the picker's provenance
 	// line + the header model segment render from a KNOWN server-resolved model (the
 	// session is FIXED on it). gpt-5/openai matches sampleModels()'s default row.
+	resolved := client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
+	if caps.SessionModelReset {
+		resolved.OverrideProviderID = initial.ProviderID
+		resolved.OverrideModelID = initial.ModelID
+		resolved.OverrideReasoningEffort = initial.ReasoningEffort
+	}
 	m = applyAll(m,
 		tea.WindowSizeMsg{Width: w, Height: h},
 		client.SessionReadyMsg{
 			SessionID:     "sess-test-0001",
 			Capabilities:  caps,
-			ResolvedModel: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
+			ResolvedModel: resolved,
 		},
 	)
 	return m

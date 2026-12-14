@@ -282,6 +282,13 @@ type ResolvedModel struct {
 	// differs from ReasoningEffort when the model doesn't accept the level. Empty
 	// on a server without the model_effort_levels feature.
 	RequestedReasoningEffort string
+	// OverrideProviderID, OverrideModelID, and OverrideReasoningEffort report the
+	// session's explicit stored overrides (empty when inherited from server, alias,
+	// or slot configuration; "auto" when effort is pinned to provider default).
+	// Populated when the server advertises session_model_reset.
+	OverrideProviderID      string
+	OverrideModelID         string
+	OverrideReasoningEffort string
 }
 
 // resolvedModelFrom maps a proto ResolvedModel (nil-safe) to the plain struct. A
@@ -297,5 +304,8 @@ func resolvedModelFrom(m *mecatlv1.ResolvedModel) ResolvedModel {
 		ContextWindow:            m.GetContextWindow(),
 		ReasoningEffort:          m.GetReasoningEffort(),
 		RequestedReasoningEffort: m.GetRequestedReasoningEffort(),
+		OverrideProviderID:       m.GetOverrideProviderId(),
+		OverrideModelID:          m.GetOverrideModelId(),
+		OverrideReasoningEffort:  m.GetOverrideReasoningEffort(),
 	}
 }

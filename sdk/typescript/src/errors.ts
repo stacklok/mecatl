@@ -47,6 +47,7 @@ export const MECATL_ERROR_CODES = [
   "management_unauthorized",
   "mcp_connector_unavailable",
   "mcp_authorization_pending",
+  "model_reset_requires_fork",
   "no_active_run",
   "no_event_log",
   "no_mcp_provider",
