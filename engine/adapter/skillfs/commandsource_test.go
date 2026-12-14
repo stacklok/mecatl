@@ -56,6 +56,34 @@ func TestSkillCommandSourceExpansionIsLogicalAndPathFree(t *testing.T) {
 	}
 }
 
+func TestSkillCommandSourcePlaceholderlessAppendsArguments(t *testing.T) {
+	source := &stubSkillSource{
+		bodies: map[string]string{"handoff": "# Handoff\n\nFollow the handoff playbook.\n"},
+		assets: map[string][]tool.SkillAsset{"handoff": {
+			{Name: "references/checklist.md", Size: 24},
+		}},
+	}
+	src := NewSkillCommandSource([]tool.SkillMeta{{Name: "handoff", Description: "handoff"}}, source)
+	out, expanded, err := prompt.NewSourceExpander(src).Expand(context.Background(), "/handoff resume")
+	if err != nil || !expanded {
+		t.Fatalf("Expand = (%q, %v, %v)", out, expanded, err)
+	}
+	if !strings.Contains(out, "references/checklist.md (24 bytes)") {
+		t.Errorf("expansion missing bundled asset inventory: %q", out)
+	}
+	wantSuffix := "# Handoff\n\nFollow the handoff playbook.\n\nARGUMENTS: resume"
+	if !strings.HasSuffix(out, wantSuffix) {
+		t.Errorf("expansion suffix mismatch:\ngot:  %q\nwant suffix: %q", out, wantSuffix)
+	}
+	// Asset inventory must precede the skill body, and ARGUMENTS must follow it.
+	invIdx := strings.Index(out, "references/checklist.md")
+	bodyIdx := strings.Index(out, "# Handoff")
+	argsIdx := strings.Index(out, "ARGUMENTS: resume")
+	if invIdx < 0 || invIdx >= bodyIdx || bodyIdx >= argsIdx {
+		t.Errorf("unexpected ordering: inventory=%d body=%d args=%d in %q", invIdx, bodyIdx, argsIdx, out)
+	}
+}
+
 func TestSkillCommandSourceUnknownAndEmpty(t *testing.T) {
 	src := NewSkillCommandSource([]tool.SkillMeta{{Name: "deploy"}}, &stubSkillSource{bodies: map[string]string{"deploy": "   "}})
 	for _, name := range []string{"unknown", "deploy", "Bad/Name"} {

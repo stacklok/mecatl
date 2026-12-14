@@ -102,21 +102,27 @@ Enable file-backed command expansion with `--commands-dir`, or use
 <workspace>/.claude/commands
 ```
 
-Each command is a `<name>.md` template. Frontmatter is stripped and these
-placeholders are substituted:
+Each command is a `<name>.md` template. Mecatl strips leading YAML frontmatter
+and substitutes these placeholders:
 
-- `$ARGUMENTS`: the complete argument string;
-- `$1`, `$2`, and so on: positional arguments.
+- `$ARGUMENTS`: the trimmed argument text after the command name, preserving
+  internal spaces, quotes, and newlines;
+- `$1`, `$2`, and so on: whitespace-split positional arguments.
 
-For example, `.mecatl/commands/review.md` can be invoked as
-`/review src/api.go`, with the path substituted into the template. An unknown
-slash command passes through unchanged rather than becoming an empty prompt.
+When you pass arguments to a template and no placeholder receives a value,
+Mecatl appends them after the expanded body as `ARGUMENTS: <ARGS>`. For
+example, invoking `.mecatl/commands/review.md` as `/review src/api.go`
+substitutes the path into the template, and invoking a skill without
+placeholders as `/handoff resume` appends `ARGUMENTS: resume` after its body.
+An unknown slash command passes through unchanged.
 
 Every discovered skill is also available as `/<skill-name>`. This expands the
-skill body directly, using the same placeholder rules as a file-backed command.
-Use the tool path when the model needs to inspect the asset inventory. Use the
-slash-command path to start a named workflow directly. Neither path loads asset
-contents automatically.
+skill body directly, using the same placeholder and argument-appending rules as
+a file-backed command. For oversized skills, Mecatl applies the 25,000-byte
+skill payload cap before appending `ARGUMENTS: <ARGS>` so trailing arguments
+are retained. Use the tool path when the model needs to inspect the asset
+inventory. Use the slash-command path to start a named workflow directly.
+Neither path loads asset contents automatically.
 
 Expansion precedence is first-match-wins:
 
