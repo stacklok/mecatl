@@ -156,18 +156,6 @@ func (r *Recorder) Close(ctx context.Context) {
 	}
 }
 
-// WithRequest returns ctx carrying auditID, the record of the API request
-// it serves, for the events recorded while serving it to reference.
-func WithRequest(ctx context.Context, auditID string) context.Context {
-	return server.WithAuditRequest(ctx, auditID)
-}
-
-// WithoutRequest returns ctx serving no API request, for work the server
-// owns after accepting one: what it records references no request.
-func WithoutRequest(ctx context.Context) context.Context {
-	return server.WithoutAuditRequest(ctx)
-}
-
 // RequestRecord returns the AuditID of the API request ctx serves; empty
 // when ctx serves none, as for the harness's own work.
 func RequestRecord(ctx context.Context) string {

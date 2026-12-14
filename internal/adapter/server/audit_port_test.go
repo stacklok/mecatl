@@ -15,23 +15,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
-// derefAuditor is a host auditor whose methods dereference their receiver, so
-// calling one through a nil pointer panics: the opposite of the recorder, which
-// tolerates a nil receiver.
-type derefAuditor struct{ calls int }
-
-func (a *derefAuditor) SessionOwnership(context.Context, string, bool)         { a.calls++ }
-func (a *derefAuditor) SessionDeleted(context.Context, server.SessionDeletion) { a.calls++ }
-func (a *derefAuditor) APIRequest(server.AuditRequest) string {
-	a.calls++
-	return "rec_deref"
-}
-
-var (
-	_ server.SessionAuditor = (*derefAuditor)(nil)
-	_ server.RequestAuditor = (*derefAuditor)(nil)
-)
-
 // countingAuditor counts what it is asked to record.
 type countingAuditor struct {
 	mu                          sync.Mutex
@@ -57,15 +40,12 @@ func (a *countingAuditor) APIRequest(server.AuditRequest) string {
 	return "rec_counted"
 }
 
-// TestTypedNilSessionAuditorIsAuditingOff pins that a nil pointer stored in
-// Config.Audit, as the composition root does when the identity broker is off,
-// means auditing is off: NewService turns it into no auditor, so an owned read
-// and an owner delete neither panic nor call it.
-func TestTypedNilSessionAuditorIsAuditingOff(t *testing.T) {
-	var typedNil *derefAuditor
+// TestNoSessionAuditorIsAuditingOff pins that a nil Config.Audit, as the
+// composition root leaves it when the identity broker is off, means auditing is
+// off: an owned read and an owner delete neither panic nor record.
+func TestNoSessionAuditorIsAuditingOff(t *testing.T) {
 	svc := newIdentityBrokerService(t, newRecordingBroker(), mockllm.New(), func(cfg *server.Config) {
 		cfg.OwnershipEnforced = true
-		cfg.Audit = typedNil
 	})
 	ctx := aliceContext(t)
 	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
@@ -80,7 +60,7 @@ func TestTypedNilSessionAuditorIsAuditingOff(t *testing.T) {
 	}
 }
 
-// TestSessionAuditorIsCalledWhenSet is the control of the typed-nil test: a
+// TestSessionAuditorIsCalledWhenSet is the control of the test above: a
 // real auditor is called for the same read and delete.
 func TestSessionAuditorIsCalledWhenSet(t *testing.T) {
 	a := &countingAuditor{}
@@ -142,12 +122,11 @@ func admittedGRPCAuditID(t *testing.T, auth *server.Authenticator) string {
 	return seen
 }
 
-// TestTypedNilRequestAuditorIsAuditingOff pins that the edge treats a nil
-// pointer in SecurityConfig.Audit as auditing off, exactly as when it is unset:
-// no call, no panic, and no request ID on the handler's context.
-func TestTypedNilRequestAuditorIsAuditingOff(t *testing.T) {
-	var typedNil *derefAuditor
-	auth := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static", Audit: typedNil})
+// TestNoRequestAuditorIsAuditingOff pins that the edge with no
+// SecurityConfig.Audit admits requests, with no request ID on the handler's
+// context.
+func TestNoRequestAuditorIsAuditingOff(t *testing.T) {
+	auth := server.NewAuthenticator(server.SecurityConfig{AuthToken: "static"})
 	if id := admittedHTTPAuditID(t, auth); id != "" {
 		t.Fatalf("HTTP handler saw audit ID %q, want none", id)
 	}

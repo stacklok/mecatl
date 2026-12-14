@@ -143,9 +143,9 @@ type SecurityConfig struct {
 	// records never include credentials or validator errors.
 	Diagnostics port.Diagnostics
 	// Audit, when non-nil, records each request the edge admits or refuses
-	// as a mecak8s audit event, and carries the record's AuditID on the
-	// handler context for the events recorded while serving it. Nil, and a
-	// typed nil pointer, both record nothing.
+	// as an audit event, and carries the record's AuditID on the handler
+	// context for the events recorded while serving it. Nil records nothing;
+	// a non-nil value must be callable.
 	Audit RequestAuditor
 }
 
@@ -427,7 +427,6 @@ func (a *Authenticator) Close() {
 // NewAuthenticator builds an Authenticator from cfg. When rate limiting is
 // disabled the limiter set is nil and the rate-limit checks are skipped.
 func NewAuthenticator(cfg SecurityConfig) *Authenticator {
-	cfg.Audit = nilAuditor(cfg.Audit)
 	a := &Authenticator{cfg: cfg}
 	if cfg.rateEnabled() {
 		a.limiters = newLimiterSet(cfg.RateLimit, cfg.RateBurst)

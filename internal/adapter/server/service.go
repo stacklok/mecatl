@@ -534,9 +534,9 @@ type Config struct {
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
 	// Audit, when non-nil and OwnershipEnforced is on, records each check
-	// that an API request's caller owns a host session as a mecak8s audit
-	// event. Checks made for the harness's own work are not recorded. Nil,
-	// and a typed nil pointer, both mean auditing is off.
+	// that an API request's caller owns a host session as an audit event.
+	// Checks made for the harness's own work are not recorded. Nil means
+	// auditing is off; a non-nil value must be callable.
 	Audit SessionAuditor
 	// ClientMCPOnCreate permits CLIENT-PROVIDED MCP servers on a session-creating
 	// API request (CreateSessionRequest.mcp_servers and its HTTP peer). It is a
@@ -1896,7 +1896,6 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Audit = nilAuditor(cfg.Audit)
 	cfg.ServerImplementation = normalizeServerImplementation(cfg.ServerImplementation)
 	if err := normalizeDefaultMode(&cfg); err != nil {
 		return nil, err

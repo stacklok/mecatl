@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/stacklok/mecatl/engine/session"
 )
@@ -13,9 +12,8 @@ import (
 // admits or refuses. The host supplies the recorder; the server names only
 // these interfaces and value types, so it does not depend on any recorder.
 //
-// Nil rule: nil, and a typed nil pointer stored in an interface, both mean
-// auditing is off. The server never relies on a host's pointer being safe to
-// call when nil.
+// Nil rule: a nil interface means auditing is off. A non-nil auditor must be
+// callable; the server does not look inside it.
 
 // The causes of a host session's deletion.
 const (
@@ -64,8 +62,7 @@ type AuditRequest struct {
 	Path string
 	// Peer is the network address the request came from.
 	Peer string
-	// Outcome is the toolhive-core audit outcome "success" when the API
-	// admitted the request, "denied" when it refused it, and "error" when it
+	// Outcome is "success" when the API admitted the request, "denied" when it refused it, and "error" when it
 	// could not check it.
 	Outcome string
 	// Code is a fixed code saying why the request was refused or could not
@@ -90,8 +87,7 @@ type SessionDeletion struct {
 	// was created; nil when the session has none.
 	Owner *session.Principal
 	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
-	// a retention delete, the limit that selected it: sessionretention's
-	// ReasonAge ("age") or ReasonCap ("cap").
+	// a retention delete, the limit that selected it: "age" or "cap".
 	Cause           string
 	RetentionReason string
 }
@@ -123,46 +119,4 @@ func WithoutAuditRequest(ctx context.Context) context.Context {
 func AuditRequestID(ctx context.Context) string {
 	id, _ := ctx.Value(auditRequestKey{}).(string)
 	return id
-}
-
-// noSessionAuditor records nothing.
-type noSessionAuditor struct{}
-
-func (noSessionAuditor) SessionOwnership(context.Context, string, bool)  {}
-func (noSessionAuditor) SessionDeleted(context.Context, SessionDeletion) {}
-
-// auditor returns the Service's session auditor, or one that records nothing
-// when auditing is off. A Service built without NewService, as white-box
-// tests do, can have a nil Config.Audit, so every use goes through here.
-// NewService has already replaced a typed nil with a nil interface.
-func (s *Service) auditor() SessionAuditor {
-	if s.cfg.Audit == nil {
-		return noSessionAuditor{}
-	}
-	return s.cfg.Audit
-}
-
-// nilAuditor returns a, or the nil interface when a is nil or holds a nil
-// pointer: both mean auditing is off, and the server must not call a pointer
-// whose methods may dereference their receiver.
-func nilAuditor[T any](a T) T {
-	var zero T
-	if isNilInterface(a) {
-		return zero
-	}
-	return a
-}
-
-// isNilInterface reports whether v is a nil interface or holds a nil pointer,
-// map, slice, channel, function or interface.
-func isNilInterface(v any) bool {
-	if v == nil {
-		return true
-	}
-	switch rv := reflect.ValueOf(v); rv.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-		return rv.IsNil()
-	default:
-		return false
-	}
 }

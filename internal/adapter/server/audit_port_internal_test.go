@@ -1,26 +1,11 @@
 package server
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
 )
-
-// panicAuditor panics when called, so a call the server should not make fails
-// the test loudly.
-type panicAuditor struct{ called *bool }
-
-func (a panicAuditor) SessionOwnership(context.Context, string, bool) {
-	*a.called = true
-	panic("auditor called")
-}
-
-func (a panicAuditor) SessionDeleted(context.Context, SessionDeletion) {
-	*a.called = true
-	panic("auditor called")
-}
 
 // TestAuthorizeSessionWithoutAnAuditor pins that a Service built without
 // NewService, as white-box tests do, has a nil Config.Audit and still
@@ -41,29 +26,3 @@ func TestAuthorizeSessionWithoutAnAuditor(t *testing.T) {
 		t.Fatal("foreign caller was authorized")
 	}
 }
-
-// TestNilAuditorHelper pins the one nil rule: a nil interface and a nil pointer
-// in an interface are both no auditor, and a real one is kept.
-func TestNilAuditorHelper(t *testing.T) {
-	var called bool
-	var typedNil *struct{ SessionAuditor }
-	for name, in := range map[string]SessionAuditor{
-		"nil interface": nil,
-		"typed nil":     nilPtrAuditor(typedNil),
-	} {
-		if got := nilAuditor(in); got != nil {
-			t.Fatalf("%s: got %v, want nil", name, got)
-		}
-	}
-	live := panicAuditor{called: &called}
-	if got := nilAuditor[SessionAuditor](live); got == nil {
-		t.Fatal("a real auditor was dropped")
-	}
-	if called {
-		t.Fatal("normalizing called the auditor")
-	}
-}
-
-// nilPtrAuditor returns p as a SessionAuditor (a non-nil interface holding a
-// nil pointer).
-func nilPtrAuditor(p *struct{ SessionAuditor }) SessionAuditor { return p }
