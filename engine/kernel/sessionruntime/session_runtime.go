@@ -250,7 +250,8 @@ func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 // (resourcegroup.ErrInvalid), Shutdown (resourcegroup.ErrGroupShuttingDown),
 // ownership loss (the ownership context's error), an already-ended ctx, and
 // otherwise with sessiongate.Gate.Reload's errors, including
-// sessiongate.ErrNotReloadRequired. It discards unobserved outcomes.
+// sessiongate.ErrNotReloadRequired. On success, it discards unobserved
+// outcomes.
 //
 // A reloaded history may hold an active run this runtime does not drive; see
 // Load for the deferred handling.
@@ -272,15 +273,20 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 		return err
 	}
 	r.reloading = true
-	r.unobservedCommit, r.unobservedRun = nil, nil
 	r.mu.Unlock()
+	succeeded := false
 	defer func() {
 		r.mu.Lock()
 		r.reloading = false
+		if succeeded {
+			r.unobservedCommit, r.unobservedRun = nil, nil
+		}
 		r.broadcastLocked()
 		r.mu.Unlock()
 	}()
-	return r.gate.Reload(ctx)
+	err := r.gate.Reload(ctx)
+	succeeded = err == nil
+	return err
 }
 
 // Shutdown implements resourcegroup.Resource. It refuses new work, cancels the

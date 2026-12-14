@@ -289,6 +289,9 @@ func (op *runOp) absorb(m modelexec.Result) {
 //     error; nothing is persisted for its Outcome.
 //   - A response without tool calls ends with RunEndedCompleted and a nil
 //     error; a normalized InvocationFailure with RunEndedError and a nil error.
+//     If an ordinary closeout is rejected for limits before append, it falls
+//     back to the minimal bulk RunEndedLimit ending (returning the limit error
+//     when no earlier run error applies).
 //   - Provisional (#2892): a response with tool calls settles each as not
 //     invoked (unavailable) and ends with RunEndedError and
 //     ErrToolsNotImplemented.
@@ -537,9 +540,18 @@ func (r *SessionRuntime) closeOutcome(op *runOp, m modelexec.Result) (bool, erro
 	return r.closeRun(op, session.RunEndedCompleted, nil, nil)
 }
 
+// rejectedForLimits reports a batch rejected for limits before any storage
+// append, so falling back to a smaller batch never re-authors an attempted one.
+func rejectedForLimits(res session.CommitResult, err error) bool {
+	return err != nil && !errors.Is(err, session.ErrAcceptanceUnknown) && res.Proposal == (history.CommitRef{}) && errors.Is(err, codec.ErrLimitExceeded)
+}
+
 // closeRun commits the run's ordinary ending, first settling calls as not
-// invoked (provisional stub until #2892). primary is the run's error once the
-// closeout is accepted.
+// invoked (provisional stub until #2892). If the ordinary batch is rejected for
+// limits before any append, it falls back to the minimal bulk RunEndedLimit
+// ending that may use reserved closeout room. primary is the run's error once
+// the closeout is accepted (or the limit error when primary is nil and the
+// fallback runs).
 func (r *SessionRuntime) closeRun(op *runOp, reason session.RunEndedReason, primary error, calls []session.RequestedCallID) (bool, error) {
 	op.res.Stage, op.endReason, op.primaryErr = RunStageCloseout, reason, primary
 	run := op.res.RunID
@@ -551,6 +563,13 @@ func (r *SessionRuntime) closeRun(op *runOp, reason session.RunEndedReason, prim
 		}
 		return b.AddRunEnded(run, session.RunEnded{Reason: reason})
 	})
+	if rejectedForLimits(res, err) {
+		op.endReason = session.RunEndedLimit
+		op.primaryErr = cmp.Or(primary, err)
+		res, err = r.gate.Commit(func(b *session.SessionCommit) error {
+			return b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true})
+		})
+	}
 	return r.afterCloseout(op, res, err)
 }
 
@@ -582,16 +601,13 @@ func (r *SessionRuntime) closeCaptureFailed(op *runOp, m modelexec.Result) (bool
 			return b.AddRunEnded(run, ending)
 		})
 	}
-	rejectedForLimits := func() bool {
-		return err != nil && !errors.Is(err, session.ErrAcceptanceUnknown) && res.Proposal == (history.CommitRef{}) && errors.Is(err, codec.ErrLimitExceeded)
-	}
 	full := session.RunEnded{Reason: session.RunEndedCaptureFailed, Capture: m.CaptureFailure}
 	commit(full, op.pendingUsage)
-	if usageAdded && rejectedForLimits() {
+	if usageAdded && rejectedForLimits(res, err) {
 		op.res.UsageErr = err
 		commit(full, nil)
 	}
-	if rejectedForLimits() {
+	if rejectedForLimits(res, err) {
 		commit(session.RunEnded{Reason: session.RunEndedCaptureFailed, BulkToolCloseout: true}, nil)
 	}
 	if usageAdded {

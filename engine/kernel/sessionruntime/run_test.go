@@ -904,3 +904,98 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		mustIdle(t, p.rt)
 	})
 }
+
+func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
+	t.Run("outcome fills soft record limit", func(t *testing.T) {
+		inv := returning(modelexec.Outcome{Response: textResponse("ok")})
+		// Three setup records plus four request records plus one ModelResponse
+		// reach SoftMaxRetainedRecords = 8, leaving only reserved room for the
+		// minimal bulk RunEndedLimit ending.
+		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.SoftMaxRetainedRecords = 8 })
+		beforeAppends := p.store.appends.Load()
+		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		if !errors.Is(err, codec.ErrLimitExceeded) || res.Stage != sessionruntime.RunStageCompleted ||
+			res.EndReason != session.RunEndedLimit || !res.OutcomeCommit.Accepted || !res.CloseoutCommit.Accepted ||
+			inv.calls.Load() != 1 {
+			t.Fatalf("Run() = %+v, %v", res, err)
+		}
+		// Exactly three storage appends: request, outcome, and minimal bulk closeout.
+		if got := p.store.appends.Load() - beforeAppends; got != 3 {
+			t.Fatalf("appends = %d, want 3", got)
+		}
+		s := p.loaded(t, p.sid)
+		end := requireEnded(t, s, res.RunID, session.RunEndedLimit)
+		if !end.BulkToolCloseout() {
+			t.Fatal("ending is not the minimal bulk closeout")
+		}
+		if c := countRecords(s); c.responses != 1 || c.ended != 1 {
+			t.Fatalf("records = %+v", c)
+		}
+		if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+			t.Fatalf("WaitRun() = %v", err)
+		}
+	})
+	t.Run("tool dispositions exceed MaxRecordsPerCommit", func(t *testing.T) {
+		inv := &invoker{}
+		inv.fn = func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			if inv.calls.Load() == 1 {
+				return modelexec.Outcome{Response: richResponse()}, nil
+			}
+			return modelexec.Outcome{Response: textResponse("recovered")}, nil
+		}
+		// MaxRecordsPerCommit = 3 admits RunInput{}'s 2-record request commit
+		// (StartRun + ModelRequest) and 1-record response, but rejects closeRun's
+		// 4-record batch (3 ToolDispositions + 1 RunEnded), triggering bulk fallback.
+		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.MaxRecordsPerCommit = 3 })
+		beforeAppends := p.store.appends.Load()
+		res, err := p.rt.Run(context.Background(), sessionruntime.RunInput{})
+		if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.Stage != sessionruntime.RunStageCompleted ||
+			res.EndReason != session.RunEndedLimit || !res.CloseoutCommit.Accepted || len(res.RequestedCalls) != 3 {
+			t.Fatalf("Run() = %+v, %v", res, err)
+		}
+		if got := p.store.appends.Load() - beforeAppends; got != 3 {
+			t.Fatalf("appends = %d, want 3", got)
+		}
+		s := p.loaded(t, p.sid)
+		end := requireEnded(t, s, res.RunID, session.RunEndedLimit)
+		if !end.BulkToolCloseout() {
+			t.Fatal("ending is not the minimal bulk closeout")
+		}
+		if c := countRecords(s); c.responses != 1 || c.dispositions != 0 || c.ended != 1 {
+			t.Fatalf("records = %+v", c)
+		}
+		// Because the run closed cleanly, a subsequent Run succeeds rather than
+		// failing with session.ErrTransition.
+		next, err := p.rt.Run(context.Background(), sessionruntime.RunInput{})
+		if err != nil || next.EndReason != session.RunEndedCompleted {
+			t.Fatalf("follow-up Run() = %+v, %v", next, err)
+		}
+	})
+	t.Run("closeout append error wrapping limit pauses without fallback and retries cleanly", func(t *testing.T) {
+		var p *prepared
+		inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			// Hook the 2nd append after invoke (1st is outcome commit, 2nd is ordinary closeout).
+			p.store.setHook(nth(2, func(context.Context, func(context.Context) (history.Observation, error)) (history.Observation, error) {
+				return history.Observation{}, fmt.Errorf("storage limit: %w", codec.ErrLimitExceeded)
+			}))
+			return modelexec.Outcome{Response: textResponse("ok")}, nil
+		}}
+		p = newPrepared(t, inv, nil)
+		beforeAppends := p.store.appends.Load()
+		paused, err := p.rt.Run(context.Background(), userRun("hello"))
+		if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) ||
+			paused.Stage != sessionruntime.RunStageCloseout || paused.CloseoutCommit.Proposal == (history.CommitRef{}) ||
+			paused.EndReason != "" {
+			t.Fatalf("Run() = %+v, %v", paused, err)
+		}
+		if got := p.store.appends.Load() - beforeAppends; got != 3 {
+			t.Fatalf("appends while paused = %d, want 3", got)
+		}
+		p.store.setHook(nil)
+		res, err := p.rt.RetryRun(context.Background())
+		requireCompleted(t, p, inv, res, err)
+		if res.CloseoutCommit.Proposal != paused.CloseoutCommit.Proposal {
+			t.Fatal("RetryRun did not resubmit the exact frozen closeout proposal")
+		}
+	})
+}

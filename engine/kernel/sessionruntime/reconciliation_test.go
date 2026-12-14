@@ -127,6 +127,123 @@ func TestReloadRevealsForeignActiveRun(t *testing.T) {
 	}
 }
 
+func TestReloadPreservesUnobservedOutcomesUntilSuccess(t *testing.T) {
+	t.Run("refused reload preserves unobserved run", func(t *testing.T) {
+		b := newBarrier(t)
+		inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			close(b.entered)
+			<-b.release
+			return modelexec.Outcome{Response: textResponse("late")}, nil
+		}}
+		p := newPrepared(t, inv, nil)
+		waitCtx, cancel := context.WithCancel(context.Background())
+		done := runAsync(waitCtx, p.rt, userRun("hello"))
+		b.await(t)
+		cancel()
+		if out := receive(t, done); !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("Run() = %+v, %v", out.res, out.err)
+		}
+		b.open()
+		if err := spin(func() bool {
+			_, err := p.rt.RetryRun(context.Background())
+			return errors.Is(err, sessionruntime.ErrNoActiveRun)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrNotReloadRequired) {
+			t.Fatalf("Reload() = %v, want ErrNotReloadRequired", err)
+		}
+		res, err := p.rt.WaitRun(context.Background())
+		requireCompleted(t, p, inv, res, err)
+		if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+			t.Fatalf("second WaitRun() = %v", err)
+		}
+	})
+	t.Run("refused reload preserves unobserved commit", func(t *testing.T) {
+		inv := returning(modelexec.Outcome{Response: textResponse("unused")})
+		p := newPrepared(t, inv, nil)
+		b := newBarrier(t)
+		p.store.setHook(b.hook())
+		waitCtx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.rt.Commit(waitCtx, func(a *sessionruntime.Authoring) error {
+				return a.ReplaceRootInstructions(rootInstructions("detached"))
+			})
+			done <- err
+		}()
+		b.await(t)
+		cancel()
+		if err := receive(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Commit() = %v", err)
+		}
+		b.open()
+		if err := spin(func() bool {
+			_, err := p.rt.RetryCommit(context.Background())
+			return errors.Is(err, sessiongate.ErrNoPendingCommit)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrNotReloadRequired) {
+			t.Fatalf("Reload() = %v, want ErrNotReloadRequired", err)
+		}
+		res, err := p.rt.WaitCommit(context.Background())
+		if err != nil || !res.Accepted {
+			t.Fatalf("WaitCommit() = %+v, %v", res, err)
+		}
+		if _, err := p.rt.WaitCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+			t.Fatalf("second WaitCommit() = %v", err)
+		}
+	})
+	t.Run("failed reload preserves unobserved run and succeeding reload discards it", func(t *testing.T) {
+		staleDetachedRun := func(t *testing.T) *prepared {
+			t.Helper()
+			inv := returning(modelexec.Outcome{Response: textResponse("unused")})
+			p := newPrepared(t, inv, nil)
+			p.commitBehind(t, p.sid)
+			b := newBarrier(t)
+			p.store.setHook(b.hook())
+			waitCtx, cancel := context.WithCancel(context.Background())
+			done := runAsync(waitCtx, p.rt, userRun("stale"))
+			b.await(t)
+			cancel()
+			if out := receive(t, done); !errors.Is(out.err, context.Canceled) {
+				t.Fatalf("Run() = %+v, %v", out.res, out.err)
+			}
+			b.open()
+			if err := spin(func() bool {
+				_, err := p.rt.RetryRun(context.Background())
+				return errors.Is(err, sessionruntime.ErrNoActiveRun)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			p.store.setHook(nil)
+			return p
+		}
+
+		// A loader failure keeps the unobserved outcome available to WaitRun.
+		p := staleDetachedRun(t)
+		p.store.failRead.Store(true)
+		if err := p.rt.Reload(context.Background()); !errors.Is(err, errStorage) {
+			t.Fatalf("failed Reload() = %v, want errStorage", err)
+		}
+		p.store.failRead.Store(false)
+		res, err := p.rt.WaitRun(context.Background())
+		if !errors.Is(err, session.ErrConflict) || !res.ReloadRequired {
+			t.Fatalf("WaitRun() after failed Reload = %+v, %v", res, err)
+		}
+
+		// A succeeding Reload discards the unobserved outcome.
+		p2 := staleDetachedRun(t)
+		if err := p2.rt.Reload(context.Background()); err != nil {
+			t.Fatalf("Reload() = %v", err)
+		}
+		if _, err := p2.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
+			t.Fatalf("WaitRun() after successful Reload = %v, want ErrNoActiveRun", err)
+		}
+	})
+}
+
 func TestSuccessorLoadRecognizesLostAckOutcome(t *testing.T) {
 	var p *prepared
 	inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {

@@ -33,6 +33,7 @@ type storage struct {
 	appends    atomic.Int32
 	releases   atomic.Int32
 	superseded atomic.Bool
+	failRead   atomic.Bool
 	hook       atomic.Pointer[appendHook]
 
 	mu    sync.Mutex
@@ -98,6 +99,13 @@ func (b *hookHistory) Append(ctx context.Context, rid engineid.ID, expected hist
 		return (*h)(ctx, next)
 	}
 	return next(ctx)
+}
+
+func (b *hookHistory) Read(ctx context.Context, rid engineid.ID, req history.ByteReadRequest) ([]history.ByteCommit, error) {
+	if b.s.failRead.Load() {
+		return nil, errStorage
+	}
+	return b.Backend.Read(ctx, rid, req)
 }
 
 // failAppend fails without appending.
