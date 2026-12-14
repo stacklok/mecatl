@@ -507101,6 +507101,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797277610761,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cd7d7b643c1b24a7f466c4782a3b3435977ec1d8",
+          "message": "feat(placement): wait for executor replacement when acquiring a run (#3244)\n\nAfter a provider upgrade, an outdated executor is replaced lazily\n(#3236) and runs on it are refused meanwhile, so the first turn on a\nretained environment failed.\n\nA new private-protocol code, `executor_replacing` (gRPC `Unavailable`,\nre-exported as `execution.CodeExecutorReplacing`), marks only that\nrefusal; every other `not_ready` still fails fast. Older clients treat\nit as an internal error and fail fast, as before.\n\nPlacement maps the code to `server.ErrExecutorReplacing` in one call.\nThe server then unwinds the run entry, releases the session's entry\nlocks, waits through `server.ExecutorAwaiter` (polling `Attach` with\nbackoff, up to 3 minutes, the caller's context, or drain), and runs\nthe entry again. This covers prompts, schedules, retries, ask and plan\nanswers, resume, and the exact-plan continuation, which re-checks that\nit is still current. Paths that start no run fail fast.\n\nCloses: #3237",
+          "timestamp": "2026-12-14T20:37:09+01:00",
+          "tree_id": "9a2bc05adc535ff18232fa397c79fbad6bfd5c27",
+          "url": "https://github.com/stacklok/mecatl/commit/cd7d7b643c1b24a7f466c4782a3b3435977ec1d8"
+        },
+        "date": 1797278327076,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13188.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12898,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -659329,6 +659368,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797278322784,
+  "lastUpdate": 1797278327883,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
