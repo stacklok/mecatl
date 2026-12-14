@@ -458242,6 +458242,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797280336730,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6c182a424aa2bc3e9fb2f82b858bce31d382ddf0",
+          "message": "feat(kernel): implement commit-gated model execution boundary (#2891) (#3253)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-14T12:40:56-08:00",
+          "tree_id": "1773f33d313d1f8f6f92757171f90fde0d9b903c",
+          "url": "https://github.com/stacklok/mecatl/commit/6c182a424aa2bc3e9fb2f82b858bce31d382ddf0"
+        },
+        "date": 1797281634460,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -660317,6 +660351,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797281630527,
+  "lastUpdate": 1797281635359,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
