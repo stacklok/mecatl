@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/internal/adapter/soul"
+	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
 // writeTestFile seeds a real temp soul file (the soul.Store reads through its own
@@ -262,6 +265,130 @@ func TestOSWriteSidecarRefusesSymlink(t *testing.T) {
 	if string(got) != "original" {
 		t.Fatalf("symlink target was modified through the sidecar write: %q", got)
 	}
+}
+
+// symlinkedUserSoul builds <xdg>/mecatl/soul.md as a symlink to a real file in a
+// separate temp dir, all on the real filesystem with an injected env (no ambient
+// HOME/XDG_CONFIG_HOME). It returns the loader, the external target path, and the
+// conventional soul path.
+func symlinkedUserSoul(t *testing.T, body string) (store *soul.Store, target, soulPath string) {
+	t.Helper()
+	xdg, ext := t.TempDir(), t.TempDir()
+	target = filepath.Join(ext, "real-soul.md")
+	if err := os.WriteFile(target, []byte(body), 0o600); err != nil {
+		t.Fatalf("seed target: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(xdg, "mecatl"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	soulPath = filepath.Join(xdg, "mecatl", "soul.md")
+	if err := os.Symlink(target, soulPath); err != nil {
+		t.Skipf("symlink unsupported on this platform: %v", err)
+	}
+	env := xdgconfig.ResolveEnv{
+		Getenv: func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return xdg
+			}
+			return ""
+		},
+		UserHomeDir: func() (string, error) { return "", errors.New("no home") },
+	}
+	return soul.NewWithEnv(soul.Options{}, env), target, soulPath
+}
+
+// TestCheckSoulDriftSymlinkedSoulRealFS pins that a symlinked user-tier soul.md loads
+// through the real reader, that the real sidecar is written beside the symlink (not
+// beside its target), and that TOFU, match, and drift all work with osBaselineIO.
+func TestCheckSoulDriftSymlinkedSoulRealFS(t *testing.T) {
+	store, target, soulPath := symlinkedUserSoul(t, "You are terse and kind.")
+	if got := store.ResolvedPath(); got != soulPath {
+		t.Fatalf("ResolvedPath = %q, want %q", got, soulPath)
+	}
+	sidecar := sidecarPath(soulPath)
+	load := func() string {
+		t.Helper()
+		res, err := store.LoadWithMeta(context.Background())
+		if err != nil || res.SHA256 == "" {
+			t.Fatalf("LoadWithMeta through symlink: res=%+v err=%v", res, err)
+		}
+		return res.SHA256
+	}
+
+	first := load()
+	if checkSoulDrift(port.NopDiagnostics{}, osBaselineIO, soulPath, first, false) {
+		t.Fatal("first sighting must not be drift (TOFU)")
+	}
+	got, err := os.ReadFile(sidecar)
+	if err != nil || trimHash(string(got)) != first {
+		t.Fatalf("sidecar beside the symlink = %q, err %v; want %q", got, err, first)
+	}
+	if fi, err := os.Lstat(sidecar); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("sidecar must be a regular file, got %v err %v", fi, err)
+	}
+	if _, err := os.Stat(target + sidecarSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("sidecar must not be created beside the symlink target: %v", err)
+	}
+
+	if checkSoulDrift(port.NopDiagnostics{}, osBaselineIO, soulPath, load(), false) {
+		t.Fatal("unchanged symlink target must verify cleanly")
+	}
+
+	// Editing the target (through the link's destination) is detected as drift.
+	if err := os.WriteFile(target, []byte("You are curt."), 0o600); err != nil {
+		t.Fatalf("edit target: %v", err)
+	}
+	if !checkSoulDrift(port.NopDiagnostics{}, osBaselineIO, soulPath, load(), false) {
+		t.Fatal("changed symlink target must report drift")
+	}
+}
+
+// TestCheckSoulDriftSymlinkedSidecarFailsSoft is the negative control: a symlink at
+// the sidecar path is never written through (O_NOFOLLOW), neither on TOFU (dangling
+// link) nor on --approve-soul (live link); both fail soft with a Warn and no drift.
+func TestCheckSoulDriftSymlinkedSidecarFailsSoft(t *testing.T) {
+	const writeWarn = "could not write drift baseline"
+
+	t.Run("dangling link, TOFU", func(t *testing.T) {
+		store, _, soulPath := symlinkedUserSoul(t, "You are terse and kind.")
+		victim := filepath.Join(t.TempDir(), "victim")
+		if err := os.Symlink(victim, sidecarPath(soulPath)); err != nil {
+			t.Skipf("symlink unsupported on this platform: %v", err)
+		}
+		res, _ := store.LoadWithMeta(context.Background())
+		diag := newCapturingDiagnostics()
+		if checkSoulDrift(diag, osBaselineIO, soulPath, res.SHA256, false) {
+			t.Fatal("a refused baseline write must fail soft, not report drift")
+		}
+		if diag.countContaining(writeWarn) != 1 {
+			t.Fatalf("want one %q warning, got %v", writeWarn, diag.capturedStrings())
+		}
+		if _, err := os.Lstat(victim); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("symlink target must not be created through the sidecar link: %v", err)
+		}
+	})
+
+	t.Run("live link, approve", func(t *testing.T) {
+		store, _, soulPath := symlinkedUserSoul(t, "You are terse and kind.")
+		victim := filepath.Join(t.TempDir(), "victim")
+		if err := os.WriteFile(victim, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(victim, sidecarPath(soulPath)); err != nil {
+			t.Skipf("symlink unsupported on this platform: %v", err)
+		}
+		res, _ := store.LoadWithMeta(context.Background())
+		diag := newCapturingDiagnostics()
+		if checkSoulDrift(diag, osBaselineIO, soulPath, res.SHA256, true) {
+			t.Fatal("approve with a refused write must fail soft, not report drift")
+		}
+		if diag.countContaining(writeWarn) != 1 {
+			t.Fatalf("want one %q warning, got %v", writeWarn, diag.capturedStrings())
+		}
+		if got, err := os.ReadFile(victim); err != nil || string(got) != "original" {
+			t.Fatalf("symlink target modified through the sidecar link: %q err %v", got, err)
+		}
+	})
 }
 
 // TestBuildSoulSourceStrictDropsDriftedSoul (R1.6) proves the buildSoulSource-level

@@ -79,6 +79,12 @@ skipped with a diagnostic; one bad skill does not prevent valid skills from
 loading. Skills are resolved once when the server is built, so changing a file
 during a process does not change that process's catalog.
 
+User and explicit skill directories follow top-level directory symlinks, using
+the symlink name as the skill's activation key. Mecatl admits those skills at
+the configured tier's trust level, even when a symlink points into a repository
+you open as a workspace. Project-tier skill directories skip top-level symlinks,
+and bundled asset discovery inside a skill directory ignores symlinks.
+
 Activate a skill through the tool by name. The result contains the body and a
 logical inventory of bundled assets. Assets are not filesystem paths and are not
 materialized or executable. To read one textual asset, call the tool again with

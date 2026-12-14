@@ -281,6 +281,54 @@ func TestLoadWithMetaHashIsStableAndCorrect(t *testing.T) {
 	}
 }
 
+// TestLoadWithMetaFollowsUserTierSymlinks pins that the real bounded read follows a
+// symlinked conventional soul file, and a symlinked <xdg>/mecatl directory, into a
+// separate tree (dotfile-manager layouts). Fully on-disk under t.TempDir(); the env
+// is injected so no ambient HOME/XDG_CONFIG_HOME is read.
+func TestLoadWithMetaFollowsUserTierSymlinks(t *testing.T) {
+	const body = "You are terse."
+	sum := sha256.Sum256([]byte(body))
+	wantHash := hex.EncodeToString(sum[:])
+
+	verify := func(t *testing.T, xdg string) {
+		t.Helper()
+		s := NewWithEnv(Options{}, envWith(xdg, ""))
+		res, err := s.LoadWithMeta(context.Background())
+		if err != nil {
+			t.Fatalf("LoadWithMeta: %v", err)
+		}
+		if res.Body != body || res.SHA256 != wantHash || res.Size != len(body) {
+			t.Errorf("Result = %+v, want body %q sha %s size %d", res, body, wantHash, len(body))
+		}
+	}
+
+	t.Run("symlinked soul.md file", func(t *testing.T) {
+		xdg, ext := t.TempDir(), t.TempDir()
+		target := filepath.Join(ext, "real-soul.md")
+		if err := os.WriteFile(target, []byte("  "+body+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(xdg, "mecatl"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(xdg, "mecatl", "soul.md")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		verify(t, xdg)
+	})
+
+	t.Run("symlinked mecatl directory", func(t *testing.T) {
+		xdg, ext := t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(ext, "soul.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(ext, filepath.Join(xdg, "mecatl")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		verify(t, xdg)
+	})
+}
+
 // TestLoadWithMetaRejectedBodiesHaveEmptyHash (R1.1) proves every fail-soft branch
 // yields the zero Result — empty body, empty hash, zero size — so an absent/empty/
 // over-cap/injection-flagged/fence-breakout soul produces no fingerprint (and thus
