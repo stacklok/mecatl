@@ -1,4 +1,3 @@
-repo     internal/adapter/apiaudit  # #3191
 repo     internal/adapter/childstore
 repo     internal/adapter/resourceurl
 repo     internal/agentcredential

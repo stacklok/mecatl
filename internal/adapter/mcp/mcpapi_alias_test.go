@@ -46,7 +46,9 @@ func TestMCPAPIAliasValuesAssignBothWays(t *testing.T) {
 }
 
 func TestErrUnknownServerIsTheLeafSentinel(t *testing.T) {
-	if !errors.Is(ErrUnknownServer, mcpapi.ErrUnknownServer) {
+	// Identity, not errors.Is: errors.Is would also pass if one wrapped the other,
+	// which would break matching in the reverse direction.
+	if ErrUnknownServer != mcpapi.ErrUnknownServer {
 		t.Fatal("mcp.ErrUnknownServer and mcpapi.ErrUnknownServer must be one error value")
 	}
 	wrapped := fmt.Errorf("list: %w", ErrUnknownServer)

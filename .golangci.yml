@@ -105,6 +105,15 @@ linters:
             - '**/mcp/oauthlogin/**.go'
           allow:
             - $gostd
+        # mcpapi is the leaf the session module shares with the MCP adapter; it
+        # must not grow a dependency that the module would then carry.
+        mcpapi-stdlib-only:
+          list-mode: strict
+          files:
+            - '**/internal/mcpapi/**.go'
+            - '!$test'
+          allow:
+            - $gostd
         # Governance is the session-free domain leaf; session carries its
         # capability value without granting governance a reverse dependency.
         core-id:
