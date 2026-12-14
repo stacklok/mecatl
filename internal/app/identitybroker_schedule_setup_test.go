@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
 )
 
 // TestScheduleSetupListsTheBuiltinMainsServers: a schedule setup lists the

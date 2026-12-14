@@ -13,8 +13,8 @@ import (
 	"github.com/alicebob/miniredis/v2"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 )
 
 // TestIdentityBrokerNamedHelperGetsItsDefinitionsGatewayTools runs subagents

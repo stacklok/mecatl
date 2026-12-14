@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // skippedProviderGateway is a connectGateway with a tasks route beside

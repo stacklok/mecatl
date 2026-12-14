@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 const incarnation = "inc_abcdefghijklmnopqrstuvwxyz"

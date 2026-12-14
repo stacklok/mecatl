@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // Run is the run a root session's main agent is in: the server's run ID and

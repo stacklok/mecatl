@@ -164,7 +164,7 @@ class RequestTests(unittest.TestCase):
                          {"engine": "v0.2.0", "adapters": "v1.2.3-rc.1"})
         for raw in ('{}', '[]', '{"engine":1}', '{".":"v0.1.0"}',
                     '{"environment/microvm":"v0.1.0"}',
-                    '{"internal/identitybroker/contract":"v0.1.0"}', '{"new":"v0.1.0"}',
+                    '{"identitybroker":"v0.1.0"}', '{"new":"v0.1.0"}',
                     '{"engine":"v0.1.0","engine":"v0.2.0"}'):
             with self.subTest(raw=raw), self.assertRaises(p.CheckError):
                 p.request(raw)
@@ -410,7 +410,7 @@ class LocalTests(unittest.TestCase):
 
     def test_order_cycles_and_consumer_dependency(self):
         # A publishable module cannot require an unpublished internal module.
-        for dependency in ("provider/openai", ".", "new", "engine", "internal/identitybroker/contract"):
+        for dependency in ("provider/openai", ".", "new", "engine", "identitybroker"):
             with self.subTest(dependency=dependency):
                 self.write("engine/go.mod", f"module {p.identity('engine')}\n\ngo 1.27.3\n"
                            f"require {p.identity(dependency)} v0.1.0\n")

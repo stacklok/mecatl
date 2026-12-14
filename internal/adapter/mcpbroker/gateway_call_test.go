@@ -25,11 +25,11 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 const (
@@ -957,7 +957,7 @@ func TestGatewayCallRefusesWhatTheGatewayRefuses(t *testing.T) {
 // refuses before running them, with 413 for their size or with 400 for
 // member names that differ only by case at any depth
 // (TestRealVMCPRefusesCaseCollidingArgumentsBeforeRunningThem in
-// internal/identitybroker), are refused as refused_arguments before anything
+// identitybroker), are refused as refused_arguments before anything
 // is claimed or authorized.
 func TestGatewayCallRefusesArgumentsTheVMCPWouldRefuse(t *testing.T) {
 	for name, args := range map[string]string{

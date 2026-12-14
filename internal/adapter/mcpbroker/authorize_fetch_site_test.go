@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 )
 
 const fetchSiteTestClient = "connect-client-id"

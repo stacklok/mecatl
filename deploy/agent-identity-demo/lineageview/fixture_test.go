@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	ib "github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 )
 
 // fixture is an audit trail written through the broker's real audit sink,

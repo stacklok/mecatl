@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
+	ib "github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/lineage"
 )
 
 // sessionInfo is what the console pages say about one broker session.

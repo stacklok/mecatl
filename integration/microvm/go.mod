@@ -198,8 +198,8 @@ require (
 	github.com/stacklok/mecatl/adapters v0.2.3 // indirect
 	github.com/stacklok/mecatl/agentdef v0.1.0 // indirect
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1 // indirect
+	github.com/stacklok/mecatl/identitybroker v0.0.0 // indirect
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 // indirect
-	github.com/stacklok/mecatl/internal/identitybroker/contract v0.0.0 // indirect
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0 // indirect
 	github.com/stacklok/mecatl/provider/openai v0.3.1 // indirect
 	github.com/stacklok/mecatl/provider/openaichat v0.3.1 // indirect
@@ -319,6 +319,6 @@ replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ../../contr
 
 replace github.com/stacklok/mecatl/internal/adaptersupport => ../../internal/adaptersupport
 
-replace github.com/stacklok/mecatl/internal/identitybroker/contract => ../../internal/identitybroker/contract
+replace github.com/stacklok/mecatl/identitybroker => ../../identitybroker
 
 replace github.com/stacklok/mecatl/agentdef => ../../agentdef

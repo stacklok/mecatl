@@ -15,7 +15,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
 	"golang.org/x/oauth2"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // ErrAuthenticatedDiscovery reports a provider-scoped capability discovery

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 func TestRunFromContext(t *testing.T) {

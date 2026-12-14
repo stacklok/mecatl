@@ -40,12 +40,11 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/stacklok/mecatl/adapters v0.2.3
-	github.com/stacklok/mecatl/agentdef v0.1.0
 	github.com/stacklok/mecatl/authn/oidc v0.4.0
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
 	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/identitybroker v0.0.0
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
-	github.com/stacklok/mecatl/internal/identitybroker/contract v0.0.0
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0
 	github.com/stacklok/mecatl/provider/openai v0.3.1
 	github.com/stacklok/mecatl/provider/openaichat v0.3.1
@@ -135,7 +134,6 @@ require (
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/dgraph-io/ristretto v1.0.0 // indirect
-	github.com/dgryski/go-farm v0.0.0-20240924180020-3414d57e47da // indirect
 	github.com/distribution/reference v0.6.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.5.1 // indirect
 	github.com/docker/cli v29.10.1+incompatible // indirect
@@ -147,7 +145,6 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/extism/go-sdk v1.7.1 // indirect
-	github.com/fatih/color v1.19.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.6 // indirect
@@ -208,7 +205,6 @@ require (
 	github.com/lestrrat-go/option/v3 v3.0.0-alpha1 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
-	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/mattn/goveralls v0.0.12 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.27 // indirect
@@ -253,6 +249,7 @@ require (
 	github.com/spiffe/go-spiffe/v2 v2.10.0 // indirect
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
+	github.com/stacklok/mecatl/agentdef v0.1.0 // indirect
 	github.com/stacklok/mecatl/provider/ssefilter v0.1.0 // indirect
 	github.com/stacklok/toolhive-core/redisconn v0.0.64 // indirect
 	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
@@ -329,7 +326,7 @@ replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ./contracts
 
 replace github.com/stacklok/mecatl/internal/adaptersupport => ./internal/adaptersupport
 
-replace github.com/stacklok/mecatl/internal/identitybroker/contract => ./internal/identitybroker/contract
+replace github.com/stacklok/mecatl/identitybroker => ./identitybroker
 
 replace github.com/stacklok/mecatl/authn/oidc => ./authn/oidc
 

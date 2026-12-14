@@ -50,7 +50,7 @@ on:
       - contracts/gen/go/mecatl/driver/**
       - go.work
       - go.work.sum
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
@@ -94,7 +94,7 @@ on:
       - internal/adaptersupport/**
       - contracts/gen/go/mecatl/driver/**
       - go.work
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
