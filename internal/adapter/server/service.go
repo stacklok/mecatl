@@ -476,6 +476,11 @@ type SessionContextEngineFactory func(context.Context, session.SessionID, *sessi
 // calls a tool through it. The adapter's Manager satisfies it (asserted in
 // internal/app, which imports both). An unknown server name must come back as an
 // error that wraps mcpapi.ErrUnknownServer; the Service maps that to a client error.
+//
+// ListResources and ListPrompts take a server name; the empty name means every
+// connected server and returns the union of their snapshots, while a named server
+// returns only its own (or an error wrapping mcpapi.ErrUnknownServer when the name
+// is not connected).
 type MCPProvider interface {
 	ListResources(ctx context.Context, server string) ([]mcpapi.Resource, error)
 	ReadResource(ctx context.Context, server, uri string) (mcpapi.ResourceContents, error)
