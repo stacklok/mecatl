@@ -29,8 +29,8 @@ import (
 	"github.com/stacklok/toolhive/pkg/authserver/storage"
 	"github.com/stacklok/toolhive/pkg/oauthproto"
 
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 )
 
 const (

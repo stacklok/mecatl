@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // wantReports checks the reports f's broker received, every try included.

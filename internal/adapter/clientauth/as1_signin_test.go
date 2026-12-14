@@ -14,9 +14,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 

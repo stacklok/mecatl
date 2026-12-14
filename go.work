@@ -10,7 +10,7 @@ use ./contracts/gen/go/mecatl/driver
 
 use ./internal/adaptersupport
 
-use ./internal/identitybroker/contract
+use ./identitybroker
 
 use ./engine
 

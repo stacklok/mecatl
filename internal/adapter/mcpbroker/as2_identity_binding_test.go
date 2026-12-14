@@ -7,7 +7,7 @@ import (
 
 	"github.com/stacklok/toolhive/pkg/authserver/storage"
 
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 )
 
 // The tests in this file run AS-2 over a store that outlives it, as Redis
