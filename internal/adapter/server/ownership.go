@@ -26,7 +26,7 @@ func (s *Service) ownsResource(ctx context.Context, owner *session.Principal) bo
 func (s *Service) authorizeSession(ctx context.Context, sess *session.Session) error {
 	owned := sess != nil && s.ownsResource(ctx, sess.Owner)
 	if s.cfg.OwnershipEnforced && sess != nil {
-		s.cfg.Audit.SessionOwnership(ctx, string(sess.ID), owned)
+		s.auditor().SessionOwnership(ctx, string(sess.ID), owned)
 	}
 	if !owned {
 		return fmt.Errorf("%w", ErrNotFound)
