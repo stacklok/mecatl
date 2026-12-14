@@ -457884,6 +457884,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797278322157,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "43c6a8f08dcecc7bfd8f760fe7906251f77d6607",
+          "message": "feat(execution): publish an executor-only image (#3245)\n\nThe provider will mount the executor into environment images as an\nimage volume at `/.mecatl`, so environments no longer need to be built\nfrom `mecatl-execution-workload`. That needs an image holding only the\nexecutor.\n\n`build/execution-executor/Dockerfile` builds the static executor from\nthe same pinned `GO_IMAGE` as the other execution images into a\n`scratch` image with just `/mecatl-executor`. `release.yml` publishes\nit as `mecatl-executor` for amd64 and arm64, signed and attested, and\n`execution-images.yml` builds it on `main`.\n\n`executor:smoke` now runs the executor from a read-only image mount in\n`python:3.13-slim`, as UID 65532 on a read-only root, and checks that\ncommands see the environment image's `ENV`.\n\nCloses: #3234",
+          "timestamp": "2026-12-14T21:19:42+01:00",
+          "tree_id": "749ed84fec1a2d99501ce00334a07467b84561c3",
+          "url": "https://github.com/stacklok/mecatl/commit/43c6a8f08dcecc7bfd8f760fe7906251f77d6607"
+        },
+        "date": 1797280336730,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -659806,6 +659840,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797280328312,
+  "lastUpdate": 1797280338756,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
