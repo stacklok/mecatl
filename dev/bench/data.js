@@ -659178,9 +659178,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797277600442,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cd7d7b643c1b24a7f466c4782a3b3435977ec1d8",
+          "message": "feat(placement): wait for executor replacement when acquiring a run (#3244)\n\nAfter a provider upgrade, an outdated executor is replaced lazily\n(#3236) and runs on it are refused meanwhile, so the first turn on a\nretained environment failed.\n\nA new private-protocol code, `executor_replacing` (gRPC `Unavailable`,\nre-exported as `execution.CodeExecutorReplacing`), marks only that\nrefusal; every other `not_ready` still fails fast. Older clients treat\nit as an internal error and fail fast, as before.\n\nPlacement maps the code to `server.ErrExecutorReplacing` in one call.\nThe server then unwinds the run entry, releases the session's entry\nlocks, waits through `server.ExecutorAwaiter` (polling `Attach` with\nbackoff, up to 3 minutes, the caller's context, or drain), and runs\nthe entry again. This covers prompts, schedules, retries, ask and plan\nanswers, resume, and the exact-plan continuation, which re-checks that\nit is still current. Paths that start no run fail fast.\n\nCloses: #3237",
+          "timestamp": "2026-12-14T20:37:09+01:00",
+          "tree_id": "9a2bc05adc535ff18232fa397c79fbad6bfd5c27",
+          "url": "https://github.com/stacklok/mecatl/commit/cd7d7b643c1b24a7f466c4782a3b3435977ec1d8"
+        },
+        "date": 1797278317360,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 786,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3109.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32192,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2207,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1797278312475,
+  "lastUpdate": 1797278318078,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
