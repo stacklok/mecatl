@@ -23,18 +23,17 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ORDER = (
-    "agentdef", "engine", "contracts/gen/go/mecatl/driver", "provider/ssefilter",
-    "internal/adaptersupport", "authn/oidc", "provider/anthropic",
+    "agentdef", "identitybroker", "engine", "contracts/gen/go/mecatl/driver",
+    "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
 # Never tagged here: root, runtime, test-only, and unpublished internal modules.
-# identitybroker stays unpublished until a consumer outside this workspace
-# needs it by tag; publishing it moves it to ORDER/IMPORTS.
-CONSUMERS = (".", "environment/microvm", "integration/microvm", "identitybroker")
+CONSUMERS = (".", "environment/microvm", "integration/microvm")
 PREFIX = "github.com/stacklok/mecatl"
 REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {
     "agentdef": ("",),
+    "identitybroker": ("", "/adapter/as1server", "/adapter/brokerconfig"),
     "engine": ("/agent",),
     "contracts/gen/go/mecatl/driver": ("/v1",),
     "provider/ssefilter": ("",),
@@ -362,7 +361,7 @@ def reconcile(args, versions, env):
     checkout(root, args.source, args.parent)
     modules = inventory(root, env)
     allowed = set()
-    for path in ORDER + ("identitybroker", "environment/microvm", ".", "integration/microvm"):
+    for path in ORDER + ("environment/microvm", ".", "integration/microvm"):
         entry = modules[path]
         if requirements(entry[2]).keys() & {identity(p) for p in versions}:
             tidy(root, entry, modules, versions, env, standalone=False)

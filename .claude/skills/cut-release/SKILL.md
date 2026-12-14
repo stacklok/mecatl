@@ -64,7 +64,13 @@ Run from the repo root.
    gh workflow run create-release-pr.yml -f bump_type=patch
    gh run watch "$(gh run list --workflow=create-release-pr.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
    ```
-   The workflow validates the tracked `ARG` defaults in
+   The workflow first refuses the release if root `go.mod` requires any
+   `github.com/stacklok/mecatl/...` module at a version without a published module
+   tag, such as an unpublished module's `v0.0.0` placeholder: hosts importing the
+   tagged root could not resolve it. Publish that module and merge its adoption PR
+   through [the Go module publication procedure](../../../docs/module-publication.md)
+   first; the tag workflow repeats this check on the merged commit.
+   It then validates the tracked `ARG` defaults in
    `build/execution-{provider,workload,executor}/Dockerfile` on `main`: the
    shared Go builder, static provider runtime, and Brood Box workload runtime
    must have tagged digest pins available for Linux amd64 and arm64. The

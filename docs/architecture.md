@@ -60,7 +60,8 @@ on the Go toolchain version that `go.work` declares.
 - **`identitybroker`** holds the identity broker and its adapters, with its
   standard-library-only contract in `identitybroker/contract`. It never imports the
   root module, so the session server and an outside host can embed the broker. It is
-  unpublished until a consumer outside this workspace needs it by tag.
+  published as an experimental module with no compatibility promise; see its
+  [compatibility policy](../identitybroker/COMPATIBILITY.md).
 
 ### How the direction is enforced
 

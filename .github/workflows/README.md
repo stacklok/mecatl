@@ -50,7 +50,9 @@ Dispatch it by hand for a dry run, which is the default for manual runs.
 Releases go through a pull request; nothing pushes a commit to `main`.
 
 1. A maintainer dispatches [Create Release PR](create-release-pr.yml) and picks
-   `patch`, `minor`, or `major`. A bot opens `Release vX.Y.Z` on branch
+   `patch`, `minor`, or `major`. It refuses the release while root `go.mod`
+   requires a sibling module at a version without a published module tag, such as
+   a `v0.0.0` placeholder. Otherwise a bot opens `Release vX.Y.Z` on branch
    `release/vX.Y.Z`, bumping [`VERSION`](../../VERSION), the `mecak8s` and
    `mecatl-studio` chart versions and app versions, and the `mecak8s` chart's
    default image tag.
