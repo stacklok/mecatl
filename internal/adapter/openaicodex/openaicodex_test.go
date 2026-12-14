@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 )
 
 var testNow = time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)

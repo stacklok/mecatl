@@ -16,8 +16,8 @@ import (
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	oai "github.com/openai/openai-go/v3"
-	openaichatoption "github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	openaichatoption "github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
