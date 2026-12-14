@@ -126,12 +126,12 @@ func TestScheduledRunCallsOnlyTheToolList(t *testing.T) {
 			if _, err := f.authorize(call(tc.reg, tc.run, tc.delegation, identitybroker.MethodToolsList, "")); err != nil {
 				t.Fatalf("AuthorizeCall of a listing: %v", err)
 			}
-			before := f.as1.Count(identityharness.KindExchange)
+			before := len(f.as1.Requests())
 			req := call(tc.reg, tc.run, tc.delegation, identitybroker.MethodToolsCall, "issue_write")
 			_, err := f.authorize(req)
 			wantError(t, err, identitybroker.CodePermissionDenied, identitybroker.ReasonDenied, root.Credential, helper.Credential)
 			wantDetail(t, err, "tool list")
-			if f.as1.Count(identityharness.KindExchange) != before {
+			if len(f.as1.Requests()) != before {
 				t.Fatal("a tool off the tool list reached AS-1")
 			}
 			if d := f.rec.Decisions(); d[len(d)-1].Reason != identitybroker.ReasonDenied || d[len(d)-1].Tool != req.Tool || d[len(d)-1].SessionID != s.ID {

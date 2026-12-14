@@ -103,10 +103,10 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule, Deleted: true}); err != nil {
 			t.Fatalf("RevokeSchedule: %v", err)
 		}
-		before := f.as1.Count(identityharness.KindExchange)
+		before := len(f.as1.Requests())
 		_, err := openNext(f)
 		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
-		if f.as1.Count(identityharness.KindExchange) != before {
+		if len(f.as1.Requests()) != before {
 			t.Fatal("the deleted schedule's run reached AS-1")
 		}
 		if err := f.runCall(s, reg, "op-open-run"); err != nil {
@@ -119,10 +119,10 @@ func TestScheduleEndsAgainstAS1(t *testing.T) {
 		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
 			t.Fatalf("RevokeSchedule: %v", err)
 		}
-		before := f.as1.Count(identityharness.KindExchange)
+		before := len(f.as1.Requests())
 		_, err := openNext(f)
 		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
-		if f.as1.Count(identityharness.KindExchange) != before {
+		if len(f.as1.Requests()) != before {
 			t.Fatal("the revoked schedule's run reached AS-1")
 		}
 		if err := f.runCall(s, reg, "op-open-run"); err != nil {
