@@ -186,8 +186,12 @@ type DirSource struct {
 	// Tier is the admission tier stamped onto every skill this source produces
 	// (Skill.Origin → SkillMeta.Origin on the port). ResolveSources sets it per
 	// conventional location; a zero Tier defaults to tool.SkillOriginExplicit (a
-	// hand-constructed DirSource is an operator-configured location). It is a
-	// closed label, never a location, and does not affect discovery or precedence.
+	// hand-constructed DirSource is an operator-configured location). Tier also
+	// controls top-level <Dir>/<name> directory symlink following: only
+	// SkillOriginUser and SkillOriginExplicit (including the zero value) follow
+	// symlinks, so callers constructing a workspace-derived source must set
+	// tool.SkillOriginProject. Tier is a closed label, never a location, and
+	// does not affect precedence.
 	Tier tool.SkillOrigin
 }
 
@@ -209,6 +213,10 @@ type DirSource struct {
 // resolved by keeping the first in sorted-path order and skipping the rest
 // (reported as a SkipError). Cross-source collisions are resolved one level up,
 // by MultiSource.
+//
+// On the user and explicit tiers a top-level <Dir>/<name> symlink to a directory
+// is followed (the symlink name is the activation key); a dangling or looped one
+// is reported as a SkipError. Other tiers skip such symlinks silently.
 func (s DirSource) Skills(_ context.Context) ([]Skill, []SkipError, error) {
 	dir := strings.TrimSpace(s.Dir)
 	if dir == "" {
@@ -227,6 +235,9 @@ func (s DirSource) Skills(_ context.Context) ([]Skill, []SkipError, error) {
 	// output are deterministic regardless of filesystem ordering.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 
+	origin := s.origin()
+	followSymlinks := origin == tool.SkillOriginUser || origin == tool.SkillOriginExplicit
+
 	var (
 		out   []Skill
 		skips []SkipError
@@ -234,7 +245,22 @@ func (s DirSource) Skills(_ context.Context) ([]Skill, []SkipError, error) {
 	)
 	for _, e := range entries {
 		if !e.IsDir() {
-			continue
+			// Only operator-controlled tiers follow a top-level <Dir>/<name>
+			// directory symlink; project-tier content is workspace-controlled
+			// and never follows symlinks out of the workspace.
+			if e.Type()&os.ModeSymlink == 0 || !followSymlinks {
+				continue
+			}
+			entryPath := filepath.Join(dir, e.Name())
+			info, serr := os.Stat(entryPath)
+			if serr != nil {
+				// Dangling, looped, or unreadable target: report, keep scanning.
+				skips = append(skips, SkipError{Path: entryPath, Reason: fmt.Sprintf("cannot inspect symlink: %v", serr)})
+				continue
+			}
+			if !info.IsDir() {
+				continue // a stray file, like any other non-directory entry
+			}
 		}
 		path := filepath.Join(dir, e.Name(), SkillFileName)
 		raw, rerr := os.ReadFile(path)

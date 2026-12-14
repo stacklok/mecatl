@@ -771,3 +771,74 @@ func TestLegacyBashToolListNormalizesToShell(t *testing.T) {
 		t.Fatalf("disallowed tools = %q, want %q", got, want)
 	}
 }
+
+// TestDirSourceSymlinks covers symlinked def files, a symlinked container dir,
+// a *.md symlink to a directory (silently skipped, like a real directory), and
+// a dangling *.md symlink (still a fatal cannot-read).
+func TestDirSourceSymlinks(t *testing.T) {
+	const def = "---\nname: %s\ndescription: d\n---\nbody"
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatalf("symlink %s: %v", name, err)
+		}
+	}
+	names := func(ds []Discovered) string {
+		var n []string
+		for _, d := range ds {
+			n = append(n, d.Def.Name)
+		}
+		return strings.Join(n, ",")
+	}
+
+	t.Run("symlinked file", func(t *testing.T) {
+		ext, dir := t.TempDir(), t.TempDir()
+		target := writeDef(t, ext, "real.md", strings.Replace(def, "%s", "linked", 1))
+		link(t, target, filepath.Join(dir, "linked.md"))
+
+		defs, skips, err := DirSource{Dir: dir}.Agents(t.Context())
+		if err != nil || len(skips) != 0 || names(defs) != "linked" {
+			t.Fatalf("defs=%q skips=%+v err=%v", names(defs), skips, err)
+		}
+	})
+
+	t.Run("symlinked container dir", func(t *testing.T) {
+		ext, parent := t.TempDir(), t.TempDir()
+		realDir := filepath.Join(ext, "agents")
+		writeDef(t, realDir, "phys.md", strings.Replace(def, "%s", "phys", 1))
+		target := writeDef(t, ext, "other.md", strings.Replace(def, "%s", "viasym", 1))
+		link(t, target, filepath.Join(realDir, "viasym.md"))
+		dir := filepath.Join(parent, "agents")
+		link(t, realDir, dir)
+
+		defs, skips, err := DirSource{Dir: dir}.Agents(t.Context())
+		if err != nil || len(skips) != 0 || names(defs) != "phys,viasym" {
+			t.Fatalf("defs=%q skips=%+v err=%v", names(defs), skips, err)
+		}
+	})
+
+	t.Run("symlink to directory skipped", func(t *testing.T) {
+		ext, dir := t.TempDir(), t.TempDir()
+		writeDef(t, dir, "ok.md", strings.Replace(def, "%s", "ok", 1))
+		link(t, ext, filepath.Join(dir, "subdir.md"))
+
+		defs, skips, err := DirSource{Dir: dir}.Agents(t.Context())
+		if err != nil || len(skips) != 0 || names(defs) != "ok" {
+			t.Fatalf("defs=%q skips=%+v err=%v", names(defs), skips, err)
+		}
+	})
+
+	t.Run("dangling symlink is fatal cannot-read", func(t *testing.T) {
+		dir := t.TempDir()
+		writeDef(t, dir, "ok.md", strings.Replace(def, "%s", "ok", 1))
+		link(t, filepath.Join(dir, "does-not-exist"), filepath.Join(dir, "dangling.md"))
+
+		defs, skips, err := DirSource{Dir: dir}.Agents(t.Context())
+		if err != nil || names(defs) != "ok" {
+			t.Fatalf("defs=%q err=%v", names(defs), err)
+		}
+		if len(skips) != 1 || !skips[0].Fatal || !strings.Contains(skips[0].Reason, "cannot read") {
+			t.Fatalf("want one fatal cannot-read skip, got %+v", skips)
+		}
+	})
+}
