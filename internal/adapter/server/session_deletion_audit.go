@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 )
 
 // sessionRecordGone runs once a delete path has removed sess's durable
@@ -22,7 +21,10 @@ import (
 //     failed before they ran: no audit record references them.
 func (s *Service) sessionRecordGone(ctx context.Context, sess *session.Session, cause, retentionReason string) {
 	s.closeIdentityBrokerSession(ctx, sess)
-	s.cfg.Audit.SessionDeleted(ctx, apiaudit.SessionDeletion{
+	if s.cfg.Audit == nil {
+		return
+	}
+	s.cfg.Audit.SessionDeleted(ctx, SessionDeletion{
 		HostSessionID: string(sess.ID), Incarnation: string(sess.Incarnation()), Kind: string(sess.Kind),
 		Owner: sess.Owner, Cause: cause, RetentionReason: retentionReason,
 	})

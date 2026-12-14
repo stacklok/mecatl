@@ -8,7 +8,6 @@ import (
 
 	oidcauthn "github.com/stacklok/mecatl/authn/oidc"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -31,12 +30,12 @@ var _ server.TokenIdentityValidator = authnValidator{}
 // ValidateTokenIdentity implements server.TokenIdentityValidator: the
 // verified token's own identity comes from the claims authn/oidc verified,
 // so nothing parses the bearer again to record it.
-func (a authnValidator) ValidateTokenIdentity(ctx context.Context, bearer string) (*session.Principal, apiaudit.TokenIdentity, error) {
+func (a authnValidator) ValidateTokenIdentity(ctx context.Context, bearer string) (*session.Principal, server.TokenIdentity, error) {
 	principal, token, err := a.validator.ValidateToken(ctx, bearer)
 	if err != nil {
-		return nil, apiaudit.TokenIdentity{}, errToSentinel(err)
+		return nil, server.TokenIdentity{}, errToSentinel(err)
 	}
-	return principal, apiaudit.TokenIdentity{Issuer: token.Issuer, Subject: token.Subject, ClientID: token.ClientID, ID: token.ID}, nil
+	return principal, server.TokenIdentity{Issuer: token.Issuer, Subject: token.Subject, ClientID: token.ClientID, ID: token.ID}, nil
 }
 
 func (a authnValidator) Close() error { return a.validator.Close() }

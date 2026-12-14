@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
@@ -42,7 +41,7 @@ func withRequestAccessToken(ctx context.Context, token identitybroker.Token) (co
 // work acts without a user request, so it has no access token, and the
 // ownership checks it makes are not recorded against the request.
 func detachFromRequest(ctx context.Context) context.Context {
-	ctx = apiaudit.WithoutRequest(ctx)
+	ctx = WithoutAuditRequest(ctx)
 	if ctx.Value(requestAccessTokenKey{}) == nil {
 		return ctx
 	}

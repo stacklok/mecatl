@@ -3125,7 +3125,10 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	// The session code gets the same boundary Built.IdentityBroker exposes; nil
 	// when the flag is off.
 	svcCfg.IdentityBroker = ib.service
-	svcCfg.Audit = ib.apiAudit
+	if ib.apiAudit != nil {
+		// A nil *Recorder must not become a non-nil interface.
+		svcCfg.Audit = ib.apiAudit
+	}
 	svcCfg.IdentityDefinitions = identityDefinitionRefs(cfg, ib.definitions)
 	svcCfg.IdentityAgents = agentCredentials
 	svcCfg.IdentityBrokerListings = len(broker.gatewayServers) != 0

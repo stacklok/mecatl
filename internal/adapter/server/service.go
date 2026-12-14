@@ -31,7 +31,6 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
@@ -534,10 +533,12 @@ type Config struct {
 	// existing caller-selected ID, and the store must implement port.SessionCreator
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
-	// Audit, when non-nil and OwnershipEnforced is on, records each check
-	// that an API request's caller owns a host session as a mecak8s audit
-	// event. Checks made for the harness's own work are not recorded.
-	Audit *apiaudit.Recorder
+	// Audit, when non-nil, records two things. With OwnershipEnforced on, it
+	// records each check that an API request's caller owns a host session.
+	// It records each session deletion whether or not OwnershipEnforced is on.
+	// Checks made for the harness's own work are not recorded. Nil means
+	// auditing is off; a non-nil value must be callable.
+	Audit SessionAuditor
 	// ClientMCPOnCreate permits CLIENT-PROVIDED MCP servers on a session-creating
 	// API request (CreateSessionRequest.mcp_servers and its HTTP peer). It is a
 	// deployment/composition policy (listener-scoped authority), NOT an
@@ -4867,7 +4868,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionOwner, "")
+	s.sessionRecordGone(ctx, sess, DeletionOwner, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: session deleted but reference confirmation must be retried", ErrInternal)
 	}
@@ -4948,7 +4949,7 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, reason)
+	s.sessionRecordGone(ctx, sess, DeletionRetention, reason)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -5038,7 +5039,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, "")
+	s.sessionRecordGone(ctx, sess, DeletionRetention, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
