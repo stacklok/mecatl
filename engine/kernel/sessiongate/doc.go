@@ -16,13 +16,16 @@
 // frozen batch, which only an explicit Retry resubmits. The gate never retries,
 // reloads, or re-authors automatically.
 //
-// Admission is the final authority check before external execution. It is
-// distinct from accepted commitment: it proves only that, at that instant, the
-// gate was open, owned, idle, and not awaiting reload, and its context ends on
-// caller cancellation, lease loss, or Shutdown. Held admissions do not occupy
-// the commit slot (callers needing exclusive execution serialize above the
-// gate); they pin the Session against Reload (ErrBusy) and hold up Shutdown's
-// drain until released.
+// Admission is the final authority check and live execution handle for one
+// bounded external call. It is distinct from accepted commitment: Admit proves
+// only that, at that instant, the gate was open, owned, idle, and not awaiting
+// reload. The caller holds the Admission across that call under its Context
+// (which ends on caller cancellation, lease loss, or Shutdown) and releases it
+// as soon as the call returns, before committing the outcome; detached
+// background work that outlives a call or turn should not hold an Admission.
+// Held admissions do not occupy the commit slot (callers needing exclusive
+// execution serialize above the gate); they pin the Session against Reload
+// (ErrBusy) and hold up Shutdown's drain until released.
 //
 // Provisional: this gate is the first consumer-facing concurrency layer above
 // the passive Session for the single model-interaction slice. Queueing,

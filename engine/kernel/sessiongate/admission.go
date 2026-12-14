@@ -16,12 +16,18 @@ var canceledCtx = func() context.Context {
 	return ctx
 }()
 
-// Admission is one granted final execution admission. While any admission is
-// held, Reload returns ErrBusy and Shutdown's drain waits for its Release, so
-// the gate's Session is never replaced underneath admitted execution. Holding
-// an admission does not block Commit, Retry, or further Admit calls; callers
-// that need exclusive execution serialize above the gate. The holder must call
-// Release once execution finishes. The zero Admission carries no authority.
+// Admission is one granted execution-authority handle held for the duration of
+// a single bounded external call (such as a model invocation or tool call).
+// Acquire it immediately before launching the call, run the call under
+// Context(), and call Release as soon as the call returns — before committing
+// its outcome. Do not hold an Admission across detached background jobs that
+// outlive a call or turn.
+//
+// While any admission is held, Reload returns ErrBusy and Shutdown's drain
+// waits for its Release, so the gate's Session is never replaced underneath
+// admitted execution. Holding an admission does not block Commit, Retry, or
+// further Admit calls; callers that need exclusive execution serialize above
+// the gate. The zero Admission carries no authority.
 type Admission struct {
 	gate   *Gate
 	ctx    context.Context
