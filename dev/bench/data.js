@@ -505513,6 +505513,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797246744229,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "00d905aa974f81142848416207a9ce99ec8e3184",
+          "message": "refactor(server): audit behind a port (#3257)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T18:51:44+01:00",
+          "tree_id": "37920722921bd549c52d701a40d6a9b588ea6380",
+          "url": "https://github.com/stacklok/mecatl/commit/00d905aa974f81142848416207a9ce99ec8e3184"
+        },
+        "date": 1797271477442,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13171.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12882,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -657285,6 +657324,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797271473548,
+  "lastUpdate": 1797271478401,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
