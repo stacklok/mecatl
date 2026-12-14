@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // MaxClientServers caps how many MCP servers ONE client may declare on a single
@@ -33,27 +35,10 @@ const ClientConnectTimeout = 10 * time.Second
 // re-classifying the entry themselves — the classification happens here, once.
 var ErrClientServerRejected = errors.New("mcp: client MCP server rejected")
 
-// ClientServer is a transport-neutral, client-supplied MCP server entry: the
-// discriminant fields (type/command/url) plus the optional per-server headers.
-//
-// It is deliberately the SHARED shape rather than each surface's own: the ACP
-// session/new mcpServers list and the CreateSessionRequest.mcp_servers wire
-// field both map INTO it, so both reach the same classifier. A surface that
-// grew its own partition function would be the second, divergent validator
-// this type exists to prevent.
-//
-// Command is carried but NEVER executed. It exists so a client that mirrors the
-// ACP entry shape (a command-shaped entry with no explicit type) is classified
-// as stdio and hard-rejected AS stdio, instead of falling through to the vaguer
-// "no recognized transport" arm. mecatl never spawns an MCP server process
-// (AGENTS.md: "No stdio MCP, ever").
-type ClientServer struct {
-	Name    string
-	Command string
-	URL     string
-	Type    string
-	Headers map[string]string
-}
+// ClientServer is defined in the leaf package internal/mcpapi so the session server can
+// name it without importing this adapter. The alias names the identical type; see there
+// for the shared-classifier rationale.
+type ClientServer = mcpapi.ClientServer
 
 // clientServerNameRune reports whether r is legal in a client-supplied MCP server
 // name. It is the same charset the server package's debugMCPNameRune allows for

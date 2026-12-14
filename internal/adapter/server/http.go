@@ -20,8 +20,8 @@ import (
 	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/creatediag"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // HTTPHandler is the HTTP/SSE adapter over the shared Service. It serves the
@@ -285,13 +285,13 @@ type mcpServerIn struct {
 // transport-neutral shape the shared classifier consumes. Like its gRPC peer it
 // is a pure field mapping and makes no decisions: classification and the
 // deployment policy both live behind Service.ClientMCPFromWire.
-func clientMCPFromJSON(in []mcpServerIn) []mcp.ClientServer {
+func clientMCPFromJSON(in []mcpServerIn) []mcpapi.ClientServer {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]mcp.ClientServer, 0, len(in))
+	out := make([]mcpapi.ClientServer, 0, len(in))
 	for _, m := range in {
-		out = append(out, mcp.ClientServer{
+		out = append(out, mcpapi.ClientServer{
 			Name:    m.Name,
 			Command: m.Command,
 			URL:     m.URL,
