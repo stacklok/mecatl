@@ -456452,6 +456452,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797271472621,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "05e1ab4373535416279b817c431179dbd8111336",
+          "message": "refactor(server): the plain MCP types in a leaf package (#3258)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T18:52:04+01:00",
+          "tree_id": "cf39f9c3ab2d0fa9db0f9aa20288be1e6d1a10e7",
+          "url": "https://github.com/stacklok/mecatl/commit/05e1ab4373535416279b817c431179dbd8111336"
+        },
+        "date": 1797272224413,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -657762,6 +657796,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797272218461,
+  "lastUpdate": 1797272225465,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
