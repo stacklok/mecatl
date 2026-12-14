@@ -1,4 +1,4 @@
-package identitybroker_test
+package identitybrokerintegration_test
 
 import (
 	"strings"

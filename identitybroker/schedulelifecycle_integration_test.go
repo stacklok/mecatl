@@ -11,9 +11,11 @@ import (
 	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 )
 
-// The schedule lifecycle against the real AS-1 and AS-2 (implementation.md,
-// "Test schedule grants"). Listing at run start, fire records, and the
-// client's setup screens belong to mecak8s and are tested there.
+// The schedule lifecycle against the real AS-1 and a fake AS-2
+// (implementation.md, "Test schedule grants"), for the tests that read the
+// broker's private state; the rest run against the real AS-2 in
+// internal/identitybrokerintegration. Listing at run start, fire records, and
+// the client's setup screens belong to mecak8s and are tested there.
 
 // beginSetup begins a setup, or renewal, of testSchedule for user with a
 // fresh access token and an hour's horizon.
@@ -196,70 +198,4 @@ func TestScheduleRenewalAgainstAS1(t *testing.T) {
 	f.startRun(t, "hostRun59")
 	// The old grant's child stops with it.
 	wantError(t, f.runCall(oldRun, oldReg, "op-old-2"), identitybroker.CodeFailedPrecondition, identitybroker.ReasonSessionClosed, oldReg.Credential)
-}
-
-// TestScheduleEndsAgainstAS1: a deleted schedule's next run fails with
-// schedule_ended before AS-1 is called while a run already open keeps
-// working; a schedule revoked without a deletion fails its next run with
-// setup_required before AS-1 is called, keeps its owner, and runs again once
-// its owner sets it up again; and a grant AS-1 revoked fails the next run
-// with setup_required.
-func TestScheduleEndsAgainstAS1(t *testing.T) {
-	ctx := context.Background()
-	setUp := func(t *testing.T) *harnessFixture {
-		t.Helper()
-		f := newHarnessFixture(t)
-		f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
-		return f
-	}
-	openNext := func(f *harnessFixture) (identitybroker.Session, error) {
-		return f.b.OpenSession(ctx, testWorkload, identitybroker.OpenSessionRequest{
-			HostSessionID: "hostRun60", Incarnation: incarnationOf("hostRun60"), Owner: f.owner(identityharness.Alice), ScheduleID: testSchedule, Digest: testDigest,
-		})
-	}
-
-	t.Run("deleted", func(t *testing.T) {
-		f := setUp(t)
-		s, reg := f.startRun(t, "hostRun57")
-		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule, Deleted: true}); err != nil {
-			t.Fatalf("RevokeSchedule: %v", err)
-		}
-		before := f.as1.Count(identityharness.KindExchange)
-		_, err := openNext(f)
-		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonScheduleEnded)
-		if f.as1.Count(identityharness.KindExchange) != before {
-			t.Fatal("the deleted schedule's run reached AS-1")
-		}
-		if err := f.runCall(s, reg, "op-open-run"); err != nil {
-			t.Fatalf("the run already open: AuthorizeCall = %v", err)
-		}
-	})
-	t.Run("revoked", func(t *testing.T) {
-		f := setUp(t)
-		s, reg := f.startRun(t, "hostRun57")
-		if err := f.b.RevokeSchedule(ctx, testWorkload, identitybroker.RevokeScheduleRequest{ScheduleID: testSchedule}); err != nil {
-			t.Fatalf("RevokeSchedule: %v", err)
-		}
-		before := f.as1.Count(identityharness.KindExchange)
-		_, err := openNext(f)
-		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
-		if f.as1.Count(identityharness.KindExchange) != before {
-			t.Fatal("the revoked schedule's run reached AS-1")
-		}
-		if err := f.runCall(s, reg, "op-open-run"); err != nil {
-			t.Fatalf("the run already open: AuthorizeCall = %v", err)
-		}
-		// Setting it up again gives its next runs a grant.
-		f.completeSetup(t, f.beginSetup(t, identityharness.Alice), identityharness.Alice, "github")
-		f.startRun(t, "hostRun58")
-	})
-	t.Run("revoked at AS-1", func(t *testing.T) {
-		f := setUp(t)
-		stored, _ := identitybroker.ScheduleGrants(f.b, testWorkload, testSchedule)
-		if err := f.as1Server.RevokeGrant(t.Context(), stored.RefreshToken.Value()); err != nil {
-			t.Fatalf("AS-1 RevokeGrant: %v", err)
-		}
-		_, err := openNext(f)
-		wantError(t, err, identitybroker.CodeFailedPrecondition, identitybroker.ReasonSetupRequired)
-	})
 }

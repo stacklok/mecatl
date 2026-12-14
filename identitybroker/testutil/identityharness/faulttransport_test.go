@@ -138,9 +138,9 @@ func TestFaultTransportTellsKindsApart(t *testing.T) {
 	if len(got) != 3 || got[0].Kind != identityharness.KindIDJAG || got[1].Kind != "" || got[2].Kind != identityharness.KindRedemption {
 		t.Fatalf("requests = %+v, want an ID-JAG exchange, a session open of no kind, and a redemption", got)
 	}
-	if got[0].IssuedToken == "" || got[0].ClientAssertion == "" || got[0].ActorToken != "svid" || got[0].Operation != "op-1" ||
+	if got[0].IssuedToken == "" || got[0].ClientAssertion == "" || got[0].ActorToken != "svid" || got[0].SubjectToken != "grant" || got[0].Operation != "op-1" ||
 		!got[0].Reached || got[0].Status != http.StatusOK {
-		t.Fatalf("ID-JAG request = %+v, want the issued token, client assertion, actor token, and operation recorded", got[0])
+		t.Fatalf("ID-JAG request = %+v, want the issued token, client assertion, actor token, subject token, and operation recorded", got[0])
 	}
 	if got[2].Assertion != "jag" || got[2].IssuedToken != "" || got[2].Code == "" {
 		t.Fatalf("redemption = %+v, want its assertion and the server's refusal recorded", got[2])

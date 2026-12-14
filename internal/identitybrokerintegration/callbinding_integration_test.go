@@ -1,4 +1,4 @@
-package identitybroker_test
+package identitybrokerintegration_test
 
 import (
 	"bytes"
@@ -762,6 +762,7 @@ func TestAToolCallWithoutAToolCallIDIsStillAuthorized(t *testing.T) {
 			t.Fatalf("AuthorizeCall(%s) issued no gateway token", req.OperationID)
 		}
 	}
+	f.closeBroker(t)
 	byOp := map[string]string{}
 	for _, d := range f.rec.Decisions() {
 		if d.Outcome == identitybroker.OutcomeSuccess {
