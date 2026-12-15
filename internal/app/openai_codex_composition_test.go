@@ -445,7 +445,7 @@ func TestOpenAICodexSecretSentinels(t *testing.T) {
 		Workspace:             workspace,
 		StoreDir:              storeDir,
 		MemoryDir:             filepath.Join(storeDir, "memory"),
-		Model:                 "gpt-5",
+		Model:                 "gpt-6.2-sol",
 		DefaultProvider:       providerOpenAICodex,
 		NoSoul:                true,
 		Diagnostics:           diag,
@@ -479,7 +479,7 @@ func TestOpenAICodexSecretSentinels(t *testing.T) {
 	addArtifact("provider status", statusJSON)
 
 	sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(),
-		server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "gpt-5"})
+		server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "gpt-6.2-sol"})
 	if err != nil {
 		built.Close()
 		t.Fatalf("CreateSessionWithProvider: %v", err)
