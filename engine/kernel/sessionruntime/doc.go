@@ -24,31 +24,47 @@
 //
 // A runtime has one exclusive active mode. Commit authors out-of-band records
 // (model binding, instructions, tool catalog, usage) through a short-lived
-// Authoring handle; Run drives one single-turn run through modelexec: it
-// commits StartRun, inputs, and the ModelRequest atomically, wins final
-// admission under group ownership, invokes Config.Invoker at most once,
-// commits the outcome with best-effort usage, and closes the run out. Work
-// runs on runtime-owned goroutines, so canceling a caller's wait never cancels
-// it; WaitCommit and WaitRun observe it, and RetryCommit and RetryRun resubmit
-// a batch whose acceptance is unknown without re-authoring or re-invoking.
-// Cancel stops the active run without releasing the lease. Reload explicitly
-// reconstructs accepted state after a commit reported ReloadRequired; it never
-// runs automatically and grants no invocation authority. Shutdown cancels the
-// active run, lets it record its interruption while the lease is still held,
-// and bounds unresolved work by its drain context.
+// Authoring handle and waits for the result; WaitCommit and RetryCommit observe
+// or resubmit it. StartRun launches one single-turn run and returns a *Run
+// handle at once: a runtime-owned driver goroutine commits StartRun, inputs,
+// and the ModelRequest atomically, wins final admission under group ownership,
+// invokes Config.Invoker at most once, commits the outcome with best-effort
+// usage, and closes the run out. ActiveRun returns the owned run. A Run is
+// scoped to its own launch: Wait and Status observe it, Retry resubmits a
+// batch whose acceptance is unknown without re-authoring or re-invoking, and
+// Cancel stops it without releasing the lease. Canceling a caller's wait never
+// cancels work. Reload explicitly reconstructs accepted state after a commit
+// reported ReloadRequired; it never runs automatically and grants no
+// invocation authority. Shutdown cancels the active run, lets it record its
+// interruption while the lease is still held, and bounds unresolved work by
+// its drain context.
+//
+// # Subscriptions
+//
+// Subscribe atomically captures the published Snapshot, the active Run, and a
+// copy of the provisional tip cache, then delivers every later Event in causal
+// order with no gap or duplicate. EventCommitted (one per locally applied
+// accepted commit, chained by PrevHead) and EventReloaded carry durable state;
+// run stage, pause, and end events and streamed model progress are
+// runtime-local and never persisted. The provisional tip cache
+// (ProvisionalResponse) coalesces the active request's streamed progress
+// within Config.Session.Policy.PayloadLimits, stays frozen through its
+// outcome commit, and is cleared when the outcome is accepted, when
+// non-persistence is proven (EventProvisionalDiscarded), or silently when the
+// run ends unresolved. Each Subscription is bounded: a lagging subscriber
+// enters shedding (pruning queued progress for that request), drops subsequent
+// progress in O(1), and later resynchronizes with one EventProgressDropped,
+// while one that cannot queue a structural event fails with
+// ErrSubscriberLagged. Publishers never block on subscribers.
 //
 // # Provisional scope
 //
-// The caller-wait API shape of Run(waitCtx, in), WaitRun, and RetryRun (and
-// whether Commit, WaitCommit, and RetryCommit share that observation model) is
-// provisional pending the #2664 streaming and subscription design, where runs
-// launch independently and callers attach a session or run event stream for
-// deltas, stage transitions, human-in-the-loop prompts, and completion or pause
-// outcomes. Runs are also single-turn: a response that requests tool calls
-// settles each call as not invoked (unavailable) and ends the run with an error
-// until tool execution lands (#2892). Commit requires an idle runtime. An
-// active run in accepted history that this runtime does not drive, such as one
-// revealed by Load or Reload, blocks Run with session.ErrTransition and is not
-// reachable by Cancel, WaitRun, or RetryRun; recovering it is deferred (#2665).
-// No steering, queuing, or streaming is selected here.
+// Runs are single-turn: a response that requests tool calls settles each call
+// as not invoked (unavailable) and ends the run with an error until tool
+// execution lands (#2892). Commit requires an idle runtime, and its pauses
+// are reported to its caller rather than to subscriptions. An active run in
+// accepted history that this runtime does not drive, such as one revealed by
+// Load or Reload, makes a started run fail with session.ErrTransition and is
+// not returned by ActiveRun; recovering it is deferred (#2665). No steering
+// or queuing is selected here.
 package sessionruntime

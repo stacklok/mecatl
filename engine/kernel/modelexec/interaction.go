@@ -3,6 +3,7 @@ package modelexec
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -115,7 +116,7 @@ func (it *Interaction) Execute(opCtx context.Context) (Result, error) {
 		return it.result(), ErrInteractionComplete
 	}
 	it.state = stateRunning
-	it.res.Stage = StageRequestCommit
+	it.enterStage(StageRequestCommit)
 	res, err := it.gate.Commit(it.authorRequest)
 	if err != nil && res.Proposal == (history.CommitRef{}) {
 		// Nothing was prepared, so provisional identities name no proposal.
@@ -138,6 +139,7 @@ func (it *Interaction) Retry(opCtx context.Context) (Result, error) {
 		return it.result(), sessiongate.ErrNoPendingCommit
 	}
 	it.state = stateRunning
+	it.notifyStage(it.res.Stage) // re-entering the paused commit stage
 	res, err := it.gate.Retry()
 	if errors.Is(err, sessiongate.ErrBusy) {
 		// Another caller currently holds the gate slot; stay paused so this
@@ -199,12 +201,12 @@ func (it *Interaction) afterRequestCommit(opCtx context.Context, res session.Com
 
 // admitAndInvoke wins final admission, then calls the Invoker exactly once.
 func (it *Interaction) admitAndInvoke(opCtx context.Context) (Result, error) {
-	it.res.Stage = StageAdmission
+	it.enterStage(StageAdmission)
 	adm, err := it.gate.Admit(opCtx)
 	if err != nil {
 		return it.finish(err)
 	}
-	it.res.Stage = StageInvoke
+	it.enterStage(StageInvoke)
 	it.res.Invoked = true
 	out, err := it.invoke(adm)
 	if err != nil {
@@ -215,9 +217,45 @@ func (it *Interaction) admitAndInvoke(opCtx context.Context) (Result, error) {
 }
 
 // invoke calls the Invoker under adm, releasing adm even if Invoke panics.
+//
+// emit is an in-flight barrier: emitMu is held across the open check,
+// validation, and OnProgress, and Invoke's return (or panic) closes emit under
+// emitMu before releasing adm. So OnProgress calls are serialized, none
+// overlaps or follows Invoke's return, and late calls from Invoker-owned
+// goroutines are dropped.
 func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 	defer adm.Release()
-	return it.invoker.Invoke(adm.Context(), it.res.Request)
+	var emitMu sync.Mutex
+	open := true
+	defer func() {
+		emitMu.Lock()
+		open = false
+		emitMu.Unlock()
+	}()
+	emit := func(p Progress) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		if !open || it.input.Observer.OnProgress == nil {
+			return
+		}
+		if detached, ok := validateAndDetachProgress(p, it.input.Limits); ok {
+			it.input.Observer.OnProgress(detached)
+		}
+	}
+	return it.invoker.Invoke(adm.Context(), it.res.Request, emit)
+}
+
+// enterStage records s as the current stage and notifies Observer.OnStage.
+func (it *Interaction) enterStage(s Stage) {
+	it.res.Stage = s
+	it.notifyStage(s)
+}
+
+// notifyStage reports entry into s to the optional Observer.OnStage.
+func (it *Interaction) notifyStage(s Stage) {
+	if it.input.Observer.OnStage != nil {
+		it.input.Observer.OnStage(s)
+	}
 }
 
 // capture commits a well-formed Outcome with best-effort usage. Usage is
@@ -225,7 +263,7 @@ func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 // combined batch is rejected for limits before any append; an attempted
 // append is never re-authored.
 func (it *Interaction) capture(out Outcome) (Result, error) {
-	it.res.Stage = StageOutcomeCommit
+	it.enterStage(StageOutcomeCommit)
 	switch {
 	case out.Response != nil && out.Failure == nil:
 		it.res.OutcomeKind = OutcomeResponse
@@ -299,7 +337,7 @@ func (it *Interaction) afterOutcomeCommit(res session.CommitResult, err error, u
 	case res.ReloadRequired:
 		return it.finish(session.ErrReloadRequired)
 	}
-	it.res.Stage = StageCompleted
+	it.enterStage(StageCompleted)
 	it.res.RequestedCalls = it.calls
 	if it.includedUsage {
 		it.res.UsageID = it.usageID
@@ -320,7 +358,7 @@ func captureDetail(err error) string {
 // is retained as a detached PendingUsage only if active and within Limits;
 // otherwise UsageErr explains its loss.
 func (it *Interaction) captureFailed(usage *session.UsageReport, detail string) (Result, error) {
-	it.res.Stage = StageCaptureFailed
+	it.enterStage(StageCaptureFailed)
 	ev := session.CaptureFailureEvidence{RequestID: it.res.RequestID.RunRelative(), Evidence: &session.ObservedEvidence{Detail: &detail}}
 	if codec.Check(ev, it.input.Limits) != nil {
 		ev.Evidence = nil

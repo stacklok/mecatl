@@ -25,7 +25,8 @@ type Config struct {
 	Clock resourcegroup.Clock
 	// CommitTimeout bounds each storage append attempt. Required (> 0).
 	CommitTimeout time.Duration
-	// Invoker is optional for Create/Load/Snapshot/Commit and required by Run.
+	// Invoker is optional for Create/Load/Snapshot/Commit and required by
+	// StartRun.
 	// As documented on Load, a resident runtime is returned as is without
 	// replacing its configured Invoker. Invoke runs on the runtime's driver
 	// goroutine; panics are not recovered and crash the process.
@@ -48,10 +49,10 @@ func (c Config) Validate() error {
 	if err := c.History.Validate(); err != nil {
 		return err
 	}
-	return c.gateConfig(nil).Validate()
+	return c.gateConfig(nil, nil).Validate()
 }
 
 // gateConfig derives the Session gate's configuration.
-func (c Config) gateConfig(reload func(context.Context) (*session.Session, error)) sessiongate.Config {
-	return sessiongate.Config{Clock: c.Clock, CommitTimeout: c.CommitTimeout, Reload: reload}
+func (c Config) gateConfig(reload func(context.Context) (*session.Session, error), onCommit func(prev, next session.Snapshot, res session.CommitResult)) sessiongate.Config {
+	return sessiongate.Config{Clock: c.Clock, CommitTimeout: c.CommitTimeout, Reload: reload, OnCommit: onCommit}
 }

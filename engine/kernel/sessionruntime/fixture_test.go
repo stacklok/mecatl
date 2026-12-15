@@ -179,20 +179,26 @@ func (b *barrier) hook() appendHook {
 }
 
 // invoker counts calls and delegates to fn, recording each request and context.
+// It streams nothing unless stream is set, in which case stream runs first
+// with the Interaction's emit.
 type invoker struct {
-	calls atomic.Int32
-	fn    func(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error)
+	calls  atomic.Int32
+	fn     func(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error)
+	stream func(emit func(modelexec.Progress))
 
 	mu  sync.Mutex
 	req modelrequest.Request
 	ctx context.Context
 }
 
-func (i *invoker) Invoke(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error) {
+func (i *invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	i.calls.Add(1)
 	i.mu.Lock()
 	i.req, i.ctx = req, ctx
 	i.mu.Unlock()
+	if i.stream != nil {
+		i.stream(emit)
+	}
 	return i.fn(ctx, req)
 }
 
@@ -519,11 +525,58 @@ func mustIdle(t *testing.T, rt *sessionruntime.SessionRuntime) {
 	}
 }
 
-// runAsync starts Run on its own goroutine.
-func runAsync(ctx context.Context, rt *sessionruntime.SessionRuntime, in sessionruntime.RunInput) <-chan runOutcome {
+// startRun launches in and fails the test if StartRun refuses it.
+func startRun(t *testing.T, rt *sessionruntime.SessionRuntime, in sessionruntime.RunInput) *sessionruntime.Run {
+	t.Helper()
+	run, err := rt.StartRun(in)
+	if err != nil || run == nil || run.LaunchID() == 0 {
+		t.Fatalf("StartRun() = %v, %v", run, err)
+	}
+	return run
+}
+
+// runWait launches in and waits for its first step to settle, as a
+// synchronous caller would; a refused launch returns a zero result.
+func runWait(rt *sessionruntime.SessionRuntime, in sessionruntime.RunInput) (sessionruntime.RunResult, error) {
+	run, err := rt.StartRun(in)
+	if err != nil {
+		return sessionruntime.RunResult{}, err
+	}
+	return run.Wait(context.Background())
+}
+
+// retryWait retries a paused run and waits for the retried step to settle.
+func retryWait(t *testing.T, run *sessionruntime.Run) (sessionruntime.RunResult, error) {
+	t.Helper()
+	if err := run.Retry(); err != nil {
+		t.Fatalf("Retry() = %v", err)
+	}
+	return run.Wait(context.Background())
+}
+
+// requireRunDone checks that run reached RunStateDone, that its control
+// methods report ErrRunEnded, and that the runtime owns no run.
+func requireRunDone(t *testing.T, rt *sessionruntime.SessionRuntime, run *sessionruntime.Run) {
+	t.Helper()
+	if st := run.Status(); st.State != sessionruntime.RunStateDone || st.LaunchID != run.LaunchID() {
+		t.Fatalf("Status() = %+v, want done", st)
+	}
+	if err := run.Cancel(); !errors.Is(err, sessionruntime.ErrRunEnded) {
+		t.Fatalf("Cancel() after end = %v", err)
+	}
+	if err := run.Retry(); !errors.Is(err, sessionruntime.ErrRunEnded) {
+		t.Fatalf("Retry() after end = %v", err)
+	}
+	if active, ok := rt.ActiveRun(); ok || active != nil {
+		t.Fatalf("ActiveRun() = %v, %v after end", active, ok)
+	}
+}
+
+// waitAsync waits for run's current step on its own goroutine.
+func waitAsync(ctx context.Context, run *sessionruntime.Run) <-chan runOutcome {
 	ch := make(chan runOutcome, 1)
 	go func() {
-		res, err := rt.Run(ctx, in)
+		res, err := run.Wait(ctx)
 		ch <- runOutcome{res, err}
 	}()
 	return ch
@@ -545,4 +598,13 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	}
 	var zero T
 	return zero
+}
+
+// within runs fn on its own goroutine and returns its result, so an operation
+// that must not block fails the test instead of hanging it.
+func within[T any](t *testing.T, fn func() T) T {
+	t.Helper()
+	ch := make(chan T, 1)
+	go func() { ch <- fn() }()
+	return receive(t, ch)
 }

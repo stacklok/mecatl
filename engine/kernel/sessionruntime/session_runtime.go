@@ -19,12 +19,12 @@ var _ resourcegroup.Resource = (*SessionRuntime)(nil)
 type runtimeMode int
 
 const (
-	// modeIdle admits Commit, Run, and Reload.
+	// modeIdle admits Commit, StartRun, and Reload.
 	modeIdle runtimeMode = iota
 	// modeCommit owns an out-of-band commit, running or paused on unknown
 	// acceptance, and its WaitCommit/RetryCommit.
 	modeCommit
-	// modeRun owns one run, driven or paused, and its WaitRun/RetryRun/Cancel.
+	// modeRun owns one Run, driven or paused, until it is done.
 	modeRun
 )
 
@@ -41,16 +41,19 @@ const (
 // At most one mode is active: an out-of-band commit (modeCommit) or one run
 // (modeRun), each owning the gate's single commit slot and any uncertain batch
 // it leaves, so a retry can never resume another operation's batch. Explicit
-// Reload runs only while idle. Work started by Commit, Run, or a retry runs on
-// a runtime-owned goroutine; canceling a caller's wait never cancels it.
+// Reload runs only while idle. Work started by Commit, StartRun, or a retry
+// runs on a runtime-owned goroutine; canceling a caller's wait never cancels
+// it.
 type SessionRuntime struct {
 	handle    *resourcegroup.Handle
 	sessionID sessionid.SessionID
 	cfg       Config
 	gate      *sessiongate.Gate
 
-	// mu is a short control lock guarding the fields below. It is never held
-	// across authoring, storage I/O, Reload, or invocation.
+	// mu is a short control lock guarding the fields below and each Run's
+	// shared state. It is never held across authoring, storage I/O, Reload, or
+	// invocation. Lock order is modelexec's emit barrier, then mu, then any
+	// Subscription.mu.
 	mu sync.Mutex
 	// closing is set once by Shutdown and refuses new work.
 	closing bool
@@ -59,24 +62,81 @@ type SessionRuntime struct {
 	reloading bool
 	// commit is the modeCommit operation; run is the modeRun operation.
 	commit *commitOp
-	run    *runOp
-	// unobservedCommit and unobservedRun are resolved detached outcomes that
-	// no caller has returned yet; WaitCommit and WaitRun report each once.
+	run    *Run
+	// unobservedCommit is a resolved detached commit outcome that no caller
+	// has returned yet; WaitCommit reports it once.
 	unobservedCommit *commitOp
-	unobservedRun    *runStep
+	// nextLaunchID is the last allocated LaunchID; it never resets.
+	nextLaunchID uint64
+	// published is the latest locally applied accepted snapshot, advanced
+	// only by onCommit and Reload, so Snapshot and Subscribe agree exactly.
+	published session.Snapshot
+	// provisional is the active request's tip cache, or nil.
+	provisional *provisionalBuilder
+	// subs are the registered, not closed, lagged, or shut down subscriptions.
+	subs map[*Subscription]struct{}
 	// stateChanged is closed and replaced whenever active work finishes.
 	stateChanged chan struct{}
 }
 
-// newRuntime wraps sess in a gate whose Reload replays hist.
+// newRuntime wraps sess in a gate whose Reload replays hist. r exists before
+// the gate so the gate's OnCommit can publish every commit, including
+// Create's root commit.
 func newRuntime(h *resourcegroup.Handle, id sessionid.SessionID, cfg Config, hist *history.History, sess *session.Session) (*SessionRuntime, error) {
+	r := &SessionRuntime{
+		handle: h, sessionID: id, cfg: cfg,
+		published:    sess.Snapshot(),
+		subs:         map[*Subscription]struct{}{},
+		stateChanged: make(chan struct{}),
+	}
 	gate, err := sessiongate.New(h, sess, cfg.gateConfig(func(ctx context.Context) (*session.Session, error) {
 		return session.Load(ctx, hist, id, cfg.Session)
-	}))
+	}, r.onCommit))
 	if err != nil {
 		return nil, err
 	}
-	return &SessionRuntime{handle: h, sessionID: id, cfg: cfg, gate: gate, stateChanged: make(chan struct{})}, nil
+	r.gate = gate
+	return r, nil
+}
+
+// onCommit is the gate's OnCommit: it runs once per locally applied accepted
+// commit, in acceptance order, on the committing goroutine. It advances
+// published, records the active run's accepted request identities, clears the
+// provisional cache once its outcome is accepted, and publishes
+// EventCommitted, pruning progress that commit made obsolete. Its scan is
+// O(records in the commit).
+func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.CommitResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.published = next
+	ev := &CommittedEvent{PrevHead: prev.Head(), Snapshot: next, ReloadRequired: res.ReloadRequired}
+	scope, cleared := pruneNone, session.ModelRequestID{}
+	if run := r.run; r.mode == modeRun && run != nil {
+		ev.Source, ev.LaunchID = CommitSourceRun, run.launchID
+		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
+			for rec := range recs {
+				if mr, ok := rec.ModelRequest(); ok {
+					run.acceptedRequestID = mr.ID()
+				}
+				if r.provisional != nil && resolvesRequest(rec, r.provisional.requestID) {
+					scope, cleared = pruneRequest, r.provisional.requestID
+					r.provisional = nil
+				}
+			}
+		}
+	}
+	r.publishLocked(Event{Kind: EventCommitted, Committed: ev}, scope, cleared)
+}
+
+// resolvesRequest reports whether rec is request's accepted outcome.
+func resolvesRequest(rec session.RecordView, request session.ModelRequestID) bool {
+	if v, ok := rec.ModelResponse(); ok {
+		return v.RequestID() == request
+	}
+	if v, ok := rec.InvocationFailure(); ok {
+		return v.RequestID() == request
+	}
+	return false
 }
 
 // GroupID returns the hosting group's stable identity, or zero for a zero/nil
@@ -166,8 +226,8 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 // all are checked before any lookup. ctx cancels only this caller's wait.
 //
 // Loading never starts, resumes, or closes a run. If accepted history holds an
-// active run, Run returns session.ErrTransition and Cancel, WaitRun, and
-// RetryRun return ErrNoActiveRun; recovering such runs is deferred (#2665).
+// active run, a run started by StartRun ends with session.ErrTransition and
+// ActiveRun reports none; recovering such runs is deferred (#2665).
 func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, cfg Config) (*SessionRuntime, error) {
 	if !validGroup(g) {
 		return nil, resourcegroup.ErrInvalid
@@ -219,7 +279,7 @@ func (r *SessionRuntime) claimLocked() error {
 
 // activeLocked reports whether a runtime goroutine or Reload is still working.
 func (r *SessionRuntime) activeLocked() bool {
-	return r.reloading || (r.run != nil && r.run.driving) || (r.commit != nil && r.commit.running)
+	return r.reloading || (r.run != nil && r.run.state == RunStateRunning) || (r.commit != nil && r.commit.running)
 }
 
 // Snapshot returns the latest locally applied accepted state without waiting
@@ -228,18 +288,18 @@ func (r *SessionRuntime) activeLocked() bool {
 // Shutdown or lease loss; it neither pins residency nor needs further runtime
 // access. A nil or zero runtime returns resourcegroup.ErrInvalid, a runtime
 // whose Shutdown has begun resourcegroup.ErrGroupShuttingDown, and a runtime
-// whose group ownership context has ended that context's error.
+// whose group ownership context has ended that context's error. It equals
+// the Snapshot of the latest EventCommitted or EventReloaded published.
 func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 	if !r.valid() {
 		return session.Snapshot{}, resourcegroup.ErrInvalid
 	}
 	r.mu.Lock()
-	err := r.ownedLocked()
-	r.mu.Unlock()
-	if err != nil {
+	defer r.mu.Unlock()
+	if err := r.ownedLocked(); err != nil {
 		return session.Snapshot{}, err
 	}
-	return r.gate.Snapshot()
+	return r.published, nil
 }
 
 // Reload replaces the runtime's Session with a fresh replay of accepted
@@ -250,8 +310,9 @@ func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 // (resourcegroup.ErrInvalid), Shutdown (resourcegroup.ErrGroupShuttingDown),
 // ownership loss (the ownership context's error), an already-ended ctx, and
 // otherwise with sessiongate.Gate.Reload's errors, including
-// sessiongate.ErrNotReloadRequired. On success, it discards unobserved
-// outcomes.
+// sessiongate.ErrNotReloadRequired. On success, it discards an unobserved
+// commit outcome and publishes EventReloaded with the reloaded snapshot;
+// subscriptions stay open and LaunchIDs keep increasing.
 //
 // A reloaded history may hold an active run this runtime does not drive; see
 // Load for the deferred handling.
@@ -274,29 +335,41 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 	}
 	r.reloading = true
 	r.mu.Unlock()
-	succeeded := false
+	var (
+		succeeded bool
+		snap      session.Snapshot
+		snapErr   error
+	)
 	defer func() {
 		r.mu.Lock()
 		r.reloading = false
 		if succeeded {
-			r.unobservedCommit, r.unobservedRun = nil, nil
+			r.unobservedCommit, r.provisional = nil, nil
+			if snapErr == nil {
+				r.published = snap
+				r.publishLocked(Event{Kind: EventReloaded, Reloaded: &ReloadedEvent{Snapshot: snap}}, pruneAll, session.ModelRequestID{})
+			}
 		}
 		r.broadcastLocked()
 		r.mu.Unlock()
 	}()
 	err := r.gate.Reload(ctx)
-	succeeded = err == nil
+	if succeeded = err == nil; succeeded {
+		snap, snapErr = r.gate.Snapshot()
+	}
 	return err
 }
 
 // Shutdown implements resourcegroup.Resource. It refuses new work, cancels the
-// active run's operation context (as Cancel does), and then, while the gate is
-// still open and the lease still renewed, waits up to drainCtx for the run
+// active run's operation context (as Run.Cancel does), and then, while the gate
+// is still open and the lease still renewed, waits up to drainCtx for the run
 // driver, an out-of-band commit, or Reload to finish, so an interrupted run can
-// record its RunEndedInterrupted closeout. It then shuts the gate down with
-// drainCtx. If drainCtx ends while work is unresolved, it returns an error
-// matching sessiongate.ErrUnresolvedWork and drainCtx's error without claiming
-// that the work or its external effects stopped. A paused uncertain commit or
+// record its RunEndedInterrupted closeout. Subscriptions stay open through
+// that drain and receive its events; afterward their Next drains what is
+// queued and returns resourcegroup.ErrGroupShuttingDown. It then shuts the
+// gate down with drainCtx. If drainCtx ends while work is unresolved, it
+// returns an error matching sessiongate.ErrUnresolvedWork and drainCtx's error
+// without claiming that the work or its external effects stopped. A paused uncertain commit or
 // run with no running goroutine does not block. It is idempotent and returns
 // nil on nil or zero receivers; a nil drainCtx returns resourcegroup.ErrInvalid.
 // Already-captured snapshots remain readable.
@@ -327,37 +400,14 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 		}
 		r.mu.Lock()
 	}
+	for sub := range r.subs {
+		sub.shutdownLocked()
+	}
+	clear(r.subs)
 	r.mu.Unlock()
 	gateErr := r.gate.Shutdown(drainCtx)
 	if unresolved && gateErr == nil {
 		return errors.Join(sessiongate.ErrUnresolvedWork, drainCtx.Err())
 	}
 	return gateErr
-}
-
-// Cancel explicitly stops the active run, distinct from canceling a caller's
-// wait or releasing group ownership: it cancels the run's operation context,
-// which refuses further execution admission and signals admitted invocation.
-// The run driver then records the run as interrupted where its stage allows;
-// a paused run does so on RetryRun. Cancel claims no rollback, rejected
-// acceptance, or cessation of external effects, and never releases the lease.
-// It is idempotent while the run is owned. It returns resourcegroup.ErrInvalid
-// for a nil or zero receiver or nil ctx, resourcegroup.ErrGroupShuttingDown
-// after Shutdown, the ownership context's error after lease loss, and
-// ErrNoActiveRun when no run is owned. ctx is reserved for future
-// acknowledgment; Cancel does not block.
-func (r *SessionRuntime) Cancel(ctx context.Context) error {
-	if !r.valid() || ctx == nil {
-		return resourcegroup.ErrInvalid
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.ownedLocked(); err != nil {
-		return err
-	}
-	if r.mode != modeRun || r.run == nil {
-		return ErrNoActiveRun
-	}
-	r.run.cancel()
-	return nil
 }
