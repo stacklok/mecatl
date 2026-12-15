@@ -69,6 +69,9 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 		return m.restartOnModelWithCarryover(sel, carryoverReset{})
 	}
 	m.pendingModelSwitchNote = modelSwitchNote(label)
+	if sel.ReasoningEffort == "" && !m.sessionSelectionAdopted {
+		sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
+	}
 	return m.restartOnModel(sel)
 }
 
@@ -140,6 +143,32 @@ func (m *Model) keepAdoptedModelAcrossSelectionClear() {
 	if m.sessionSelectionAdopted {
 		m.liveSessionKeepsClearedPick = true
 	}
+}
+
+// preservedEffortForModelSwitch resolves the explicit effort override to keep
+// in local and persisted client state when an ordinary /models pick omits
+// ReasoningEffort. Under session_model_reset, OverrideReasoningEffort from the
+// server is authoritative (so inherited plan-slot or CLI effort never leaks
+// into models.yaml while a resumed session's real override, including "auto",
+// is preserved verbatim). Older servers fall back to RequestedReasoningEffort,
+// then local createModelSelection tracking when the session was not adopted.
+func (m Model) preservedEffortForModelSwitch(resolved client.ResolvedModel, fallbackLocal bool) string {
+	if m.caps.SessionModelReset {
+		if resolved.OverrideReasoningEffort != "" || resolved.ProviderID != "" || resolved.ModelID != "" {
+			return resolved.OverrideReasoningEffort
+		}
+		if !m.sessionSelectionAdopted {
+			return m.createModelSelection.ReasoningEffort
+		}
+		return ""
+	}
+	if resolved.RequestedReasoningEffort != "" {
+		return resolved.RequestedReasoningEffort
+	}
+	if !m.sessionSelectionAdopted && (fallbackLocal || m.createModelSelection.ReasoningEffort == effortAuto) {
+		return m.createModelSelection.ReasoningEffort
+	}
+	return ""
 }
 
 // canSwitchInPlace reports whether sel can change the bound session's model or
@@ -313,12 +342,25 @@ func (m Model) restartOnModelWithCarryover(sel client.ModelSelection, reset carr
 	m = m.endRun("")
 
 	oldID := m.sessionID
-	m.modelCatalog.active = sel
-	m.createModelSelection = sel
-	m.pickedThisSession = sel
+	// Keep rpcSel's empty effort so ForkSession inherits the source session's
+	// server-side effort override, while savedSel preserves that effort in
+	// client state and models.yaml instead of wiping it to "".
+	rpcSel := sel
+	preserveEffort := !reset.model && sel.ReasoningEffort == ""
+	// When an adopted/resumed session has not yet hydrated its ResolvedModel,
+	// defer the workspace save until modelSwitchReadyMsg brings the target's
+	// authoritative effort so an eager empty save cannot race and overwrite it.
+	deferSave := preserveEffort && m.sessionSelectionAdopted && m.resolvedSessionModel == (client.ResolvedModel{})
+	savedSel := sel
+	if preserveEffort {
+		savedSel.ReasoningEffort = m.preservedEffortForModelSwitch(m.resolvedSessionModel, true)
+	}
+	m.modelCatalog.active = savedSel
+	m.createModelSelection = savedSel
+	m.pickedThisSession = savedSel
 	m.sessionSelectionAdopted = false
 	m.liveSessionKeepsClearedPick = false
-	if reset.model || sel.ProviderID == "" && sel.ModelID == "" {
+	if reset.model || savedSel.ProviderID == "" && savedSel.ModelID == "" {
 		m.pinWorkspaceToServerDefault()
 	}
 	m.restartedThisRun = true
@@ -331,14 +373,20 @@ func (m Model) restartOnModelWithCarryover(sel client.ModelSelection, reset carr
 		m.statusMsg = "resetting to server default — adopting server transcript…"
 	}
 	m.refreshView()
-	return m, tea.Batch(m.carryoverCmdWithReset(oldID, sel, m.modelSwitchRequestToken, reset), m.saveSelectionCmd(sel), m.sp.Tick), true
+	saveCmd := m.saveSelectionCmd(savedSel)
+	if deferSave {
+		saveCmd = func() tea.Msg { return nil }
+	}
+	return m, tea.Batch(m.carryoverCmdWithReset(oldID, rpcSel, m.modelSwitchRequestToken, reset, preserveEffort, deferSave), saveCmd, m.sp.Tick), true
 }
 
 type modelSwitchReadyMsg struct {
-	token      uint64
-	sourceID   string
-	ready      client.SessionReadyMsg
-	transcript client.SessionTranscript
+	token          uint64
+	sourceID       string
+	preserveEffort bool
+	deferSave      bool
+	ready          client.SessionReadyMsg
+	transcript     client.SessionTranscript
 }
 
 type modelSwitchFailedMsg struct {
@@ -366,12 +414,12 @@ type effortHandoffFailedMsg struct {
 // carryoverCmd forks sourceSessionID with explicit model overrides and loads the
 // authoritative target transcript.
 func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint64) tea.Cmd {
-	return m.carryoverCmdWithReset(oldID, sel, token, carryoverReset{})
+	return m.carryoverCmdWithReset(oldID, sel, token, carryoverReset{}, false, false)
 }
 
 // carryoverCmdWithReset forks sourceSessionID (optionally resetting model/effort
 // overrides) and validates the target's authoritative transcript.
-func (m Model) carryoverCmdWithReset(oldID string, sel client.ModelSelection, token uint64, reset carryoverReset) tea.Cmd {
+func (m Model) carryoverCmdWithReset(oldID string, sel client.ModelSelection, token uint64, reset carryoverReset, preserveEffort, deferSave bool) tea.Cmd {
 	deps := m.deps
 	mode := m.desiredMode()
 	return func() tea.Msg {
@@ -406,7 +454,7 @@ func (m Model) carryoverCmdWithReset(oldID string, sel client.ModelSelection, to
 			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: modelSelLabel(sel), err: err}
 		}
 		return modelSwitchReadyMsg{
-			token: token, sourceID: oldID,
+			token: token, sourceID: oldID, preserveEffort: preserveEffort, deferSave: deferSave,
 			ready:      client.SessionReadyMsg{SessionID: id, Capabilities: caps, ResolvedModel: resolved, Mode: mode},
 			transcript: transcript,
 		}

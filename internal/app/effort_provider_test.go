@@ -2,19 +2,28 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	agents "github.com/stacklok/mecatl/engine/adapter/agentfs"
+	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/adapter/memmemory"
+	"github.com/stacklok/mecatl/engine/adapter/memproposal"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/adapter/nofs"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
+	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 )
 
 // adapterRecorder records each adapter an entry builds, as "<provider>:<effort>".
@@ -260,8 +269,11 @@ func TestEffortCrossProviderSubagentInherits(t *testing.T) {
 	}
 }
 
-// TestEffortHousekeepingAtAuto: compaction, slots, the guardrail checker and the
-// ask reviewer get the Auto adapter even when the session requests max.
+// TestEffortHousekeepingAtAuto verifies that housekeeping callers — compaction,
+// unconfigured/plain slots, the guardrail checker, the ask reviewer, dream
+// consolidation, the router classifier, user-model review, and reflection — run
+// at Auto even when the operator default or session requests a non-Auto effort.
+// (Attempt recovery is additionally covered by TestAttemptRecoveryRoutesThroughReflectionSlotEffort.)
 func TestEffortHousekeepingAtAuto(t *testing.T) {
 	reg, _ := twoProviderEffortRegistry(effortMax)
 	sessionProvider := sessionEffortProvider(reg, providerOpenAI, "gpt-5", effortMax)
@@ -310,6 +322,147 @@ func TestEffortHousekeepingAtAuto(t *testing.T) {
 	if deps, ok := askAdjudicatorDeps(Config{SubagentAskReviewerModel: "small", ModelAliasTargets: aliases}, reg, sessionProvider, providerOpenAI, "gpt-5"); !ok || deps.LLM != openAIAuto {
 		t.Errorf("ask reviewer deps ok=%v, want the OpenAI Auto adapter", ok)
 	}
+
+	t.Run("dream consolidation", func(t *testing.T) {
+		ctx := context.Background()
+		recReg, rec := recordingTwoProviderEffortRegistry(effortXHigh, `{"exact_duplicates":[],"synthesized_replacements":[]}`)
+		shared := recReg.entries[providerOpenAI].provider
+
+		catCfg := Config{
+			Workspace: t.TempDir(), MemoryDir: t.TempDir(), UserModelDir: t.TempDir(),
+			Model: "gpt-5", NoSoul: true, NoShell: true, WebSearchOff: true,
+		}
+		_, assets, _, _, closeCat, err := buildCatalog(ctx, catCfg, recReg, shared, hookexec.New(nil), nil, memstore.New(), nil)
+		if err != nil {
+			t.Fatalf("buildCatalog: %v", err)
+		}
+		t.Cleanup(closeCat)
+		if assets.memoryDream == nil || assets.userModelDream == nil {
+			t.Fatalf("dream consolidators = (%v, %v), want both non-nil", assets.memoryDream, assets.userModelDream)
+		}
+
+		for i := range 2 {
+			if _, err := assets.memStore.Remember(ctx, tool.MemoryEntry{
+				Key: fmt.Sprintf("proj/fact-%d", i), Value: fmt.Sprintf("project fact %d", i), Description: "fact",
+			}, tool.MemoryCurrent{}); err != nil {
+				t.Fatalf("save project memory: %v", err)
+			}
+			if _, err := assets.userModelStore.Remember(ctx, tool.MemoryEntry{
+				Key: fmt.Sprintf("user/pref-%d", i), Value: fmt.Sprintf("user preference %d", i), Description: "pref",
+			}, tool.MemoryCurrent{}); err != nil {
+				t.Fatalf("save user memory: %v", err)
+			}
+		}
+
+		rec.reset()
+		if _, err := assets.memoryDream.GenerateManualPlan(ctx); err != nil {
+			t.Fatalf("memoryDream.GenerateManualPlan: %v", err)
+		}
+		if calls := rec.snapshot(); len(calls) != 1 || calls[0].effort != "" {
+			t.Fatalf("memoryDream calls = %+v, want 1 call at Auto (empty effort)", calls)
+		}
+
+		rec.reset()
+		if _, err := assets.userModelDream.GenerateManualPlan(ctx); err != nil {
+			t.Fatalf("userModelDream.GenerateManualPlan: %v", err)
+		}
+		if calls := rec.snapshot(); len(calls) != 1 || calls[0].effort != "" {
+			t.Fatalf("userModelDream calls = %+v, want 1 call at Auto (empty effort)", calls)
+		}
+
+		// Also cover startUserModelConsolidation directly.
+		rec.reset()
+		directStore := memmemory.New()
+		for i := range 5 {
+			if _, err := directStore.Remember(ctx, tool.MemoryEntry{
+				Key: fmt.Sprintf("user/direct-%d", i), Value: fmt.Sprintf("direct pref %d", i), Description: "pref",
+			}, tool.MemoryCurrent{}); err != nil {
+				t.Fatalf("save direct user memory: %v", err)
+			}
+		}
+		consCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if !startUserModelConsolidation(consCtx, Config{Model: "gpt-5", UserModelConsolidateInterval: 5 * time.Millisecond}, directStore, shared) {
+			t.Fatal("startUserModelConsolidation did not start")
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for len(rec.snapshot()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+		if calls := rec.snapshot(); len(calls) == 0 || calls[0].effort != "" {
+			t.Fatalf("startUserModelConsolidation calls = %+v, want >=1 call at Auto (empty effort)", calls)
+		}
+	})
+
+	t.Run("router classifier", func(t *testing.T) {
+		ctx := context.Background()
+		recReg, rec := recordingTwoProviderEffortRegistry(effortXHigh, `{"category":"fast"}`)
+		sessProv := sessionEffortProvider(recReg, providerOpenAI, "gpt-5", effortXHigh)
+		routerCfg := Config{
+			Model: "gpt-5",
+			RouterCategories: []permconfig.RouterCategory{
+				{Name: "fast", Description: "mechanical lookup", Model: "gpt-5"},
+			},
+		}
+		router := buildModelRouterTask(routerCfg, recReg, sessProv, providerOpenAI, "gpt-5")
+		if router == nil {
+			t.Fatal("buildModelRouterTask returned nil")
+		}
+		rec.reset()
+		if res := router.Route(ctx, "find file"); !res.OK || res.Category != "fast" {
+			t.Fatalf("router.Route = %+v, want OK category=fast", res)
+		}
+		if calls := rec.snapshot(); len(calls) != 1 || calls[0].effort != "" {
+			t.Fatalf("router classifier calls = %+v, want 1 call at Auto (empty effort)", calls)
+		}
+	})
+
+	t.Run("user-model review", func(t *testing.T) {
+		ctx := context.Background()
+		recReg, rec := recordingTwoProviderEffortRegistry(effortXHigh, "no durable preferences")
+		sessProv := sessionEffortProvider(recReg, providerOpenAI, "gpt-5", effortXHigh)
+		eng := buildUserModelReviewEngine(Config{Model: "gpt-5", NoSoul: true}, recReg, providerOpenAI, sessProv, memmemory.New())
+		env := tool.MustEnvironment(session.EnvironmentRef{Kind: session.EnvKindNoFS, ID: "none", Revision: "test-v1"}, nofs.New(), memledger.New(), nil)
+		sess := session.New("usermodel-review-test", session.ModeDefault, env.Ref(), session.Limits{}, time.Unix(1, 0))
+		rec.reset()
+		for range eng.Run(ctx, sess, env, agent.RunRequest{Text: "review session"}).Events() {
+		}
+		if calls := rec.snapshot(); len(calls) != 1 || calls[0].effort != "" {
+			t.Fatalf("user-model review calls = %+v, want 1 call at Auto (empty effort)", calls)
+		}
+	})
+
+	t.Run("reflection observer", func(t *testing.T) {
+		ctx := context.Background()
+		recReg, rec := recordingTwoProviderEffortRegistry(effortXHigh, `{"kind":"abstained","candidates":[]}`)
+		sessProv := sessionEffortProvider(recReg, providerOpenAI, "gpt-5", effortXHigh)
+		reflCfg := Config{
+			Model:                 "gpt-5",
+			LearningMode:          learning.Review,
+			modelProviderRegistry: recReg,
+		}
+		obs := buildExplicitReflectionObserver(reflCfg, sessProv, session.ProviderModelID{ProviderID: providerOpenAI, ModelID: "gpt-5"}, memmemory.New(), nil, memproposal.New(), nil)
+		if obs == nil {
+			t.Fatal("buildExplicitReflectionObserver returned nil")
+		}
+		msgs := []session.Message{
+			session.NewUserMessage("remember this preference"),
+			session.NewAssistantMessage("noted", "", nil),
+		}
+		traj := learning.NewTrajectory("refl-auto-test", "/workspace", session.StopEndTurn, session.Usage{}, msgs)
+		traj.RunID = "run_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+		traj.Kind = session.SessionKindMain
+		traj.Current = learning.MessageSpan{Start: 0, End: len(msgs)}
+
+		rec.reset()
+		if _, err := obs.reflectWithEventSource(ctx, traj, nil); err != nil {
+			t.Fatalf("reflectWithEventSource: %v", err)
+		}
+		if calls := rec.snapshot(); len(calls) != 1 || calls[0].effort != "" {
+			t.Fatalf("reflection observer calls = %+v, want 1 call at Auto (empty effort)", calls)
+		}
+	})
 }
 
 func TestEffortStartupWarnsWhenDefaultModelRefusesOperatorDefault(t *testing.T) {

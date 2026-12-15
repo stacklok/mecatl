@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/server"
@@ -327,6 +328,86 @@ func TestEffortAutoSessionDoesNotWaitForTheListing(t *testing.T) {
 			}
 			if got := upstream.arrivals(); !slices.Equal(got, tc.want) {
 				t.Fatalf("gateway requests = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestEffortOpenAIPreUpgradeSessionRestore verifies that a persisted OpenAI
+// session created before an upgrade/restart with xhigh or max rehydrates
+// through Build + server rehydration and sends the requested level (when the
+// model lists it) instead of clamping it down to high.
+func TestEffortOpenAIPreUpgradeSessionRestore(t *testing.T) {
+	const openAIListing = `{"object":"list","data":[{"id":"gpt-5.4"},{"id":"gpt-6.2-sol"}]}`
+	for _, tc := range []struct {
+		name      string
+		model     string
+		persisted string
+		want      string
+	}{
+		{name: "xhigh on gpt-5.4", model: "gpt-5.4", persisted: effortXHigh, want: effortXHigh},
+		{name: "max on gpt-6.2-sol", model: "gpt-6.2-sol", persisted: effortMax, want: effortMax},
+		{name: "max lowers to xhigh on gpt-5.4", model: "gpt-5.4", persisted: effortMax, want: effortXHigh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			workspace, storeDir, memDir, userDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+
+			// First Build creates and persists the session on disk, then closes
+			// so the second Build must restore and rehydrate it from storage.
+			newBuild := func() (*Built, *effortUpstream) {
+				upstream := &effortUpstream{listing: openAIListing}
+				srv := httptest.NewServer(upstream)
+				t.Cleanup(srv.Close)
+				cfg := Config{
+					Workspace: workspace, StoreDir: storeDir, MemoryDir: memDir, UserModelDir: userDir, NoSoul: true,
+					UseOpenAI: true, OpenAIKey: "fixture-key", Model: tc.model, LLMMaxAttempts: 1,
+					ProviderOverrides:    permconfig.ProviderOverrides{providerOpenAI: {BaseURL: srv.URL + "/v1"}},
+					envDetector:          fakeEnv(nil),
+					liveModelHTTPClient:  srv.Client(),
+					liveModelRefreshSync: true,
+				}
+				built, err := buildIsolated(t, ctx, cfg)
+				if err != nil {
+					t.Fatalf("Build: %v", err)
+				}
+				return built, upstream
+			}
+
+			built1, _ := newBuild()
+			sess, err := built1.Service.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+				server.ProviderSelector{ProviderID: providerOpenAI, ModelID: tc.model, ReasoningEffort: tc.persisted})
+			if err != nil {
+				built1.Close()
+				t.Fatalf("CreateSessionWithProvider: %v", err)
+			}
+			built1.Close()
+
+			// Sanity-check that the persisted session on disk carries the raw
+			// pre-upgrade ReasoningEffort before the fresh Build starts.
+			store, err := jsonlstore.New(storeDir)
+			if err != nil {
+				t.Fatalf("jsonlstore.New: %v", err)
+			}
+			loaded, err := store.Load(ctx, sess.ID)
+			if err != nil {
+				t.Fatalf("store.Load: %v", err)
+			}
+			if loaded.ProviderID != providerOpenAI || loaded.ModelID != tc.model || loaded.ReasoningEffort != tc.persisted {
+				t.Fatalf("persisted session = (%q, %q, %q), want (%q, %q, %q)",
+					loaded.ProviderID, loaded.ModelID, loaded.ReasoningEffort, providerOpenAI, tc.model, tc.persisted)
+			}
+
+			built2, upstream2 := newBuild()
+			t.Cleanup(built2.Close)
+
+			echo, sent := effortRun(t, built2, upstream2, sess.ID)
+			if echo != tc.want || sent != tc.want {
+				t.Fatalf("rehydrated %s @ %s: echo=%q sent=%q, want %q/%q (must not clamp to high)",
+					tc.model, tc.persisted, echo, sent, tc.want, tc.want)
+			}
+			if rm := built2.Service.ResolvedModel(sess.ID); rm.RequestedReasoningEffort != tc.persisted {
+				t.Fatalf("RequestedReasoningEffort = %q, want %q", rm.RequestedReasoningEffort, tc.persisted)
 			}
 		})
 	}

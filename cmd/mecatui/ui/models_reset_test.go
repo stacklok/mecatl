@@ -699,3 +699,226 @@ func TestResumedSessionModelsPickerMarksServerReportedOverride(t *testing.T) {
 		t.Fatalf("picker active = %+v, want %+v", got, want)
 	}
 }
+
+// TestCarryoverModelSwitchPreservesExplicitEffort proves that a non-in-place
+// /models switch (cross-provider fork or server without session_model_switch)
+// preserves the session's explicit effort (including "auto") in client state
+// and workspace persistence while sending an empty effort on ForkSession so
+// the server inherits the source override cleanly.
+func TestCarryoverModelSwitchPreservesExplicitEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		caps     client.Capabilities
+		initial  client.ModelSelection
+		resolved client.ResolvedModel
+		target   client.ResolvedModel
+		wantEff  string
+	}{
+		{
+			name:    "cross-provider switch under session_model_reset preserves high",
+			caps:    resetCaps(),
+			initial: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"},
+			resolved: client.ResolvedModel{
+				ProviderID: "openai", ModelID: "gpt-5",
+				ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
+			},
+			target: client.ResolvedModel{
+				ProviderID: "openrouter", ModelID: "anthropic/claude",
+				ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
+			},
+			wantEff: "high",
+		},
+		{
+			name:    "cross-provider switch under session_model_reset preserves auto",
+			caps:    resetCaps(),
+			initial: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: effortAuto},
+			resolved: client.ResolvedModel{
+				ProviderID: "openai", ModelID: "gpt-5", OverrideReasoningEffort: effortAuto,
+			},
+			target: client.ResolvedModel{
+				ProviderID: "openrouter", ModelID: "anthropic/claude", OverrideReasoningEffort: effortAuto,
+			},
+			wantEff: effortAuto,
+		},
+		{
+			name:    "older server without session_model_switch preserves high",
+			caps:    modelsCaps(),
+			initial: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"},
+			resolved: client.ResolvedModel{
+				ProviderID: "openai", ModelID: "gpt-5",
+				ReasoningEffort: "high", RequestedReasoningEffort: "high",
+			},
+			target: client.ResolvedModel{
+				ProviderID: "openrouter", ModelID: "anthropic/claude",
+				ReasoningEffort: "high", RequestedReasoningEffort: "high",
+			},
+			wantEff: "high",
+		},
+		{
+			name:    "older server without session_model_switch preserves local auto",
+			caps:    modelsCaps(),
+			initial: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: effortAuto},
+			resolved: client.ResolvedModel{
+				ProviderID: "openai", ModelID: "gpt-5",
+			},
+			target: client.ResolvedModel{
+				ProviderID: "openrouter", ModelID: "anthropic/claude",
+			},
+			wantEff: effortAuto,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{}
+			loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+			m, conv := newModelSwitchHandoff(t, loader)
+			loader.conv = conv
+			m.deps.SelectionStore = store
+			m.caps = tc.caps
+			m.createModelSelection = tc.initial
+			m.modelCatalog.active = tc.initial
+			m.resolvedSessionModel = tc.resolved
+			conv.echoSelAsResolved = false
+			conv.resolvedModel = tc.target
+			conv.caps = tc.caps
+
+			pick := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+			mm, cmd, handled := m.chooseModel(pick, "Claude")
+			if !handled {
+				t.Fatal("chooseModel was not handled")
+			}
+			m = feedModelSwitchBusiness(t, mm.(Model), cmd)
+
+			if conv.carryoverCalls() != 1 {
+				t.Fatalf("carryoverCalls = %d, want 1", conv.carryoverCalls())
+			}
+			if conv.createdSel != pick {
+				t.Fatalf("ForkSession sel = %+v, want %+v (empty effort lets server inherit)", conv.createdSel, pick)
+			}
+			want := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: tc.wantEff}
+			if store.lastSel != want || m.createModelSelection != want || m.pickedThisSession != want || m.modelCatalog.active != want {
+				t.Fatalf("saved=%+v create=%+v picked=%+v active=%+v, want all %+v",
+					store.lastSel, m.createModelSelection, m.pickedThisSession, m.modelCatalog.active, want)
+			}
+		})
+	}
+}
+
+// TestCarryoverModelSwitchReconcilesAndAvoidsSlotLeak covers the two remaining
+// edge cases on cross-provider carryover switches under session_model_reset:
+//  1. Inherited plan-slot effort (OverrideReasoningEffort == "") never leaks into models.yaml.
+//  2. A resumed session whose source snapshot had not loaded yet reconciles its
+//     effort from the target's authoritative ResolvedModel on modelSwitchReadyMsg.
+func TestCarryoverModelSwitchReconcilesAndAvoidsSlotLeak(t *testing.T) {
+	t.Run("plan-slot effort does not leak on cross-provider switch", func(t *testing.T) {
+		store := &fakeStore{}
+		loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+		m, conv := newModelSwitchHandoff(t, loader)
+		loader.conv = conv
+		m.deps.SelectionStore = store
+		m.caps = resetCaps()
+		m.resolvedSessionModel = client.ResolvedModel{
+			ProviderID: "openai", ModelID: "gpt-5",
+			ReasoningEffort: "xhigh", RequestedReasoningEffort: "xhigh", OverrideReasoningEffort: "",
+		}
+		conv.echoSelAsResolved = false
+		conv.resolvedModel = client.ResolvedModel{
+			ProviderID: "openrouter", ModelID: "anthropic/claude",
+			ReasoningEffort: "xhigh", RequestedReasoningEffort: "xhigh", OverrideReasoningEffort: "",
+		}
+		conv.caps = resetCaps()
+
+		mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+		m = feedModelSwitchBusiness(t, mm.(Model), cmd)
+
+		want := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+		if store.lastSel != want || m.createModelSelection != want {
+			t.Fatalf("saved=%+v create=%+v, want %+v (plan-slot xhigh must not leak)", store.lastSel, m.createModelSelection, want)
+		}
+	})
+
+	t.Run("resumed session reconciles effort from target snapshot when source was unloaded", func(t *testing.T) {
+		store := &fakeStore{}
+		loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+		m, conv := newModelSwitchHandoff(t, loader)
+		loader.conv = conv
+		m.deps.SelectionStore = store
+		m.caps = resetCaps()
+		m.sessionSelectionAdopted = true
+		m.createModelSelection = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"}
+		m.resolvedSessionModel = client.ResolvedModel{} // not hydrated before the switch
+		conv.echoSelAsResolved = false
+		conv.resolvedModel = client.ResolvedModel{
+			ProviderID: "openrouter", ModelID: "anthropic/claude",
+			ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
+		}
+		conv.caps = resetCaps()
+
+		mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+		m = feedModelSwitchBusiness(t, mm.(Model), cmd)
+
+		want := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
+		if store.lastSel != want || m.createModelSelection != want {
+			t.Fatalf("saved=%+v create=%+v, want %+v (reconciled from target snapshot)", store.lastSel, m.createModelSelection, want)
+		}
+	})
+}
+
+// TestAgentBoundModelSwitchFallbackPreservesEffort proves that when SetModel
+// refuses an agent-bound session and falls back to restartOnModelWithCarryover,
+// the session's explicit effort override is preserved in saved workspace state.
+func TestAgentBoundModelSwitchFallbackPreservesEffort(t *testing.T) {
+	store := &fakeStore{}
+	loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+	m, conv := newModelSwitchHandoff(t, loader)
+	loader.conv = conv
+	m.deps.SelectionStore = store
+	m.caps = resetCaps()
+	m.createModelSelection = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+	m.resolvedSessionModel = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5",
+		ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
+	}
+	conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "source"`)
+	conv.echoSelAsResolved = false
+	conv.resolvedModel = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5-mini",
+		ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
+	}
+	conv.caps = resetCaps()
+
+	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	m = mm.(Model)
+	batch := runCmd(cmd).(tea.BatchMsg)
+	mm, fallbackCmd := m.Update(runCmd(batch[0]))
+	m = feedModelSwitchBusiness(t, mm.(Model), fallbackCmd)
+
+	if len(conv.setModelCalls) != 1 || conv.carryoverCalls() != 1 {
+		t.Fatalf("setModelCalls=%d carryoverCalls=%d, want 1/1", len(conv.setModelCalls), conv.carryoverCalls())
+	}
+	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}
+	if store.lastSel != want || m.createModelSelection != want {
+		t.Fatalf("saved=%+v create=%+v, want %+v", store.lastSel, m.createModelSelection, want)
+	}
+}
+
+// TestNoSessionModelSwitchPreservesSavedEffort proves that picking a model in
+// /models before a session is bound keeps the workspace's saved effort on both
+// CreateSession and the persisted workspace selection.
+func TestNoSessionModelSwitchPreservesSavedEffort(t *testing.T) {
+	store := &fakeStore{}
+	initial := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+	m := newModelsModel(t, sampleModels(), store, resetCaps(), initial)
+	m.sessionID = ""
+	conv := m.deps.Session.(*fakeConv)
+
+	mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+	if !handled {
+		t.Fatal("chooseModel was not handled")
+	}
+	m = feedCmd(t, mm.(Model), cmd)
+
+	want := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
+	if conv.createdSel != want || store.lastSel != want || m.createModelSelection != want {
+		t.Fatalf("createdSel=%+v saved=%+v create=%+v, want all %+v", conv.createdSel, store.lastSel, m.createModelSelection, want)
+	}
+}

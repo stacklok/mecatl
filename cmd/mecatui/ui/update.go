@@ -771,13 +771,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// explicit /effort clear or a model-default reset.
 		sel := msg.sel
 		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
-			if m.caps.SessionModelReset {
-				sel.ReasoningEffort = msg.snapshot.ResolvedModel.OverrideReasoningEffort
-			} else if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
-				sel.ReasoningEffort = snapEffort
-			} else if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
-				sel.ReasoningEffort = effortAuto
-			}
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.snapshot.ResolvedModel, false)
 		}
 		m.resolvedEpoch++
 		m.modelCatalog.active = sel
@@ -832,6 +826,27 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.conv = conversationFromTranscript(msg.transcript.Messages)
 		mm, cmd, handled := m.applySessionReady(msg.ready)
 		m = mm.(Model)
+		// Reconcile the preserved effort with the target's authoritative
+		// ResolvedModel in case the source snapshot had not loaded yet or
+		// carried a different server-side override (e.g. a resumed session).
+		if msg.preserveEffort {
+			changed := false
+			if msg.ready.ResolvedModel != (client.ResolvedModel{}) {
+				reconciled := m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, false)
+				if m.caps.SessionModelReset && reconciled != m.createModelSelection.ReasoningEffort ||
+					!m.caps.SessionModelReset && reconciled != "" && reconciled != m.createModelSelection.ReasoningEffort {
+					updated := m.createModelSelection
+					updated.ReasoningEffort = reconciled
+					m.modelCatalog.active = updated
+					m.createModelSelection = updated
+					m.pickedThisSession = updated
+					changed = true
+				}
+			}
+			if changed || msg.deferSave {
+				cmd = tea.Batch(cmd, m.saveSelectionCmd(m.createModelSelection))
+			}
+		}
 		m.refreshView()
 		// The source close is deliberately scheduled only after the target
 		// projection and metadata are installed. Its best-effort result cannot
