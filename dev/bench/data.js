@@ -516629,6 +516629,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797356863624,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "28c7df7e253c0adeefbde3c22b38eeee43d2be35",
+          "message": "fix(effort): preserve non-in-place /models effort and close offline test gaps (#3182) (#3281)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T18:59:11+01:00",
+          "tree_id": "36c9732f200d2f5a1617b8080b621b9090f4b2c9",
+          "url": "https://github.com/stacklok/mecatl/commit/28c7df7e253c0adeefbde3c22b38eeee43d2be35"
+        },
+        "date": 1797358321742,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12908,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -671593,6 +671632,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797358317374,
+  "lastUpdate": 1797358323022,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
