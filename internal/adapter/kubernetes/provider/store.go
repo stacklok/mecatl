@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	"github.com/stacklok/mecatl/internal/buildinfo"
 )
 
 // ExecutionEnvironmentGVR identifies the private execution-environment CRD.
@@ -45,6 +46,7 @@ type Store struct {
 	security  *SecurityManager
 	namespace string
 	now       func() time.Time
+	buildID   string
 }
 
 // NewStore constructs a namespace-scoped execution state store.
@@ -54,6 +56,7 @@ func NewStore(client dynamic.Interface, namespace string, profiles *Profiles) *S
 		profiles:  profiles,
 		namespace: namespace,
 		now:       func() time.Time { return time.Now().UTC() },
+		buildID:   buildinfo.BuildID,
 	}
 }
 
@@ -450,6 +453,20 @@ func (s *Store) Attach(ctx context.Context, ref kubernetes.EnvironmentRef, clien
 			return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment revision unavailable"}
 		}
 		if !a.Ready {
+			if textNested(o.Object, statusField, "lifecycleOperation", "type") == replaceExecutor &&
+				textNested(o.Object, statusField, "fenceState") == fenceHealthy {
+				replacingRefs, replacingErr := referenceRecords(o)
+				if replacingErr != nil {
+					return replacingErr
+				}
+				if !attachedReference(replacingRefs, binding) {
+					return &kubernetes.Error{
+						Code:    kubernetes.CodeNotFound,
+						Message: environmentNotFoundMessage,
+					}
+				}
+				return errExecutorReplacing
+			}
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "environment is not ready at requested epoch"}
 		}
 		refs, refsErr := referenceRecords(o)

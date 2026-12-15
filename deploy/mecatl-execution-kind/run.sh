@@ -43,6 +43,7 @@ fi
 # own cluster. Empty runs the complete serial suite.
 shard=${MECATL_EXECUTION_QUAL_SHARD:-}
 inflight_renewal=1
+third_party_image=1
 if [ -n "$shard" ]; then
   [ "$handoff" = 0 ] || { echo "handoff requires the complete unsharded suite" >&2; exit 2; }
   shards="$root/deploy/mecatl-execution-kind/shards.txt"
@@ -51,6 +52,7 @@ if [ -n "$shard" ]; then
   shard_owns "" || { echo "MECATL_EXECUTION_QUAL_SHARD must name a shard in shards.txt" >&2; exit 2; }
   shard_owns TestKindExecutionAutomaticCertificateRenewal || natural_expiry=0
   shard_owns TestKindExecutionInFlightAutomaticRenewal || inflight_renewal=0
+  shard_owns TestKindExecutionThirdPartyEnvironmentImage || third_party_image=0
 fi
 run_id=$(date -u +%Y%m%d%H%M%S)-$$
 cluster="mecatl-execution-qual-$run_id"
@@ -240,11 +242,21 @@ image_step_done pki
 # digest and creates a matching digest alias for Kubernetes.
 ko_platform=linux/$(kube get node -o jsonpath='{.items[0].status.nodeInfo.architecture}')
 build_ko() {
-  package=$1 repo=$2
-  dev env KO_DEFAULTPLATFORMS="$ko_platform" KO_DOCKER_REPO="$repo" ko build --local --bare "$package" | tail -n 1
+  package=$1 repo=$2 version=${3:-}
+  dev env VERSION="$version" KO_DEFAULTPLATFORMS="$ko_platform" KO_DOCKER_REPO="$repo" \
+    ko build --local --bare "$package" | tail -n 1
 }
-provider_tag=$(build_ko ./cmd/mecatl-execution-provider ko.local/mecatl-execution-provider)
+# The provider labels executor Pods with its version.
+provider_version=$(git -C "$root" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null ||
+  printf %s dev)
+provider_tag=$(build_ko ./cmd/mecatl-execution-provider ko.local/mecatl-execution-provider \
+  "$provider_version")
 image_step_done provider_build
+# The Helm lifetime test upgrades to a newer release with a different executor.
+upgrade_version=v99.0.0
+upgrade_provider_tag=$(build_ko ./cmd/mecatl-execution-provider \
+  ko.local/mecatl-execution-provider "$upgrade_version")
+image_step_done upgrade_provider_build
 agent_tag=$(build_ko ./cmd/mecak8s ko.local/mecak8s)
 image_step_done agent_build
 oidc_tag=$(dev env GOFLAGS=-tags=kind_execution_e2e KO_DEFAULTPLATFORMS="$ko_platform" KO_DOCKER_REPO=ko.local/mecatl-oidc-fixture ko build --local --bare ./e2e/k8s_execution/fixture/oidcissuer | tail -n 1)
@@ -290,6 +302,30 @@ image_step_done base_image
 workload_tag="localhost/mecatl-execution-workload:e2e"
 "$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-workload/Dockerfile" -t "$workload_tag" "$root" >/dev/null
 image_step_done workload_build
+executor_tag="localhost/mecatl-executor:e2e"
+"$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-executor/Dockerfile" \
+  -t "$executor_tag" "$root" >/dev/null
+image_step_done executor_build
+upgrade_executor_tag="localhost/mecatl-executor:e2e-upgrade"
+"$runtime" build --build-arg GO_IMAGE="$go_image" --label dev.mecatl.qualification=upgrade \
+  -f "$root/build/execution-executor/Dockerfile" -t "$upgrade_executor_tag" "$root" >/dev/null
+image_step_done upgrade_executor_build
+# A third-party environment image, used unmodified (python:3.13-slim). Shards
+# that skip it render the python recipe with the go recipe's image.
+python_tag=
+python_path=
+if [ "$third_party_image" = 1 ]; then
+  python_digest=sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+  python_source="docker.io/library/python@$python_digest"
+  python_tag="localhost/mecatl-execution-python:e2e"
+  "$runtime" image inspect "$python_source" >/dev/null 2>&1 ||
+    "$runtime" pull "$python_source" >/dev/null
+  "$runtime" tag "$python_source" "$python_tag"
+  python_path=$("$runtime" image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
+    "$python_tag" | sed -n 's/^PATH=//p')
+  [ -n "$python_path" ] || { echo "python image declares no PATH" >&2; exit 1; }
+  image_step_done python_pull
+fi
 # Give BuildKit a resolvable, run-unique local name; verify it still names the
 # exact built image before using it as FROM (a raw config ID is not a FROM ref).
 executor_base="localhost/mecatl-execution-base:qual-$run_id"
@@ -310,7 +346,8 @@ incompatible_tag="localhost/mecatl-execution-incompatible:e2e"
 image_step_done incompatible_derivative_build
 
 load_index=0
-for item in "$provider_tag" "$agent_tag" "$oidc_tag" "$netprobe_tag"; do
+for item in "$provider_tag" "$agent_tag" "$oidc_tag" "$netprobe_tag" "$executor_tag" \
+  "$upgrade_provider_tag" "$upgrade_executor_tag" ${python_tag:+"$python_tag"}; do
   archive="$state/images/$(printf '%s' "$item" | sha256sum | cut -c1-16).tar"
   "$runtime" save "$item" -o "$archive" >/dev/null
   kind load image-archive "$archive" --name "$cluster"
@@ -333,7 +370,22 @@ netprobe_image=$(pin_loaded "$netprobe_tag")
 workload_image=$(pin_loaded "$workload_tag")
 derivative_image=$(pin_loaded "$derivative_tag")
 incompatible_image=$(pin_loaded "$incompatible_tag")
-printf 'provider=%s\nagent=%s\noidc=%s\nnetprobe=%s\nworkload=%s\nderivative=%s\nincompatible=%s\ngo_base=%s\n' "$provider_image" "$agent_image" "$oidc_image" "$netprobe_image" "$workload_image" "$derivative_image" "$incompatible_image" "$go_image" >"$state/images/proof"
+executor_image=$(pin_loaded "$executor_tag")
+upgrade_provider_image=$(pin_loaded "$upgrade_provider_tag")
+upgrade_executor_image=$(pin_loaded "$upgrade_executor_tag")
+python_image=
+if [ -n "$python_tag" ]; then
+  python_image=$(pin_loaded "$python_tag")
+fi
+printf '%s\n' "provider=$provider_image" "agent=$agent_image" "oidc=$oidc_image" \
+  "netprobe=$netprobe_image" "workload=$workload_image" "derivative=$derivative_image" \
+  "incompatible=$incompatible_image" "executor=$executor_image" "python=$python_image" \
+  "go_base=$go_image" >"$state/images/proof"
+printf '%s\n' "provider=$upgrade_provider_image" "executor=$upgrade_executor_image" \
+  "version=$upgrade_version" >"$state/images/upgrade"
+if [ -n "$python_path" ]; then
+  printf 'path=%s\n' "$python_path" >"$state/images/python"
+fi
 image_step_done pin_loaded
 phase_done images
 
@@ -470,7 +522,8 @@ fi
 # canonical encoding and validate the result with its real loader before install.
 template_values="$state/templates-values-$run_id.yaml"
 go_revision=$(dev env CGO_ENABLED=0 go run -trimpath ./deploy/execution-templates \
-  "$root/deploy/mecatl-execution-kind/template-recipes.yaml" "$workload_image" "$derivative_image" "$incompatible_image" "$template_values")
+  "$root/deploy/mecatl-execution-kind/template-recipes.yaml" "$workload_image" \
+  "$derivative_image" "$incompatible_image" ${python_image:+"$python_image"} "$template_values")
 case "$go_revision" in v1-*) ;; *) echo "missing generated go template revision" >&2; exit 1 ;; esac
 printf '%s\n' "$go_revision" >"$state/go-template-revision"
 
@@ -494,6 +547,7 @@ set -- upgrade --install mecatl-execution "$root/deploy/helm/mecatl-execution" \
 helm_kube "$@" \
   --set fullnameOverride=mecatl-execution \
   --set-string provider.image="$provider_image" \
+  --set-string provider.executorImage="$executor_image" \
   --set provider.imagePullPolicy=IfNotPresent \
   --set-file provider.securityManifest="$state/pki/manifest.json" \
   --wait --timeout=4m

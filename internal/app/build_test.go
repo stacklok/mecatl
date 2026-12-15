@@ -314,7 +314,7 @@ func TestBuildFailsOnUncataloguedDefaultModel(t *testing.T) {
 func TestBuildAcceptsCataloguedDefaultPair(t *testing.T) {
 	ctx := context.Background()
 	diag := newCapturingDiagnostics()
-	built, err := buildWithDefaults(t, "openai", "gpt-5-mini", diag)
+	built, err := buildWithDefaults(t, "openai", "gpt-5.4-mini", diag)
 	if err != nil {
 		t.Fatalf("Build(catalogued default pair): %v", err)
 	}
@@ -451,7 +451,7 @@ func TestValidateDefaultModelFactArms(t *testing.T) {
 	}
 
 	// (b) configured model + explicit --model ⇒ SUPERSEDED, never ACTIVE.
-	cfgB := Config{Model: "gpt-5", DefaultModel: "gpt-5-mini"}
+	cfgB := Config{Model: "gpt-6.2-sol", DefaultModel: "gpt-5.4-mini"}
 	regB, err := buildProviderRegistry(cfgB, env)
 	if err != nil {
 		t.Fatalf("buildProviderRegistry: %v", err)

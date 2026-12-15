@@ -166,44 +166,44 @@ func TestProviderAPIBaseURL(t *testing.T) {
 }
 
 // TestModelMetadata guards the field mapping (modalities → image bool, limit →
-// context) against a known model, openai gpt-5.
+// context) against a known model, openai gpt-6.2-sol.
 func TestModelMetadata(t *testing.T) {
 	c := Default()
 	p, ok := c.Provider("openai")
 	if !ok {
 		t.Fatal("openai missing")
 	}
-	var gpt5 *Model
+	var flagship *Model
 	for _, m := range p.Models() {
-		if m.ID() == "gpt-5" {
+		if m.ID() == "gpt-6.2-sol" {
 			mm := m
-			gpt5 = &mm
+			flagship = &mm
 			break
 		}
 	}
-	if gpt5 == nil {
-		t.Fatal("openai/gpt-5 not found in curated catalog")
+	if flagship == nil {
+		t.Fatal("openai/gpt-6.2-sol not found in curated catalog")
 		return
 	}
-	if gpt5.Name() != "GPT-5" {
-		t.Errorf("Name() = %q, want GPT-5", gpt5.Name())
+	if flagship.Name() != "GPT-6.2 Sol" {
+		t.Errorf("Name() = %q, want GPT-6.2 Sol", flagship.Name())
 	}
-	if gpt5.ContextLimit() != 400000 {
-		t.Errorf("ContextLimit() = %d, want 400000", gpt5.ContextLimit())
+	if flagship.ContextLimit() != 1050000 {
+		t.Errorf("ContextLimit() = %d, want 1050000", flagship.ContextLimit())
 	}
-	if !gpt5.SupportsImageInput() {
+	if !flagship.SupportsImageInput() {
 		t.Error("SupportsImageInput() = false, want true (input modalities include image)")
 	}
-	if !gpt5.SupportsReasoning() {
+	if !flagship.SupportsReasoning() {
 		t.Error("SupportsReasoning() = false, want true")
 	}
-	if !gpt5.SupportsToolCall() {
+	if !flagship.SupportsToolCall() {
 		t.Error("SupportsToolCall() = false, want true")
 	}
-	if !gpt5.SupportsAttachment() {
-		t.Error("SupportsAttachment() = false, want true (gpt-5 attachment=true in source)")
+	if !flagship.SupportsAttachment() {
+		t.Error("SupportsAttachment() = false, want true (gpt-6.2-sol attachment=true in source)")
 	}
-	if mods := gpt5.InputModalities(); len(mods) == 0 {
+	if mods := flagship.InputModalities(); len(mods) == 0 {
 		t.Error("InputModalities() empty, want at least text")
 	}
 }
@@ -442,8 +442,8 @@ func TestCatalogEffortLevels(t *testing.T) {
 		{"anthropic", "claude-opus-4-5", []string{"low", "medium", "high"}},
 		{"anthropic", "claude-opus-4-7", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"anthropic", "claude-haiku-4-5", nil},
-		{"openai", "gpt-5", []string{"minimal", "low", "medium", "high"}},
 		{"openai", "gpt-5.4", []string{"none", "low", "medium", "high", "xhigh"}},
+		{"openai", "gpt-6.2-sol", []string{"low", "medium", "high", "xhigh", "max"}},
 	} {
 		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
 			p, ok := Default().Provider(tc.provider)

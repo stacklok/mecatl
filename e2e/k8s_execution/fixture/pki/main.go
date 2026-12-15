@@ -53,6 +53,7 @@ func main() {
 					"go",
 					"incompatible-derivative",
 					"operator-utility",
+					"python",
 					"quota-cas",
 					"quota-kube",
 					"workspace-delete",

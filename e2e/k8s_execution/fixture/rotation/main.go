@@ -54,6 +54,7 @@ func manifest(generation uint64, enabled bool, cert, privateKey, clients string)
 		"go",
 		"incompatible-derivative",
 		"operator-utility",
+		"python",
 		"quota-cas",
 		"quota-kube",
 		"workspace-delete",

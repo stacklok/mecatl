@@ -1474,7 +1474,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
           deny:
             - pkg: os
               desc: 'ssefilter is the SSE keepalive guard over the openai-go middleware seam; it must not touch os or the root module'
@@ -1500,7 +1500,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
             - github.com/stacklok/mecatl/engine/port
             - github.com/stacklok/mecatl/engine/prompt
             - github.com/stacklok/mecatl/engine/session
@@ -1516,7 +1516,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
             - github.com/stacklok/mecatl/engine/port
             - github.com/stacklok/mecatl/engine/prompt
             - github.com/stacklok/mecatl/engine/session

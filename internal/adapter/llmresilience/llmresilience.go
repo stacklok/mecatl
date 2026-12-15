@@ -52,7 +52,7 @@ import (
 	"syscall"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
+	oai "github.com/openai/openai-go/v4"
 	"golang.org/x/net/http2"
 
 	"github.com/stacklok/mecatl/engine/port"

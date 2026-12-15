@@ -130,7 +130,7 @@ func TestStreamSendsInputAudio(t *testing.T) {
 	defer srv.Close()
 
 	audioData := []byte{0x1, 0x2, 0x3}
-	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	drainStream(t.Context(), t, p, audioRequest(session.Content{Kind: session.MediaAudio, MIMEType: "audio/mpeg", Data: audioData}))
 
 	var req map[string]any

@@ -13,7 +13,7 @@ Code references are on `origin/main` (`c8b29322575a`). Bare file names are under
 
 ## Problem today
 
-- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Build a downstream workload image](../../user-docs/operating/mecak8s/native-execution.md#build-a-downstream-workload-image)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
+- **The environment image must contain the executor.** The provider runs `/mecatl-executor serve` from the container's own root filesystem (`executor_server.go:29`). Every environment is a downstream build `FROM mecatl-execution-workload@sha256:...` ([Configure Kubernetes execution](../../user-docs/operating/mecak8s/native-execution.md)). `python:3.13-slim` can't be used as is, and every release forces a rebuild.
 - **Commands get a fixed environment.** `commandEnv` (`internal/executor/supervisor/command_linux.go:26`) hardcodes `PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, and `runShell` uses it as the whole environment (`command_linux.go:54`). Interpreters in `/opt/conda/bin` or a `pyenv` shim directory aren't found. Image variables such as `JAVA_HOME`, `PYTHONPATH`, `CONDA_PREFIX` are dropped.
 - **The helper gets no environment either.** `newCommandServer` passes `[]string{}` as the helper's environment (`cmd/mecatl-executor/serve.go:218-221`).
 
@@ -87,7 +87,7 @@ What an operator's image needs, and nothing else:
 - Runs as UID/GID 65532 (forced by the Pod). Tools must be readable and executable by that user; tools under a private home such as `/root` won't work.
 - Works on a read-only root filesystem. Only `/workspace` and `/tmp` are writable, so packages are installed at build time.
 - `ENTRYPOINT` and `CMD` are ignored; the provider sets `command`.
-- Anything the image has at `/.mecatl`, `/workspace`, `/tmp` or `/etc/mecatl-executor` is hidden by mounts.
+- Anything the image has at `/.mecatl`, `/workspace`, `/tmp`, `/etc/mecatl-executor/tls` or `/etc/mecatl-executor/provider` is hidden by mounts.
 
 Recommended, not required: an `/etc/passwd` entry for UID 65532.
 
@@ -210,7 +210,7 @@ An outdated environment:
   - The reconciler finds it idle (no run claim, fence `Healthy`). A concurrency cap stops it replacing every environment at once after an upgrade.
 - **Admission:** the existing idle rule. Reuses the `ReplaceExecutor` phases unchanged; they never touch the PVC and any UID mismatch fences.
 - **Operation ID:** derived from the old Pod UID, so it is deterministic across replicas and retries and distinct per replacement. (`reconcilerOperationID`, `controller_reclaim.go:15`, keys on the environment UID, which would repeat across replacements.)
-- **Not replaced:** revoked or retired environments.
+- **Not replaced:** revoked, retired, retiring, or fenced environments.
 - The administrator `ReplaceExecutor` RPC keeps working.
 - Deadline and cap values are implementation details.
 
@@ -247,8 +247,8 @@ An outdated environment:
 
 - The provider labels each executor Pod with its release version.
 - A replica refuses to replace a Pod labelled with a newer version than its own. This blocks downgrades by stale replicas.
-- Tampering with the label can only block a replacement, never force one.
-- An unstamped development build (`internal/buildinfo.BuildID` is `dev` or `dev+<revision>`, with an optional `.dirty` suffix; `resolveBuildID`, `internal/buildinfo/buildinfo.go:26`) skips the guard. Only Kind and local clusters run those; released provider images are stamped.
+- The label is advisory: changing it can block or allow a replacement, but editing it needs Pod write access, which already allows deleting the Pod.
+- Only releases compare: a build ID or Pod label that is a plain `vX.Y.Z`. Anything else skips the guard, including `dev` builds and the `git describe` IDs that Kind and Taskfile builds stamp (`v0.9.0-4-gabc1234` parses as a prerelease and sorts below `v0.9.0`). Released provider images are stamped with their tag.
 
 ### Mixed versions
 
@@ -264,7 +264,7 @@ An outdated environment:
 
 ## Not doing
 
-- Kubernetes version check: no chart `kubeVersion`, no startup check, no documented minimum. We expect to require 1.37 soon. Without image-volume support, Pod creation or validation fails closed anyway.
+- Kubernetes version check: the docs require 1.36, but there is no chart `kubeVersion` and no startup check. Without image-volume support, Pod creation or validation fails closed anyway.
 - [Wire API compatibility assessment](../architecture/api-surface.md#wire-api-compatibility). The provider RPCs are unchanged, but `executor_replacing` is a new error code: an older `mecak8s` decodes it as a non-retryable internal error and fails the turn, as it already did for `NotReady`.
 - ADR.
 - CRI-O node verification: CRI-O support rests on source reading and CRI conformance (see [Why `noexec` doesn't block this](#why-noexec-doesnt-block-this)), not a run on a real node.
