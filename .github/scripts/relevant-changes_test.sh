@@ -144,8 +144,25 @@ run "execution shim: engine source alone skips" execution_shim false engine/tool
 run "execution shim: unrelated code and docs skip" execution_shim false \
   internal/app/build.go cmd/mecated/main.go docs/intro.md
 
+# --- server_skew category: server closure build against the published engine ---
+for path in internal/adapter/server/server.go internal/adapter/childstore/childstore.go \
+  internal/agentcredential/holder.go contracts/gen/go/mecatl/v1/mecatl.pb.go \
+  mcp/oauthlogin/login.go go.mod go.sum go.work Taskfile.yml \
+  .github/workflows/ci.yml .github/scripts/server-consumer.sh \
+  .github/scripts/server-consumer_test.sh .github/scripts/relevant-changes.sh; do
+  run "server skew: $path runs" server_skew true "$path"
+done
+# The check builds against the published engine, so engine source cannot change it.
+run "server skew: engine source alone skips" server_skew false engine/session/session.go
+run "server skew: engine files alone skip" server_skew false \
+  engine/port/port.go engine/go.mod engine/CHANGELOG.md
+run "server skew: engine plus a server file runs" server_skew true \
+  engine/port/port.go internal/adapter/server/server.go
+run "server skew: unrelated code and docs skip" server_skew false \
+  cmd/mecated/main.go execution/execution.go docs/intro.md sdk/typescript/src/client.ts
+
 # --- fail-closed / safety across categories ------------------------------------
-for cat in go sdk site studio module_publication microvm execution_shim; do
+for cat in go sdk site studio module_publication microvm execution_shim server_skew; do
   run_raw "$cat: empty input fails closed to RUN" "$cat" true ''
   run_raw "$cat: unterminated input fails closed to RUN" "$cat" true 'docs/x.md'
   run "$cat: empty NUL record fails closed to RUN" "$cat" true ''

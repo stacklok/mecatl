@@ -72,6 +72,7 @@ jobs:
       microvm_relevant: ${{ steps.classify.outputs.microvm_relevant }}
       module_publication_relevant: ${{ steps.classify.outputs.module_publication_relevant }}
       execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}
+      server_skew_relevant: ${{ steps.classify.outputs.server_skew_relevant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +105,7 @@ jobs:
           microvm_relevant=true
           module_publication_relevant=true
           execution_shim_relevant=true
+          server_skew_relevant=true
           case "$EVENT_NAME" in
             pull_request)
               base="$PR_BASE_SHA"
@@ -163,6 +165,9 @@ jobs:
                 execution_shim_relevant="$(git diff --name-only --no-renames -z \
                   "$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \
                   || execution_shim_relevant=true
+                server_skew_relevant="$(git diff --name-only --no-renames -z \
+                  "$compare_base" "$head" | bash "$relevant_classifier" server_skew)" \
+                  || server_skew_relevant=true
               fi
             fi
           fi
@@ -178,6 +183,7 @@ jobs:
             echo "microvm_relevant=$microvm_relevant"
             echo "module_publication_relevant=$module_publication_relevant"
             echo "execution_shim_relevant=$execution_shim_relevant"
+            echo "server_skew_relevant=$server_skew_relevant"
           } >> "$GITHUB_OUTPUT"
 
       # Validate the path classifiers HERE, in the always-run changes job — never
@@ -1080,6 +1086,18 @@ jobs:
       - name: Build an execution shim host against the published engine
         if: needs.changes.outputs.execution_shim_relevant == 'true'
         run: task test:execution-consumer
+
+      # Advisory: the session server compiles against ./engine through the root
+      # replace, but an outside host gets the published engine. This builds the
+      # server closure in a throwaway module against that version and shows
+      # skew on a PR without blocking it. It needs the module proxy. Delete this
+      # step, `task test:server-consumer` and the server_skew category of
+      # relevant-changes.sh when the session module (#3093, #3196) builds with
+      # GOWORK=off against published pins.
+      - name: Build the session server against the published engine
+        if: needs.changes.outputs.server_skew_relevant == 'true'
+        continue-on-error: true
+        run: task test:server-consumer
 
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd

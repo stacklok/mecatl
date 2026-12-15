@@ -24,6 +24,15 @@ Independent module releases qualify declared dependencies and public downloads
 through [module publication](module-publication.md). Unreleased revisions can
 use sibling APIs that are not available at their declared published versions.
 
+`task test:server-consumer` shows that skew for the session server. It builds
+`internal/adapter/server` and its closure in a throwaway module that selects
+`engine` and `agentdef` from the module proxy, never from the checkout, and
+replaces only sibling modules whose pinned version has no tag yet. It fails when
+the server uses an engine API that is not in the engine version the root `go.mod`
+requires; release the engine as described in [module publication](module-publication.md)
+and adopt the new pin to fix it. The CI step is advisory and goes away when the
+session module builds with `GOWORK=off` against published pins.
+
 ## Develop and validate a cross-module change
 
 1. Inspect the affected modules' `go.mod` files and their dependents. Assess public
