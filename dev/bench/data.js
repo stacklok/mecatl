@@ -458600,6 +458600,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797281634460,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21c52f39d22472e80e7bb879f48de22a227d8487",
+          "message": "docs(execution): document bring-your-own environment images (#3249)",
+          "timestamp": "2026-12-15T07:57:34+01:00",
+          "tree_id": "861846b812cd66a77104ef2723427005867beb1b",
+          "url": "https://github.com/stacklok/mecatl/commit/21c52f39d22472e80e7bb879f48de22a227d8487"
+        },
+        "date": 1797318599885,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -660828,6 +660862,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797318596085,
+  "lastUpdate": 1797318600790,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
