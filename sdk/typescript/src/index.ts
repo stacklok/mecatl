@@ -19,6 +19,7 @@ export type {
   SessionLimits,
   SessionMcpServer,
   Sessions,
+  SessionTranscriptOptions,
   SetModelOptions,
 } from "./client.js";
 export { connect } from "./client.js";
@@ -219,8 +220,9 @@ export type {
   SessionTokenUsage,
   SessionTranscript,
   SessionTranscriptMessage,
+  SessionTranscriptPoint,
 } from "./session-projections.js";
-export { SessionMode } from "./session-projections.js";
+export { SessionMode, TranscriptPointStatus } from "./session-projections.js";
 export type {
   CreateTeamOptions,
   Team,
