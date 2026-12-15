@@ -72,7 +72,7 @@ func TestServerAndAgentCredentialImportTheContractNotTheBroker(t *testing.T) {
 // TestIdentityBrokerContractImportsOnlyJWT is acceptance criterion 2 of #3192:
 // the closure of the contract has no package outside the standard library and
 // golang-jwt/jwt/v5, so it lists no package of this repository but itself. The
-// depguard rule internal-identitybroker-contract states the same for imports.
+// depguard rule identitybroker-contract states the same for imports.
 func TestIdentityBrokerContractImportsOnlyJWT(t *testing.T) {
 	paths, modules := closureImportPaths(t, repoRoot(t)+"/identitybroker", "./contract")
 	for _, importPath := range paths {

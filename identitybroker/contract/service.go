@@ -1,7 +1,7 @@
 // Package contract is the identity broker's contract: the Service interface,
 // its requests and results, its errors and reasons, definition references,
-// and ceilings. It imports only the standard library and golang-jwt/jwt/v5. The contract is not
-// stable; it changes with the broker.
+// and ceilings. It imports only the standard library and golang-jwt/jwt/v5.
+// The contract is not stable; it changes with the broker.
 package contract
 
 import (
