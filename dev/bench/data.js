@@ -515835,6 +515835,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797353818999,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01d29e9881004c53e3bbcaa74a8037cb1c389289",
+          "message": "refactor(contracts): give the harness protobuf code and the session-affinity contract their own module (#3223)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:21:27+01:00",
+          "tree_id": "7ee11326184598ade0a1a46dc04afdca1288c2d1",
+          "url": "https://github.com/stacklok/mecatl/commit/01d29e9881004c53e3bbcaa74a8037cb1c389289"
+        },
+        "date": 1797356089300,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13205,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12914,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -670571,6 +670610,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797356085079,
+  "lastUpdate": 1797356090173,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
