@@ -461106,6 +461106,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797331952791,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c66fde89cbde6db5a3da05e70094a9d6b05b7c3c",
+          "message": "chore(deps): update playwright to v1.66.0 (#3143)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>\nCo-authored-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Antigravity <noreply@google.com>",
+          "timestamp": "2026-12-15T11:53:23+01:00",
+          "tree_id": "e2e03bf1ed60e7b76e512526a78a3e7fdddfea55",
+          "url": "https://github.com/stacklok/mecatl/commit/c66fde89cbde6db5a3da05e70094a9d6b05b7c3c"
+        },
+        "date": 1797332713452,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -664405,6 +664439,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797332709707,
+  "lastUpdate": 1797332714444,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
