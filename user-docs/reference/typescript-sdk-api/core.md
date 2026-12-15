@@ -5352,7 +5352,7 @@ readonly modelId: string;
 
 <Heading as="h4" id="api-sessionresolvedmodel-overridemodelid-propertysignature"><code>SessionResolvedModel.overrideModelId</code></Heading>
 
-The session's explicit stored model override; absent when inheriting the server's configured default model. Reported under `session_model_reset`.
+The session's explicit stored model override; absent when inheriting the server's configured default model or for agent-bound sessions. Reported under `session_model_reset`.
 
 ```ts
 readonly overrideModelId?: string;
@@ -5360,7 +5360,7 @@ readonly overrideModelId?: string;
 
 <Heading as="h4" id="api-sessionresolvedmodel-overrideproviderid-propertysignature"><code>SessionResolvedModel.overrideProviderId</code></Heading>
 
-The session's explicit stored provider override; absent when inheriting the server's configured default provider. Reported under `session_model_reset`.
+The session's explicit stored provider override; absent when inheriting the server's configured default provider or for agent-bound sessions. Reported under `session_model_reset`.
 
 ```ts
 readonly overrideProviderId?: string;
@@ -5368,7 +5368,7 @@ readonly overrideProviderId?: string;
 
 <Heading as="h4" id="api-sessionresolvedmodel-overridereasoningeffort-propertysignature"><code>SessionResolvedModel.overrideReasoningEffort</code></Heading>
 
-The session's explicit stored reasoning-effort override (`"auto"` or a tier); absent when effort is inherited from server, alias, or slot configuration. Reported under `session_model_reset`.
+The session's explicit stored reasoning-effort override (`"auto"` or a tier); absent when effort is inherited from server, alias, or slot configuration or for agent-bound sessions. Reported under `session_model_reset`.
 
 ```ts
 readonly overrideReasoningEffort?: string;

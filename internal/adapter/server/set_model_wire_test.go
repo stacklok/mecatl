@@ -504,3 +504,77 @@ func TestSessionModelResetWireParity(t *testing.T) {
 		}
 	}
 }
+
+// TestResolvedModelOmitsOverrideEffortWhenInheritedFromAliasOrSlot proves that
+// when a server alias or plan slot supplies a non-empty effective/requested
+// effort without an explicit per-session effort override, both gRPC and HTTP
+// echo the effective effort while leaving override_reasoning_effort empty.
+func TestResolvedModelOmitsOverrideEffortWhenInheritedFromAliasOrSlot(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	baseFactory := probe.factory()
+	svc := modelSwitchServiceWith(t, memstore.New(), probe, func(cfg *server.Config) {
+		cfg.DefaultResolvedModel = server.ResolvedModel{
+			ProviderID:               "openai",
+			ModelID:                  "shared-model",
+			ReasoningEffort:          "medium",
+			RequestedReasoningEffort: "medium",
+		}
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, root string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			res, err := baseFactory(ctx, sel, specs, profile, root, mode)
+			if err != nil {
+				return res, err
+			}
+			// Simulate models.slots.plan / models.default alias effort when no
+			// explicit per-session effort override was provided.
+			if sel.ReasoningEffort == "" {
+				res.ReasoningEffort = "xhigh"
+				res.RequestedReasoningEffort = "xhigh"
+			}
+			return res, nil
+		}
+	})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	srv := httptest.NewServer(server.NewHTTPHandler(svc))
+	defer srv.Close()
+
+	// Explicit model override with no effort override (e.g. plan slot supplies xhigh).
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModePlan, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	grpcSnap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession: %v", err)
+	}
+	rm := grpcSnap.GetSession().GetResolvedModel()
+	if rm.GetReasoningEffort() != "xhigh" || rm.GetRequestedReasoningEffort() != "xhigh" {
+		t.Fatalf("gRPC effective/requested effort = (%q,%q), want (xhigh,xhigh)", rm.GetReasoningEffort(), rm.GetRequestedReasoningEffort())
+	}
+	if rm.GetOverrideProviderId() != "openai" || rm.GetOverrideModelId() != "gpt-5-mini" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("gRPC overrides = (%q,%q,%q), want (openai,gpt-5-mini,\"\")",
+			rm.GetOverrideProviderId(), rm.GetOverrideModelId(), rm.GetOverrideReasoningEffort())
+	}
+
+	httpResp, err := http.Get(srv.URL + "/v1/sessions/" + string(sess.ID))
+	if err != nil {
+		t.Fatalf("HTTP GetSession: %v", err)
+	}
+	defer httpResp.Body.Close()
+	var httpOut map[string]any
+	if err := json.NewDecoder(httpResp.Body).Decode(&httpOut); err != nil {
+		t.Fatalf("decode HTTP GetSession: %v", err)
+	}
+	httpRM, _ := httpOut["resolved_model"].(map[string]any)
+	if httpRM["reasoning_effort"] != "xhigh" || httpRM["requested_reasoning_effort"] != "xhigh" {
+		t.Fatalf("HTTP effective/requested effort = %v, want xhigh/xhigh", httpRM)
+	}
+	if httpRM["override_provider_id"] != "openai" || httpRM["override_model_id"] != "gpt-5-mini" {
+		t.Fatalf("HTTP model overrides = %v, want openai/gpt-5-mini", httpRM)
+	}
+	if _, has := httpRM["override_reasoning_effort"]; has {
+		t.Fatalf("HTTP resolved_model should omit empty override_reasoning_effort: %v", httpRM)
+	}
+}

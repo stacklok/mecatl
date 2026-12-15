@@ -2646,16 +2646,19 @@ type ResolvedModel struct {
 	RequestedReasoningEffort string `protobuf:"bytes,5,opt,name=requested_reasoning_effort,json=requestedReasoningEffort,proto3" json:"requested_reasoning_effort,omitempty"`
 	// override_provider_id is the session's explicit stored provider override, or
 	// "" when the session inherits the server's configured default provider.
-	// Additive (feature session_model_reset).
+	// Agent-bound sessions leave all override_* fields empty because the agent
+	// definition owns their model and effort. Additive (feature
+	// session_model_reset).
 	OverrideProviderId string `protobuf:"bytes,6,opt,name=override_provider_id,json=overrideProviderId,proto3" json:"override_provider_id,omitempty"`
 	// override_model_id is the session's explicit stored model override, or ""
-	// when the session inherits the server's configured default model. Additive
-	// (feature session_model_reset).
+	// when the session inherits the server's configured default model (or is
+	// agent-bound). Additive (feature session_model_reset).
 	OverrideModelId string `protobuf:"bytes,7,opt,name=override_model_id,json=overrideModelId,proto3" json:"override_model_id,omitempty"`
 	// override_reasoning_effort is the session's explicit stored reasoning-effort
 	// override ("auto" or a tier), or "" when effort is inherited from server,
 	// alias, or slot configuration (such as models.default, models.slots.plan, or
-	// --reasoning-effort). Additive (feature session_model_reset).
+	// --reasoning-effort), or when the session is agent-bound. Additive (feature
+	// session_model_reset).
 	OverrideReasoningEffort string `protobuf:"bytes,8,opt,name=override_reasoning_effort,json=overrideReasoningEffort,proto3" json:"override_reasoning_effort,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache

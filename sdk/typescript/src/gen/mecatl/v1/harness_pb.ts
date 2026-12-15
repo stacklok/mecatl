@@ -1133,7 +1133,9 @@ export type ResolvedModel = Message<"mecatl.v1.ResolvedModel"> & {
   /**
    * override_provider_id is the session's explicit stored provider override, or
    * "" when the session inherits the server's configured default provider.
-   * Additive (feature session_model_reset).
+   * Agent-bound sessions leave all override_* fields empty because the agent
+   * definition owns their model and effort. Additive (feature
+   * session_model_reset).
    *
    * @generated from field: string override_provider_id = 6;
    */
@@ -1141,8 +1143,8 @@ export type ResolvedModel = Message<"mecatl.v1.ResolvedModel"> & {
 
   /**
    * override_model_id is the session's explicit stored model override, or ""
-   * when the session inherits the server's configured default model. Additive
-   * (feature session_model_reset).
+   * when the session inherits the server's configured default model (or is
+   * agent-bound). Additive (feature session_model_reset).
    *
    * @generated from field: string override_model_id = 7;
    */
@@ -1152,7 +1154,8 @@ export type ResolvedModel = Message<"mecatl.v1.ResolvedModel"> & {
    * override_reasoning_effort is the session's explicit stored reasoning-effort
    * override ("auto" or a tier), or "" when effort is inherited from server,
    * alias, or slot configuration (such as models.default, models.slots.plan, or
-   * --reasoning-effort). Additive (feature session_model_reset).
+   * --reasoning-effort), or when the session is agent-bound. Additive (feature
+   * session_model_reset).
    *
    * @generated from field: string override_reasoning_effort = 8;
    */

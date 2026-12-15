@@ -156,9 +156,27 @@ describe("session projections", () => {
 
     const untitled = create(SessionSchema, {
       mode: SessionMode.Default,
+      resolvedModel: {
+        contextWindow: 128_000n,
+        modelId: "model",
+        providerId: "provider",
+        reasoningEffort: "medium",
+        requestedReasoningEffort: "medium",
+      },
       sessionId: "untitled",
     });
-    expect(projectSessionSnapshot(untitled, "untitled")?.title).toBeUndefined();
+    const untitledSnap = projectSessionSnapshot(untitled, "untitled");
+    expect(untitledSnap?.title).toBeUndefined();
+    expect(untitledSnap?.resolvedModel).toEqual({
+      contextWindow: 128_000n,
+      modelId: "model",
+      providerId: "provider",
+      reasoningEffort: "medium",
+      requestedReasoningEffort: "medium",
+    });
+    expect(untitledSnap?.resolvedModel).not.toHaveProperty("overrideProviderId");
+    expect(untitledSnap?.resolvedModel).not.toHaveProperty("overrideModelId");
+    expect(untitledSnap?.resolvedModel).not.toHaveProperty("overrideReasoningEffort");
   });
 
   it("transcript omits provider-private replay state and detaches public data", () => {

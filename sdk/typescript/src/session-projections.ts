@@ -57,18 +57,20 @@ export interface SessionResolvedModel {
   readonly requestedReasoningEffort?: string;
   /**
    * The session's explicit stored provider override; absent when inheriting the
-   * server's configured default provider. Reported under `session_model_reset`.
+   * server's configured default provider or for agent-bound sessions. Reported
+   * under `session_model_reset`.
    */
   readonly overrideProviderId?: string;
   /**
    * The session's explicit stored model override; absent when inheriting the
-   * server's configured default model. Reported under `session_model_reset`.
+   * server's configured default model or for agent-bound sessions. Reported
+   * under `session_model_reset`.
    */
   readonly overrideModelId?: string;
   /**
    * The session's explicit stored reasoning-effort override (`"auto"` or a tier);
-   * absent when effort is inherited from server, alias, or slot configuration.
-   * Reported under `session_model_reset`.
+   * absent when effort is inherited from server, alias, or slot configuration or
+   * for agent-bound sessions. Reported under `session_model_reset`.
    */
   readonly overrideReasoningEffort?: string;
 }
