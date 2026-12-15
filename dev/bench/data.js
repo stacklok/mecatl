@@ -514644,6 +514644,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797347951039,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aab69d439209c6bea6342b414b559132d5864293",
+          "message": "feat(tui,server): allow resetting session/saved model and reasoning effort to server defaults (#3218)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:40:58+01:00",
+          "tree_id": "4d34c7598fe62914b03265921846e959ce21f511",
+          "url": "https://github.com/stacklok/mecatl/commit/aab69d439209c6bea6342b414b559132d5864293"
+        },
+        "date": 1797350011053,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -669038,6 +669077,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797350006350,
+  "lastUpdate": 1797350011874,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
