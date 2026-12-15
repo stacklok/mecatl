@@ -460390,6 +460390,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797330052403,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1f297e5d55afad0d7da276591229a1e76f236b3",
+          "message": "refactor(identitybroker): move the identity broker into its own module (#3201)\n\nCo-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T10:26:49Z",
+          "tree_id": "b84ed0b404ba034d323c9aeabcdfa0c0346354eb",
+          "url": "https://github.com/stacklok/mecatl/commit/c1f297e5d55afad0d7da276591229a1e76f236b3"
+        },
+        "date": 1797331198612,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -663383,6 +663417,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797331194927,
+  "lastUpdate": 1797331199525,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
