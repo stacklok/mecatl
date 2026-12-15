@@ -225,26 +225,3 @@ func isAgentID(s string) bool {
 	}
 	return true
 }
-
-// CheckRegistration reports whether reg has the form of a registration's
-// answer: its agent is an agent instance's SPIFFE ID,
-// spiffe://<trust domain>/agent/<ag_ identifier>, and its credential's sub
-// names that agent. It reads the credential without verifying it: the broker
-// that issued it verifies it on use. A caller that holds an earlier
-// registration of the same incarnation also checks that reg names the same
-// agent, since the ID carries nothing a caller could predict.
-func CheckRegistration(reg Registration) error {
-	rest, scheme := strings.CutPrefix(reg.Agent.Subject, "spiffe://")
-	trustDomain, agentID, cut := strings.Cut(rest, agentPath+"/")
-	if !scheme || !cut || ValidateTrustDomain(trustDomain) != nil || !isAgentID(agentID) {
-		return fmt.Errorf("the agent %q is not an agent instance's SPIFFE ID", reg.Agent.Subject)
-	}
-	var claims jwt.RegisteredClaims
-	if _, _, err := jwt.NewParser().ParseUnverified(reg.Credential.Value(), &claims); err != nil {
-		return errors.New("the credential is not a JWT")
-	}
-	if claims.Subject != reg.Agent.Subject {
-		return errors.New("the credential names another agent")
-	}
-	return nil
-}

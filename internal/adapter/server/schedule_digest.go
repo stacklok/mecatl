@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/identitybroker"
+	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
 )
 
 // A schedule's digest covers the stored fields that decide what its runs do

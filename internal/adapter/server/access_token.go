@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/stacklok/mecatl/identitybroker"
+	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
 )
 
 // The user's AS-1 access token reaches the identity broker once, when a user
