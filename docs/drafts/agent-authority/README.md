@@ -2,13 +2,13 @@
 
 ## Current implementation
 
-Mecatl's embedded [identity broker](../../../internal/identitybroker/boundary.go) combines three responsibilities:
+Mecatl's embedded [identity broker](../../../identitybroker/boundary.go) combines three responsibilities:
 
 | Responsibility | What the broker does today |
 |---|---|
-| [Agent registration and credentials](../../../internal/identitybroker/agents.go) | Registers an agent instance in an open session, checks its root or parent registration, and issues a signed credential. |
+| [Agent registration and credentials](../../../identitybroker/agents.go) | Registers an agent instance in an open session, checks its root or parent registration, and issues a signed credential. |
 | Session and grant management | Binds the session to a workload and owner, holds the user's OAuth grant, and stops accepting the session's agent credentials when the session closes. |
-| [MCP call authorization](../../../internal/identitybroker/authorize.go) | Checks the session, agent credential and gateway route, obtains a gateway access token through OAuth exchange, records the decision and returns the token to the MCP client. |
+| [MCP call authorization](../../../identitybroker/authorize.go) | Checks the session, agent credential and gateway route, obtains a gateway access token through OAuth exchange, records the decision and returns the token to the MCP client. |
 
 The broker ties agent identity to Mecatl's execution model. `RegisterAgent` requires an open session, and `VerifyCredential` checks the credential against that session. This prevents an agent from using its credential in another session, but it also requires other runtimes to adopt Mecatl's session model just to register agents and verify their credentials.
 

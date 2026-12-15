@@ -45,14 +45,14 @@ These walkthroughs support extracting the broker. They do not establish a second
 
 ## First milestone: preserve behavior
 
-Run the [broker conformance suite](../../../internal/identitybroker/sessions_test.go) against both the embedded and extracted broker. Keep the [authorization integration tests](../../../internal/identitybroker/authorize_integration_test.go) at the host boundary, including refusal, replay and credential handling. Preserve these distinctions:
+Run the [broker conformance suite](../../../identitybroker/sessions_test.go) against both the embedded and extracted broker. Keep the [authorization integration tests](../../../internal/identitybrokerintegration/authorize_integration_test.go) at the host boundary, including refusal, replay and credential handling. Preserve these distinctions:
 
-- Alice owns sessions A and B. The authorization server can verify that A's actor credential belongs to Alice. The broker must still refuse it for a call in B. Closing and reopening A must not revive the old credential. See [owner credential cases](../../../internal/identitybroker/conformance/ownercredentials.go).
+- Alice owns sessions A and B. The authorization server can verify that A's actor credential belongs to Alice. The broker must still refuse it for a call in B. Closing and reopening A must not revive the old credential. See [owner credential cases](../../../identitybroker/conformance/ownercredentials.go).
 - Closing a session must synchronously revoke its session-scoped delegated handle at PAS (RFC 7009) even while the workload assignment remains active and the instance credential is unexpired. Both the broker and PAS must refuse issuance on the closed session even if the Authority still verifies the assignment. (Live `AS -> Broker` actor callbacks apply only to external AS-1 / `id-jag` flows where another caller initiates exchange.)
 - Keep fixture success and production refusal distinct, and close the current embedded-broker shortcuts before production extraction:
-  - Replace unverified workload authentication, ephemeral keys and in-memory state ([boundary.go](../../../internal/identitybroker/boundary.go), [identitybroker.go](../../../internal/app/identitybroker.go)).
-  - Replace the process-wide actor identity with per-instance subjects and enforce immutable definition pinning across re-registrations ([agents.go](../../../internal/identitybroker/agents.go)).
-  - Wire definition loading, full call-authorization checks (run, owner, tool route and registered limits) and operation-bound gateway tokens ([authorize.go](../../../internal/identitybroker/authorize.go)), and decouple instance registrations from the session store ([sessions.go](../../../internal/identitybroker/sessions.go)) while ensuring a session closing mid-registration still prevents child use.
+  - Replace unverified workload authentication, ephemeral keys and in-memory state ([boundary.go](../../../identitybroker/boundary.go), [identitybroker.go](../../../internal/app/identitybroker.go)).
+  - Replace the process-wide actor identity with per-instance subjects and enforce immutable definition pinning across re-registrations ([agents.go](../../../identitybroker/agents.go)).
+  - Wire definition loading, full call-authorization checks (run, owner, tool route and registered limits) and operation-bound gateway tokens ([authorize.go](../../../identitybroker/authorize.go)), and decouple instance registrations from the session store ([sessions.go](../../../identitybroker/sessions.go)) while ensuring a session closing mid-registration still prevents child use.
 
 ## Second milestone: demonstrate runtime independence
 
@@ -92,6 +92,6 @@ The Platform Authorization Server ([SEP PR #8118](https://github.com/stacklok/st
 - PAS clamps `V`'s expiry to the earliest authoritative evidence deadline and emits both `AgentPrincipal` and verified companion `instance_id` in `act`, plus single-call `authorization_details`.
 - PAS's Directory outage fallback (serving last-loaded human connector config) is strictly isolated from all agent status lookups, which remain bounded by Directory's `verified_at` and fail closed once stale.
 
-Require the [sibling dispatch case](deployments/acceptance.md#instance-isolation) to pass before claiming gateway isolation. The [broker's verified actor](../../../internal/identitybroker/agents.go) currently derives `ActorID` from the broker-wide agent ID, not the credential's instance subject. A shared actor value alone cannot distinguish the siblings.
+Require the [sibling dispatch case](deployments/acceptance.md#instance-isolation) to pass before claiming gateway isolation. The [broker's verified actor](../../../identitybroker/agents.go) currently derives `ActorID` from the broker-wide agent ID, not the credential's instance subject. A shared actor value alone cannot distinguish the siblings.
 
 Share issuer metadata, not blanket trust. Accepting an issuer for exchange-client authentication must not authorize it to name agents or issue incoming workload grants. Hosted Claude tests this boundary: the receiving server can validate Anthropic's grant against Directory without creating a Mecatl session, calling Agent Authority or issuing a second grant.
