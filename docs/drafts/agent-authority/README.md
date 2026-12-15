@@ -14,45 +14,45 @@ The broker ties agent identity to Mecatl's execution model. `RegisterAgent` requ
 
 ## Proposed architecture
 
-Separate agent representation, definition verification and registration of tool limits from the broker's session model into an **Agent Authority** sitting next to the platform's central OAuth authorization server. The goal is to make agent representation and tool limits independent of three deployment choices: which runtime executes the agent, where its definition is stored and which system issues its workload credentials.
+Separate agent representation, `AgentDef` admission and registered tool limits from the broker's session model into an **Agent Authority**. In SEP, this supplies the runtime `AgentDef` and `AgentInstance` layer on top of Directory's `AgentPrincipal` model ([SEP PR #8088](https://github.com/stacklok/stacklok-enterprise-platform/pull/8088)) and the Platform Authorization Server ([SEP PR #8118](https://github.com/stacklok/stacklok-enterprise-platform/pull/8118)). In standalone Mecatl OSS, the exact same Go module embeds inside the broker with no SEP dependency.
 
 ```mermaid
 flowchart TD
     M[Mecatl harness] --> B[Mecatl broker]
     subgraph Platform[Platform authorization]
-        O[Central OAuth authorization server]
+        O[Platform Authorization Server]
         I[Agent Authority]
-        O -->|Check representation and tool limits at exchange| I
     end
-    B -->|Register agent instance| I
-    B -->|Exchange user grant and agent credential| O
+    B -->|Register instance and get signed status| I
+    B -->|Exchange session handle and signed status for per-call token| O
     S[Independent sandbox] -->|Present a platform credential| G[Trusted gateway]
     G -->|Get current assignment and registered limits| I
     H[Hosted agent platform] -->|Signed Workload Authorization Grant - WAG| A[Receiving OAuth authorization server]
-    A -.->|Resolve enrolled principal| E[Organizational directory]
-    A -->|Access token for the workload| H
-    I -.->|Read org bindings and status| E
-    I -.->|Load a definition when required| D[Definition source adapter: filesystem, directory or registry]
+    A -.->|Resolve enrolled principal| E[SEP Directory or org directory]
+    I -.->|Read AgentPrincipal bindings and status| E
+    I -.->|Load approved AgentDef when required| D[Definition source: filesystem, Directory or registry]
 ```
 
-Milestone 1 separates these checks behind Go interfaces embedded inside the Mecatl broker first. SEP later consumes the same Go module as a [separate service](service.md) alongside the central authorization server. The Authority matches authenticated workloads to approved assignments and records maximum MCP tool permissions at registration. The authorization server uses those facts when deciding whether to issue a grant, while standalone Mecatl embeds the Authority in the broker. The Authority is not a general-purpose IdP or OAuth issuer and does not replace an organizational directory.
+In SEP, Directory owns organizational `AgentPrincipal`s, connector and model grants, budgets and suspension; the Platform Authorization Server (PAS) owns user sign-in, upstream credentials, delegated grants and direct single-AS issuance of per-call gateway tokens (no ID-JAG to itself). The Agent Authority owns what neither Directory nor PAS owns: admitting and pinning `AgentDef` revisions, verifying workload-to-instance representation and retiring instances across runtimes. The Authority is not an IdP or OAuth issuer and does not replace Directory.
 
-- **Mecatl:** The broker obtains verified assignments and registered limits from the Authority (embedded in standalone deployments), while retaining session and parent checks, run restrictions, user grants, per-call authorization, revocation and audit.
+Milestone 1 embeds the Authority as a Go module inside Mecatl's extracted broker. When SEP needs shared cross-runtime state, the design puts the hosting options on the table—running the same module inside Enterprise Manager alongside Directory or as a [dedicated service](service.md) (see [hosting options](broker-extraction.md#hosting-options)).
+
+- **Mecatl:** The broker obtains verified assignments and registered limits from the Authority (embedded in standalone deployments), while retaining session and parent checks, run restrictions, its session-scoped delegated handle, per-call authorization, revocation and audit.
 - **Independent sandbox:** A trusted gateway verifies the platform credential and checks the workload's current assignment and tool ceiling through the Authority. This path requires no Mecatl session and cannot substitute for a required broker check.
-- **Hosted agent (boundary case):** The receiving OAuth server verifies the grant and resolves `(issuer, subject)` against the organizational directory or local enrollment. No Agent Authority lookup or Mecatl session is required unless a policy demands definition admission or workload representation.
+- **Hosted agent (boundary case):** The receiving OAuth server verifies the grant and resolves `(issuer, subject)` against Directory or local enrollment. No Agent Authority lookup or Mecatl session is required unless a policy demands definition admission or workload representation.
 
 ## Benefits
 
 **SEP:**
-- Keeps definition parsing, provenance checks and workload-assignment state out of the central authorization server while Directory stays the source of truth for organizational principals and suspension.
-- Fills the per-instance gap Directory does not own: durable registrations, pinned definition revisions, registered MCP tool ceilings and cross-replica retirement across Atrium and non-Mecatl runtimes without imposing Mecatl sessions.
+- Keeps `AgentDef` parsing, provenance checks and workload-assignment state out of the Platform Authorization Server (with zero synchronous callbacks on exchange) while Directory stays the source of truth for `AgentPrincipal`s, grants, budgets and suspension.
+- Fills the per-instance gap Directory does not own: durable instance registrations, pinned `AgentDef` revisions, registered MCP tool ceilings and cross-replica retirement across Atrium and non-Mecatl runtimes without imposing Mecatl sessions.
 
 **External issuers (SPIRE, Substrate, Anthropic WAG, AgentCore):**
 - Reuses existing workload credentials (such as SPIRE JWT-SVIDs and Substrate actor JWTs) directly or through a trusted verifier without forwarding credentials or introducing another issuer, adding shared retirement and registered MCP ceilings.
-- Stays off the path where an OAuth server and directory already suffice (such as Anthropic WAG), and never strengthens weak evidence: it cannot supply execution attribution, proof of key possession or missing agent claims (as with inline Claude agents or shared-client AgentCore tokens).
+- Stays off the path where an OAuth server and Directory already suffice (such as Anthropic WAG and AgentCore with exclusive OAuth clients), and never strengthens weak evidence: it cannot supply execution attribution, proof of key possession or missing agent claims.
 
 **Mecatl (standalone OSS and Atrium):**
-- Separates workload representation, definition admission and registered MCP tool ceilings from session, parent and user-grant state, keeping the broker smaller as it is extracted from `mecak8s`.
+- Separates workload representation, `AgentDef` admission and registered MCP tool ceilings from session, parent and delegated-handle state, keeping the broker smaller as it is extracted from `mecak8s`.
 - Embeds in standalone Mecatl with local assignments and an approved filesystem root (no SEP dependency or extra service), while Atrium uses the same Go module with Directory or registry definitions without changing broker logic.
 
 **Standalone service (without SEP):**
