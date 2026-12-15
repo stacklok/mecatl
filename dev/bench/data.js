@@ -464328,6 +464328,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797347946212,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aab69d439209c6bea6342b414b559132d5864293",
+          "message": "feat(tui,server): allow resetting session/saved model and reasoning effort to server defaults (#3218)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:40:58+01:00",
+          "tree_id": "4d34c7598fe62914b03265921846e959ce21f511",
+          "url": "https://github.com/stacklok/mecatl/commit/aab69d439209c6bea6342b414b559132d5864293"
+        },
+        "date": 1797350005530,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -669004,6 +669038,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797350000754,
+  "lastUpdate": 1797350006350,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
