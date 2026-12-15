@@ -508689,6 +508689,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797318604463,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "280093410+toolhive-release-app[bot]@users.noreply.github.com",
+            "name": "toolhive-release-app[bot]",
+            "username": "toolhive-release-app[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfd5247ec5742b245f9412e5e323ffa731a30646",
+          "message": "Release v0.0.59 (#3265)\n\nCo-authored-by: toolhive-release-app[bot] <280093410+toolhive-release-app[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T09:16:08+01:00",
+          "tree_id": "8c8edbc4e02016d8a6185aa0abf14f24ffcb74c8",
+          "url": "https://github.com/stacklok/mecatl/commit/bfd5247ec5742b245f9412e5e323ffa731a30646"
+        },
+        "date": 1797323346505,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13177,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12886.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -661373,6 +661412,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797323340218,
+  "lastUpdate": 1797323347514,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
