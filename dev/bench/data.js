@@ -517026,6 +517026,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797358321742,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d3735c092cfa0cb9c3041c965a79c925b0edc19e",
+          "message": "feat(kernel): add live model streaming, decoupled runs, and session subscriptions (#3262) (#3278)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-15T12:30:59-08:00",
+          "tree_id": "1edf13b2df16359f86ab58eeb31db417c0e6c299",
+          "url": "https://github.com/stacklok/mecatl/commit/d3735c092cfa0cb9c3041c965a79c925b0edc19e"
+        },
+        "date": 1797367503528,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12906,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -672104,6 +672143,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797367499462,
+  "lastUpdate": 1797367504727,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
