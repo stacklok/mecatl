@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
-    "@hono/zod-openapi": "1.6.3",
+    "@hono/zod-openapi": "1.6.4",
     "@stacklok-oss/mecatl-sdk": "file:../../sdk/typescript",
     "hono": "5.0.1",
     "openid-client": "6.9.1",
@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@mecatl-studio/contracts": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
