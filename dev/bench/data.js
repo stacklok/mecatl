@@ -466118,6 +466118,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797356858422,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "28c7df7e253c0adeefbde3c22b38eeee43d2be35",
+          "message": "fix(effort): preserve non-in-place /models effort and close offline test gaps (#3182) (#3281)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T18:59:11+01:00",
+          "tree_id": "36c9732f200d2f5a1617b8080b621b9090f4b2c9",
+          "url": "https://github.com/stacklok/mecatl/commit/28c7df7e253c0adeefbde3c22b38eeee43d2be35"
+        },
+        "date": 1797358316298,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -671559,6 +671593,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797358309794,
+  "lastUpdate": 1797358317374,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
