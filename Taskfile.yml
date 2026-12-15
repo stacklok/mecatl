@@ -53,6 +53,7 @@ vars:
     - engine
     - agentdef
     - internal/adaptersupport
+    - contracts
     - identitybroker
     - contracts/gen/go/mecatl/driver
     - adapters
@@ -123,6 +124,7 @@ tasks:
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
       - cd internal/adaptersupport && go build ./...
+      - cd contracts && go build ./...
       # The identity broker is its own module so the session server and outside
       # hosts can embed it without the root module.
       - cd identitybroker && go build ./...
@@ -1369,6 +1371,7 @@ tasks:
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1415,6 +1418,9 @@ tasks:
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # contracts/ is the published module of the generated Harness API code; its own
+      # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
+      - cmd: set -o pipefail; cd contracts && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
       - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.

@@ -23,7 +23,7 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ORDER = (
-    "agentdef", "identitybroker", "engine", "contracts/gen/go/mecatl/driver",
+    "agentdef", "identitybroker", "engine", "contracts", "contracts/gen/go/mecatl/driver",
     "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
@@ -35,6 +35,7 @@ IMPORTS = {
     "agentdef": ("",),
     "identitybroker": ("", "/adapter/as1server", "/adapter/brokerconfig"),
     "engine": ("/agent",),
+    "contracts": ("/sessionaffinity", "/gen/go/mecatl/v1"),
     "contracts/gen/go/mecatl/driver": ("/v1",),
     "provider/ssefilter": ("",),
     "internal/adaptersupport": ("/filewatch", "/soulbody"),

@@ -1024,6 +1024,7 @@ jobs:
       - name: go build (public persistence modules)
         run: |
           (cd internal/adaptersupport && go build ./...)
+          (cd contracts && go build ./...)
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
 
@@ -1456,6 +1457,7 @@ jobs:
       - name: golangci-lint (public persistence modules)
         run: |
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+          (cd contracts && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
 
@@ -1780,6 +1782,14 @@ jobs:
           cd agentdef && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
+      # The published module of the generated Harness API code: outside clients get
+      # its own grpc/protobuf/x/net pins, not the versions the root's graph selects.
+      - name: govulncheck (contracts module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd contracts && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # The identity broker carries toolhive/pkg/authserver, so it inherits the
       # root's go-jose/v3 allowlist with the same expiry.
       - name: govulncheck (identity broker module — allowlisted gate)

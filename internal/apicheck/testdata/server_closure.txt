@@ -7,8 +7,8 @@ repo     internal/mcpapi  # leaf, stdlib only; moves into the module at the cut 
 repo     internal/mcpbroker
 repo     internal/sessionretention
 repo     internal/syscaller
-contract contracts/gen/go/mecatl/v1  # #3190
-contract contracts/sessionaffinity  # #3190
+contract contracts/gen/go/mecatl/v1  # #3190: served by the contracts module
+contract contracts/sessionaffinity  # #3190: served by the contracts module
 module   buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go
 module   github.com/asaskevich/govalidator
 module   github.com/cespare/xxhash/v2

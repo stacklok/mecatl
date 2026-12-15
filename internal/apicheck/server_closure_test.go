@@ -38,7 +38,14 @@ const (
 	serverClosurePackage = "github.com/stacklok/mecatl/internal/adapter/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
-	serverClosureFile    = "testdata/server_closure.txt"
+	// The contracts module holds the generated Harness API code, the session-affinity
+	// contract and two operator protocols (execution/v1, executor/v1) that are not
+	// client contracts. The server requires it, like the engine and the identity
+	// broker, and its packages stay listed one by one, so the server cannot start
+	// importing an operator protocol unnoticed. Used by the module rows of
+	// TestClassifyClosurePackage.
+	serverClosureContracts = "github.com/stacklok/mecatl/contracts"
+	serverClosureFile      = "testdata/server_closure.txt"
 )
 
 // closure entry kinds.
@@ -346,6 +353,11 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
 		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		// The contracts module (#3190): its packages are listed as contract entries too.
+		{serverClosureContracts, serverClosureContracts + "/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
+		{serverClosureContracts, serverClosureContracts + "/gen/go/mecatl/v1", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/v1"}, true},
+		// An operator protocol of the same module is a new, failing entry unless listed.
+		{serverClosureContracts, serverClosureContracts + "/gen/go/mecatl/execution/v1", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/execution/v1"}, true},
 		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: "adapters/x"}, true},
 		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: "provider/openai"}, true},
 		{serverClosureRoot + "/identitybroker", serverClosureRoot + "/identitybroker/contract", closureEntry{kind: kindRepo, name: "identitybroker/contract"}, true},

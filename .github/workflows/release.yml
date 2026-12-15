@@ -169,6 +169,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum
@@ -347,6 +348,7 @@ jobs:
           cache-dependency-path: |
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum
@@ -625,6 +627,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum
@@ -755,6 +758,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum
@@ -925,6 +929,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum
@@ -1826,6 +1831,7 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
             identitybroker/go.sum

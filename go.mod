@@ -41,6 +41,7 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/stacklok/mecatl/adapters v0.2.3
 	github.com/stacklok/mecatl/authn/oidc v0.4.0
+	github.com/stacklok/mecatl/contracts v0.0.0
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/identitybroker v0.1.0
@@ -322,6 +323,8 @@ require (
 )
 
 replace github.com/stacklok/mecatl/adapters => ./adapters
+
+replace github.com/stacklok/mecatl/contracts => ./contracts
 
 replace github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver => ./contracts/gen/go/mecatl/driver
 

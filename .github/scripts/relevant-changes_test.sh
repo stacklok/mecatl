@@ -113,6 +113,8 @@ run "module publication: engine sums run" module_publication true engine/go.sum
 run "module publication: adapter manifest runs" module_publication true adapters/go.mod adapters/go.sum
 run "module publication: root and integration pins run" module_publication true go.mod integration/microvm/go.mod
 run "module publication: support and driver manifests run" module_publication true internal/adaptersupport/go.mod contracts/gen/go/mecatl/driver/go.mod
+run "module publication: contracts manifest runs" module_publication true contracts/go.mod
+run "module publication: contracts sums run" module_publication true contracts/go.sum
 run "module publication: check recipe and CI wiring run" module_publication true Taskfile.yml .github/workflows/ci.yml .github/scripts/check-module-publication.sh .github/scripts/relevant-changes.sh
 run "module publication: Go source alone skips" module_publication false engine/agent/loop.go adapters/jsonlstore/store.go
 run "module publication: docs and site skip" module_publication false docs/intro.md user-docs/building/extension-points/session-store.md website/src/index.tsx
@@ -135,7 +137,8 @@ run "microvm: unknown path fails closed to run" microvm true new-component/entry
 for path in execution/execution.go internal/adapter/kubernetes/types.go \
   internal/adapter/kubernetes/client/client.go internal/executor/client/runner.go \
   contracts/gen/go/mecatl/execution/v1/execution.pb.go \
-  contracts/gen/go/mecatl/executor/v1/executor.pb.go go.mod go.sum Taskfile.yml \
+  contracts/gen/go/mecatl/executor/v1/executor.pb.go contracts/go.mod contracts/go.sum \
+  go.mod go.sum Taskfile.yml \
   .github/workflows/ci.yml .github/scripts/execution-consumer.sh \
   .github/scripts/relevant-changes.sh; do
   run "execution shim: $path runs" execution_shim true "$path"
