@@ -23,7 +23,7 @@ func Example_usageAccounting() {
 	}
 	limits := codec.Limits{MaxBytes: 4096, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 16, MaxMapPairs: 16, MaxDepth: 16, MaxNodes: 512, MaxCollectionElements: 128}
 	policy := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16, SoftMaxRetainedRecords: 128, MaxRetainedRecords: 128, SoftMaxPayloadBytes: 32768, MaxPayloadBytes: 32768, SoftMaxDecodedWork: 1 << 24, MaxDecodedWork: 1 << 24}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	must(err)
 	sessionID := sessionid.NewSessionID()
 	config := session.Config{Policy: policy, InstanceID: 1} // Reused by this running writer.

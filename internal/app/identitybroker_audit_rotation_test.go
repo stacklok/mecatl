@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // auditFileLines returns the lines of the identity broker's audit file at

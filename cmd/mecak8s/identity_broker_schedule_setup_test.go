@@ -17,10 +17,10 @@ import (
 
 	mecatuiclient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // scheduleGrantLifetime is the most AS-1 grants a schedule in these tests.

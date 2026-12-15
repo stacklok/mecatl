@@ -16,8 +16,8 @@ import (
 
 	anthropicsdk "github.com/anthropics/anthropic-sdk-go/v2"
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	oai "github.com/openai/openai-go/v3"
-	openaichatoption "github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	openaichatoption "github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -76,8 +76,8 @@ func TestServerProviderRecovery_Scenario2_RetryAfterParsingAndSecrecy(t *testing
 				name string
 				llm  port.LLMProvider
 			}{
-				{"responses", openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"), openai.WithMaxRetries(0))},
-				{"chat", openaichat.New(openaichat.WithAPIKey("test"), openaichat.WithBaseURL(srv.URL+"/v1"), openaichat.WithRequestOption(openaichatoption.WithMaxRetries(0)))},
+				{"responses", openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"), openai.WithMaxRetries(0), openai.WithRequestOption(openaichatoption.WithUnsafeAllowHTTP()))},
+				{"chat", openaichat.New(openaichat.WithAPIKey("test"), openaichat.WithBaseURL(srv.URL+"/v1"), openaichat.WithRequestOption(openaichatoption.WithMaxRetries(0), openaichatoption.WithUnsafeAllowHTTP()))},
 				{"anthropic", anthropic.New(anthropic.WithAPIKey("test"), anthropic.WithBaseURL(srv.URL+"/v1"), anthropic.WithRequestOption(anthropicoption.WithMaxRetries(0)))},
 			}
 			for _, provider := range providers {
@@ -298,8 +298,8 @@ func testRecoveryStandaloneDefaults(t *testing.T) {
 		name string
 		llm  port.LLMProvider
 	}{
-		{"responses", openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"))},
-		{"chat", openaichat.New(openaichat.WithAPIKey("test"), openaichat.WithBaseURL(srv.URL+"/v1"))},
+		{"responses", openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"), openai.WithRequestOption(openaichatoption.WithUnsafeAllowHTTP()))},
+		{"chat", openaichat.New(openaichat.WithAPIKey("test"), openaichat.WithBaseURL(srv.URL+"/v1"), openaichat.WithRequestOption(openaichatoption.WithUnsafeAllowHTTP()))},
 		{"anthropic", anthropic.New(anthropic.WithAPIKey("test"), anthropic.WithBaseURL(srv.URL))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -38,7 +38,7 @@ func reconstructHistorySession(t testing.TB, read func(context.Context, resource
 	t.Helper()
 	// Materialize only the intended accepted prefix in isolated test storage;
 	// public Load always pins that storage's actual head.
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	request := history.ReadRequest{Through: endpoint, MaxCommits: 1}
 	for {
@@ -74,7 +74,7 @@ func assertHistoryHead(t testing.TB, h *history.History, want history.CommitRef)
 }
 
 func TestSessionRealHistoryLifecycleAndReplay(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	readOnly := newLifecycleHistory(t, readOnlyHistoryBackend{Backend: backend, t: t})
 	s := boundSession(t, h, sessionPolicy())
@@ -125,7 +125,7 @@ func TestSessionRealHistoryLifecycleAndReplay(t *testing.T) {
 }
 
 func TestSessionRealHistoryCompetingStarts(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -140,8 +140,8 @@ func TestSessionRealHistoryCompetingStarts(t *testing.T) {
 	batchInput(t, second, otherRun, []byte("second"))
 	before := other.Snapshot()
 	accepted := submitBatch(t, s, first)
-	if ref, err := other.SubmitCommit(context.Background(), second); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) {
-		t.Fatalf("competing start: %v, %v", ref, err)
+	if res, err := other.SubmitCommit(context.Background(), second); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != accepted || !res.ReloadRequired || !errors.Is(err, session.ErrConflict) {
+		t.Fatalf("competing start: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(before, other.Snapshot()) {
 		t.Fatal("loser published")

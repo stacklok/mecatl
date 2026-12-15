@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -28,11 +27,11 @@ func brokerSwitchService(t *testing.T, store port.SessionStore, broker brokercon
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		OwnershipEnforced: true, MCPBroker: broker,
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("a broker session used the catalogue-less factory")
 			return SessionEngineResult{}, nil
 		},
-		SessionEngineWithTools: func(_ context.Context, sel ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, sel ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
 			*built = append(*built, sel)
 			turn := func() mockllm.Turn {
 				return mockllm.ChunksTurn(mockllm.TextChunk("ok"), mockllm.UsageChunk(session.Usage{InputTokens: 11, OutputTokens: 7}), port.Chunk{Kind: port.ChunkDone, Stop: session.StopEndTurn})

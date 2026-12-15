@@ -1150,259 +1150,6 @@
         "temperature": true,
         "tool_call": true
       },
-      "gpt-5": {
-        "attachment": true,
-        "canonical_model_id": "openai/gpt-5",
-        "cost": {
-          "cache_read": 0.125,
-          "input": 1.25,
-          "output": 10
-        },
-        "description": "Original GPT-5 workhorse for reasoning, coding, writing, and tool workflows",
-        "experimental": {
-          "modes": {
-            "fast": {
-              "cost": {
-                "cache_read": 0.25,
-                "input": 2.5,
-                "output": 20
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "priority"
-                }
-              }
-            },
-            "flex": {
-              "cost": {
-                "cache_read": 0.0625,
-                "input": 0.625,
-                "output": 5
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "flex"
-                }
-              }
-            }
-          }
-        },
-        "family": "gpt",
-        "id": "gpt-5",
-        "knowledge": "2024-09-30",
-        "last_updated": "2025-08-07",
-        "limit": {
-          "context": 400000,
-          "input": 272000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "GPT-5",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-08-07",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "gpt-5-mini": {
-        "attachment": true,
-        "cost": {
-          "cache_read": 0.025,
-          "input": 0.25,
-          "output": 2
-        },
-        "description": "Small GPT-5 for responsive agents, coding help, and everyday automation",
-        "experimental": {
-          "modes": {
-            "fast": {
-              "cost": {
-                "cache_read": 0.045,
-                "input": 0.45,
-                "output": 3.6
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "priority"
-                }
-              }
-            },
-            "flex": {
-              "cost": {
-                "cache_read": 0.0125,
-                "input": 0.125,
-                "output": 1
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "flex"
-                }
-              }
-            }
-          }
-        },
-        "family": "gpt-mini",
-        "id": "gpt-5-mini",
-        "knowledge": "2024-05-31",
-        "last_updated": "2025-08-07",
-        "limit": {
-          "context": 400000,
-          "input": 272000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "GPT-5 Mini",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-08-07",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "gpt-5-nano": {
-        "attachment": true,
-        "cost": {
-          "cache_read": 0.005,
-          "input": 0.05,
-          "output": 0.4
-        },
-        "description": "Tiny GPT-5 lane for routing, extraction, classification, and bulk jobs",
-        "experimental": {
-          "modes": {
-            "flex": {
-              "cost": {
-                "cache_read": 0.0025,
-                "input": 0.025,
-                "output": 0.2
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "flex"
-                }
-              }
-            }
-          }
-        },
-        "family": "gpt-nano",
-        "id": "gpt-5-nano",
-        "knowledge": "2024-05-31",
-        "last_updated": "2025-08-07",
-        "limit": {
-          "context": 400000,
-          "input": 272000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "GPT-5 Nano",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-08-07",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "gpt-5-pro": {
-        "attachment": true,
-        "cost": {
-          "input": 15,
-          "output": 120
-        },
-        "description": "Higher-accuracy GPT-5 tier for tough analysis, coding reviews, and planning",
-        "family": "gpt-pro",
-        "id": "gpt-5-pro",
-        "knowledge": "2024-09-30",
-        "last_updated": "2025-10-06",
-        "limit": {
-          "context": 400000,
-          "input": 272000,
-          "output": 272000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "GPT-5 Pro",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-10-06",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
       "gpt-5.1": {
         "attachment": true,
         "cost": {
@@ -2813,6 +2560,91 @@
         "temperature": true,
         "tool_call": true
       },
+      "gpt-6-luna-healthcare": {
+        "attachment": true,
+        "canonical_model_id": "openai/gpt-6-luna-healthcare",
+        "cost": {
+          "cache_read": 0.01,
+          "cache_write": 0.125,
+          "context_over_200k": {
+            "cache_read": 0.02,
+            "cache_write": 0.25,
+            "input": 0.2,
+            "output": 0.75
+          },
+          "input": 0.1,
+          "output": 0.5,
+          "tiers": [
+            {
+              "cache_read": 0.02,
+              "cache_write": 0.25,
+              "input": 0.2,
+              "output": 0.75,
+              "tier": {
+                "size": 272000,
+                "type": "context"
+              }
+            }
+          ]
+        },
+        "description": "GPT-6 Luna paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+        "experimental": {
+          "modes": {
+            "fast": {
+              "cost": {
+                "cache_read": 0.02,
+                "cache_write": 0.25,
+                "input": 0.2,
+                "output": 1
+              },
+              "provider": {
+                "body": {
+                  "service_tier": "priority"
+                }
+              }
+            }
+          }
+        },
+        "family": "gpt-luna",
+        "id": "gpt-6-luna-healthcare",
+        "knowledge": "2026-05-18",
+        "last_updated": "2026-12-11",
+        "limit": {
+          "context": 1050000,
+          "input": 922000,
+          "output": 128000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GPT-6 Luna Healthcare",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-11",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "gpt-6-sol": {
         "attachment": true,
         "canonical_model_id": "openai/gpt-6-sol",
@@ -3226,6 +3058,91 @@
         "temperature": true,
         "tool_call": true
       },
+      "gpt-6.1-terra-healthcare": {
+        "attachment": true,
+        "canonical_model_id": "openai/gpt-6.1-terra-healthcare",
+        "cost": {
+          "cache_read": 0.05,
+          "cache_write": 1.25,
+          "context_over_200k": {
+            "cache_read": 0.1,
+            "cache_write": 2.5,
+            "input": 2,
+            "output": 7.5
+          },
+          "input": 1,
+          "output": 5,
+          "tiers": [
+            {
+              "cache_read": 0.1,
+              "cache_write": 2.5,
+              "input": 2,
+              "output": 7.5,
+              "tier": {
+                "size": 272000,
+                "type": "context"
+              }
+            }
+          ]
+        },
+        "description": "GPT-6.1 Terra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+        "experimental": {
+          "modes": {
+            "fast": {
+              "cost": {
+                "cache_read": 0.1,
+                "cache_write": 2.5,
+                "input": 2,
+                "output": 10
+              },
+              "provider": {
+                "body": {
+                  "service_tier": "priority"
+                }
+              }
+            }
+          }
+        },
+        "family": "gpt-terra",
+        "id": "gpt-6.1-terra-healthcare",
+        "knowledge": "2026-06-01",
+        "last_updated": "2026-12-11",
+        "limit": {
+          "context": 1050000,
+          "input": 922000,
+          "output": 128000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GPT-6.1 Terra Healthcare",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-11",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "gpt-6.2-astra": {
         "attachment": true,
         "canonical_model_id": "openai/gpt-6.2-astra",
@@ -3594,6 +3511,178 @@
         "temperature": false,
         "tool_call": true
       },
+      "gpt-6.3-astra": {
+        "attachment": true,
+        "canonical_model_id": "openai/gpt-6.3-astra",
+        "cost": {
+          "cache_read": 0.4,
+          "cache_write": 10,
+          "context_over_200k": {
+            "cache_read": 0.8,
+            "cache_write": 20,
+            "input": 16,
+            "output": 60
+          },
+          "input": 8,
+          "input_audio": 8,
+          "output": 40,
+          "tiers": [
+            {
+              "cache_read": 0.8,
+              "cache_write": 20,
+              "input": 16,
+              "output": 60,
+              "tier": {
+                "size": 272000,
+                "type": "context"
+              }
+            }
+          ]
+        },
+        "description": "OpenAI's flagship reasoning model for complex coding, visual design, research and professional work, with native audio understanding.",
+        "experimental": {
+          "modes": {
+            "fast": {
+              "cost": {
+                "cache_read": 0.8,
+                "cache_write": 20,
+                "input": 16,
+                "input_audio": 16,
+                "output": 80
+              },
+              "provider": {
+                "body": {
+                  "service_tier": "priority"
+                }
+              }
+            }
+          }
+        },
+        "family": "gpt-astra",
+        "id": "gpt-6.3-astra",
+        "knowledge": "2026-05-18",
+        "last_updated": "2026-12-11",
+        "limit": {
+          "context": 1050000,
+          "input": 922000,
+          "output": 128000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "audio"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GPT-6.3 Astra",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-11",
+        "structured_output": true,
+        "temperature": false,
+        "tool_call": true
+      },
+      "gpt-6.3-astra-healthcare": {
+        "attachment": true,
+        "canonical_model_id": "openai/gpt-6.3-astra-healthcare",
+        "cost": {
+          "cache_read": 0.4,
+          "cache_write": 10,
+          "context_over_200k": {
+            "cache_read": 0.8,
+            "cache_write": 20,
+            "input": 16,
+            "output": 60
+          },
+          "input": 8,
+          "output": 40,
+          "tiers": [
+            {
+              "cache_read": 0.8,
+              "cache_write": 20,
+              "input": 16,
+              "output": 60,
+              "tier": {
+                "size": 272000,
+                "type": "context"
+              }
+            }
+          ]
+        },
+        "description": "GPT-6.3 Astra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+        "experimental": {
+          "modes": {
+            "fast": {
+              "cost": {
+                "cache_read": 0.8,
+                "cache_write": 20,
+                "input": 16,
+                "output": 80
+              },
+              "provider": {
+                "body": {
+                  "service_tier": "priority"
+                }
+              }
+            }
+          }
+        },
+        "family": "gpt-astra",
+        "id": "gpt-6.3-astra-healthcare",
+        "knowledge": "2026-05-18",
+        "last_updated": "2026-12-11",
+        "limit": {
+          "context": 1050000,
+          "input": 922000,
+          "output": 128000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "audio"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GPT-6.3 Astra Healthcare",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-11",
+        "structured_output": true,
+        "temperature": false,
+        "tool_call": true
+      },
       "gpt-daybreak-blue-latest": {
         "attachment": true,
         "canonical_model_id": "openai/gpt-5.6-sol",
@@ -3742,122 +3831,6 @@
         "temperature": false,
         "tool_call": false,
         "type": "image"
-      },
-      "o3": {
-        "attachment": true,
-        "cost": {
-          "cache_read": 0.5,
-          "input": 2,
-          "output": 8
-        },
-        "description": "Deliberate o-series reasoner for hard math, coding, and multi-step analysis",
-        "experimental": {
-          "modes": {
-            "fast": {
-              "cost": {
-                "cache_read": 0.875,
-                "input": 3.5,
-                "output": 14
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "priority"
-                }
-              }
-            },
-            "flex": {
-              "cost": {
-                "cache_read": 0.25,
-                "input": 1,
-                "output": 4
-              },
-              "provider": {
-                "body": {
-                  "service_tier": "flex"
-                }
-              }
-            }
-          }
-        },
-        "family": "o",
-        "id": "o3",
-        "knowledge": "2024-06",
-        "last_updated": "2025-04-16",
-        "limit": {
-          "context": 200000,
-          "output": 100000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image",
-            "pdf"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "o3",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-04-16",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "o3-pro": {
-        "attachment": true,
-        "cost": {
-          "input": 20,
-          "output": 80
-        },
-        "description": "High-effort o3 tier for difficult technical reasoning and careful answers",
-        "family": "o-pro",
-        "id": "o3-pro",
-        "knowledge": "2024-06",
-        "last_updated": "2025-06-10",
-        "limit": {
-          "context": 200000,
-          "output": 100000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "o3-pro",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "low",
-              "medium",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-06-10",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
       },
       "text-embedding-3-large": {
         "attachment": false,
@@ -4222,6 +4195,51 @@
         "temperature": true,
         "tool_call": true
       },
+      "amazon/ergo-1.0:tee": {
+        "attachment": false,
+        "canonical_model_id": "amazon/ergo-1.0",
+        "cost": {
+          "cache_read": 0.021356,
+          "input": 0.6375,
+          "output": 1.9875
+        },
+        "description": "Reasoning model for deliberate analysis, multi-step problem solving, and tool use",
+        "family": "ergo",
+        "id": "amazon/ergo-1.0:tee",
+        "knowledge": "2026-05",
+        "last_updated": "2026-12-01",
+        "limit": {
+          "context": 1048576,
+          "output": 131072
+        },
+        "modalities": {
+          "input": [
+            "text"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Amazon Ergo (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-01",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "amazon/nova-2-lite-v1": {
         "attachment": true,
         "canonical_model_id": "amazon/nova-2-lite-v1",
@@ -4323,41 +4341,6 @@
         "open_weights": false,
         "reasoning": false,
         "release_date": "2024-12-05",
-        "structured_output": false,
-        "temperature": true,
-        "tool_call": true
-      },
-      "amazon/nova-premier-v1": {
-        "attachment": true,
-        "canonical_model_id": "amazon/nova-premier",
-        "cost": {
-          "cache_read": 0.625,
-          "input": 2.5,
-          "output": 12.5
-        },
-        "description": "Flagship model for demanding analysis, coding, and production agent workflows",
-        "family": "nova-premier",
-        "id": "amazon/nova-premier-v1",
-        "knowledge": "2024-10",
-        "last_updated": "2025-04-30",
-        "limit": {
-          "context": 1000000,
-          "output": 32000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "Nova Premier 1.0",
-        "open_weights": false,
-        "reasoning": false,
-        "release_date": "2025-04-30",
-        "status": "deprecated",
         "structured_output": false,
         "temperature": true,
         "tool_call": true
@@ -5324,7 +5307,7 @@
         "last_updated": "2026-06-23",
         "limit": {
           "context": 262144,
-          "output": 256000
+          "output": 262144
         },
         "modalities": {
           "input": [
@@ -5372,7 +5355,7 @@
         "last_updated": "2026-02-14",
         "limit": {
           "context": 262144,
-          "input": 224000,
+          "input": 229376,
           "output": 131072
         },
         "modalities": {
@@ -5428,7 +5411,7 @@
         "last_updated": "2026-02-14",
         "limit": {
           "context": 262144,
-          "input": 224000,
+          "input": 229376,
           "output": 131072
         },
         "modalities": {
@@ -6077,7 +6060,7 @@
         "canonical_model_id": "deepseek/deepseek-v4-pro",
         "cost": {
           "cache_read": 0.2,
-          "input": 0.89,
+          "input": 0.888188,
           "output": 1.5069
         },
         "description": "Open MoE flagship with million-token context for coding and long agent runs",
@@ -6123,8 +6106,8 @@
         "canonical_model_id": "deepseek/deepseek-v4-pro-0813",
         "cost": {
           "cache_read": 0.3,
-          "input": 0.3,
-          "output": 4.4
+          "input": 0.55,
+          "output": 2
         },
         "description": "DeepSeek V4 Pro snapshot with million-token context and support for thinking and non-thinking modes",
         "family": "deepseek-pro",
@@ -6166,7 +6149,7 @@
         "canonical_model_id": "deepseek/deepseek-v4.1-flash",
         "cost": {
           "cache_read": 0.018,
-          "input": 0.0503,
+          "input": 0.05,
           "output": 0.48
         },
         "description": "Fast DeepSeek model for efficient chat, coding help, and agent loops",
@@ -6210,9 +6193,9 @@
         "attachment": true,
         "canonical_model_id": "deepseek/deepseek-v4.1-flash-1017",
         "cost": {
-          "cache_read": 0.001,
-          "input": 0.02,
-          "output": 0.2
+          "cache_read": 0.003,
+          "input": 0.15,
+          "output": 0.6
         },
         "description": "Fast DeepSeek model for efficient chat, coding help, and agent loops",
         "family": "deepseek-flash",
@@ -6221,7 +6204,7 @@
         "last_updated": "2026-10-17",
         "limit": {
           "context": 1048576,
-          "output": 384000
+          "output": 393216
         },
         "modalities": {
           "input": [
@@ -6458,7 +6441,6 @@
           }
         ],
         "release_date": "2025-07-22",
-        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -7535,6 +7517,50 @@
         "tool_call": true,
         "type": "image"
       },
+      "google/gemini-nano-banana-3": {
+        "attachment": true,
+        "canonical_model_id": "google/gemini-nano-banana-3",
+        "cost": {
+          "input": 1.5,
+          "output": 7.5
+        },
+        "description": "Image model for prompt-driven generation, editing, and visual design workflows",
+        "family": "nano-banana",
+        "id": "google/gemini-nano-banana-3",
+        "last_updated": "2026-12-08",
+        "limit": {
+          "context": 131072,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "image",
+            "text"
+          ],
+          "output": [
+            "text",
+            "image"
+          ]
+        },
+        "name": "Nano Banana 3",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "minimal",
+              "high"
+            ]
+          }
+        ],
+        "release_date": "2026-12-08",
+        "structured_output": false,
+        "temperature": true,
+        "tool_call": true,
+        "type": "image"
+      },
       "google/gemini-omni-1.1-flash": {
         "attachment": true,
         "canonical_model_id": "google/gemini-omni-1.1-flash",
@@ -7758,9 +7784,9 @@
         "attachment": true,
         "canonical_model_id": "google/gemma-4-26b-a4b-it",
         "cost": {
-          "cache_read": 0.05,
+          "cache_read": 0.045,
           "input": 0.09,
-          "output": 0.3
+          "output": 0.27
         },
         "description": "Open Gemma instruction model for efficient chat and self-hosted deployments",
         "family": "gemma",
@@ -7828,6 +7854,45 @@
         ],
         "release_date": "2026-04-02",
         "structured_output": false,
+        "temperature": true,
+        "tool_call": true
+      },
+      "google/gemma-4-26b-a4b-it:tee": {
+        "attachment": true,
+        "canonical_model_id": "google/gemma-4-26b-a4b-it",
+        "cost": {
+          "cache_read": 0.00864,
+          "input": 0.032,
+          "output": 0.117
+        },
+        "description": "Open Gemma instruction model for efficient chat and self-hosted deployments",
+        "family": "gemma",
+        "id": "google/gemma-4-26b-a4b-it:tee",
+        "last_updated": "2026-04-02",
+        "limit": {
+          "context": 262144,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "image",
+            "text",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Gemma 4 26B A4B  (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-04-02",
+        "structured_output": true,
         "temperature": true,
         "tool_call": true
       },
@@ -7906,6 +7971,46 @@
         ],
         "release_date": "2026-04-02",
         "structured_output": false,
+        "temperature": true,
+        "tool_call": true
+      },
+      "google/gemma-4-31b-it:tee": {
+        "attachment": true,
+        "canonical_model_id": "google/gemma-4-31b-it",
+        "cost": {
+          "cache_read": 0.05664,
+          "input": 0.096,
+          "output": 0.296
+        },
+        "description": "Open Gemma instruction model for efficient chat and self-hosted deployments",
+        "family": "gemma",
+        "id": "google/gemma-4-31b-it:tee",
+        "knowledge": "2025-01",
+        "last_updated": "2026-04-02",
+        "limit": {
+          "context": 131072,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "image",
+            "text",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Gemma 4 31B (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-04-02",
+        "structured_output": true,
         "temperature": true,
         "tool_call": true
       },
@@ -8120,6 +8225,7 @@
           }
         ],
         "release_date": "2026-09-10",
+        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -8163,14 +8269,16 @@
       },
       "inclusionai/ling-3.2-air": {
         "attachment": true,
+        "canonical_model_id": "inclusionai/ling-3.2-air",
         "cost": {
           "cache_read": 0.05,
           "input": 0.5,
           "output": 1
         },
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
+        "family": "ling-air",
         "id": "inclusionai/ling-3.2-air",
-        "last_updated": "2026-11-25",
+        "last_updated": "2026-11-24",
         "limit": {
           "context": 262144,
           "output": 32768
@@ -8192,8 +8300,46 @@
             "type": "toggle"
           }
         ],
-        "release_date": "2026-11-25",
+        "release_date": "2026-11-24",
         "structured_output": false,
+        "temperature": true,
+        "tool_call": true
+      },
+      "inclusionai/ling-3.2-flash": {
+        "attachment": true,
+        "canonical_model_id": "inclusionai/ling-3.2-flash",
+        "cost": {
+          "cache_read": 0.06,
+          "input": 0.3,
+          "output": 0.9
+        },
+        "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
+        "family": "ling-flash",
+        "id": "inclusionai/ling-3.2-flash",
+        "last_updated": "2026-11-05",
+        "limit": {
+          "context": 262144,
+          "output": 32768
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Ling 3.2 Flash",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-11-05",
+        "structured_output": true,
         "temperature": true,
         "tool_call": true
       },
@@ -8201,9 +8347,9 @@
         "attachment": true,
         "canonical_model_id": "inclusionai/lingsante-3.1-air-vl",
         "cost": {
-          "cache_read": 0.012,
-          "input": 0.06,
-          "output": 0.18
+          "cache_read": 0.024,
+          "input": 0.12,
+          "output": 0.36
         },
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
         "family": "lingsante",
@@ -8231,6 +8377,7 @@
           }
         ],
         "release_date": "2026-11-19",
+        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -8666,6 +8813,7 @@
         "canonical_model_id": "meta/muse-ember-1.0",
         "cost": {
           "cache_read": 0.004,
+          "cache_write": 0.125,
           "input": 0.1,
           "output": 0.5
         },
@@ -8710,13 +8858,61 @@
         "temperature": true,
         "tool_call": true
       },
+      "meta/muse-ember-1.1:free": {
+        "attachment": true,
+        "canonical_model_id": "meta/muse-ember-1.1",
+        "cost": {
+          "input": 0,
+          "output": 0
+        },
+        "description": "Open Llama multimodal model for image understanding and text reasoning",
+        "family": "muse-ember",
+        "id": "meta/muse-ember-1.1:free",
+        "last_updated": "2026-12-08",
+        "limit": {
+          "context": 1048576,
+          "output": 524288
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video",
+            "pdf",
+            "audio"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Muse Ember 1.1 (free)",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-08",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "meta/muse-glimmer-30b": {
         "attachment": true,
         "canonical_model_id": "meta/muse-glimmer-30b",
         "cost": {
-          "cache_read": 0.04,
-          "input": 0.3,
-          "output": 1.2
+          "cache_read": 0.02,
+          "input": 0.13,
+          "output": 0.9
         },
         "description": "Muse Glimmer is a 30-billion-parameter open-weight multimodal model from Meta Superintelligence Labs, distilled from Muse Spark for always-on local agents, tool use, coding, and image understanding.",
         "family": "muse-glimmer",
@@ -8725,7 +8921,7 @@
         "last_updated": "2026-08-10",
         "limit": {
           "context": 131072,
-          "output": 16384
+          "output": 131072
         },
         "modalities": {
           "input": [
@@ -9089,6 +9285,7 @@
       },
       "microsoft/phi-4": {
         "attachment": false,
+        "canonical_model_id": "microsoft/phi-4",
         "cost": {
           "input": 0.07,
           "output": 0.14
@@ -9096,11 +9293,11 @@
         "description": "Open-weight instruction model for adaptable chat and self-hosted production workloads",
         "family": "phi",
         "id": "microsoft/phi-4",
-        "knowledge": "2024-06-30",
-        "last_updated": "2025-01-10",
+        "knowledge": "2024-06",
+        "last_updated": "2024-12-12",
         "limit": {
           "context": 16384,
-          "output": 14745
+          "output": 16384
         },
         "modalities": {
           "input": [
@@ -9110,10 +9307,10 @@
             "text"
           ]
         },
-        "name": "Phi 4",
+        "name": "Phi-4",
         "open_weights": true,
         "reasoning": false,
-        "release_date": "2025-01-10",
+        "release_date": "2024-12-12",
         "status": "deprecated",
         "structured_output": true,
         "temperature": true,
@@ -9347,6 +9544,7 @@
         "open_weights": false,
         "reasoning": false,
         "release_date": "2025-07-30",
+        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -9724,7 +9922,7 @@
         "knowledge": "2023-10-31",
         "last_updated": "2025-06-20",
         "limit": {
-          "context": 256000,
+          "context": 131072,
           "output": 16384
         },
         "modalities": {
@@ -9856,9 +10054,9 @@
         "attachment": true,
         "canonical_model_id": "moonshotai/kimi-k2.6",
         "cost": {
-          "cache_read": 0.16,
-          "input": 0.95,
-          "output": 4
+          "cache_read": 0.15,
+          "input": 0.65,
+          "output": 3.41
         },
         "description": "Multimodal Kimi workhorse for agent loops, coding tasks, and visual context",
         "family": "kimi",
@@ -9933,9 +10131,9 @@
         "attachment": true,
         "canonical_model_id": "moonshotai/kimi-k3",
         "cost": {
-          "cache_read": 0.182,
-          "input": 0.192,
-          "output": 15.9
+          "cache_read": 0.15,
+          "input": 1.5,
+          "output": 7.5
         },
         "description": "Kimi multimodal agent model for visual understanding, coding, and planning",
         "family": "kimi",
@@ -9979,7 +10177,7 @@
         "canonical_model_id": "moonshotai/kimi-k3.1-pro",
         "cost": {
           "cache_read": 0.18,
-          "input": 0.253,
+          "input": 0.23,
           "output": 8.1
         },
         "description": "Kimi multimodal agent model for visual understanding, coding, and planning",
@@ -9988,7 +10186,7 @@
         "last_updated": "2026-10-23",
         "limit": {
           "context": 1048576,
-          "output": 1048576
+          "output": 770000
         },
         "modalities": {
           "input": [
@@ -10284,9 +10482,9 @@
         "attachment": false,
         "canonical_model_id": "nvidia/nemotron-3-ultra-550b-a55b",
         "cost": {
-          "cache_read": 0.1,
-          "input": 0.5,
-          "output": 2.15
+          "cache_read": 0.06,
+          "input": 0.3,
+          "output": 1.2
         },
         "description": "Largest Nemotron 3 model for maximum open-weight reasoning and agent accuracy",
         "family": "nemotron-ultra",
@@ -10375,9 +10573,9 @@
         "attachment": false,
         "canonical_model_id": "nvidia/nemotron-3.5-lightning",
         "cost": {
-          "cache_read": 0.03,
-          "input": 0.06,
-          "output": 0.16
+          "cache_read": 0.005,
+          "input": 0.02,
+          "output": 0.09
         },
         "description": "Nemotron model for efficient reasoning, coding, and specialized AI agents",
         "family": "nemotron-lightning",
@@ -10385,8 +10583,8 @@
         "knowledge": "2025-09",
         "last_updated": "2026-08-11",
         "limit": {
-          "context": 262144,
-          "output": 32768
+          "context": 1048576,
+          "output": 262144
         },
         "modalities": {
           "input": [
@@ -10693,6 +10891,7 @@
         "open_weights": false,
         "reasoning": false,
         "release_date": "2024-05-13",
+        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -10885,50 +11084,11 @@
         "temperature": false,
         "tool_call": true
       },
-      "openai/gpt-5-image": {
-        "attachment": true,
-        "canonical_model_id": "openai/gpt-5-image",
-        "cost": {
-          "cache_read": 1.25,
-          "input": 10,
-          "output": 10
-        },
-        "description": "Image model for prompt-driven generation, editing, and visual design workflows",
-        "family": "gpt-image",
-        "id": "openai/gpt-5-image",
-        "knowledge": "2024-10-01",
-        "last_updated": "2025-10-14",
-        "limit": {
-          "context": 400000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "image",
-            "text",
-            "pdf"
-          ],
-          "output": [
-            "image",
-            "text"
-          ]
-        },
-        "name": "GPT-5 Image",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [],
-        "release_date": "2025-10-14",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": true,
-        "tool_call": false,
-        "type": "image"
-      },
       "openai/gpt-5-mini": {
         "attachment": true,
         "canonical_model_id": "openai/gpt-5-mini",
         "cost": {
-          "cache_read": 0.025,
+          "cache_read": 0.03,
           "input": 0.25,
           "output": 2
         },
@@ -10976,7 +11136,7 @@
         "attachment": true,
         "canonical_model_id": "openai/gpt-5-nano",
         "cost": {
-          "cache_read": 0.005,
+          "cache_read": 0.01,
           "input": 0.05,
           "output": 0.4
         },
@@ -11015,50 +11175,6 @@
           }
         ],
         "release_date": "2025-08-07",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "openai/gpt-5-pro": {
-        "attachment": true,
-        "canonical_model_id": "openai/gpt-5-pro",
-        "cost": {
-          "input": 15,
-          "output": 120
-        },
-        "description": "Higher-accuracy GPT-5 tier for tough analysis, coding reviews, and planning",
-        "family": "gpt-pro",
-        "id": "openai/gpt-5-pro",
-        "knowledge": "2024-09-30",
-        "last_updated": "2025-10-06",
-        "limit": {
-          "context": 400000,
-          "input": 272000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "image",
-            "text",
-            "pdf"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "GPT-5 Pro",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2025-10-06",
         "status": "deprecated",
         "structured_output": true,
         "temperature": false,
@@ -13175,6 +13291,74 @@
         "temperature": false,
         "tool_call": true
       },
+      "openai/gpt-6.3-astra": {
+        "attachment": true,
+        "canonical_model_id": "openai/gpt-6.3-astra",
+        "cost": {
+          "cache_read": 0.4,
+          "cache_write": 10,
+          "context_over_200k": {
+            "cache_read": 0.8,
+            "cache_write": 20,
+            "input": 16,
+            "output": 60
+          },
+          "input": 8,
+          "output": 40,
+          "tiers": [
+            {
+              "cache_read": 0.8,
+              "cache_write": 20,
+              "input": 16,
+              "output": 60,
+              "tier": {
+                "size": 272000,
+                "type": "context"
+              }
+            }
+          ]
+        },
+        "description": "GPT model for general reasoning, writing, coding, and tool-assisted tasks",
+        "family": "gpt-astra",
+        "id": "openai/gpt-6.3-astra",
+        "knowledge": "2026-05-18",
+        "last_updated": "2026-12-11",
+        "limit": {
+          "context": 1050000,
+          "input": 922000,
+          "output": 128000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf",
+            "audio"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GPT-6.3 Astra",
+        "open_weights": false,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-12-11",
+        "structured_output": true,
+        "temperature": false,
+        "tool_call": true
+      },
       "openai/gpt-audio": {
         "attachment": true,
         "canonical_model_id": "openai/gpt-audio",
@@ -13409,87 +13593,6 @@
         "temperature": true,
         "tool_call": true
       },
-      "openai/o3": {
-        "attachment": true,
-        "canonical_model_id": "openai/o3",
-        "cost": {
-          "cache_read": 0.5,
-          "input": 2,
-          "output": 8
-        },
-        "description": "Deliberate o-series reasoner for hard math, coding, and multi-step analysis",
-        "family": "o",
-        "id": "openai/o3",
-        "knowledge": "2024-06",
-        "last_updated": "2025-04-16",
-        "limit": {
-          "context": 200000,
-          "output": 100000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image",
-            "pdf"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "o3",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "toggle"
-          }
-        ],
-        "release_date": "2025-04-16",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
-      "openai/o3-pro": {
-        "attachment": true,
-        "canonical_model_id": "openai/o3-pro",
-        "cost": {
-          "input": 20,
-          "output": 80
-        },
-        "description": "High-effort o3 tier for difficult technical reasoning and careful answers",
-        "family": "o-pro",
-        "id": "openai/o3-pro",
-        "knowledge": "2024-06",
-        "last_updated": "2025-06-10",
-        "limit": {
-          "context": 200000,
-          "output": 100000
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "pdf",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "o3-pro",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "toggle"
-          }
-        ],
-        "release_date": "2025-06-10",
-        "status": "deprecated",
-        "structured_output": true,
-        "temperature": false,
-        "tool_call": true
-      },
       "openrouter/auto": {
         "attachment": true,
         "description": "Image model for prompt-driven generation, editing, and visual design workflows",
@@ -13630,52 +13733,6 @@
           ]
         },
         "name": "Particle-1",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "none",
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        ],
-        "release_date": "2026-10-28",
-        "structured_output": true,
-        "temperature": true,
-        "tool_call": true
-      },
-      "particle-ai/particle-1:free": {
-        "attachment": true,
-        "canonical_model_id": "particle-ai/particle-1",
-        "cost": {
-          "input": 0,
-          "output": 0
-        },
-        "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
-        "family": "particle",
-        "id": "particle-ai/particle-1:free",
-        "last_updated": "2026-10-28",
-        "limit": {
-          "context": 1048576,
-          "output": 131072
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "Particle-1 (free)",
         "open_weights": false,
         "reasoning": true,
         "reasoning_options": [
@@ -14210,9 +14267,8 @@
         "attachment": false,
         "canonical_model_id": "alibaba/qwen3-235b-a22b-instruct-2507",
         "cost": {
-          "cache_read": 0.05,
-          "input": 0.14,
-          "output": 0.8
+          "input": 0.09,
+          "output": 0.55
         },
         "description": "Qwen instruction model for multilingual chat, reasoning, and tool use",
         "family": "qwen",
@@ -14378,8 +14434,8 @@
         "attachment": false,
         "canonical_model_id": "alibaba/qwen3-coder-30b-a3b-instruct",
         "cost": {
-          "input": 0.07,
-          "output": 0.28
+          "input": 0.15,
+          "output": 0.6
         },
         "description": "Smaller Qwen coder for efficient local agents and repo-level fixes",
         "family": "qwen-coder",
@@ -14496,8 +14552,7 @@
         "attachment": false,
         "canonical_model_id": "alibaba/qwen3-next-80b-a3b-instruct",
         "cost": {
-          "cache_read": 0.07,
-          "input": 0.1,
+          "input": 0.09,
           "output": 1.1
         },
         "description": "Qwen instruction model for multilingual chat, reasoning, and tool use",
@@ -14506,7 +14561,7 @@
         "last_updated": "2025-09",
         "limit": {
           "context": 262144,
-          "output": 32768
+          "output": 16384
         },
         "modalities": {
           "input": [
@@ -14528,9 +14583,9 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3-vl-235b-a22b-instruct",
         "cost": {
-          "cache_read": 0.1,
-          "input": 0.21,
-          "output": 1.9
+          "cache_read": 0.11,
+          "input": 0.2,
+          "output": 0.88
         },
         "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
         "family": "qwen-vl",
@@ -14538,7 +14593,7 @@
         "last_updated": "2025-09-23",
         "limit": {
           "context": 262144,
-          "output": 32768
+          "output": 16384
         },
         "modalities": {
           "input": [
@@ -14698,6 +14753,45 @@
         "temperature": true,
         "tool_call": true
       },
+      "qwen/qwen3.5-27b:tee": {
+        "attachment": true,
+        "canonical_model_id": "alibaba/qwen3.5-27b",
+        "cost": {
+          "cache_read": 0.045,
+          "input": 0.18,
+          "output": 1.5
+        },
+        "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
+        "family": "qwen",
+        "id": "qwen/qwen3.5-27b:tee",
+        "last_updated": "2026-02-23",
+        "limit": {
+          "context": 262144,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen3.5-27B (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-02-23",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "qwen/qwen3.5-35b-a3b": {
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.5-35b-a3b",
@@ -14741,8 +14835,8 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.5-397b-a17b",
         "cost": {
-          "cache_read": 0.3,
-          "input": 0.5,
+          "cache_read": 0.12,
+          "input": 0.6,
           "output": 3.6
         },
         "description": "Large open Qwen multimodal MoE for visual agents and long technical tasks",
@@ -14751,7 +14845,7 @@
         "last_updated": "2026-02-15",
         "limit": {
           "context": 262144,
-          "output": 65536
+          "output": 64000
         },
         "modalities": {
           "input": [
@@ -14780,9 +14874,9 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.5-9b",
         "cost": {
-          "cache_read": 0.075,
-          "input": 0.083,
-          "output": 0.122
+          "cache_read": 0.0765,
+          "input": 0.085,
+          "output": 0.125
         },
         "description": "Qwen instruction model for multilingual chat, reasoning, and tool use",
         "family": "qwen",
@@ -14962,13 +15056,51 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.6-27b",
         "cost": {
-          "cache_read": 0.025,
-          "input": 0.25,
-          "output": 2
+          "input": 0.32,
+          "output": 3.2
         },
         "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
         "family": "qwen",
         "id": "qwen/qwen3.6-27b",
+        "last_updated": "2026-04-22",
+        "limit": {
+          "context": 262144,
+          "output": 81920
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen3.6 27B",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-04-22",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
+      "qwen/qwen3.6-27b:tee": {
+        "attachment": true,
+        "canonical_model_id": "alibaba/qwen3.6-27b",
+        "cost": {
+          "cache_read": 0.09462,
+          "input": 0.249,
+          "output": 2.43
+        },
+        "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
+        "family": "qwen",
+        "id": "qwen/qwen3.6-27b:tee",
         "last_updated": "2026-04-22",
         "limit": {
           "context": 262144,
@@ -14984,7 +15116,7 @@
             "text"
           ]
         },
-        "name": "Qwen3.6 27B",
+        "name": "Qwen3.6 27B (TEE)",
         "open_weights": true,
         "reasoning": true,
         "reasoning_options": [
@@ -15254,22 +15386,22 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.7-plus",
         "cost": {
-          "cache_read": 0.064,
-          "cache_write": 0.4,
+          "cache_read": 0.0448,
+          "cache_write": 0.2752,
           "context_over_200k": {
-            "cache_read": 0.192,
-            "cache_write": 1.2,
-            "input": 0.96,
-            "output": 3.84
+            "cache_read": 0.1328,
+            "cache_write": 0.8256,
+            "input": 0.6608,
+            "output": 2.6408
           },
-          "input": 0.32,
-          "output": 1.28,
+          "input": 0.2208,
+          "output": 0.8808,
           "tiers": [
             {
-              "cache_read": 0.192,
-              "cache_write": 1.2,
-              "input": 0.96,
-              "output": 3.84,
+              "cache_read": 0.1328,
+              "cache_write": 0.8256,
+              "input": 0.6608,
+              "output": 2.6408,
               "tier": {
                 "size": 256000,
                 "type": "context"
@@ -15353,9 +15485,9 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.8-27b",
         "cost": {
-          "cache_read": 0.059,
-          "input": 0.06,
-          "output": 1.96
+          "cache_read": 0.1,
+          "input": 0.45,
+          "output": 3
         },
         "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
         "family": "qwen",
@@ -15394,11 +15526,57 @@
         "temperature": true,
         "tool_call": true
       },
+      "qwen/qwen3.8-27b:tee": {
+        "attachment": true,
+        "canonical_model_id": "alibaba/qwen3.8-27b",
+        "cost": {
+          "cache_read": 0.01632,
+          "input": 0.06,
+          "output": 1.25
+        },
+        "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
+        "family": "qwen",
+        "id": "qwen/qwen3.8-27b:tee",
+        "last_updated": "2026-08-14",
+        "limit": {
+          "context": 262144,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen3.8 27B (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "xhigh"
+            ]
+          }
+        ],
+        "release_date": "2026-08-14",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "qwen/qwen3.8-flash": {
         "attachment": true,
         "canonical_model_id": "alibaba/qwen3.8-flash",
         "cost": {
           "cache_read": 0.016,
+          "cache_write": 0.2,
           "input": 0.15,
           "output": 0.47
         },
@@ -15441,6 +15619,7 @@
         "canonical_model_id": "alibaba/qwen3.8-max-0902",
         "cost": {
           "cache_read": 0.25,
+          "cache_write": 2.5,
           "input": 2,
           "output": 6
         },
@@ -15575,9 +15754,9 @@
         "attachment": true,
         "canonical_model_id": "alibaba/qwen4-35b-a3b",
         "cost": {
-          "cache_read": 0.003,
-          "input": 0.06,
-          "output": 0.36
+          "cache_read": 0.0012,
+          "input": 0.024,
+          "output": 0.144
         },
         "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
         "family": "qwen",
@@ -15598,6 +15777,51 @@
           ]
         },
         "name": "Qwen4 35B-A3B",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "low",
+              "high",
+              "xhigh"
+            ]
+          }
+        ],
+        "release_date": "2026-12-04",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
+      "qwen/qwen4-35b-a3b:tee": {
+        "attachment": true,
+        "canonical_model_id": "alibaba/qwen4-35b-a3b",
+        "cost": {
+          "cache_read": 0.00145,
+          "input": 0.029,
+          "output": 0.175
+        },
+        "description": "Qwen vision-language model for visual reasoning, documents, and agent tasks",
+        "family": "qwen",
+        "id": "qwen/qwen4-35b-a3b:tee",
+        "last_updated": "2026-12-04",
+        "limit": {
+          "context": 1048576,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen4 35B A3B (TEE)",
         "open_weights": true,
         "reasoning": true,
         "reasoning_options": [
@@ -15664,6 +15888,7 @@
       },
       "radixark/daisyrose-27b": {
         "attachment": true,
+        "canonical_model_id": "radixark/daisyrose-27b",
         "cost": {
           "cache_read": 0.0375,
           "input": 0.15,
@@ -15672,10 +15897,10 @@
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
         "family": "daisyrose",
         "id": "radixark/daisyrose-27b",
-        "last_updated": "2026-11-21",
+        "last_updated": "2026-11-18",
         "limit": {
           "context": 262144,
-          "output": 235929
+          "output": 262144
         },
         "modalities": {
           "input": [
@@ -15686,7 +15911,7 @@
             "text"
           ]
         },
-        "name": "DaisyRose 27B",
+        "name": "DaisyRose-27B",
         "open_weights": true,
         "reasoning": true,
         "reasoning_options": [
@@ -15700,7 +15925,7 @@
             ]
           }
         ],
-        "release_date": "2026-11-21",
+        "release_date": "2026-11-18",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -15741,8 +15966,8 @@
         "attachment": false,
         "canonical_model_id": "reflection/beam-1.0-501b-a23b",
         "cost": {
-          "cache_read": 0.04,
-          "input": 0.3,
+          "cache_read": 0.05,
+          "input": 0.25,
           "output": 1
         },
         "description": "Reasoning model for deliberate analysis, multi-step problem solving, and tool use",
@@ -15912,6 +16137,7 @@
       },
       "ricursiveai/ripple-65b-preview": {
         "attachment": false,
+        "canonical_model_id": "ricursiveai/ripple-65b-preview",
         "cost": {
           "cache_read": 0.02,
           "input": 0.2,
@@ -15922,7 +16148,7 @@
         "last_updated": "2026-11-04",
         "limit": {
           "context": 131072,
-          "output": 117964
+          "output": 131072
         },
         "modalities": {
           "input": [
@@ -16276,47 +16502,6 @@
         "temperature": false,
         "tool_call": true
       },
-      "stealth/tinsel-alpha": {
-        "attachment": true,
-        "cost": {
-          "input": 0,
-          "output": 0
-        },
-        "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
-        "id": "stealth/tinsel-alpha",
-        "last_updated": "2026-12-04",
-        "limit": {
-          "context": 1048576,
-          "output": 943718
-        },
-        "modalities": {
-          "input": [
-            "text",
-            "image",
-            "video",
-            "pdf",
-            "audio"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "Tinsel Alpha",
-        "open_weights": false,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "max"
-            ]
-          }
-        ],
-        "release_date": "2026-12-04",
-        "structured_output": true,
-        "temperature": true,
-        "tool_call": true
-      },
       "stepfun/step-3.7-flash": {
         "attachment": true,
         "canonical_model_id": "stepfun/step-3.7-flash",
@@ -16378,7 +16563,7 @@
         "limit": {
           "context": 1048576,
           "input": 1000000,
-          "output": 65536
+          "output": 64000
         },
         "modalities": {
           "input": [
@@ -16503,56 +16688,13 @@
         "temperature": true,
         "tool_call": false
       },
-      "tencent/hy3": {
-        "attachment": false,
-        "canonical_model_id": "tencent/hy3",
-        "cost": {
-          "cache_read": 0.033,
-          "input": 0.132,
-          "output": 0.528
-        },
-        "description": "Tencent Hy reasoning model for coding, instruction following, and agent tasks",
-        "family": "hy",
-        "id": "tencent/hy3",
-        "last_updated": "2026-07-06",
-        "limit": {
-          "context": 262144,
-          "input": 192000,
-          "output": 128000
-        },
-        "modalities": {
-          "input": [
-            "text"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "Hy3",
-        "open_weights": true,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "none",
-              "low",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2026-07-06",
-        "structured_output": true,
-        "temperature": true,
-        "tool_call": true
-      },
       "tencent/hy4": {
         "attachment": true,
         "canonical_model_id": "tencent/hy4",
         "cost": {
-          "cache_read": 0.042,
-          "input": 0.834,
-          "output": 2.501
+          "cache_read": 0.021,
+          "input": 0.417,
+          "output": 1.2505
         },
         "description": "Tencent Hy reasoning model for coding, instruction following, and agent tasks",
         "family": "hy",
@@ -16625,49 +16767,6 @@
           }
         ],
         "release_date": "2026-11-16",
-        "structured_output": true,
-        "temperature": true,
-        "tool_call": true
-      },
-      "tencent/hy4-preview": {
-        "attachment": false,
-        "canonical_model_id": "tencent/hy4-preview",
-        "cost": {
-          "cache_read": 0.042,
-          "input": 0.834,
-          "output": 2.501
-        },
-        "description": "Tencent Hy reasoning model for coding, instruction following, and agent tasks",
-        "family": "hy",
-        "id": "tencent/hy4-preview",
-        "last_updated": "2026-08-28",
-        "limit": {
-          "context": 1048576,
-          "input": 983040,
-          "output": 262144
-        },
-        "modalities": {
-          "input": [
-            "text"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "name": "Hy4 preview",
-        "open_weights": true,
-        "reasoning": true,
-        "reasoning_options": [
-          {
-            "type": "effort",
-            "values": [
-              "none",
-              "low",
-              "high"
-            ]
-          }
-        ],
-        "release_date": "2026-08-28",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -16774,9 +16873,9 @@
         "attachment": true,
         "canonical_model_id": "thinkingmachines/inkling",
         "cost": {
-          "cache_read": 0.17,
-          "input": 1,
-          "output": 4.05
+          "cache_read": 0.27,
+          "input": 1.2,
+          "output": 5
         },
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
         "family": "inkling",
@@ -16784,10 +16883,11 @@
         "interleaved": {
           "field": "reasoning_content"
         },
+        "knowledge": "2026-04",
         "last_updated": "2026-07-15",
         "limit": {
           "context": 1048576,
-          "output": 524288
+          "output": 262144
         },
         "modalities": {
           "input": [
@@ -16824,9 +16924,9 @@
         "attachment": true,
         "canonical_model_id": "thinkingmachines/inkling-2-mini",
         "cost": {
-          "cache_read": 0.012,
-          "input": 0.06,
-          "output": 0.24
+          "cache_read": 0.015,
+          "input": 0.075,
+          "output": 0.3
         },
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
         "family": "inkling-mini",
@@ -16834,6 +16934,7 @@
         "interleaved": {
           "field": "reasoning_content"
         },
+        "knowledge": "2026-09",
         "last_updated": "2026-11-20",
         "limit": {
           "context": 1048576,
@@ -16869,13 +16970,60 @@
         "temperature": true,
         "tool_call": true
       },
+      "thinkingmachines/inkling-2-mini:tee": {
+        "attachment": true,
+        "canonical_model_id": "thinkingmachines/inkling-2-mini",
+        "cost": {
+          "cache_read": 0.011399,
+          "input": 0.0241,
+          "output": 0.0965
+        },
+        "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
+        "family": "inkling-mini",
+        "id": "thinkingmachines/inkling-2-mini:tee",
+        "knowledge": "2026-09",
+        "last_updated": "2026-11-20",
+        "limit": {
+          "context": 262144,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Inkling 2 Mini (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          }
+        ],
+        "release_date": "2026-11-20",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "thinkingmachines/inkling-2-small": {
         "attachment": true,
         "canonical_model_id": "thinkingmachines/inkling-2-small",
         "cost": {
           "cache_read": 0.03,
-          "input": 0.15,
-          "output": 0.5
+          "input": 0.3,
+          "output": 1
         },
         "description": "Multimodal reasoning model for visual analysis, planning, and tool use",
         "family": "inkling-small",
@@ -16883,6 +17031,7 @@
         "interleaved": {
           "field": "reasoning_content"
         },
+        "knowledge": "2026-09",
         "last_updated": "2026-11-12",
         "limit": {
           "context": 1048576,
@@ -16931,6 +17080,7 @@
         "interleaved": {
           "field": "reasoning_content"
         },
+        "knowledge": "2026-04",
         "last_updated": "2026-07-30",
         "limit": {
           "context": 524288,
@@ -16996,12 +17146,13 @@
         "reasoning": true,
         "reasoning_options": [],
         "release_date": "2025-07-02",
-        "structured_output": true,
+        "structured_output": false,
         "temperature": true,
         "tool_call": false
       },
       "upstage/solar-mini-4-5": {
         "attachment": false,
+        "canonical_model_id": "upstage/solar-mini-4-5",
         "cost": {
           "cache_read": 0.001,
           "input": 0.01,
@@ -17010,7 +17161,8 @@
         "description": "Efficient model for low-latency assistance, extraction, and routine automation",
         "family": "solar-mini",
         "id": "upstage/solar-mini-4-5",
-        "last_updated": "2026-11-24",
+        "knowledge": "2026-08",
+        "last_updated": "2026-12-03",
         "limit": {
           "context": 524288,
           "output": 131072
@@ -17040,7 +17192,7 @@
             ]
           }
         ],
-        "release_date": "2026-11-24",
+        "release_date": "2026-12-03",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -17225,6 +17377,7 @@
       },
       "x-ai/grok-4.20-multi-agent": {
         "attachment": true,
+        "canonical_model_id": "xai/grok-4.20-multi-agent-0309",
         "cost": {
           "cache_read": 0.2,
           "context_over_200k": {
@@ -17249,11 +17402,10 @@
         "description": "Grok model for agentic tool use, reasoning, coding, and live assistance",
         "family": "grok",
         "id": "x-ai/grok-4.20-multi-agent",
-        "knowledge": "2025-09-01",
-        "last_updated": "2026-03-31",
+        "last_updated": "2026-03-09",
         "limit": {
           "context": 2000000,
-          "output": 1800000
+          "output": 30000
         },
         "modalities": {
           "input": [
@@ -17279,7 +17431,7 @@
             ]
           }
         ],
-        "release_date": "2026-03-31",
+        "release_date": "2026-03-09",
         "structured_output": true,
         "temperature": true,
         "tool_call": false
@@ -17573,9 +17725,9 @@
         "attachment": true,
         "canonical_model_id": "xiaomi/mimo-v2.6-flash-mopd",
         "cost": {
-          "cache_read": 0.025,
-          "input": 0.25,
-          "output": 0.5
+          "cache_read": 0.05,
+          "input": 0.5,
+          "output": 1
         },
         "description": "MiMo flash model for fast multimodal assistance and agent workflows",
         "family": "mimo-flash",
@@ -17605,7 +17757,7 @@
           }
         ],
         "release_date": "2026-09-27",
-        "structured_output": true,
+        "structured_output": false,
         "temperature": true,
         "tool_call": true
       },
@@ -17888,9 +18040,9 @@
         "attachment": false,
         "canonical_model_id": "zhipuai/glm-4.7",
         "cost": {
-          "cache_read": 0.08,
-          "input": 0.4,
-          "output": 1.75
+          "cache_read": 0.11,
+          "input": 0.6,
+          "output": 2.2
         },
         "description": "Mature GLM model for dependable coding, reasoning, and structured agent tasks",
         "family": "glm",
@@ -17921,6 +18073,7 @@
           }
         ],
         "release_date": "2025-12-22",
+        "status": "deprecated",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -18019,7 +18172,7 @@
         "interleaved": {
           "field": "reasoning_content"
         },
-        "last_updated": "2026-03-16",
+        "last_updated": "2026-03-15",
         "limit": {
           "context": 202752,
           "output": 131072
@@ -18040,7 +18193,7 @@
             "type": "toggle"
           }
         ],
-        "release_date": "2026-03-16",
+        "release_date": "2026-03-15",
         "structured_output": false,
         "temperature": true,
         "tool_call": true
@@ -18085,13 +18238,53 @@
         "temperature": true,
         "tool_call": true
       },
+      "z-ai/glm-5.1:tee": {
+        "attachment": false,
+        "canonical_model_id": "zhipuai/glm-5.1",
+        "cost": {
+          "cache_read": 0.17014,
+          "input": 0.94,
+          "output": 2.95
+        },
+        "description": "Flagship GLM model for hybrid reasoning, coding, and agentic engineering",
+        "family": "glm",
+        "id": "z-ai/glm-5.1:tee",
+        "interleaved": {
+          "field": "reasoning_content"
+        },
+        "last_updated": "2026-04-07",
+        "limit": {
+          "context": 202752,
+          "output": 65535
+        },
+        "modalities": {
+          "input": [
+            "text"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "GLM 5.1 (TEE)",
+        "open_weights": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "toggle"
+          }
+        ],
+        "release_date": "2026-04-07",
+        "structured_output": true,
+        "temperature": true,
+        "tool_call": true
+      },
       "z-ai/glm-5.2": {
         "attachment": false,
         "canonical_model_id": "zhipuai/glm-5.2",
         "cost": {
-          "cache_read": 0.006,
-          "input": 0.007,
-          "output": 5.8
+          "cache_read": 0.14,
+          "input": 0.62,
+          "output": 2.42
         },
         "description": "Open flagship GLM for long-horizon coding agents and million-token context work",
         "family": "glm",
@@ -18099,7 +18292,7 @@
         "interleaved": {
           "field": "reasoning_content"
         },
-        "last_updated": "2026-06-13",
+        "last_updated": "2026-06-16",
         "limit": {
           "context": 1048576,
           "output": 131072
@@ -18125,7 +18318,7 @@
             ]
           }
         ],
-        "release_date": "2026-06-13",
+        "release_date": "2026-06-16",
         "structured_output": true,
         "temperature": true,
         "tool_call": true
@@ -18176,9 +18369,9 @@
         "attachment": true,
         "canonical_model_id": "zhipuai/glm-5.3-flash",
         "cost": {
-          "cache_read": 0.03,
-          "input": 0.0356,
-          "output": 0.0815
+          "cache_read": 0.02,
+          "input": 0.074,
+          "output": 0.24
         },
         "description": "GLM vision model for visual reasoning, documents, and multimodal agents",
         "family": "glm-flash",
@@ -18447,7 +18640,7 @@
         "description": "Fast GLM vision model for screenshots, documents, and multimodal agent tasks",
         "family": "glmv-turbo",
         "id": "z-ai/glm-5v-turbo",
-        "last_updated": "2026-04-01",
+        "last_updated": "2026-04-02",
         "limit": {
           "context": 202752,
           "output": 131072
@@ -18470,7 +18663,7 @@
             "type": "toggle"
           }
         ],
-        "release_date": "2026-04-01",
+        "release_date": "2026-04-02",
         "structured_output": false,
         "temperature": true,
         "tool_call": true
@@ -18676,9 +18869,9 @@
       "~deepseek/deepseek-flash-latest": {
         "attachment": true,
         "cost": {
-          "cache_read": 0.001,
-          "input": 0.02,
-          "output": 0.2
+          "cache_read": 0.0013,
+          "input": 0.026,
+          "output": 0.26
         },
         "description": "Fast DeepSeek model for efficient chat, coding help, and agent loops",
         "family": "deepseek-flash",
@@ -18763,8 +18956,8 @@
         "attachment": false,
         "cost": {
           "cache_read": 0.3,
-          "input": 0.3,
-          "output": 4.4
+          "input": 0.55,
+          "output": 2
         },
         "description": "Flagship DeepSeek model for coding, reasoning, and agentic work",
         "family": "deepseek",
@@ -19107,9 +19300,9 @@
       "~moonshotai/kimi-latest": {
         "attachment": true,
         "cost": {
-          "cache_read": 0.14,
-          "input": 0.1453,
-          "output": 12.2894
+          "cache_read": 0.182,
+          "input": 0.192,
+          "output": 15.9
         },
         "description": "Kimi multimodal agent model for visual understanding, coding, and planning",
         "family": "kimi",
@@ -19151,9 +19344,9 @@
       "~moonshotai/kimi-pro-latest": {
         "attachment": true,
         "cost": {
-          "cache_read": 0.2,
-          "input": 0.2403,
-          "output": 8.1523
+          "cache_read": 0.18,
+          "input": 0.23,
+          "output": 8.1
         },
         "description": "Kimi multimodal agent model for visual understanding, coding, and planning",
         "family": "kimi-pro",
@@ -19161,7 +19354,7 @@
         "last_updated": "2026-11-30",
         "limit": {
           "context": 1048576,
-          "output": 943718
+          "output": 693000
         },
         "modalities": {
           "input": [
@@ -19230,7 +19423,8 @@
           "input": [
             "pdf",
             "image",
-            "text"
+            "text",
+            "audio"
           ],
           "output": [
             "text"
@@ -19661,7 +19855,7 @@
         "last_updated": "2026-08-19",
         "limit": {
           "context": 1048576,
-          "output": 131072
+          "output": 943718
         },
         "modalities": {
           "input": [

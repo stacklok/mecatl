@@ -54,9 +54,9 @@ import (
 	"github.com/stacklok/toolhive-core/audit"
 	"golang.org/x/net/html"
 
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 

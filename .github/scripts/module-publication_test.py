@@ -162,8 +162,11 @@ class RequestTests(unittest.TestCase):
     def test_requests(self):
         self.assertEqual(p.request('{"adapters":"v1.2.3-rc.1","engine":"v0.2.0"}'),
                          {"engine": "v0.2.0", "adapters": "v1.2.3-rc.1"})
+        self.assertEqual(list(p.request('{"engine":"v0.2.0","identitybroker":"v0.1.0","agentdef":"v0.2.0"}')),
+                         ["agentdef", "identitybroker", "engine"])
         for raw in ('{}', '[]', '{"engine":1}', '{".":"v0.1.0"}',
-                    '{"environment/microvm":"v0.1.0"}', '{"new":"v0.1.0"}',
+                    '{"environment/microvm":"v0.1.0"}', '{"integration/microvm":"v0.1.0"}',
+                    '{"new":"v0.1.0"}',
                     '{"engine":"v0.1.0","engine":"v0.2.0"}'):
             with self.subTest(raw=raw), self.assertRaises(p.CheckError):
                 p.request(raw)
@@ -291,7 +294,8 @@ class LocalTests(unittest.TestCase):
         self.command("git", "commit", "--allow-empty", "-m", "fixture")
         self.head = self.command("git", "rev-parse", "HEAD")
 
-    def publish(self, path, exact, requires="", go_version="1.27.3", source=None, module=None):
+    def publish(self, path, exact, requires="", go_version="1.27.3", source=None, module=None,
+                test_import=None):
         module = module or p.identity(path)
         destination = self.proxy / module / "@v"
         destination.mkdir(parents=True, exist_ok=True)
@@ -302,6 +306,9 @@ class LocalTests(unittest.TestCase):
         with zipfile.ZipFile(destination / f"{exact}.zip", "w") as archive:
             archive.writestr(f"{module}@{exact}/go.mod", mod)
             archive.writestr(f"{module}@{exact}/fixture.go", source or "package fixture\nconst Value = 1\n")
+            if test_import:
+                archive.writestr(f"{module}@{exact}/fixture_test.go",
+                                 f'package fixture\nimport _ "{test_import}"\n')
 
     def require(self, path, dependency="engine", exact="v0.1.0", replacement=False):
         mod = self.root / path / "go.mod"
@@ -408,12 +415,21 @@ class LocalTests(unittest.TestCase):
             p.inventory(self.root, self.env)
 
     def test_order_cycles_and_consumer_dependency(self):
-        for dependency in ("provider/openai", ".", "new", "engine"):
-            with self.subTest(dependency=dependency):
-                self.write("engine/go.mod", f"module {p.identity('engine')}\n\ngo 1.27.3\n"
+        # A publishable module cannot require a consumer, an unknown module, itself,
+        # or a module published after it.
+        for module, dependency in (("engine", "provider/openai"), ("engine", "."), ("engine", "new"),
+                                   ("engine", "engine"), ("identitybroker", "engine"),
+                                   ("identitybroker", "integration/microvm")):
+            with self.subTest(module=module, dependency=dependency):
+                self.write(f"{module}/go.mod", f"module {p.identity(module)}\n\ngo 1.27.3\n"
                            f"require {p.identity(dependency)} v0.1.0\n")
                 with self.assertRaisesRegex(p.CheckError, "dependency/cycle/order drift"):
                     p.inventory(self.root, self.env)
+                self.write(f"{module}/go.mod", f"module {p.identity(module)}\n\ngo 1.27.3\n")
+        # identitybroker publishes after agentdef, so agentdef is an allowed dependency.
+        self.write("identitybroker/go.mod", f"module {p.identity('identitybroker')}\n\ngo 1.27.3\n"
+                   f"require {p.identity('agentdef')} v0.1.0\n")
+        p.inventory(self.root, self.env)
 
     def test_prepare_real_go_exact_bytes_and_only_earlier_selected_pins(self):
         self.require("adapters")
@@ -444,6 +460,21 @@ class LocalTests(unittest.TestCase):
         data = json.loads(args.metadata.read_text())
         self.assertEqual(set(data["files"]), {"engine/go.mod", "engine/go.sum"})
         parsed = p.parse_mod(self.root, self.env, self.root / "engine/go.mod")
+        self.assertEqual(p.requirements(parsed)[p.identity("agentdef")][0], "v0.2.0")
+
+    def test_prepare_identitybroker_with_selected_or_existing_agentdef(self):
+        for exact in ("v0.1.0", "v0.2.0"):
+            self.publish("agentdef", exact)
+        self.require("identitybroker", "agentdef")
+        self.commit()
+        args = self.args(module="identitybroker")
+        p.prepare(args, {"identitybroker": "v0.1.0"}, self.env)
+        self.assertEqual(json.loads(args.metadata.read_text())["files"], {})
+        args.metadata = self.base / "selected-metadata.json"
+        p.prepare(args, {"agentdef": "v0.2.0", "identitybroker": "v0.1.0"}, self.env)
+        data = json.loads(args.metadata.read_text())
+        self.assertEqual(set(data["files"]), {"identitybroker/go.mod", "identitybroker/go.sum"})
+        parsed = p.parse_mod(self.root, self.env, self.root / "identitybroker/go.mod")
         self.assertEqual(p.requirements(parsed)[p.identity("agentdef")][0], "v0.2.0")
 
     def test_prepare_allows_ignored_test_outputs(self):
@@ -506,6 +537,52 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(captured, {path: p.read_optional(self.root / path) for path in captured})
         self.assertEqual(self.command("git", "rev-parse", "HEAD"), self.head)
 
+    def standalone_only_sums(self):
+        # The dependency's test import makes sync rewrite microvm metadata, which
+        # trims the go.mod sum that standalone resolution records for its unimported leaf.
+        leaf, testing, dependency = (f"fixture.invalid/{name}" for name in ("leaf", "testing", "dependency"))
+        for module in (leaf, testing):
+            self.publish("", "v0.1.0", module=module)
+        self.publish("", "v0.1.0", f"require (\n{leaf} v0.1.0\n{testing} v0.1.0\n)\n",
+                     module=dependency, test_import=testing)
+        microvm = self.root / "environment/microvm"
+        self.write("environment/microvm/go.mod", f"module {p.identity('environment/microvm')}\n\n"
+                   f"go 1.27.3\n\nrequire {dependency} v0.1.0\n")
+        self.write("environment/microvm/fixture.go", f'package fixture\nimport _ "{dependency}"\n')
+        p.go(microvm, self.env, "mod", "tidy")
+        p.sync(self.root, self.env)
+        self.commit()
+        self.preflight(phases=("validate",))
+        synchronized = (microvm / "go.sum").read_bytes()
+        p.check_versions(microvm, {"engine": "v0.2.0"}, self.env, readonly=False)
+        self.assertIn(f"{leaf} v0.1.0/go.mod ".encode(), (microvm / "go.sum").read_bytes())
+        p.sync(self.root, self.env)
+        self.assertEqual((microvm / "go.sum").read_bytes(), synchronized)
+        return microvm, synchronized
+
+    def test_reconcile_standalone_resolution_sums_stay_out_of_adoption(self):
+        microvm, synchronized = self.standalone_only_sums()
+        args = self.args()
+        p.reconcile(args, {"engine": "v0.2.0"}, self.env)
+        self.assertEqual(json.loads(args.metadata.read_text())["files"], {})
+        self.assertEqual((microvm / "go.sum").read_bytes(), synchronized)
+        self.assertEqual(self.command("git", "status", "--porcelain"), "")
+
+    def test_reconcile_rejects_standalone_resolution_go_mod_change(self):
+        microvm, _ = self.standalone_only_sums()
+        original = p.check_versions
+        def resolve(directory, versions, env, readonly=True):
+            original(directory, versions, env, readonly)
+            if not readonly and directory == microvm:
+                p.go(directory, env, "mod", "edit", "-go=1.27.4")
+        args = self.args()
+        with mock.patch.object(p, "check_versions", side_effect=resolve) as check, \
+                self.assertRaisesRegex(p.CheckError, "resolution changed synchronized metadata: "
+                                       "environment/microvm/go.mod"):
+            p.reconcile(args, {"engine": "v0.2.0"}, self.env)
+        self.assertIn(mock.call(microvm, {"engine": "v0.2.0"}, self.env, readonly=False), check.call_args_list)
+        self.assertFalse(args.metadata.exists())
+
     def test_reconcile_rechecks_unselected_pins_after_sync(self):
         self.publish("agentdef", "v0.1.0")
         self.publish("agentdef", "v0.2.0")
@@ -550,6 +627,25 @@ class LocalTests(unittest.TestCase):
             for key in ("Module", "Go", "Toolchain", "Replace"):
                 self.assertEqual(parsed.get(key), originals[path][2].get(key))
         self.assertNotIn("engine/go.mod", data["files"])
+
+    def test_reconcile_first_publication_raises_development_placeholder_pin(self):
+        # Before its first tag, consumers require identitybroker at v0.0.0 through a
+        # local replacement. Adoption raises the pin and keeps the replacement.
+        consumers = (".", "integration/microvm")
+        for path in consumers:
+            self.require(path, "identitybroker", "v0.0.0", replacement=True)
+        self.commit()
+        originals = p.inventory(self.root, self.env)
+        args = self.args()
+        p.reconcile(args, {"identitybroker": "v0.1.0"}, self.env)
+        data = json.loads(args.metadata.read_text())
+        for path in consumers:
+            name = str(Path(path) / "go.mod")
+            self.assertIn(name, data["files"])
+            parsed = p.parse_mod(self.root / path, self.env, self.root / name)
+            self.assertEqual(p.requirements(parsed)[p.identity("identitybroker")][0], "v0.1.0")
+            self.assertEqual(parsed.get("Replace"), originals[path][2].get("Replace"))
+        self.assertNotIn("identitybroker/go.mod", data["files"])
 
     def test_reconcile_selected_module_with_selected_dependency(self):
         self.publish("agentdef", "v0.2.0")

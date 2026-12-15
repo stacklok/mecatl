@@ -29,9 +29,33 @@ var ErrRetryExpired = errors.New("session commit retry expired; fresh load requi
 // is unsafe. Underlying causes remain available through errors.Is and errors.As.
 var ErrAcceptanceUnknown = errors.New("session append acceptance unknown")
 
-// ErrAcceptedApply means storage accepted the returned nonzero reference, but
-// local application failed. Do not resubmit; a fresh load is required.
+// ErrAcceptedApply means storage accepted the proposal reported by
+// CommitResult.Proposal (Accepted is true), but local application failed. Do not
+// resubmit; a fresh load is required.
 var ErrAcceptedApply = errors.New("session commit accepted but local application failed; fresh load required")
+
+// CommitResult reports the factual outcome of one Session.SubmitCommit call.
+// Proposal is populated whenever preparation succeeded before storage append,
+// and is never acceptance evidence by itself.
+type CommitResult struct {
+	// Proposal is the exact prepared proposal reference whenever preparation
+	// succeeded (including accepted, unknown, conflict, retry-expired, and
+	// accepted-apply-failed). Zero when rejected before preparation (invalid
+	// handle, reload-required before prepare, timestamp error, or preflight/limit
+	// failure). A nonzero Proposal ref is never acceptance evidence by itself.
+	Proposal history.CommitRef
+	// Accepted reports definitive storage acceptance of Proposal (true for
+	// StatusAccepted, including accepted-with-newer-head and ErrAcceptedApply).
+	Accepted bool
+	// Head is the storage head returned by History.Append when observed
+	// (StatusAccepted, StatusConflict, StatusRetryExpired); zero otherwise.
+	Head history.CommitRef
+	// ReloadRequired reports whether the Session requires a fresh Load after
+	// this call (true for accepted-with-newer-head even when err == nil,
+	// ErrAcceptedApply, ErrConflict, ErrRetryExpired, or an already
+	// reload-required Session).
+	ReloadRequired bool
+}
 
 // SessionCommit is a single-session, single-owner ordered batch. Only the exact
 // pointer returned by BeginCommit is usable: value copies are invalid handles.
@@ -439,43 +463,46 @@ func (appendError) Is(target error) bool { return target == ErrAcceptanceUnknown
 
 // SubmitCommit freezes and preflights a batch, then makes exactly one History
 // Append attempt (none for invalid handles/preflight). Capacity rejection before
-// Append returns a zero ref and releases the slot without publication. Uncertain
-// errors match ErrAcceptanceUnknown and keep the exact owned proposal frozen,
-// including its one sampled preparation timestamp and writer identity, even when
-// cancellation prevents any backend call. This is not storage receipt time.
-// Invoke again on the same handle with a fresh context to retry. No retries or
-// observations occur automatically. A limit cause alone is not rejection proof.
+// Append returns a zero CommitResult and releases the slot without publication.
+// Uncertain errors match ErrAcceptanceUnknown and keep the exact owned proposal
+// frozen, including its one sampled preparation timestamp and writer identity,
+// even when cancellation prevents any backend call. This is not storage receipt
+// time. Invoke again on the same handle with a fresh context to retry. No retries
+// or observations occur automatically. A limit cause alone is not rejection proof.
 //
-// Success returns this proposal's accepted reference, not a potentially newer
-// observed head. A newer head leaves this object reload-required. Conflict and
-// expiry close the batch and require fresh load; expiry is not rejection. If
-// accepted application fails, the nonzero accepted reference accompanies
-// ErrAcceptedApply. All other errors return a zero reference.
-func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (history.CommitRef, error) {
+// The result is factual, not a verdict: Proposal is set whenever preparation
+// succeeded, including uncertain, conflict and expiry outcomes, and is never
+// acceptance evidence by itself; Accepted is the definitive acceptance signal.
+// Success reports this proposal's reference, not a potentially newer observed
+// head; a newer Head leaves this object reload-required (ReloadRequired is true
+// even with a nil error). Conflict and expiry close the batch and require fresh
+// load; expiry is not rejection. If accepted application fails, the result has
+// Accepted set and the error is ErrAcceptedApply.
+func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (CommitResult, error) {
 	if b == nil || b.owner != s {
-		return history.CommitRef{}, ErrBatch
+		return CommitResult{}, ErrBatch
 	}
 	if err := b.check(false); err != nil {
-		return history.CommitRef{}, err
+		return CommitResult{ReloadRequired: s.reload}, err
 	}
 	if !b.frozen {
 		timestamp, err := s.config.timestamp()
 		if err != nil {
 			b.close(false)
-			return history.CommitRef{}, err
+			return CommitResult{}, err
 		}
 		b.frozen = true
 		proposal, err := s.prepare(b.records, timestamp, s.config.InstanceID)
 		if err != nil {
 			b.close(false)
-			return history.CommitRef{}, err
+			return CommitResult{}, err
 		}
 		b.proposal = proposal
 	}
 	p := b.proposal
 	result, err := s.history.Append(ctx, s.state.view.sessionID.ResourceID(), p.commit)
 	if err != nil {
-		return history.CommitRef{}, appendError{cause: err}
+		return CommitResult{Proposal: p.ref}, appendError{cause: err}
 	}
 	switch result.Status {
 	case history.StatusAccepted:
@@ -483,23 +510,21 @@ func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (history.C
 		b.close(true)
 		if err != nil {
 			s.reload = true
-			return p.ref, ErrAcceptedApply
+			return CommitResult{Proposal: p.ref, Accepted: true, Head: result.Head, ReloadRequired: true}, ErrAcceptedApply
 		}
-		if result.Head != p.ref {
-			s.reload = true
-		}
-		return p.ref, nil
+		s.reload = result.Head != p.ref
+		return CommitResult{Proposal: p.ref, Accepted: true, Head: result.Head, ReloadRequired: s.reload}, nil
 	case history.StatusConflict:
 		b.close(false)
 		s.reload = true
-		return history.CommitRef{}, ErrConflict
+		return CommitResult{Proposal: p.ref, Head: result.Head, ReloadRequired: true}, ErrConflict
 	case history.StatusRetryExpired:
 		b.close(false)
 		s.reload = true
-		return history.CommitRef{}, ErrRetryExpired
+		return CommitResult{Proposal: p.ref, Head: result.Head, ReloadRequired: true}, ErrRetryExpired
 	default:
 		// History.Append cannot return NotObserved, but incoherent evidence must
 		// never free a proposal whose acceptance remains unknown.
-		return history.CommitRef{}, appendError{cause: history.ErrCorrupt}
+		return CommitResult{Proposal: p.ref}, appendError{cause: history.ErrCorrupt}
 	}
 }

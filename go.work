@@ -12,6 +12,8 @@ use ./contracts/gen/go/mecatl/driver
 
 use ./internal/adaptersupport
 
+use ./identitybroker
+
 use ./engine
 
 use ./authn/oidc

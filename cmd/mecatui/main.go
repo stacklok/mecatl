@@ -1483,8 +1483,8 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 		// Per-slot models: the mecated flags mirror, mapped verbatim.
 		// The *cliconfig.KeyValueList flag bindings are converted to the plain
 		// map[string]string app.Config expects (nil for an unset flag).
-		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:        cfg.modelSlots.AsMap(),
 		// Subagent model router: kill-switch. =false forces the router OFF
 		// (RouterDisabled); a bare flag / =true is a harmless no-op (the router stays

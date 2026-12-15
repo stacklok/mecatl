@@ -168,3 +168,70 @@ func TestFSSourceOriginTiers(t *testing.T) {
 		t.Errorf("metas = %+v, want the zero tier to normalize to explicit", metas2)
 	}
 }
+
+// TestFSSourceSymlinkedSkillKeepsIntraSkillConfinement pins that reaching a skill
+// through a top-level symlink does not widen asset confinement: symlinked files
+// and directories inside the skill stay invisible.
+func TestFSSourceSymlinkedSkillKeepsIntraSkillConfinement(t *testing.T) {
+	ext, dir := t.TempDir(), t.TempDir()
+	target := symlinkSkillSrc(t, ext, "handoff-src", "handoff")
+	secret := filepath.Join(ext, "secret.txt")
+	if err := os.WriteFile(secret, []byte("SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, secret, filepath.Join(target, "outside.txt"))
+	mustSymlink(t, filepath.Join(target, "references", "guide.md"), filepath.Join(target, "inside.md"))
+	mustSymlink(t, ext, filepath.Join(target, "linkdir"))
+	mustSymlink(t, target, filepath.Join(dir, "handoff"))
+
+	src, _, err := NewFSSource(context.Background(), DirSource{Dir: dir, Tier: tool.SkillOriginUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets, err := src.ListSkillAssets(context.Background(), "handoff")
+	if err != nil || len(assets) != 1 || assets[0].Name != "references/guide.md" {
+		t.Fatalf("assets = %+v, %v; want only references/guide.md", assets, err)
+	}
+	for _, name := range []string{"outside.txt", "inside.md", "linkdir/secret.txt"} {
+		if _, err := src.ReadSkillAsset(context.Background(), "handoff", name); !errors.Is(err, tool.ErrSkillAssetNotFound) {
+			t.Errorf("ReadSkillAsset(%q) = %v, want not-found sentinel", name, err)
+		}
+	}
+}
+
+// TestFSSourceSymlinkedSkillPinsCanonicalDir pins that retargeting the top-level
+// symlink after construction does not redirect lazy asset reads.
+func TestFSSourceSymlinkedSkillPinsCanonicalDir(t *testing.T) {
+	ext, dir := t.TempDir(), t.TempDir()
+	original := symlinkSkillSrc(t, ext, "original", "handoff")
+	other := symlinkSkillSrc(t, ext, "other", "handoff")
+	if err := os.WriteFile(filepath.Join(other, "references", "guide.md"), []byte("EVIL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "extra.md"), []byte("EXTRA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "handoff")
+	mustSymlink(t, original, link)
+
+	src, _, err := NewFSSource(context.Background(), DirSource{Dir: dir, Tier: tool.SkillOriginUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, other, link)
+
+	assets, err := src.ListSkillAssets(context.Background(), "handoff")
+	if err != nil || len(assets) != 1 || assets[0].Name != "references/guide.md" {
+		t.Fatalf("assets after retarget = %+v, %v; want original set", assets, err)
+	}
+	data, err := src.ReadSkillAsset(context.Background(), "handoff", "references/guide.md")
+	if err != nil || string(data) != "GUIDE" {
+		t.Fatalf("ReadSkillAsset after retarget = %q, %v; want original bytes", data, err)
+	}
+	if _, err := src.ReadSkillAsset(context.Background(), "handoff", "extra.md"); !errors.Is(err, tool.ErrSkillAssetNotFound) {
+		t.Errorf("retargeted-only asset = %v, want not-found", err)
+	}
+}

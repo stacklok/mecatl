@@ -15,7 +15,7 @@ import (
 )
 
 func TestContextValuesIntegrationAndPinnedViews(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	p := sessionPolicy()
 	p.PayloadLimits.MaxDepth = 16
 	p.PayloadLimits.MaxCollectionElements = 512
@@ -243,7 +243,7 @@ func TestContextValuesIntegrationAndPinnedViews(t *testing.T) {
 }
 
 func TestContextAdmissionSourceBoundsAndScopes(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	scope := s.Snapshot().SessionID()
 	b := beginBatch(t, s)
@@ -318,7 +318,7 @@ func TestContextMixedReferenceBoundsBeforeAppend(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		for _, ordinals := range [][]uint64{{1, 2}, {2, 1}} {
 			t.Run(fmt.Sprintf("accepted=%t/refs=%v", accepted, ordinals), func(t *testing.T) {
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, sessionPolicy())
 				b := beginBatch(t, s)
@@ -369,7 +369,7 @@ func TestContextMixedReferenceBoundsExternalLoad(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		for _, ordinals := range [][]uint64{{1, 1}, {1, 2}, {2, 1}} {
 			t.Run(fmt.Sprintf("accepted=%t/refs=%v", accepted, ordinals), func(t *testing.T) {
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, sessionPolicy())
 				b := beginBatch(t, s)
@@ -438,7 +438,7 @@ func TestContextMixedReferenceBoundsExternalLoad(t *testing.T) {
 func TestContextForwardReferenceExternalLoad(t *testing.T) {
 	for _, path := range []string{"independent prefix", "read-only storage"} {
 		t.Run(path, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			b := beginBatch(t, s)

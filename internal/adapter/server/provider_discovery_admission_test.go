@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -43,7 +42,7 @@ func TestProviderModelDiscovery_Scenario3_ServiceRunEntryPaths(t *testing.T) {
 				Engine: newEngine("default-model"), Store: store,
 				DefaultResolvedModel: server.ResolvedModel{ProviderID: "default-provider", ModelID: "default-model"},
 				ModeNeedsEngine:      func(mode session.PermissionMode) bool { return mode == session.ModePlan },
-				SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+				SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 					provider, model := sel.ProviderID, sel.ModelID
 					if mode == session.ModePlan {
 						provider, model = "plan-provider", "plan-model"

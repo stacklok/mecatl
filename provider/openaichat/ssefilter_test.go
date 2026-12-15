@@ -163,7 +163,7 @@ func TestNewInstallsKeepaliveFilter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL), testAllowLoopbackHTTP())
 	seq, err := p.Stream(context.Background(), port.LLMRequest{
 		Model:    "glm-5.2",
 		Messages: []session.Message{{Role: session.RoleUser, Text: "hi"}},

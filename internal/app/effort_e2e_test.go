@@ -207,13 +207,17 @@ func TestEffortConfiguredNone(t *testing.T) {
 
 // TestEffortConfiguredDefaultIsNotUnsupported: a provider's configured default
 // model with no level evidence is unknown, not unable to reason, so the operator
-// default reaches it.
+// default reaches a zero-selector session on it.
 func TestEffortConfiguredDefaultIsNotUnsupported(t *testing.T) {
 	built, upstream := effortGatewayBuild(t, "openai-responses", "configured-default", `{"object":"list","data":[{"id":"another-model"}]}`, func(cfg *Config) {
 		cfg.ReasoningEffort = "high"
 		cfg.ContextWindowOverride = 128000
 	})
-	if echo, sent := effortTurn(t, built, upstream, "configured-default", ""); echo != "high" || sent != "high" {
+	sess, err := built.Service.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if echo, sent := effortRun(t, built, upstream, sess.ID); echo != "high" || sent != "high" {
 		t.Fatalf("echo=%q sent=%q, want the operator default high", echo, sent)
 	}
 }

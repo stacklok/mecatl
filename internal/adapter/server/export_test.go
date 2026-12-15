@@ -7,8 +7,8 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // TrackedClientKeysForTest returns the post-validation rate-limiter's per-client
@@ -192,3 +192,9 @@ func WatchTerminalForTest(gapped bool, recorded error) error {
 // UnsignedCredentialForTest returns an unsigned JWT naming subject: a
 // credential the holder accepts as naming that agent, which no broker issued.
 var UnsignedCredentialForTest = unsignedTestCredential
+
+// SetExecutorWaitForTest overrides how long a run entry waits for executor
+// replacement. Call it before the service handles requests.
+func (s *Service) SetExecutorWaitForTest(d time.Duration) {
+	s.executorWait = d
+}

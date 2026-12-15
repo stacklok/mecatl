@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // valid is the protobuf-projection UTF-8 backstop (issue #402): a protobuf
@@ -1157,8 +1157,8 @@ func modeToProto(m session.PermissionMode) mecatlv1.PermissionMode {
 
 // --- MCP inspection mappers --------------------------------------------------
 
-// toProtoMcpResource maps an mcp.Resource value object to its proto form.
-func toProtoMcpResource(r mcp.Resource) *mecatlv1.McpResource {
+// toProtoMcpResource maps an mcpapi.Resource value object to its proto form.
+func toProtoMcpResource(r mcpapi.Resource) *mecatlv1.McpResource {
 	return &mecatlv1.McpResource{
 		Server:      r.Server,
 		Uri:         valid(r.URI),
@@ -1171,8 +1171,8 @@ func toProtoMcpResource(r mcp.Resource) *mecatlv1.McpResource {
 	}
 }
 
-// toProtoMcpResources maps a slice of mcp.Resource to proto.
-func toProtoMcpResources(rs []mcp.Resource) []*mecatlv1.McpResource {
+// toProtoMcpResources maps a slice of mcpapi.Resource to proto.
+func toProtoMcpResources(rs []mcpapi.Resource) []*mecatlv1.McpResource {
 	out := make([]*mecatlv1.McpResource, 0, len(rs))
 	for _, r := range rs {
 		out = append(out, toProtoMcpResource(r))
@@ -1180,9 +1180,9 @@ func toProtoMcpResources(rs []mcp.Resource) []*mecatlv1.McpResource {
 	return out
 }
 
-// toProtoMcpResourceContents maps an mcp.ResourceContents chunk to its proto
+// toProtoMcpResourceContents maps an mcpapi.ResourceContents chunk to its proto
 // form. Binary Blob passes through unchanged as proto bytes.
-func toProtoMcpResourceContents(c mcp.ResourceContents) *mecatlv1.McpResourceContents {
+func toProtoMcpResourceContents(c mcpapi.ResourceContents) *mecatlv1.McpResourceContents {
 	return &mecatlv1.McpResourceContents{
 		Uri:      valid(c.URI),
 		MimeType: c.MIMEType,
@@ -1191,8 +1191,8 @@ func toProtoMcpResourceContents(c mcp.ResourceContents) *mecatlv1.McpResourceCon
 	}
 }
 
-// toProtoMcpPromptArgument maps an mcp.PromptArgument to proto.
-func toProtoMcpPromptArgument(a mcp.PromptArgument) *mecatlv1.McpPromptArgument {
+// toProtoMcpPromptArgument maps an mcpapi.PromptArgument to proto.
+func toProtoMcpPromptArgument(a mcpapi.PromptArgument) *mecatlv1.McpPromptArgument {
 	return &mecatlv1.McpPromptArgument{
 		Name:        valid(a.Name),
 		Title:       valid(a.Title),
@@ -1201,8 +1201,8 @@ func toProtoMcpPromptArgument(a mcp.PromptArgument) *mecatlv1.McpPromptArgument 
 	}
 }
 
-// toProtoMcpPrompt maps an mcp.Prompt value object to its proto form.
-func toProtoMcpPrompt(p mcp.Prompt) *mecatlv1.McpPrompt {
+// toProtoMcpPrompt maps an mcpapi.Prompt value object to its proto form.
+func toProtoMcpPrompt(p mcpapi.Prompt) *mecatlv1.McpPrompt {
 	args := make([]*mecatlv1.McpPromptArgument, 0, len(p.Arguments))
 	for _, a := range p.Arguments {
 		args = append(args, toProtoMcpPromptArgument(a))
@@ -1216,8 +1216,8 @@ func toProtoMcpPrompt(p mcp.Prompt) *mecatlv1.McpPrompt {
 	}
 }
 
-// toProtoMcpPrompts maps a slice of mcp.Prompt to proto.
-func toProtoMcpPrompts(ps []mcp.Prompt) []*mecatlv1.McpPrompt {
+// toProtoMcpPrompts maps a slice of mcpapi.Prompt to proto.
+func toProtoMcpPrompts(ps []mcpapi.Prompt) []*mecatlv1.McpPrompt {
 	out := make([]*mecatlv1.McpPrompt, 0, len(ps))
 	for _, p := range ps {
 		out = append(out, toProtoMcpPrompt(p))
@@ -1225,8 +1225,8 @@ func toProtoMcpPrompts(ps []mcp.Prompt) []*mecatlv1.McpPrompt {
 	return out
 }
 
-// toProtoMcpPromptMessage maps an mcp.PromptMessage to proto.
-func toProtoMcpPromptMessage(m mcp.PromptMessage) *mecatlv1.McpPromptMessage {
+// toProtoMcpPromptMessage maps an mcpapi.PromptMessage to proto.
+func toProtoMcpPromptMessage(m mcpapi.PromptMessage) *mecatlv1.McpPromptMessage {
 	return &mecatlv1.McpPromptMessage{Role: valid(m.Role), Text: valid(m.Text)}
 }
 

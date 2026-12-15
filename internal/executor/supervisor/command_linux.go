@@ -23,11 +23,6 @@ const descendantCleanupTimeout = 2 * time.Second
 
 var subreaperEnabled atomic.Bool
 
-var commandEnv = []string{
-	"HOME=/workspace", "PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
-	"TMPDIR=/tmp", "GOTMPDIR=/tmp",
-}
-
 // killChild is replaced by tests that simulate a process surviving SIGKILL.
 var killChild = func(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
 
@@ -51,7 +46,6 @@ func runShell(
 ) (int, bool, error) {
 	cmd := exec.Command(shellPath, "-c", command) // #nosec G204 -- authenticated tool payload.
 	cmd.Dir = dir
-	cmd.Env = commandEnv
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

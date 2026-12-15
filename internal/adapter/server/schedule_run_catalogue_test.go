@@ -18,10 +18,9 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/conformance"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -181,7 +180,7 @@ func newScheduledCatalogueService(t *testing.T, broker identitybroker.Service, m
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"Read"}}, Provenance: "test"}
 		}
 		store := cfg.Store
-		cfg.SessionEngineWithTools = func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode, tools []tool.Tool, _ []string) (server.SessionEngineResult, error) {
+		cfg.SessionEngineWithTools = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode, tools []tool.Tool, _ []string) (server.SessionEngineResult, error) {
 			catalog := tool.NewCatalog()
 			names := make([]string, 0, len(tools))
 			for _, tl := range tools {

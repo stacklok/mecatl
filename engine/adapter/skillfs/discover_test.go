@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/stacklok/mecatl/engine/tool"
 )
 
 // writeSkill creates <dir>/<name>/SKILL.md with the given content. It is an
@@ -801,5 +803,207 @@ func TestLegacyBashAllowedToolsNormalizesToShell(t *testing.T) {
 	}
 	if got, want := strings.Join(skill.AllowedTools, ","), "Shell,Read"; got != want {
 		t.Fatalf("allowed tools = %q, want %q", got, want)
+	}
+}
+
+// symlinkSkillSrc creates <root>/<srcName>/SKILL.md (name: <fmName>) plus
+// references/guide.md, and returns the source directory.
+func symlinkSkillSrc(t *testing.T, root, srcName, fmName string) string {
+	t.Helper()
+	writeSkill(t, root, srcName, "---\nname: "+fmName+"\ndescription: d\n---\nBODY-"+fmName+"\n")
+	src := filepath.Join(root, srcName)
+	if err := os.MkdirAll(filepath.Join(src, "references"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "references", "guide.md"), []byte("GUIDE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink %q -> %q: %v", link, target, err)
+	}
+}
+
+func skillNames(skills []Skill) []string {
+	var names []string
+	for _, s := range skills {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+func TestDirSourceFollowsTopLevelSkillSymlinkOnUserAndExplicitTiers(t *testing.T) {
+	for _, tier := range []tool.SkillOrigin{tool.SkillOriginUser, tool.SkillOriginExplicit, ""} {
+		t.Run(string(tier), func(t *testing.T) {
+			ext, dir := t.TempDir(), t.TempDir()
+			target := symlinkSkillSrc(t, ext, "handoff-src", "handoff")
+			mustSymlink(t, target, filepath.Join(dir, "handoff"))
+			// Chained: chain -> link2 -> target.
+			symlinkSkillSrc(t, ext, "chain-src", "chain")
+			mustSymlink(t, filepath.Join(ext, "chain-src"), filepath.Join(ext, "link2"))
+			mustSymlink(t, filepath.Join(ext, "link2"), filepath.Join(dir, "chain"))
+			writeSkill(t, dir, "physical", "---\nname: physical\ndescription: d\n---\nP\n")
+
+			src, skips, err := NewFSSource(context.Background(), DirSource{Dir: dir, Tier: tier})
+			if err != nil {
+				t.Fatalf("NewFSSource: %v", err)
+			}
+			if len(skips) != 0 {
+				t.Fatalf("skips = %+v, want none", skips)
+			}
+			metas, _ := src.ListSkills(context.Background())
+			if len(metas) != 3 {
+				t.Fatalf("metas = %+v, want chain, handoff, physical", metas)
+			}
+			for _, name := range []string{"handoff", "chain"} {
+				body, err := src.SkillBody(context.Background(), name)
+				if err != nil || body != "BODY-"+name {
+					t.Fatalf("SkillBody(%s) = %q, %v", name, body, err)
+				}
+				assets, err := src.ListSkillAssets(context.Background(), name)
+				if err != nil || len(assets) != 1 || assets[0].Name != "references/guide.md" {
+					t.Fatalf("ListSkillAssets(%s) = %+v, %v", name, assets, err)
+				}
+				data, err := src.ReadSkillAsset(context.Background(), name, "references/guide.md")
+				if err != nil || string(data) != "GUIDE" {
+					t.Fatalf("ReadSkillAsset(%s) = %q, %v", name, data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDirSourceSymlinkedSkillsContainer(t *testing.T) {
+	ext, realDir := t.TempDir(), t.TempDir()
+	writeSkill(t, realDir, "physical", "---\nname: physical\ndescription: d\n---\nP\n")
+	mustSymlink(t, symlinkSkillSrc(t, ext, "linked-src", "linked"), filepath.Join(realDir, "linked"))
+	container := filepath.Join(t.TempDir(), "skills")
+	mustSymlink(t, realDir, container)
+
+	for _, tier := range []tool.SkillOrigin{tool.SkillOriginUser, tool.SkillOriginExplicit} {
+		skills, skips, err := DirSource{Dir: container, Tier: tier}.Skills(context.Background())
+		if err != nil || len(skips) != 0 {
+			t.Fatalf("tier %s: err=%v skips=%+v", tier, err, skips)
+		}
+		if got := skillNames(skills); !reflect.DeepEqual(got, []string{"linked", "physical"}) {
+			t.Fatalf("tier %s: names = %v", tier, got)
+		}
+	}
+}
+
+func TestDirSourceSymlinkDirNameMatchUsesEntryName(t *testing.T) {
+	ext, dir := t.TempDir(), t.TempDir()
+	mustSymlink(t, symlinkSkillSrc(t, ext, "different-name", "alias"), filepath.Join(dir, "alias"))
+	skills, skips, err := DirSource{Dir: dir, Tier: tool.SkillOriginUser}.Skills(context.Background())
+	if err != nil || len(skips) != 0 || !reflect.DeepEqual(skillNames(skills), []string{"alias"}) {
+		t.Fatalf("matching alias: skills=%v skips=%+v err=%v", skillNames(skills), skips, err)
+	}
+
+	ext2, dir2 := t.TempDir(), t.TempDir()
+	mustSymlink(t, symlinkSkillSrc(t, ext2, "different-name", "different-name"), filepath.Join(dir2, "alias"))
+	skills, skips, err = DirSource{Dir: dir2, Tier: tool.SkillOriginUser}.Skills(context.Background())
+	if err != nil || len(skills) != 0 || len(skips) != 1 || !strings.Contains(skips[0].Reason, "does not match its directory") {
+		t.Fatalf("mismatch: skills=%v skips=%+v err=%v", skillNames(skills), skips, err)
+	}
+}
+
+func TestDirSourceTopLevelSymlinkEdgeCases(t *testing.T) {
+	ext, dir := t.TempDir(), t.TempDir()
+	writeSkill(t, dir, "sibling", "---\nname: sibling\ndescription: d\n---\nS\n")
+	mustSymlink(t, filepath.Join(ext, "missing"), filepath.Join(dir, "dangling"))
+	mustSymlink(t, filepath.Join(dir, "loop-b"), filepath.Join(dir, "loop-a"))
+	mustSymlink(t, filepath.Join(dir, "loop-a"), filepath.Join(dir, "loop-b"))
+	file := filepath.Join(ext, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, file, filepath.Join(dir, "to-file"))
+	emptyDir := filepath.Join(ext, "empty")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, emptyDir, filepath.Join(dir, "to-empty"))
+
+	skills, skips, err := DirSource{Dir: dir, Tier: tool.SkillOriginUser}.Skills(context.Background())
+	if err != nil {
+		t.Fatalf("Skills: %v", err)
+	}
+	if !reflect.DeepEqual(skillNames(skills), []string{"sibling"}) {
+		t.Fatalf("skills = %v, want [sibling]", skillNames(skills))
+	}
+	var paths []string
+	for _, sk := range skips {
+		if !strings.Contains(sk.Reason, "cannot inspect symlink") {
+			t.Errorf("unexpected skip %+v", sk)
+		}
+		paths = append(paths, sk.Path)
+	}
+	want := []string{filepath.Join(dir, "dangling"), filepath.Join(dir, "loop-a"), filepath.Join(dir, "loop-b")}
+	if !reflect.DeepEqual(paths, want) {
+		t.Fatalf("skip paths = %v, want %v (file and empty-dir symlinks silent)", paths, want)
+	}
+}
+
+func TestDirSourceDoesNotFollowSymlinksOnOtherTiers(t *testing.T) {
+	for _, tier := range []tool.SkillOrigin{tool.SkillOriginProject, tool.SkillOriginDriver, "future-tier"} {
+		t.Run(string(tier), func(t *testing.T) {
+			ext, dir := t.TempDir(), t.TempDir()
+			mustSymlink(t, symlinkSkillSrc(t, ext, "linked-src", "linked"), filepath.Join(dir, "linked"))
+			mustSymlink(t, filepath.Join(ext, "missing"), filepath.Join(dir, "dangling"))
+			writeSkill(t, dir, "physical", "---\nname: physical\ndescription: d\n---\nP\n")
+			skills, skips, err := DirSource{Dir: dir, Tier: tier}.Skills(context.Background())
+			if err != nil || len(skips) != 0 || !reflect.DeepEqual(skillNames(skills), []string{"physical"}) {
+				t.Fatalf("skills=%v skips=%+v err=%v, want only physical and no skips", skillNames(skills), skips, err)
+			}
+		})
+	}
+}
+
+func TestResolveSourcesSymlinkTierPolicy(t *testing.T) {
+	ws, ext, xdg, explicitDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	proj := filepath.Join(ws, ProjectDirMecatl)
+	userDir := filepath.Join(xdg, userSubdirMecatl)
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSkill(t, proj, "proj-physical", "---\nname: proj-physical\ndescription: d\n---\nP\n")
+	mustSymlink(t, symlinkSkillSrc(t, ext, "proj-linked-src", "proj-linked"), filepath.Join(proj, "proj-linked"))
+	mustSymlink(t, symlinkSkillSrc(t, ext, "user-linked-src", "user-linked"), filepath.Join(userDir, "user-linked"))
+	mustSymlink(t, symlinkSkillSrc(t, ext, "explicit-linked-src", "explicit-linked"), filepath.Join(explicitDir, "explicit-linked"))
+
+	sources := resolveSourcesEnv(ResolveOptions{
+		Explicit:           []string{explicitDir},
+		Conventional:       true,
+		Workspace:          ws,
+		IncludeProjectTier: true,
+	}, ResolveEnv{
+		Getenv: func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return xdg
+			}
+			return ""
+		},
+		UserHomeDir: func() (string, error) { return "", os.ErrNotExist },
+	})
+	skills, skips, err := NewMultiSource(sources...).Skills(context.Background())
+	if err != nil || len(skips) != 0 {
+		t.Fatalf("skills=%v skips=%+v err=%v", skillNames(skills), skips, err)
+	}
+	wantNames := []string{"explicit-linked", "proj-physical", "user-linked"}
+	if got := skillNames(skills); !reflect.DeepEqual(got, wantNames) {
+		t.Fatalf("skills = %v, want %v (project symlink skipped, user/explicit symlinks followed)", got, wantNames)
+	}
+	gotOrigins := map[string]tool.SkillOrigin{}
+	for _, s := range skills {
+		gotOrigins[s.Name] = s.Origin
+	}
+	if gotOrigins["explicit-linked"] != tool.SkillOriginExplicit ||
+		gotOrigins["proj-physical"] != tool.SkillOriginProject ||
+		gotOrigins["user-linked"] != tool.SkillOriginUser {
+		t.Fatalf("origins = %+v", gotOrigins)
 	}
 }

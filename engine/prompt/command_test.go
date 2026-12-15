@@ -77,6 +77,146 @@ func TestDirCommandExpanderLeavesUnknownPlaceholders(t *testing.T) {
 	}
 }
 
+// TestDirCommandExpanderFallbackArguments verifies trailing arguments are
+// appended as an ARGUMENTS: block when no placeholder receives an argument,
+// without duplicating arguments when a placeholder already consumed them.
+func TestDirCommandExpanderFallbackArguments(t *testing.T) {
+	ws := memfs.NewWorkspace("/proj")
+	writeFile(t, ws, ".mecatl/commands/checklist.md", "Run the security checklist.")
+	writeFile(t, ws, ".mecatl/commands/checklist-nl.md", "Run the security checklist.\n")
+	writeFile(t, ws, ".mecatl/commands/checklist-crlf.md", "Run the security checklist.\r\n\r\n")
+	writeFile(t, ws, ".mecatl/commands/deploy.md", "Deploy to $ARGUMENTS.")
+	writeFile(t, ws, ".mecatl/commands/fix.md", "Fix $1 now.")
+	writeFile(t, ws, ".mecatl/commands/third.md", "Only [$3] here.")
+	writeFile(t, ws, ".mecatl/commands/zero.md", "Zero [$0] here.")
+	writeFile(t, ws, ".mecatl/commands/empty.md", "---\ndescription: empty body\n---\n")
+	writeFile(t, ws, ".mecatl/commands/blank.md", "---\ndescription: blank body\n---\n   \n\t\r\n")
+
+	exp := prompt.NewDirCommandExpander(ws)
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "placeholderless without trailing newline",
+			in:   "/checklist focus on auth",
+			want: "Run the security checklist.\n\nARGUMENTS: focus on auth",
+		},
+		{
+			name: "placeholderless with trailing newline avoids triple newline",
+			in:   "/checklist-nl focus on auth",
+			want: "Run the security checklist.\n\nARGUMENTS: focus on auth",
+		},
+		{
+			name: "placeholderless with trailing CRLF avoids extra blank lines",
+			in:   "/checklist-crlf focus on auth",
+			want: "Run the security checklist.\n\nARGUMENTS: focus on auth",
+		},
+		{
+			name: "no arguments leaves body untouched",
+			in:   "/checklist",
+			want: "Run the security checklist.",
+		},
+		{
+			name: "spaces-only trailing text leaves body untouched",
+			in:   "/checklist   ",
+			want: "Run the security checklist.",
+		},
+		{
+			name: "tab and newline-only trailing text leaves body untouched",
+			in:   "/checklist\t\n",
+			want: "Run the security checklist.",
+		},
+		{
+			name: "$ARGUMENTS consumes args without appending fallback",
+			in:   "/deploy staging",
+			want: "Deploy to staging.",
+		},
+		{
+			name: "$1 consumes args without appending fallback",
+			in:   "/fix foo.go",
+			want: "Fix foo.go now.",
+		},
+		{
+			name: "$1 with extra args still suppresses fallback",
+			in:   "/fix foo.go extra",
+			want: "Fix foo.go now.",
+		},
+		{
+			name: "out-of-range $3 alone drops $3 and appends fallback",
+			in:   "/third foo",
+			want: "Only [] here.\n\nARGUMENTS: foo",
+		},
+		{
+			name: "out-of-range $0 alone drops $0 and appends fallback",
+			in:   "/zero foo",
+			want: "Zero [] here.\n\nARGUMENTS: foo",
+		},
+		{
+			name: "empty stripped body has no leading blank lines",
+			in:   "/empty hello",
+			want: "ARGUMENTS: hello",
+		},
+		{
+			name: "whitespace-only stripped body has no leading blank lines",
+			in:   "/blank hello",
+			want: "ARGUMENTS: hello",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, ok, err := exp.Expand(context.Background(), tc.in)
+			if err != nil {
+				t.Fatalf("Expand(%q) error = %v", tc.in, err)
+			}
+			if !ok {
+				t.Fatalf("Expand(%q) expanded = false, want true", tc.in)
+			}
+			if out != tc.want {
+				t.Errorf("Expand(%q) =\n%q\nwant:\n%q", tc.in, out, tc.want)
+			}
+		})
+	}
+}
+
+// TestDirCommandExpanderPreservesRawWhitespaceAndNewlines verifies internal
+// spacing, quotes, and newlines survive both $ARGUMENTS substitution and the
+// placeholder-less fallback block.
+func TestDirCommandExpanderPreservesRawWhitespaceAndNewlines(t *testing.T) {
+	ws := memfs.NewWorkspace("/proj")
+	writeFile(t, ws, ".mecatl/commands/review.md", "Review:\n$ARGUMENTS")
+	writeFile(t, ws, ".mecatl/commands/handoff.md", "Follow the handoff playbook.")
+
+	exp := prompt.NewDirCommandExpander(ws)
+
+	t.Run("$ARGUMENTS preserves quotes, internal spacing, and newlines", func(t *testing.T) {
+		in := "/review \"quoted  spaces\"\nsecond line  "
+		out, ok, err := exp.Expand(context.Background(), in)
+		if err != nil || !ok {
+			t.Fatalf("Expand = (%q, %v, %v)", out, ok, err)
+		}
+		want := "Review:\n\"quoted  spaces\"\nsecond line"
+		if out != want {
+			t.Errorf("got %q, want %q", out, want)
+		}
+	})
+
+	t.Run("fallback preserves leading newline separator and multiline remainder", func(t *testing.T) {
+		in := "/handoff\nresume\nfocus on auth"
+		out, ok, err := exp.Expand(context.Background(), in)
+		if err != nil || !ok {
+			t.Fatalf("Expand = (%q, %v, %v)", out, ok, err)
+		}
+		want := "Follow the handoff playbook.\n\nARGUMENTS: resume\nfocus on auth"
+		if out != want {
+			t.Errorf("got %q, want %q", out, want)
+		}
+	})
+}
+
 // TestDirCommandExpanderStripsFrontmatter verifies a leading YAML frontmatter
 // block is removed and never reaches the expanded body.
 func TestDirCommandExpanderStripsFrontmatter(t *testing.T) {

@@ -19,12 +19,14 @@
     "provider": {
       "type":"object", "additionalProperties":false,
       "required":[
-        "image","replicas","securitySecretName","securityManifest","executorClientTLS",
+        "image","executorImage","replicas","securitySecretName","securityManifest",
+        "executorClientTLS",
         "maxConcurrentStreams","maxConcurrentRPCs","maxConcurrentRPCsPerClient",
         "apiServerCIDRs","dnsCIDRs","resources"
       ],
       "properties": {
         "image":{"type":"string","pattern":"^[^\\s@]+@sha256:[0-9a-fA-F]{64}$"},
+        "executorImage":{"type":"string","pattern":"^[^\\s@]+@sha256:[0-9a-fA-F]{64}$"},
         "imagePullPolicy":{"enum":["Always","IfNotPresent","Never"]},
         "imagePullSecrets":{"type":"array","maxItems":8,"uniqueItems":true,"items":{"$ref":"#/$defs/secretName"}},
         "replicas":{"type":"integer","minimum":2,"maximum":32},

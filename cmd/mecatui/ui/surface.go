@@ -177,7 +177,8 @@ func (m *Model) closeModal() {
 
 // setResolvedSessionModel applies server-authoritative model information. A model-ID
 // change replaces the complete identity and updates an open plan review; a
-// same-model update may only raise the known context window.
+// same-model update raises the known context window and refreshes effort fields
+// when the incoming update carries a concrete model identity.
 func (m *Model) setResolvedSessionModel(resolved client.ResolvedModel) (changed bool) {
 	if resolved.ModelID != "" && resolved.ModelID != m.resolvedSessionModel.ModelID {
 		m.resolvedSessionModel = resolved
@@ -188,9 +189,16 @@ func (m *Model) setResolvedSessionModel(resolved client.ResolvedModel) (changed 
 	}
 	if resolved.ContextWindow > m.resolvedSessionModel.ContextWindow {
 		m.resolvedSessionModel.ContextWindow = resolved.ContextWindow
-		return true
+		changed = true
 	}
-	return false
+	if resolved.ModelID != "" &&
+		(resolved.ReasoningEffort != m.resolvedSessionModel.ReasoningEffort ||
+			resolved.RequestedReasoningEffort != m.resolvedSessionModel.RequestedReasoningEffort) {
+		m.resolvedSessionModel.ReasoningEffort = resolved.ReasoningEffort
+		m.resolvedSessionModel.RequestedReasoningEffort = resolved.RequestedReasoningEffort
+		changed = true
+	}
+	return changed
 }
 
 func (m *Model) renderModalSurface() string {

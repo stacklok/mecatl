@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/lineage"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 )
 
 // traceLineage runs `mecak8s lineage` with args over the audit files and

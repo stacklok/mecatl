@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/authserverclient"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig"
+	"github.com/stacklok/mecatl/identitybroker/adapter/definitionloader"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/buildinfo"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
 )
 
 // identityBrokerWorkload is the workload name the identity broker records until

@@ -21,7 +21,7 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // HarnessServer implements the generated mecatlv1.HarnessServiceServer over the
@@ -147,20 +147,20 @@ func (h *HarnessServer) CreateSession(ctx context.Context, req *mecatlv1.CreateS
 }
 
 // clientMCPFromProto maps the wire McpServerSpec list onto the transport-neutral
-// mcp.ClientServer shape the shared classifier consumes. It is a pure field
+// mcpapi.ClientServer shape the shared classifier consumes. It is a pure field
 // mapping and makes NO decisions: no defaulting, no normalisation, no
-// classification — those all belong to mcp.PartitionClientServers, which the ACP
+// classification — those all belong to the host's client MCP classifier, which the ACP
 // surface reaches through its own equivalent mapping.
 //
 // GetHeaders() is passed through as-is; header VALUES are secret-shaped and are
 // never logged, echoed, or included in an error from here on.
-func clientMCPFromProto(in []*mecatlv1.McpServerSpec) []mcp.ClientServer {
+func clientMCPFromProto(in []*mecatlv1.McpServerSpec) []mcpapi.ClientServer {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]mcp.ClientServer, 0, len(in))
+	out := make([]mcpapi.ClientServer, 0, len(in))
 	for _, m := range in {
-		out = append(out, mcp.ClientServer{
+		out = append(out, mcpapi.ClientServer{
 			Name:    m.GetName(),
 			Command: m.GetCommand(),
 			URL:     m.GetUrl(),
@@ -1815,10 +1815,13 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	// an event from a continuation. Record it before its first client delivery so
 	// status-only controls and failed-client continuations have the same durable
 	// result, exactly once.
-	recorder.Observe(result.Event)
 	if result.Run == nil {
+		// No continuation follows, so this event is the control's whole durable
+		// result, and the log may hold it already: record it only if it is missing.
+		h.svc.recordAuthorizationStatusOnce(logCtx, id, result.Event)
 		return send(toProto(result.Event))
 	}
+	recorder.Observe(result.Event)
 	defer h.svc.FinishRun(id, result.Run)
 
 	// The authoritative authorization status precedes its continuation. A control

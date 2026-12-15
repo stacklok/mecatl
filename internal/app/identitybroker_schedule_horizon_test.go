@@ -7,8 +7,8 @@ import (
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // TestSchedulerRecordsAScheduleGrantsExpiryAtItsHorizon: with the scheduler

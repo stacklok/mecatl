@@ -22,6 +22,7 @@ const (
 	CodeVersionMismatch   ErrorCode = "version_mismatch"
 	CodeDirectoryNotEmpty ErrorCode = "directory_not_empty"
 	CodeNotReady          ErrorCode = "not_ready"
+	CodeExecutorReplacing ErrorCode = "executor_replacing"
 	CodeFenceUnknown      ErrorCode = "fence_unknown"
 	CodeResourceExhausted ErrorCode = "resource_exhausted"
 	CodeInternal          ErrorCode = "internal"
@@ -31,12 +32,17 @@ const (
 func (c ErrorCode) Valid() bool {
 	switch c {
 	case CodeInvalidArgument, CodeUnauthenticated, CodePermissionDenied, CodeNotFound,
-		CodeAlreadyExists, CodeConflict, CodeVersionMismatch, CodeDirectoryNotEmpty, CodeNotReady, CodeFenceUnknown,
-		CodeResourceExhausted, CodeInternal:
+		CodeAlreadyExists, CodeConflict, CodeVersionMismatch, CodeDirectoryNotEmpty, CodeNotReady,
+		CodeExecutorReplacing, CodeFenceUnknown, CodeResourceExhausted, CodeInternal:
 		return true
 	default:
 		return false
 	}
+}
+
+// MayRetry reports whether c may carry the retryable flag on the wire.
+func (c ErrorCode) MayRetry() bool {
+	return c == CodeNotReady || c == CodeExecutorReplacing || c == CodeUnauthenticated
 }
 
 // Error is a bounded structured private-protocol failure.

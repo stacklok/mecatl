@@ -1,5 +1,5 @@
 // Package openai implements port.LLMProvider over the OpenAI Responses API
-// (POST /v1/responses) using github.com/openai/openai-go/v3. It names the
+// (POST /v1/responses) using github.com/openai/openai-go/v4. It names the
 // PROTOCOL, not a single vendor: this one adapter serves the composition
 // registry's "openai", "openrouter", AND (issue #262) the intent-driven
 // ToolHive LLM gateway registry entries — each is the same Responses-API
@@ -28,9 +28,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/responses"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/provider/ssefilter"

@@ -1,0 +1,25 @@
+    ifacemethod func (Backend).Bind(gen Generation, id id.ID) history.Backend
+    ifacemethod func (Backend).Claim(ctx context.Context, acq AcquisitionID, ttl time.Duration) (Generation, error)
+    ifacemethod func (Backend).GroupID() id.GroupID
+    ifacemethod func (Backend).Members(ctx context.Context, kind id.Kind, req MemberPageRequest) (MemberPage, error)
+    ifacemethod func (Backend).Release(ctx context.Context, gen Generation) error
+    ifacemethod func (Backend).Renew(ctx context.Context, gen Generation, ttl time.Duration) error
+    ifacemethod func (Store).LookupGroup(ctx context.Context, id id.ID) (id.GroupID, error)
+    ifacemethod func (Store).OpenGroup(ctx context.Context, gid id.GroupID) (Backend, error)
+    method func (AcquisitionID).ResourceID() id.ID
+    method func (AcquisitionID).String() string
+    method func (MemberPageRequest).Validate(kind id.Kind) error
+func NewAcquisitionID() AcquisitionID
+func ParseAcquisitionID(s string) (AcquisitionID, error)
+type AcquisitionID struct{}
+type Backend interface{Bind(gen Generation, id id.ID) history.Backend; Claim(ctx context.Context, acq AcquisitionID, ttl time.Duration) (Generation, error); GroupID() id.GroupID; Members(ctx context.Context, kind id.Kind, req MemberPageRequest) (MemberPage, error); Release(ctx context.Context, gen Generation) error; Renew(ctx context.Context, gen Generation, ttl time.Duration) error}
+type Generation uint64
+type MemberPage struct{Members []id.ID; Next id.ID}
+type MemberPageRequest struct{After id.ID; Limit int}
+type Store interface{LookupGroup(ctx context.Context, id id.ID) (id.GroupID, error); OpenGroup(ctx context.Context, gid id.GroupID) (Backend, error)}
+var ErrHeld error
+var ErrInvalid error
+var ErrNotFound error
+var ErrNotMember error
+var ErrReleased error
+var ErrSuperseded error

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	"github.com/openai/openai-go/v4/responses"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -209,7 +209,7 @@ func TestTextThenPingThenEOFTruncates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	seq, err := p.Stream(context.Background(), port.LLMRequest{
 		Model:    "gpt-5.2",
 		Messages: []session.Message{{Role: session.RoleUser, Text: "hi"}},
@@ -256,7 +256,7 @@ func TestNewInstallsKeepaliveFilter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	seq, err := p.Stream(context.Background(), port.LLMRequest{
 		Model:    "gpt-5.2",
 		Messages: []session.Message{{Role: session.RoleUser, Text: "hi"}},

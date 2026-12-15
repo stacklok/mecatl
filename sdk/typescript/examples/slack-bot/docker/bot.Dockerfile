@@ -8,22 +8,22 @@
 # the digest still pins the build. Keep latest-dev for the builder and latest for
 # the runtime so updates cannot silently swap the development/runtime variants.
 # https://docs.renovatebot.com/docker/#digest-updating
-FROM cgr.dev/chainguard/node:latest-dev@sha256:da589c0a22b6c1b01ce9f7f30af971c0b7ac47da03482c74a086eab901bb73df AS builder
+FROM cgr.dev/chainguard/node:latest-dev@sha256:bba4022cf28bf11aba10a9eba3c75a19ecfa1409fd564bba53dbdf7887cd693d AS builder
 
 WORKDIR /home/node/src
 COPY --chown=65532:65532 . .
 
-RUN corepack pnpm@12.25.1 install --frozen-lockfile \
-    && corepack pnpm@12.25.1 run build
+RUN corepack pnpm@12.29.0 install --frozen-lockfile \
+    && corepack pnpm@12.29.0 run build
 RUN cd examples/slack-bot \
-    && corepack pnpm@12.25.1 install --frozen-lockfile \
-    && corepack pnpm@12.25.1 run build
+    && corepack pnpm@12.29.0 install --frozen-lockfile \
+    && corepack pnpm@12.29.0 run build
 
 FROM builder AS production-dependencies
-RUN cd examples/slack-bot && corepack pnpm@12.25.1 prune --prod
-RUN corepack pnpm@12.25.1 prune --prod
+RUN cd examples/slack-bot && corepack pnpm@12.29.0 prune --prod
+RUN corepack pnpm@12.29.0 prune --prod
 
-FROM cgr.dev/chainguard/node:latest@sha256:b294512285f1dac39e1d3413a223dc9e01567d6832ea8a22193a2ac3b0d1e37f
+FROM cgr.dev/chainguard/node:latest@sha256:a07f4b39140d6747807c61cfd6e79edd13a05ca24052f49d07ab286a1e96761f
 
 # The current runtime image includes BusyBox. Remove its single executable (all
 # applet links, including /bin/sh, then become inert) before dropping privileges.

@@ -2,6 +2,9 @@ fullnameOverride: ""
 provider:
   image: ""
   imagePullPolicy: IfNotPresent
+  # Digest-pinned mecatl-executor image from the same release as `image`,
+  # mounted read-only at /.mecatl in executor Pods.
+  executorImage: ""
   imagePullSecrets: []
   replicas: 2
   securitySecretName: ""

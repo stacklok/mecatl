@@ -32,9 +32,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/conformance"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/conformance"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -194,7 +193,7 @@ func newWorkspaceEnrollmentServiceWithStore(t *testing.T, ownershipEnforced bool
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	}
@@ -267,7 +266,7 @@ func newDestructiveReplacementFixtureWithStore(t *testing.T, store port.SessionS
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			if f.failEngineBuild.Load() {
 				return SessionEngineResult{}, errFixtureEngineBuildFailed
 			}
@@ -324,7 +323,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario1_CreationRecordsBrokerKeys(t *tes
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"Read"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -386,7 +385,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario2_CarryoverCopiesProvenance(t *tes
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"Read"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -515,7 +514,7 @@ func TestIdleSessionBrokerRefresh_Scenario1_ExistingConversationControls(t *test
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithStoreAndTools(store, tools), nil
 		},
 	})
@@ -863,10 +862,10 @@ func TestWorkspaceEnrollmentAuthority_Scenario2_RestartDoesNotResurrectBrokerRun
 		// session (it never actually calls it here: MCPBroker configured routes
 		// through SessionEngineWithTools instead), so this is a precondition-only
 		// wiring, not a second engine path under real exercise.
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResultWithStore(store), nil
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithStoreAndTools(store, tools), nil
 		},
 	})
@@ -922,10 +921,10 @@ func TestWorkspaceEnrollmentAuthority_Scenario2_RestartDoesNotResurrectBrokerRun
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return brokerEngineResultWithStore(store), nil
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithStoreAndTools(store, tools), nil
 		},
 	})
@@ -1029,7 +1028,7 @@ func TestInvariant_idle_session_broker_refresh_preserves_toolhive_custody(t *tes
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -1062,7 +1061,7 @@ func TestInvariant_idle_session_broker_refresh_preserves_toolhive_custody(t *tes
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -1432,7 +1431,7 @@ func TestWorkspaceEnrollmentAcquiresLeaseBeforePersisting(t *testing.T) {
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -1475,7 +1474,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario1_PreservesSupportedRestrictions(t
 	var executed atomic.Int32
 	store := memstore.New()
 	svc, broker, created := newWorkspaceEnrollmentServiceWithStore(t, false, store)
-	svc.cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+	svc.cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 		catalog := tool.NewCatalog()
 		for _, candidate := range tools {
 			if err := catalog.Register(candidate); err != nil {
@@ -1523,7 +1522,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario1_PreservesSupportedRestrictions(t
 
 func TestWorkspaceEnrollmentAuthority_Scenario3_ConflictPresentationAndOwnership(t *testing.T) {
 	configureCollision := func(svc *Service) {
-		svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return SessionEngineResult{
 				Engine:                    brokerEngineResult().Engine,
 				BrokerRegistrationKeys:    []string{"mcp__prior__tool"},
@@ -1754,7 +1753,7 @@ func TestWorkspaceEnrollmentStateLossClearsPendingGate(t *testing.T) {
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -1815,7 +1814,7 @@ func TestWorkspaceEnrollmentCancelHealsAlreadyGoneBrokerTransaction(t *testing.T
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			return brokerEngineResultWithTools(tools), nil
 		},
 	})
@@ -1869,7 +1868,7 @@ func TestWorkspaceEnrollmentPublishesFrozenCatalogueBeforePrompt(t *testing.T) {
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__calendar__list"}}, Provenance: "test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			names := make([]string, len(tools))
 			for i, candidate := range tools {
 				names[i] = candidate.Spec().Name
@@ -1969,10 +1968,10 @@ func TestWorkspaceEnrollmentAuthority_Scenario2_RestartCollisionFailsPreconditio
 	svc.withdrawBrokerEngine(created.ID)
 
 	var closed bool
-	svc.cfg.SessionEngine = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+	svc.cfg.SessionEngine = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 		return SessionEngineResult{}, nil
 	}
-	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 		return SessionEngineResult{
 			Engine:                    brokerEngineResult().Engine,
 			NonBrokerRegistrationKeys: []string{"mcp__prior__tool"},
@@ -2027,7 +2026,7 @@ func TestWorkspaceEnrollmentAuthority_Scenario3_ConflictFailsWholeEnrollment(t *
 	beforeAuthority, _ := before.BoundAuthority()
 	beforeKeys, beforePresent := before.WorkspaceEnrollmentBrokerKeys()
 
-	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 		return SessionEngineResult{
 			Engine:                    brokerEngineResult().Engine,
 			BrokerRegistrationKeys:    []string{"mcp__replacement__tool"},

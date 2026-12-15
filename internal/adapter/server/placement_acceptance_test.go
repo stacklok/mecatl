@@ -18,7 +18,6 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 type placementStoreSpy struct {
@@ -179,7 +178,7 @@ func newPlacementProofService(t *testing.T, store *placementStoreSpy, provider *
 	next := 0
 	svc, err := NewService(Config{
 		Engine: eng, Store: store, PlacementProvider: provider, PlacementScope: "tenant", SharedEngineRoot: "/repo",
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			return SessionEngineResult{Engine: eng}, nil
 		},
 

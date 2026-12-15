@@ -23,18 +23,18 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker/adapter/authserverclient"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // The tests in this file build Mecatl with the real AS-1, external to the
@@ -75,9 +75,7 @@ func buildWithRealAS1(t *testing.T, trustAS1 bool, gateways []identitybroker.Gat
 	h := identityharness.New(t)
 	a := as1servertest.Start(t, h, as1servertest.IssueIDJAGs(brokerconfigtest.TrustDomain, as2TestIssuer, as2TestIssuer+"/mcp"))
 	access := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
-	as1HTTP := a.HTTPClient()
-	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
-	as1HTTP.Transport = faults
+	as1HTTP, faults := a.GrantHTTPClient()
 	cfg := Config{
 		UseMock: true, NoSoul: true, NoShell: true,
 		IdentityBroker: true, MCPAuthority: protectedBrokerAuthority(),

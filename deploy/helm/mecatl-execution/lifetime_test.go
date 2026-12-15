@@ -633,9 +633,12 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 13 {
-		t.Fatalf("retained resources=%d, want ten ConfigMaps, two workload policies, "+
-			"and executor ServiceAccount", len(retained))
+	if len(retained) != 14 {
+		t.Fatalf(
+			"retained resources=%d, want eleven ConfigMaps, two workload policies, "+
+				"and executor ServiceAccount",
+			len(retained),
+		)
 	}
 	authority := "ConfigMap/test-mecatl-execution-security-authority"
 	capacity := "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"
@@ -1300,6 +1303,8 @@ func renderLifetimeWithFile(t *testing.T, objects map[string]map[string]any, val
 		"--kubeconfig", config, "--kube-context", "offline", "--namespace", "ns",
 		"-f", values,
 		"--set-string", "provider.image=example.invalid/provider@sha256:" + strings.Repeat("a", 64),
+		"--set-string", "provider.executorImage=example.invalid/executor@sha256:" +
+			strings.Repeat("e", 64),
 		"--set", "provider.securitySecretName=synthetic",
 		"--set", "provider.executorClientTLS.secretName=synthetic-executor-client",
 		"--set", "provider.executorClientTLS.uri=spiffe://mecatl.test/provider/executor-client",

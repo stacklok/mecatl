@@ -25,7 +25,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -247,7 +246,7 @@ func TestNoneRunDoesNotBorrowSharedFileTools(t *testing.T) {
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { requests = append(requests, req) })},
 		mockllm.ToolCallTurn(session.NewToolCall("r", "Read", []byte(`{"path":"secret"}`)), session.NewToolCall("s", tool.ShellToolName, []byte(`{"command":"echo forbidden"}`))), mockllm.TextTurn("done"))
 	svc, err := newPlacementTestService(server.Config{Engine: shared, Store: memstore.New(),
-		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			if profile != server.ProfileNoFS {
 				t.Fatalf("profile = %q", profile)
 			}

@@ -320,66 +320,101 @@ func TestSkillCommandBridgeBuildWiresEndToEnd(t *testing.T) {
 // Skill tool registration in other tests; this guards the bridge's re-export).
 var _ = skills.ToolName
 
-// TestSkillCommandExpandsThroughEngineLoop is the MUST-FIX 2 loop-level e2e
-// proof: Build over an operator skills dir, create a session, send /<skill-name>
-// as the user input, and assert the model's recorded user turn carries the
-// skill BODY (the expanded command), NOT the raw /<skill-name> invocation.
+// TestSkillCommandExpandsThroughEngineLoop is the loop-level e2e proof: Build
+// over an operator skills dir, create a session, send /<skill-name> as the user
+// input, and assert the model's recorded user turn carries the expanded skill
+// body (both with an explicit $ARGUMENTS placeholder and via the placeholder-less
+// ARGUMENTS: fallback), NOT the raw /<skill-name> invocation.
 func TestSkillCommandExpandsThroughEngineLoop(t *testing.T) {
-	dir := t.TempDir()
-	writeSkill(t, dir, "deploy", "deploy the app", "Deploy the service to $ARGUMENTS.")
-
-	llm := mockllm.New(
-		mockllm.TextTurn("ok, deploying."),
-	)
-	built, err := buildIsolated(t, context.Background(), Config{
-		Workspace:           t.TempDir(),
-		Model:               "mock",
-		UseMock:             true,
-		NoSoul:              true,
-		SkillsDirs:          []string{dir},
-		envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-mock"}),
-		liveModelHTTPClient: offlineHTTPClient(),
-		providerConstructor: func(_ Config, _, _, _ string) port.LLMProvider {
-			return llm
+	cases := []struct {
+		name         string
+		skillName    string
+		skillDesc    string
+		skillBody    string
+		input        string
+		reply        string
+		wantExpanded string
+	}{
+		{
+			name:         "explicit $ARGUMENTS placeholder",
+			skillName:    "deploy",
+			skillDesc:    "deploy the app",
+			skillBody:    "Deploy the service to $ARGUMENTS.",
+			input:        "/deploy staging",
+			reply:        "ok, deploying.",
+			wantExpanded: "Deploy the service to staging.",
 		},
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	defer built.Close()
-
-	sess, err := built.Service.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	r, err := built.Service.StartRunContent(context.Background(), sess.ID, "/deploy staging", nil)
-	if err != nil {
-		t.Fatalf("StartRunContent: %v", err)
-	}
-	// Drain the run; the text turn means no permission ask to answer.
-	for range r.Events() {
+		{
+			name:         "placeholder-less appends ARGUMENTS fallback",
+			skillName:    "handoff",
+			skillDesc:    "save or resume handoff",
+			skillBody:    "Follow the handoff playbook.",
+			input:        "/handoff resume",
+			reply:        "resuming from handoff.",
+			wantExpanded: "Follow the handoff playbook.\n\nARGUMENTS: resume",
+		},
 	}
 
-	reloaded, err := built.Service.GetSession(context.Background(), sess.ID)
-	if err != nil {
-		t.Fatalf("GetSession: %v", err)
-	}
-	foundExpanded := false
-	for _, msg := range reloaded.Conversation.Messages {
-		if msg.Role == session.RoleUser && strings.Contains(msg.Text, "/deploy staging") {
-			t.Fatalf("raw /deploy invocation leaked into conversation: %q — the expander must rewrite it to the skill body", msg.Text)
-		}
-		if msg.Role == session.RoleUser && strings.Contains(msg.Text, "Deploy the service to staging.") {
-			foundExpanded = true
-		}
-	}
-	if !foundExpanded {
-		var texts []string
-		for _, msg := range reloaded.Conversation.Messages {
-			if msg.Role == session.RoleUser {
-				texts = append(texts, msg.Text)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSkill(t, dir, tc.skillName, tc.skillDesc, tc.skillBody)
+
+			llm := mockllm.New(mockllm.TextTurn(tc.reply))
+			built, err := buildIsolated(t, context.Background(), Config{
+				Workspace:           t.TempDir(),
+				Model:               "mock",
+				UseMock:             true,
+				NoSoul:              true,
+				SkillsDirs:          []string{dir},
+				envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-mock"}),
+				liveModelHTTPClient: offlineHTTPClient(),
+				providerConstructor: func(_ Config, _, _, _ string) port.LLMProvider {
+					return llm
+				},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
 			}
-		}
-		t.Fatalf("expanded skill body not found in user turns: %q", texts)
+			defer built.Close()
+
+			sess, err := built.Service.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+			if err != nil {
+				t.Fatalf("CreateSession: %v", err)
+			}
+			r, err := built.Service.StartRunContent(context.Background(), sess.ID, tc.input, nil)
+			if err != nil {
+				t.Fatalf("StartRunContent: %v", err)
+			}
+			// Drain the run; the text turn means no permission ask to answer.
+			for range r.Events() {
+			}
+
+			reloaded, err := built.Service.GetSession(context.Background(), sess.ID)
+			if err != nil {
+				t.Fatalf("GetSession: %v", err)
+			}
+			foundExpanded := false
+			for _, msg := range reloaded.Conversation.Messages {
+				if msg.Role != session.RoleUser {
+					continue
+				}
+				if strings.Contains(msg.Text, tc.input) {
+					t.Fatalf("raw %q invocation leaked into conversation: %q — the expander must rewrite it to the skill body", tc.input, msg.Text)
+				}
+				if strings.Contains(msg.Text, tc.wantExpanded) {
+					foundExpanded = true
+				}
+			}
+			if !foundExpanded {
+				var texts []string
+				for _, msg := range reloaded.Conversation.Messages {
+					if msg.Role == session.RoleUser {
+						texts = append(texts, msg.Text)
+					}
+				}
+				t.Fatalf("expanded skill body %q not found in user turns: %q", tc.wantExpanded, texts)
+			}
+		})
 	}
 }

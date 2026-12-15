@@ -52,7 +52,7 @@ on:
       - contracts/gen/go/mecatl/driver/**
       - go.work
       - go.work.sum
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
@@ -73,6 +73,8 @@ on:
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
+      - internal/executor/**
+      - internal/buildinfo/**
       - internal/adapter/kubernetes/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
@@ -80,6 +82,7 @@ on:
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
       - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum
@@ -98,7 +101,7 @@ on:
       - internal/adaptersupport/**
       - contracts/gen/go/mecatl/driver/**
       - go.work
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
@@ -119,6 +122,8 @@ on:
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
+      - internal/executor/**
+      - internal/buildinfo/**
       - internal/adapter/kubernetes/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
@@ -126,6 +131,7 @@ on:
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
       - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum

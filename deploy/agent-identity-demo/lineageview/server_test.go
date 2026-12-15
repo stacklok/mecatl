@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
+	"github.com/stacklok/mecatl/identitybroker/lineage"
 )
 
 var discard = slog.New(slog.DiscardHandler)

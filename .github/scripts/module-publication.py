@@ -23,15 +23,17 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ORDER = (
-    "agentdef", "engine", "contracts", "contracts/gen/go/mecatl/driver", "provider/ssefilter",
-    "internal/adaptersupport", "authn/oidc", "provider/anthropic",
+    "agentdef", "identitybroker", "engine", "contracts", "contracts/gen/go/mecatl/driver",
+    "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
+# Never tagged here: root, runtime, test-only, and unpublished internal modules.
 CONSUMERS = (".", "environment/microvm", "integration/microvm")
 PREFIX = "github.com/stacklok/mecatl"
 REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {
     "agentdef": ("",),
+    "identitybroker": ("", "/adapter/as1server", "/adapter/brokerconfig"),
     "engine": ("/agent",),
     "contracts": ("/sessionaffinity", "/gen/go/mecatl/v1"),
     "contracts/gen/go/mecatl/driver": ("/v1",),
@@ -376,10 +378,7 @@ def reconcile(args, versions, env):
             check_versions(directory, versions, env)
     # Standalone qualification ends here; the adoption tree is workspace-sync stable.
     sync(root, env)
-    # Sync need not supply sums for each standalone graph. Resolve before checking
-    # and capturing final metadata, without imposing standalone tidy stability.
-    for _, directory, _ in modules.values():
-        check_versions(directory, versions, env, readonly=False)
+    captured = {path: read_optional(root / path) for path in metadata_paths()}
     final = inventory(root, env)
     for path, (name, directory, desired) in final.items():
         original = modules[path][2]
@@ -387,8 +386,17 @@ def reconcile(args, versions, env):
                 if identity(p) != name and identity(p) in
                 (requirements(original).keys() | requirements(desired).keys())}
         check_metadata(original, desired, modules, pins)
-        check_versions(directory, versions, env)
-    captured = {path: read_optional(root / path) for path in metadata_paths()}
+        # Sync need not supply sums for each standalone graph, and later syncs drop
+        # sums that only standalone resolution records. Resolve each synchronized
+        # go.mod without imposing standalone tidy stability, then restore sync's sums.
+        check_versions(directory, versions, env, readonly=False)
+        mod, sums = (str(Path(path) / filename) for filename in ("go.mod", "go.sum"))
+        if read_optional(root / mod) != captured[mod]:
+            raise CheckError(f"standalone resolution changed synchronized metadata: {mod}")
+        if captured[sums] is None:
+            (root / sums).unlink(missing_ok=True)
+        else:
+            (root / sums).write_bytes(captured[sums])
     sync(root, env)
     if any(read_optional(root / path) != data for path, data in captured.items()):
         raise CheckError("workspace sync is not stable across inventoried metadata")

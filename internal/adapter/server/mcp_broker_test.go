@@ -19,7 +19,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	adapterbroker "github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
@@ -114,7 +113,7 @@ func TestMCPBrokerCarryoverDoesNotWidenAttenuatedAuthority(t *testing.T) {
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"root-only"}}, Provenance: "fresh-root"}
 		},
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -142,11 +141,11 @@ func TestMCPBrokerCanonicalAttachPersistReattachAndLocalClose(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "canonical" }, MCPBroker: runtime,
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("broker session used the factory without explicit tools")
 			return SessionEngineResult{}, nil
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			factoryCalls++
 			if tools == nil {
 				t.Fatal("explicit broker tool slice was nil")
@@ -208,7 +207,7 @@ func TestMCPBrokerPermanentDeleteRemovesLogicalState(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: memstore.New(),
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "permanent-delete" }, MCPBroker: runtime,
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -279,7 +278,7 @@ func newFlakyDeleteService(t *testing.T, id session.SessionID) (*Service, *adapt
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return id }, MCPBroker: broker,
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -365,7 +364,7 @@ func TestDeleteSessionKeepsBrokerStateWhenDurableDeleteFails(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "keep-broker-state" }, MCPBroker: runtime,
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -412,7 +411,7 @@ func TestMCPBrokerAttachRollbackSerializesAgainstReattachCommit(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: store,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "rollback-race" }, MCPBroker: runtime,
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})
@@ -472,7 +471,7 @@ func TestMCPBrokerCloseSerializesAgainstEngineRebuild(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: memstore.New(),
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "close-race" }, MCPBroker: runtime,
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			factoryCalls.Add(1)
 			wrapper = tools[0]
 			return brokerEngineResult(), nil
@@ -561,7 +560,7 @@ func TestMCPBrokerServiceShutdownBoundsAttachmentDrain(t *testing.T) {
 		Engine: brokerEngineResult().Engine, Store: memstore.New(), Diagnostics: port.NopDiagnostics{},
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID: func() session.SessionID { return "shutdown-drain" }, MCPBroker: runtime,
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			wrapper = tools[0]
 			return brokerEngineResult(), nil
 		},
@@ -602,7 +601,7 @@ func TestMCPBrokerCreateRollbackDeletesOnlyNewLogicalState(t *testing.T) {
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test",
 		NewID:     func() session.SessionID { return "rollback" },
 		MCPBroker: runtime,
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	})

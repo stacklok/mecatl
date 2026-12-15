@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // pagedGateway is a streamable-HTTP MCP gateway answering tools/list from

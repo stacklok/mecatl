@@ -30,6 +30,10 @@ while read -r module version; do
 	go mod edit -replace="$module=$root/${module#github.com/stacklok/mecatl/}"
 done <"$dir/siblings"
 go mod tidy
+# A host loads the root's whole requirement graph. A sibling module the root
+# still requires at an untagged version (such as v0.0.0) fails here, even when
+# the build never needs it, because the host ignores the root's replaces.
+go list -m all >/dev/null
 selected=$(go list -m -f '{{.Version}}{{with .Replace}} => {{.Path}}{{end}}' "$engine")
 if [ "$selected" != "$required" ]; then
 	echo "consumer selected $engine $selected; root go.mod requires $required" >&2

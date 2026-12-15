@@ -204,15 +204,38 @@ func TestAppliedEffort(t *testing.T) {
 	}
 }
 
-// TestEffortCrossProviderSubagentInherits: a child on another provider requests
-// the session's level and is checked against its own model; the shared entry
-// keeps the operator default, and an explicit Auto session is inherited too.
+// TestEffortCrossProviderSubagentInherits: a child's model and effort travel
+// together as a unit. Inheriting the parent's model inherits the session's
+// provider and effort; selecting a different model without an alias effort
+// runs at Auto; selecting a cross-provider alias with an effort runs at that
+// effort (checked against its own model) while sharing the entry's adapters
+// and leaving the shared entry at the operator default.
 func TestEffortCrossProviderSubagentInherits(t *testing.T) {
 	ctx := context.Background()
 	reg, _ := twoProviderEffortRegistry(effortHigh)
 	parent := sessionEffortProvider(reg, providerOpenAI, "gpt-5", effortMax)
 
-	child, pid, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{Provider: providerAnthropic, Model: "claude-opus-4-7"}, parent, providerOpenAI, "gpt-5")
+	// Inheriting the parent's model inherits the full (provider, model, effort) tuple.
+	inherited, pid, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{}, parent, providerOpenAI, "gpt-5")
+	if pid != providerOpenAI || inherited != port.LLMProvider(parent) {
+		t.Fatalf("model-inheriting child = %T on %q, want parent session provider on %q", inherited, pid, providerOpenAI)
+	}
+
+	// Selecting a model without an alias effort resolves to Auto on both same- and cross-provider targets.
+	sameNoEffort, _, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{Model: "o3-mini"}, parent, providerOpenAI, "gpt-5")
+	if got := sameNoEffort.(*effortProvider).requested; got != "" {
+		t.Errorf("same-provider child selecting o3-mini without effort requests %q, want Auto", got)
+	}
+	crossNoEffort, pid, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{Provider: providerAnthropic, Model: "claude-opus-4-7"}, parent, providerOpenAI, "gpt-5")
+	if pid != providerAnthropic || crossNoEffort.(*effortProvider).requested != "" {
+		t.Fatalf("cross-provider child without effort = on %q requesting %q, want Anthropic at Auto", pid, crossNoEffort.(*effortProvider).requested)
+	}
+
+	// Selecting a cross-provider alias with effort runs at that effort and shares adapters.
+	cfg := Config{ModelAliasTargets: ModelAliases{
+		"opus-max": {ProviderID: providerAnthropic, Model: "claude-opus-4-7", Effort: effortMax},
+	}}
+	child, pid, _, _ := resolveChildProvider(cfg, reg, agents.AgentDef{Model: "opus-max"}, parent, providerOpenAI, "gpt-5")
 	wrapped, ok := child.(*effortProvider)
 	if !ok || pid != providerAnthropic || wrapped.requested != effortMax {
 		t.Fatalf("child = %T on %q requesting %q, want an Anthropic effortProvider requesting max", child, pid, wrapped.requested)
@@ -227,16 +250,11 @@ func TestEffortCrossProviderSubagentInherits(t *testing.T) {
 		t.Errorf("shared Anthropic entry requests %q, want the operator default high", got)
 	}
 	if wrapped.adapters != sharedEffort(reg, providerAnthropic).adapters {
-		t.Error("the inheriting child does not share the entry's adapters")
-	}
-
-	same, _, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{Model: "o3"}, parent, providerOpenAI, "gpt-5")
-	if same != port.LLMProvider(parent) {
-		t.Error("a same-provider child does not reuse the session's provider")
+		t.Error("the child does not share the entry's adapters")
 	}
 
 	autoParent := sessionEffortProvider(reg, providerOpenAI, "gpt-5", "")
-	autoChild, _, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{Provider: providerAnthropic, Model: "claude-opus-4-7"}, autoParent, providerOpenAI, "gpt-5")
+	autoChild, _, _, _ := resolveChildProvider(Config{}, reg, agents.AgentDef{}, autoParent, providerOpenAI, "gpt-5")
 	if got := autoChild.(*effortProvider).requested; got != "" {
 		t.Errorf("child of an Auto session requests %q, want Auto", got)
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history/format"
 )
 
-func appendLimits(t *testing.T, factory historyFactory) {
+func appendLimits(t *testing.T, spaces spaceFactory) {
 	for _, name := range []string{"bytes", "records", "kind", "payload", "version", "sequence", "empty-records"} {
 		t.Run(name, func(t *testing.T) {
 			id := resourceid.New("FOO")
@@ -48,7 +48,7 @@ func appendLimits(t *testing.T, factory historyFactory) {
 			case "empty-records":
 				commit.Records = nil
 			}
-			s := factory(t, p)
+			s := spaces(t).history(t, id, p)
 			got, err := s.Append(context.Background(), id, commit)
 			if !errors.Is(err, history.ErrInvalid) || got != (history.Resolution{}) || bytes.Contains([]byte(err.Error()), []byte("private-payload")) {
 				t.Fatalf("invalid append = %+v, %v", got, err)
@@ -79,7 +79,7 @@ func totalAlloc(t *testing.T, operation func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-func appendLargeLimitRejections(t *testing.T, factory historyFactory) {
+func appendLargeLimitRejections(t *testing.T, spaces spaceFactory) {
 	const inputMarker = "conformance-private-input"
 	large := codec.Limits{
 		MaxBytes: 2 << 20, MaxArrayElements: 9000, MaxStringBytes: 600 << 10,
@@ -111,7 +111,7 @@ func appendLargeLimitRejections(t *testing.T, factory historyFactory) {
 			p := policy()
 			p.CommitLimits = large
 			test.adjust(&p)
-			s := factory(t, p)
+			s := spaces(t).history(t, id, p)
 			allocated := totalAlloc(t, func() {
 				for range rejectedAppendCalls {
 					got, err := s.Append(context.Background(), id, test.input)
@@ -130,14 +130,15 @@ func appendLargeLimitRejections(t *testing.T, factory historyFactory) {
 	}
 }
 
-func scopeIsolation(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func scopeIsolation(t *testing.T, space backendSpace) {
 	ctx := context.Background()
 	id, otherID := resourceid.New("FOO"), resourceid.New("FOO")
+	s := space.history(t, id, policy())
+	other := space.history(t, otherID, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "root")
 	otherRoot, otherR1 := encoded(t, otherID, history.CommitRef{}, "other root")
 	appendAccepted(t, s, id, root, r1)
-	appendAccepted(t, s, otherID, otherRoot, otherR1)
+	appendAccepted(t, other, otherID, otherRoot, otherR1)
 	foreignChild, foreignRef := encoded(t, otherID, otherR1, "foreign parent")
 	got, err := s.Append(ctx, id, foreignChild)
 	wantResolution(t, got, err, history.StatusConflict, foreignRef, r1)
@@ -149,7 +150,7 @@ func scopeIsolation(t *testing.T, factory historyFactory) {
 			t.Fatalf("foreign endpoint = %+v, %v", page, err)
 		}
 	}
-	appendAccepted(t, s, otherID, foreignChild, foreignRef)
+	appendAccepted(t, other, otherID, foreignChild, foreignRef)
 	if head, err := s.Head(ctx, id); err != nil || head != r1 {
 		t.Fatalf("other scope advanced this history: %+v, %v", head, err)
 	}
@@ -157,9 +158,9 @@ func scopeIsolation(t *testing.T, factory historyFactory) {
 	appendAccepted(t, s, id, child, r2)
 }
 
-func concurrentSuccessorAndDuplicateAppends(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func concurrentSuccessorAndDuplicateAppends(t *testing.T, space backendSpace) {
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	root, rootRef := encoded(t, id, history.CommitRef{}, "root")
 	appendAccepted(t, s, id, root, rootRef)
 	b1, r1 := encoded(t, id, rootRef, "successor one")

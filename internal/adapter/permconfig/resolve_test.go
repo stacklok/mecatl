@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -180,6 +181,65 @@ func TestResolveScopeAssignmentPerTier(t *testing.T) {
 	if got := findRule(rules, "Shell", "curl*"); got == nil || got.Scope != governance.ScopeCLI {
 		t.Fatalf("explicit (CLI) rule should be ScopeCLI: %+v", rules)
 	}
+}
+
+// A symlinked user-tier settings.yaml (or a symlinked <xdg>/mecatl directory) is
+// followed: its permission rules resolve at ScopeUser and its operator-tier sections
+// are captured. Real files under t.TempDir() with an injected env, so no ambient
+// HOME/XDG_CONFIG_HOME is read.
+func TestResolveFollowsUserSettingsSymlinks(t *testing.T) {
+	const settings = "permissions:\n  deny:\n    - \"Shell(rm:*)\"\nposture: strict\nreasoning-effort: high\n"
+
+	check := func(t *testing.T, xdg string) {
+		t.Helper()
+		env := xdgconfig.ResolveEnv{
+			Getenv: func(k string) string {
+				if k == "XDG_CONFIG_HOME" {
+					return xdg
+				}
+				return ""
+			},
+			UserHomeDir: func() (string, error) { return "", errors.New("no home") },
+			ReadFile:    os.ReadFile,
+		}
+		r := newWithEnv(Options{Conventional: true}, env)
+		rules := r.Resolve(context.Background(), nil)
+		if got := findRule(rules, "Shell", "rm*"); got == nil || got.Effect != governance.Deny || got.Scope != governance.ScopeUser {
+			t.Fatalf("symlinked user deny should resolve at ScopeUser: %+v", rules)
+		}
+		if got := r.OperatorPosture(); got != "strict" {
+			t.Errorf("OperatorPosture = %q, want strict", got)
+		}
+		if got := r.OperatorReasoningEffort(); got != "high" {
+			t.Errorf("OperatorReasoningEffort = %q, want high", got)
+		}
+	}
+
+	t.Run("symlinked settings.yaml", func(t *testing.T) {
+		xdg, ext := t.TempDir(), t.TempDir()
+		target := filepath.Join(ext, "real-settings.yaml")
+		if err := os.WriteFile(target, []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(xdg, "mecatl"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(xdg, filepath.FromSlash(UserSettingsRelPath))); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		check(t, xdg)
+	})
+
+	t.Run("symlinked mecatl directory", func(t *testing.T) {
+		xdg, ext := t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(ext, "settings.yaml"), []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(ext, filepath.Join(xdg, "mecatl")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		check(t, xdg)
+	})
 }
 
 // Cache REVALIDATION (issue #13 fix #4): a deny added to the config mid-process

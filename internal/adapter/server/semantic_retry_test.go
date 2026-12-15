@@ -24,7 +24,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -243,7 +242,7 @@ func TestRetryFailedRunRehydratesPersistedSelector(t *testing.T) {
 	store := memstore.New()
 	selector := server.ProviderSelector{ProviderID: "provider-a", ModelID: "model-a"}
 	factory := func(turn mockllm.Turn, seen *atomic.Value) server.SessionEngineFactory {
-		return func(_ context.Context, got server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		return func(_ context.Context, got server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 			seen.Store(got)
 			return server.SessionEngineResult{Engine: agent.NewEngine(agent.Deps{LLM: mockllm.New(turn), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: got.ModelID}), ProviderID: got.ProviderID, ModelID: got.ModelID}, nil
 		}
@@ -271,7 +270,7 @@ func TestRetryFailedRunRehydratesPersistedSelector(t *testing.T) {
 
 	// A restart-time engine resolution failure must not consume the durable
 	// eligibility facts.
-	failingFactory := func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+	failingFactory := func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{}, errors.New("factory unavailable")
 	}
 	failedSetupSvc, err := newPlacementTestService(server.Config{Engine: shared(), Store: store, SessionEngine: failingFactory})
@@ -292,7 +291,7 @@ func TestRetryFailedRunRehydratesPersistedSelector(t *testing.T) {
 
 	var retrySeen atomic.Value
 	var recoveredBeforeProvider atomic.Bool
-	retryFactory := func(_ context.Context, got server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	retryFactory := func(_ context.Context, got server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		retrySeen.Store(got)
 		llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
 			persisted, loadErr := store.Load(context.Background(), sess.ID)

@@ -59,7 +59,7 @@ func sessionPolicy() Policy {
 }
 func newSessionHistory(t testing.TB) *history.History {
 	t.Helper()
-	return newLifecycleHistory(t, mem.New())
+	return newLifecycleHistory(t, mem.NewUnfenced())
 }
 func newSession(t testing.TB, p Policy) *Session {
 	t.Helper()
@@ -481,7 +481,7 @@ func TestSessionRun24CloseoutCapacity(t *testing.T) {
 	if run != allocatedRun(t, testSessionID(t), 24) {
 		t.Fatal("width-boundary provisional run")
 	}
-	if ref, err := short.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, captureRejectedSnapshot(short.Snapshot())) {
+	if ref, err := short.SubmitCommit(context.Background(), b); ref != (CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, captureRejectedSnapshot(short.Snapshot())) {
 		t.Fatalf("width-boundary writer reservation: %v, %v", ref, err)
 	}
 	applyRecords(t, short, all[70:72]...)
@@ -489,7 +489,7 @@ func TestSessionRun24CloseoutCapacity(t *testing.T) {
 	exactPolicy := sessionPolicy()
 	exactPolicy.MaxPayloadBytes = exactBytes
 	exactPolicy.SoftMaxPayloadBytes = exactBytes
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	h := newLifecycleHistory(t, backend)
 	exact := boundSession(t, h, exactPolicy)
 	prefix(t, exact)

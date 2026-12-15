@@ -8,7 +8,7 @@
   "engines": {
     "node": ">=26"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
@@ -20,17 +20,17 @@
     "dev": "tsx watch src/index.ts"
   },
   "dependencies": {
-    "@slack/bolt": "5.0.0",
+    "@slack/bolt": "5.2.0",
     "@stacklok-oss/mecatl-sdk": "file:../.."
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.11",
-    "@slack/types": "3.1.0",
-    "@slack/web-api": "8.1.1",
-    "@types/node": "26.6.6",
-    "fast-check": "4.10.2",
-    "tsx": "4.23.13",
+    "@biomejs/biome": "2.6.10",
+    "@slack/types": "3.4.0",
+    "@slack/web-api": "8.8.0",
+    "@types/node": "26.6.12",
+    "fast-check": "4.11.0",
+    "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }

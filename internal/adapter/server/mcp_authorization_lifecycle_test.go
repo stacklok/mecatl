@@ -253,7 +253,7 @@ type lifecycleFixture struct {
 	attach          *lifecycleAttachment
 	pending         session.PendingAuthorization
 	builtTools      *[][]string
-	builtSpecs      *[][]mcp.ServerConfig
+	builtSpecs      *[][]MCPServerSpec
 	providerContext *lifecycleProviderContextCapture
 }
 
@@ -367,17 +367,17 @@ func newLifecycleFixtureConfigured(t *testing.T, status session.AuthorizationSta
 	}
 	shared := buildEngine(nil)
 	var builtTools [][]string
-	var builtSpecs [][]mcp.ServerConfig
+	var builtSpecs [][]MCPServerSpec
 	cfg := Config{
 		Engine: shared, Store: store, PlacementProvider: lifecyclePlacementProvider{}, PlacementScope: "test",
 		MCPBroker: broker, Now: now, AuthorizationTimer: timer, Interactive: interactive,
 	}
 	// Avoid spelling the MCP config type in the fixture closure by assigning the
 	// correctly typed factory separately.
-	cfg.SessionEngine = func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
+	cfg.SessionEngine = func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
 		return SessionEngineResult{Engine: buildEngine(nil), BuiltForMode: mode, Close: func() error { return nil }}, nil
 	}
-	cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, specs []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+	cfg.SessionEngineWithTools = func(_ context.Context, _ ProviderSelector, specs []MCPServerSpec, _ SessionProfile, _ string, mode session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 		names := make([]string, 0, len(tools))
 		for _, candidate := range tools {
 			names = append(names, candidate.Spec().Name)
@@ -550,7 +550,7 @@ func TestAuthenticatedMCPMetadataReplacement_Scenario2_RebuildsParkedContinuatio
 // specs (recorded at creation/load, s.clientMCPSpecs) through instead.
 func TestAuthenticatedMCPMetadataReplacement_RebuildPreservesClientMCPSpecs(t *testing.T) {
 	f := newLifecycleFixture(t, session.AuthorizationGranted, nil, time.Now, nil)
-	clientSpecs := []mcp.ServerConfig{{Name: "docs", URL: "https://docs.example/mcp"}}
+	clientSpecs := []MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://docs.example/mcp"}}
 	f.svc.mu.Lock()
 	f.svc.clientMCPSpecs["authorization-session"] = clientSpecs
 	f.svc.mu.Unlock()
@@ -560,7 +560,7 @@ func TestAuthenticatedMCPMetadataReplacement_RebuildPreservesClientMCPSpecs(t *t
 	if err != nil || result.Run == nil {
 		t.Fatalf("RecheckMCPAuthorization = (%+v, %v)", result, err)
 	}
-	if got := *f.builtSpecs; len(got) == 0 || len(got[len(got)-1]) != len(clientSpecs) || got[len(got)-1][0].Name != clientSpecs[0].Name {
+	if got := *f.builtSpecs; len(got) == 0 || len(got[len(got)-1]) != len(clientSpecs) || got[len(got)-1][0].MCPServerName() != clientSpecs[0].MCPServerName() {
 		t.Fatalf("rebuild specs = %v, want %v", got, clientSpecs)
 	}
 	drainLifecycleRun(t, f.svc, result)
@@ -1557,13 +1557,13 @@ func TestMCPAuthorizationUnpinnedEngineResolutionKeepsStartupRevision(t *testing
 		return current.Load(), false
 	}
 	var builds atomic.Int32
-	build := func(ctx context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
+	build := func(ctx context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
 		builds.Add(1)
 		revision, _ := f.svc.cfg.OperationRevision(ctx)
 		return SessionEngineResult{Engine: f.svc.cfg.Engine, BuiltForMode: mode, RuntimeRevision: revision, Close: func() error { return nil }}, nil
 	}
 	f.svc.cfg.SessionEngine = build
-	f.svc.cfg.SessionEngineWithTools = func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
+	f.svc.cfg.SessionEngineWithTools = func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
 		return build(ctx, sel, specs, profile, workspace, mode)
 	}
 
@@ -1600,12 +1600,12 @@ func TestMCPAuthorizationUnpinnedEngineResolutionKeepsStartupRevision(t *testing
 		t.Fatal(err)
 	}
 	var withoutBuilds atomic.Int32
-	withoutBuild := func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
+	withoutBuild := func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, mode session.PermissionMode) (SessionEngineResult, error) {
 		withoutBuilds.Add(1)
 		return SessionEngineResult{Engine: withoutRuntime.svc.cfg.Engine, BuiltForMode: mode, Close: func() error { return nil }}, nil
 	}
 	withoutRuntime.svc.cfg.SessionEngine = withoutBuild
-	withoutRuntime.svc.cfg.SessionEngineWithTools = func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
+	withoutRuntime.svc.cfg.SessionEngineWithTools = func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, _ []tool.Tool, _ []string) (SessionEngineResult, error) {
 		return withoutBuild(ctx, sel, specs, profile, workspace, mode)
 	}
 	for range 2 {

@@ -50,7 +50,7 @@ func TestSessionSoftAdmissionAndCleanupBoundaries(t *testing.T) {
 				// Both the ordinary input plus a subsequent interruption, and the
 				// entire idle mixed result fit hard. Only soft can reject either.
 				p := limitPolicy(t, dimension, initial, append(append([]fixtureRecord{}, closed...), inputRecord(t, 2)))
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				s := boundSession(t, h, p)
 				b := beginBatch(t, s)
@@ -67,8 +67,8 @@ func TestSessionSoftAdmissionAndCleanupBoundaries(t *testing.T) {
 				if mixed {
 					mustBatch(t, b.AddRunEnded(s.Snapshot().ActiveRun(), session.RunEnded{Reason: session.RunEndedCaptureFailed, BulkToolCloseout: true})) // Ending idle must not bypass soft.
 				}
-				if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) {
-					t.Fatalf("ordinary soft rejection: %v, %v", ref, err)
+				if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) {
+					t.Fatalf("ordinary soft rejection: %+v, %v", ref, err)
 				}
 				if len(backend.attempts) != 1 || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) || !reflect.DeepEqual(before, captureRejectedSnapshot(old)) {
 					t.Fatal("soft rejection appended or mutated accepted views")
@@ -95,7 +95,7 @@ func TestSessionHardReplayWithoutFutureWriteCapacity(t *testing.T) {
 	for _, dimension := range []string{"records", "bytes", "work"} {
 		for _, headroom := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/headroom=%t", dimension, headroom), func(t *testing.T) {
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				h := newLifecycleHistory(t, backend)
 				wide := boundSession(t, h, sessionPolicy())
 				b := beginBatch(t, wide)
@@ -126,11 +126,11 @@ func TestSessionHardReplayWithoutFutureWriteCapacity(t *testing.T) {
 				ref, err := loaded.SubmitCommit(context.Background(), b)
 				if headroom {
 					mustBatch(t, err)
-					if ref == (history.CommitRef{}) || loaded.Snapshot().ActiveRun() != (session.RunID{}) {
+					if ref.Proposal == (history.CommitRef{}) || !ref.Accepted || loaded.Snapshot().ActiveRun() != (session.RunID{}) {
 						t.Fatal("cleanup with headroom failed")
 					}
-				} else if !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || ref != (history.CommitRef{}) || len(backend.attempts) != 1 || !reflect.DeepEqual(before, captureRejectedSnapshot(loaded.Snapshot())) {
-					t.Fatalf("hard-bound cleanup rejection: %v, %v", ref, err)
+				} else if !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || ref != (session.CommitResult{}) || len(backend.attempts) != 1 || !reflect.DeepEqual(before, captureRejectedSnapshot(loaded.Snapshot())) {
+					t.Fatalf("hard-bound cleanup rejection: %+v, %v", ref, err)
 				}
 			})
 		}
@@ -151,14 +151,14 @@ func TestSessionWriteReservesActualHardCloseout(t *testing.T) {
 			case "work":
 				p.MaxDecodedWork--
 			}
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), p)
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
 			run := batchRun(t, b)
 			batchInput(t, b, run, []byte{0xff, 0, 'x'})
-			if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 0 || s.Snapshot().Created() {
-				t.Fatalf("one-short closeout capacity: %v, %v", ref, err)
+			if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) || len(backend.attempts) != 0 || s.Snapshot().Created() {
+				t.Fatalf("one-short closeout capacity: %+v, %v", ref, err)
 			}
 			mustBatch(t, beginBatch(t, s).Discard())
 		})
@@ -179,7 +179,7 @@ func TestSessionAdmissionAndUncertaintyShareCauseNotOutcome(t *testing.T) {
 				if !backendFailure {
 					p.SoftMaxRetainedRecords = 2
 				}
-				backend := &batchBackend{Backend: mem.New()}
+				backend := &batchBackend{Backend: mem.NewUnfenced()}
 				s := boundSession(t, newLifecycleHistory(t, backend), p)
 				b := beginBatch(t, s)
 				mustBatch(t, b.Create())
@@ -193,8 +193,9 @@ func TestSessionAdmissionAndUncertaintyShareCauseNotOutcome(t *testing.T) {
 				b = beginBatch(t, s)
 				id := batchInput(t, b, run, []byte("owned"))
 				ref, err := s.SubmitCommit(context.Background(), b)
-				if ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) != backendFailure || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
-					t.Fatalf("same cause, distinct outcome: %v, %v", ref, err)
+				// Only backend failure reaches Append, so only it reports a prepared proposal.
+				if (ref.Proposal != (history.CommitRef{})) != backendFailure || ref.Accepted || ref.Head != (history.CommitRef{}) || ref.ReloadRequired || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) != backendFailure || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
+					t.Fatalf("same cause, distinct outcome: %+v, %v", ref, err)
 				}
 				if backendFailure {
 					var cause *limitBackendError

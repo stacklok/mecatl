@@ -15,7 +15,7 @@ import (
 
 func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	cause := errors.New("lost acknowledgment")
-	backend := &batchBackend{Backend: mem.New(), fail: cause, accept: true}
+	backend := &batchBackend{Backend: mem.NewUnfenced(), fail: cause, accept: true}
 	h := newLifecycleHistory(t, backend)
 	p := sessionPolicy()
 	p.PayloadLimits.MaxDepth = 16
@@ -40,8 +40,8 @@ func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	mustBatch(t, b.ReplaceToolCatalog(scope, catalog))
 	mustBatch(t, b.ReplaceModelBinding(scope, binding))
 	mustBatch(t, b.AddEffectiveInput(run, effective))
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, cause) {
-		t.Fatalf("unknown: %v", err)
+	if res, err := s.SubmitCommit(context.Background(), b); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, cause) {
+		t.Fatalf("unknown: %+v, %v", res, err)
 	}
 	instructions.Blocks[0].Source.WorkspaceFile.Path = "mutated"
 	clear(catalog.Tools[0].ArgumentSchema)
@@ -110,7 +110,7 @@ func TestContextSoftAdmissionAndActualBulkReserve(t *testing.T) {
 		p := sessionPolicy()
 		p.SoftMaxRetainedRecords = 3
 		p.MaxRetainedRecords = 4
-		backend := &batchBackend{Backend: mem.New()}
+		backend := &batchBackend{Backend: mem.NewUnfenced()}
 		s := boundSession(t, newLifecycleHistory(t, backend), p)
 		b := beginBatch(t, s)
 		mustBatch(t, b.Create())

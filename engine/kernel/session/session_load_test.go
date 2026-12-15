@@ -59,7 +59,7 @@ func (b *loadBackend) Read(ctx context.Context, id resourceid.ID, r history.Byte
 }
 
 func TestLoadLifecycleAndOwnership(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
@@ -120,7 +120,7 @@ func TestLoadLifecycleAndOwnership(t *testing.T) {
 }
 
 func TestLoadPinsBeforeLaterAppend(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
@@ -147,7 +147,7 @@ func TestLoadPinsBeforeLaterAppend(t *testing.T) {
 
 func TestLoadAfterAcceptedBeforeLocalApply(t *testing.T) {
 	lostAck := errors.New("acknowledgment lost")
-	backend := &batchBackend{Backend: mem.New(), fail: lostAck, accept: true}
+	backend := &batchBackend{Backend: mem.NewUnfenced(), fail: lostAck, accept: true}
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
@@ -155,8 +155,8 @@ func TestLoadAfterAcceptedBeforeLocalApply(t *testing.T) {
 	run := batchRun(t, b)
 	input := batchInput(t, b, run, []byte("accepted"))
 	before := s.Snapshot()
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, lostAck) {
-		t.Fatalf("uncertain: %v, %v", ref, err)
+	if res, err := s.SubmitCommit(context.Background(), b); res.Proposal != backend.attempts[0].commit.Ref || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, lostAck) {
+		t.Fatalf("uncertain: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(s.Snapshot(), before) || len(backend.attempts) != 1 {
 		t.Fatal("hidden retry/publication")
@@ -176,7 +176,7 @@ func TestLoadAfterAcceptedBeforeLocalApply(t *testing.T) {
 }
 
 func TestLoadRedactsBackendFailures(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
@@ -217,7 +217,7 @@ func TestLoadRejectsInvalidHistories(t *testing.T) {
 		{"premature valid prefix", "prefix", history.ErrCorrupt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := mem.New()
+			backend := mem.NewUnfenced()
 			h := newLifecycleHistory(t, backend)
 			policy := sessionPolicy()
 			reader := &loadBackend{Backend: readOnlyHistoryBackend{Backend: backend, t: t}}
@@ -273,7 +273,7 @@ func TestLoadRejectsInvalidHistories(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidArgumentsBeforeIO(t *testing.T) {
-	reader := &loadBackend{Backend: readOnlyHistoryBackend{Backend: mem.New(), t: t}}
+	reader := &loadBackend{Backend: readOnlyHistoryBackend{Backend: mem.NewUnfenced(), t: t}}
 	h := newLifecycleHistory(t, reader)
 	for _, tc := range []struct {
 		h      *history.History

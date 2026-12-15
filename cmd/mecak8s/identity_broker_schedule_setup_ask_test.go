@@ -16,9 +16,9 @@ import (
 
 	mecatuiclient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // scheduleSetupAskScript is a mock model that creates one schedule with the

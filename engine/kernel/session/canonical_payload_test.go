@@ -19,7 +19,7 @@ func canonicalSession(t *testing.T) (*session.Session, *history.History, session
 	t.Helper()
 	limits := codec.Limits{MaxBytes: 16384, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 32, MaxMapPairs: 32, MaxDepth: 16, MaxNodes: 2048, MaxCollectionElements: 512}
 	p := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 32, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 1 << 20, SoftMaxDecodedWork: 1 << 30, MaxRetainedRecords: 128, MaxPayloadBytes: 1 << 20, MaxDecodedWork: 1 << 30}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +54,8 @@ func canonicalOK(t *testing.T, err error) {
 func canonicalSubmit(t *testing.T, s *session.Session, b *session.SessionCommit) {
 	t.Helper()
 	ref, err := s.SubmitCommit(context.Background(), b)
-	if err != nil || ref == (history.CommitRef{}) {
-		t.Fatalf("submit: %v, %v", ref, err)
+	if err != nil || ref.Proposal == (history.CommitRef{}) || !ref.Accepted {
+		t.Fatalf("submit: %+v, %v", ref, err)
 	}
 }
 

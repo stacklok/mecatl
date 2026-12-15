@@ -118,12 +118,12 @@ func TestSubagentSelectorComposition(t *testing.T) {
 		actual, category string
 		providerBearing  bool
 	}{
-		{name: "literal", model: "opaque", want: agent.ModelTarget{Model: "opaque"}, actual: "parent"},
-		{name: "pair alias", model: "pair", want: agent.ModelTarget{Provider: "second", Model: "pair-model"}, actual: "second", providerBearing: true},
-		{name: "parent-provider pair alias preserves provenance", model: "parent-pair", want: agent.ModelTarget{Model: "parent-pair-model"}, actual: "parent", providerBearing: true},
-		{name: "explicit scalar alias", provider: "second", model: "same", want: agent.ModelTarget{Provider: "second", Model: "same-model"}, actual: "second", providerBearing: true},
-		{name: "router pair", provider: reservedModelRouterProvider, model: "deep", want: agent.ModelTarget{Provider: "second", Model: "pair-model"}, actual: "second", category: "deep", providerBearing: true},
-		{name: "router contextual", provider: reservedModelRouterProvider, model: "quick", want: agent.ModelTarget{Model: "same-model"}, actual: "parent", category: "quick", providerBearing: true},
+		{name: "literal", model: "opaque", want: agent.ModelTarget{Model: "opaque", ReasoningEffort: "auto"}, actual: "parent"},
+		{name: "pair alias", model: "pair", want: agent.ModelTarget{Provider: "second", Model: "pair-model", ReasoningEffort: "auto"}, actual: "second", providerBearing: true},
+		{name: "parent-provider pair alias preserves provenance", model: "parent-pair", want: agent.ModelTarget{Model: "parent-pair-model", ReasoningEffort: "auto"}, actual: "parent", providerBearing: true},
+		{name: "explicit scalar alias", provider: "second", model: "same", want: agent.ModelTarget{Provider: "second", Model: "same-model", ReasoningEffort: "auto"}, actual: "second", providerBearing: true},
+		{name: "router pair", provider: reservedModelRouterProvider, model: "deep", want: agent.ModelTarget{Provider: "second", Model: "pair-model", ReasoningEffort: "auto"}, actual: "second", category: "deep", providerBearing: true},
+		{name: "router contextual", provider: reservedModelRouterProvider, model: "quick", want: agent.ModelTarget{Model: "same-model", ReasoningEffort: "auto"}, actual: "parent", category: "quick", providerBearing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := resolve(tc.provider, tc.model)

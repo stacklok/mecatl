@@ -22,11 +22,11 @@ import (
 	mecatuiclient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/definitionloader"
+	"github.com/stacklok/mecatl/identitybroker/lineage"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 )
 
 // TestIdentityBrokerScheduledReviewRunsUnderItsOwnIdentities is #2817's

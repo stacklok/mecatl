@@ -43,7 +43,7 @@ func addInteractionRequest(t testing.TB, s *session.Session, run session.RunID, 
 func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		for _, outcome := range []bool{false, true} {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -74,7 +74,7 @@ func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 			backend.accept = accepted
 			backend.fail = codec.ErrLimitExceeded
 			ref, err := s.SubmitCommit(context.Background(), b)
-			if ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
+			if ref.Proposal == (history.CommitRef{}) || ref.Accepted || ref.Head != (history.CommitRef{}) || ref.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatalf("unknown limit-shaped result: %v", err)
 			}
 			if got, err := b.View(); !errors.Is(err, session.ErrBatch) || !reflect.DeepEqual(got, session.CommitView{}) {

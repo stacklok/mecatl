@@ -71,7 +71,7 @@ func TestModelEffortLevelsPrecedence(t *testing.T) {
 		{"empty setting is known none", providerAnthropic, "claude-sonnet-4-5", effortLevelsFromConfig, true, nil},
 		{"live known none beats catalog levels", providerAnthropic, "claude-opus-4-7", effortLevelsFromLive, true, nil},
 		{"live unknown falls through to catalog", providerAnthropic, "claude-haiku-4-5", effortLevelsFromCatalog, true, nil},
-		{"catalog levels without live data", providerOpenAI, "gpt-5", effortLevelsFromCatalog, true, []string{"low", "medium", "high"}},
+		{"catalog levels without live data", providerOpenAI, "gpt-5.4", effortLevelsFromCatalog, true, []string{"low", "medium", "high", "xhigh"}},
 		{"gateway Anthropic route reads the Anthropic catalog", providerToolhiveAnthropic, "claude-opus-4-5", effortLevelsFromCatalog, true, []string{"low", "medium", "high"}},
 		{"gateway OpenAI route has no catalog", providerToolhive, "gateway-only", effortLevelsUnknown, false, nil},
 		{"unlisted model on an unknown provider", "custom", "anything", effortLevelsUnknown, false, nil},
@@ -80,7 +80,7 @@ func TestModelEffortLevelsPrecedence(t *testing.T) {
 		{"OpenRouter live reasoning model without levels skips the catalog", providerOpenRouter, "anthropic/claude-sonnet-4.5", effortLevelsUnknown, false, nil},
 		{"OpenRouter catalogued reasoning model without an effort option", providerOpenRouter, "anthropic/claude-opus-4.5", effortLevelsUnknown, false, nil},
 		{"OpenRouter Anthropic route reads the same rule", providerOpenRouterAnthropic, "anthropic/claude-opus-4.5", effortLevelsUnknown, false, nil},
-		{"OpenRouter catalogued effort option", providerOpenRouter, "openai/gpt-5", effortLevelsFromCatalog, true, []string{"low", "medium", "high"}},
+		{"OpenRouter catalogued effort option", providerOpenRouter, "openai/gpt-6.2-sol", effortLevelsFromCatalog, true, []string{"low", "medium", "high", "xhigh", "max"}},
 		{"OpenRouter catalogued model that doesn't reason", providerOpenRouter, "amazon/nova-lite-v1", effortLevelsFromCatalog, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestModelEffortLevelsPrecedence(t *testing.T) {
 			assertEffortLevels(t, tc.name, got.effortLevels, tc.known, tc.levels...)
 		})
 	}
-	if got := resolveModelEffortLevels(Config{}, nil, providerOpenAI, "gpt-5"); got.source != effortLevelsFromCatalog {
+	if got := resolveModelEffortLevels(Config{}, nil, providerOpenAI, "gpt-5.4"); got.source != effortLevelsFromCatalog {
 		t.Fatalf("nil view source = %q, want catalog", got.source)
 	}
 }
