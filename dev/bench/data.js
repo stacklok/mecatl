@@ -461822,6 +461822,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797333609820,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "913296f3d74b20795eede5bb94a019acd142e6ab",
+          "message": "build(deps): negate Slack bot lockfile in Renovate examples rule (#3269)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T13:07:52+01:00",
+          "tree_id": "8909f235a1e6e03320fbd30ca186e49119c29f9e",
+          "url": "https://github.com/stacklok/mecatl/commit/913296f3d74b20795eede5bb94a019acd142e6ab"
+        },
+        "date": 1797337234569,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -665427,6 +665461,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797337230552,
+  "lastUpdate": 1797337235553,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
