@@ -15,7 +15,7 @@ var sdkReleaseAppTokenPin = regexp.MustCompile(`uses: actions/create-github-app-
 func TestSDKReleasePRAndTagAutomation(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario11RepoRoot(t)
+	root := repoRoot(t)
 	version := strings.TrimSpace(string(readSDKScenario11File(t, filepath.Join(root, "sdk", "typescript", "VERSION"))))
 	var manifest struct {
 		Name    string `json:"name"`

@@ -21,7 +21,7 @@ type previousWriterEnvelope struct {
 
 func installPreviousWriterSnapshot(t *testing.T, st *jsonlstore.Store, dir, name string) session.SessionID {
 	t.Helper()
-	fixture, err := os.ReadFile(filepath.Join("..", "..", "..", "adapters", "jsonlstore", "testdata", "previous-writer", name))
+	fixture, err := os.ReadFile(filepath.Join(repoRoot(t), "adapters", "jsonlstore", "testdata", "previous-writer", name))
 	if err != nil {
 		t.Fatalf("read previous-writer fixture: %v", err)
 	}

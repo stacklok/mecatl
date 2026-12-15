@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -140,16 +139,13 @@ type eventParityPaths struct {
 
 func sdkTypescriptEventParityPaths(t *testing.T) eventParityPaths {
 	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate parity test source")
-	}
-	serverDir := filepath.Dir(filename)
-	repoRoot := filepath.Join(serverDir, "..", "..", "..")
+	// The package directory is the working directory of the test binary.
+	serverDir := "."
+	root := repoRoot(t)
 	return eventParityPaths{
-		eventSource:   filepath.Join(repoRoot, "engine", "session", "event.go"),
+		eventSource:   filepath.Join(root, "engine", "session", "event.go"),
 		grpcSource:    filepath.Join(serverDir, "grpc.go"),
-		manifest:      filepath.Join(repoRoot, "sdk", "typescript", "src", "events.ts"),
+		manifest:      filepath.Join(root, "sdk", "typescript", "src", "events.ts"),
 		serviceSource: filepath.Join(serverDir, "service.go"),
 	}
 }

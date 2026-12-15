@@ -4,9 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -533,7 +531,7 @@ type sdkHTTPSourceAnalysis struct {
 
 func parseSDKServerHTTP(t *testing.T) ([]sdkServerHTTPRoute, *sdkHTTPSourceAnalysis) {
 	t.Helper()
-	path := sdkServerHTTPSourcePath(t)
+	path := "http.go"
 	fileset := token.NewFileSet()
 	file, err := parser.ParseFile(fileset, path, nil, 0)
 	if err != nil {
@@ -718,15 +716,6 @@ func (a *sdkHTTPSourceAnalysis) learnedSkillOperation(handler string) (map[strin
 		return false
 	})
 	return services, true
-}
-
-func sdkServerHTTPSourcePath(t *testing.T) string {
-	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate HTTP server source")
-	}
-	return filepath.Join(filepath.Dir(filename), "http.go")
 }
 
 func indexSDKServerHTTPRoutes(t *testing.T, routes []sdkServerHTTPRoute) map[string]sdkServerHTTPRoute {

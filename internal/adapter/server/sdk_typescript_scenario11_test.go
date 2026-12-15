@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -336,7 +335,7 @@ func TestSDKTypescriptRelease_Scenario11_HostileAmbientGitConfigIsIgnored(t *tes
 func TestSDKTypescriptRelease_Scenario11_GenerationCleanlinessGate(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario11RepoRoot(t)
+	root := repoRoot(t)
 	workflow, _ := readSDKScenario11Workflow(t, sdkScenario11ReleaseWorkflow(t))
 	verify := workflow.Jobs["verify"]
 	cleanIndex := sdkScenario11StepNamed(verify, "Verify generated contracts and SDK lockfile are clean")
@@ -521,7 +520,7 @@ func TestSDKTrustedPublishingNoStoredCredentials(t *testing.T) {
 func TestSDKReleaseTagTriggerIsolation(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario11RepoRoot(t)
+	root := repoRoot(t)
 	sdkWorkflow, _ := readSDKScenario11Workflow(t, sdkScenario11ReleaseWorkflow(t))
 	rootWorkflow, _ := readSDKScenario11Workflow(t, filepath.Join(root, ".github", "workflows", "release.yml"))
 	if !reflect.DeepEqual(sdkWorkflow.On.Push.Tags, []string{"sdk/typescript/v*"}) {
@@ -581,7 +580,7 @@ func TestSDKTypescriptRelease_Scenario11_WorkflowBounding(t *testing.T) {
 func TestSDKTypescriptRelease_Scenario11_PackedLicenseProvenance(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario11RepoRoot(t)
+	root := repoRoot(t)
 	workflow, _ := readSDKScenario11Workflow(t, sdkScenario11ReleaseWorkflow(t))
 	verify := workflow.Jobs["verify"]
 	inventoryIndex := sdkScenario11StepNamed(verify, "Inspect exact packed inventory and consumers")
@@ -647,18 +646,9 @@ func githubSingleStarTagMatch(t *testing.T, pattern, tag string) bool {
 	return matched
 }
 
-func sdkScenario11RepoRoot(t *testing.T) string {
-	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate repository root")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", ".."))
-}
-
 func sdkScenario11ReleaseWorkflow(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(sdkScenario11RepoRoot(t), ".github", "workflows", "release-sdk-typescript.yml")
+	return filepath.Join(repoRoot(t), ".github", "workflows", "release-sdk-typescript.yml")
 }
 
 func readSDKScenario11Workflow(t *testing.T, file string) (sdkScenario11Workflow, string) {
