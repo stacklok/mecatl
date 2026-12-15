@@ -512659,6 +512659,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797339974022,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fc8df5fc24b6a19aa64e9c1fb61e4fa3d98c2fae",
+          "message": "chore(deps): update javascript dependencies (#3142)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T14:53:13+01:00",
+          "tree_id": "eb88bcd0afad6fa38372feca5526f671c4a82038",
+          "url": "https://github.com/stacklok/mecatl/commit/fc8df5fc24b6a19aa64e9c1fb61e4fa3d98c2fae"
+        },
+        "date": 1797343536461,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13203,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -666483,6 +666522,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797343532266,
+  "lastUpdate": 1797343537398,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
