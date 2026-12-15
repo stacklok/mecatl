@@ -18,15 +18,19 @@ API snapshots live in [`engine/api/`](./api/).
   `Parallel`, and `Team` accepting the neutral effort vocabulary (`auto`, `low`,
   `medium`, `high`, `xhigh`, `max`), standalone or combined with `model`,
   `agent`, `mode:"read-write"`, `fork`, and `resume` (persisting on resumed
-  child sessions via `Session.SetModelSelection`). Explicit call-level effort
-  overrides alias and router category effort, keeps automatic routing active
-  when `model` is omitted, and fails closed when a deployment cannot apply it.
-  Named-specialist factories (`WithAgentModelEngineFactory`,
+  child sessions via `Session.SetModelSelection`). Resuming a legacy child
+  session that has a persisted `ReasoningEffort` without a persisted
+  provider/model binding now also rebuilds the child engine at that persisted
+  effort when a factory is wired, rather than ignoring it. Explicit call-level
+  effort overrides alias and router category effort, keeps automatic routing
+  active when `model` is omitted, and fails closed when a deployment cannot
+  apply it. Named-specialist factories (`WithAgentModelEngineFactory`,
   `WithAgentWritableModelEngineFactory`) and team member factories
   (`MemberEngine`, `TeamMemberEngineFactory`) may now receive effort-only
   targets (`Model == ""` with `ReasoningEffort != ""`) meaning "keep the
-  target's resolved provider/model and override only its reasoning effort."
-  Added (minor).
+  target's resolved provider/model and override only its reasoning effort"
+  (embedders implementing these factories should handle empty `Model` values
+  when `ReasoningEffort` is set). Added (minor).
 
 - **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
   string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and
