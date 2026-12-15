@@ -509086,6 +509086,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797323346505,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0a356e879b81e5966cd64e543919864550ca945d",
+          "message": "chore(deps): lock file maintenance (#3255)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T10:23:39+01:00",
+          "tree_id": "a6b50917b18de92bdc8277685fa4e3fa1b5fb094",
+          "url": "https://github.com/stacklok/mecatl/commit/0a356e879b81e5966cd64e543919864550ca945d"
+        },
+        "date": 1797327338670,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -661884,6 +661923,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797327335111,
+  "lastUpdate": 1797327339439,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
