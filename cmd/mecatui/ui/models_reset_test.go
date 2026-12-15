@@ -1104,3 +1104,71 @@ func TestNoSessionModelSwitchPreservesSavedEffort(t *testing.T) {
 		}
 	})
 }
+
+// TestInPlaceModelSwitchOnOlderServerWithoutResetPreservesLocalEffort covers
+// the modelSetReadyMsg path on a server with session_model_switch but without
+// session_model_reset: when the SetModel snapshot echoes no effort fields, a
+// non-adopted session preserves its explicit local effort (concrete tier or
+// "auto"), while an adopted session does not persist stale workspace effort.
+func TestInPlaceModelSwitchOnOlderServerWithoutResetPreservesLocalEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		initial  client.ModelSelection
+		adopted  bool
+		snapshot client.ResolvedModel
+		wantEff  string
+	}{
+		{
+			name:     "non-adopted concrete effort preserved when snapshot echoes no effort",
+			initial:  client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"},
+			snapshot: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ContextWindow: 128000},
+			wantEff:  "high",
+		},
+		{
+			name:     "non-adopted auto preserved when snapshot echoes no effort",
+			initial:  client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: effortAuto},
+			snapshot: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ContextWindow: 128000},
+			wantEff:  effortAuto,
+		},
+		{
+			name:     "adopted session does not persist stale workspace effort when snapshot echoes no effort",
+			initial:  client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"},
+			adopted:  true,
+			snapshot: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ContextWindow: 128000},
+			wantEff:  "",
+		},
+		{
+			name:    "snapshot RequestedReasoningEffort wins over stale workspace effort",
+			initial: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"},
+			adopted: true,
+			snapshot: client.ResolvedModel{
+				ProviderID: "openai", ModelID: "gpt-5-mini",
+				ReasoningEffort: "high", RequestedReasoningEffort: "high", ContextWindow: 128000,
+			},
+			wantEff: "high",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{}
+			m := newModelsModel(t, sampleModels(), store, inPlaceCaps(), tc.initial)
+			m.sessionSelectionAdopted = tc.adopted
+			conv := m.deps.Session.(*fakeConv)
+			conv.setModelResolved = tc.snapshot
+
+			mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+			if !handled {
+				t.Fatal("chooseModel was not handled")
+			}
+			m = feedCmd(t, mm.(Model), cmd)
+
+			if len(conv.setModelCalls) != 1 || conv.setModelCalls[0].change.ReasoningEffort != nil {
+				t.Fatalf("SetModel calls = %+v, want 1 in-place model-only call", conv.setModelCalls)
+			}
+			want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: tc.wantEff}
+			if store.saves != 1 || store.lastSel != want || m.createModelSelection != want || m.pickedThisSession != want {
+				t.Fatalf("saves=%d saved=%+v create=%+v picked=%+v, want 1 / all %+v",
+					store.saves, store.lastSel, m.createModelSelection, m.pickedThisSession, want)
+			}
+		})
+	}
+}

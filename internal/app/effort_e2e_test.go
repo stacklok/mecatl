@@ -333,11 +333,12 @@ func TestEffortAutoSessionDoesNotWaitForTheListing(t *testing.T) {
 	}
 }
 
-// TestEffortOpenAIPreUpgradeSessionRestore verifies that a persisted OpenAI
-// session created before an upgrade/restart with xhigh or max rehydrates
-// through Build + server rehydration and sends the requested level (when the
-// model lists it) instead of clamping it down to high.
-func TestEffortOpenAIPreUpgradeSessionRestore(t *testing.T) {
+// TestEffortOpenAIRestartSessionRestore verifies that an OpenAI session
+// persisted to jsonlstore with xhigh or max (whose on-disk record stores only
+// ReasoningEffort — unchanged from pre-#2915 — while RequestedReasoningEffort
+// is a wire projection) rehydrates across a fresh Build restart and sends the
+// requested level (when the model lists it) instead of clamping down to high.
+func TestEffortOpenAIRestartSessionRestore(t *testing.T) {
 	const openAIListing = `{"object":"list","data":[{"id":"gpt-5.4"},{"id":"gpt-6.2-sol"}]}`
 	for _, tc := range []struct {
 		name      string
