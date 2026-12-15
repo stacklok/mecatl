@@ -8073,7 +8073,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 	// remain a v1 scope limit (the factory declines; selectChildEngine reports it).
 	opts = append(opts,
 		agent.WithAgentModelEngineFactory(
-			buildAgentTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, reg, skillIdx, hooks, sandboxedRunner, mainMgr)),
+			buildAgentTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, parentModel, reg, skillIdx, hooks, sandboxedRunner, mainMgr)),
 	)
 	// ROUTABLE agent defs (issue #286): the SET of def names that expressed NO model intent
 	// (absent `model:`), don't switch provider, and have no inline MCP — so the OPT-IN router
@@ -8094,7 +8094,7 @@ func buildSubagentTool(ctx context.Context, cfg Config, provReg *providerRegistr
 		ctx, cfg, provReg, provider, parentProviderID, parentModel, reg, skillIdx, hooks, mainMgr)
 	opts = append(opts,
 		agent.WithAgentWritableEngineFactory(writableAgentFactory),
-		agent.WithAgentWritableModelEngineFactory(buildAgentWritableTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, reg, skillIdx, hooks, mainMgr)),
+		agent.WithAgentWritableModelEngineFactory(buildAgentWritableTargetEngineFactory(ctx, cfg, provReg, provider, parentProviderID, parentModel, reg, skillIdx, hooks, mainMgr)),
 	)
 	// WRITABLE subagent (mode:"read-write"): a child engine whose catalog
 	// adds Edit/Write over the read-only explorer surface and runs DIRECTLY against
@@ -8312,72 +8312,86 @@ func buildSubagentTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 	}
 }
 
-func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
+func lookupAgentTargetBaseProvider(provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, targetProvider string) (port.LLMProvider, bool) {
+	if targetProvider == parentProviderID && parentProvider != nil {
+		return parentProvider, true
+	}
+	entry, found := provReg.Lookup(targetProvider)
+	if !found || !entry.available || entry.provider == nil {
+		return nil, false
+	}
+	return entry.provider, true
+}
+
+func resolveAgentTargetOverride(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, agentName string, target agent.ModelTarget, allowPinnedModelOverride bool) (agents.AgentDef, port.LLMProvider, agent.ModelTarget, bool) {
+	agentName = strings.TrimSpace(agentName)
+	target.Provider = strings.TrimSpace(target.Provider)
+	target.Model = strings.TrimSpace(target.Model)
+	target.ReasoningEffort = strings.TrimSpace(target.ReasoningEffort)
+	effortOnly := target.Model == "" && target.ReasoningEffort != ""
+	if reg == nil || agentName == "" || (target.Model == "" && !effortOnly) {
+		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	}
+	def, ok := reg.Get(agentName)
+	if !ok {
+		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	}
+	if !effortOnly && strings.TrimSpace(def.Model) != "" && (!allowPinnedModelOverride || target.Provider != "") {
+		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	}
+	if effortOnly {
+		target.Provider, target.Model, _ = resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
+		if strings.TrimSpace(target.Model) == "" {
+			return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+		}
+	} else if target.Provider == "" {
+		target.Provider, _ = resolveProviderModel(cfg, provReg, def, parentProviderID, parentModel)
+	}
+	if inline, found := defInlineMCPServer(def); found {
+		cfg.diag().Log(ctx, port.LevelInfo, "specialist target override declined: def has inline MCP servers (v1 scope limit)", "agent", def.Name, "server", inline.Name)
+		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	}
+	baseProvider, ok := lookupAgentTargetBaseProvider(provReg, parentProvider, parentProviderID, target.Provider)
+	if !ok {
+		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	}
+	return def, childEffortProvider(provReg, parentProvider, baseProvider, target.Provider, target.ReasoningEffort), target, true
+}
+
+func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
-		agentName, target.Provider, target.Model = strings.TrimSpace(agentName), strings.TrimSpace(target.Provider), strings.TrimSpace(target.Model)
-		if reg == nil || agentName == "" || target.Model == "" {
+		def, childProvider, resolved, ok := resolveAgentTargetOverride(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, reg, agentName, target, true)
+		if !ok {
 			return nil, false
 		}
-		def, ok := reg.Get(agentName)
-		if !ok || (target.Provider != "" && strings.TrimSpace(def.Model) != "") {
-			return nil, false
-		}
-		if target.Provider == "" {
-			target.Provider, _ = resolveProviderModel(cfg, provReg, def, parentProviderID, "")
-		}
-		if inline, found := defInlineMCPServer(def); found {
-			cfg.diag().Log(ctx, port.LevelInfo, "automatic routed specialist declined: def has inline MCP servers (v1 scope limit)", "agent", def.Name, "server", inline.Name)
-			return nil, false
-		}
-		entry, found := provReg.Lookup(target.Provider)
-		if !found || !entry.available || entry.provider == nil {
-			return nil, false
-		}
-		windowFn := childWindowFor(cfg, provReg, target.Provider, target.Model)
-		childProvider := childEffortProvider(provReg, parentProvider, entry.provider, target.Provider, target.ReasoningEffort)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, effectiveChildEffort(parentProvider, target.ReasoningEffort), windowFn,
+		windowFn := childWindowFor(cfg, provReg, resolved.Provider, resolved.Model)
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":target="+resolved.Provider+"/"+resolved.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: resolved.Provider, ModelID: resolved.Model}, effectiveChildEffort(parentProvider, resolved.ReasoningEffort), windowFn,
 			baseSubagentTools(cfg), false /*allowMutating*/, runner != nil, skillIdx, defaultHooks, runner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
-				cfg.diag().Log(ctx, port.LevelWarn, "automatic routed specialist engine inline MCP close", "agent", def.Name, "model", target.Model, "err", err)
+				cfg.diag().Log(ctx, port.LevelWarn, "automatic routed specialist engine inline MCP close", "agent", def.Name, "model", resolved.Model, "err", err)
 			}
 		}
-		cfg.diag().Log(ctx, port.LevelInfo, "agent def engine rebuilt on automatic routed target", "agent", def.Name, "tools", strings.Join(names, ","), "provider", target.Provider, "model", target.Model, "preloaded_skills", skillCount, "source", reg.Detail(def.Name))
+		cfg.diag().Log(ctx, port.LevelInfo, "agent def engine rebuilt on target", "agent", def.Name, "tools", strings.Join(names, ","), "provider", resolved.Provider, "model", resolved.Model, "preloaded_skills", skillCount, "source", reg.Detail(def.Name))
 		return eng, true
 	}
 }
 
-func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
+func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	mainRunner := directWriteCommandRunner(cfg)
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
-		agentName, target.Provider, target.Model = strings.TrimSpace(agentName), strings.TrimSpace(target.Provider), strings.TrimSpace(target.Model)
-		if reg == nil || agentName == "" || target.Model == "" {
+		def, childProvider, resolved, ok := resolveAgentTargetOverride(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, reg, agentName, target, false)
+		if !ok {
 			return nil, false
 		}
-		def, ok := reg.Get(agentName)
-		if !ok || strings.TrimSpace(def.Model) != "" {
-			return nil, false
-		}
-		if target.Provider == "" {
-			target.Provider, _ = resolveProviderModel(cfg, provReg, def, parentProviderID, "")
-		}
-		if inline, found := defInlineMCPServer(def); found {
-			cfg.diag().Log(ctx, port.LevelInfo, "automatic routed writable specialist declined: def has inline MCP servers (v1 scope limit)", "agent", def.Name, "server", inline.Name)
-			return nil, false
-		}
-		entry, found := provReg.Lookup(target.Provider)
-		if !found || !entry.available || entry.provider == nil {
-			return nil, false
-		}
-		childProvider := childEffortProvider(provReg, parentProvider, entry.provider, target.Provider, target.ReasoningEffort)
-		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+target.Provider+"/"+target.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: target.Provider, ModelID: target.Model}, effectiveChildEffort(parentProvider, target.ReasoningEffort), childWindowFor(cfg, provReg, target.Provider, target.Model),
+		eng, mcpClose, names, _, skillCount := buildAgentDefEngine(ctx, cfg, def, "task:"+def.Name+":writable:target="+resolved.Provider+"/"+resolved.Model, reg.Detail(def.Name), childProvider, session.ProviderModelID{ProviderID: resolved.Provider, ModelID: resolved.Model}, effectiveChildEffort(parentProvider, resolved.ReasoningEffort), childWindowFor(cfg, provReg, resolved.Provider, resolved.Model),
 			baseSubagentTools(cfg), true /*allowMutating*/, mainRunner != nil, skillIdx, defaultHooks, mainRunner, mainMgr)
 		if mcpClose != nil {
 			if err := mcpClose(); err != nil {
-				cfg.diag().Log(ctx, port.LevelWarn, "automatic routed writable specialist engine inline MCP close", "agent", def.Name, "model", target.Model, "err", err)
+				cfg.diag().Log(ctx, port.LevelWarn, "automatic routed writable specialist engine inline MCP close", "agent", def.Name, "model", resolved.Model, "err", err)
 			}
 		}
-		cfg.diag().Log(ctx, port.LevelInfo, "agent def engine rebuilt writable on automatic routed target", "agent", def.Name, "tools", strings.Join(names, ","), "provider", target.Provider, "model", target.Model, "preloaded_skills", skillCount, "source", reg.Detail(def.Name))
+		cfg.diag().Log(ctx, port.LevelInfo, "agent def engine rebuilt writable on target", "agent", def.Name, "tools", strings.Join(names, ","), "provider", resolved.Provider, "model", resolved.Model, "preloaded_skills", skillCount, "source", reg.Detail(def.Name))
 		return eng, true
 	}
 }
@@ -8668,11 +8682,23 @@ func buildMemberEngine(cfg Config, provReg *providerRegistry, provider port.LLMP
 //nolint:gocyclo // Member catalog shaping and its generation lease share one teardown transaction.
 func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider port.LLMProvider, parentProviderID, parentModel string, teamHooks port.HookRunner, reg *agents.Registry, skillIdx skillIndex, runner, mutatingRunner tool.CommandRunner, roIsolationAvailable bool, mainMgr *mcp.Manager, a catalogAssets, noFS bool) func(*team.Team, agent.MemberSpec, agent.ResolvedModelSelector) agent.MemberBuild {
 	cfg.operatorProfileSource, _ = a.userModelStore.(prompt.OperatorProfileSource)
+	applyMemberEffort := func(currentProvider port.LLMProvider, pid, targetEffort string) (port.LLMProvider, string) {
+		baseProvider := currentProvider
+		if pid == parentProviderID {
+			baseProvider = provider
+		} else if provReg != nil {
+			if entry, ok := provReg.Lookup(pid); ok {
+				baseProvider = entry.provider
+			}
+		}
+		return childEffortProvider(provReg, provider, baseProvider, pid, targetEffort), effectiveChildEffort(provider, targetEffort)
+	}
 	return func(t *team.Team, spec agent.MemberSpec, selected agent.ResolvedModelSelector) agent.MemberBuild {
 		generationClose, err := retainHarnessGeneration(cfg)
 		if err != nil {
 			return agent.MemberBuild{}
 		}
+		selectedEffort := strings.TrimSpace(selected.Target.ReasoningEffort)
 		if noFS {
 			childProvider, childProviderID, model, effort, windowFn := resolveChildTarget(cfg, provReg, agents.AgentDef{}, provider, parentProviderID, parentModel)
 			if selectedModel := strings.TrimSpace(selected.Target.Model); selectedModel != "" {
@@ -8689,20 +8715,14 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 						}
 						return agent.MemberBuild{}
 					}
-					childProvider, childProviderID = childEffortProvider(provReg, provider, entry.provider, selectedProvider, selected.Target.ReasoningEffort), selectedProvider
+					childProvider, childProviderID = childEffortProvider(provReg, provider, entry.provider, selectedProvider, selectedEffort), selectedProvider
+					effort = effectiveChildEffort(provider, selectedEffort)
 				} else {
-					baseProvider := childProvider
-					if childProviderID == parentProviderID {
-						baseProvider = provider
-					} else if provReg != nil {
-						if entry, ok := provReg.Lookup(childProviderID); ok {
-							baseProvider = entry.provider
-						}
-					}
-					childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
+					childProvider, effort = applyMemberEffort(childProvider, childProviderID, selectedEffort)
 				}
-				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
+			} else if selectedEffort != "" {
+				childProvider, effort = applyMemberEffort(childProvider, childProviderID, selectedEffort)
 			}
 			// A member that names a definition keeps to its tool limit even
 			// without a filesystem: its catalog follows the definition's
@@ -8869,19 +8889,12 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 			// pinned-and-known provider switches the member engine; a def pinning none
 			// inherits the parent. resolve ONCE; thread the model into agentPromptConfig.
 			childProvider, childProviderID, model, effort, windowFn = resolveChildTarget(cfg, provReg, def, provider, parentProviderID, parentModel)
-			if selectedModel := strings.TrimSpace(selected.Target.Model); selectedModel != "" {
-				model = selectedModel
-				baseProvider := childProvider
-				if childProviderID == parentProviderID {
-					baseProvider = provider
-				} else if provReg != nil {
-					if entry, ok := provReg.Lookup(childProviderID); ok {
-						baseProvider = entry.provider
-					}
+			if selectedModel := strings.TrimSpace(selected.Target.Model); selectedModel != "" || selectedEffort != "" {
+				if selectedModel != "" {
+					model = selectedModel
+					windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 				}
-				childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
-				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
-				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
+				childProvider, effort = applyMemberEffort(childProvider, childProviderID, selectedEffort)
 			}
 			bodies, missing := preloadedSkillBodies(def, skillIdx)
 			for _, name := range missing {
@@ -8941,21 +8954,15 @@ func buildMemberSelectorEngine(cfg Config, provReg *providerRegistry, provider p
 						}
 						return agent.MemberBuild{}
 					}
-					childProvider, childProviderID = childEffortProvider(provReg, provider, entry.provider, selectedProvider, selected.Target.ReasoningEffort), selectedProvider
+					childProvider, childProviderID = childEffortProvider(provReg, provider, entry.provider, selectedProvider, selectedEffort), selectedProvider
+					effort = effectiveChildEffort(provider, selectedEffort)
 				} else {
-					baseProvider := childProvider
-					if childProviderID == parentProviderID {
-						baseProvider = provider
-					} else if provReg != nil {
-						if entry, ok := provReg.Lookup(childProviderID); ok {
-							baseProvider = entry.provider
-						}
-					}
-					childProvider = childEffortProvider(provReg, provider, baseProvider, childProviderID, selected.Target.ReasoningEffort)
+					childProvider, effort = applyMemberEffort(childProvider, childProviderID, selectedEffort)
 				}
-				effort = effectiveChildEffort(provider, selected.Target.ReasoningEffort)
 				windowFn = childWindowFor(cfg, provReg, childProviderID, model)
 				pc = promptConfig(modelCfgFor(cfg, model), cfg.gitStatus)
+			} else if selectedEffort != "" {
+				childProvider, effort = applyMemberEffort(childProvider, childProviderID, selectedEffort)
 			}
 		}
 
@@ -9268,7 +9275,7 @@ func planApprovalAvailable(cfg Config) bool {
 	return cfg.Interactive || cfg.PlanModeAutoApprove
 }
 
-const agentModelDiscoveryPostureNote = "Use DiscoverModels before making a justified explicit choice of delegation provider or model. Omit delegation provider and model selectors by default so inherited/default selection and automatic routing apply; set them only when the user requests a selection or a concrete task capability justifies it. Use returned exact provider/model pairs only with delegation surfaces that explicitly accept both. model-router rows are delegation categories rather than session-selection targets. DiscoverModels is read-only and cannot switch the current session."
+const agentModelDiscoveryPostureNote = "Use DiscoverModels before making a justified explicit choice of delegation provider or model, and check its effort_levels and effort_levels_known fields when pairing a model with reasoning_effort. Omit delegation provider and model selectors by default so inherited/default selection and automatic routing apply; set them only when the user requests a selection or a concrete task capability justifies it. Use returned exact provider/model pairs only with delegation surfaces that explicitly accept both. model-router rows are delegation categories rather than session-selection targets. DiscoverModels is read-only and cannot switch the current session."
 
 func applyAgentModelDiscoveryPosture(pc prompt.Config, catalog *tool.Catalog) prompt.Config {
 	if catalog == nil {

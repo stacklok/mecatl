@@ -61,6 +61,10 @@ type parallelArgs struct {
 	// Provider and Model form one optional selector applied to every branch.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ReasoningEffort optionally overrides the reasoning effort for every branch
+	// ("auto", "low", "medium", "high", "xhigh", or "max"). Applies to branches
+	// only; the join="judge"/"best" judge stays on the parent's model and effort.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // parallelSchema is the JSON schema the model sees for the Parallel tool's arguments.
@@ -93,6 +97,11 @@ var parallelSchema = json.RawMessage(`{
     "model": {
       "type": "string",
       "description": "Optional model selector applied to every branch. Omit provider and model to retain per-branch automatic routing."
+    },
+    "reasoning_effort": {
+      "type": "string",
+      "enum": ["auto", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort level applied to every branch ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. When model is omitted, per-branch automatic routing still runs with this effort overriding the routed target's effort. Applies to branches only, not the join='judge'/'best' judge."
     }
   },
   "required": ["tasks"]
@@ -670,8 +679,10 @@ func (e branchEmitter) branchTool(i int) func(session.Event) {
 }
 
 type parallelRunSelection struct {
-	engine   *Engine
-	resolved *ResolvedModelSelector
+	engine              *Engine
+	defaultEffortEngine *Engine
+	resolved            *ResolvedModelSelector
+	effort              string
 }
 
 func (s parallelRunSelection) provider(fallback string) string {
@@ -693,6 +704,11 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		res := session.NewToolError(callID, "Parallel: selector values must be valid UTF-8 without control or format characters and at most 512 bytes")
 		return parallelRunSelection{}, &res
 	}
+	effort, effortOK := normalizeDelegationReasoningEffort(args.ReasoningEffort)
+	if !effortOK {
+		res := session.NewToolError(callID, delegationEffortError("Parallel", args.ReasoningEffort))
+		return parallelRunSelection{}, &res
+	}
 	provider := strings.TrimSpace(args.Provider)
 	model := strings.TrimSpace(args.Model)
 	if provider != "" && model == "" {
@@ -700,7 +716,19 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		return parallelRunSelection{}, &res
 	}
 	if model == "" {
-		return parallelRunSelection{}, nil
+		if effort == "" {
+			return parallelRunSelection{}, nil
+		}
+		if t.engineFactory == nil {
+			res := session.NewToolError(callID, "Parallel: per-call `reasoning_effort` override is not supported in this deployment")
+			return parallelRunSelection{}, &res
+		}
+		eng, ok := t.engineFactory(ModelTarget{Provider: t.providerID, Model: t.childEngine.Model(), ReasoningEffort: effort})
+		if !ok || eng == nil {
+			res := session.NewToolError(callID, "Parallel: failed to apply `reasoning_effort` to the branch model")
+			return parallelRunSelection{}, &res
+		}
+		return parallelRunSelection{defaultEffortEngine: eng, effort: effort}, nil
 	}
 	if t.selectorResolver == nil || t.engineFactory == nil {
 		res := session.NewToolError(callID, "Parallel: provider/model selection is not supported in this deployment")
@@ -715,12 +743,15 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		res := session.NewToolError(callID, "Parallel: invalid provider/model selector: "+detail)
 		return parallelRunSelection{}, &res
 	}
+	if effort != "" {
+		resolved.Target.ReasoningEffort = effort
+	}
 	eng, ok := t.engineFactory(resolved.Target)
 	if !ok || eng == nil {
 		res := session.NewToolError(callID, "Parallel: resolved provider/model target is unavailable")
 		return parallelRunSelection{}, &res
 	}
-	return parallelRunSelection{engine: eng, resolved: &resolved}, nil
+	return parallelRunSelection{engine: eng, resolved: &resolved, effort: effort}, nil
 }
 
 // run is the shared implementation behind Execute (emit nil) and ExecuteWithParent.
@@ -1113,6 +1144,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 		}
 	}
 	branchEngine := t.childEngine
+	if selection.defaultEffortEngine != nil {
+		branchEngine = selection.defaultEffortEngine
+	}
 	branchProvider := selection.provider(t.providerID)
 	var routedCategory, routedModel, routingReason string
 	var routingDecision *session.RoutingDecision
@@ -1127,6 +1161,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 		routedModel = routedTarget.Model
 		routedAccepted := false
 		if routedTarget.Model != "" {
+			if selection.effort != "" {
+				routedTarget.ReasoningEffort = selection.effort
+			}
 			var eng *Engine
 			var found bool
 			if t.engineFactory != nil {

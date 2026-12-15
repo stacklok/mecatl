@@ -62,8 +62,16 @@ A named specialist rejects provider-bearing call-level selectors. A read-only mo
 override rebuilds the specialist while preserving its scope; direct-write rejects the
 explicit `agent` plus `model` combination. Unpinned named specialists remain eligible for
 automatic routing with their prompt, tools, skills, limits, and authority preserved.
-`fork` and `resume` reject selectors. A def-less child uses the global `--subagent-model`
+`fork` and `resume` reject `provider` and `model` selectors. A def-less child uses the global `--subagent-model`
 default before inheriting the parent target; a provider-aware alias preserves its pair.
+
+`Subagent`, `Parallel`, and `Team` (per member) also accept optional `reasoning_effort`
+(`auto`, `low`, `medium`, `high`, `xhigh`, `max`) standalone or alongside `provider`/`model`.
+Explicit `reasoning_effort` overrides inherited, specialist, alias, and router-category effort,
+keeps automatic routing active when `model` is omitted, applies to branches only on `Parallel`,
+works on `fork` and `resume` (updating and persisting `Session.ReasoningEffort` on resumed children),
+and enforces per-model `effort_levels` / step-down rules uniformly in composition through
+`effortProvider`.
 
 Parallel applies one optional pair to every branch, while its judge stays on the parent
 model. Team members select their own pairs; the whole roster is validated before adding

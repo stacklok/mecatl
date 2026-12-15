@@ -833,8 +833,13 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// routeTask sees one classification at a time.
 	var routedCategory, routedModel, routingReason string
 	var routingDecision *session.RoutingDecision
-	selected := ResolvedModelSelector{}
+	hasModelSelector := spec.Selector != nil && strings.TrimSpace(spec.Selector.Target.Model) != ""
+	explicitEffort := ""
 	if spec.Selector != nil {
+		explicitEffort = strings.TrimSpace(spec.Selector.Target.ReasoningEffort)
+	}
+	selected := ResolvedModelSelector{}
+	if hasModelSelector {
 		selected = *spec.Selector
 		if selected.ExplicitRouterCategory == "" {
 			routingReason = session.RoutingReasonPinnedModel
@@ -843,6 +848,9 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		var routedTarget ModelTarget
 		routedCategory, routedTarget, routingReason, routingDecision = s.maybeRouteMember(ctx, spec)
 		routedModel = routedTarget.Model
+		if explicitEffort != "" {
+			routedTarget.ReasoningEffort = explicitEffort
+		}
 		selected = ResolvedModelSelector{Target: routedTarget, ActualProvider: routedTarget.Provider}
 	}
 
@@ -852,16 +860,24 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// Pass the selection in the existing member spec, so one factory handles both
 	// explicit provider choices and automatic routed targets.
 	buildSpec := spec
-	if strings.TrimSpace(selected.Target.Model) != "" {
+	if strings.TrimSpace(selected.Target.Model) != "" || strings.TrimSpace(selected.Target.ReasoningEffort) != "" {
 		buildSpec.Selector = &selected
+	} else {
+		buildSpec.Selector = nil
 	}
 	build := s.factory(buildSpec, selected.Target.Model)
 	eng := build.Engine
-	if eng == nil && spec.Selector == nil && routedModel != "" {
+	if eng == nil && !hasModelSelector && routedModel != "" {
 		if build.Close != nil {
 			_ = build.Close()
 		}
-		build = s.factory(spec, "")
+		fallbackSpec := spec
+		if explicitEffort != "" {
+			fallbackSpec.Selector = &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: explicitEffort}}
+		} else {
+			fallbackSpec.Selector = nil
+		}
+		build = s.factory(fallbackSpec, "")
 		eng = build.Engine
 	}
 	if eng == nil {
@@ -871,7 +887,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		s.team.RemoveMember(spec.Name)
 		return fmt.Errorf("%w for %q", ErrNilEngine, spec.Name)
 	}
-	if spec.Selector == nil {
+	if !hasModelSelector {
 		routeAccepted := strings.TrimSpace(routedModel) == "" ||
 			(eng.Model() == strings.TrimSpace(routedModel) &&
 				(selected.Target.Provider == "" || build.Provider == selected.Target.Provider))
@@ -1128,6 +1144,13 @@ func (s *Supervisor) memberSelectionEvidence(name string) (provider, explicitRou
 func (s *Supervisor) MemberModel(name string) string {
 	if m, ok := s.members[name]; ok {
 		return m.engine.Model()
+	}
+	return ""
+}
+
+func (s *Supervisor) memberReasoningEffort(name string) string {
+	if m, ok := s.members[name]; ok {
+		return strings.TrimSpace(m.engine.ReasoningEffort())
 	}
 	return ""
 }

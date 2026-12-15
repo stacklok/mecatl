@@ -236,12 +236,27 @@ capability, call `DiscoverModels` and pass an exact provider/model pair:
 
 An unavailable explicit category fails instead of inheriting a model.
 Parallel uses one selector for all branches; each Team member can use its own.
-The Parallel judge stays on the parent model. In a Subagent call, a read-only
-named specialist accepts a model-only override but not a provider-bearing
-selector; a direct-write named specialist uses its definition's resolved model.
-A direct-write generic Subagent can select a model. A named Team member can use
-a model-only override even when mutating. `fork` and `resume` reject selectors;
-resume keeps the original child's actual provider/model.
+The Parallel judge stays on the parent model and effort. In a Subagent call, a
+read-only named specialist accepts a model-only override but not a
+provider-bearing selector; a direct-write named specialist uses its definition's
+resolved model. A direct-write generic Subagent can select a model. A named Team
+member can use a model-only override even when mutating. `fork` and `resume`
+reject `provider` and `model`; `resume` keeps the original child's actual
+provider and model.
+
+Subagent, Parallel, and Team member specs also accept an optional
+`reasoning_effort` (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`), either
+standalone or combined with `provider` and `model`. Leave `reasoning_effort`
+unset by default to keep inherited, specialist, alias, or routed effort. When
+set, `reasoning_effort` overrides any authored alias or router-category effort,
+including `auto` to reset back to the provider default, and still follows
+per-model `effort_levels` step-down rules. Setting `reasoning_effort` without
+`model` keeps automatic routing active and applies the requested effort to the
+routed or default target. It also works with named specialists (read-only and
+direct-write when the definition has no inline MCP servers), `fork`, and
+`resume` (updating and persisting the child session's effort). See
+[Choose models](./choose-models.md#configure-reasoning-effort) for effort
+precedence and `effort_levels`.
 
 ## Route OpenRouter models through preferred downstreams
 

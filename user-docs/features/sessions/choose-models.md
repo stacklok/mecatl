@@ -345,9 +345,13 @@ Effort resolves in this order:
   parent session's effort. A child that selects a model (via
   `models.router.categories`, `models.subagent`, an agent definition's `model`,
   or an explicit tool-call selector) runs at that target's alias `effort`, or
-  `auto` when omitted, overriding parent `/effort`. Every newly created child
-  persists its initial effort so resuming it always runs at the effort it
-  started with.
+  `auto` when omitted, overriding parent `/effort`. An explicit tool-call
+  `reasoning_effort` (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`) on
+  `Subagent`, `Parallel`, or `Team` overrides inherited, specialist, alias, and
+  router-category effort, and can be set without overriding `model`. Every newly
+  created child persists its initial effort; resuming a subagent keeps that
+  effort unless the `resume` call sets `reasoning_effort`, which updates and
+  persists the new effort on the child session.
 - **Housekeeping slots:** an alias with an explicit `effort` runs that slot at
   that effort (through `effort_levels`); an alias without `effort` or with
   `effort: auto` sends no effort.
@@ -473,15 +477,19 @@ an exact provider filter. A query is a set of
 case-lowered literal terms; every term must occur in the provider ID, model ID,
 or display name of a result. Punctuation has no special query syntax.
 
-Each result contains the exact `provider_id` plus `model_id` selection handle
-and the same safe metadata as `ListModels`; equal model IDs under different
-providers remain separate. Output defaults to 20 entries and is capped at 50
-entries and 32 KiB. When `next_cursor` is present, call the tool again with only
-that value as `cursor`. A changed inventory invalidates the cursor, so restart
-without it. The tool does not probe or refresh providers, accept endpoints or
-credentials, select or route a model, or change the current session. It remains
-available in no-filesystem sessions. Router-category rows are delegation-only:
-they do not appear in `ListModels`, `/models`, or root-session creation.
+Each provider model row contains the exact `provider_id` plus `model_id`
+selection handle and the same safe metadata as `ListModels`, including
+`effort_levels_known` and, when known, `effort_levels` (an empty list means the
+model accepts no effort tier; omitted when unknown). Equal model IDs under
+different providers remain separate. Router-category rows omit `effort_levels`
+and `effort_levels_known` so they do not disclose their configured target. Output
+defaults to 20 entries and is capped at 50 entries and 32 KiB. When
+`next_cursor` is present, call the tool again with only that value as `cursor`.
+A changed inventory invalidates the cursor, so restart without it. The tool does
+not probe or refresh providers, accept endpoints or credentials, select or route
+a model, or change the current session. It remains available in no-filesystem
+sessions. Router-category rows are delegation-only: they do not appear in
+`ListModels`, `/models`, or root-session creation.
 
 For a known model, the session's effective capabilities combine the model's
 metadata with the selected adapter's transport capabilities. For an uncatalogued

@@ -12,6 +12,16 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Call-level delegation reasoning effort**: adds the optional
+  `ReasoningEffort` field (`json:"reasoning_effort,omitempty"`) to
+  `agent.TeamMemberArg`, plus `reasoning_effort` tool parameters on `Subagent`,
+  `Parallel`, and `Team` accepting the neutral effort vocabulary (`auto`, `low`,
+  `medium`, `high`, `xhigh`, `max`), standalone or combined with `model`,
+  `agent`, `mode:"read-write"`, `fork`, and `resume` (persisting on resumed
+  child sessions). Explicit call-level effort overrides alias and router
+  category effort, keeps automatic routing active when `model` is omitted, and
+  fails closed when a deployment cannot apply it. Added (minor).
+
 - **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
   string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and
   `agent.Deps`, plus `(*agent.Engine).ReasoningEffort()`, so composition-

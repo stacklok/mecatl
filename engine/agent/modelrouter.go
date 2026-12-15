@@ -41,6 +41,36 @@ func validDelegationSelectorValue(value string) bool {
 	return true
 }
 
+const delegationReasoningEffortValidValues = "auto, low, medium, high, xhigh, max"
+
+// normalizeDelegationReasoningEffort validates and canonicalizes a model-supplied
+// reasoning_effort tool argument. Empty string means omitted ("", true). Valid
+// neutral tokens are trimmed and lowercased into {"auto", "low", "medium",
+// "high", "xhigh", "max"}. Any other value returns ("", false).
+func normalizeDelegationReasoningEffort(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if !validDelegationSelectorValue(raw) {
+		return "", false
+	}
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "auto", "low", "medium", "high", "xhigh", "max":
+		return norm, true
+	default:
+		return "", false
+	}
+}
+
+func delegationEffortError(prefix, raw string) string {
+	clean := sanitizedRoutingText(raw)
+	if clean == "" {
+		return fmt.Sprintf("%s: invalid reasoning_effort; use one of %s", prefix, delegationReasoningEffortValidValues)
+	}
+	return fmt.Sprintf("%s: invalid reasoning_effort %q; use one of %s", prefix, clean, delegationReasoningEffortValidValues)
+}
+
 // ResolvedModelSelector is composition's validated interpretation of one explicit
 // delegation selector. ProviderBearing distinguishes a contextual bare model from
 // a selector that explicitly carries provider intent (including pair aliases).

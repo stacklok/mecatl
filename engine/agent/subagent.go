@@ -406,6 +406,14 @@ type subagentArgs struct {
 	// WRITABLE explorer on the override model, direct-write against the parent tree).
 	Model string `json:"model,omitempty"`
 
+	// ReasoningEffort optionally overrides the reasoning effort for THIS child
+	// ("auto", "low", "medium", "high", "xhigh", or "max"). Omit to keep inherited,
+	// alias, or routed effort. Explicit call-level effort wins over alias and
+	// model-router category effort, and composes with standalone calls, `model`,
+	// `agent`, `mode:"read-write"`, `fork`, and `resume` (persisting on resumed
+	// child sessions).
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
 	// OutputSchema optionally requests STRUCTURED output: a model-authored JSON schema
 	// (a SUBSET — object/array/string/number/integer/boolean/null/properties/required/
 	// items/enum). When present the child is given a synthetic SubmitResult tool whose
@@ -579,6 +587,11 @@ var subagentSchema = json.RawMessage(`{
     "model": {
       "type": "string",
       "description": "Optional provider model id to pin THIS subagent to (e.g. a cheaper model for wide fan-out, a stronger one for deep analysis). Omit to inherit the parent's model. Combinable with 'agent' (the specialist is rebuilt on this model) and with mode:'read-write' (a writable explorer runs on this model); NOT with 'fork' or 'resume'."
+    },
+    "reasoning_effort": {
+      "type": "string",
+      "enum": ["auto", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort level for THIS subagent ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. Combinable with model, agent, mode:'read-write', fork, and resume (updates and persists on resumed subagents)."
     },
     "max_run_tokens": {
       "type": "integer",
@@ -1691,6 +1704,7 @@ func explicitEffort(explicit *ResolvedModelSelector) string {
 func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagentArgs, writable bool, routedModel string, routedTarget ModelTarget, explicit *ResolvedModelSelector) (engine *Engine, limits session.Limits, errResult session.ToolResult, routed, ok bool) {
 	wantAgent := strings.TrimSpace(args.Agent)
 	wantModel := strings.TrimSpace(args.Model)
+	wantEffort := strings.TrimSpace(args.ReasoningEffort)
 
 	// `agent`+`model` together: rebuild the specialist's scoped engine on the override
 	// model. The model runs on the def's resolved provider (the factory owns that
@@ -1707,7 +1721,11 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 		if _, found := t.agentEngines[wantAgent]; !found {
 			return nil, session.Limits{}, session.NewToolError(callID, "Subagent: "+t.unknownAgentHint(wantAgent)), false, false
 		}
-		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel, ReasoningEffort: explicitEffort(explicit)})
+		effort := wantEffort
+		if effort == "" {
+			effort = explicitEffort(explicit)
+		}
+		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel, ReasoningEffort: effort})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				fmt.Sprintf("Subagent: unknown or unroutable model %q for agent %q; omit `model` to run the specialist on its own model", wantModel, wantAgent)), false, false
@@ -1728,9 +1746,9 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 	// those helpers; it never silently falls back to the wrong scope/prompt.
 	if wantAgent != "" {
 		if writable {
-			return t.selectWritableSpecialistEngineTarget(callID, wantAgent, routedModel, routedTarget)
+			return t.selectWritableSpecialistEngineTarget(callID, wantAgent, routedModel, routedTarget, wantEffort)
 		}
-		return t.selectReadOnlyAgentEngineTarget(callID, wantAgent, routedModel, routedTarget)
+		return t.selectReadOnlyAgentEngineTarget(callID, wantAgent, routedModel, routedTarget, wantEffort)
 	}
 
 	// No `agent`: the default-explorer path. A writable EXPLORER (issue #285) honours a
@@ -1757,9 +1775,9 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 		return eng, limits, session.ToolResult{}, false, true
 	}
 	if writable {
-		return t.selectWritableExplorerEngine(callID, wantModel, routedTarget, limits)
+		return t.selectWritableExplorerEngine(callID, wantModel, wantEffort, routedTarget, limits)
 	}
-	return t.selectReadOnlyModelEngine(callID, wantModel, routedTarget, engine, limits)
+	return t.selectReadOnlyModelEngine(callID, wantModel, wantEffort, routedTarget, engine, limits)
 }
 
 // selectReadOnlyAgentEngine resolves a read-only `agent` delegation to its pre-built SCOPED
@@ -1772,7 +1790,7 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 // limits are UNTOUCHED — only the engine swaps (the def's own turn/tool bounds still bind). An
 // unknown name is the same model-addressable error the pinned path returns (never a silent
 // fallback to the wrong scope). Extracted from selectChildEngine for the gocyclo budget.
-func (t *SubagentTool) selectReadOnlyAgentEngineTarget(callID session.ToolCallID, wantAgent, routedModel string, routedTarget ModelTarget) (*Engine, session.Limits, session.ToolResult, bool, bool) {
+func (t *SubagentTool) selectReadOnlyAgentEngineTarget(callID session.ToolCallID, wantAgent, routedModel string, routedTarget ModelTarget, wantEffort string) (*Engine, session.Limits, session.ToolResult, bool, bool) {
 	eng, found := t.agentEngines[wantAgent]
 	if !found {
 		return nil, session.Limits{}, session.NewToolError(callID, "Subagent: "+t.unknownAgentHint(wantAgent)), false, false
@@ -1786,11 +1804,23 @@ func (t *SubagentTool) selectReadOnlyAgentEngineTarget(callID session.ToolCallID
 			return eng2, limits, session.ToolResult{}, true, true
 		}
 	}
+	if wantEffort != "" {
+		if t.agentModelFactory == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: per-call `reasoning_effort` override for `agent` is not supported in this deployment"), false, false
+		}
+		eng2, ok := t.agentModelFactory(wantAgent, ModelTarget{ReasoningEffort: wantEffort})
+		if !ok || eng2 == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				fmt.Sprintf("Subagent: cannot apply `reasoning_effort` to specialist %q (the def may have inline MCP servers, a v1 scope limit); omit `reasoning_effort` to run the specialist with its configured effort", wantAgent)), false, false
+		}
+		return eng2, limits, session.ToolResult{}, false, true
+	}
 	return eng, limits, session.ToolResult{}, false, true
 }
 
 func (t *SubagentTool) selectReadOnlyAgentEngine(callID session.ToolCallID, wantAgent, routedModel string) (*Engine, session.Limits, session.ToolResult, bool, bool) {
-	return t.selectReadOnlyAgentEngineTarget(callID, wantAgent, routedModel, ModelTarget{Model: routedModel})
+	return t.selectReadOnlyAgentEngineTarget(callID, wantAgent, routedModel, ModelTarget{Model: routedModel}, "")
 }
 
 // selectReadOnlyModelEngine resolves the READ-ONLY explorer engine for a per-call `model`
@@ -1809,13 +1839,13 @@ func (t *SubagentTool) selectReadOnlyAgentEngine(callID session.ToolCallID, want
 // model" vs "run the writable subagent on its default model"). Merging them onto a shared
 // helper would couple the read-only and writable posture and force one of those seams to
 // leak into the other — the wrong abstraction. Keep them parallel.
-func (t *SubagentTool) selectReadOnlyModelEngine(callID session.ToolCallID, wantModel string, routedTarget ModelTarget, fallback *Engine, limits session.Limits) (*Engine, session.Limits, session.ToolResult, bool, bool) {
+func (t *SubagentTool) selectReadOnlyModelEngine(callID session.ToolCallID, wantModel, wantEffort string, routedTarget ModelTarget, fallback *Engine, limits session.Limits) (*Engine, session.Limits, session.ToolResult, bool, bool) {
 	if wantModel != "" {
 		if t.engineFactory == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				"Subagent: per-call `model` override is not supported in this deployment"), false, false
 		}
-		eng, found := t.engineFactory(ModelTarget{Model: wantModel})
+		eng, found := t.engineFactory(ModelTarget{Model: wantModel, ReasoningEffort: wantEffort})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				fmt.Sprintf("Subagent: unknown or unroutable model %q; omit `model` to inherit the parent's model", wantModel)), false, false
@@ -1826,6 +1856,18 @@ func (t *SubagentTool) selectReadOnlyModelEngine(callID session.ToolCallID, want
 		if eng, found := t.engineFactory(routedTarget); found && eng != nil {
 			return eng, limits, session.ToolResult{}, true, true
 		}
+	}
+	if wantEffort != "" {
+		if t.engineFactory == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: per-call `reasoning_effort` override is not supported in this deployment"), false, false
+		}
+		eng, found := t.engineFactory(ModelTarget{Provider: t.providerID, Model: fallback.Model(), ReasoningEffort: wantEffort})
+		if !found || eng == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: failed to apply `reasoning_effort` to the subagent model"), false, false
+		}
+		return eng, limits, session.ToolResult{}, false, true
 	}
 	return fallback, limits, session.ToolResult{}, false, true
 }
@@ -1849,13 +1891,13 @@ func (t *SubagentTool) selectReadOnlyModelEngine(callID session.ToolCallID, want
 // (writableEngineFactory vs engineFactory), the fallback (writableChildEngine vs a passed-in
 // `fallback`), and the error wording — merging would couple the writable and read-only
 // posture, the wrong abstraction. See selectReadOnlyModelEngine's note.
-func (t *SubagentTool) selectWritableExplorerEngine(callID session.ToolCallID, wantModel string, routedTarget ModelTarget, limits session.Limits) (*Engine, session.Limits, session.ToolResult, bool, bool) {
+func (t *SubagentTool) selectWritableExplorerEngine(callID session.ToolCallID, wantModel, wantEffort string, routedTarget ModelTarget, limits session.Limits) (*Engine, session.Limits, session.ToolResult, bool, bool) {
 	if wantModel != "" {
 		if t.writableEngineFactory == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				"Subagent: mode:\"read-write\" with a per-call `model` is not supported in this deployment; omit `model` to run the writable subagent on its default model"), false, false
 		}
-		eng, found := t.writableEngineFactory(ModelTarget{Model: wantModel})
+		eng, found := t.writableEngineFactory(ModelTarget{Model: wantModel, ReasoningEffort: wantEffort})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				fmt.Sprintf("Subagent: unknown or unroutable model %q; omit `model` to run the writable subagent on its default model", wantModel)), false, false
@@ -1867,6 +1909,18 @@ func (t *SubagentTool) selectWritableExplorerEngine(callID session.ToolCallID, w
 			return eng, limits, session.ToolResult{}, true, true
 		}
 	}
+	if wantEffort != "" {
+		if t.writableEngineFactory == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: mode:\"read-write\" with `reasoning_effort` is not supported in this deployment"), false, false
+		}
+		eng, found := t.writableEngineFactory(ModelTarget{Provider: t.providerID, Model: t.writableChildEngine.Model(), ReasoningEffort: wantEffort})
+		if !found || eng == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: failed to apply `reasoning_effort` to the writable subagent model"), false, false
+		}
+		return eng, limits, session.ToolResult{}, false, true
+	}
 	return t.writableChildEngine, limits, session.ToolResult{}, false, true
 }
 
@@ -1877,7 +1931,7 @@ func (t *SubagentTool) selectWritableExplorerEngine(callID session.ToolCallID, w
 // factories rebuild the def's scoped engine with allowMutating=true and the MAIN session's
 // runner, so the child mutates the parent environment directly. The name-truth check fires
 // before either factory, and the def's limits bind whichever engine is selected.
-func (t *SubagentTool) selectWritableSpecialistEngineTarget(callID session.ToolCallID, wantAgent, routedModel string, routedTarget ModelTarget) (*Engine, session.Limits, session.ToolResult, bool, bool) {
+func (t *SubagentTool) selectWritableSpecialistEngineTarget(callID session.ToolCallID, wantAgent, routedModel string, routedTarget ModelTarget, wantEffort string) (*Engine, session.Limits, session.ToolResult, bool, bool) {
 	if t.agentWritableFactory == nil {
 		return nil, session.Limits{}, session.NewToolError(callID,
 			"Subagent: mode:\"read-write\" with `agent` is not supported in this deployment"), false, false
@@ -1894,6 +1948,18 @@ func (t *SubagentTool) selectWritableSpecialistEngineTarget(callID session.ToolC
 			return eng, limits, session.ToolResult{}, true, true
 		}
 	}
+	if wantEffort != "" {
+		if t.agentWritableModelFactory == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				"Subagent: mode:\"read-write\" with `agent` and `reasoning_effort` is not supported in this deployment"), false, false
+		}
+		eng, found := t.agentWritableModelFactory(wantAgent, ModelTarget{ReasoningEffort: wantEffort})
+		if !found || eng == nil {
+			return nil, session.Limits{}, session.NewToolError(callID,
+				fmt.Sprintf("Subagent: writable specialist %q with `reasoning_effort` is unavailable (the def may have inline MCP servers, a v1 scope limit); omit `reasoning_effort` or `mode`", wantAgent)), false, false
+		}
+		return eng, limits, session.ToolResult{}, false, true
+	}
 	eng, found := t.agentWritableFactory(wantAgent)
 	if !found || eng == nil {
 		return nil, session.Limits{}, session.NewToolError(callID,
@@ -1903,7 +1969,7 @@ func (t *SubagentTool) selectWritableSpecialistEngineTarget(callID session.ToolC
 }
 
 func (t *SubagentTool) selectWritableSpecialistEngine(callID session.ToolCallID, wantAgent, routedModel string) (*Engine, session.Limits, session.ToolResult, bool, bool) {
-	return t.selectWritableSpecialistEngineTarget(callID, wantAgent, routedModel, ModelTarget{Model: routedModel})
+	return t.selectWritableSpecialistEngineTarget(callID, wantAgent, routedModel, ModelTarget{Model: routedModel}, "")
 }
 
 // resolveMaxRunTokens resolves the per-call cumulative token budget from `max_run_tokens`.
@@ -2381,6 +2447,11 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	// same canonical lookup key. Normalize once so whitespace cannot select an
 	// engine while bypassing its authority ceiling or changing its identity.
 	args.Agent = strings.TrimSpace(args.Agent)
+	wantEffort, effortOK := normalizeDelegationReasoningEffort(args.ReasoningEffort)
+	if !effortOK {
+		return session.NewToolError(call.ID, delegationEffortError("Subagent", args.ReasoningEffort)), nil
+	}
+	args.ReasoningEffort = wantEffort
 
 	// Precondition guards (D2/D3/D4 mode + issue-#34 fork), evaluated BEFORE engine
 	// selection so the FIRST conflict is the model's signal: validateMode normalizes
@@ -2407,6 +2478,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	selector, errResult, ok := t.resolveExplicitSelector(call.ID, &args)
 	if !ok {
 		return errResult, nil
+	}
+	if selector != nil && args.ReasoningEffort != "" {
+		selector.Target.ReasoningEffort = args.ReasoningEffort
 	}
 
 	resuming := strings.TrimSpace(args.Resume) != ""
@@ -2445,6 +2519,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	// hit) and rides the subagent.start event (issue #397). The run's ctx threads down so
 	// a Run.Cancel propagates into the classifier turn (issue #94).
 	routedCategory, routedTarget, routingReason, routingDecision := t.maybeRouteModelTarget(ctx, args, resuming, writable, caps)
+	if routedTarget.Model != "" && args.ReasoningEffort != "" {
+		routedTarget.ReasoningEffort = args.ReasoningEffort
+	}
 	routedModel := routedTarget.Model
 	if selector != nil && selector.ExplicitRouterCategory != "" {
 		routedCategory, routedTarget, routedModel, routingReason, routingDecision = "", ModelTarget{}, "", "", nil
@@ -2468,21 +2545,37 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 		if (providerID == "") != (modelID == "") {
 			return session.NewToolError(call.ID, "Subagent: resumed subagent has incomplete provider/model binding"), nil
 		}
-		if providerID != "" {
+		if providerID != "" || args.ReasoningEffort != "" {
 			factory := t.engineFactory
 			if writable {
 				factory = t.writableEngineFactory
 			}
-			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: strings.TrimSpace(persisted.ReasoningEffort)}
+			effort := strings.TrimSpace(persisted.ReasoningEffort)
+			if args.ReasoningEffort != "" {
+				effort = args.ReasoningEffort
+			}
+			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: effort}
+			if providerID == "" {
+				target.Provider = t.providerID
+				target.Model = engine.Model()
+			}
 			if factory == nil {
+				if providerID == "" {
+					return session.NewToolError(call.ID, "Subagent: per-call `reasoning_effort` override on `resume` is not supported in this deployment"), nil
+				}
 				return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unavailable in this deployment"), nil
 			}
 			reminted, found := factory(target)
 			if !found || reminted == nil {
+				if providerID == "" {
+					return session.NewToolError(call.ID, "Subagent: failed to apply `reasoning_effort` to the resumed subagent"), nil
+				}
 				return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unknown or unavailable"), nil
 			}
 			engine = reminted
-			resumeTarget = &target
+			if providerID != "" {
+				resumeTarget = &target
+			}
 		}
 	}
 	routedCategory, routedModel, routingReason, routingDecision = reconcileRoutedModel(
@@ -2642,6 +2735,12 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 		}
 		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
 			child.ReasoningEffort = effort
+		}
+	} else if args.ReasoningEffort != "" {
+		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
+			child.ReasoningEffort = effort
+		} else {
+			child.ReasoningEffort = args.ReasoningEffort
 		}
 	}
 	// The child is attributed to the PARENT session's owner,
@@ -3038,6 +3137,12 @@ func (t *SubagentTool) driveBackground(ctx context.Context, b backgroundChild) {
 		}
 		if effort := strings.TrimSpace(b.engine.ReasoningEffort()); effort != "" {
 			child.ReasoningEffort = effort
+		}
+	} else if b.args.ReasoningEffort != "" {
+		if effort := strings.TrimSpace(b.engine.ReasoningEffort()); effort != "" {
+			child.ReasoningEffort = effort
+		} else {
+			child.ReasoningEffort = b.args.ReasoningEffort
 		}
 	}
 	if b.resuming || !b.caps.authorityBound {

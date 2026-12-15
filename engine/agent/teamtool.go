@@ -72,6 +72,9 @@ type TeamMemberArg struct {
 	// Provider and Model form this member's optional explicit selector.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ReasoningEffort optionally overrides this member's reasoning effort
+	// ("auto", "low", "medium", "high", "xhigh", or "max").
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // teamArgs is the argument payload the model supplies when calling the Team tool.
@@ -112,7 +115,8 @@ var teamSchema = json.RawMessage(`{
           "mutating": {"type": "boolean", "description": "True if the member needs to edit/write files (runs in a self-contained copied workspace with edit/write/shell). False (default) runs read-only in an isolated throwaway git worktree with full shell for INSPECTION (git log/show, cat, build, test) but no Edit/Write. Neither is merged back."},
           "agent": {"type": "string", "description": "Optional configured specialist definition for this member."},
           "provider": {"type": "string", "description": "Optional provider id for this member's model selector. Requires model."},
-          "model": {"type": "string", "description": "Optional model selector for this member. Omit provider and model to retain current routing."}
+          "model": {"type": "string", "description": "Optional model selector for this member. Omit provider and model to retain current routing."},
+          "reasoning_effort": {"type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"], "description": "Optional reasoning effort level for this member ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. Combinable with agent, model, or automatic routing."}
         },
         "required": ["name", "role"]
       }
@@ -426,6 +430,10 @@ func (t *TeamTool) run(ctx context.Context, call session.ToolCall, env tool.Envi
 			sup.cleanupAll()
 			return session.NewToolError(call.ID, fmt.Sprintf("forming team failed at member %d (%q): %v", i, spec.Name, err)), nil
 		}
+		if wantEffort, _ := normalizeDelegationReasoningEffort(args.Members[i].ReasoningEffort); wantEffort != "" && sup.memberReasoningEffort(spec.Name) != wantEffort {
+			sup.cleanupAll()
+			return session.NewToolError(call.ID, fmt.Sprintf("forming team failed at member %d (%q): per-member `reasoning_effort` override is not supported in this deployment", i, spec.Name)), nil
+		}
 	}
 
 	if emit != nil {
@@ -548,12 +556,19 @@ func (t *TeamTool) resolveMemberSelectors(members []TeamMemberArg) ([]MemberSpec
 		if !validDelegationSelectorValue(members[i].Provider) || !validDelegationSelectorValue(members[i].Model) {
 			return nil, fmt.Errorf("member %q: selector values must be valid UTF-8 without control or format characters and at most 512 bytes", specs[i].Name)
 		}
+		effort, effortOK := normalizeDelegationReasoningEffort(members[i].ReasoningEffort)
+		if !effortOK {
+			return nil, fmt.Errorf("%s", delegationEffortError(fmt.Sprintf("member %q", specs[i].Name), members[i].ReasoningEffort))
+		}
 		provider := strings.TrimSpace(members[i].Provider)
 		model := strings.TrimSpace(members[i].Model)
 		if provider != "" && model == "" {
 			return nil, fmt.Errorf("member %q: `provider` requires `model`", specs[i].Name)
 		}
 		if model == "" {
+			if effort != "" {
+				specs[i].Selector = &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: effort}}
+			}
 			continue
 		}
 		if t.selectorResolver == nil {
@@ -569,6 +584,9 @@ func (t *TeamTool) resolveMemberSelectors(members []TeamMemberArg) ([]MemberSpec
 		}
 		if specs[i].AgentType != "" && resolved.ProviderBearing {
 			return nil, fmt.Errorf("member %q: a named specialist does not accept a provider-bearing selector", specs[i].Name)
+		}
+		if effort != "" {
+			resolved.Target.ReasoningEffort = effort
 		}
 		specs[i].Selector = &resolved
 	}

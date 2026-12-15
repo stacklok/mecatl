@@ -58,6 +58,7 @@ Shell.
 |`agent`|Use a [named specialist definition](/features/agent-behavior/named-agents.md).|
 |`provider`|Select an exact provider together with `model`, or use `model-router` with an exact discovered category. Omit it to preserve inherited/operator routing.|
 |`model`|Use a literal model on the inherited provider or a configured alias. A provider-aware alias carries its pair.|
+|`reasoning_effort`|Set reasoning effort (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`) standalone or with `model`, `agent`, `mode: "read-write"`, `fork`, or `resume`. Omit by default to keep inherited, alias, or routed effort.|
 |`max_turns`, `max_tool_calls`|Tighten the configured limits.|
 |`max_run_tokens`|Tighten the child's cumulative token limit. Values below 25,000 are raised to that floor.|
 |`timeout_ms`|Set a wall-clock deadline.|
@@ -100,7 +101,7 @@ transcript persists and can be resumed later. To cancel it sooner, use the gRPC
 ## Parallel
 
 `Parallel` runs up to 16 self-contained branches, with eight active by default.
-Each branch has a writable isolated workspace and cannot communicate with other branches. One optional provider/model selector applies to all branches; the judge stays on the parent model.
+Each branch has a writable isolated workspace and cannot communicate with other branches. One optional `provider`/`model` selector and optional `reasoning_effort` apply to all branches; the judge stays on the parent model and effort.
 
 Use Parallel for competing approaches or isolated implementation branches. For
 independent read-only research, use concurrent Subagent calls. For workers that
@@ -125,7 +126,7 @@ Each branch result includes a branch ID for `InspectSubagent`.
 more than an independent Subagent or Parallel call, so use it only when ongoing
 coordination matters.
 
-Each member has a `name`, `role`, optional `mutating` flag, and optional provider/model selector. The first member is the lead: describe the final report it must produce. Other members should record findings and notify the lead. A named specialist accepts a model-only override, not a provider-bearing selector.
+Each member has a `name`, `role`, optional `mutating` flag, optional `provider`/`model` selector, and optional `reasoning_effort`. The first member is the lead: describe the final report it must produce. Other members should record findings and notify the lead. A named specialist accepts a model-only override, not a provider-bearing selector.
 
 Members are read-only by default. A mutating member gets a private writable copy
 of the workspace. Team workspaces are never merged or preserved, so the durable
