@@ -662,7 +662,9 @@ type Config struct {
 	// The host sets it to the one classifier its ACP surface also uses, so both
 	// surfaces reject the same entries (stdio, sse, malformed names) the same way.
 	// Nil means the deployment has no classifier and refuses every non-empty
-	// client MCP list with ErrClientMCPUnsupported; no factory is called.
+	// client MCP list with ErrClientMCPUnsupported; no factory is called, and the
+	// deployment does not advertise mcp_servers_on_create. A classifier that
+	// returns a nil spec is refused rather than trusted.
 	ClientMCPPartition func([]mcpapi.ClientServer) ([]MCPServerSpec, error)
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
@@ -3705,12 +3707,14 @@ func (s *Service) CompatibilityInfo(ctx context.Context) *mecatlv1.GetCompatibil
 }
 
 // featureScope projects the deployment policy the feature registry filters on.
-// It reads the SAME Config value the enforcement seam reads, which is what keeps
-// the advertisement and the refusal from disagreeing.
+// It reads the SAME Config values the enforcement seam reads, which is what keeps
+// the advertisement and the refusal from disagreeing: client MCP is advertised
+// only when the deployment permits it AND wires a classifier, since without one
+// ClientMCPFromWire refuses every non-empty list.
 func (s *Service) featureScope() FeatureScope {
 	return FeatureScope{
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
-		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
+		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate && s.cfg.ClientMCPPartition != nil,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
 		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 		SessionModelSwitch:       s.cfg.SessionEngine != nil,
@@ -3801,6 +3805,11 @@ func (s *Service) ClientMCPFromWire(servers []mcpapi.ClientServer) (ClientMCPGra
 	specs, err := s.cfg.ClientMCPPartition(servers)
 	if err != nil {
 		return ClientMCPGrant{}, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+	}
+	// A nil spec is a fault in the host's classifier, not in the request. Refuse it
+	// here so no later read of a spec's name can panic, whatever the host wired.
+	if slices.Contains(specs, MCPServerSpec(nil)) {
+		return ClientMCPGrant{}, errors.New("server: the client MCP classifier returned a nil spec")
 	}
 	if !s.cfg.ClientMCPOnCreate {
 		return ClientMCPGrant{}, fmt.Errorf("%w: this API surface is reachable over TCP; client-provided MCP servers require a UNIX-socket listener with HTTP disabled", ErrClientMCPUnsupported)

@@ -3,11 +3,16 @@ package server_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -64,19 +69,57 @@ func partitionService(t *testing.T, partition func([]mcpapi.ClientServer) ([]ser
 }
 
 // With no ClientMCPPartition the deployment has no classifier, so the feature is
-// closed: a non-empty list is refused as unsupported and no factory runs. An empty
-// list stays a no-op.
-func TestClientMCPFromWire_NilPartitionRefusesAndCallsNoFactory(t *testing.T) {
+// closed on the wire: a create request that carries MCP servers is refused as
+// unsupported before any factory runs, and mcp_servers_on_create is not advertised
+// even though the deployment permits client MCP. A request without MCP servers
+// still creates a session.
+func TestClientMCPFromWire_NilPartitionRefusesOnTheWireAndIsNotAdvertised(t *testing.T) {
 	var calls atomic.Int32
 	svc := partitionService(t, nil, nil, &calls)
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
 
-	_, err := svc.ClientMCPFromWire([]mcpapi.ClientServer{{Name: "notes", URL: "https://notes.example/mcp"}})
-	if !errors.Is(err, server.ErrClientMCPUnsupported) {
-		t.Fatalf("ClientMCPFromWire without a partition hook = %v, want ErrClientMCPUnsupported", err)
+	_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
+		McpServers: []*mecatlv1.McpServerSpec{protoMCPEntry()},
+	})
+	if got := status.Code(err); got != codes.Unimplemented {
+		t.Fatalf("CreateSession with client MCP and no partition hook = %v (%v), want Unimplemented", got, err)
 	}
-	grant, err := svc.ClientMCPFromWire(nil)
-	if err != nil || !grant.IsEmpty() {
-		t.Fatalf("ClientMCPFromWire(nil) = %+v, %v, want an empty grant and no error", grant, err)
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("session engine factory ran %d time(s) for a refused request, want 0", got)
+	}
+
+	info, err := client.GetCompatibilityInfo(context.Background(), &mecatlv1.GetCompatibilityInfoRequest{})
+	if err != nil {
+		t.Fatalf("GetCompatibilityInfo: %v", err)
+	}
+	if slices.Contains(info.GetFeatures(), server.FeatureMCPServersOnCreate) {
+		t.Fatalf("features advertise %q although no classifier is wired: %v", server.FeatureMCPServersOnCreate, info.GetFeatures())
+	}
+
+	if _, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{}); err != nil {
+		t.Fatalf("CreateSession without client MCP: %v", err)
+	}
+}
+
+// A classifier that returns a nil spec is a host fault. The server refuses the
+// request instead of panicking on the spec's name, and calls no factory.
+func TestClientMCPFromWire_NilSpecFromTheClassifierIsRefusedWithoutPanic(t *testing.T) {
+	var calls atomic.Int32
+	partition := func([]mcpapi.ClientServer) ([]server.MCPServerSpec, error) {
+		return []server.MCPServerSpec{namedSpec("a"), nil}, nil
+	}
+	svc := partitionService(t, partition, []string{"a"}, &calls)
+
+	grant, err := svc.ClientMCPFromWire([]mcpapi.ClientServer{
+		{Name: "a", URL: "https://a.example/mcp"},
+		{Name: "b", URL: "https://b.example/mcp"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "nil spec") {
+		t.Fatalf("ClientMCPFromWire with a nil spec = %v, want a nil-spec refusal", err)
+	}
+	if !grant.IsEmpty() {
+		t.Fatalf("grant = %+v, want empty", grant)
 	}
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("session engine factory ran %d time(s), want 0", got)
