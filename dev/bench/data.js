@@ -465044,6 +465044,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797350860133,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a49308b150fe9eb3bee391246e950d760f897cf2",
+          "message": "test: take the MCP server spec type in the two tests added with #3218 (#3283)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T17:44:24+01:00",
+          "tree_id": "4d51ea211315572a58bc1bb5bb9d8a009e60516f",
+          "url": "https://github.com/stacklok/mecatl/commit/a49308b150fe9eb3bee391246e950d760f897cf2"
+        },
+        "date": 1797353811517,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -670026,6 +670060,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797353803998,
+  "lastUpdate": 1797353812410,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
