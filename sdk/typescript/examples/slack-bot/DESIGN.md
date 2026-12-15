@@ -20,12 +20,12 @@ hand-rolled message editing — is the core design choice.
 
 **Session-state mapping** (Slack agent-session status ↔ mecatl session state):
 
-| Slack | mecatl |
-|---|---|
-| `active` | idle (ready for next prompt) |
-| `processing` | running |
-| `suspended` | awaiting / `PendingAsk` |
-| `closed` | completed / cancelled / failed (terminal) |
+| Slack        | mecatl                                    |
+| ------------ | ----------------------------------------- |
+| `active`     | idle (ready for next prompt)              |
+| `processing` | running                                   |
+| `suspended`  | awaiting / `PendingAsk`                   |
+| `closed`     | completed / cancelled / failed (terminal) |
 
 - **One mecatl session per Slack thread.** A new top-level DM or channel
   `@mention` starts a fresh session; replies in that thread continue it.
@@ -68,23 +68,23 @@ hand-rolled message editing — is the core design choice.
 The section above ("The plan") conflates two Slack features that turned out
 to be **separate and mutually exclusive**, discovered only by live testing
 against a real workspace (no amount of reading the docs surfaced this — the
-docs for each feature read as if it's *the* way to build an AI app):
+docs for each feature read as if it's _the_ way to build an AI app):
 
-| | Classic "Assistant" experience | Agent Sessions API (`agent_view`) |
-|---|---|---|
-| Manifest feature | `features.assistant_view` (or none — bolt-js's docs/tutorials assume this by default) | `features.agent_view` — what "Agents & AI Apps" in App Settings actually writes |
-| Trigger event | `assistant_thread_started` / `assistant_thread_context_changed` | `app_home_opened` (with `tab: "messages"`) |
-| Status API | `assistant.threads.setStatus` (wrapped by bolt-js's `Assistant` class) | `agents.sessions.setStatus` (raw REST method, **not wrapped by bolt-js 5.0.0 at all**) |
-| bolt-js support | `Assistant` class | none |
-| Deprecation | Sunsets Feb 2027 | The replacement |
+|                  | Classic "Assistant" experience                                                        | Agent Sessions API (`agent_view`)                                                      |
+| ---------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Manifest feature | `features.assistant_view` (or none — bolt-js's docs/tutorials assume this by default) | `features.agent_view` — what "Agents & AI Apps" in App Settings actually writes        |
+| Trigger event    | `assistant_thread_started` / `assistant_thread_context_changed`                       | `app_home_opened` (with `tab: "messages"`)                                             |
+| Status API       | `assistant.threads.setStatus` (wrapped by bolt-js's `Assistant` class)                | `agents.sessions.setStatus` (raw REST method, **not wrapped by bolt-js 5.0.0 at all**) |
+| bolt-js support  | `Assistant` class                                                                     | none                                                                                   |
+| Deprecation      | Sunsets Feb 2027                                                                      | The replacement                                                                        |
 
 Every reference — Slack's own tutorials, the `bolt-js-assistant-template`
 sample, most blog posts as of this writing — describes the classic
 Assistant experience. This app is configured for `agent_view` (confirmed by
 Slack's own App Manifest editor, which shows a validator warning:
-*"Agent View should not use `assistant_thread_started` bot event
-subscription"* / *"Agent View should use `app_home_opened` bot event
-subscription"*). The original v1 implementation used bolt-js's `Assistant`
+_"Agent View should not use `assistant_thread_started` bot event
+subscription"_ / _"Agent View should use `app_home_opened` bot event
+subscription"_). The original v1 implementation used bolt-js's `Assistant`
 class and silently never worked — `assistant_thread_started` was never
 going to fire for this app, full stop. See `README.md` step 7 for the
 correct events to subscribe to instead.
