@@ -1696,11 +1696,6 @@ func mustEmbedded(t *testing.T, uri, mime, text string, blob []byte, audience []
 	return c
 }
 
-// badUTF8 is the orphaned-lead-byte sequence from issue #402 (an em dash's E2
-// lead byte retained while its continuation bytes are lost) — a value protobuf
-// string fields reject at marshal time.
-const badUTF8 = "\xe2M-^@M-^T"
-
 // TestToProtoNeverFailsMarshalOnInvalidUTF8 is the READABLE half of the
 // protobuf-projection backstop oracle (issue #402): NO domain string, however
 // malformed, may make proto marshaling fail. It builds one event of every

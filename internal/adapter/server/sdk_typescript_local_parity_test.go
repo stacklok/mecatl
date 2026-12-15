@@ -226,31 +226,6 @@ func sdkTypescriptLocalParityPaths(t *testing.T) localParityPaths {
 	}
 }
 
-func assertParitySets(t *testing.T, label string, left, right map[string]struct{}) {
-	t.Helper()
-	missing := setDifference(left, right)
-	extra := setDifference(right, left)
-	if len(missing) != 0 || len(extra) != 0 {
-		t.Fatalf("%s drift: missing=%v extra=%v", label, missing, extra)
-	}
-}
-
-func sourceCaptureSet(t *testing.T, source string, pattern *regexp.Regexp, label string) map[string]struct{} {
-	t.Helper()
-	matches := pattern.FindAllStringSubmatch(source, -1)
-	if len(matches) == 0 {
-		t.Fatalf("locate %s", label)
-	}
-	values := make(map[string]struct{}, len(matches))
-	for _, match := range matches {
-		if _, duplicate := values[match[1]]; duplicate {
-			t.Fatalf("duplicate %s value %q", label, match[1])
-		}
-		values[match[1]] = struct{}{}
-	}
-	return values
-}
-
 func typescriptInterfaceFields(t *testing.T, source, name string) map[string]struct{} {
 	t.Helper()
 	body := sourceBetween(t, source, "interface "+name+" {", "\n}")

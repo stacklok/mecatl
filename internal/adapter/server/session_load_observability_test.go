@@ -167,13 +167,6 @@ func TestSessionLoadObservability_Scenario1_BoundedWarningAndMetric(t *testing.T
 	})
 }
 
-type loadFailingStore struct{ err error }
-
-func (loadFailingStore) Save(context.Context, *session.Session) error { return nil }
-func (s loadFailingStore) Load(context.Context, session.SessionID) (*session.Session, error) {
-	return nil, s.err
-}
-
 func newLoadObservabilityService(t *testing.T, store port.SessionStore, diag port.Diagnostics, metric func(port.SessionLoadFailureClass)) *server.Service {
 	t.Helper()
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Store: store})

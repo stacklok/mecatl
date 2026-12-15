@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -295,15 +294,6 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 		t.Fatalf("load created session %q: %v", f.session.ID, loadErr)
 	}
 	return f
-}
-
-func toolNames(tools []tool.Tool) []string {
-	names := make([]string, 0, len(tools))
-	for _, registered := range tools {
-		names = append(names, registered.Spec().Name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 func (f *multiUpstreamFixture) start() WorkspaceEnrollmentProjection {

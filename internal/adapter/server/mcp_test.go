@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -407,23 +406,6 @@ func TestGRPCMcpNilProvider(t *testing.T) {
 	if err != nil || len(src.GetSources()) != 5 {
 		t.Fatalf("nil-provider sources = %d, err %v", len(src.GetSources()), err)
 	}
-}
-
-// httpGet issues a GET against srv and returns the status code and decoded body
-// into v (v may be nil to skip decoding).
-func httpGet(t *testing.T, srv *httptest.Server, path string, v any) int {
-	t.Helper()
-	resp, err := srv.Client().Get(srv.URL + path)
-	if err != nil {
-		t.Fatalf("GET %s: %v", path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if v != nil && resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
-			t.Fatalf("decode %s: %v", path, err)
-		}
-	}
-	return resp.StatusCode
 }
 
 // TestHTTPMcpEndpoints exercises the HTTP mirror for the read and groups paths,

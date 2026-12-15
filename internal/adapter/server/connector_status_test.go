@@ -20,14 +20,6 @@ import (
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-type connectorInspectorSpy struct {
-	calls   int
-	id      session.SessionID
-	binding session.ExternalBinding
-	result  brokercontract.ConnectorInventory
-	err     error
-}
-
 type blockingConnectorInspector struct {
 	connectorInspectorSpy
 	entered chan struct{}
@@ -38,13 +30,6 @@ func (s *blockingConnectorInspector) InspectConnectors(ctx context.Context, id s
 	close(s.entered)
 	<-s.release
 	return s.connectorInspectorSpy.InspectConnectors(ctx, id, binding)
-}
-
-func (s *connectorInspectorSpy) InspectConnectors(_ context.Context, id session.SessionID, binding session.ExternalBinding) (brokercontract.ConnectorInventory, error) {
-	s.calls++
-	s.id = id
-	s.binding = binding
-	return s.result, s.err
 }
 
 func connectorOwner() *session.Principal {
