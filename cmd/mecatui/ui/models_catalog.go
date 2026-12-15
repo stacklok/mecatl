@@ -19,6 +19,49 @@ type modelCatalog struct {
 	configProvenanceProviderIDs map[string]bool
 	active                      client.ModelSelection
 	globalDefault               client.ModelSelection
+	// workspaceDefault / workspaceDefaultSet mirror the per-workspace entry of the
+	// state file: seeded from Deps at launch, then kept current by
+	// pinWorkspaceToServerDefault so the provenance line follows a reset.
+	workspaceDefault    client.ModelSelection
+	workspaceDefaultSet bool
+}
+
+// pinWorkspaceToServerDefault records that this workspace now explicitly follows
+// the server default. SelectionStore.Save stores that as an explicit empty
+// workspace entry whether or not a global default exists, so a later global
+// default never silently takes over this workspace.
+func (m *Model) pinWorkspaceToServerDefault() {
+	m.modelCatalog.workspaceDefault = client.ModelSelection{}
+	m.modelCatalog.workspaceDefaultSet = true
+}
+
+// serverReportedOverrides reports the live session's authoritative stored
+// overrides when the server advertises session_model_reset and has reported a
+// resolved model. Clients prefer this over local flags so plan/CLI effort and
+// resumed sessions never drift from server state.
+func (m Model) serverReportedOverrides() (client.ModelSelection, bool) {
+	if !m.caps.SessionModelReset || m.resolvedSessionModel.ProviderID == "" {
+		return client.ModelSelection{}, false
+	}
+	return client.ModelSelection{
+		ProviderID:      m.resolvedSessionModel.OverrideProviderID,
+		ModelID:         m.resolvedSessionModel.OverrideModelID,
+		ReasoningEffort: m.resolvedSessionModel.OverrideReasoningEffort,
+	}, true
+}
+
+// pickerModelCatalog returns the modelCatalog snapshot shown in /models. For an
+// adopted/resumed session on a server advertising session_model_reset, its
+// active marker reflects the live session's authoritative model overrides rather
+// than the workspace's launch-time pick.
+func (m Model) pickerModelCatalog() modelCatalog {
+	cat := m.modelCatalog
+	if m.sessionSelectionAdopted {
+		if overrides, ok := m.serverReportedOverrides(); ok {
+			cat.active = overrides
+		}
+	}
+	return cat
 }
 
 // reduceModelCatalog records a successful catalog response and reconciles the
@@ -75,7 +118,7 @@ func (m Model) applyModelsCatalog(msg client.ModelsMsg) (tea.Model, tea.Cmd, boo
 	}
 	m = m.reduceModelCatalog(msg)
 	if surface, ok := m.modal.(*modelsState); ok {
-		surface.catalog = m.modelCatalog
+		surface.catalog = m.pickerModelCatalog()
 		surface.provenance = m.modelProvenanceLine()
 	}
 	m.refreshOpenEffort()
@@ -109,6 +152,11 @@ func (m Model) reconcileSelection() Model {
 	if m.modelCatalog.active.IsZero() {
 		return m
 	}
+	// An effort-only pick (no provider or model) names nothing the catalog can
+	// lack: it rides the server default model, so a listing must not clear it.
+	if m.modelCatalog.active.ProviderID == "" && m.modelCatalog.active.ModelID == "" {
+		return m
+	}
 	providerAvailable := false
 	for _, mi := range m.modelCatalog.models {
 		if m.modelCatalog.active.Matches(mi) {
@@ -127,6 +175,7 @@ func (m Model) reconcileSelection() Model {
 	}
 	m.modelCatalog.active = client.ModelSelection{}
 	m.createModelSelection = client.ModelSelection{}
+	m.liveSessionKeepsClearedPick = m.sessionID != ""
 	notice := "saved model " + terminaltext.Sanitize(gone) +
 		" is no longer available (provider key removed?) — using the server default"
 	if id := m.resolvedSessionModel.ModelID; id != "" {
@@ -169,6 +218,8 @@ func (m Model) modelProvenanceLine() string {
 	return line
 }
 
+const serverDefaultLabel = "server default"
+
 // modelProvenance returns the best-effort provenance word for an effective model.
 func (m Model) modelProvenance(eff client.ModelSelection) string {
 	switch {
@@ -176,14 +227,16 @@ func (m Model) modelProvenance(eff client.ModelSelection) string {
 		return "picked this session"
 	case m.deps.Model != "" && m.deps.Model == eff.ModelID:
 		return "--model flag"
-	case m.deps.WorkspaceDefaultSet && m.deps.WorkspaceDefault == eff:
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault == eff:
 		return "workspace default"
+	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault.IsZero():
+		return serverDefaultLabel
 	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault == eff:
 		return "global default"
 	case statusAutoSelected(m.modelCatalog.statuses, eff.ProviderID):
 		return "auto-selected"
 	default:
-		return "server default"
+		return serverDefaultLabel
 	}
 }
 

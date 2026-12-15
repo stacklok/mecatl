@@ -273,6 +273,7 @@ describe("session lifecycle", () => {
       sessionId: "session",
     });
     await session.setModel({ reasoningEffort: "" });
+    await session.setModel({ modelId: "" });
     expect(requests).toEqual([
       {
         modelId: "big-model",
@@ -281,7 +282,66 @@ describe("session lifecycle", () => {
         sessionId: "session",
       },
       { modelId: undefined, providerId: undefined, reasoningEffort: "", sessionId: "session" },
+      { modelId: "", providerId: undefined, reasoningEffort: undefined, sessionId: "session" },
     ]);
+    await client.close();
+  });
+
+  it("fork forwards resetModel and resetReasoningEffort", async () => {
+    const forks: Array<{
+      resetModel: boolean;
+      resetReasoningEffort: boolean;
+      sourceSessionId: string;
+    }> = [];
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        forkSession: (request) => {
+          forks.push({
+            resetModel: request.resetModel,
+            resetReasoningEffort: request.resetReasoningEffort,
+            sourceSessionId: request.sourceSessionId,
+          });
+          return { sessionId: "forked-session" };
+        },
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: ["server_info", "session_model_reset"],
+        }),
+      });
+    });
+    const client = connect({ transport });
+    const forked = await client.sessions.fork("source-session", {
+      resetModel: true,
+      resetReasoningEffort: true,
+    });
+    expect(forked.id).toBe("forked-session");
+    expect(forks).toEqual([
+      {
+        resetModel: true,
+        resetReasoningEffort: true,
+        sourceSessionId: "source-session",
+      },
+    ]);
+    await client.close();
+  });
+
+  it("fork rejects reset options when session_model_reset is absent", async () => {
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        forkSession: () => {
+          throw new Error("forkSession must not be called without session_model_reset");
+        },
+        getCompatibilityInfo: () => ({ apiMajor: 2, capabilities: {}, features: ["server_info"] }),
+      });
+    });
+    const client = connect({ transport });
+    await expect(
+      client.sessions.fork("source-session", { resetModel: true }),
+    ).rejects.toBeInstanceOf(UnsupportedFeatureError);
+    await expect(
+      client.sessions.fork("source-session", { resetReasoningEffort: true }),
+    ).rejects.toMatchObject({ feature: ServerFeature.SessionModelReset });
     await client.close();
   });
 

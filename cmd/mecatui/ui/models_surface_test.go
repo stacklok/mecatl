@@ -276,9 +276,9 @@ func TestModelsBoundedItemsExposeCurrentAndDefaultStatusCells(t *testing.T) {
 		active:        client.ModelSelection{ProviderID: "p", ModelID: "current"},
 		globalDefault: client.ModelSelection{ProviderID: "p", ModelID: "default"},
 	}
-	items := modelsBoundedItems(catalog, models)
+	items := modelsBoundedItems(catalog, models, false)
 	catalog.active, catalog.globalDefault = client.ModelSelection{ProviderID: "p", ModelID: "both"}, client.ModelSelection{ProviderID: "p", ModelID: "both"}
-	items = append(items, modelsBoundedItems(catalog, models[3:])...)
+	items = append(items, modelsBoundedItems(catalog, models[3:], false)...)
 	want := [][2]string{{}, {"●", ""}, {"", "★"}, {}, {"●", "★"}}
 	for i := range items {
 		if items[i].StatusCells != want[i] {
@@ -329,7 +329,7 @@ func TestModelsSurfaceRefreshPreservesStableCursorAndTopAnchor(t *testing.T) {
 	s := modelsSurface(t, m)
 	_, _ = s.Render(40, 15)
 
-	s.list.SetCursor(5)
+	s.list.SetCursor(6)
 	s.list.Scroll(bounded.LineDown)
 	beforeTop := s.list.View().Rows[0]
 	if s.list.CursorID() != aggregateScopedID("provider", "model-5") || beforeTop.ID == "" {

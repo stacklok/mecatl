@@ -55,6 +55,24 @@ export interface SessionResolvedModel {
    * `model_effort_levels` feature never report it.
    */
   readonly requestedReasoningEffort?: string;
+  /**
+   * The session's explicit stored provider override; absent when inheriting the
+   * server's configured default provider or for agent-bound sessions. Reported
+   * under `session_model_reset`.
+   */
+  readonly overrideProviderId?: string;
+  /**
+   * The session's explicit stored model override; absent when inheriting the
+   * server's configured default model or for agent-bound sessions. Reported
+   * under `session_model_reset`.
+   */
+  readonly overrideModelId?: string;
+  /**
+   * The session's explicit stored reasoning-effort override (`"auto"` or a tier);
+   * absent when effort is inherited from server, alias, or slot configuration or
+   * for agent-bound sessions. Reported under `session_model_reset`.
+   */
+  readonly overrideReasoningEffort?: string;
 }
 
 /** Media input support for the provider and model bound to a session. @public */
@@ -442,6 +460,15 @@ export function projectSessionSnapshot(
             ...(value.resolvedModel.requestedReasoningEffort === ""
               ? {}
               : { requestedReasoningEffort: value.resolvedModel.requestedReasoningEffort }),
+            ...(value.resolvedModel.overrideProviderId === ""
+              ? {}
+              : { overrideProviderId: value.resolvedModel.overrideProviderId }),
+            ...(value.resolvedModel.overrideModelId === ""
+              ? {}
+              : { overrideModelId: value.resolvedModel.overrideModelId }),
+            ...(value.resolvedModel.overrideReasoningEffort === ""
+              ? {}
+              : { overrideReasoningEffort: value.resolvedModel.overrideReasoningEffort }),
           },
         }),
     ...(value.sessionCapabilities === undefined

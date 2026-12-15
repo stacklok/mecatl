@@ -8,14 +8,14 @@
    ┃                                                                                            ┃
    ┃  Switching models is expensive as it clears caches.                                        ┃
    ┃                                                                                            ┃
-   ┃  ▶●  openai · GPT-5  image input reason 200K                                               ┃
-   ┃      openai · GPT-5 mini  reason 128K                                                      ┃
-   ┃      openai · text-embed                                                                   ┃
+   ┃  ▶   Server default  (use server/alias config)                                             ┃
+   ┃   ●  openai · GPT-5  image input reason 200K                                               ┃
+   ┃  ↓ 3 items                                                                                 ┃
    ┃                                                                                            ┃
    ┃  toolhive: credential lists no models — ask your platform admin or re-run `thv llm setup`  ┃
    ┃                                                                                            ┃
-   ┃  [enter Use model] [esc Close]                                                             ┃
-   ┃  type to filter · ↑/↓/pgup move · ctrl+g set global default                                ┃
+   ┃  [enter Reset] [esc Close]                                                                 ┃
+   ┃  type to filter · ↑/↓/pgup move · ctrl+g set/clear global default                          ┃
    ┃  ● current  ★ global default                                                               ┃
    ┃  reason = emits reasoning · set its effort tier with /effort                               ┃
    ┃                                                                                            ┃

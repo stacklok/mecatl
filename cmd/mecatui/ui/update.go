@@ -762,17 +762,32 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		// A /models pick sends no effort, so the server keeps the session's current one.
-		// The selection that seeds the next session and the saved workspace pick keep it
-		// too, or a later session in this workspace would silently drop back to the default.
+		// An ordinary /models pick sends no effort, so the server keeps the session's
+		// current explicit effort override. Under session_model_reset, read the
+		// server's exact OverrideReasoningEffort directly so inherited plan-slot or
+		// CLI effort is never leaked into models.yaml while a resumed session's real
+		// override (including "auto") is preserved verbatim. Older servers fall back
+		// to RequestedReasoningEffort / local auto tracking. Never overwrite an
+		// explicit /effort clear or a model-default reset.
 		sel := msg.sel
-		if sel.ReasoningEffort == "" {
-			sel.ReasoningEffort = keptReasoningEffort(m.resolvedSessionModel, msg.snapshot.ResolvedModel)
+		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
+			if m.caps.SessionModelReset {
+				sel.ReasoningEffort = msg.snapshot.ResolvedModel.OverrideReasoningEffort
+			} else if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
+				sel.ReasoningEffort = snapEffort
+			} else if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
+				sel.ReasoningEffort = effortAuto
+			}
 		}
 		m.resolvedEpoch++
 		m.modelCatalog.active = sel
 		m.createModelSelection = sel
 		m.pickedThisSession = sel
+		m.keepAdoptedModelAcrossSelectionClear()
+		m.sessionSelectionAdopted = false
+		if msg.resetModel || sel.IsZero() {
+			m.pinWorkspaceToServerDefault()
+		}
 		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
 			// Applied verbatim, not merged: an effort switch keeps the model and
@@ -788,7 +803,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		if msg.fallback != nil && client.IsAgentBoundRefusal(msg.err) {
+		if msg.fallback != nil && (client.IsAgentBoundRefusal(msg.err) || client.IsProviderChangeRefusal(msg.err)) {
 			m.statusMsg = ""
 			return msg.fallback(m)
 		}
@@ -975,6 +990,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = mm.(Model)
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
+		m.liveSessionKeepsClearedPick = false
 		notice := "saved model " + terminaltext.Sanitize(modelSelLabel(msg.rejected)) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"
@@ -1214,15 +1230,6 @@ func withSessionCapabilities(current, session client.Capabilities) client.Capabi
 	current.Execution = session.Execution
 	current.SessionMediaPresent = true
 	return current
-}
-
-// keptReasoningEffort is the effort requested for the session after a switch that
-// sent none: the one in the server's snapshot, else the one the session had.
-func keptReasoningEffort(before, after client.ResolvedModel) string {
-	if after.RequestedReasoningEffort != "" {
-		return after.RequestedReasoningEffort
-	}
-	return before.RequestedReasoningEffort
 }
 
 // zeroCapabilities treats an empty execution list like the zero value.
@@ -2646,6 +2653,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		m = mm.(Model)
 		if surface, ok := m.modal.(*modelsState); ok {
 			surface.catalog.globalDefault = m.modelCatalog.globalDefault
+			surface.provenance = m.modelProvenanceLine()
 		}
 		return m, cmd, true, false
 	default:

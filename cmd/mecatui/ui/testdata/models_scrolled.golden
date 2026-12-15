@@ -8,14 +8,14 @@
 ┃                                                                                                  ┃
 ┃  Switching models is expensive as it clears caches.                                              ┃
 ┃                                                                                                  ┃
-┃  ↑ 27 items                                                                                      ┃
+┃  ↑ 28 items                                                                                      ┃
 ┃      prov · model-027                                                                            ┃
 ┃      prov · model-028                                                                            ┃
 ┃  ▶   prov · wrapped model label wrapped model label wrapped model label wrapped model label wra  ┃
 ┃      pped model label wrapped model label wrapped model label wrapped model label                ┃
 ┃                                                                                                  ┃
 ┃  [enter Use model] [esc Close]                                                                   ┃
-┃  type to filter · ↑/↓/pgup move · ctrl+g set global default                                      ┃
+┃  type to filter · ↑/↓/pgup move · ctrl+g set/clear global default                                ┃
 ┃  ● current  ★ global default                                                                     ┃
 ┃  reason = emits reasoning · set its effort tier with /effort                                     ┃
 ┃                                                                                                  ┃

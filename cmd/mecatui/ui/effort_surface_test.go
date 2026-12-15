@@ -68,13 +68,13 @@ func TestEffortSurfacePreferredCardStaysStableWhileNavigating(t *testing.T) {
 				if warning && !strings.Contains(out, effortWarning) {
 					t.Fatalf("warning did not fit readable width:\n%s", out)
 				}
-				for _, hint := range []string{"Reasoning effort", "move", "page", "first/last", "current  ·  auto = provider default"} {
+				for _, hint := range []string{"Reasoning effort", "move", "page", "first/last", "current  ·  default = server/alias  ·  auto = provider default"} {
 					if !strings.Contains(out, hint) {
 						t.Fatalf("title/footer missing %q:\n%s", hint, out)
 					}
 				}
-				if offer.rows == 1 && (s.list.Height() != 1 || strings.Contains(out, effortRowText(effortAuto))) {
-					t.Fatalf("max must start with the long auto row off-screen: height=%d\n%s", s.list.Height(), out)
+				if offer.rows == 1 && (s.list.Height() != 1 || strings.Contains(out, effortRowText(effortDefault))) {
+					t.Fatalf("max must start with the long default row off-screen: height=%d\n%s", s.list.Height(), out)
 				}
 				if offer.name == "roomy" {
 					if s.list.Height() < len(effortTiers) {
@@ -107,8 +107,8 @@ func TestEffortSurfacePreferredCardStaysStableWhileNavigating(t *testing.T) {
 				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyHome})
 				assertDimensions(tea.KeyPressMsg{Code: tea.KeyHome})
 				out = checkEffortBodyFits(t, m)
-				if offer.rows == 1 && !strings.Contains(out, effortRowText(effortAuto)) {
-					t.Fatalf("auto row was clipped after becoming visible:\n%s", out)
+				if offer.rows == 1 && !strings.Contains(out, effortRowText(effortDefault)) {
+					t.Fatalf("default row was clipped after becoming visible:\n%s", out)
 				}
 				for range 2 {
 					m = applyAll(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
@@ -249,8 +249,8 @@ func TestEffortSurfaceMeasuredGeometry(t *testing.T) {
 				}
 				m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
 				out = checkEffortBodyFits(t, m)
-				if s.list.CursorID() != "auto" || !strings.Contains(out, "▶  a") {
-					t.Fatal("keyboard did not reveal auto")
+				if s.list.CursorID() != effortDefault || !strings.Contains(out, "▶  d") {
+					t.Fatal("keyboard did not reveal default")
 				}
 			})
 		}
@@ -260,7 +260,14 @@ func TestEffortSurfaceMeasuredGeometry(t *testing.T) {
 func TestEffortSurfaceExactlyOneRow(t *testing.T) {
 	for _, tier := range []string{"auto", "medium", "max"} {
 		t.Run(tier, func(t *testing.T) {
-			m, s := openedEffort(t, echoedEffort(tier), false)
+			m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
+			m.resolvedSessionModel.ReasoningEffort = echoedEffort(tier)
+			if tier == effortAuto {
+				m.createModelSelection.ReasoningEffort = effortAuto
+			}
+			mm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyF7})
+			m = mm.(Model)
+			s := m.modal.(*effortState)
 			m = offerCardBody(m, 100, 5) // title + three footer rows + exactly one tier
 			out := checkEffortBodyFits(t, m)
 			if s.compact || s.list.Height() != 1 || !strings.Contains(out, "▶● "+tier) || !strings.Contains(out, "more") {
@@ -271,11 +278,11 @@ func TestEffortSurfaceExactlyOneRow(t *testing.T) {
 			if tier == "max" {
 				wheel = tea.MouseWheelUp
 			}
-			mm, _ := m.Update(tea.MouseWheelMsg{Button: wheel})
+			mm, _ = m.Update(tea.MouseWheelMsg{Button: wheel})
 			m = mm.(Model)
 			offset := s.list.Offset()
 			out = checkEffortBodyFits(t, m)
-			if s.list.CursorID() != tier || offset == effortCursorFor(effortTiers, echoedEffort(tier)) || s.list.Offset() != offset || strings.Contains(out, "▶") || m.vp.YOffset() != beforeConversation {
+			if s.list.CursorID() != tier || offset == effortCursorFor(effortTiers, tier) || s.list.Offset() != offset || strings.Contains(out, "▶") || m.vp.YOffset() != beforeConversation {
 				t.Fatalf("wheel must move only window and survive Render: cursor=%s offset=%d\n%s", s.list.CursorID(), offset, out)
 			}
 			// Enter may apply the selection outside the manually wheeled window.
@@ -288,7 +295,14 @@ func TestEffortSurfaceExactlyOneRow(t *testing.T) {
 				t.Fatal("selection intent was not drained once")
 			}
 
-			m, s = openedEffort(t, echoedEffort(tier), false)
+			m = newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
+			m.resolvedSessionModel.ReasoningEffort = echoedEffort(tier)
+			if tier == effortAuto {
+				m.createModelSelection.ReasoningEffort = effortAuto
+			}
+			mm, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyF7})
+			m = mm.(Model)
+			s = m.modal.(*effortState)
 			m = offerCardBody(m, 100, 5)
 			_ = checkEffortBodyFits(t, m)
 			mm, _ = m.Update(tea.MouseWheelMsg{Button: wheel})
@@ -314,7 +328,7 @@ func TestEffortSurfaceRemappedNavigationAndWheelIsolation(t *testing.T) {
 			t.Fatalf("captured remap hint missing %q: %s", hint, out)
 		}
 	}
-	for _, step := range []struct{ key, want string }{{"u", "auto"}, {"d", "low"}, {"u", "auto"}, {"n", "medium"}, {"p", "low"}, {"p", "auto"}, {"b", "max"}, {"d", "max"}, {"t", "auto"}} {
+	for _, step := range []struct{ key, want string }{{"u", "default"}, {"d", "auto"}, {"u", "default"}, {"n", "low"}, {"p", "auto"}, {"p", "default"}, {"b", "max"}, {"d", "max"}, {"t", "default"}} {
 		m = pressEffortKey(t, m, navigationTestKey(step.key))
 		out = checkEffortBodyFits(t, m)
 		if s.list.CursorID() != step.want || !strings.Contains(out, "▶") {
@@ -328,7 +342,7 @@ func TestEffortSurfaceRemappedNavigationAndWheelIsolation(t *testing.T) {
 		mm, _ = m.Update(msg)
 		m = mm.(Model)
 		_ = checkEffortBodyFits(t, m)
-		if s.list.CursorID() != "auto" || m.vp.YOffset() != before || m.prompt.Value() != "hidden draft" {
+		if s.list.CursorID() != "default" || m.vp.YOffset() != before || m.prompt.Value() != "hidden draft" {
 			t.Fatal("input leaked or moved selection")
 		}
 		if wheel, ok := msg.(tea.MouseWheelMsg); ok && wheel.Button != tea.MouseWheelDown && s.list.Offset() != offset {
@@ -336,8 +350,8 @@ func TestEffortSurfaceRemappedNavigationAndWheelIsolation(t *testing.T) {
 		}
 	}
 	m = pressEffortKey(t, m, navigationTestKey("u"))
-	if out = checkEffortBodyFits(t, m); !strings.Contains(out, "▶● auto") {
-		t.Fatal("clamped keyboard move must re-reveal auto")
+	if out = checkEffortBodyFits(t, m); !strings.Contains(out, "▶● default") {
+		t.Fatal("clamped keyboard move must re-reveal default")
 	}
 }
 
@@ -368,7 +382,7 @@ func TestEffortSurfaceCapturedInputsAndFreshReopen(t *testing.T) {
 	mm, _ = m.runEffort()
 	m = mm.(Model)
 	out = checkEffortBodyFits(t, m)
-	if m.modal.(*effortState).list.CursorID() != "auto" || strings.Contains(out, "▶●") {
+	if m.modal.(*effortState).list.CursorID() != effortDefault || strings.Contains(out, "▶●") {
 		t.Fatal("unknown current invented a marker")
 	}
 	for _, row := range m.modal.(*effortState).list.View().Rows {
@@ -449,7 +463,7 @@ func TestEffortSurfaceResizeRevealsSelection(t *testing.T) {
 			m = applyAll(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 			out = checkEffortBodyFits(t, m)
 			offset := s.list.Offset()
-			if strings.Contains(out, "▶") || offset != 4 {
+			if strings.Contains(out, "▶") || offset != 5 {
 				t.Fatal("manual wheel did not hide selection")
 			}
 			if again := checkEffortBodyFits(t, m); again != out || s.list.Offset() != offset {
@@ -487,7 +501,7 @@ func TestEffortSurfaceZeroAndCompactInvalidateActivation(t *testing.T) {
 			}
 			m = offerCardBody(m, 100, 20)
 			m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
-			if s.compact || s.list.CursorID() != "auto" {
+			if s.compact || s.list.CursorID() != effortDefault {
 				t.Fatal("restored offer did not enable keyboard")
 			}
 			if offer[0] == 0 || offer[1] == 0 {
@@ -542,7 +556,7 @@ func TestEffortSurfaceSubsetWheelWindowSurvivesRender(t *testing.T) {
 			}
 			m = offerCardBody(m, 32, 20)
 			m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
-			if out := checkEffortBodyFits(t, m); !strings.Contains(out, "▶● auto") {
+			if out := checkEffortBodyFits(t, m); !strings.Contains(out, "▶  default") {
 				t.Fatal("navigation did not reveal after reflow")
 			}
 		})
@@ -550,7 +564,9 @@ func TestEffortSurfaceSubsetWheelWindowSurvivesRender(t *testing.T) {
 }
 
 func TestEffortSurfaceRemappedActivationAndClosePrecedence(t *testing.T) {
-	m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
+	caps := modelsCaps()
+	caps.SessionModelReset = true
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, caps, client.ModelSelection{})
 	m.keys = applyKeyOverrides(m.keys, map[string][]string{"Choose": {"a"}, "Close": {"c"}, "Down": {"c"}})
 	mm, _ := m.runEffort()
 	m = mm.(Model)

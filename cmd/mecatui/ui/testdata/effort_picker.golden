@@ -2,21 +2,21 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-
-                       ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                       ┃                                                   ┃
-                       ┃  Reasoning effort                                 ┃
-                       ┃     auto    (provider default)                    ┃
-                       ┃     low                                           ┃
-                       ┃   ● medium                                        ┃
-                       ┃  ▶  high                                          ┃
-                       ┃     xhigh                                         ┃
-                       ┃     max                                           ┃
-                       ┃  [enter Apply] [esc Close]                        ┃
-                       ┃  ↑/↓ move · pgup/pgdn page · home/end first/last  ┃
-                       ┃  ● current  ·  auto = provider default            ┃
-                       ┃                                                   ┃
-                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+               ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+               ┃                                                                    ┃
+               ┃  Reasoning effort                                                  ┃
+               ┃     default  (inherit server/alias)                                ┃
+               ┃     auto     (pin provider default)                                ┃
+               ┃     low                                                            ┃
+               ┃   ● medium  (server/alias)                                         ┃
+               ┃  ▶  high                                                           ┃
+               ┃     xhigh                                                          ┃
+               ┃     max                                                            ┃
+               ┃  [enter Apply] [esc Close]                                         ┃
+               ┃  ↑/↓ move · pgup/pgdn page · home/end first/last                   ┃
+               ┃  ● current  ·  default = server/alias  ·  auto = provider default  ┃
+               ┃                                                                    ┃
+               ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
 
 

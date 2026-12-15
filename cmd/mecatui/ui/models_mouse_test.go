@@ -72,6 +72,8 @@ func TestModelsMouseUseMatchesKeysAndOffscreenSelection(t *testing.T) {
 					choose = navigationTestKey("a")
 				}
 				m = offerCardBody(m, 80, 15)
+				// Move off Server default onto the first real model (model-00).
+				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyDown})
 				view := stripANSIstr(m.View().Content)
 				if remap && (!strings.Contains(view, "[a Use model]") || !strings.Contains(view, "[c Close]")) {
 					t.Fatal("controls lost configured shortcuts")
@@ -185,6 +187,7 @@ func TestModelsMouseStaleControls(t *testing.T) {
 		for _, change := range []string{"row", "key", "cursor", "filter", "filter-direct", "refresh", "reorder", "remove", "loading", "error", "resize", "prepare", "compact", "replace", "reopen"} {
 			t.Run(fmt.Sprintf("primary=%v/%s", primary, change), func(t *testing.T) {
 				m := modelsMouseModel(t, modelsMouseInventory(3))
+				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyDown}) // select model-00 so reorder/remove changes selected row
 				s := modelsSurface(t, m)
 				_ = m.View()
 				old := modelsMouseControl(t, m, primary).id
@@ -194,7 +197,7 @@ func TestModelsMouseStaleControls(t *testing.T) {
 				case "key":
 					m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyDown})
 				case "cursor":
-					s.list.SetCursor(1)
+					s.list.SetCursor(2)
 				case "filter":
 					m = typeFilter(t, m, "model-01")
 				case "filter-direct":
@@ -253,13 +256,15 @@ func TestModelsMouseGeometryStyleAndIsolation(t *testing.T) {
 					t.Fatal("controls must wrap before budgeting useful body")
 				}
 				backLabel := "[esc Close]"
+				primaryLabel := "[enter Reset]"
 				if filtered {
 					backLabel = "[esc Clear filter]"
+					primaryLabel = "[enter Use model]"
 				}
 				for _, control := range []struct {
 					hit   renderedHitRegion
 					label string
-				}{{primary, "[enter Use model]"}, {back, backLabel}} {
+				}{{primary, primaryLabel}, {back, backLabel}} {
 					assertFrameHitLabel(t, view, *m.metrics, control.hit, control.label)
 					if !strings.Contains(view, m.deps.Theme.Style("viewport").Bold(true).Render(control.label)) {
 						t.Fatal("full label hit/style differs from rendered button")
@@ -271,7 +276,7 @@ func TestModelsMouseGeometryStyleAndIsolation(t *testing.T) {
 						t.Fatal("button gap activated")
 					}
 				}
-				if width == 80 && !strings.Contains(view, m.deps.Theme.Style("muted").Render("type to filter · ↑/↓/pgup move · ctrl+g set global default")) {
+				if width == 80 && !strings.Contains(view, m.deps.Theme.Style("muted").Render("type to filter · ↑/↓/pgup move · ctrl+g set/clear global default")) {
 					t.Fatal("navigation and keyboard-only global default must be separate muted help")
 				}
 				if strings.Contains(stripANSIstr(view), "enter use") || strings.Contains(stripANSIstr(view), "clear filter / close") {
@@ -290,7 +295,7 @@ func TestModelsMouseGeometryStyleAndIsolation(t *testing.T) {
 func TestModelsMouseCompactPreservesBrowsingAndDropsOptionalHelp(t *testing.T) {
 	m := offerCardBody(modelsMouseModel(t, modelsMouseInventory(40)), 80, 12)
 	s := modelsSurface(t, m)
-	s.list.SetCursor(20)
+	s.list.SetCursor(21)
 	view := stripANSIstr(m.View().Content)
 	if s.rowBudget == 0 || strings.Contains(view, "reason =") || !strings.Contains(view, "[enter Use model]") {
 		t.Fatalf("optional help must yield before useful body and controls: budget=%d\n%s", s.rowBudget, view)
@@ -363,13 +368,15 @@ func TestModelsMouseAvailabilityBindingsAndCompact(t *testing.T) {
 				m, _ = clickFrameHit(m, modelsMouseControl(t, m, true), false)
 				m, _ = clickFrameHit(m, modelsMouseControl(t, m, false), true)
 				m, _ = clickFrameHit(m, modelsMouseRow(t, m, modelIdentity(s.filtered[1])), false)
-				if m.modal != s || s.list.CursorID() != modelIdentity(s.filtered[0]) || m.View().MouseMode != tea.MouseModeNone {
+				if m.modal != s || s.list.CursorID() != serverDefaultRowID || m.View().MouseMode != tea.MouseModeNone {
 					t.Fatal("no-mouse pointer input acted")
 				}
 				// No mouse affects pointer routing, not keyboard semantics.
 				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-				if m.modal != nil || m.phase != phaseConnecting {
-					t.Fatal("no-mouse blocked keyboard")
+				// The session already runs the server default on this older server, so
+				// Server default only persists the cleared pick and keeps the conversation.
+				if m.modal != nil || m.phase != phaseIdle || !strings.Contains(stripANSIstr(m.statusMsg), "already on server default") {
+					t.Fatalf("no-mouse blocked keyboard: modal=%v phase=%v status=%q", m.modal != nil, m.phase, m.statusMsg)
 				}
 				return
 			}
@@ -380,7 +387,7 @@ func TestModelsMouseAvailabilityBindingsAndCompact(t *testing.T) {
 			if state == "compact" {
 				m = offerCardBody(m, 80, 20)
 				_ = m.View()
-				if s.rowBudget == 0 || s.list.CursorID() != modelIdentity(s.filtered[0]) {
+				if s.rowBudget == 0 || s.list.CursorID() != serverDefaultRowID {
 					t.Fatal("compact restoration lost selection")
 				}
 			} else {
@@ -469,6 +476,9 @@ func TestModelsMouseUntrustedChromeGeometry(t *testing.T) {
 				m = applyAll(m, client.ModelsMsg{RequestToken: s.requestToken, Models: inventory, Statuses: []client.ProviderStatus{status}})
 			}
 			m = offerCardBody(m, 100, 35)
+			if field != "error" {
+				m = applyAll(m, tea.KeyPressMsg{Code: tea.KeyDown})
+			}
 			view := stripANSIstr(m.View().Content)
 			primary := field != "error"
 			label := "[enter Use model]"

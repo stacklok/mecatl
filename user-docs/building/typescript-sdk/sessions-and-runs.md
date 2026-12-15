@@ -123,7 +123,12 @@ const switched = await session.setModel({ modelId: 'gpt-5-mini', reasoningEffort
 The model must belong to the session's own provider; switching provider needs a
 fork through `client.sessions.fork()`. Check for
 `ServerFeature.SessionModelSwitch` in `client.server.compatibility()` first, and
-fork when the server does not advertise it.
+fork when the server does not advertise it. To reset an explicit override back
+to the server's configured default in place, pass `modelId: ""` (requires both
+`ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`) or
+`reasoningEffort: ""`. If resetting the model would change providers, the server
+rejects the call with error code `model_reset_requires_fork`, so fall back to
+`client.sessions.fork(session.id, { resetModel: true })`.
 
 Request one manual compaction pass with `session.compact()`. It returns `true`
 when the server reduced the model-visible history and `false` when no reduction
@@ -151,8 +156,12 @@ invalidate the source handle. Close or delete the source and successor
 independently according to the application's retention policy.
 
 `clear()` accepts an optional opaque `worktreeSelector`. `fork()` also accepts
-`providerId`, `modelId`, `reasoningEffort`, `title`, and `worktreeSelector`. The
-SDK passes worktree selectors to the server without interpreting them.
+`providerId`, `modelId`, `reasoningEffort`, `resetModel`,
+`resetReasoningEffort`, `title`, and `worktreeSelector`. Passing
+`resetModel: true` or `resetReasoningEffort: true` requires
+`ServerFeature.SessionModelReset`; otherwise the SDK throws
+`UnsupportedFeatureError`. The SDK passes worktree selectors to the server
+without interpreting them.
 
 ## Retry a failed model step
 

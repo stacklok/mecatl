@@ -130,6 +130,15 @@ func (*sessionsLaunchCreator) ForkSession(context.Context, string, string) (stri
 	return "", nil
 }
 
+func (*sessionsLaunchCreator) ForkSessionResetEffort(context.Context, string) (string, error) {
+	return "", nil
+}
+
+func (f *sessionsLaunchCreator) ResetModelWithCarryover(context.Context, string, string, bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	f.createCalls++
+	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("ResetModelWithCarryover must not be called")
+}
+
 func (f *sessionsLaunchCreator) ListSessions(context.Context) ([]client.SessionListItem, error) {
 	return f.rows, nil
 }

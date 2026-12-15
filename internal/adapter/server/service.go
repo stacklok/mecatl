@@ -258,6 +258,14 @@ type ResolvedModel struct {
 	// for Auto (sessionEngine.requestedReasoningEffort). It differs from
 	// ReasoningEffort when the model doesn't accept the level.
 	RequestedReasoningEffort string
+	// OverrideProviderID, OverrideModelID, and OverrideReasoningEffort echo the
+	// session's explicit stored selector overrides (empty when inherited from
+	// server/alias/slot configuration; "auto" when effort is pinned to provider
+	// default). Carried under session_model_reset so clients never have to guess
+	// explicit overrides from resolved or requested effective values.
+	OverrideProviderID      string
+	OverrideModelID         string
+	OverrideReasoningEffort string
 }
 
 // SessionEngineFactory builds a PER-SESSION agent engine over a non-default
@@ -5319,15 +5327,19 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 }
 
 // ModelSwitch is the in-place model and reasoning-effort change SetModel
-// applies. A nil field keeps the session's current value; a non-nil
-// ReasoningEffort that points at "" clears the effort to the unset selector,
-// the same meaning "" has on create.
+// applies. A nil field keeps the session's current value; a non-nil ModelID
+// that points at "" clears the explicit provider/model override back to the
+// server's configured default (which must be on the session's own provider);
+// a non-nil ReasoningEffort that points at "" clears the effort to the unset
+// selector, the same meaning "" has on create.
 type ModelSwitch struct {
 	// ProviderID, when non-nil and non-empty, must name the session's own
 	// provider. It exists so a client that picked a (provider, model) pair fails
-	// clearly instead of changing provider by accident.
+	// clearly instead of changing provider by accident. Cannot be non-empty when
+	// ModelID points at "".
 	ProviderID *string
-	// ModelID is the new model on the session's provider.
+	// ModelID is the new model on the session's provider, or "" to reset to the
+	// server's configured default on the same provider.
 	ModelID *string
 	// ReasoningEffort is the new effort tier, with the create vocabulary.
 	ReasoningEffort *string
@@ -5354,8 +5366,8 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if change.ModelID == nil && change.ReasoningEffort == nil {
 		return nil, fmt.Errorf("%w: model_id or reasoning_effort is required", ErrInvalidArgument)
 	}
-	if change.ModelID != nil && strings.TrimSpace(*change.ModelID) == "" {
-		return nil, fmt.Errorf("%w: model_id must not be empty when present", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID != "" && strings.TrimSpace(*change.ModelID) == "" {
+		return nil, fmt.Errorf("%w: model_id must not be whitespace", ErrInvalidArgument)
 	}
 	if s.cfg.SessionEngine == nil {
 		return nil, fmt.Errorf("%w: this server builds no per-session engines, so a model cannot be switched in place", ErrFailedPrecondition)
@@ -5426,7 +5438,7 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if next == prior {
 		return sess, nil
 	}
-	if change.ModelID != nil && next.ModelID != prior.ModelID {
+	if change.ModelID != nil && next.ModelID != "" && next.ModelID != prior.ModelID {
 		if err := s.checkModelKnown(next.ProviderID, next.ModelID); err != nil {
 			return nil, err
 		}
@@ -5458,22 +5470,40 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 
 // switchedSelector applies change to the session's current selector. A session
 // on the server-default provider (empty ProviderID label) is pinned to that
-// provider's registry id when its model changes, so the stored pair stays
-// unambiguous.
+// provider's registry id when its model changes to an explicit model, so the
+// stored pair stays unambiguous. An empty ModelID ("") clears both ProviderID
+// and ModelID back to the server's configured default, provided the session is
+// already on the server's default provider.
 func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch) (ProviderSelector, error) {
 	next := current
 	provider := current.ProviderID
 	if provider == "" {
 		provider = s.cfg.DefaultResolvedModel.ProviderID
 	}
-	if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
-		return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
-	}
-	if change.ModelID != nil {
-		if provider == "" {
-			return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID == "" {
+		if change.ProviderID != nil && *change.ProviderID != "" {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id cannot be set when clearing model_id to the server default", ErrInvalidArgument)
 		}
-		next.ProviderID, next.ModelID = provider, *change.ModelID
+		defaultProvider := s.cfg.DefaultResolvedModel.ProviderID
+		if current.ProviderID != "" {
+			if defaultProvider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the server's default provider cannot be determined, so resetting model_id is ambiguous", ErrInvalidArgument)
+			}
+			if current.ProviderID != defaultProvider {
+				return ProviderSelector{}, fmt.Errorf("%w: resetting to server default would change provider from %q to %q; a provider change needs ForkSession", ErrModelResetRequiresFork, current.ProviderID, defaultProvider)
+			}
+		}
+		next.ProviderID, next.ModelID = "", ""
+	} else {
+		if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
+		}
+		if change.ModelID != nil {
+			if provider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+			}
+			next.ProviderID, next.ModelID = provider, *change.ModelID
+		}
 	}
 	if change.ReasoningEffort != nil {
 		next.ReasoningEffort = *change.ReasoningEffort
@@ -8251,27 +8281,35 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	if sess == nil {
 		return s.cfg.DefaultResolvedModel
 	}
+	var rm ResolvedModel
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
 	// A cached engine built for another selector (a switch whose save failed, or
 	// another replica's switch) does not describe the stored session.
-	if ok && !engineSelectorStale(se, sess) {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
-	}
-	if sess.AgentDefinitionName != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
+	switch {
+	case ok && !engineSelectorStale(se, sess):
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
+	case sess.AgentDefinitionName != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
 			ReasoningEffort:          s.appliedReasoningEffort(sess.ProviderID, sess.ModelID, sess.ReasoningEffort),
 			RequestedReasoningEffort: sess.ReasoningEffort})
+	case s.cfg.ResolveSessionModel != nil:
+		rm = s.resolveModelWindow(s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode))
+	case sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
+	default:
+		rm = s.resolveModelWindow(s.cfg.DefaultResolvedModel)
 	}
-	if s.cfg.ResolveSessionModel != nil {
-		rm := s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode)
-		return s.resolveModelWindow(rm)
+	// An agent-bound session's model and effort belong to its agent definition,
+	// not to an explicit per-session override, so the override fields stay empty.
+	if sess.AgentDefinitionName == "" {
+		sel := storedProviderSelector(sess)
+		rm.OverrideProviderID = sel.ProviderID
+		rm.OverrideModelID = sel.ModelID
+		rm.OverrideReasoningEffort = sel.ReasoningEffort
 	}
-	if sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
-	}
-	return s.resolveModelWindow(s.cfg.DefaultResolvedModel)
+	return rm
 }
 
 // appliedReasoningEffort is the effort a session that requests requested sends

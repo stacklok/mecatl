@@ -1103,7 +1103,8 @@ func toProtoSessionTitle(p session.TitlePayload) *mecatlv1.SessionTitle {
 // behavior. The value originates from the composition single source (see
 // Service.ResolvedModel) — this mapper never recomputes a resolution.
 func resolvedModelToProto(rm ResolvedModel) *mecatlv1.ResolvedModel {
-	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" && rm.RequestedReasoningEffort == "" {
+	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" && rm.RequestedReasoningEffort == "" &&
+		rm.OverrideProviderID == "" && rm.OverrideModelID == "" && rm.OverrideReasoningEffort == "" {
 		return nil
 	}
 	return &mecatlv1.ResolvedModel{
@@ -1112,6 +1113,9 @@ func resolvedModelToProto(rm ResolvedModel) *mecatlv1.ResolvedModel {
 		ContextWindow:            rm.ContextWindow,
 		ReasoningEffort:          rm.ReasoningEffort,
 		RequestedReasoningEffort: rm.RequestedReasoningEffort,
+		OverrideProviderId:       rm.OverrideProviderID,
+		OverrideModelId:          rm.OverrideModelID,
+		OverrideReasoningEffort:  rm.OverrideReasoningEffort,
 	}
 }
 

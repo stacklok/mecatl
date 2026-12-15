@@ -24,7 +24,7 @@ func effortPicked(t *testing.T, m Model) (Model, tea.Cmd) {
 	t.Helper()
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	for range 3 {
+	for range 4 {
 		m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -79,7 +79,7 @@ func TestEffortSwitchesInPlaceWhenServerAdvertisesIt(t *testing.T) {
 	if !strings.Contains(stripANSIstr(m.View().Content), "kept turn") {
 		t.Fatal("the transcript must survive an in-place switch")
 	}
-	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+	want := client.ModelSelection{ReasoningEffort: "high"}
 	if m.createModelSelection != want || m.pickedThisSession != want {
 		t.Fatalf("selection = %+v / %+v, want %+v", m.createModelSelection, m.pickedThisSession, want)
 	}

@@ -191,9 +191,12 @@ type fakeConv struct {
 	// those calls — the /models carryover e2e asserts the live session id
 	// threads into the carryover create. carryoverIDs records every source id
 	// in order so a test can inspect which session seeded each carryover.
-	carryoverFrom  string
-	carryoverCount int
-	carryoverIDs   []string
+	carryoverFrom        string
+	carryoverCount       int
+	carryoverIDs         []string
+	resetModelCarryover  int
+	resetEffortCarryover int
+	forkResetEffortCount int
 	// recreated, when non-nil, is closed on the SECOND CreateSession (the restart-now
 	// handoff's re-create) — the deterministic signal a teatest sequences the model
 	// switch on, output-independent. createdOnce guards `created`; a dedicated Once
@@ -322,6 +325,14 @@ func (c *fakeConv) ForkSession(_ context.Context, srcID, reasoningEffort string)
 	c.forkedTargets = append(c.forkedTargets, target)
 	c.mu.Unlock()
 	return target, nil
+}
+
+// ForkSessionResetEffort records a fork that explicitly clears reasoning effort.
+func (c *fakeConv) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
+	c.mu.Lock()
+	c.forkResetEffortCount++
+	c.mu.Unlock()
+	return c.ForkSession(ctx, srcID, "")
 }
 
 // GetSession scripts the footer-heal refetch. Successive calls walk
@@ -483,6 +494,22 @@ func (c *fakeConv) ClearSession(ctx context.Context, sourceID string, selector *
 		placement.Label = "selected worktree"
 	}
 	return id, client.SessionSnapshot{Mode: c.mode, Placement: placement, ResolvedModel: resolved, Capabilities: caps}, nil
+}
+
+// ResetModelWithCarryover records an explicit fork-based reset of provider/model
+// (and optionally reasoning effort).
+func (c *fakeConv) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	c.mu.Lock()
+	c.resetModelCarryover++
+	if resetEffort {
+		c.resetEffortCarryover++
+	}
+	c.mu.Unlock()
+	sel := client.ModelSelection{}
+	if !resetEffort {
+		sel.ReasoningEffort = reasoningEffort
+	}
+	return c.CreateSessionWithCarryover(ctx, sourceSessionID, sel)
 }
 
 // carryoverCalls returns how many times CreateSessionWithCarryover was invoked

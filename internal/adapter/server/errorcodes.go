@@ -97,6 +97,7 @@ var errorRegistry = []errorCodeEntry{
 	{Sentinel: tool.ErrSkillAssetNotFound, Code: "skill_file_not_found", GRPC: codes.NotFound, HTTPStatus: http.StatusNotFound, Title: "Skill file not found"},
 	{Sentinel: ErrSkillFileTooLarge, Code: "skill_file_too_large", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusUnprocessableEntity, Title: "Skill file is too large to read"},
 	{Sentinel: ErrSkillFileNotText, Code: "skill_file_not_text", GRPC: codes.FailedPrecondition, HTTPStatus: http.StatusUnprocessableEntity, Title: "Skill file is not text"},
+	{Sentinel: ErrModelResetRequiresFork, Code: "model_reset_requires_fork", GRPC: codes.InvalidArgument, HTTPStatus: http.StatusBadRequest, Title: "Resetting model to server default requires ForkSession"},
 	{Sentinel: ErrInvalidArgument, Code: "invalid_argument", GRPC: codes.InvalidArgument, HTTPStatus: http.StatusBadRequest, Title: "Invalid argument"},
 	{Sentinel: ErrNotFound, Code: "session_not_found", GRPC: codes.NotFound, HTTPStatus: http.StatusNotFound, Title: "Session not found"},
 	{Sentinel: ErrTeamNotFound, Code: "team_not_found", GRPC: codes.NotFound, HTTPStatus: http.StatusNotFound, Title: "Team not found"},

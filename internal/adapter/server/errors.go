@@ -46,6 +46,10 @@ var (
 	ErrPlanResolutionRequired = errors.New("server: plan ask requires plan resolution")
 	// ErrInvalidArgument signals a malformed or missing required field.
 	ErrInvalidArgument = errors.New("server: invalid argument")
+	// ErrModelResetRequiresFork signals that resetting a session's model back to
+	// the server default via SetModel would change the session's provider, which
+	// requires ForkSession with reset_model.
+	ErrModelResetRequiresFork = fmt.Errorf("%w: resetting model to server default requires ForkSession", ErrInvalidArgument)
 	// ErrNotFound signals an unknown session id.
 	ErrNotFound = errors.New("server: session not found")
 	// ErrTeamNotFound signals an unknown team id. It is distinct from ErrNotFound

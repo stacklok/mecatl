@@ -548,7 +548,11 @@ type HarnessServiceClient interface {
 	// saved, so a failed call changes nothing. The session keeps its id,
 	// incarnation, history, counters, usage and owner. A provider change still
 	// uses ForkSession. Advertised by the session_model_switch feature; a client
-	// that does not see it forks as before.
+	// that does not see it forks as before. Clearing model_id to "" resets the
+	// session's explicit provider/model override back to the server's configured
+	// default on the same provider (requires both session_model_switch and
+	// session_model_reset; returns model_reset_requires_fork when resetting would
+	// change providers).
 	SetModel(ctx context.Context, in *SetModelRequest, opts ...grpc.CallOption) (*SetModelResponse, error)
 }
 
@@ -1847,7 +1851,11 @@ type HarnessServiceServer interface {
 	// saved, so a failed call changes nothing. The session keeps its id,
 	// incarnation, history, counters, usage and owner. A provider change still
 	// uses ForkSession. Advertised by the session_model_switch feature; a client
-	// that does not see it forks as before.
+	// that does not see it forks as before. Clearing model_id to "" resets the
+	// session's explicit provider/model override back to the server's configured
+	// default on the same provider (requires both session_model_switch and
+	// session_model_reset; returns model_reset_requires_fork when resetting would
+	// change providers).
 	SetModel(context.Context, *SetModelRequest) (*SetModelResponse, error)
 	mustEmbedUnimplementedHarnessServiceServer()
 }

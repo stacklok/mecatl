@@ -1,23 +1,23 @@
  mecatui · Golden session · fixture/fixture-model/default · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-
-                 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                 ┃                                                               ┃
-                 ┃  Models  (1)                                                  ┃
-                 ┃  current: gpt-5 (server default)                              ┃
-                 ┃  > filter models…                                             ┃
-                 ┃                                                               ┃
-                 ┃  Switching models is expensive as it clears caches.           ┃
-                 ┃                                                               ┃
-                 ┃  ▶   openai-codex · GPT-5                                     ┃
-                 ┃                                                               ┃
-                 ┃  [enter Use model] [esc Close]                                ┃
-                 ┃  type to filter · ↑/↓/pgup move · ctrl+g set global default   ┃
-                 ┃  ● current  ★ global default                                  ┃
-                 ┃  reason = emits reasoning · set its effort tier with /effort  ┃
-                 ┃                                                               ┃
-                 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+               ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+               ┃                                                                    ┃
+               ┃  Models  (1)                                                       ┃
+               ┃  current: gpt-5 (server default)                                   ┃
+               ┃  > filter models…                                                  ┃
+               ┃                                                                    ┃
+               ┃  Switching models is expensive as it clears caches.                ┃
+               ┃                                                                    ┃
+               ┃  ▶●  Server default  (use server/alias config)                     ┃
+               ┃      openai-codex · GPT-5                                          ┃
+               ┃                                                                    ┃
+               ┃  [enter Reset] [esc Close]                                         ┃
+               ┃  type to filter · ↑/↓/pgup move · ctrl+g set/clear global default  ┃
+               ┃  ● current  ★ global default                                       ┃
+               ┃  reason = emits reasoning · set its effort tier with /effort       ┃
+               ┃                                                                    ┃
+               ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
 
 

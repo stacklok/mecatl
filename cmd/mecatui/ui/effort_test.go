@@ -121,9 +121,9 @@ func TestEffortCursorStartsOnCurrent(t *testing.T) {
 	m.resolvedSessionModel.ReasoningEffort = "high"
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	// effortTiers = [auto low medium high xhigh max] → "high" is index 3.
-	if m.modal.(*effortState).list.Cursor() != 3 {
-		t.Fatalf("cursor = %d, want 3 (the current 'high' row)", m.modal.(*effortState).list.Cursor())
+	// effortTiers = [default auto low medium high xhigh max] → "high" is index 4.
+	if m.modal.(*effortState).list.Cursor() != 4 {
+		t.Fatalf("cursor = %d, want 4 (the current 'high' row)", m.modal.(*effortState).list.Cursor())
 	}
 }
 
@@ -176,21 +176,21 @@ func TestEffortPickForksDirectly(t *testing.T) {
 
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	// Move to "high" (index 3) and press enter — this applies DIRECTLY (no confirm).
-	m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	// Move to "high" (index 4) and press enter — this applies DIRECTLY (no confirm).
+	for range 4 {
+		m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = mm.(Model)
 	if !handled {
 		t.Fatal("enter should be handled by the open picker")
 	}
 
-	// The selection applied synchronously: model PRESERVED, effort changed, recorded
-	// as the explicit this-session pick.
-	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+	// Effort-only selection keeps ProviderID/ModelID unpinned when the user never
+	// picked an explicit model via /models.
+	want := client.ModelSelection{ReasoningEffort: "high"}
 	if m.createModelSelection != want {
-		t.Fatalf("createModelSelection = %+v, want %+v (model preserved, effort changed)", m.createModelSelection, want)
+		t.Fatalf("createModelSelection = %+v, want %+v (effort-only, model unpinned)", m.createModelSelection, want)
 	}
 	if m.pickedThisSession != want {
 		t.Fatalf("pickedThisSession = %+v, want %+v", m.pickedThisSession, want)
@@ -391,16 +391,16 @@ func TestEffortPickAutoSendsExplicitAuto(t *testing.T) {
 
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	// The cursor opens on "high" (index 3); move up to "auto" (index 0).
-	for i := 0; i < 5; i++ {
+	// The cursor opens on "high" (index 4); move up to "auto" (index 1).
+	for i := 0; i < 3; i++ {
 		m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
 	}
-	if m.modal.(*effortState).list.Cursor() != 0 {
-		t.Fatalf("cursor = %d, want 0 (auto)", m.modal.(*effortState).list.Cursor())
+	if m.modal.(*effortState).list.Cursor() != 1 {
+		t.Fatalf("cursor = %d, want 1 (auto)", m.modal.(*effortState).list.Cursor())
 	}
 	mm, cmd, _ := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // apply directly
 	m = mm.(Model)
-	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "auto"}
+	want := client.ModelSelection{ReasoningEffort: "auto"}
 	if m.createModelSelection != want {
 		t.Fatalf("createModelSelection = %+v, want %+v (explicit auto)", m.createModelSelection, want)
 	}
@@ -410,10 +410,10 @@ func TestEffortPickAutoSendsExplicitAuto(t *testing.T) {
 	}
 }
 
-// TestEffortLabel locks the label mapping: unset and explicit auto display as
-// auto, and real tiers are pass-through.
+// TestEffortLabel locks the label mapping: unset displays as default, explicit
+// auto displays as auto, and real tiers are pass-through.
 func TestEffortLabel(t *testing.T) {
-	for value, want := range map[string]string{"": "auto", "auto": "auto", "medium": "medium"} {
+	for value, want := range map[string]string{"": "default", "auto": "auto", "medium": "medium"} {
 		if got := effortLabel(value); got != want {
 			t.Errorf("effortLabel(%q) = %q, want %q", value, got, want)
 		}
@@ -458,10 +458,12 @@ func TestEffortPickerGolden(t *testing.T) {
 // normalise/clamp it), and a silent no-op would read as a dead key.
 func TestEffortPickCurrentTierForksToo(t *testing.T) {
 	store := &fakeStore{}
-	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{})
+	caps := modelsCaps()
+	caps.SessionModelReset = true
+	m := newModelsModel(t, sampleModels(), store, caps, client.ModelSelection{})
 	conv := m.deps.Session.(*fakeConv)
-	// The cursor opens on the CURRENT tier (unset ⇒ "auto", index 0) — enter WITHOUT
-	// moving picks the already-current tier and forks directly.
+	// The cursor opens on the CURRENT tier (unset ⇒ "default", index 0) — enter
+	// WITHOUT moving picks the already-current tier and forks with reset.
 	mm, _ := m.runEffort()
 	m = mm.(Model)
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -476,11 +478,11 @@ func TestEffortPickCurrentTierForksToo(t *testing.T) {
 		t.Errorf("phase = %v, want phaseConnecting (the fork fires even on the current tier)", m.phase)
 	}
 	m = feedCmd(t, m, cmd)
-	if conv.forkCount != 1 {
-		t.Fatalf("forkCount = %d, want 1 (the fork fires even on the current tier)", conv.forkCount)
+	if conv.forkCount != 1 || conv.forkResetEffortCount != 1 {
+		t.Fatalf("forkCount = %d, forkResetEffortCount = %d, want 1/1", conv.forkCount, conv.forkResetEffortCount)
 	}
-	if conv.forkedEffort != "auto" {
-		t.Errorf("forkedEffort = %q, want the explicit auto token (the current tier is auto)", conv.forkedEffort)
+	if conv.forkedEffort != "" {
+		t.Errorf("forkedEffort = %q, want empty (reset to default)", conv.forkedEffort)
 	}
 }
 
@@ -496,9 +498,9 @@ func TestEffortPickCurrentTierNonAutoForksToo(t *testing.T) {
 
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	// The cursor opens on the current "high" row (index 3) — enter WITHOUT moving.
-	if m.modal.(*effortState).list.Cursor() != 3 {
-		t.Fatalf("cursor = %d, want 3 (the current 'high' row)", m.modal.(*effortState).list.Cursor())
+	// The cursor opens on the current "high" row (index 4) — enter WITHOUT moving.
+	if m.modal.(*effortState).list.Cursor() != 4 {
+		t.Fatalf("cursor = %d, want 4 (the current 'high' row)", m.modal.(*effortState).list.Cursor())
 	}
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = mm.(Model)
@@ -566,8 +568,8 @@ func TestEffortForkReturnsCapsFromSnapshot(t *testing.T) {
 	// Drive the /effort pick: open, pick "high", press enter.
 	mm, _ := m.runEffort()
 	m = mm.(Model)
-	// Move to "high" (index 3).
-	for i := 0; i < 3; i++ {
+	// Move to "high" (index 4).
+	for i := 0; i < 4; i++ {
 		m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -617,12 +619,12 @@ func TestEffortPickerOffersModelLevels(t *testing.T) {
 		tiers              []string
 		note               string
 	}{
-		{name: "listed levels", feature: true, known: true, in: true, levels: []string{"low", "medium", "high"}, tiers: []string{"auto", "low", "medium", "high"}},
-		{name: "no effort levels", feature: true, known: true, in: true, tiers: []string{"auto"}, note: effortNoLevels},
+		{name: "listed levels", feature: true, known: true, in: true, levels: []string{"low", "medium", "high"}, tiers: []string{"default", "auto", "low", "medium", "high"}},
+		{name: "no effort levels", feature: true, known: true, in: true, tiers: []string{"default", "auto"}, note: effortNoLevels},
 		{name: "unknown levels", feature: true, in: true, tiers: effortTiers, note: effortUnknownLevels},
 		{name: "model not in inventory", feature: true, tiers: effortTiers},
-		{name: "requested level not accepted", feature: true, known: true, in: true, levels: []string{"low", "high"}, requested: "max", applied: "high", tiers: []string{"auto", "low", "high"}, note: "This model doesn't accept max"},
-		{name: "explicit auto requested", feature: true, known: true, in: true, levels: []string{"low"}, requested: "auto", tiers: []string{"auto", "low"}},
+		{name: "requested level not accepted", feature: true, known: true, in: true, levels: []string{"low", "high"}, requested: "max", applied: "high", tiers: []string{"default", "auto", "low", "high"}, note: "This model doesn't accept max"},
+		{name: "explicit auto requested", feature: true, known: true, in: true, levels: []string{"low"}, requested: "auto", tiers: []string{"default", "auto", "low"}},
 		{name: "server without the feature", known: true, in: true, levels: []string{"low"}, tiers: effortTiers},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -690,7 +692,7 @@ func TestEffortPickerRelistsUnknownLevels(t *testing.T) {
 	if !ok {
 		t.Fatalf("modal = %T, want the effort picker still open", m.modal)
 	}
-	if want := []string{"auto", "low", "high"}; !reflect.DeepEqual(state.choices.tiers, want) {
+	if want := []string{"default", "auto", "low", "high"}; !reflect.DeepEqual(state.choices.tiers, want) {
 		t.Fatalf("tiers after the listing = %v, want %v", state.choices.tiers, want)
 	}
 	if view := stripANSIstr(m.View().Content); strings.Contains(view, effortUnknownLevels) {
