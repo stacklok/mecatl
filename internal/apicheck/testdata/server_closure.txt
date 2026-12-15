@@ -1,4 +1,3 @@
-repo     identitybroker  # its own module; #3192 narrows the server to the contract
 repo     identitybroker/contract
 repo     internal/adapter/childstore
 repo     internal/adapter/resourceurl

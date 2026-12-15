@@ -1058,9 +1058,10 @@ linters:
               desc: 'the identity broker core receives explicit inputs; system calls belong in adapters'
             - pkg: testing
               desc: 'the identity broker core has no test helpers; contract tests live in identitybroker/conformance'
-        # The identity broker contract imports only the standard library, so a
-        # separate broker service and its callers can share it. It keeps the
-        # core's host-access bans.
+        # The identity broker contract imports only the standard library and the
+        # JWT library CheckRegistration reads credentials with, so a separate
+        # broker service and its callers can share it. It keeps the core's
+        # host-access bans.
         identitybroker-contract:
           list-mode: strict
           files:
@@ -1068,6 +1069,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
+            - github.com/golang-jwt/jwt/v5$
           deny:
             - pkg: crypto/tls
               desc: 'the identity broker contract declares types; TLS connections belong in transport adapters'

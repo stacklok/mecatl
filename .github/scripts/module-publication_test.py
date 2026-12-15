@@ -294,7 +294,8 @@ class LocalTests(unittest.TestCase):
         self.command("git", "commit", "--allow-empty", "-m", "fixture")
         self.head = self.command("git", "rev-parse", "HEAD")
 
-    def publish(self, path, exact, requires="", go_version="1.27.3", source=None, module=None):
+    def publish(self, path, exact, requires="", go_version="1.27.3", source=None, module=None,
+                test_import=None):
         module = module or p.identity(path)
         destination = self.proxy / module / "@v"
         destination.mkdir(parents=True, exist_ok=True)
@@ -305,6 +306,9 @@ class LocalTests(unittest.TestCase):
         with zipfile.ZipFile(destination / f"{exact}.zip", "w") as archive:
             archive.writestr(f"{module}@{exact}/go.mod", mod)
             archive.writestr(f"{module}@{exact}/fixture.go", source or "package fixture\nconst Value = 1\n")
+            if test_import:
+                archive.writestr(f"{module}@{exact}/fixture_test.go",
+                                 f'package fixture\nimport _ "{test_import}"\n')
 
     def require(self, path, dependency="engine", exact="v0.1.0", replacement=False):
         mod = self.root / path / "go.mod"
@@ -532,6 +536,52 @@ class LocalTests(unittest.TestCase):
         p.sync(self.root, self.env)
         self.assertEqual(captured, {path: p.read_optional(self.root / path) for path in captured})
         self.assertEqual(self.command("git", "rev-parse", "HEAD"), self.head)
+
+    def standalone_only_sums(self):
+        # The dependency's test import makes sync rewrite microvm metadata, which
+        # trims the go.mod sum that standalone resolution records for its unimported leaf.
+        leaf, testing, dependency = (f"fixture.invalid/{name}" for name in ("leaf", "testing", "dependency"))
+        for module in (leaf, testing):
+            self.publish("", "v0.1.0", module=module)
+        self.publish("", "v0.1.0", f"require (\n{leaf} v0.1.0\n{testing} v0.1.0\n)\n",
+                     module=dependency, test_import=testing)
+        microvm = self.root / "environment/microvm"
+        self.write("environment/microvm/go.mod", f"module {p.identity('environment/microvm')}\n\n"
+                   f"go 1.27.3\n\nrequire {dependency} v0.1.0\n")
+        self.write("environment/microvm/fixture.go", f'package fixture\nimport _ "{dependency}"\n')
+        p.go(microvm, self.env, "mod", "tidy")
+        p.sync(self.root, self.env)
+        self.commit()
+        self.preflight(phases=("validate",))
+        synchronized = (microvm / "go.sum").read_bytes()
+        p.check_versions(microvm, {"engine": "v0.2.0"}, self.env, readonly=False)
+        self.assertIn(f"{leaf} v0.1.0/go.mod ".encode(), (microvm / "go.sum").read_bytes())
+        p.sync(self.root, self.env)
+        self.assertEqual((microvm / "go.sum").read_bytes(), synchronized)
+        return microvm, synchronized
+
+    def test_reconcile_standalone_resolution_sums_stay_out_of_adoption(self):
+        microvm, synchronized = self.standalone_only_sums()
+        args = self.args()
+        p.reconcile(args, {"engine": "v0.2.0"}, self.env)
+        self.assertEqual(json.loads(args.metadata.read_text())["files"], {})
+        self.assertEqual((microvm / "go.sum").read_bytes(), synchronized)
+        self.assertEqual(self.command("git", "status", "--porcelain"), "")
+
+    def test_reconcile_rejects_standalone_resolution_go_mod_change(self):
+        microvm, _ = self.standalone_only_sums()
+        original = p.check_versions
+        def resolve(directory, versions, env, readonly=True):
+            original(directory, versions, env, readonly)
+            if not readonly and directory == microvm:
+                p.go(directory, env, "mod", "edit", "-go=1.27.4")
+        args = self.args()
+        with mock.patch.object(p, "check_versions", side_effect=resolve) as check, \
+                self.assertRaisesRegex(p.CheckError, "resolution changed synchronized metadata: "
+                                       "environment/microvm/go.mod"):
+            p.reconcile(args, {"engine": "v0.2.0"}, self.env)
+        self.assertIn(mock.call(microvm, {"engine": "v0.2.0"}, self.env, readonly=False), check.call_args_list)
+        self.assertFalse(args.metadata.exists())
 
     def test_reconcile_rechecks_unselected_pins_after_sync(self):
         self.publish("agentdef", "v0.1.0")
