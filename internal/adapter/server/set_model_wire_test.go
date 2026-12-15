@@ -519,7 +519,7 @@ func TestResolvedModelOmitsOverrideEffortWhenInheritedFromAliasOrSlot(t *testing
 			ReasoningEffort:          "medium",
 			RequestedReasoningEffort: "medium",
 		}
-		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, root string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, root string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			res, err := baseFactory(ctx, sel, specs, profile, root, mode)
 			if err != nil {
 				return res, err

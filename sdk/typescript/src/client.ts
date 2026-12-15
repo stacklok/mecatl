@@ -158,6 +158,12 @@ export interface SessionMcpServer {
 
 /** Session-creation fields map directly onto CreateSessionRequest. @public */
 export interface CreateSessionOptions {
+  /**
+   * Named AgentDef to bind this session's root to. Requires the
+   * `session_agent_definitions` server feature; the SDK verifies the server
+   * echoes the bound name verbatim.
+   */
+  agentDefinitionName?: string;
   /** Configured server-global MCP servers selected for a diagnostic session. */
   debugMcpServers?: string[];
   /** Existing session ID used to create a separate diagnostic session. */
@@ -239,6 +245,20 @@ export interface SetModelOptions {
 export interface ClearSessionOptions {
   /** Opaque source-scoped selector for an existing worktree. */
   worktreeSelector?: string;
+}
+
+/** Options accepted by {@link Session.transcript}. @public */
+export interface SessionTranscriptOptions extends RequestOptions {
+  /**
+   * Session incarnation to verify, matching an audit record's agent-instance
+   * reference. Requires the `transcript_point` server feature.
+   */
+  incarnation?: string;
+  /**
+   * Tool-call ID to locate in the transcript or compaction archive. Requires
+   * `incarnation` and the `transcript_point` server feature.
+   */
+  toolCallId?: string;
 }
 
 /** A durable Mecatl session handle. @public */
@@ -367,11 +387,15 @@ export interface Session {
   /**
    * Reads the authoritative model-visible conversation.
    *
-   * @param options - Request headers, cancellation signal, and deadline.
+   * Pass `incarnation` (and optionally `toolCallId`) to verify a session incarnation
+   * or locate a specific tool call; requires `ServerFeature.TranscriptPoint`.
+   *
+   * @param options - Optional transcript-point selector plus request headers, cancellation signal, and deadline.
    * @returns The ordered transcript without provider-private replay fields.
    * @throws `ProtocolError` when the server response is missing or mismatched.
+   * @throws `UnsupportedFeatureError` when `incarnation` or `toolCallId` is set on a server without `transcript_point`.
    */
-  transcript(options?: RequestOptions): Promise<SessionTranscript>;
+  transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript>;
   /**
    * Replaces the title of an eligible session.
    *
@@ -825,12 +849,42 @@ class SessionImpl implements Session {
     return this.#snapshot(response.session, "GetSession");
   }
 
-  async transcript(options?: RequestOptions): Promise<SessionTranscript> {
+  async transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript> {
     this.#operations.assertOpen();
+    let requestOptions: RequestOptions | undefined = options;
+    let incarnation: string | undefined;
+    let toolCallId: string | undefined;
+    if (options !== undefined) {
+      ({ incarnation, toolCallId, ...requestOptions } = options);
+    }
+    const hasPointSelector =
+      (incarnation !== undefined && incarnation !== "") ||
+      (toolCallId !== undefined && toolCallId !== "");
+    if (hasPointSelector) {
+      const preflightOptions =
+        requestOptions === undefined
+          ? undefined
+          : (() => {
+              const copy = { ...requestOptions };
+              Reflect.deleteProperty(copy, "onHeader");
+              Reflect.deleteProperty(copy, "onTrailer");
+              return copy;
+            })();
+      const features = await this.#operations.features(preflightOptions);
+      if (!features.has(ServerFeature.TranscriptPoint)) {
+        throw new UnsupportedFeatureError(ServerFeature.TranscriptPoint, {
+          transport: this.#operations.transportKind,
+        });
+      }
+    }
     const response = await this.#operations.unary(
       HarnessService.method.getSessionTranscript,
-      { sessionId: this.id },
-      options,
+      {
+        ...(incarnation !== undefined && incarnation !== "" ? { incarnation } : {}),
+        sessionId: this.id,
+        ...(toolCallId !== undefined && toolCallId !== "" ? { toolCallId } : {}),
+      },
+      requestOptions,
     );
     const transcript = projectSessionTranscript(response, this.id);
     if (transcript === undefined) {
@@ -1255,6 +1309,15 @@ class ClientImpl implements Client {
             };
           }
           const compatibility = await this.#compatibility(requestOptions, false);
+          if (
+            request.agentDefinitionName !== undefined &&
+            request.agentDefinitionName !== "" &&
+            !compatibility.features.has(ServerFeature.SessionAgentDefinitions)
+          ) {
+            throw new UnsupportedFeatureError(ServerFeature.SessionAgentDefinitions, {
+              transport: this.#transportKind,
+            });
+          }
           if (request.execution !== undefined) {
             if (!compatibility.features.has(ServerFeature.ExecutionTemplates)) {
               throw new UnsupportedFeatureError(ServerFeature.ExecutionTemplates, {
@@ -1298,6 +1361,16 @@ class ClientImpl implements Client {
             request,
             createSessionAffinity(input, requestOptions),
           );
+          if (
+            request.agentDefinitionName !== undefined &&
+            request.agentDefinitionName !== "" &&
+            response.resolvedAgentDefinitionName !== request.agentDefinitionName
+          ) {
+            throw new ProtocolError(
+              "CreateSession did not echo the requested agent definition name",
+              { transport: this.#transportKind },
+            );
+          }
           lease?.finish(true);
           return this.#session(
             response.sessionId,

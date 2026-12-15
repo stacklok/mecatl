@@ -208,6 +208,7 @@ export function createRawClient(options: RawClientOptions): RawClient;
 
 // @public
 export interface CreateSessionOptions {
+    agentDefinitionName?: string;
     debugMcpServers?: string[];
     debugTargetSessionId?: string;
     execution?: {
@@ -1278,6 +1279,7 @@ export interface ServerCapabilities {
     readonly mcp: boolean;
     // (undocumented)
     readonly mcpConnectorStatus: boolean;
+    readonly mcpRefresh: boolean;
     // (undocumented)
     readonly memory: boolean;
     // (undocumented)
@@ -1412,7 +1414,7 @@ export interface Session {
     setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
     setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
     snapshot(options?: RequestOptions): Promise<SessionSnapshot>;
-    transcript(options?: RequestOptions): Promise<SessionTranscript>;
+    transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript>;
 }
 
 // @public
@@ -1644,6 +1646,7 @@ export interface SessionTranscript {
     readonly kind: string;
     // (undocumented)
     readonly messages: readonly SessionTranscriptMessage[];
+    readonly point?: SessionTranscriptPoint;
     // (undocumented)
     readonly relationship?: SessionRelationship;
     // (undocumented)
@@ -1662,6 +1665,20 @@ export interface SessionTranscriptMessage {
     readonly toolCalls: readonly ToolCallEventPayload[];
     // (undocumented)
     readonly toolResult?: ToolResultEventPayload;
+}
+
+// @public
+export interface SessionTranscriptOptions extends RequestOptions {
+    incarnation?: string;
+    toolCallId?: string;
+}
+
+// @public
+export interface SessionTranscriptPoint {
+    readonly archivedMessages: readonly SessionTranscriptMessage[];
+    readonly messageIndex: number;
+    readonly status: string;
+    readonly toolCallId?: string;
 }
 
 // @public
@@ -1998,6 +2015,18 @@ export interface ToolResultEventPayload {
     // (undocumented)
     readonly structuredContent: string;
 }
+
+// @public
+export const TranscriptPointStatus: {
+    readonly Transcript: "transcript";
+    readonly CompactionArchive: "compaction_archive";
+    readonly NotKept: "not_kept";
+    readonly OtherIncarnation: "other_incarnation";
+    readonly Ambiguous: "ambiguous";
+};
+
+// @public
+export type TranscriptPointStatus = (typeof TranscriptPointStatus)[keyof typeof TranscriptPointStatus];
 
 export { Transport }
 
