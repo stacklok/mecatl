@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=https://modelith.sh/schema/domain-model/v1.json
+kind: DomainModel
+version: v1
+title: Agent identity and representation
+description: A workload can represent several instances, even when they share a principal and definition.
+
+entities:
+  AgentDefinition:
+    definition: A reusable configuration and its tool limits, identified by trusted source, name and revision.
+    invariants:
+      - id: configuration-is-not-identity
+        statement: Sharing a revision implies neither shared authority nor proof of which instructions ran.
+    relationships:
+      - entity: AgentInstance
+        cardinality: "1:n"
+
+  AgentPrincipal:
+    definition: The identity an organization governs and audits across executions.
+    invariants:
+      - id: scoped-identity
+        statement: A tenant maps an exact subject from a trusted source to one principal. Ambiguous mappings and display names alone cannot establish identity.
+    relationships:
+      - entity: AgentInstance
+        cardinality: "1:n"
+
+  AgentInstance:
+    definition: One registration that pins a definition revision and maximum canonical MCP `(server, tool)` permissions across runs and renewals. A standalone instance need not have an organizational principal.
+    invariants:
+      - id: distinct-instance
+        statement: Replacing the workload, changing the pinned revision or raising the registered maximum requires a fresh instance ID. Neither credentials nor delegations transfer. A principal alone cannot identify an instance.
+      - id: limits-only-narrow
+        statement: Renewal cannot expand the registered maximum. Every required limit must permit the exact operation. An unavailable limit denies the operation and passing the limits grants no access by itself.
+
+  Workload:
+    definition: A process or execution environment that authenticates to represent an agent principal or instance.
+    relationships:
+      - entity: AgentInstance
+        cardinality: "1:n"
+    invariants:
+      - id: scoped-trust
+        statement: Trust to authenticate a workload does not confer authority to assign it a principal or instance.
+      - id: current-assignment
+        statement: Representation requires a current assignment for the exact tenant, workload and represented principal or instance. It proves no user delegation.
+      - id: shared-executor-limit
+        statement: A shared workload credential alone cannot identify which represented agent or remote initiator originated a call.
+      - id: no-path-downgrade
+        statement: Verifiers require cryptographic evidence for the assigned authentication path. Direct verification cannot replace a required broker session check.
+
+scenarios:
+  - name: Two reviewers share a definition
+    steps:
+      - Payments and Infrastructure select the same definition revision for distinct principals.
+      - A read-only parent restricts one instance even though its reviewer may comment.
+      - The broker refuses that instance's comment before dispatch.
+    invariants_touched: [configuration-is-not-identity, limits-only-narrow]
+  - name: A sandbox is replaced under the same name
+    steps:
+      - The platform identifies a new actor UID and the Agent Authority retires the old assignment.
+      - Neither the retired UID nor the unassigned replacement may represent the reviewer.
+    invariants_touched: [scoped-trust, current-assignment]
+  - name: An inline agent shares the session agent's subject
+    steps:
+      - The receiver verifies two grants from the same enrolled issuer for the same subject.
+      - It resolves one principal but cannot infer two distinct executions from the grant IDs.
+    invariants_touched: [scoped-identity, distinct-instance]
+  - name: A broker-bound credential is presented on a direct path
+    steps:
+      - A broker-mediated assignment fails its session check and the caller presents the credential to a direct verifier.
+      - The verifier rejects the credential because its cryptographic path evidence does not satisfy direct verification.
+    invariants_touched: [no-path-downgrade, current-assignment]
+  - name: Two jobs share a remote executor
+    steps:
+      - Two initiators dispatch work to the same executor workload and one job presents the other's job reference under the shared executor credential.
+      - Without isolated per-job proof, the verifier refuses to attribute the call to an initiator.
+    invariants_touched: [shared-executor-limit]
