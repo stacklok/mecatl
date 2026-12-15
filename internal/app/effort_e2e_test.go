@@ -355,13 +355,15 @@ func TestEffortOpenAIPreUpgradeSessionRestore(t *testing.T) {
 
 			// First Build creates and persists the session on disk, then closes
 			// so the second Build must restore and rehydrate it from storage.
-			newBuild := func() (*Built, *effortUpstream) {
+			// built2 uses a different default model ("gpt-5") so rehydration
+			// must resolve effort levels from the persisted session's ModelID.
+			newBuild := func(defaultModel string) (*Built, *effortUpstream) {
 				upstream := &effortUpstream{listing: openAIListing}
 				srv := httptest.NewServer(upstream)
 				t.Cleanup(srv.Close)
 				cfg := Config{
 					Workspace: workspace, StoreDir: storeDir, MemoryDir: memDir, UserModelDir: userDir, NoSoul: true,
-					UseOpenAI: true, OpenAIKey: "fixture-key", Model: tc.model, LLMMaxAttempts: 1,
+					UseOpenAI: true, OpenAIKey: "fixture-key", Model: defaultModel, LLMMaxAttempts: 1,
 					ProviderOverrides:    permconfig.ProviderOverrides{providerOpenAI: {BaseURL: srv.URL + "/v1"}},
 					envDetector:          fakeEnv(nil),
 					liveModelHTTPClient:  srv.Client(),
@@ -374,7 +376,7 @@ func TestEffortOpenAIPreUpgradeSessionRestore(t *testing.T) {
 				return built, upstream
 			}
 
-			built1, _ := newBuild()
+			built1, _ := newBuild(tc.model)
 			sess, err := built1.Service.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
 				server.ProviderSelector{ProviderID: providerOpenAI, ModelID: tc.model, ReasoningEffort: tc.persisted})
 			if err != nil {
@@ -398,9 +400,29 @@ func TestEffortOpenAIPreUpgradeSessionRestore(t *testing.T) {
 					loaded.ProviderID, loaded.ModelID, loaded.ReasoningEffort, providerOpenAI, tc.model, tc.persisted)
 			}
 
-			built2, upstream2 := newBuild()
+			built2, upstream2 := newBuild("gpt-5")
 			t.Cleanup(built2.Close)
 
+			// Pre-turn GET /v1/sessions/{id} exercises resumed display before any run.
+			rec := httptest.NewRecorder()
+			server.NewHTTPHandler(built2.Service).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+string(sess.ID), nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("pre-turn GET /v1/sessions/%s status = %d, want 200: %s", sess.ID, rec.Code, rec.Body.String())
+			}
+			var preTurn struct {
+				ResolvedModel struct {
+					ModelID                  string `json:"model_id"`
+					ReasoningEffort          string `json:"reasoning_effort"`
+					RequestedReasoningEffort string `json:"requested_reasoning_effort"`
+				} `json:"resolved_model"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &preTurn); err != nil {
+				t.Fatalf("decode pre-turn session response: %v", err)
+			}
+			if rm := preTurn.ResolvedModel; rm.ModelID != tc.model || rm.ReasoningEffort != tc.want || rm.RequestedReasoningEffort != tc.persisted {
+				t.Fatalf("pre-turn ResolvedModel = (model=%q applied=%q requested=%q), want (%q, %q, %q)",
+					rm.ModelID, rm.ReasoningEffort, rm.RequestedReasoningEffort, tc.model, tc.want, tc.persisted)
+			}
 			echo, sent := effortRun(t, built2, upstream2, sess.ID)
 			if echo != tc.want || sent != tc.want {
 				t.Fatalf("rehydrated %s @ %s: echo=%q sent=%q, want %q/%q (must not clamp to high)",

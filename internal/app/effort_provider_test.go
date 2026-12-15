@@ -328,10 +328,10 @@ func TestEffortHousekeepingAtAuto(t *testing.T) {
 		recReg, rec := recordingTwoProviderEffortRegistry(effortXHigh, `{"exact_duplicates":[],"synthesized_replacements":[]}`)
 		shared := recReg.entries[providerOpenAI].provider
 
-		catCfg := Config{
+		catCfg := isolateConfig(t, Config{
 			Workspace: t.TempDir(), MemoryDir: t.TempDir(), UserModelDir: t.TempDir(),
 			Model: "gpt-5", NoSoul: true, NoShell: true, WebSearchOff: true,
-		}
+		})
 		_, assets, _, _, closeCat, err := buildCatalog(ctx, catCfg, recReg, shared, hookexec.New(nil), nil, memstore.New(), nil)
 		if err != nil {
 			t.Fatalf("buildCatalog: %v", err)

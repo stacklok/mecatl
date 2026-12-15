@@ -52,10 +52,18 @@ func TestModelsCardGeometryStableWhileBrowsing(t *testing.T) {
 					}
 				}
 			}
-			chosen, _ := s.chosen()
+			chosen, hasModel := s.chosen()
 			m, cmd := clickFrameHit(m, modelsMouseControl(t, m, true), false)
-			if cmd == nil || m.modal != nil || m.createModelSelection != (client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}) {
+			if cmd == nil || m.modal != nil {
 				t.Fatal("footer click after resize did not activate the selected model")
+			}
+			if !hasModel {
+				m = feedCmd(t, m, cmd)
+			} else {
+				m = feedModelSwitchBusiness(t, m, cmd)
+			}
+			if m.createModelSelection != (client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}) {
+				t.Fatal("footer click after resize did not commit the selected model")
 			}
 		})
 	}
