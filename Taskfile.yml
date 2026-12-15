@@ -793,6 +793,11 @@ tasks:
     cmds:
       - sh .github/scripts/execution-consumer.sh
 
+  test:server-consumer:
+    desc: Build the session server's import closure in a throwaway module against the published engine and agentdef (needs network; fails on skew).
+    cmds:
+      - sh .github/scripts/server-consumer.sh
+
   server:closure:
     desc: Check and count what internal/adapter/server reaches in this repository's modules and third-party modules (#3093).
     cmds:
@@ -1481,6 +1486,7 @@ tasks:
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/go-cache-trim_test.sh
+      - sh .github/scripts/server-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
