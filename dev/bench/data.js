@@ -513850,6 +513850,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797345548796,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "32e22aed806e34da7463d71590876bb236dfdd6b",
+          "message": "refactor(server): import the identity broker contract instead of the broker (#3263)",
+          "timestamp": "2026-12-15T15:26:42+01:00",
+          "tree_id": "2a06e64859ef054c6c8da365621e815db21472eb",
+          "url": "https://github.com/stacklok/mecatl/commit/32e22aed806e34da7463d71590876bb236dfdd6b"
+        },
+        "date": 1797346446061,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12908,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -668016,6 +668055,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797346441855,
+  "lastUpdate": 1797346446935,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
