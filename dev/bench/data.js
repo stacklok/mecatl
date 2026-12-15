@@ -463970,6 +463970,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797346440989,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e9472fb018207f43a630ba0628c1d48f512c968e",
+          "message": "refactor(server): MCP server specs behind an opaque interface (#3264)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:05:31+01:00",
+          "tree_id": "e04bcb2e830793ce4d20b8c56095b3d1df7dd33b",
+          "url": "https://github.com/stacklok/mecatl/commit/e9472fb018207f43a630ba0628c1d48f512c968e"
+        },
+        "date": 1797347946212,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -668493,6 +668527,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797347942306,
+  "lastUpdate": 1797347947157,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
