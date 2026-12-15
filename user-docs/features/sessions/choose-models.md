@@ -25,14 +25,20 @@ For the rest of the terminal workflow, see [Use mecatui](/mecatui/index.md).
 ## Select a model in `mecatui`
 
 When the connected server advertises model selection, type `/models` in
-`mecatui`. Filter the server's inventory and use the keyboard or a primary click
-on a visible model row to move the selection. The mouse wheel scrolls the
-viewport while the selection remains pinned. Press **Enter** to switch to the
-selected model, or choose **Server default** to clear the session and workspace
-override back to the server's configured default (including any `models.default`
-alias effort). Press **Ctrl+G** on a model row to set it as the global default
-for new workspaces, or press **Ctrl+G** on **Server default** (or on the starred
-row) to clear the global default.
+`mecatui`. As you highlight a model, `/models` shows its supported
+reasoning-effort tiers (or indicates when the model has no configurable effort
+tiers) and applies the selected model and effort together in one switch. If your
+current effort exceeds what the highlighted model accepts, `/models` previews
+and applies the highest supported tier below it; switching to a model with no
+configurable effort tiers clears any saved effort override.
+
+Choose **Server default** with **default** effort to clear both model and effort
+overrides back to the server's configured default (including any
+`models.default` alias effort), or pick a specific effort tier on **Server
+default** to override effort without pinning a model. Press **Ctrl+G** on a
+model row to save that model and effort as the global default for new
+workspaces, or press **Ctrl+G** on **Server default** (or on the matching
+starred row) to clear the global default.
 
 When the model belongs to the session's own provider and the server advertises
 `session_model_switch`, the server changes the model of the same session
@@ -53,16 +59,16 @@ MCP enrollment is session-scoped, so switching may require enrolling the
 protected backends again; authorization is not silently copied from the old
 session.
 
-Type `/effort` to choose a reasoning-effort tier. Choose **default** to clear
-the session and saved effort override so server, alias, and slot configuration
-(such as `models.default` and `models.slots.plan`) applies again; choose
-**auto** to pin the provider default even when an alias or slot configures an
-effort. The tier is a change within the session's own provider, so `mecatui`
-applies it to the same session when the server advertises
-`session_model_switch`, and otherwise creates a peer session with the same
-provider, model, and conversation (using `session_model_reset` to clear effort
-on fork). The picker is available only when the connected server advertises the
-relevant capability.
+Type `/effort` (or press **F7**) as a quick shortcut to change the reasoning-effort
+tier for the current model. Choose **default** to clear the session and saved
+effort override so server, alias, and slot configuration (such as
+`models.default` and `models.slots.plan`) applies again; choose **auto** to pin
+the provider default even when an alias or slot configures an effort. The tier
+is a change within the session's own provider, so `mecatui` applies it to the
+same session when the server advertises `session_model_switch`, and otherwise
+creates a peer session with the same provider, model, and conversation (using
+`session_model_reset` to clear effort on fork). The picker is available only
+when the connected server advertises the relevant capability.
 
 `mecatui` model choices are server-backed. In embedded mode, the local server's
 configuration and credentials determine the inventory. In `connect` mode, the

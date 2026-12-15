@@ -3,7 +3,9 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,21 +43,26 @@ const (
 // While open, requestToken belongs to this surface: it accepts only its own list
 // response so results from earlier picker instances cannot reach the root reducer.
 type modelsState struct {
-	view           modelsView
-	requestToken   uint64
-	catalog        modelCatalog
-	provenance     string
-	loading        bool
-	err            error
-	filtered       []client.ModelInfo
-	includeDefault bool
-	filter         textinput.Model
-	list           *bounded.List
-	rowBudget      int              // view cache, refreshed from Render geometry
-	hitItems       map[HitID]string // view cache: collision-safe model ID, replaced by every Render frame
-	hitControls    map[HitID]modelsControlHit
-	deps           surfaceDeps
-	intent         surfaceIntent
+	view             modelsView
+	requestToken     uint64
+	catalog          modelCatalog
+	resolved         client.ResolvedModel
+	provenance       string
+	loading          bool
+	err              error
+	filtered         []client.ModelInfo
+	includeDefault   bool
+	filter           textinput.Model
+	list             *bounded.List
+	desiredEffort    string                     // staged wire effort for model rows ("", "auto", "low".."max")
+	effortTouched    bool                       // true once the operator explicitly changed effort on a model row
+	defaultRowEffort string                     // staged wire effort on "Server default" (starts "" = full reset)
+	rowBudget        int                        // view cache, refreshed from Render geometry
+	hitItems         map[HitID]string           // view cache: collision-safe model ID, replaced by every Render frame
+	hitEfforts       map[HitID]modelsEffortHit  // view cache: clickable effort tier pills, replaced by every Render frame
+	hitControls      map[HitID]modelsControlHit // view cache: footer action buttons
+	deps             surfaceDeps
+	intent           surfaceIntent
 }
 
 type modelsCatalogIntent struct{ msg client.ModelsMsg }
@@ -63,8 +70,9 @@ type modelsCatalogIntent struct{ msg client.ModelsMsg }
 func (modelsCatalogIntent) isSurfaceIntent() {}
 
 type modelsSelectIntent struct {
-	selection client.ModelSelection
-	label     string
+	change          client.ModelChange
+	label           string
+	nonConfigurable bool
 }
 
 func (modelsSelectIntent) isSurfaceIntent() {}
@@ -79,11 +87,33 @@ func (modelsGlobalDefaultIntent) isSurfaceIntent() {}
 type modelsControlHit struct {
 	selectModel      bool
 	selected, filter string
+	effort           string
 }
 
 type modelsControl struct {
 	rect        cellRect
 	selectModel bool
+}
+
+type modelsEffortHit struct {
+	tier             string
+	selected, filter string
+}
+
+type modelsEffortPill struct {
+	rect cellRect
+	tier string
+}
+
+type modelsEffortPanel struct {
+	visible      bool
+	configurable bool
+	tiers        []string
+	activeTier   string
+	activeWire   string
+	caption      string
+	warning      bool
+	steppedDown  bool
 }
 
 func (s *modelsState) rowCount() int {
@@ -119,16 +149,146 @@ func (s *modelsState) canSelect() bool {
 	return ok
 }
 
+func (s *modelsState) clearHits() {
+	s.hitItems, s.hitEfforts, s.hitControls = nil, nil, nil
+}
+
+const serverDefaultEffortCaption = "clears model and effort overrides (inherits server/alias config)"
+
+func fullEffortPanel() modelsEffortPanel {
+	return modelsEffortPanel{
+		visible:      true,
+		configurable: true,
+		tiers:        effortTiers,
+		activeTier:   effortDefault,
+	}
+}
+
+func (s *modelsState) defaultRowEffortPanel() modelsEffortPanel {
+	wire := s.defaultRowEffort
+	caption := serverDefaultEffortCaption
+	switch wire {
+	case "":
+		if s.catalog.active.ProviderID == "" && s.catalog.active.ModelID == "" &&
+			s.resolved.ReasoningEffort != "" && s.resolved.OverrideReasoningEffort == "" {
+			caption = "clears overrides — inherits server/alias (currently " + terminaltext.SanitizeSingleLine(s.resolved.ReasoningEffort) + ")"
+		}
+	case effortAuto:
+		caption = "server default model · pins provider default effort"
+	default:
+		caption = "server default model · explicit effort override"
+	}
+	return modelsEffortPanel{
+		visible:      true,
+		configurable: true,
+		tiers:        effortTiers,
+		activeTier:   effortLabel(wire),
+		activeWire:   wire,
+		caption:      caption,
+	}
+}
+
+func (s *modelsState) modelEffortCaption(chosen client.ModelInfo, choices effortChoices, effective string, steppedDown bool) (string, bool) {
+	switch {
+	case steppedDown:
+		return "current " + terminaltext.SanitizeSingleLine(s.desiredEffort) + " unsupported here — will use " + effortLabel(effective), true
+	case choices.note != "":
+		return choices.note, choices.warning
+	case effective == "":
+		if s.catalog.active.Matches(chosen) &&
+			s.resolved.ProviderID == chosen.ProviderID && s.resolved.ModelID == chosen.ID &&
+			s.resolved.ReasoningEffort != "" && s.resolved.OverrideReasoningEffort == "" &&
+			!s.effortTouched && s.desiredEffort == "" {
+			return "inherits server/alias config (currently " + terminaltext.SanitizeSingleLine(s.resolved.ReasoningEffort) + ")", false
+		}
+		return "inherits server/alias config", false
+	case effective == effortAuto:
+		return "pins provider default effort", false
+	default:
+		return "explicit effort override", false
+	}
+}
+
+func (s *modelsState) effortPanel() modelsEffortPanel {
+	if s.loading || s.err != nil || s.rowCount() == 0 {
+		return modelsEffortPanel{}
+	}
+	if s.isDefaultChosen() {
+		return s.defaultRowEffortPanel()
+	}
+	chosen, ok := s.chosen()
+	if !ok {
+		return modelsEffortPanel{}
+	}
+	choices := effortChoicesForModel(s.deps.caps, chosen, true, "", "")
+	if s.deps.caps.ModelEffortLevels && chosen.EffortLevelsKnown && len(choices.tiers) == 2 {
+		if s.desiredEffort != "" {
+			return modelsEffortPanel{visible: true, caption: "this model has no effort levels — override will be cleared", warning: true}
+		}
+		return modelsEffortPanel{visible: true, caption: "this model has no effort levels"}
+	}
+	effective, steppedDown := stepDownEffortForTiers(choices.tiers, s.desiredEffort)
+	caption, warning := s.modelEffortCaption(chosen, choices, effective, steppedDown)
+	return modelsEffortPanel{
+		visible:      true,
+		configurable: true,
+		tiers:        choices.tiers,
+		activeTier:   effortLabel(effective),
+		activeWire:   effective,
+		caption:      caption,
+		warning:      warning,
+		steppedDown:  steppedDown,
+	}
+}
+
+func (s *modelsState) cycleEffort(delta int) {
+	panel := s.effortPanel()
+	if !panel.visible || !panel.configurable || len(panel.tiers) == 0 {
+		return
+	}
+	idx := slices.Index(panel.tiers, panel.activeTier)
+	if idx < 0 {
+		idx = 0
+	}
+	s.setEffortTier(panel.tiers[(idx+delta+len(panel.tiers))%len(panel.tiers)])
+}
+
+func (s *modelsState) setEffortTier(tier string) {
+	panel := s.effortPanel()
+	if !panel.visible || !panel.configurable || !slices.Contains(panel.tiers, tier) {
+		return
+	}
+	wire := effortWireValue(tier)
+	if s.isDefaultChosen() {
+		s.defaultRowEffort = wire
+	} else {
+		s.desiredEffort = wire
+		s.effortTouched = true
+	}
+}
+
 func (s *modelsState) selectModel() bool {
 	if s.rowBudget == 0 || !s.canSelect() || s.intent != nil {
 		return false
 	}
+	panel := s.effortPanel()
 	if s.isDefaultChosen() {
-		s.intent = modelsSelectIntent{selection: client.ModelSelection{}, label: serverDefaultLabel}
+		s.intent = modelsSelectIntent{
+			change: client.ModelChange{ResetModel: true, ReasoningEffort: new(panel.activeWire)},
+			label:  serverDefaultLabel,
+		}
 		return true
 	}
 	chosen, _ := s.chosen()
-	s.intent = modelsSelectIntent{client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}, modelLabel(chosen)}
+	change := client.ModelChange{ProviderID: chosen.ProviderID, ModelID: chosen.ID}
+	if !panel.configurable || s.effortTouched || panel.steppedDown {
+		change.ReasoningEffort = new(panel.activeWire)
+	}
+	s.intent = modelsSelectIntent{
+		change:          change,
+		label:           modelLabel(chosen),
+		nonConfigurable: !panel.configurable,
+	}
 	return true
 }
 
@@ -151,7 +311,11 @@ func (s *modelsState) footerControls(width int) ([]string, []modelsControl) {
 	}
 	primary := "Use model"
 	if s.isDefaultChosen() {
-		primary = "Reset"
+		if s.defaultRowEffort == "" {
+			primary = "Reset"
+		} else {
+			primary = "Use default"
+		}
 	}
 	lines, rendered := renderFooterControls(s.deps.theme, width, []footerControlSpec{
 		{hint: s.deps.marks.choose, label: primary, enabled: s.canSelect()},
@@ -173,6 +337,15 @@ func (s *modelsState) modalMaxOuterWidth() int {
 	}
 	if len(s.catalog.models) > 0 || !s.catalog.active.IsZero() || !s.catalog.globalDefault.IsZero() {
 		width = max(width, 4+ansi.StringWidth(serverDefaultRowText))
+		// Reserve width for the full Effort bar + longest static caption so moving
+		// between rows never resizes the card horizontally.
+		if fullEffortLines, _ := s.renderEffortControls(fullEffortPanel(), 0); len(fullEffortLines) > 0 {
+			width = max(width, ansi.StringWidth(fullEffortLines[0]))
+		}
+		width = max(width, ansi.StringWidth(serverDefaultEffortCaption))
+		if s.deps.caps.ModelEffortLevels && slices.ContainsFunc(s.catalog.models, func(mi client.ModelInfo) bool { return !mi.EffortLevelsKnown }) {
+			width = max(width, ansi.StringWidth(effortUnknownLevels))
+		}
 	}
 	for _, model := range s.catalog.models {
 		text := modelRowText(s.catalog.active, s.catalog.globalDefault, s.catalog.configProvenanceProviderIDs, model)
@@ -184,18 +357,16 @@ func (s *modelsState) modalMaxOuterWidth() int {
 }
 
 func (s *modelsState) Render(width, height int) (string, []ClickableRegion) {
-	s.hitControls = nil
+	s.clearHits()
 	list := s.listControl()
 	if width <= 0 || height <= 0 {
 		s.rowBudget = 0
-		s.hitItems = nil
 		return "", nil
 	}
-	prefix, suffix, controls := modelsFrameLines(*s, s.provenance, width, height)
+	prefix, suffix, controls, effortPills := modelsFrameLines(*s, s.provenance, width, height)
 	s.rowBudget = max(0, height-len(prefix)-len(suffix))
 	if s.rowBudget == 0 || ((s.canSelect() || s.deps.keys.Close.Enabled()) && len(controls) == 0) {
 		s.rowBudget = 0
-		s.hitItems = nil
 		if !s.deps.keys.Close.Enabled() {
 			return boundedDisplayLine(s.deps.theme.Style("muted").Render("terminal too small"), width), nil
 		}
@@ -208,10 +379,10 @@ func (s *modelsState) Render(width, height int) (string, []ClickableRegion) {
 	view := list.ViewWithIndicators(bodyRows, list.RevealPending())
 	s.hitItems = make(map[HitID]string)
 
-	return s.renderRows(width, len(prefix)+bodyRows+len(suffix), prefix, suffix, controls, view)
+	return s.renderRows(width, len(prefix)+bodyRows+len(suffix), prefix, suffix, controls, effortPills, view)
 }
 
-func (s *modelsState) renderRows(width, height int, prefix, suffix []string, controls []modelsControl, view bounded.ListView) (string, []ClickableRegion) {
+func (s *modelsState) renderRows(width, height int, prefix, suffix []string, controls []modelsControl, effortPills []modelsEffortPill, view bounded.ListView) (string, []ClickableRegion) {
 	lines := make([]string, 0, height)
 	appendChrome := func(line string) {
 		if len(lines) < max(0, height) {
@@ -249,16 +420,35 @@ func (s *modelsState) renderRows(width, height int, prefix, suffix []string, con
 	for len(lines) < height-len(suffix) {
 		lines = append(lines, "")
 	}
+	suffixOriginY := len(lines)
+	selectedID := s.selectedIdentity()
+	filterVal := s.filter.Value()
+	effortWire := s.effortPanel().activeWire
+	s.hitEfforts = make(map[HitID]modelsEffortHit, len(effortPills))
+	for _, pill := range effortPills {
+		if s.deps.hits == nil {
+			break
+		}
+		rect := pill.rect
+		rect.y0 += suffixOriginY
+		rect.y1 += suffixOriginY
+		if rect.x1 > width || rect.y1 > height {
+			continue
+		}
+		id := s.deps.hits.allocate()
+		s.hitEfforts[id] = modelsEffortHit{tier: pill.tier, selected: selectedID, filter: filterVal}
+		regions = append(regions, ClickableRegion{rect: rect, hit: id})
+	}
 	s.hitControls = make(map[HitID]modelsControlHit)
 	for _, control := range controls {
 		if s.deps.hits == nil {
 			break
 		}
 		rect := control.rect
-		rect.y0 += len(lines)
-		rect.y1 += len(lines)
+		rect.y0 += suffixOriginY
+		rect.y1 += suffixOriginY
 		id := s.deps.hits.allocate()
-		s.hitControls[id] = modelsControlHit{selectModel: control.selectModel, selected: s.selectedIdentity(), filter: s.filter.Value()}
+		s.hitControls[id] = modelsControlHit{selectModel: control.selectModel, selected: selectedID, filter: filterVal, effort: effortWire}
 		regions = append(regions, ClickableRegion{rect: rect, hit: id})
 	}
 	for _, line := range suffix {
@@ -267,8 +457,46 @@ func (s *modelsState) renderRows(width, height int, prefix, suffix []string, con
 	return strings.Join(lines, "\n"), regions
 }
 
+func (s *modelsState) setGlobalDefaultIntent() {
+	if s.isDefaultChosen() {
+		s.intent = modelsGlobalDefaultIntent{}
+		return
+	}
+	chosen, ok := s.chosen()
+	if !ok {
+		return
+	}
+	effort := ""
+	if panel := s.effortPanel(); panel.configurable {
+		effort = panel.activeWire
+	}
+	sel := client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID, ReasoningEffort: effort}
+	if !s.catalog.globalDefault.IsZero() && s.catalog.globalDefault.Matches(chosen) &&
+		(s.catalog.globalDefault == sel || !s.effortTouched) {
+		s.intent = modelsGlobalDefaultIntent{}
+		return
+	}
+	s.intent = modelsGlobalDefaultIntent{selection: sel, label: formatLabelWithEffort(modelLabel(chosen), effort)}
+}
+
+func (s *modelsState) handleEffortKey(msg tea.KeyPressMsg) bool {
+	switch {
+	case key.Matches(msg, s.deps.keys.NextTab):
+		s.cycleEffort(1)
+	case msg.Code == tea.KeyTab && msg.Mod == tea.ModShift:
+		s.cycleEffort(-1)
+	case msg.Code == tea.KeyRight && msg.Mod == 0 && s.filter.Value() == "":
+		s.cycleEffort(1)
+	case msg.Code == tea.KeyLeft && msg.Mod == 0 && s.filter.Value() == "":
+		s.cycleEffort(-1)
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *modelsState) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
-	s.hitItems, s.hitControls = nil, nil
+	s.clearHits()
 	move, navigation := boundedFilterNavigationMove(msg, s.deps.keys)
 	switch {
 	case key.Matches(msg, s.deps.keys.Close):
@@ -278,17 +506,10 @@ func (s *modelsState) HandleKey(msg tea.KeyPressMsg) (tea.Cmd, bool, bool) {
 	case navigation:
 		s.moveCursor(move)
 	case key.Matches(msg, s.deps.keys.SetGlobalDefault):
-		if s.isDefaultChosen() {
-			s.intent = modelsGlobalDefaultIntent{}
-		} else if chosen, ok := s.chosen(); ok {
-			if !s.catalog.globalDefault.IsZero() && s.catalog.globalDefault.Matches(chosen) {
-				s.intent = modelsGlobalDefaultIntent{}
-			} else {
-				s.intent = modelsGlobalDefaultIntent{client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}, modelLabel(chosen)}
-			}
-		}
+		s.setGlobalDefaultIntent()
 	case key.Matches(msg, s.deps.keys.Choose):
 		return nil, true, s.selectModel()
+	case s.handleEffortKey(msg):
 	default:
 		var cmd tea.Cmd
 		s.filter, cmd = s.filter.Update(msg)
@@ -303,9 +524,17 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 		if s.view == modelsNone {
 			return nil, false, false
 		}
-		if target, current := s.hitControls[hit.ID]; current {
-			s.hitItems, s.hitControls = nil, nil
+		if target, current := s.hitEfforts[hit.ID]; current {
+			s.clearHits()
 			if s.rowBudget == 0 || target.selected != s.selectedIdentity() || target.filter != s.filter.Value() {
+				return nil, true, false
+			}
+			s.setEffortTier(target.tier)
+			return nil, true, false
+		}
+		if target, current := s.hitControls[hit.ID]; current {
+			s.clearHits()
+			if s.rowBudget == 0 || target.selected != s.selectedIdentity() || target.filter != s.filter.Value() || target.effort != s.effortPanel().activeWire {
 				return nil, true, false
 			}
 			if target.selectModel {
@@ -314,7 +543,7 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 			return nil, true, s.closeOrClear()
 		}
 		identity, current := s.hitItems[hit.ID]
-		s.hitItems, s.hitControls = nil, nil
+		s.clearHits()
 		if !current || s.rowBudget == 0 || s.loading || s.err != nil {
 			return nil, true, false
 		}
@@ -333,7 +562,7 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 	if result.RequestToken != s.requestToken {
 		return nil, true, false
 	}
-	s.hitItems, s.hitControls = nil, nil
+	s.clearHits()
 	s.loading, s.err = false, result.Err
 	if result.Err != nil {
 		s.catalog.statuses, s.catalog.configProvenanceProviderIDs = nil, nil
@@ -347,7 +576,7 @@ func (s *modelsState) HandleMsg(msg tea.Msg) (tea.Cmd, bool, bool) {
 }
 
 func (s *modelsState) HandleWheel(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
-	s.hitItems, s.hitControls = nil, nil
+	s.clearHits()
 	if s.rowBudget == 0 {
 		return nil, true
 	}
@@ -358,7 +587,7 @@ func (s *modelsState) HandleWheel(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 }
 func (s *modelsState) Close() {
 	s.view = modelsNone
-	s.hitItems, s.hitControls = nil, nil
+	s.clearHits()
 }
 func (s *modelsState) takeSurfaceIntent() surfaceIntent {
 	intent := s.intent
@@ -373,7 +602,7 @@ func (s *modelsState) listControl() *bounded.List {
 }
 
 func (s *modelsState) syncFilter() {
-	s.hitItems, s.hitControls = nil, nil
+	s.clearHits()
 	s.filtered = filterModels(s.catalog.models, s.filter.Value())
 	hasAnyOverride := !s.catalog.active.IsZero() || !s.catalog.globalDefault.IsZero()
 	s.includeDefault = (len(s.catalog.models) > 0 || hasAnyOverride) && serverDefaultMatchesFilter(s.filter.Value())
@@ -457,12 +686,91 @@ func modelsBoundedItems(catalog modelCatalog, models []client.ModelInfo, include
 	return items
 }
 
+func (s *modelsState) renderEffortControls(panel modelsEffortPanel, width int) ([]string, []modelsEffortPill) {
+	th := s.deps.theme
+	const prefixText = "Effort: "
+	prefix := th.Style("muted").Render(prefixText)
+	if !panel.configurable {
+		return []string{prefix + th.Style("muted").Render("none (not configurable for this model)")}, nil
+	}
+	lines := []string{prefix}
+	x := ansi.StringWidth(prefixText)
+	pills := make([]modelsEffortPill, 0, len(panel.tiers))
+	for i, tier := range panel.tiers {
+		label := tier
+		style := th.Style("muted")
+		if tier == panel.activeTier {
+			label = "[" + tier + "]"
+			style = th.Style("spinner").Bold(true)
+		}
+		w := ansi.StringWidth(label)
+		sep := 0
+		if i > 0 {
+			sep = 1
+		}
+		y := len(lines) - 1
+		if width > 0 && x+sep+w > width {
+			lines = append(lines, "  ")
+			y = len(lines) - 1
+			x = 2
+		} else if sep > 0 {
+			lines[y] += " "
+			x++
+		}
+		lines[y] += style.Render(label)
+		pills = append(pills, modelsEffortPill{
+			rect: cellRect{x0: x, x1: x + w, y0: y, y1: y + 1},
+			tier: tier,
+		})
+		x += w
+	}
+	return lines, pills
+}
+
 func modelsFixedLines(picker modelsState) (prefix, suffix []string) {
-	prefix, suffix, _ = modelsFrameLines(picker, picker.provenance, modelsNormalChromeWidth, -1)
+	prefix, suffix, _, _ = modelsFrameLines(picker, picker.provenance, modelsNormalChromeWidth, -1)
 	return prefix, suffix
 }
 
-func modelsFrameLines(picker modelsState, prov string, width, height int) (prefix, suffix []string, controls []modelsControl) {
+func appendModelsEffortSection(picker modelsState, prefix, suffix []string, width, height, buttonLines int) ([]string, []modelsEffortPill) {
+	panel := picker.effortPanel()
+	if !panel.visible {
+		return suffix, nil
+	}
+	effortLines, rawPills := picker.renderEffortControls(panel, width)
+	// Pad narrow-width effort strips to the full-vocabulary wrapped line count so
+	// card height and footer button coordinates stay stable when moving between
+	// rows with different effort-tier counts or non-configurable models.
+	if height >= 0 && width > 0 {
+		fullLines, _ := picker.renderEffortControls(fullEffortPanel(), width)
+		for len(effortLines) < len(fullLines) {
+			effortLines = append(effortLines, "")
+		}
+	}
+	if height >= 0 && height-len(prefix)-len(suffix)-len(effortLines)-buttonLines < 3 {
+		return suffix, nil
+	}
+	originY := len(suffix)
+	for i := range rawPills {
+		rawPills[i].rect.y0 += originY
+		rawPills[i].rect.y1 += originY
+	}
+	suffix = append(suffix, effortLines...)
+	if panel.caption != "" && (height < 0 || height-len(prefix)-len(suffix)-1-buttonLines >= 3) {
+		style := picker.deps.theme.Style("muted")
+		if panel.warning {
+			style = picker.deps.theme.Style("warning")
+		}
+		caption := style.Render(terminaltext.SanitizeSingleLine(panel.caption))
+		if height >= 0 {
+			caption = boundedDisplayLine(caption, width)
+		}
+		suffix = append(suffix, caption)
+	}
+	return suffix, rawPills
+}
+
+func modelsFrameLines(picker modelsState, prov string, width, height int) (prefix, suffix []string, controls []modelsControl, effortPills []modelsEffortPill) {
 	prefix = modelsPrefix(picker, prov)
 	if picker.err == nil {
 		statuses := renderProviderStatusLines(picker.catalog.statuses, len(picker.catalog.models) == 0)
@@ -476,19 +784,28 @@ func modelsFrameLines(picker modelsState, prov string, width, height int) (prefi
 	}
 	suffix = append(suffix, "")
 	buttons, controls := picker.footerControls(width)
+	suffix, effortPills = appendModelsEffortSection(picker, prefix, suffix, width, height, len(buttons))
 	for i := range controls {
 		controls[i].rect.y0 += len(suffix)
 		controls[i].rect.y1 += len(suffix)
 	}
 	suffix = append(suffix, buttons...)
+	hasRows := !picker.loading && picker.err == nil && picker.rowCount() > 0
 	navigation := "type to filter · ↑/↓/" + picker.deps.marks.scrollUp + " move"
-	if !picker.loading && picker.err == nil && picker.rowCount() > 0 && picker.deps.keys.SetGlobalDefault.Enabled() {
+	if hasRows && picker.deps.keys.SetGlobalDefault.Enabled() {
 		navigation += " · " + picker.deps.marks.setGlobalDefault + " set/clear global default"
+	}
+	legend := "● current  ★ global default · reason = reasoning"
+	if hasRows {
+		if picker.deps.keys.NextTab.Enabled() {
+			legend += " · " + cmp.Or(picker.deps.marks.nextTab, "tab") + "/←→ effort"
+		} else {
+			legend += " · ←→ effort"
+		}
 	}
 	help := []string{
 		navigation,
-		"● current  ★ global default",
-		"reason = emits reasoning · set its effort tier with /effort",
+		legend,
 	}
 	if anyUncachedModel(picker.catalog.models) {
 		help = append(help, "no-cache = no prompt-cache breakpoint sent; costly for Claude models")
@@ -502,7 +819,7 @@ func modelsFrameLines(picker modelsState, prov string, width, height int) (prefi
 			suffix = append(suffix, lines...)
 		}
 	}
-	return prefix, suffix, controls
+	return prefix, suffix, controls, effortPills
 }
 
 func modelsPrefix(picker modelsState, prov string) (prefix []string) {
@@ -514,7 +831,7 @@ func modelsPrefix(picker modelsState, prov string) (prefix []string) {
 	if prov != "" {
 		prefix = append(prefix, picker.deps.theme.Style("muted").Render(terminaltext.SanitizeSingleLine(prov)))
 	}
-	prefix = append(prefix, picker.filter.View(), "", picker.deps.theme.Style("warning").Render(modelSwitchDisclosure), "")
+	prefix = append(prefix, picker.filter.View(), picker.deps.theme.Style("warning").Render(modelSwitchDisclosure), "")
 	if picker.loading {
 		return append(prefix, picker.deps.theme.Style("muted").Render("loading…"))
 	}

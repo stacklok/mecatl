@@ -119,6 +119,7 @@ func (m Model) applyModelsCatalog(msg client.ModelsMsg) (tea.Model, tea.Cmd, boo
 	m = m.reduceModelCatalog(msg)
 	if surface, ok := m.modal.(*modelsState); ok {
 		surface.catalog = m.pickerModelCatalog()
+		surface.resolved = m.resolvedSessionModel
 		surface.provenance = m.modelProvenanceLine()
 	}
 	m.refreshOpenEffort()
@@ -227,11 +228,11 @@ func (m Model) modelProvenance(eff client.ModelSelection) string {
 		return "picked this session"
 	case m.deps.Model != "" && m.deps.Model == eff.ModelID:
 		return "--model flag"
-	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault == eff:
+	case m.modelCatalog.workspaceDefaultSet && !m.modelCatalog.workspaceDefault.IsZero() && m.modelCatalog.workspaceDefault.SameModel(eff):
 		return "workspace default"
 	case m.modelCatalog.workspaceDefaultSet && m.modelCatalog.workspaceDefault.IsZero():
 		return serverDefaultLabel
-	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault == eff:
+	case !m.deps.GlobalDefault.IsZero() && m.deps.GlobalDefault.SameModel(eff):
 		return "global default"
 	case statusAutoSelected(m.modelCatalog.statuses, eff.ProviderID):
 		return "auto-selected"

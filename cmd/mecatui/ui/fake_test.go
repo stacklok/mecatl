@@ -194,6 +194,7 @@ type fakeConv struct {
 	carryoverFrom        string
 	carryoverCount       int
 	carryoverIDs         []string
+	carryoverChanges     []client.ModelChange
 	resetModelCarryover  int
 	resetEffortCarryover int
 	forkResetEffortCount int
@@ -453,20 +454,33 @@ func (c *fakeConv) CreateSession(_ context.Context, sel client.ModelSelection, m
 	return id, caps, resolved, nil
 }
 
-// CreateSessionWithCarryover implements the ui SessionCreator's carryover seam
-// (issue #20): it records the source session id (so the carryover e2e asserts
-// the live session id threaded into the carryover create) and delegates to the
-// shared create body — the fake models NO server-side seeding (the carryover is
-// server-side semantics; the ui e2e asserts the id rebind + the carryover method
-// was called with the right source, not transcript preservation, which the
-// server-side create_carryover_test.go owns). carryoverCount + carryoverIDs let
-// a test assert it was NOT called.
-func (c *fakeConv) CreateSessionWithCarryover(ctx context.Context, sourceSessionID string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
+// ForkWithCarryover implements the ui SessionCreator's carryover seam
+// (issue #20): it records the source session id and ModelChange (so tests can
+// assert exact reset/override intent and that the live session id threaded into
+// the fork) and delegates to the shared create body — the fake models NO
+// server-side seeding (server-side create_carryover_test.go owns transcript
+// preservation). carryoverCount + carryoverIDs let a test assert it was NOT called.
+func (c *fakeConv) ForkWithCarryover(ctx context.Context, sourceSessionID string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
 	c.mu.Lock()
 	c.carryoverFrom = sourceSessionID
 	c.carryoverCount++
 	c.carryoverIDs = append(c.carryoverIDs, sourceSessionID)
+	c.carryoverChanges = append(c.carryoverChanges, change)
+	if change.ResetModel {
+		c.resetModelCarryover++
+	}
+	if change.ReasoningEffort != nil && *change.ReasoningEffort == "" {
+		c.resetEffortCarryover++
+	}
 	c.mu.Unlock()
+	sel := client.ModelSelection{}
+	if !change.ResetModel {
+		sel.ProviderID = change.ProviderID
+		sel.ModelID = change.ModelID
+	}
+	if change.ReasoningEffort != nil {
+		sel.ReasoningEffort = *change.ReasoningEffort
+	}
 	return c.CreateSession(ctx, sel, c.mode)
 }
 
@@ -496,23 +510,18 @@ func (c *fakeConv) ClearSession(ctx context.Context, sourceID string, selector *
 	return id, client.SessionSnapshot{Mode: c.mode, Placement: placement, ResolvedModel: resolved, Capabilities: caps}, nil
 }
 
-// ResetModelWithCarryover records an explicit fork-based reset of provider/model
-// (and optionally reasoning effort).
-func (c *fakeConv) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
+// lastCarryoverChange returns the most recent ModelChange passed to
+// ForkWithCarryover (test-goroutine read).
+func (c *fakeConv) lastCarryoverChange() (client.ModelChange, bool) {
 	c.mu.Lock()
-	c.resetModelCarryover++
-	if resetEffort {
-		c.resetEffortCarryover++
+	defer c.mu.Unlock()
+	if len(c.carryoverChanges) == 0 {
+		return client.ModelChange{}, false
 	}
-	c.mu.Unlock()
-	sel := client.ModelSelection{}
-	if !resetEffort {
-		sel.ReasoningEffort = reasoningEffort
-	}
-	return c.CreateSessionWithCarryover(ctx, sourceSessionID, sel)
+	return c.carryoverChanges[len(c.carryoverChanges)-1], true
 }
 
-// carryoverCalls returns how many times CreateSessionWithCarryover was invoked
+// carryoverCalls returns how many times ForkWithCarryover was invoked
 // (test-goroutine read), so a different-provider test can assert it stayed at 0.
 func (c *fakeConv) carryoverCalls() int {
 	c.mu.Lock()

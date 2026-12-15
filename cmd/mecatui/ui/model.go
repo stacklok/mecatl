@@ -63,9 +63,11 @@ type LifecycleNotifier interface {
 // segment).
 type SessionCreator interface {
 	CreateSession(ctx context.Context, sel client.ModelSelection, mode string) (string, client.Capabilities, client.ResolvedModel, error)
-	// CreateSessionWithCarryover forks the current transcript with optional model
-	// overrides; placement and omitted settings are inherited by the server.
-	CreateSessionWithCarryover(ctx context.Context, sourceSessionID string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error)
+	// ForkWithCarryover forks the current transcript with the model and/or
+	// reasoning-effort changes in change; placement and omitted settings are
+	// inherited by the server. Setting ResetModel or a pointer to "" in
+	// ReasoningEffort requires Capabilities.SessionModelReset.
+	ForkWithCarryover(ctx context.Context, sourceSessionID string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error)
 	// ClearSession creates an empty-history successor. selector is nil for ordinary
 	// /clear and points only to an opaque ListWorktrees result for a worktree switch.
 	ClearSession(ctx context.Context, sourceSessionID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error)
@@ -107,11 +109,6 @@ type SessionCreator interface {
 	// server/alias default. A server without session_model_reset treats an empty
 	// ForkSession effort as inherit, so callers gate this on that capability.
 	ForkSessionResetEffort(ctx context.Context, srcID string) (string, error)
-	// ResetModelWithCarryover forks sourceSessionID like CreateSessionWithCarryover
-	// but resets the inherited provider/model override to the server default
-	// (and, when resetEffort is set, clears the reasoning-effort override too;
-	// otherwise reasoningEffort is the explicit effort to keep, empty inheriting).
-	ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error)
 }
 
 // SelectionStore persists + loads the client-side model selection (last-used). It

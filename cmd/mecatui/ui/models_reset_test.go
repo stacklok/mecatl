@@ -53,8 +53,9 @@ func TestModelsResetToServerDefaultInPlace(t *testing.T) {
 	}
 	m = feedCmd(t, mm.(Model), cmd)
 
-	if len(conv.setModelCalls) != 1 || !reflect.DeepEqual(conv.setModelCalls[0].change, client.ModelChange{ResetModel: true}) {
-		t.Fatalf("SetModel calls = %+v, want one ResetModel change", conv.setModelCalls)
+	empty := ""
+	if len(conv.setModelCalls) != 1 || !reflect.DeepEqual(conv.setModelCalls[0].change, client.ModelChange{ResetModel: true, ReasoningEffort: &empty}) {
+		t.Fatalf("SetModel calls = %+v, want one ResetModel+clear-effort change", conv.setModelCalls)
 	}
 	assertNoSessionCreated(t, conv, 0)
 	// Crucial #3208 invariant: even though the server echoed RequestedReasoningEffort="high"

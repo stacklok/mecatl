@@ -1869,19 +1869,12 @@ func (s *sessionAdapter) CreateSessionWithExecution(ctx context.Context, sel cli
 
 func (s *sessionAdapter) DebugTargetID() string { return s.debugTarget }
 
-// CreateSessionWithCarryover implements the ui SessionCreator's carryover seam
-// (issue #20): like CreateSession it carries the pick + mode, but it ALSO sets
-// source_session_id so the server seeds the new session's history from the source.
-// The ui offers the switch unconditionally when a live session exists; the server
-// is the authority on same-vs-cross (same-provider replays verbatim, cross-provider
-// strips the prior provider's replay blobs via StripProviderState). Best-effort
-// CloseSession of the source is the CALLER's job (after the new session is ready).
-func (s *sessionAdapter) CreateSessionWithCarryover(ctx context.Context, sourceSessionID string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
-	return s.cl.CreateSessionWithCarryover(ctx, sel, sourceSessionID)
-}
-
-func (s *sessionAdapter) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
-	return s.cl.ResetModelWithCarryover(ctx, sourceSessionID, reasoningEffort, resetEffort)
+// ForkWithCarryover implements the ui SessionCreator's carryover seam
+// (issue #20): like CreateSession it carries model/effort changes, and sets
+// source_session_id so the server seeds the new session's history from the
+// source (and optional reset_model / reset_reasoning_effort when requested).
+func (s *sessionAdapter) ForkWithCarryover(ctx context.Context, sourceSessionID string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
+	return s.cl.ForkWithCarryover(ctx, sourceSessionID, change)
 }
 
 func (s *sessionAdapter) ClearSession(ctx context.Context, sourceID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error) {

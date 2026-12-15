@@ -200,6 +200,32 @@ func effortLabel(value string) string {
 	return value
 }
 
+// currentEffortOverride returns the session's authoritative explicit reasoning-
+// effort override ("" for unset/default, "auto", or a concrete tier), preferring
+// server-reported overrides under session_model_reset and ignoring stale
+// workspace picks on adopted sessions.
+func (m Model) currentEffortOverride() string {
+	if overrides, ok := m.serverReportedOverrides(); ok {
+		return overrides.ReasoningEffort
+	}
+	if !m.sessionSelectionAdopted {
+		return m.createModelSelection.ReasoningEffort
+	}
+	return ""
+}
+
+// pickerInitialEffort returns the effort wire value to seed in /models so the
+// preview and step-down match what an untouched model switch will preserve. On
+// servers advertising session_model_reset it uses currentEffortOverride; on
+// older servers without session_model_reset it delegates directly to
+// preservedEffortForModelSwitch so preview and commit never disagree.
+func (m Model) pickerInitialEffort() string {
+	if m.caps.SessionModelReset {
+		return m.currentEffortOverride()
+	}
+	return m.preservedEffortForModelSwitch(m.resolvedSessionModel, false)
+}
+
 // currentEffortTier returns the picker row ID to mark as current: the server's
 // effective concrete tier when non-empty, "auto" when explicitly pinned to
 // provider default (from the server's OverrideReasoningEffort when advertised,
@@ -209,13 +235,7 @@ func (m Model) currentEffortTier() string {
 	if m.resolvedSessionModel.ReasoningEffort != "" {
 		return effortLabel(m.resolvedSessionModel.ReasoningEffort)
 	}
-	if overrides, ok := m.serverReportedOverrides(); ok {
-		if overrides.ReasoningEffort == effortAuto {
-			return effortAuto
-		}
-		return effortDefault
-	}
-	if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
+	if m.currentEffortOverride() == effortAuto {
 		return effortAuto
 	}
 	return effortDefault
@@ -306,14 +326,23 @@ func effortCursorFor(tiers []string, current string) int {
 // feature, or before the model is in the inventory, it offers every tier without
 // a claim.
 func (m Model) effortChoicesFor() effortChoices {
-	if !m.caps.ModelEffortLevels {
+	info, found := m.currentModelInfo()
+	return effortChoicesForModel(m.caps, info, found, m.resolvedSessionModel.RequestedReasoningEffort, m.resolvedSessionModel.ReasoningEffort)
+}
+
+// effortChoicesForModel decides which effort tiers are offered for a single
+// catalog model (used by both /effort and /models). When ModelEffortLevels is
+// advertised and the model's levels are known, it offers default and auto plus
+// the levels the model accepts; a model known to accept no levels returns only
+// [default, auto] with note=effortNoLevels and warning=true.
+func effortChoicesForModel(caps client.Capabilities, info client.ModelInfo, found bool, requested, applied string) effortChoices {
+	if !caps.ModelEffortLevels {
 		choices := effortChoices{tiers: effortTiers}
-		if m.currentModelNoReasoning() {
+		if found && !info.Reasoning {
 			choices.note, choices.warning = effortWarning, true
 		}
 		return choices
 	}
-	info, found := m.currentModelInfo()
 	switch {
 	case !found:
 		return effortChoices{tiers: effortTiers}
@@ -326,7 +355,6 @@ func (m Model) effortChoicesFor() effortChoices {
 			choices.tiers = append(choices.tiers, tier)
 		}
 	}
-	requested := m.resolvedSessionModel.RequestedReasoningEffort
 	switch {
 	case len(choices.tiers) == 2:
 		choices.note, choices.warning = effortNoLevels, true
@@ -334,13 +362,38 @@ func (m Model) effortChoicesFor() effortChoices {
 		// The server sends the highest level the model lists below the request, or
 		// none; the echo says which.
 		sent := "the provider default"
-		if applied := m.resolvedSessionModel.ReasoningEffort; applied != "" && applied != effortAuto {
+		if applied != "" && applied != effortAuto {
 			sent = terminaltext.SanitizeSingleLine(applied)
 		}
 		choices.note = "This model doesn't accept " + terminaltext.SanitizeSingleLine(requested) + "; requests use " + sent
 		choices.warning = true
 	}
 	return choices
+}
+
+// stepDownEffortForTiers resolves a desired wire effort ("", "auto", or a
+// concrete tier) against a model's selectable picker tiers. If the desired
+// concrete tier is not accepted by the model, it steps down to the highest
+// accepted tier below it in vocabulary order (matching the server's step-down
+// rule), or "" (default) when none below is accepted.
+func stepDownEffortForTiers(tiers []string, desired string) (effective string, steppedDown bool) {
+	if desired == "" {
+		return "", false
+	}
+	if slices.Contains(tiers, desired) {
+		return desired, false
+	}
+	wantIdx := slices.Index(effortTiers[2:], desired)
+	if wantIdx < 0 {
+		return "", true
+	}
+	for i := wantIdx - 1; i >= 0; i-- {
+		cand := effortTiers[2+i]
+		if slices.Contains(tiers, cand) {
+			return cand, true
+		}
+	}
+	return "", true
 }
 
 // currentModelInfo finds the session's effective model in the loaded inventory.
@@ -355,27 +408,6 @@ func (m Model) currentModelInfo() (client.ModelInfo, bool) {
 		}
 	}
 	return client.ModelInfo{}, false
-}
-
-// currentModelNoReasoning reports whether the CURRENT effective model is KNOWN (from
-// the loaded /models inventory) to NOT support reasoning — so a picked effort tier
-// would be DROPPED by the server's capability gate. It is the TUI half of
-// that gate's acknowledgement (UX): the picker warns up front so a user who restarts
-// the session for an effort they can't get is not left guessing (the server-side
-// degrade only logs). It is CONSERVATIVE — true ONLY when the model is found in the
-// inventory with Reasoning==false; an unknown/unloaded model returns false (fail-open,
-// matching the server's unknown=capable posture), so the warning never cries wolf.
-func (m Model) currentModelNoReasoning() bool {
-	id, pid := m.resolvedSessionModel.ModelID, m.resolvedSessionModel.ProviderID
-	if id == "" {
-		return false // no resolved model yet → say nothing
-	}
-	for _, mi := range m.modelCatalog.models {
-		if mi.ID == id && mi.ProviderID == pid {
-			return !mi.Reasoning
-		}
-	}
-	return false // not in the inventory → unknown → fail-open (no warning)
 }
 
 // effortSelection builds the ModelSelection for a switch that changes ONLY the

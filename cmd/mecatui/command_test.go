@@ -107,9 +107,9 @@ func (*sessionsLaunchCreator) ClearSession(context.Context, string, *client.Work
 	return "", client.SessionSnapshot{}, errors.New("ClearSession must not be called")
 }
 
-func (f *sessionsLaunchCreator) CreateSessionWithCarryover(context.Context, string, client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
+func (f *sessionsLaunchCreator) ForkWithCarryover(context.Context, string, client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
 	f.createCalls++
-	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("CreateSessionWithCarryover must not be called")
+	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("ForkWithCarryover must not be called")
 }
 
 func (*sessionsLaunchCreator) CloseSession(context.Context, string) error { return nil }
@@ -132,11 +132,6 @@ func (*sessionsLaunchCreator) ForkSession(context.Context, string, string) (stri
 
 func (*sessionsLaunchCreator) ForkSessionResetEffort(context.Context, string) (string, error) {
 	return "", nil
-}
-
-func (f *sessionsLaunchCreator) ResetModelWithCarryover(context.Context, string, string, bool) (string, client.Capabilities, client.ResolvedModel, error) {
-	f.createCalls++
-	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("ResetModelWithCarryover must not be called")
 }
 
 func (f *sessionsLaunchCreator) ListSessions(context.Context) ([]client.SessionListItem, error) {
