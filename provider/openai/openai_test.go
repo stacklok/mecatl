@@ -14,15 +14,19 @@ import (
 	"testing"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/responses"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
+
+func testAllowLoopbackHTTP() Option {
+	return WithRequestOption(option.WithUnsafeAllowHTTP())
+}
 
 func decodeFixture(t *testing.T, name string) []port.Chunk {
 	t.Helper()
@@ -627,7 +631,7 @@ func TestInvalidEncryptedContentFallbackUsesUnwrapDiagnostic(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{session.NewUserMessage("hi")}})
 	if got, want := err.Error(), "provider request failed (400 Bad Request) (target: "+srv.URL+"/v1/responses)"; got != want {
 		t.Fatalf("safe display error = %q, want %q", got, want)
@@ -647,7 +651,7 @@ func TestHTTPErrorMetadataPreservesSDKError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/private/../v1?token=must-not-leak#fragment"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/private/../v1?token=must-not-leak#fragment"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{session.NewUserMessage("prompt secret must-not-leak")}})
 	if err == nil {
 		t.Fatal("expected HTTP error")
@@ -683,7 +687,7 @@ func TestHTTPErrorDisplayOmitsInvalidRequestID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{session.NewUserMessage("hi")}})
 	if err == nil {
 		t.Fatal("expected SDK HTTP error")
@@ -1450,7 +1454,7 @@ func TestStreamContextCancel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1528,7 +1532,7 @@ func TestStreamRecoversInvalidEncryptedContent(t *testing.T) {
 			return &result
 		}()},
 	}}
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	ctx := port.WithSessionID(context.Background(), "fallback-session")
 	seq, err := p.Stream(ctx, req)
 	if err != nil {
@@ -1624,7 +1628,7 @@ func TestStreamEncryptedReasoningRecoveryBoundary(t *testing.T) {
 			assistant := session.NewAssistantMessage("visible", tt.reasoning, nil)
 			assistant.ReasoningItemID = tt.itemID
 			req := port.LLMRequest{Model: "gpt-test", Messages: []session.Message{assistant}}
-			err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1")), req)
+			err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP()), req)
 			if err == nil {
 				t.Fatal("stream error = nil, want rejected request")
 			}
@@ -1659,7 +1663,7 @@ func TestStreamDoesNotRepairPreChunkSSEError(t *testing.T) {
 
 	assistant := session.NewAssistantMessage("", packReasoningItems([]reasoningItem{{ID: "rs_1", Blob: "blob"}}), nil)
 	assistant.ReasoningItemID = "rs_1"
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{assistant}})
 	if err == nil {
 		t.Fatal("stream error = nil, want pre-chunk SSE rejection")
@@ -1684,7 +1688,7 @@ func TestStreamDoesNotRepairAfterNeutralChunk(t *testing.T) {
 
 	assistant := session.NewAssistantMessage("", packReasoningItems([]reasoningItem{{ID: "rs_1", Blob: "blob"}}), nil)
 	assistant.ReasoningItemID = "rs_1"
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{assistant}})
 	if err == nil {
 		t.Fatal("stream error = nil, want invalid encrypted-content event")
@@ -1711,7 +1715,7 @@ func TestStreamFailedEncryptedReasoningFallbackIsNonRetryableAndCausal(t *testin
 
 	assistant := session.NewAssistantMessage("", packReasoningItems([]reasoningItem{{ID: "rs_1", Blob: "blob"}}), nil)
 	assistant.ReasoningItemID = "rs_1"
-	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0))),
+	err := collectStreamError(t, New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP()),
 		port.LLMRequest{Model: "gpt-test", Messages: []session.Message{assistant}})
 	if calls != 2 {
 		t.Fatalf("request count = %d, want initial request plus exactly one cleaned fallback", calls)
@@ -2005,7 +2009,7 @@ func TestStreamStampsProviderBodyAndHeader(t *testing.T) {
 		defer srv.Close()
 		allow := false
 		p := New(
-			WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"),
+			WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP(),
 			WithOpenRouterProviderPreferences(func(string) *OpenRouterProviderPreferences {
 				return &OpenRouterProviderPreferences{Order: []string{"anthropic", "google-vertex"}, AllowFallbacks: &allow}
 			}),
@@ -2036,7 +2040,7 @@ func TestStreamStampsProviderBodyAndHeader(t *testing.T) {
 		srv := serve(&capd)
 		defer srv.Close()
 		p := New(
-			WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"),
+			WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP(),
 			WithOpenRouterProviderPreferences(func(string) *OpenRouterProviderPreferences { return nil }),
 			WithOpenRouterMetadata(true),
 		)
@@ -2055,7 +2059,7 @@ func TestStreamStampsProviderBodyAndHeader(t *testing.T) {
 		var capd captured
 		srv := serve(&capd)
 		defer srv.Close()
-		p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"))
+		p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 		if routed := stream(t, p); routed {
 			t.Error("default (openai) entry emitted provider route from unarmed metadata")
 		}

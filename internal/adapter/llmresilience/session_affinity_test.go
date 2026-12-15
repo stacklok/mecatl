@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/openai/openai-go/v4/option"
+
 	"github.com/stacklok/mecatl/contracts/sessionaffinity"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -35,7 +37,7 @@ func TestProviderSessionHeaderRetryWrapper(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	provider := Wrap(openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"), openai.WithMaxRetries(0)), Config{MaxAttempts: 2})
+	provider := Wrap(openai.New(openai.WithAPIKey("test"), openai.WithBaseURL(srv.URL+"/v1"), openai.WithMaxRetries(0), openai.WithRequestOption(option.WithUnsafeAllowHTTP())), Config{MaxAttempts: 2})
 	ctx := port.WithSessionID(context.Background(), sessionID)
 	seq, err := provider.Stream(ctx, port.LLMRequest{Model: "model", Messages: []session.Message{session.NewUserMessage("hello")}})
 	if err != nil {
