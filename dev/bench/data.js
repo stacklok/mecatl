@@ -516232,6 +516232,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797356089300,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "accc39283ea510b47a5dc0789b59af0439d70e51",
+          "message": "chore(ci): check that the server closure builds against the published engine (#3280)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:22:24+01:00",
+          "tree_id": "79c0155aca7cacd8e31763bd8187a468917025fa",
+          "url": "https://github.com/stacklok/mecatl/commit/accc39283ea510b47a5dc0789b59af0439d70e51"
+        },
+        "date": 1797356863624,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12907,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -671082,6 +671121,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797356859557,
+  "lastUpdate": 1797356864808,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
