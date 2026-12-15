@@ -20,7 +20,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -146,7 +145,7 @@ func TestIsProviderChangeRefusalMatchesRealServer(t *testing.T) {
 		PlacementProvider:    modeledPlacementProvider{},
 		PlacementScope:       "test-scope",
 		DefaultResolvedModel: server.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
-		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{
 				Engine: eng, ProviderID: sel.ProviderID, ModelID: sel.ModelID, BuiltForMode: mode,
 			}, nil
