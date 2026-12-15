@@ -460748,6 +460748,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797331198612,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "df4da87a1143fc9ab4212f842114f18340b9e174",
+          "message": "chore(deps): update mcp go sdk (#3144)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>\nCo-authored-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T11:40:07+01:00",
+          "tree_id": "9bb8efb05f798145688638c01653b02c20388f5d",
+          "url": "https://github.com/stacklok/mecatl/commit/df4da87a1143fc9ab4212f842114f18340b9e174"
+        },
+        "date": 1797331952791,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -663894,6 +663928,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797331948950,
+  "lastUpdate": 1797331953707,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
