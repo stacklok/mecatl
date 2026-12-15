@@ -157,14 +157,14 @@ func TestCommitDetachedWait(t *testing.T) {
 			if _, err := p.rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, sessiongate.ErrBusy) {
 				t.Fatalf("Commit() = %v", err)
 			}
-			if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, sessiongate.ErrBusy) {
-				t.Fatalf("Run() = %v", err)
+			if _, err := p.rt.StartRun(userRun("hello")); !errors.Is(err, sessiongate.ErrBusy) {
+				t.Fatalf("StartRun() = %v", err)
 			}
 			if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
 				t.Fatalf("Reload() = %v", err)
 			}
-			if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-				t.Fatalf("WaitRun() = %v", err)
+			if active, ok := p.rt.ActiveRun(); ok {
+				t.Fatalf("ActiveRun() = %v", active)
 			}
 			if _, err := p.rt.WaitCommit(canceledContext()); !errors.Is(err, context.Canceled) {
 				t.Fatalf("WaitCommit(canceled) = %v", err)
@@ -267,14 +267,11 @@ func TestCommitUnknownPausesForRetryCommit(t *testing.T) {
 	if _, err := p.rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, sessiongate.ErrPendingCommit) {
 		t.Fatalf("Commit() = %v", err)
 	}
-	if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, sessiongate.ErrBusy) {
-		t.Fatalf("Run() = %v", err)
+	if _, err := p.rt.StartRun(userRun("hello")); !errors.Is(err, sessiongate.ErrBusy) {
+		t.Fatalf("StartRun() = %v", err)
 	}
-	if _, err := p.rt.RetryRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("RetryRun() = %v", err)
-	}
-	if err := p.rt.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("Cancel() = %v", err)
+	if active, ok := p.rt.ActiveRun(); ok {
+		t.Fatalf("ActiveRun() = %v", active)
 	}
 	if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
 		t.Fatalf("Reload() = %v", err)
@@ -298,7 +295,7 @@ func TestRunExcludesOutOfBandCommit(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("ok")}, nil
 	}}
 	p := newPrepared(t, inv, nil)
-	done := runAsync(context.Background(), p.rt, userRun("hello"))
+	done := waitAsync(context.Background(), startRun(t, p.rt, userRun("hello")))
 	b.await(t)
 	if _, err := p.rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, sessiongate.ErrBusy) {
 		t.Fatalf("Commit() = %v", err)
@@ -312,8 +309,8 @@ func TestRunExcludesOutOfBandCommit(t *testing.T) {
 	if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
 		t.Fatalf("Reload() = %v", err)
 	}
-	if _, err := p.rt.Run(context.Background(), userRun("second")); !errors.Is(err, sessiongate.ErrBusy) {
-		t.Fatalf("overlapping Run() = %v", err)
+	if _, err := p.rt.StartRun(userRun("second")); !errors.Is(err, sessiongate.ErrBusy) {
+		t.Fatalf("overlapping StartRun() = %v", err)
 	}
 	b.open()
 	out := receive(t, done)

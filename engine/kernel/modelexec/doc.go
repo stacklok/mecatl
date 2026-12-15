@@ -15,15 +15,25 @@
 // The Interaction never retries storage, re-invokes the model, truncates or
 // fabricates an outcome, settles requested tool calls, or ends the run. A
 // commit whose acceptance is unknown pauses the Interaction until an explicit
-// Retry resubmits the gate's frozen batch. An outcome that cannot be captured
+// RetryCommit resubmits the gate's frozen batch. An outcome that cannot be captured
 // returns ErrCaptureFailed with bounded, payload-free evidence for the caller's
 // RunEndedCaptureFailed closeout.
 //
-// Interaction is synchronous and caller-serialized: it starts no goroutines,
-// and storage attempts are bounded by the gate's ownership context and commit
-// timeout rather than a caller wait context.
+// While invoked, the Invoker may stream display-only Progress (content
+// deltas, requested-call deltas, and per-invocation usage snapshots) through the
+// emit callback. Each update is validated against StepInput.Limits, detached,
+// and passed to StepInput.Observer.OnProgress; invalid updates are dropped
+// without failing the invocation. emit is an in-flight barrier: callbacks are
+// serialized and none runs after Invoke returns, so Progress never interleaves
+// with the outcome commit. Progress is never persisted, grants no tool
+// authority, and is superseded by the committed outcome. Observer.OnStage
+// reports each stage entry.
 //
-// Provisional: this package is the non-streaming single-step slice for #2891.
-// Revisit the Invoker contract, Stage vocabulary, and usage fallback when the
-// #2664 streaming slice defines progress events and partial-output handling.
+// Interaction is synchronous and caller-serialized: it starts no goroutines
+// and owns no subscribers, and storage attempts are bounded by the gate's
+// ownership context and commit timeout rather than a caller wait context.
+//
+// Provisional: this package is the single-step slice for #2891 and #3262.
+// Revisit the Invoker contract, Stage vocabulary, and usage fallback when
+// partial-output capture on abort (#2664) is designed.
 package modelexec

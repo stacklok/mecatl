@@ -9,7 +9,7 @@
     method func (Config).Validate() error
 func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate, error)
 type Admission struct{}
-type Config struct{Clock resourcegroup.Clock; CommitTimeout time.Duration; Reload func(context.Context) (*session.Session, error)}
+type Config struct{Clock resourcegroup.Clock; CommitTimeout time.Duration; Reload func(context.Context) (*session.Session, error); OnCommit func(prev session.Snapshot, next session.Snapshot, res session.CommitResult)}
 type Gate struct{}
 var ErrBusy error
 var ErrInvalid error

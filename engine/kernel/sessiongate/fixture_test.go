@@ -218,6 +218,9 @@ type fixture struct {
 	authored   atomic.Int32
 	// reload, when set, replaces the default fresh Load in Config.Reload.
 	reload func(context.Context) (*session.Session, error)
+	// onCommit, when set, receives Config.OnCommit notifications. Set it
+	// before starting goroutines that commit.
+	onCommit func(prev, next session.Snapshot, res session.CommitResult)
 }
 
 type fixtureOption func(*fixtureOptions)
@@ -328,7 +331,27 @@ func (f *fixture) config() sessiongate.Config {
 			}
 			return f.load(ctx)
 		},
+		OnCommit: func(prev, next session.Snapshot, res session.CommitResult) {
+			if f.onCommit != nil {
+				f.onCommit(prev, next, res)
+			}
+		},
 	}
+}
+
+// commitNote is one recorded Config.OnCommit call.
+type commitNote struct {
+	prev, next session.Snapshot
+	res        session.CommitResult
+}
+
+// recordCommits records every subsequent OnCommit call.
+func (f *fixture) recordCommits() *[]commitNote {
+	notes := new([]commitNote)
+	f.onCommit = func(prev, next session.Snapshot, res session.CommitResult) {
+		*notes = append(*notes, commitNote{prev, next, res})
+	}
+	return notes
 }
 
 // load replays the Session from the gate's backend.

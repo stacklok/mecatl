@@ -19,6 +19,26 @@ type Config struct {
 	// Gate.Reload. It must return a Session for the gate's SessionID whose
 	// ownership transfers to the gate. Nil disables Reload.
 	Reload func(context.Context) (*session.Session, error)
+	// OnCommit optionally observes every locally applied accepted commit. Nil
+	// disables notification.
+	//
+	// It is called synchronously on the Commit or Retry caller's goroutine,
+	// exactly once per attempt that returns Accepted with a nil error,
+	// including accepted-with-newer-head (res.ReloadRequired). It is not called
+	// for author failures, rejections, unknown acceptance, or
+	// session.ErrAcceptedApply, whose acceptance did not apply locally. prev is
+	// the gate's previous cached snapshot and next the newly cached one, so
+	// successive calls chain prev to the prior next until an explicit Reload
+	// installs a new snapshot without notification.
+	//
+	// It runs without the gate's control lock but while the storage slot is
+	// still held: Snapshot reads proceed (and already return next), while
+	// competing Commit, Retry, and Reload calls fail with ErrBusy and Shutdown
+	// waits for it, so notifications are strictly ordered with acceptance. It
+	// must not call Commit, Retry, Reload, or Shutdown on the same gate. A
+	// panic propagates to the Commit or Retry caller after the slot is
+	// released; it does not mark the gate reload-required.
+	OnCommit func(prev, next session.Snapshot, res session.CommitResult)
 }
 
 // Validate checks required dependencies without calling them. It returns

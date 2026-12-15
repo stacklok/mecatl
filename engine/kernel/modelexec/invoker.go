@@ -7,12 +7,13 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// Invoker executes one immutable logical model request.
+// Invoker executes one immutable logical model request, optionally streaming
+// provisional Progress before its canonical terminal result.
 //
-// Provisional: non-streaming single-outcome contract for #2891 (including the
-// err != nil wins / ignores partial Outcome rule); revisit when the #2664
-// streaming slice defines progress events, bounded assembly, and partial-output
-// cancellation.
+// Provisional: when Invoke returns err != nil, any Outcome and all streamed
+// Progress are discarded and no ModelResponse is persisted, including after a
+// transport or provider abort that streamed partial output. Revisit when
+// partial-response capture on abort (#2664) is designed.
 type Invoker interface {
 	// Invoke executes req once and returns either a canonical Outcome
 	// (with err == nil, carrying exactly one of Response or Failure) or an
@@ -21,7 +22,15 @@ type Invoker interface {
 	// must detach returned Response/Failure/Usage backing from reusable buffers,
 	// and must not fabricate InvocationFailure solely from ctx cancellation or
 	// lease loss.
-	Invoke(ctx context.Context, req modelrequest.Request) (Outcome, error)
+	//
+	// emit is never nil when called by an Interaction. It reports display-only
+	// Progress and returns after the update was delivered or dropped; it
+	// copies what it keeps, so the Invoker may reuse the update's backing once
+	// emit returns. Calls should be sequential; concurrent calls are safe but
+	// their relative order is unspecified. Invalid or over-limit updates and
+	// calls after Invoke returns are silently dropped and never fail the
+	// invocation. Progress never substitutes for the Outcome.
+	Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)
 }
 
 // Outcome carries one canonical terminal model observation (exactly one of

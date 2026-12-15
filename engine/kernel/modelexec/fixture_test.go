@@ -436,20 +436,28 @@ func stepInput() modelexec.StepInput {
 	return modelexec.StepInput{Prepare: prepareRun, Limits: commitLimits()}
 }
 
-// invoker counts calls and delegates to fn, recording each request and
-// whether its context was live during the call.
+// invoker counts calls and delegates to fn, recording each request, whether
+// its context was live during the call, and its emit callback.
 type invoker struct {
 	calls   int
 	req     modelrequest.Request
 	ctx     context.Context
 	liveCtx bool
+	emit    func(modelexec.Progress)
 	fn      func(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error)
 }
 
-func (i *invoker) Invoke(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error) {
+func (i *invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	i.calls++
-	i.req, i.ctx, i.liveCtx = req, ctx, ctx.Err() == nil
+	i.req, i.ctx, i.liveCtx, i.emit = req, ctx, ctx.Err() == nil, emit
 	return i.fn(ctx, req)
+}
+
+// streamer is an Invoker whose function receives emit.
+type streamer func(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error)
+
+func (s streamer) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+	return s(ctx, req, emit)
 }
 
 // returning builds an invoker that returns out with a nil error.

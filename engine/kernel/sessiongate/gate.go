@@ -25,6 +25,10 @@ type Gate struct {
 	handle    *resourcegroup.Handle
 	cfg       Config
 	sessionID sessionid.SessionID
+	// submitCommit is (*session.Session).SubmitCommit; in-package tests replace
+	// it to reach outcomes, such as session.ErrAcceptedApply, that a real
+	// Session cannot produce on demand.
+	submitCommit func(*session.Session, context.Context, *session.SessionCommit) (session.CommitResult, error)
 
 	mu sync.Mutex
 	// sess is replaced only by Reload while it holds the slot.
@@ -77,6 +81,7 @@ func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate
 		handle:       handle,
 		cfg:          cfg,
 		sessionID:    snap.SessionID(),
+		submitCommit: (*session.Session).SubmitCommit,
 		sess:         sess,
 		snapshot:     snap,
 		admissions:   map[*Admission]struct{}{},
@@ -135,7 +140,8 @@ func (g *Gate) Snapshot() (session.Snapshot, error) {
 //
 // Otherwise Commit submits the batch once, bounded by group ownership,
 // Config.CommitTimeout, and an expired Shutdown drain, returning the attempt's
-// CommitResult and error. An error matching session.ErrAcceptanceUnknown leaves
+// CommitResult and error. A locally applied acceptance calls Config.OnCommit
+// before returning. An error matching session.ErrAcceptanceUnknown leaves
 // the frozen batch pending for Retry. A panic during storage submission marks
 // the gate reload-required, clears any pending batch, releases the slot, and
 // propagates. A nil or zero receiver or nil author returns ErrInvalid.
@@ -231,24 +237,20 @@ func (g *Gate) beginSubmitLocked(b *session.SessionCommit) *submitAttempt {
 // submit runs sess.SubmitCommit synchronously for sa and resolves the slot
 // under mu: it records sticky reload, refreshes the cached snapshot on clean
 // acceptance, and either retains the frozen batch as pending (acceptance
-// unknown) or clears pending.
-func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (res session.CommitResult, err error) {
+// unknown) or clears pending. On clean acceptance it then calls
+// Config.OnCommit with mu released but the storage slot still held, so
+// notifications cannot be overtaken by another commit. The slot is released
+// even if SubmitCommit or OnCommit panics; only a SubmitCommit panic fails
+// closed, because a callback panic leaves Session state intact.
+func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitResult, error) {
 	completed := false
 	defer func() {
-		sa.stop()
-		sa.cancel(context.Canceled)
+		if !completed {
+			sa.stop()
+			sa.cancel(context.Canceled)
+		}
 		g.mu.Lock()
-		if completed {
-			g.reloadRequired = g.reloadRequired || res.ReloadRequired
-			if res.Accepted && err == nil {
-				g.snapshot = sess.Snapshot()
-			}
-			if errors.Is(err, session.ErrAcceptanceUnknown) {
-				g.pending = sa.batch
-			} else {
-				g.pending = nil
-			}
-		} else {
+		if !completed {
 			// Fail closed if SubmitCommit panics: Session state may be torn.
 			g.reloadRequired = true
 			g.pending = nil
@@ -258,8 +260,31 @@ func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (res session.Com
 		g.broadcastLocked()
 		g.mu.Unlock()
 	}()
-	res, err = sess.SubmitCommit(sa.ctx, sa.batch)
+	res, err := g.submitCommit(sess, sa.ctx, sa.batch)
 	completed = true
+	sa.stop()
+	sa.cancel(context.Canceled)
+
+	var prev, next session.Snapshot
+	g.mu.Lock()
+	g.reloadRequired = g.reloadRequired || res.ReloadRequired
+	notify := false
+	if res.Accepted && err == nil {
+		prev, next = g.snapshot, sess.Snapshot()
+		g.snapshot = next
+		notify = g.cfg.OnCommit != nil
+	}
+	if errors.Is(err, session.ErrAcceptanceUnknown) {
+		g.pending = sa.batch
+	} else {
+		g.pending = nil
+	}
+	// The attempt is over, so an expired Shutdown drain has nothing to cancel.
+	g.submitCancel = nil
+	g.mu.Unlock()
+	if notify {
+		g.cfg.OnCommit(prev, next, res)
+	}
 	return res, err
 }
 
@@ -268,7 +293,8 @@ func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (res session.Com
 // Shutdown, ownership loss, a required reload (session.ErrReloadRequired), a
 // busy slot (ErrBusy), or no retained batch (ErrNoPendingCommit). The attempt
 // is bounded by group ownership, Config.CommitTimeout, and an expired Shutdown
-// drain; a panic during storage submission fails closed as in Commit. A nil or
+// drain; a panic during storage submission fails closed as in Commit, and a
+// locally applied acceptance calls Config.OnCommit as in Commit. A nil or
 // zero receiver returns ErrInvalid.
 func (g *Gate) Retry() (session.CommitResult, error) {
 	if !g.valid() {

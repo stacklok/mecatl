@@ -34,7 +34,7 @@ func requireCompleted(t *testing.T, p *prepared, inv *invoker, res sessionruntim
 	t.Helper()
 	if err != nil || res.Stage != sessionruntime.RunStageCompleted || !res.Invoked || res.EndReason != session.RunEndedCompleted ||
 		res.OutcomeKind != modelexec.OutcomeResponse || res.ReloadRequired || inv.calls.Load() != 1 {
-		t.Fatalf("Run() = %+v, %v (calls %d)", res, err, inv.calls.Load())
+		t.Fatalf("run = %+v, %v (calls %d)", res, err, inv.calls.Load())
 	}
 	if !res.RequestCommit.Accepted || !res.OutcomeCommit.Accepted || !res.CloseoutCommit.Accepted {
 		t.Fatalf("commits = %+v / %+v / %+v", res.RequestCommit, res.OutcomeCommit, res.CloseoutCommit)
@@ -70,7 +70,8 @@ func TestRunHappyPath(t *testing.T) {
 			wantResp, wantUsage := resp.Clone(), usage.Clone()
 			inv := returning(modelexec.Outcome{Response: resp, Usage: usage})
 			p := newPrepared(t, inv, nil)
-			res, err := p.rt.Run(context.Background(), tc.in())
+			run := startRun(t, p.rt, tc.in())
+			res, err := run.Wait(context.Background())
 			snap := requireCompleted(t, p, inv, res, err)
 			if (res.UserInputID != session.UserInputID{}) != (tc.users == 1) || res.RequestID.RunID() != res.RunID {
 				t.Fatalf("identities = %+v", res)
@@ -85,13 +86,22 @@ func TestRunHappyPath(t *testing.T) {
 					t.Fatalf("records = %+v", c)
 				}
 			}
-			// The finished run was observed by Run, so nothing is left to wait for.
-			if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-				t.Fatalf("WaitRun() = %v", err)
+			// The finished run stays observable, and its control methods
+			// report that it ended.
+			requireRunDone(t, p.rt, run)
+			if again, err := run.Wait(context.Background()); err != nil || again.RunID != res.RunID || again.EndReason != res.EndReason {
+				t.Fatalf("repeated Wait() = %+v, %v", again, err)
 			}
-			// The Session is idle for another run.
-			if _, err := p.rt.Run(context.Background(), userRun("again")); err != nil || inv.calls.Load() != 2 {
-				t.Fatalf("second Run() = %v", err)
+			if st := run.Status(); st.Err != nil || st.Result.RunID != res.RunID || st.Result.Stage != sessionruntime.RunStageCompleted {
+				t.Fatalf("Status() = %+v", st)
+			}
+			// The Session is idle for another run with a distinct handle.
+			next := startRun(t, p.rt, userRun("again"))
+			if next == run {
+				t.Fatal("Run handle reused")
+			}
+			if _, err := next.Wait(context.Background()); err != nil || inv.calls.Load() != 2 {
+				t.Fatalf("second run = %v", err)
 			}
 		})
 	}
@@ -104,9 +114,9 @@ func TestRunInvocationFailureWithUsage(t *testing.T) {
 	p := newPrepared(t, inv, nil)
 	in := userRun("hello")
 	in.UsagePurpose = "custom"
-	res, err := p.rt.Run(context.Background(), in)
+	res, err := runWait(p.rt, in)
 	if err != nil || res.Stage != sessionruntime.RunStageCompleted || res.OutcomeKind != modelexec.OutcomeFailure || res.EndReason != session.RunEndedError || inv.calls.Load() != 1 {
-		t.Fatalf("Run() = %+v, %v", res, err)
+		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
 	requireEnded(t, s, res.RunID, session.RunEndedError)
@@ -146,9 +156,9 @@ func TestRunRejectsBeforeAnyWork(t *testing.T) {
 			inv := returning(modelexec.Outcome{Response: textResponse("unused")})
 			p := newPrepared(t, inv, nil)
 			before := p.store.appends.Load()
-			res, err := p.rt.Run(context.Background(), tc.in)
-			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || res.Stage != sessionruntime.RunStageInitial {
-				t.Fatalf("Run() = %+v, %v; want %v", res, err, tc.want)
+			run, err := p.rt.StartRun(tc.in)
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || run != nil {
+				t.Fatalf("StartRun() = %v, %v; want %v", run, err, tc.want)
 			}
 			if inv.calls.Load() != 0 || p.store.appends.Load() != before {
 				t.Fatal("rejected input invoked or appended")
@@ -158,16 +168,8 @@ func TestRunRejectsBeforeAnyWork(t *testing.T) {
 	}
 	t.Run("no invoker", func(t *testing.T) {
 		p := newPrepared(t, nil, nil)
-		if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, sessionruntime.ErrNoInvoker) {
-			t.Fatalf("Run() = %v", err)
-		}
-		mustIdle(t, p.rt)
-	})
-	t.Run("canceled wait", func(t *testing.T) {
-		inv := returning(modelexec.Outcome{Response: textResponse("unused")})
-		p := newPrepared(t, inv, nil)
-		if _, err := p.rt.Run(canceledContext(), userRun("hello")); !errors.Is(err, context.Canceled) || inv.calls.Load() != 0 {
-			t.Fatalf("Run() = %v", err)
+		if run, err := p.rt.StartRun(userRun("hello")); !errors.Is(err, sessionruntime.ErrNoInvoker) || run != nil {
+			t.Fatalf("StartRun() = %v, %v", run, err)
 		}
 		mustIdle(t, p.rt)
 	})
@@ -206,35 +208,45 @@ func TestRunRequestCommitPreAppendFailureLeavesNoRun(t *testing.T) {
 			}
 			in := tc.in
 			before := p.store.appends.Load()
-			res, err := p.rt.Run(context.Background(), in)
+			run := startRun(t, p.rt, in)
+			res, err := run.Wait(context.Background())
 			if err == nil || res.Stage != sessionruntime.RunStageRequestCommit || res.Invoked || res.RequestCommit.Proposal != (history.CommitRef{}) ||
 				res.RunID != (session.RunID{}) || res.UserInputID != (session.UserInputID{}) || res.ReloadRequired {
-				t.Fatalf("Run() = %+v, %v", res, err)
+				t.Fatalf("run = %+v, %v", res, err)
 			}
 			s := p.snapshot(t)
 			if inv.calls.Load() != 0 || p.store.appends.Load() != before || s.ActiveRun() != (session.RunID{}) || s.RunCount() != 0 {
 				t.Fatal("pre-append failure invoked, appended, or left a run")
 			}
+			requireRunDone(t, p.rt, run)
 			mustIdle(t, p.rt)
 		})
 	}
 }
 
-func TestRunRequestCommitUnknownPausesUntilRetryRun(t *testing.T) {
+func TestRunRequestCommitUnknownPausesUntilRetry(t *testing.T) {
 	inv := returning(modelexec.Outcome{Response: textResponse("ok")})
 	p := newPrepared(t, inv, nil)
 	p.store.setHook(lostAckAppend)
-	paused, err := p.rt.Run(context.Background(), userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageRequestCommit || paused.Invoked ||
 		paused.RequestCommit.Proposal == (history.CommitRef{}) || paused.RequestID == (session.ModelRequestID{}) || inv.calls.Load() != 0 {
-		t.Fatalf("Run() = %+v, %v", paused, err)
+		t.Fatalf("run = %+v, %v", paused, err)
 	}
 	appends := p.store.appends.Load()
 	for range 2 { // Waiting never retries.
-		res, err := p.rt.WaitRun(context.Background())
+		res, err := run.Wait(context.Background())
 		if !errors.Is(err, session.ErrAcceptanceUnknown) || res.RequestCommit != paused.RequestCommit || inv.calls.Load() != 0 || p.store.appends.Load() != appends {
-			t.Fatalf("WaitRun() = %+v, %v", res, err)
+			t.Fatalf("Wait() = %+v, %v", res, err)
 		}
+	}
+	if st := run.Status(); st.State != sessionruntime.RunStatePaused || !errors.Is(st.Err, session.ErrAcceptanceUnknown) ||
+		st.Result.RequestCommit != paused.RequestCommit {
+		t.Fatalf("Status() = %+v", st)
+	}
+	if active, ok := p.rt.ActiveRun(); !ok || active != run {
+		t.Fatalf("ActiveRun() = %v, %v", active, ok)
 	}
 	// The run's batch cannot be resumed or bypassed out of band.
 	if _, err := p.rt.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
@@ -246,8 +258,8 @@ func TestRunRequestCommitUnknownPausesUntilRetryRun(t *testing.T) {
 	if _, err := p.rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, sessiongate.ErrBusy) {
 		t.Fatalf("Commit() = %v", err)
 	}
-	if _, err := p.rt.Run(context.Background(), userRun("again")); !errors.Is(err, sessiongate.ErrBusy) {
-		t.Fatalf("Run() while paused = %v", err)
+	if _, err := p.rt.StartRun(userRun("again")); !errors.Is(err, sessiongate.ErrBusy) {
+		t.Fatalf("StartRun() while paused = %v", err)
 	}
 	if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
 		t.Fatalf("Reload() = %v", err)
@@ -256,20 +268,18 @@ func TestRunRequestCommitUnknownPausesUntilRetryRun(t *testing.T) {
 		t.Fatal("refused operations appended or invoked")
 	}
 	p.store.setHook(nil)
-	// Advance the clock before RetryRun so Proposal equality proves the
+	// Advance the clock before Retry so Proposal equality proves the
 	// preparation timestamp was not resampled.
 	p.h.clock.Advance(time.Second)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	snap := requireCompleted(t, p, inv, res, err)
 	if res.RequestCommit.Proposal != paused.RequestCommit.Proposal || res.RequestID != paused.RequestID {
-		t.Fatal("RetryRun did not resubmit the exact frozen proposal")
+		t.Fatal("Retry did not resubmit the exact frozen proposal")
 	}
 	if snap.RunCount() != 1 {
 		t.Fatalf("runs = %d", snap.RunCount())
 	}
-	if _, err := p.rt.RetryRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("RetryRun() after completion = %v", err)
-	}
+	requireRunDone(t, p.rt, run)
 }
 
 func TestRunRequestCommitReloadRequired(t *testing.T) {
@@ -277,9 +287,9 @@ func TestRunRequestCommitReloadRequired(t *testing.T) {
 		inv := returning(modelexec.Outcome{Response: textResponse("ok")})
 		p := newPrepared(t, inv, nil)
 		p.commitBehind(t, p.sid)
-		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		res, err := runWait(p.rt, userRun("hello"))
 		if !errors.Is(err, session.ErrConflict) || !res.ReloadRequired || res.Invoked || res.Stage != sessionruntime.RunStageRequestCommit || inv.calls.Load() != 0 {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		requireReloadIdle(t, p)
 	})
@@ -292,14 +302,15 @@ func TestRunRequestCommitReloadRequired(t *testing.T) {
 			inv := returning(modelexec.Outcome{Response: textResponse("ok")})
 			p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.History.RetryWindow = tc.window })
 			p.store.setHook(lostAckAppend)
-			if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, session.ErrAcceptanceUnknown) {
-				t.Fatalf("Run() = %v", err)
+			run := startRun(t, p.rt, userRun("hello"))
+			if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
+				t.Fatalf("Wait() = %v", err)
 			}
 			p.store.setHook(nil)
 			p.commitBehind(t, p.sid)
-			res, err := p.rt.RetryRun(context.Background())
+			res, err := retryWait(t, run)
 			if !errors.Is(err, tc.want) || !res.ReloadRequired || res.Invoked || inv.calls.Load() != 0 {
-				t.Fatalf("RetryRun() = %+v, %v", res, err)
+				t.Fatalf("retried run = %+v, %v", res, err)
 			}
 			if tc.want == session.ErrReloadRequired && !res.RequestCommit.Accepted {
 				t.Fatal("newer head not reported accepted")
@@ -313,8 +324,8 @@ func TestRunRequestCommitReloadRequired(t *testing.T) {
 // runtime idle, refusing writes until Reload.
 func requireReloadIdle(t *testing.T, p *prepared) {
 	t.Helper()
-	if _, err := p.rt.RetryRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("RetryRun() = %v", err)
+	if active, ok := p.rt.ActiveRun(); ok {
+		t.Fatalf("ActiveRun() = %v", active)
 	}
 	if _, err := p.rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, session.ErrReloadRequired) {
 		t.Fatalf("Commit() before Reload = %v", err)
@@ -332,33 +343,41 @@ func TestRunDetachedWaitDuringInvoke(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("late")}, nil
 	}}
 	p := newPrepared(t, inv, nil)
+	run := startRun(t, p.rt, userRun("hello"))
 	waitCtx, cancel := context.WithCancel(context.Background())
-	done := runAsync(waitCtx, p.rt, userRun("hello"))
+	done := waitAsync(waitCtx, run)
 	b.await(t)
 	cancel()
 	if out := receive(t, done); !errors.Is(out.err, context.Canceled) || out.res.Stage != sessionruntime.RunStageInitial {
-		t.Fatalf("Run() = %+v, %v", out.res, out.err)
+		t.Fatalf("Wait() = %+v, %v", out.res, out.err)
 	}
 	// The driver keeps running: snapshots stay available, overlapping
-	// retries are refused, and a canceled wait returns at once.
-	if s := p.snapshot(t); s.ActiveRun() == (session.RunID{}) {
+	// retries are refused, a canceled wait returns at once, and Status
+	// reports the live stage and accepted identities.
+	s := p.snapshot(t)
+	if s.ActiveRun() == (session.RunID{}) {
 		t.Fatal("request not accepted before invocation")
 	}
-	if _, err := p.rt.RetryRun(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
-		t.Fatalf("RetryRun() = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, sessiongate.ErrBusy) {
+		t.Fatalf("RetryCommit() = %v", err)
 	}
-	if _, err := p.rt.WaitRun(canceledContext()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("WaitRun(canceled) = %v", err)
+	if _, err := run.Wait(canceledContext()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait(canceled) = %v", err)
+	}
+	if st := run.Status(); st.State != sessionruntime.RunStateRunning || st.Err != nil || st.Result.Stage != sessionruntime.RunStageInvoke ||
+		st.Result.RunID != s.ActiveRun() || st.Result.RequestID.RunID() != s.ActiveRun() {
+		t.Fatalf("Status() = %+v", st)
+	}
+	if active, ok := p.rt.ActiveRun(); !ok || active != run {
+		t.Fatalf("ActiveRun() = %v, %v", active, ok)
 	}
 	b.open()
-	res, err := p.rt.WaitRun(context.Background())
+	res, err := run.Wait(context.Background())
 	requireCompleted(t, p, inv, res, err)
-	if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("second WaitRun() = %v", err)
-	}
+	requireRunDone(t, p.rt, run)
 }
 
-func TestRunDetachedOutcomeObservedAfterCompletion(t *testing.T) {
+func TestRunConcurrentWaitersObserveOneOutcome(t *testing.T) {
 	b := newBarrier(t)
 	inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
 		close(b.entered)
@@ -366,55 +385,62 @@ func TestRunDetachedOutcomeObservedAfterCompletion(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("late")}, nil
 	}}
 	p := newPrepared(t, inv, nil)
-	waitCtx, cancel := context.WithCancel(context.Background())
-	done := runAsync(waitCtx, p.rt, userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	const waiters = 4
+	var dones []<-chan runOutcome
+	for range waiters {
+		dones = append(dones, waitAsync(context.Background(), run))
+	}
 	b.await(t)
-	cancel()
-	receive(t, done)
 	b.open()
-	// RetryRun reports ErrNoActiveRun only once the run has exited.
-	if err := spin(func() bool {
-		_, err := p.rt.RetryRun(context.Background())
-		return errors.Is(err, sessionruntime.ErrNoActiveRun)
-	}); err != nil {
-		t.Fatal(err)
+	first := receive(t, dones[0])
+	requireCompleted(t, p, inv, first.res, first.err)
+	for _, done := range dones[1:] {
+		out := receive(t, done)
+		if out.err != nil || out.res.RunID != first.res.RunID || out.res.CloseoutCommit != first.res.CloseoutCommit {
+			t.Fatalf("waiter = %+v, %v; want %+v", out.res, out.err, first.res)
+		}
 	}
-	res, err := p.rt.WaitRun(context.Background())
-	requireCompleted(t, p, inv, res, err)
-	if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("second WaitRun() = %v", err)
+	// Waiting after completion returns the same outcome at once.
+	if res, err := run.Wait(canceledContext()); err != nil || res.RunID != first.res.RunID {
+		t.Fatalf("Wait() after completion = %+v, %v", res, err)
 	}
+	requireRunDone(t, p.rt, run)
 }
 
 func TestRunCancelWhileRequestPausedInterruptsWithoutInvocation(t *testing.T) {
 	inv := returning(modelexec.Outcome{Response: textResponse("unused")})
 	p := newPrepared(t, inv, nil)
 	p.store.setHook(failAppend)
-	if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("Run() = %v", err)
+	run := startRun(t, p.rt, userRun("hello"))
+	if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Wait() = %v", err)
 	}
 	for range 2 { // Cancel is idempotent while the run is owned.
-		if err := p.rt.Cancel(context.Background()); err != nil {
+		if err := run.Cancel(); err != nil {
 			t.Fatalf("Cancel() = %v", err)
 		}
 	}
 	p.store.setHook(nil)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	if !errors.Is(err, context.Canceled) || res.Invoked || inv.calls.Load() != 0 || !res.RequestCommit.Accepted ||
 		res.EndReason != session.RunEndedInterrupted || res.Stage != sessionruntime.RunStageCompleted {
-		t.Fatalf("RetryRun() = %+v, %v", res, err)
+		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	requireEnded(t, p.loaded(t, p.sid), res.RunID, session.RunEndedInterrupted)
-	if err := p.rt.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("Cancel() after run = %v", err)
-	}
+	requireRunDone(t, p.rt, run)
 	// Cancel never released the Group lease: a later run invokes normally
-	// under a fresh operation context.
+	// under a fresh operation context, and the ended run's Cancel cannot
+	// reach it.
 	if p.g.Err() != nil {
 		t.Fatalf("group ended: %v", p.g.Err())
 	}
-	if res, err := p.rt.Run(context.Background(), userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted || inv.calls.Load() != 1 {
-		t.Fatalf("later Run() = %+v, %v", res, err)
+	next := startRun(t, p.rt, userRun("next"))
+	if err := run.Cancel(); !errors.Is(err, sessionruntime.ErrRunEnded) {
+		t.Fatalf("stale Cancel() = %v", err)
+	}
+	if res, err := next.Wait(context.Background()); err != nil || res.EndReason != session.RunEndedCompleted || inv.calls.Load() != 1 {
+		t.Fatalf("later run = %+v, %v", res, err)
 	}
 }
 
@@ -426,14 +452,15 @@ func TestRunCancelDuringInvoke(t *testing.T) {
 		return modelexec.Outcome{}, ctx.Err()
 	}}
 	p := newPrepared(t, inv, nil)
-	done := runAsync(context.Background(), p.rt, userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	done := waitAsync(context.Background(), run)
 	b.await(t)
-	if err := p.rt.Cancel(context.Background()); err != nil {
+	if err := run.Cancel(); err != nil {
 		t.Fatal(err)
 	}
 	out := receive(t, done)
 	if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || !out.res.Invoked || out.res.OutcomeKind != modelexec.OutcomeNone {
-		t.Fatalf("Run() = %+v, %v", out.res, out.err)
+		t.Fatalf("Wait() = %+v, %v", out.res, out.err)
 	}
 	s := p.loaded(t, p.sid)
 	requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
@@ -452,9 +479,9 @@ func TestRunInvokeErrorEndsRunAsError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) { return out, errInvoke }}
 			p := newPrepared(t, inv, nil)
-			res, err := p.rt.Run(context.Background(), userRun("hello"))
+			res, err := runWait(p.rt, userRun("hello"))
 			if !errors.Is(err, errInvoke) || res.EndReason != session.RunEndedError || res.Stage != sessionruntime.RunStageCompleted || res.OutcomeKind != modelexec.OutcomeNone || inv.calls.Load() != 1 {
-				t.Fatalf("Run() = %+v, %v", res, err)
+				t.Fatalf("run = %+v, %v", res, err)
 			}
 			s := p.loaded(t, p.sid)
 			requireEnded(t, s, res.RunID, session.RunEndedError)
@@ -479,16 +506,21 @@ func TestRunCancelDuringOutcomeCommitInterrupts(t *testing.T) {
 			inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
 				p.store.setHook(afterAppend(func() {
 					p.store.setHook(nil)
-					if err := p.rt.Cancel(context.Background()); err != nil {
+					run, ok := p.rt.ActiveRun()
+					if !ok {
+						t.Error("no active run during outcome commit")
+						return
+					}
+					if err := run.Cancel(); err != nil {
 						t.Errorf("Cancel() = %v", err)
 					}
 				}))
 				return modelexec.Outcome{Response: tc.resp()}, nil
 			}}
 			p = newPrepared(t, inv, nil)
-			res, err := p.rt.Run(context.Background(), userRun("hello"))
+			res, err := runWait(p.rt, userRun("hello"))
 			if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || !res.OutcomeCommit.Accepted || len(res.RequestedCalls) != tc.calls {
-				t.Fatalf("Run() = %+v, %v", res, err)
+				t.Fatalf("run = %+v, %v", res, err)
 			}
 			s := p.loaded(t, p.sid)
 			requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
@@ -527,15 +559,15 @@ func TestRunStubToolSettlement(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("done")}, nil
 	}
 	p := newPrepared(t, inv, nil)
-	res, err := p.rt.Run(context.Background(), userRun("hello"))
+	res, err := runWait(p.rt, userRun("hello"))
 	if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.EndReason != session.RunEndedError || res.Stage != sessionruntime.RunStageCompleted || len(res.RequestedCalls) != 3 {
-		t.Fatalf("Run() = %+v, %v", res, err)
+		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
 	requireEnded(t, s, res.RunID, session.RunEndedError)
 	requireUnavailable(t, s, res.RequestedCalls)
 	// The Session is idle: the next run proceeds normally.
-	if res, err := p.rt.Run(context.Background(), userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted {
+	if res, err := runWait(p.rt, userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("next Run() = %+v, %v", res, err)
 	}
 }
@@ -549,13 +581,14 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 		return modelexec.Outcome{Response: resp, Usage: usage}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	paused, err := p.rt.Run(context.Background(), userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageOutcomeCommit || !paused.Invoked ||
 		paused.OutcomeCommit.Proposal == (history.CommitRef{}) || paused.EndReason != "" {
-		t.Fatalf("Run() = %+v, %v", paused, err)
+		t.Fatalf("Wait() = %+v, %v", paused, err)
 	}
-	if res, err := p.rt.WaitRun(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) || res.OutcomeCommit != paused.OutcomeCommit {
-		t.Fatalf("WaitRun() = %+v, %v", res, err)
+	if res, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) || res.OutcomeCommit != paused.OutcomeCommit {
+		t.Fatalf("repeated Wait() = %+v, %v", res, err)
 	}
 	// The Invoker reusing every returned buffer while the outcome batch is
 	// frozen cannot alter what is retried and accepted.
@@ -566,10 +599,10 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	*usage.Buckets[0].Counters.Input = 999
 	usage.Raw.Data[0] = 'X'
 	p.store.setHook(nil)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.EndReason != session.RunEndedError || inv.calls.Load() != 1 ||
 		res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) {
-		t.Fatalf("RetryRun() = %+v, %v", res, err)
+		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	for _, s := range []session.Snapshot{p.snapshot(t), p.loaded(t, p.sid)} {
 		requireResponse(t, s, res.RequestID, wantResp)
@@ -617,20 +650,21 @@ func TestRunCloseoutUnknownRetriesOnlyCloseout(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("ok")}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	paused, err := p.rt.Run(context.Background(), userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageCloseout || !paused.Invoked ||
 		!paused.OutcomeCommit.Accepted || paused.CloseoutCommit.Proposal == (history.CommitRef{}) || paused.EndReason != "" {
-		t.Fatalf("Run() = %+v, %v", paused, err)
+		t.Fatalf("Wait() = %+v, %v", paused, err)
 	}
-	if res, err := p.rt.WaitRun(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) || res.Stage != sessionruntime.RunStageCloseout {
-		t.Fatalf("WaitRun() = %+v, %v", res, err)
+	if st := run.Status(); st.State != sessionruntime.RunStatePaused || st.Result.Stage != sessionruntime.RunStageCloseout {
+		t.Fatalf("Status() = %+v", st)
 	}
 	appends := p.store.appends.Load()
 	p.store.setHook(nil)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	requireCompleted(t, p, inv, res, err)
 	if res.CloseoutCommit.Proposal != paused.CloseoutCommit.Proposal || res.OutcomeCommit != paused.OutcomeCommit || p.store.appends.Load() != appends+1 {
-		t.Fatal("RetryRun did not retry only the frozen closeout")
+		t.Fatal("Retry did not retry only the frozen closeout")
 	}
 }
 
@@ -641,15 +675,16 @@ func TestRunCloseoutAcceptedWithNewerHeadRequiresReload(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("ok")}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("Run() = %v", err)
+	run := startRun(t, p.rt, userRun("hello"))
+	if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Wait() = %v", err)
 	}
 	p.store.setHook(nil)
 	p.commitBehind(t, p.sid)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	if !errors.Is(err, session.ErrReloadRequired) || !res.ReloadRequired || !res.CloseoutCommit.Accepted ||
 		res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCloseout || inv.calls.Load() != 1 {
-		t.Fatalf("RetryRun() = %+v, %v", res, err)
+		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	requireReloadIdle(t, p)
 	if s := p.snapshot(t); s.ActiveRun() != (session.RunID{}) {
@@ -669,18 +704,15 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	in.EffectiveInput = &session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(uint64(1))}, inlineInput("inline")}}
 	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}}}
 	wantUser, wantEffective := in.UserInput.Clone(), in.EffectiveInput.Clone()
-	waitCtx, cancel := context.WithCancel(context.Background())
-	done := runAsync(waitCtx, p.rt, in)
+	run := startRun(t, p.rt, in)
 	b.await(t)
-	cancel()
-	receive(t, done)
 	// The caller reuses every buffer while the driver still runs.
 	in.UserInput.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[1].Inline.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[0].UserInputID = new(uint64(9))
 	in.Parameters.PrivateReplay[0].SourceAPI = "mutated"
 	b.open()
-	res, err := p.rt.WaitRun(context.Background())
+	res, err := run.Wait(context.Background())
 	requireCompleted(t, p, inv, res, err)
 	s := p.loaded(t, p.sid)
 	for r := range s.Records() {
@@ -727,7 +759,7 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 			want := resp.Clone()
 			inv := returning(modelexec.Outcome{Response: resp, Usage: tc.usage})
 			p := newPrepared(t, inv, tc.tweak)
-			res, err := p.rt.Run(context.Background(), userRun("hello"))
+			res, err := runWait(p.rt, userRun("hello"))
 			requireCompleted(t, p, inv, res, err)
 			if res.UsageErr == nil || res.UsageID != (session.UsageID{}) {
 				t.Fatalf("usage result = %v, %v", res.UsageID, res.UsageErr)
@@ -748,12 +780,13 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 			return modelexec.Outcome{Response: textResponse("kept"), Usage: usageReport()}, nil
 		}}
 		p = newPrepared(t, inv, nil)
-		paused, err := p.rt.Run(context.Background(), userRun("hello"))
+		run := startRun(t, p.rt, userRun("hello"))
+		paused, err := run.Wait(context.Background())
 		if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || paused.Stage != sessionruntime.RunStageOutcomeCommit || paused.UsageErr != nil {
-			t.Fatalf("Run() = %+v, %v", paused, err)
+			t.Fatalf("Wait() = %+v, %v", paused, err)
 		}
 		p.store.setHook(nil)
-		res, err := p.rt.RetryRun(context.Background())
+		res, err := retryWait(t, run)
 		requireCompleted(t, p, inv, res, err)
 		if res.UsageID == (session.UsageID{}) || countRecords(p.loaded(t, p.sid)).usages != 1 {
 			t.Fatal("frozen batch lost usage")
@@ -780,9 +813,9 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inv := returning(tc.out)
 			p := newPrepared(t, inv, nil)
-			res, err := p.rt.Run(context.Background(), userRun("hello"))
+			res, err := runWait(p.rt, userRun("hello"))
 			if !errors.Is(err, modelexec.ErrCaptureFailed) || res.Stage != sessionruntime.RunStageCompleted || res.EndReason != session.RunEndedCaptureFailed || inv.calls.Load() != 1 {
-				t.Fatalf("Run() = %+v, %v", res, err)
+				t.Fatalf("run = %+v, %v", res, err)
 			}
 			if res.CaptureFailure == nil || res.CaptureFailure.RequestID != res.RequestID.RunRelative() {
 				t.Fatalf("CaptureFailure = %+v", res.CaptureFailure)
@@ -814,10 +847,10 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		// while evidence alone (1 record) fits without falling back to bulk closeout.
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.SoftMaxRetainedRecords = 8 })
 		beforeAppends := p.store.appends.Load()
-		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		res, err := runWait(p.rt, userRun("hello"))
 		if !errors.Is(err, modelexec.ErrCaptureFailed) || res.Stage != sessionruntime.RunStageCompleted ||
 			res.EndReason != session.RunEndedCaptureFailed || res.UsageErr == nil || res.UsageID != (session.UsageID{}) {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		// Exactly two storage appends: request commit + evidence-only closeout (zero appends for rejected evidence+usage).
 		if got := p.store.appends.Load() - beforeAppends; got != 2 {
@@ -834,8 +867,8 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		if s.ActiveRun() != (session.RunID{}) {
 			t.Fatal("run left active")
 		}
-		if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-			t.Fatalf("WaitRun() = %v", err)
+		if active, ok := p.rt.ActiveRun(); ok {
+			t.Fatalf("ActiveRun() = %v", active)
 		}
 	})
 	t.Run("tight soft limits fall back to minimal ending", func(t *testing.T) {
@@ -844,9 +877,9 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		// only the reserved minimal ending still fits.
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.SoftMaxRetainedRecords = 7 })
 		beforeAppends := p.store.appends.Load()
-		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		res, err := runWait(p.rt, userRun("hello"))
 		if !errors.Is(err, modelexec.ErrCaptureFailed) || res.EndReason != session.RunEndedCaptureFailed || res.UsageErr == nil || res.UsageID != (session.UsageID{}) {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		// Exactly two storage appends: request commit + minimal closeout (zero appends for rejected attempts).
 		if got := p.store.appends.Load() - beforeAppends; got != 2 {
@@ -875,23 +908,24 @@ func TestRunCaptureFailureClosesRun(t *testing.T) {
 		}}
 		p = newPrepared(t, inv, nil)
 		beforeAppends := p.store.appends.Load()
-		paused, err := p.rt.Run(context.Background(), userRun("hello"))
+		run := startRun(t, p.rt, userRun("hello"))
+		paused, err := run.Wait(context.Background())
 		if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) ||
 			paused.Stage != sessionruntime.RunStageCloseout || !paused.Invoked ||
 			paused.CloseoutCommit.Proposal == (history.CommitRef{}) || paused.EndReason != "" {
-			t.Fatalf("Run() = %+v, %v", paused, err)
+			t.Fatalf("run = %+v, %v", paused, err)
 		}
 		// Exactly two appends so far: request commit + the single uncertain closeout attempt (no fallback re-authoring).
 		if got := p.store.appends.Load() - beforeAppends; got != 2 {
 			t.Fatalf("appends while paused = %d, want 2", got)
 		}
 		p.store.setHook(nil)
-		res, err := p.rt.RetryRun(context.Background())
+		res, err := retryWait(t, run)
 		if !errors.Is(err, modelexec.ErrCaptureFailed) || res.Stage != sessionruntime.RunStageCompleted ||
 			res.EndReason != session.RunEndedCaptureFailed || !res.CloseoutCommit.Accepted ||
 			res.CloseoutCommit.Proposal != paused.CloseoutCommit.Proposal ||
 			res.UsageID == (session.UsageID{}) || res.UsageErr != nil || inv.calls.Load() != 1 {
-			t.Fatalf("RetryRun() = %+v, %v (calls=%d)", res, err, inv.calls.Load())
+			t.Fatalf("retried run = %+v, %v (calls=%d)", res, err, inv.calls.Load())
 		}
 		s := p.loaded(t, p.sid)
 		end := requireEnded(t, s, res.RunID, session.RunEndedCaptureFailed)
@@ -913,11 +947,11 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		// minimal bulk RunEndedLimit ending.
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.SoftMaxRetainedRecords = 8 })
 		beforeAppends := p.store.appends.Load()
-		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		res, err := runWait(p.rt, userRun("hello"))
 		if !errors.Is(err, codec.ErrLimitExceeded) || res.Stage != sessionruntime.RunStageCompleted ||
 			res.EndReason != session.RunEndedLimit || !res.OutcomeCommit.Accepted || !res.CloseoutCommit.Accepted ||
 			inv.calls.Load() != 1 {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		// Exactly three storage appends: request, outcome, and minimal bulk closeout.
 		if got := p.store.appends.Load() - beforeAppends; got != 3 {
@@ -931,8 +965,8 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		if c := countRecords(s); c.responses != 1 || c.ended != 1 {
 			t.Fatalf("records = %+v", c)
 		}
-		if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-			t.Fatalf("WaitRun() = %v", err)
+		if active, ok := p.rt.ActiveRun(); ok {
+			t.Fatalf("ActiveRun() = %v", active)
 		}
 	})
 	t.Run("tool dispositions exceed MaxRecordsPerCommit", func(t *testing.T) {
@@ -948,10 +982,10 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		// 4-record batch (3 ToolDispositions + 1 RunEnded), triggering bulk fallback.
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.MaxRecordsPerCommit = 3 })
 		beforeAppends := p.store.appends.Load()
-		res, err := p.rt.Run(context.Background(), sessionruntime.RunInput{})
+		res, err := runWait(p.rt, sessionruntime.RunInput{})
 		if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.Stage != sessionruntime.RunStageCompleted ||
 			res.EndReason != session.RunEndedLimit || !res.CloseoutCommit.Accepted || len(res.RequestedCalls) != 3 {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		if got := p.store.appends.Load() - beforeAppends; got != 3 {
 			t.Fatalf("appends = %d, want 3", got)
@@ -966,7 +1000,7 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		}
 		// Because the run closed cleanly, a subsequent Run succeeds rather than
 		// failing with session.ErrTransition.
-		next, err := p.rt.Run(context.Background(), sessionruntime.RunInput{})
+		next, err := runWait(p.rt, sessionruntime.RunInput{})
 		if err != nil || next.EndReason != session.RunEndedCompleted {
 			t.Fatalf("follow-up Run() = %+v, %v", next, err)
 		}
@@ -982,20 +1016,205 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		}}
 		p = newPrepared(t, inv, nil)
 		beforeAppends := p.store.appends.Load()
-		paused, err := p.rt.Run(context.Background(), userRun("hello"))
+		run := startRun(t, p.rt, userRun("hello"))
+		paused, err := run.Wait(context.Background())
 		if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) ||
 			paused.Stage != sessionruntime.RunStageCloseout || paused.CloseoutCommit.Proposal == (history.CommitRef{}) ||
 			paused.EndReason != "" {
-			t.Fatalf("Run() = %+v, %v", paused, err)
+			t.Fatalf("run = %+v, %v", paused, err)
 		}
 		if got := p.store.appends.Load() - beforeAppends; got != 3 {
 			t.Fatalf("appends while paused = %d, want 3", got)
 		}
 		p.store.setHook(nil)
-		res, err := p.rt.RetryRun(context.Background())
+		res, err := retryWait(t, run)
 		requireCompleted(t, p, inv, res, err)
 		if res.CloseoutCommit.Proposal != paused.CloseoutCommit.Proposal {
-			t.Fatal("RetryRun did not resubmit the exact frozen closeout proposal")
+			t.Fatal("Retry did not resubmit the exact frozen closeout proposal")
 		}
 	})
+}
+
+func TestStartRunDoesNotWaitForStorage(t *testing.T) {
+	inv := returning(modelexec.Outcome{Response: textResponse("ok")})
+	p := newPrepared(t, inv, nil)
+	b := newBarrier(t)
+	p.store.setHook(nth(1, b.hook()))
+	// The request commit's append stays blocked until the barrier opens,
+	// which happens only after StartRun has returned.
+	var run *sessionruntime.Run
+	if err := within(t, func() (err error) { run, err = p.rt.StartRun(userRun("hello")); return err }); err != nil {
+		t.Fatalf("StartRun() = %v", err)
+	}
+	b.await(t)
+	if st := run.Status(); st.State != sessionruntime.RunStateRunning || st.Result.Stage != sessionruntime.RunStageRequestCommit ||
+		st.Result.RunID != (session.RunID{}) {
+		t.Fatalf("Status() during request commit = %+v", st)
+	}
+	if active, ok := p.rt.ActiveRun(); !ok || active != run {
+		t.Fatalf("ActiveRun() = %v, %v", active, ok)
+	}
+	if err := within(t, func() error { _, err := run.Wait(canceledContext()); return err }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait(canceled) = %v", err)
+	}
+	if inv.calls.Load() != 0 {
+		t.Fatal("invoked before the request commit was accepted")
+	}
+	b.open()
+	res, err := run.Wait(context.Background())
+	requireCompleted(t, p, inv, res, err)
+	requireRunDone(t, p.rt, run)
+}
+
+// nextEvent receives one event; the wall-clock bound only fails hung tests.
+func nextEvent(t *testing.T, sub *sessionruntime.Subscription) sessionruntime.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	ev, err := sub.Next(ctx)
+	if err != nil {
+		t.Fatalf("Next() = %v", err)
+	}
+	return ev
+}
+
+func TestRunPublishesCausalEvents(t *testing.T) {
+	b := newBarrier(t)
+	inv := &invoker{
+		stream: func(emit func(modelexec.Progress)) {
+			for _, text := range []string{"hel", "lo"} {
+				emit(modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: text}})
+			}
+		},
+		fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			close(b.entered)
+			<-b.release
+			return modelexec.Outcome{Response: textResponse("hello")}, nil
+		},
+	}
+	p := newPrepared(t, inv, nil)
+	state, sub, err := p.rt.Subscribe(sessionruntime.SubscribeOptions{})
+	if err != nil || state.ActiveRun != nil || state.Provisional != nil || state.Snapshot.Head() != p.snapshot(t).Head() {
+		t.Fatalf("Subscribe() = %+v, %v", state, err)
+	}
+	defer sub.Close()
+	run := startRun(t, p.rt, userRun("hello"))
+	b.await(t)
+
+	// A subscriber attaching mid-invoke receives the coalesced tip cache.
+	mid, late, err := p.rt.Subscribe(sessionruntime.SubscribeOptions{})
+	if err != nil || mid.ActiveRun != run || mid.Provisional == nil || mid.Provisional.Run != run ||
+		len(mid.Provisional.Items) != 1 || mid.Provisional.Items[0].Content.Parts[0].Text != "hello" {
+		t.Fatalf("mid-invoke Subscribe() = %+v, %v", mid.Provisional, err)
+	}
+	defer late.Close()
+
+	type step struct {
+		kind  sessionruntime.EventKind
+		stage sessionruntime.RunStage
+	}
+	// Both unread deltas for part 0 coalesce into one EventModelProgress.
+	want := []step{
+		{sessionruntime.EventRunStage, sessionruntime.RunStageRequestCommit},
+		{kind: sessionruntime.EventCommitted},
+		{sessionruntime.EventRunStage, sessionruntime.RunStageAdmission},
+		{sessionruntime.EventRunStage, sessionruntime.RunStageInvoke},
+		{kind: sessionruntime.EventModelProgress},
+		{sessionruntime.EventRunStage, sessionruntime.RunStageOutcomeCommit},
+		{kind: sessionruntime.EventCommitted},
+		{sessionruntime.EventRunStage, sessionruntime.RunStageCloseout},
+		{kind: sessionruntime.EventCommitted},
+		{kind: sessionruntime.EventRunEnded},
+	}
+	// Progress is read before the outcome commits; an unread backlog would be
+	// pruned once the outcome is accepted.
+	head := state.Snapshot.Head()
+	var res sessionruntime.RunResult
+	for i, w := range want {
+		if i == 5 {
+			b.open()
+			res, err = run.Wait(context.Background())
+			requireCompleted(t, p, inv, res, err)
+		}
+		ev := nextEvent(t, sub)
+		if ev.Kind != w.kind || (ev.RunStage != nil && ev.RunStage.Stage != w.stage) {
+			t.Fatalf("event %d = %v %+v, want %v %v", i, ev.Kind, ev.RunStage, w.kind, w.stage)
+		}
+		switch ev.Kind {
+		case sessionruntime.EventCommitted:
+			c := ev.Committed
+			if c.PrevHead != head || c.Source != sessionruntime.CommitSourceRun || c.Run != run {
+				t.Fatalf("event %d = %+v; want chained from %v", i, c, head)
+			}
+			head = c.Snapshot.Head()
+		case sessionruntime.EventRunStage:
+			if ev.RunStage.Run != run || (i > 1) != (ev.RunStage.RequestID == mid.Provisional.RequestID) {
+				t.Fatalf("event %d = %+v", i, ev.RunStage)
+			}
+		case sessionruntime.EventModelProgress:
+			mp := ev.ModelProgress
+			if mp.Run != run || mp.RequestID != mid.Provisional.RequestID || mp.RunID != mid.Provisional.RunID ||
+				mp.Progress.ContentDelta == nil || mp.Progress.ContentDelta.Text != "hello" {
+				t.Fatalf("event %d = %+v", i, mp)
+			}
+		case sessionruntime.EventRunEnded:
+			if ev.RunEnded.Run != run || ev.RunEnded.RunID != res.RunID || ev.RunEnded.Err != nil || ev.RunEnded.Result.EndReason != session.RunEndedCompleted {
+				t.Fatalf("event %d = %+v", i, ev.RunEnded)
+			}
+		}
+	}
+	if head != p.snapshot(t).Head() || mid.Provisional.RequestID != res.RequestID {
+		t.Fatal("committed events did not reach the published head")
+	}
+	// The late subscriber continues from its snapshot without duplicates.
+	if ev := nextEvent(t, late); ev.Kind != sessionruntime.EventRunStage || ev.RunStage.Stage != sessionruntime.RunStageOutcomeCommit {
+		t.Fatalf("late first event = %v %+v", ev.Kind, ev.RunStage)
+	}
+	if ev := nextEvent(t, late); ev.Kind != sessionruntime.EventCommitted || ev.Committed.PrevHead != mid.Snapshot.Head() {
+		t.Fatalf("late outcome event = %v %+v", ev.Kind, ev.Committed)
+	}
+}
+
+func TestRunInvokeErrorDiscardsProvisional(t *testing.T) {
+	errInvoke := errors.New("provider aborted")
+	inv := &invoker{
+		stream: func(emit func(modelexec.Progress)) {
+			emit(modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: "partial"}})
+		},
+		fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			return modelexec.Outcome{}, errInvoke
+		},
+	}
+	p := newPrepared(t, inv, nil)
+	_, sub, err := p.rt.Subscribe(sessionruntime.SubscribeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	res, err := runWait(p.rt, userRun("hello"))
+	if !errors.Is(err, errInvoke) || res.EndReason != session.RunEndedError {
+		t.Fatalf("run = %+v, %v", res, err)
+	}
+	var kinds []sessionruntime.EventKind
+	for {
+		ev := nextEvent(t, sub)
+		kinds = append(kinds, ev.Kind)
+		if ev.Kind == sessionruntime.EventProvisionalDiscarded && ev.ProvisionalDiscarded.RequestID != res.RequestID {
+			t.Fatalf("discarded = %+v", ev.ProvisionalDiscarded)
+		}
+		if ev.Kind == sessionruntime.EventRunEnded {
+			break
+		}
+	}
+	// The discard precedes the closeout and prunes the unread progress it
+	// made obsolete.
+	got := fmt.Sprint(kinds)
+	want := fmt.Sprint([]sessionruntime.EventKind{
+		sessionruntime.EventRunStage, sessionruntime.EventCommitted, sessionruntime.EventRunStage, sessionruntime.EventRunStage,
+		sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,
+		sessionruntime.EventCommitted, sessionruntime.EventRunEnded,
+	})
+	if got != want {
+		t.Fatalf("events = %s, want %s", got, want)
+	}
 }

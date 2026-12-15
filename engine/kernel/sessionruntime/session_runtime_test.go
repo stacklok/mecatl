@@ -632,11 +632,12 @@ func TestNilAndZeroRuntimesAreSafe(t *testing.T) {
 		if !errors.Is(err, resourcegroup.ErrInvalid) || snap.SessionID() != (sessionid.SessionID{}) {
 			t.Fatalf("Snapshot() = %v, %v", snap.SessionID(), err)
 		}
+		if active, ok := r.ActiveRun(); ok || active != nil {
+			t.Fatalf("ActiveRun() = %v, %v", active, ok)
+		}
 		for name, err := range map[string]error{
-			"Run":         second(r.Run(ctx, sessionruntime.RunInput{})),
-			"WaitRun":     second(r.WaitRun(ctx)),
-			"RetryRun":    second(r.RetryRun(ctx)),
-			"Cancel":      r.Cancel(ctx),
+			"StartRun":    second(r.StartRun(sessionruntime.RunInput{})),
+			"Subscribe":   third(r.Subscribe(sessionruntime.SubscribeOptions{})),
 			"Reload":      r.Reload(ctx),
 			"Commit":      second(r.Commit(ctx, func(*sessionruntime.Authoring) error { return nil })),
 			"WaitCommit":  second(r.WaitCommit(ctx)),
@@ -652,16 +653,45 @@ func TestNilAndZeroRuntimesAreSafe(t *testing.T) {
 // second returns a two-value call's error.
 func second[T any](_ T, err error) error { return err }
 
+// third returns a three-value call's error.
+func third[T, U any](_ T, _ U, err error) error { return err }
+
+func TestNilAndZeroRunsAreSafe(t *testing.T) {
+	for _, run := range []*sessionruntime.Run{nil, {}} {
+		if st := run.Status(); st.Err != nil || st.Result.Stage != sessionruntime.RunStageInitial {
+			t.Fatal("unconstructed run has non-zero status")
+		}
+		for name, err := range map[string]error{
+			"Wait":        second(run.Wait(context.Background())),
+			"RetryCommit": run.RetryCommit(),
+			"Cancel":      run.Cancel(),
+		} {
+			if !errors.Is(err, resourcegroup.ErrInvalid) {
+				t.Errorf("%s() = %v, want resourcegroup.ErrInvalid", name, err)
+			}
+		}
+	}
+}
+
+func TestRunStateString(t *testing.T) {
+	for s, want := range map[sessionruntime.RunState]string{
+		sessionruntime.RunStateRunning: "running",
+		sessionruntime.RunStatePaused:  "paused",
+		sessionruntime.RunStateDone:    "done",
+		sessionruntime.RunState(9):     "RunState(9)",
+	} {
+		if got := s.String(); got != want {
+			t.Errorf("RunState(%d).String() = %q, want %q", int(s), got, want)
+		}
+	}
+}
+
 func TestNilContextsAreInvalid(t *testing.T) {
 	h := newHost()
 	_, g := h.group(t)
 	rt, _ := mustCreate(t, h, g)
 	var nilCtx context.Context
 	for name, err := range map[string]error{
-		"Run":         second(rt.Run(nilCtx, sessionruntime.RunInput{})),
-		"WaitRun":     second(rt.WaitRun(nilCtx)),
-		"RetryRun":    second(rt.RetryRun(nilCtx)),
-		"Cancel":      rt.Cancel(nilCtx),
 		"Reload":      rt.Reload(nilCtx),
 		"Commit":      second(rt.Commit(nilCtx, func(*sessionruntime.Authoring) error { return nil })),
 		"nil fn":      second(rt.Commit(context.Background(), nil)),
@@ -674,14 +704,8 @@ func TestNilContextsAreInvalid(t *testing.T) {
 		}
 	}
 	// Nothing is owned, so the observers report idleness.
-	if _, err := rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("WaitRun() = %v", err)
-	}
-	if _, err := rt.RetryRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("RetryRun() = %v", err)
-	}
-	if err := rt.Cancel(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("Cancel() = %v", err)
+	if active, ok := rt.ActiveRun(); ok {
+		t.Fatalf("ActiveRun() = %v", active)
 	}
 	if _, err := rt.WaitCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
 		t.Fatalf("WaitCommit() = %v", err)
@@ -692,15 +716,15 @@ func TestNilContextsAreInvalid(t *testing.T) {
 	if err := rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrNotReloadRequired) {
 		t.Fatalf("Reload() = %v", err)
 	}
-	if _, err := rt.Run(context.Background(), sessionruntime.RunInput{}); !errors.Is(err, sessionruntime.ErrNoInvoker) {
-		t.Fatalf("Run() without Invoker = %v", err)
+	if _, err := rt.StartRun(sessionruntime.RunInput{}); !errors.Is(err, sessionruntime.ErrNoInvoker) {
+		t.Fatalf("StartRun() without Invoker = %v", err)
 	}
 	// After Shutdown every operation refuses new work.
 	if err := rt.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.Cancel(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("Cancel() after Shutdown = %v", err)
+	if _, _, err := rt.Subscribe(sessionruntime.SubscribeOptions{}); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Subscribe() after Shutdown = %v", err)
 	}
 	if _, err := rt.Commit(context.Background(), func(*sessionruntime.Authoring) error { return nil }); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Commit() after Shutdown = %v", err)

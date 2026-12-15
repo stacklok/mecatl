@@ -20,8 +20,11 @@ func TestOwnershipEndedRefusesWork(t *testing.T) {
 		t.Fatalf("Snapshot() = %v, %v; want zero, context.Canceled", snap.SessionID(), err)
 	}
 	ctx := context.Background()
-	if err := r.Cancel(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Cancel() = %v", err)
+	if _, _, err := r.Subscribe(SubscribeOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Subscribe() = %v", err)
+	}
+	if active, ok := r.ActiveRun(); ok {
+		t.Fatalf("ActiveRun() = %v", active)
 	}
 	if err := r.Reload(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Reload() = %v", err)
@@ -35,11 +38,14 @@ func TestOwnershipEndedRefusesWork(t *testing.T) {
 	if _, err := r.RetryCommit(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("RetryCommit() = %v", err)
 	}
-	if _, err := r.WaitRun(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("WaitRun() = %v", err)
+	// A run handle whose runtime lost ownership refuses control first.
+	run := &Run{rt: r, state: RunStatePaused, step: &runStep{done: make(chan struct{})}}
+	r.run, r.mode = run, modeRun
+	if err := run.RetryCommit(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RetryCommit() = %v", err)
 	}
-	if _, err := r.RetryRun(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("RetryRun() = %v", err)
+	if err := run.Cancel(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Cancel() = %v", err)
 	}
 }
 

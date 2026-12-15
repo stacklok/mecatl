@@ -115,6 +115,9 @@ type StepInput struct {
 	// UsagePurpose labels optional UsageReport records. Optional; defaults to
 	// session.UsagePurposeMain when empty.
 	UsagePurpose string
+	// Observer optionally receives stage transitions and streamed Progress.
+	// The zero Observer observes nothing.
+	Observer Observer
 }
 
 // Result reports an Interaction's progress. Each call returns a detached

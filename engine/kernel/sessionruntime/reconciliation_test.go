@@ -23,19 +23,14 @@ func requireForeignRun(t *testing.T, rt *sessionruntime.SessionRuntime, run sess
 	if err != nil || s.ActiveRun() != run || run == (session.RunID{}) {
 		t.Fatalf("active run = %v, %v; want %v", s.ActiveRun(), err, run)
 	}
-	ctx := context.Background()
-	if _, err := rt.Run(ctx, userRun("blocked")); !errors.Is(err, session.ErrTransition) {
-		t.Fatalf("Run() = %v, want session.ErrTransition", err)
+	if active, ok := rt.ActiveRun(); ok {
+		t.Fatalf("ActiveRun() = %v for a foreign run", active)
 	}
-	if err := rt.Cancel(ctx); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("Cancel() = %v", err)
+	blocked := startRun(t, rt, userRun("blocked"))
+	if _, err := blocked.Wait(context.Background()); !errors.Is(err, session.ErrTransition) {
+		t.Fatalf("Wait() = %v, want session.ErrTransition", err)
 	}
-	if _, err := rt.WaitRun(ctx); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("WaitRun() = %v", err)
-	}
-	if _, err := rt.RetryRun(ctx); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-		t.Fatalf("RetryRun() = %v", err)
-	}
+	requireRunDone(t, rt, blocked)
 }
 
 // successor releases p's group gracefully and loads sid on a new Manager.
@@ -73,11 +68,11 @@ func TestReloadIsMemberLocal(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("b")}, nil
 	}}
 	rtB, _ := p.create(t, p.g)
-	doneB := runAsync(context.Background(), rtB, userRun("b"))
+	doneB := waitAsync(context.Background(), startRun(t, rtB, userRun("b")))
 	bB.await(t)
 
 	p.commitBehind(t, p.sid)
-	res, err := p.rt.Run(context.Background(), userRun("a"))
+	res, err := runWait(p.rt, userRun("a"))
 	if !errors.Is(err, session.ErrConflict) || !res.ReloadRequired || res.Invoked || invA.calls.Load() != 0 {
 		t.Fatalf("stale Run() = %+v, %v", res, err)
 	}
@@ -90,7 +85,7 @@ func TestReloadIsMemberLocal(t *testing.T) {
 	if s := p.snapshot(t); s.Head() != p.loaded(t, p.sid).Head() {
 		t.Fatal("Reload did not reconstruct accepted state")
 	}
-	res, err = p.rt.Run(context.Background(), userRun("a"))
+	res, err = runWait(p.rt, userRun("a"))
 	requireCompleted(t, p, invA, res, err)
 
 	bB.open()
@@ -107,14 +102,15 @@ func TestReloadRevealsForeignActiveRun(t *testing.T) {
 	inv := returning(modelexec.Outcome{Response: textResponse("ok")})
 	p := newPrepared(t, inv, nil)
 	p.store.setHook(lostAckAppend)
-	if _, err := p.rt.Run(context.Background(), userRun("hello")); !errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("Run() = %v", err)
+	run := startRun(t, p.rt, userRun("hello"))
+	if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Wait() = %v", err)
 	}
 	p.store.setHook(nil)
 	p.commitBehind(t, p.sid)
-	res, err := p.rt.RetryRun(context.Background())
+	res, err := retryWait(t, run)
 	if !errors.Is(err, session.ErrReloadRequired) || !res.RequestCommit.Accepted || !res.ReloadRequired {
-		t.Fatalf("RetryRun() = %+v, %v", res, err)
+		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	if err := p.rt.Reload(context.Background()); err != nil {
 		t.Fatalf("Reload() = %v", err)
@@ -128,35 +124,47 @@ func TestReloadRevealsForeignActiveRun(t *testing.T) {
 }
 
 func TestReloadPreservesUnobservedOutcomesUntilSuccess(t *testing.T) {
-	t.Run("refused reload preserves unobserved run", func(t *testing.T) {
-		b := newBarrier(t)
-		inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
-			close(b.entered)
-			<-b.release
-			return modelexec.Outcome{Response: textResponse("late")}, nil
-		}}
-		p := newPrepared(t, inv, nil)
-		waitCtx, cancel := context.WithCancel(context.Background())
-		done := runAsync(waitCtx, p.rt, userRun("hello"))
-		b.await(t)
-		cancel()
-		if out := receive(t, done); !errors.Is(out.err, context.Canceled) {
-			t.Fatalf("Run() = %+v, %v", out.res, out.err)
+	t.Run("ended run stays observable across reloads", func(t *testing.T) {
+		staleRun := func(t *testing.T) (*prepared, *sessionruntime.Run) {
+			t.Helper()
+			inv := returning(modelexec.Outcome{Response: textResponse("unused")})
+			p := newPrepared(t, inv, nil)
+			p.commitBehind(t, p.sid)
+			run := startRun(t, p.rt, userRun("stale"))
+			if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrConflict) {
+				t.Fatalf("Wait() = %v", err)
+			}
+			return p, run
 		}
-		b.open()
-		if err := spin(func() bool {
-			_, err := p.rt.RetryRun(context.Background())
-			return errors.Is(err, sessionruntime.ErrNoActiveRun)
-		}); err != nil {
-			t.Fatal(err)
+		requireStale := func(t *testing.T, run *sessionruntime.Run) {
+			t.Helper()
+			res, err := run.Wait(context.Background())
+			if !errors.Is(err, session.ErrConflict) || !res.ReloadRequired {
+				t.Fatalf("Wait() = %+v, %v", res, err)
+			}
 		}
-		if err := p.rt.Reload(context.Background()); !errors.Is(err, sessiongate.ErrNotReloadRequired) {
-			t.Fatalf("Reload() = %v, want ErrNotReloadRequired", err)
+
+		// A loader failure, then a succeeding Reload, never discard the
+		// ended run's outcome or revive its control methods.
+		p, run := staleRun(t)
+		p.store.failRead.Store(true)
+		if err := p.rt.Reload(context.Background()); !errors.Is(err, errStorage) {
+			t.Fatalf("failed Reload() = %v, want errStorage", err)
 		}
-		res, err := p.rt.WaitRun(context.Background())
-		requireCompleted(t, p, inv, res, err)
-		if _, err := p.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-			t.Fatalf("second WaitRun() = %v", err)
+		p.store.failRead.Store(false)
+		requireStale(t, run)
+		if err := p.rt.Reload(context.Background()); err != nil {
+			t.Fatalf("Reload() = %v", err)
+		}
+		requireStale(t, run)
+		requireRunDone(t, p.rt, run)
+		// Each launch after Reload gets a distinct *Run handle.
+		next := startRun(t, p.rt, userRun("fresh"))
+		if next == run {
+			t.Fatal("Run handle reused after Reload")
+		}
+		if _, err := next.Wait(context.Background()); err != nil {
+			t.Fatalf("next run = %v", err)
 		}
 	})
 	t.Run("refused reload preserves unobserved commit", func(t *testing.T) {
@@ -195,53 +203,6 @@ func TestReloadPreservesUnobservedOutcomesUntilSuccess(t *testing.T) {
 			t.Fatalf("second WaitCommit() = %v", err)
 		}
 	})
-	t.Run("failed reload preserves unobserved run and succeeding reload discards it", func(t *testing.T) {
-		staleDetachedRun := func(t *testing.T) *prepared {
-			t.Helper()
-			inv := returning(modelexec.Outcome{Response: textResponse("unused")})
-			p := newPrepared(t, inv, nil)
-			p.commitBehind(t, p.sid)
-			b := newBarrier(t)
-			p.store.setHook(b.hook())
-			waitCtx, cancel := context.WithCancel(context.Background())
-			done := runAsync(waitCtx, p.rt, userRun("stale"))
-			b.await(t)
-			cancel()
-			if out := receive(t, done); !errors.Is(out.err, context.Canceled) {
-				t.Fatalf("Run() = %+v, %v", out.res, out.err)
-			}
-			b.open()
-			if err := spin(func() bool {
-				_, err := p.rt.RetryRun(context.Background())
-				return errors.Is(err, sessionruntime.ErrNoActiveRun)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			p.store.setHook(nil)
-			return p
-		}
-
-		// A loader failure keeps the unobserved outcome available to WaitRun.
-		p := staleDetachedRun(t)
-		p.store.failRead.Store(true)
-		if err := p.rt.Reload(context.Background()); !errors.Is(err, errStorage) {
-			t.Fatalf("failed Reload() = %v, want errStorage", err)
-		}
-		p.store.failRead.Store(false)
-		res, err := p.rt.WaitRun(context.Background())
-		if !errors.Is(err, session.ErrConflict) || !res.ReloadRequired {
-			t.Fatalf("WaitRun() after failed Reload = %+v, %v", res, err)
-		}
-
-		// A succeeding Reload discards the unobserved outcome.
-		p2 := staleDetachedRun(t)
-		if err := p2.rt.Reload(context.Background()); err != nil {
-			t.Fatalf("Reload() = %v", err)
-		}
-		if _, err := p2.rt.WaitRun(context.Background()); !errors.Is(err, sessionruntime.ErrNoActiveRun) {
-			t.Fatalf("WaitRun() after successful Reload = %v, want ErrNoActiveRun", err)
-		}
-	})
 }
 
 func TestSuccessorLoadRecognizesLostAckOutcome(t *testing.T) {
@@ -251,9 +212,9 @@ func TestSuccessorLoadRecognizesLostAckOutcome(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("accepted")}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	paused, err := p.rt.Run(context.Background(), userRun("hello"))
+	paused, err := runWait(p.rt, userRun("hello"))
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageOutcomeCommit {
-		t.Fatalf("Run() = %+v, %v", paused, err)
+		t.Fatalf("run = %+v, %v", paused, err)
 	}
 	p.store.setHook(nil)
 	// The paused run does not block a graceful handoff.
@@ -281,9 +242,9 @@ func TestLeaseLossBeforeAdmissionWritesNothing(t *testing.T) {
 			t.Error(err)
 		}
 	}))
-	res, err := p.rt.Run(context.Background(), userRun("hello"))
+	res, err := runWait(p.rt, userRun("hello"))
 	if err == nil || res.Invoked || !res.RequestCommit.Accepted || res.EndReason != "" || inv.calls.Load() != 0 {
-		t.Fatalf("Run() = %+v, %v", res, err)
+		t.Fatalf("run = %+v, %v", res, err)
 	}
 	if p.store.appends.Load() != appends+1 {
 		t.Fatal("closeout written under lost ownership")
@@ -302,7 +263,7 @@ func TestLeaseLossDuringInvokeIsNotPersisted(t *testing.T) {
 	}}
 	p := newPrepared(t, inv, nil)
 	appends := p.store.appends.Load()
-	done := runAsync(context.Background(), p.rt, userRun("hello"))
+	done := waitAsync(context.Background(), startRun(t, p.rt, userRun("hello")))
 	b.await(t)
 	if err := p.loseLease(); err != nil {
 		t.Fatal(err)
@@ -312,7 +273,7 @@ func TestLeaseLossDuringInvokeIsNotPersisted(t *testing.T) {
 		t.Fatal("invocation context survived lease loss")
 	}
 	if out.err == nil || !out.res.Invoked || out.res.OutcomeKind != modelexec.OutcomeNone || out.res.EndReason != "" {
-		t.Fatalf("Run() = %+v, %v", out.res, out.err)
+		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
 	if p.store.appends.Load() != appends+1 {
 		t.Fatal("outcome or closeout written under lost ownership")
@@ -353,7 +314,8 @@ func TestDelayedAppendFencedAfterTakeover(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("late")}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	done := runAsync(context.Background(), p.rt, userRun("hello"))
+	run := startRun(t, p.rt, userRun("hello"))
+	done := waitAsync(context.Background(), run)
 	b.await(t)
 	if err := p.loseLease(); err != nil {
 		t.Fatal(err)
@@ -369,10 +331,16 @@ func TestDelayedAppendFencedAfterTakeover(t *testing.T) {
 	}
 	out := receive(t, done)
 	if !errors.Is(out.err, session.ErrAcceptanceUnknown) || out.res.Stage != sessionruntime.RunStageOutcomeCommit || !out.res.Invoked || inv.calls.Load() != 1 {
-		t.Fatalf("Run() = %+v, %v", out.res, out.err)
+		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
-	if _, err := p.rt.RetryRun(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("RetryRun() after takeover = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("RetryCommit() after takeover = %v", err)
+	}
+	if err := run.Cancel(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Cancel() after takeover = %v", err)
+	}
+	if st := run.Status(); st.State != sessionruntime.RunStatePaused {
+		t.Fatalf("Status() after takeover = %+v", st)
 	}
 	rt, err := sessionruntime.Load(context.Background(), g, p.sid, p.config())
 	if err != nil {
@@ -396,9 +364,9 @@ func TestGracefulShutdownInterruptsRun(t *testing.T) {
 				t.Error(err)
 			}
 		}))
-		res, err := p.rt.Run(context.Background(), userRun("hello"))
+		res, err := runWait(p.rt, userRun("hello"))
 		if !errors.Is(err, context.Canceled) || res.Invoked || res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 0 {
-			t.Fatalf("Run() = %+v, %v", res, err)
+			t.Fatalf("run = %+v, %v", res, err)
 		}
 		requireCleanHandoff(t, p, shut, res.RunID)
 	})
@@ -410,13 +378,13 @@ func TestGracefulShutdownInterruptsRun(t *testing.T) {
 			return modelexec.Outcome{}, ctx.Err()
 		}}
 		p := newPrepared(t, inv, nil)
-		done := runAsync(context.Background(), p.rt, userRun("hello"))
+		done := waitAsync(context.Background(), startRun(t, p.rt, userRun("hello")))
 		b.await(t)
 		shut := make(chan error, 1)
 		go func() { shut <- p.g.Shutdown(context.Background()) }()
 		out := receive(t, done)
 		if !errors.Is(out.err, context.Canceled) || !out.res.Invoked || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 {
-			t.Fatalf("Run() = %+v, %v", out.res, out.err)
+			t.Fatalf("run = %+v, %v", out.res, out.err)
 		}
 		requireCleanHandoff(t, p, shut, out.res.RunID)
 	})
@@ -461,7 +429,7 @@ func TestBoundedShutdownWithUnresolvedWork(t *testing.T) {
 			b := newBarrier(t)
 			var p *prepared
 			p = newPrepared(t, build(&p, b), nil)
-			done := runAsync(context.Background(), p.rt, userRun("hello"))
+			done := waitAsync(context.Background(), startRun(t, p.rt, userRun("hello")))
 			b.await(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			shut := make(chan error, 1)

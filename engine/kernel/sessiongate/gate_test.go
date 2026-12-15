@@ -3,7 +3,9 @@ package sessiongate_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
@@ -672,6 +674,216 @@ func TestShutdownDuringAuthoringPreventsCommit(t *testing.T) {
 	}
 	if f.backend.appends.Load() != 0 {
 		t.Fatalf("appends = %d; no submit may start after Shutdown", f.backend.appends.Load())
+	}
+}
+
+// requireNote checks that note chains from prevHead to the applied res.
+func requireNote(t *testing.T, note commitNote, prevHead history.CommitRef, res session.CommitResult) {
+	t.Helper()
+	if note.res != res || note.prev.Head() != prevHead || note.next.Head() != res.Proposal {
+		t.Fatalf("OnCommit(prev %v, next %v, %+v); want prev %v, next %v, %+v", note.prev.Head(), note.next.Head(), note.res, prevHead, res.Proposal, res)
+	}
+}
+
+func TestOnCommitChainsAcceptedCommitsAndRetry(t *testing.T) {
+	f := newFixture(t)
+	notes := f.recordCommits()
+	initial, err := f.gate.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.gate.Commit(f.instructions("one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.gate.Commit(f.instructions("two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.backend.setHook(failAppend)
+	if _, err := f.gate.Commit(f.instructions("uncertain")); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Commit() = %v", err)
+	}
+	if _, err := f.gate.Retry(); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("uncertain Retry() = %v", err)
+	}
+	if len(*notes) != 2 {
+		t.Fatalf("OnCommit calls before accepted Retry = %d; want 2", len(*notes))
+	}
+	f.backend.setHook(nil)
+	third, err := f.gate.Retry()
+	if err != nil || !third.Accepted {
+		t.Fatalf("Retry() = %+v, %v", third, err)
+	}
+	if len(*notes) != 3 {
+		t.Fatalf("OnCommit calls = %d; want 3", len(*notes))
+	}
+	requireNote(t, (*notes)[0], initial.Head(), first)
+	requireNote(t, (*notes)[1], first.Proposal, second)
+	requireNote(t, (*notes)[2], second.Proposal, third)
+	if snap, _ := f.gate.Snapshot(); snap.Head() != (*notes)[2].next.Head() {
+		t.Fatalf("Snapshot() head = %v; want last notified %v", snap.Head(), (*notes)[2].next.Head())
+	}
+}
+
+func TestOnCommitFiresOnAcceptedWithNewerHead(t *testing.T) {
+	f := newFixture(t)
+	notes := f.recordCommits()
+	initial, err := f.gate.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.backend.setHook(lostAckAppend)
+	if _, err := f.gate.Commit(f.instructions("lost ack")); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Commit() = %v", err)
+	}
+	f.commitBehind(t)
+	res, err := f.gate.Retry()
+	if err != nil || !res.Accepted || !res.ReloadRequired || res.Head == res.Proposal {
+		t.Fatalf("Retry() = %+v, %v", res, err)
+	}
+	if len(*notes) != 1 {
+		t.Fatalf("OnCommit calls = %d; want 1", len(*notes))
+	}
+	requireNote(t, (*notes)[0], initial.Head(), res)
+}
+
+func TestOnCommitSkipsUnappliedOutcomes(t *testing.T) {
+	errAuthor := errors.New("author failed")
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, f *fixture)
+	}{
+		{"author error", func(t *testing.T, f *fixture) {
+			if _, err := f.gate.Commit(func(*session.SessionCommit) error { return errAuthor }); !errors.Is(err, errAuthor) {
+				t.Fatalf("Commit() = %v", err)
+			}
+		}},
+		{"discarded batch", func(t *testing.T, f *fixture) {
+			if _, err := f.gate.Commit(func(b *session.SessionCommit) error { return b.Discard() }); !errors.Is(err, session.ErrBatch) {
+				t.Fatalf("Commit() = %v", err)
+			}
+		}},
+		{"acceptance unknown", func(t *testing.T, f *fixture) {
+			f.backend.setHook(failAppend)
+			if _, err := f.gate.Commit(f.instructions("uncertain")); !errors.Is(err, session.ErrAcceptanceUnknown) {
+				t.Fatalf("Commit() = %v", err)
+			}
+		}},
+		{"conflict", func(t *testing.T, f *fixture) { f.requireReload(t) }},
+		{"accepted apply failure", func(t *testing.T, f *fixture) {
+			applied := session.CommitResult{Proposal: history.CommitRef{Sequence: 2}, Accepted: true, Head: history.CommitRef{Sequence: 2}, ReloadRequired: true}
+			sessiongate.SetSubmitCommit(f.gate, func(*session.Session, context.Context, *session.SessionCommit) (session.CommitResult, error) {
+				return applied, session.ErrAcceptedApply
+			})
+			res, err := f.gate.Commit(f.instructions("unapplied"))
+			if !errors.Is(err, session.ErrAcceptedApply) || res != applied {
+				t.Fatalf("Commit() = %+v, %v", res, err)
+			}
+			if snap, _ := f.gate.Snapshot(); snap.Head().Sequence != 1 {
+				t.Fatalf("Snapshot() head = %v; want unchanged", snap.Head())
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			notes := f.recordCommits()
+			tc.run(t, f)
+			if len(*notes) != 0 {
+				t.Fatalf("OnCommit calls = %d; want 0", len(*notes))
+			}
+		})
+	}
+}
+
+// TestOnCommitHoldsSlotWithoutControlLock runs competing operations from
+// inside OnCommit, proving Snapshot proceeds while the slot stays reserved.
+func TestOnCommitHoldsSlotWithoutControlLock(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	shut := make(chan error, 1)
+	calls := 0
+	f.onCommit = func(_, next session.Snapshot, res session.CommitResult) {
+		calls++
+		if snap, err := f.gate.Snapshot(); err != nil || snap.Head() != next.Head() {
+			t.Errorf("Snapshot() in OnCommit = %v, %v; want %v", snap.Head(), err, next.Head())
+		}
+		if !res.ReloadRequired {
+			// Commit and Retry check reload before the slot.
+			if _, err := f.gate.Commit(f.instructions("nested")); !errors.Is(err, sessiongate.ErrBusy) {
+				t.Errorf("Commit() in OnCommit = %v", err)
+			}
+			if _, err := f.gate.Retry(); !errors.Is(err, sessiongate.ErrBusy) {
+				t.Errorf("Retry() in OnCommit = %v", err)
+			}
+			return
+		}
+		// Reload checks the slot only once reload is required.
+		if err := f.gate.Reload(ctx); !errors.Is(err, sessiongate.ErrBusy) {
+			t.Errorf("Reload() in OnCommit = %v", err)
+		}
+		if err := f.gate.Shutdown(canceledContext()); !errors.Is(err, sessiongate.ErrUnresolvedWork) {
+			t.Errorf("expired Shutdown() in OnCommit = %v", err)
+		}
+		go func() { shut <- f.gate.Shutdown(ctx) }()
+		// Shutdown closes the gate at once, then waits for the held slot.
+		for deadline := time.Now().Add(testTimeout); ; runtime.Gosched() {
+			if _, err := f.gate.Snapshot(); errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Error("Shutdown() did not close the gate")
+				return
+			}
+		}
+		select {
+		case err := <-shut:
+			t.Errorf("Shutdown() = %v before OnCommit returned", err)
+		default:
+		}
+	}
+	if res, err := f.gate.Commit(f.instructions("clean")); err != nil || !res.Accepted || calls != 1 {
+		t.Fatalf("Commit() = %+v, %v; OnCommit calls %d", res, err, calls)
+	}
+	f.backend.setHook(lostAckAppend)
+	if _, err := f.gate.Commit(f.instructions("lost ack")); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Commit() = %v", err)
+	}
+	f.commitBehind(t) // the Retry then leaves the gate reload-required
+	res, err := f.gate.Retry()
+	if err != nil || !res.Accepted || !res.ReloadRequired || calls != 2 {
+		t.Fatalf("Retry() = %+v, %v; OnCommit calls %d", res, err, calls)
+	}
+	if err := recv(t, shut); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
+	}
+	if f.authored.Load() != 3 {
+		t.Fatalf("authored = %d; nested Commit must not author", f.authored.Load())
+	}
+}
+
+func TestOnCommitPanicReleasesSlot(t *testing.T) {
+	f := newFixture(t)
+	type boom struct{}
+	f.onCommit = func(session.Snapshot, session.Snapshot, session.CommitResult) { panic(boom{}) }
+	func() {
+		defer func() {
+			if r := recover(); r != (boom{}) {
+				t.Fatalf("recover() = %v; want boom", r)
+			}
+		}()
+		_, _ = f.gate.Commit(f.instructions("notified"))
+		t.Fatal("Commit returned instead of panicking")
+	}()
+	if snap, _ := f.gate.Snapshot(); snap.Head().Sequence != 2 {
+		t.Fatalf("Snapshot() head = %v; want the applied commit", snap.Head())
+	}
+	f.onCommit = nil
+	if res, err := f.gate.Commit(f.instructions("next")); err != nil || !res.Accepted || res.ReloadRequired || res.Proposal.Sequence != 3 {
+		t.Fatalf("Commit() after OnCommit panic = %+v, %v", res, err)
+	}
+	if err := f.gate.Shutdown(canceledContext()); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
 	}
 }
 

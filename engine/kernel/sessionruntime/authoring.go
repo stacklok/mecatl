@@ -105,7 +105,7 @@ type commitOp struct {
 func (r *SessionRuntime) startCommitLocked() *commitOp {
 	op := &commitOp{done: make(chan struct{}), running: true}
 	r.mode, r.commit = modeCommit, op
-	r.unobservedCommit, r.unobservedRun = nil, nil
+	r.unobservedCommit = nil
 	return op
 }
 
@@ -162,10 +162,15 @@ func (r *SessionRuntime) observeCommit(op *commitOp) (session.CommitResult, erro
 // zero result and waitCtx.Err() without canceling the attempt, whose outcome
 // WaitCommit then reports.
 //
+// Each accepted commit, including one by RetryCommit, is published to
+// subscriptions as EventCommitted with CommitSourceOutOfBand.
+//
 // Provisional: Commit requires an idle runtime, returning sessiongate.ErrBusy
 // during a run, another commit, or Reload, and sessiongate.ErrPendingCommit
 // while an earlier commit is paused. Revisit if records must be authored
-// out of band during an active run.
+// out of band during an active run. An out-of-band commit's pause stays
+// caller-observed through WaitCommit and RetryCommit rather than a
+// subscription event; revisit if subscribers need it.
 //
 // It returns resourcegroup.ErrInvalid for a nil or zero receiver, nil waitCtx,
 // or nil fn, resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership

@@ -4,21 +4,40 @@
     method func (*Authoring).ReplaceToolCatalog(v session.ToolCatalog) error
     method func (*Authoring).ReplaceUsage(id session.UsageID, report session.UsageReport) error
     method func (*Authoring).ReplaceUserInstructions(v session.UserInstructions) error
-    method func (*SessionRuntime).Cancel(ctx context.Context) error
+    method func (*Run).Cancel() error
+    method func (*Run).RetryCommit() error
+    method func (*Run).Status() RunStatus
+    method func (*Run).Wait(ctx context.Context) (RunResult, error)
+    method func (*SessionRuntime).ActiveRun() (*Run, bool)
     method func (*SessionRuntime).Commit(waitCtx context.Context, fn func(*Authoring) error) (session.CommitResult, error)
     method func (*SessionRuntime).GroupID() id.GroupID
     method func (*SessionRuntime).ID() id.SessionID
     method func (*SessionRuntime).Reload(ctx context.Context) error
     method func (*SessionRuntime).RetryCommit(waitCtx context.Context) (session.CommitResult, error)
-    method func (*SessionRuntime).RetryRun(waitCtx context.Context) (RunResult, error)
-    method func (*SessionRuntime).Run(waitCtx context.Context, in RunInput) (RunResult, error)
     method func (*SessionRuntime).SessionID() id.SessionID
     method func (*SessionRuntime).Shutdown(drainCtx context.Context) error
     method func (*SessionRuntime).Snapshot() (session.Snapshot, error)
+    method func (*SessionRuntime).StartRun(in RunInput) (*Run, error)
+    method func (*SessionRuntime).Subscribe(opts SubscribeOptions) (SubscribeState, *Subscription, error)
     method func (*SessionRuntime).WaitCommit(waitCtx context.Context) (session.CommitResult, error)
-    method func (*SessionRuntime).WaitRun(waitCtx context.Context) (RunResult, error)
+    method func (*Subscription).Close()
+    method func (*Subscription).Next(ctx context.Context) (Event, error)
+    method func (CommitSource).String() string
     method func (Config).Validate() error
+    method func (EventKind).String() string
+    method func (ProvisionalResponse).Clone() ProvisionalResponse
     method func (RunStage).String() string
+    method func (RunState).String() string
+const CommitSourceOutOfBand CommitSource = 0
+const CommitSourceRun CommitSource = 1
+const EventCommitted EventKind = 0
+const EventModelProgress EventKind = 2
+const EventProvisionalDiscarded EventKind = 4
+const EventProvisionalTruncated EventKind = 3
+const EventReloaded EventKind = 1
+const EventRunEnded EventKind = 7
+const EventRunPaused EventKind = 6
+const EventRunStage EventKind = 5
 const RunStageAdmission RunStage = 2
 const RunStageCaptureFailed RunStage = 5
 const RunStageCloseout RunStage = 6
@@ -27,14 +46,41 @@ const RunStageInitial RunStage = 0
 const RunStageInvoke RunStage = 3
 const RunStageOutcomeCommit RunStage = 4
 const RunStageRequestCommit RunStage = 1
+const RunStateDone RunState = 2
+const RunStatePaused RunState = 1
+const RunStateRunning RunState = 0
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
 type Authoring struct{}
+type CommitSource int
+type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
 type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; Invoker modelexec.Invoker}
+type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent}
+type EventKind int
+type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
+type ProvisionalCall struct{ProviderCallID string; Name string; Arguments []byte}
+type ProvisionalContent struct{Kind session.ResponseContentKind; Parts []ProvisionalTextPart}
+type ProvisionalDiscardedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
+type ProvisionalItem struct{ItemIndex int; Content *ProvisionalContent; Call *ProvisionalCall}
+type ProvisionalResponse struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Truncated bool}
+type ProvisionalTextPart struct{PartIndex int; Text string}
+type ProvisionalTruncatedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
+type ReloadedEvent struct{Snapshot session.Snapshot}
+type Run struct{}
+type RunEndedEvent struct{Run *Run; RunID session.RunID; Result RunResult; Err error}
 type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string}
+type RunPausedEvent struct{Run *Run; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
 type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
 type RunStage int
+type RunStageEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
+type RunState int
+type RunStatus struct{State RunState; Result RunResult; Err error}
 type SessionRuntime struct{}
-var ErrNoActiveRun error
+type SubscribeOptions struct{Buffer int}
+type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalResponse}
+type Subscription struct{}
 var ErrNoInvoker error
+var ErrRunEnded error
+var ErrSubscriberLagged error
+var ErrSubscriptionClosed error
 var ErrToolsNotImplemented error
