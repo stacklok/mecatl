@@ -462180,6 +462180,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797337234569,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c5a88f9f27bb5704ff89f1ebc07f1fb1950e257d",
+          "message": "chore(deps): synchronize Go workspace module metadata (#3270)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T13:54:12+01:00",
+          "tree_id": "959580fc4267a8a261f4555825cc0e3240f4ae67",
+          "url": "https://github.com/stacklok/mecatl/commit/c5a88f9f27bb5704ff89f1ebc07f1fb1950e257d"
+        },
+        "date": 1797339969603,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -665938,6 +665972,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797339965928,
+  "lastUpdate": 1797339970486,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
