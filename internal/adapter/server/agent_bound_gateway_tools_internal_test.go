@@ -14,7 +14,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker/conformance"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -109,7 +108,7 @@ func newAgentBoundGatewayService(t *testing.T, identityBroker bool) (*Service, *
 		PlacementScope:        "test",
 		MCPBroker:             broker,
 		AgentDefSessionEngine: seen.factory(),
-		SessionEngineWithTools: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 			return brokerEngineResult(), nil
 		},
 	}

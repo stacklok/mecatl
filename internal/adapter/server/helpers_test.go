@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -71,7 +70,7 @@ func blockingChunks() []port.Chunk {
 // helper is only for "any per-session call routes here, and I just need to
 // observe THAT it was called."
 func fakeSessionEngineFactory(called *bool) server.SessionEngineFactory {
-	return func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		if called != nil {
 			*called = true
 		}

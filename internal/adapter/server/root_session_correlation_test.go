@@ -22,7 +22,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -167,7 +166,7 @@ func rootCorrelationService(t *testing.T) (*server.Service, *teamRootCaptureProv
 	svc, err := server.NewService(server.Config{
 		Engine: engine,
 		Store:  store, PlacementProvider: delegationPlacementProvider{binding: server.PlacementBinding{Environment: env, Ref: ref}}, PlacementScope: "test-scope",
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: engine}, nil
 		},
 	})

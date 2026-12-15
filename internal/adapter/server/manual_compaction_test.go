@@ -27,7 +27,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -591,7 +590,7 @@ func TestCompactSessionLeaseConflictAndNoFSRehydration(t *testing.T) {
 			t.Fatal(err)
 		}
 		factoryCalls := 0
-		factory := func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		factory := func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			factoryCalls++
 			return server.SessionEngineResult{
 				Engine:     agent.NewEngine(agent.Deps{Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}}, TokenCounter: serviceCompactCounter{}}),

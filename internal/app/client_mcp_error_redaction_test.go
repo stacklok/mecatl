@@ -88,7 +88,7 @@ func TestClientMCPUnreachableWARNRedactsQueryCredentials(t *testing.T) {
 	t.Run("every server unreachable: both WARN sites", func(t *testing.T) {
 		diag := &attrCapturingDiag{}
 		res, err := factoryWithDiag(diag)(context.Background(), server.ProviderSelector{},
-			[]mcp.ServerConfig{{
+			[]server.MCPServerSpec{mcp.ServerConfig{
 				Name:        "notes",
 				URL:         deadURL(t) + "/mcp?access_token=" + secret,
 				Timeout:     mcp.ClientConnectTimeout,
@@ -134,9 +134,9 @@ func TestClientMCPUnreachableWARNRedactsQueryCredentials(t *testing.T) {
 		// the aggregate WARN does not, so this reaches the first site alone.
 		diag := &attrCapturingDiag{}
 		res, err := factoryWithDiag(diag)(context.Background(), server.ProviderSelector{},
-			[]mcp.ServerConfig{
-				{Name: "live", URL: newMCPTestServer(t), Timeout: mcp.ClientConnectTimeout},
-				{Name: "dead", URL: deadURL(t) + "/mcp?access_token=" + secret, Timeout: mcp.ClientConnectTimeout, NoRedirects: true},
+			[]server.MCPServerSpec{
+				mcp.ServerConfig{Name: "live", URL: newMCPTestServer(t), Timeout: mcp.ClientConnectTimeout},
+				mcp.ServerConfig{Name: "dead", URL: deadURL(t) + "/mcp?access_token=" + secret, Timeout: mcp.ClientConnectTimeout, NoRedirects: true},
 			}, server.ProfileDefault, "", session.ModeDefault)
 		if err != nil {
 			t.Fatalf("factory: %v", err)

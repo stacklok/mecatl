@@ -20,7 +20,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
@@ -171,7 +170,7 @@ func TestSDKRunControls_PersistedApprovalUsesGovernanceMemoryRoot(t *testing.T) 
 			engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: catalog, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test-model"})
 			svc, err := newPlacementTestService(server.Config{
 				Engine: engine, Store: store, PlacementProvider: persistedApprovalPlacement{governanceRoot: tc.root}, PlacementScope: "test",
-				SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+				SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 					return server.SessionEngineResult{Engine: engine}, nil
 				},
 				// The host decoration the composition root installs: the tool reads the

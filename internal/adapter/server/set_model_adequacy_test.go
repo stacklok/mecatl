@@ -23,7 +23,6 @@ import (
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -236,7 +235,7 @@ func askingSwitchService(t *testing.T, store *saveCountingStore, builds *atomic.
 	t.Helper()
 	probe := &modelSwitchProbe{}
 	return modelSwitchServiceWith(t, store, probe, func(cfg *server.Config) {
-		cfg.SessionEngine = func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			builds.Add(1)
 			catalog := tool.NewCatalog()
 			catalog.MustRegister(&scriptTool{name: "Write", content: "wrote"})

@@ -12,7 +12,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -22,7 +21,7 @@ import (
 // effort crossed the seam, and stamps SessionEngineResult.ReasoningEffort = echo so
 // the Service's ResolvedModel echo + the session label can be asserted end to end.
 func effortEchoFactory(echo string, gotSel *server.ProviderSelector) server.SessionEngineFactory {
-	return func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		*gotSel = sel
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("PER-SESSION-REPLY")),

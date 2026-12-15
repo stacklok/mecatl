@@ -17,7 +17,6 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 	"github.com/stacklok/mecatl/internal/syscaller"
@@ -79,7 +78,7 @@ func TestFailedScheduledFireNamesTheMissingTools(t *testing.T) {
 		IdentityDefinitions: definitionRefs(ib.definitions),
 		ScheduleSetup:       server.ScheduleSetupConfig{Enabled: true},
 		MCPBroker:           missingToolsBroker{failBuild: failBuild},
-		SessionEngineWithTools: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (server.SessionEngineResult, error) {
+		SessionEngineWithTools: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (server.SessionEngineResult, error) {
 			if failBuild.Load() {
 				return server.SessionEngineResult{}, errors.New("engine unavailable")
 			}

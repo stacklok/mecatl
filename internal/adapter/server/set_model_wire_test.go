@@ -22,7 +22,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -154,7 +153,7 @@ func TestSetModelRunningIsFailedPreconditionOnBothTransports(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	var once sync.Once
-	blocking := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	blocking := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
 				once.Do(func() { close(entered) })
@@ -285,7 +284,7 @@ func TestSetModelResponseDescribesTheNewModel(t *testing.T) {
 	probe := &modelSwitchProbe{}
 	svc := modelSwitchServiceWith(t, memstore.New(), probe, func(cfg *server.Config) {
 		inner := probe.factory()
-		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			res, err := inner(ctx, sel, specs, profile, workspace, mode)
 			res.Capabilities = port.ProviderCapabilities{Image: sel.ModelID == "gpt-5-mini"}
 			return res, err

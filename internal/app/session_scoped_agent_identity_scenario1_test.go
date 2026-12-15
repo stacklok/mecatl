@@ -240,9 +240,10 @@ func TestSessionScopedAgentIdentity_Scenario1_ClientMCPRejected(t *testing.T) {
 		Hooks:   hookexec.New(nil),
 	})
 	svc, err := newTestServerService(server.Config{
-		Engine:            eng,
-		Store:             memstore.New(),
-		ClientMCPOnCreate: true,
+		Engine:             eng,
+		Store:              memstore.New(),
+		ClientMCPOnCreate:  true,
+		ClientMCPPartition: clientMCPPartition,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

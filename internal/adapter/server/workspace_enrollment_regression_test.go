@@ -43,7 +43,7 @@ func TestCallSessionEnginePreservesFrozenKeyNilness(t *testing.T) {
 	for _, keys := range [][]string{nil, {}} {
 		wantNil := keys == nil
 		var gotNil bool
-		svc := &Service{cfg: Config{SessionContextEngine: func(_ context.Context, _ session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, got []string, _ session.SessionID) (SessionEngineResult, error) {
+		svc := &Service{cfg: Config{SessionContextEngine: func(_ context.Context, _ session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, got []string, _ session.SessionID) (SessionEngineResult, error) {
 			gotNil = got == nil
 			return SessionEngineResult{}, nil
 		}}}
@@ -68,7 +68,7 @@ func TestCreateCarryoverRejectsPerSessionRegistrationCollision(t *testing.T) {
 	beforeKeys, beforePresent := before.WorkspaceEnrollmentBrokerKeys()
 
 	var closed bool
-	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 		return SessionEngineResult{
 			Engine:                    brokerEngineResult().Engine,
 			NonBrokerRegistrationKeys: []string{key},
@@ -172,11 +172,11 @@ func TestLoadSessionWithMPCRetainsPriorEngineOnEnrollmentCollision(t *testing.T)
 	}
 	beforeAuthority, _ := before.BoundAuthority()
 	beforeKeys, beforePresent := before.WorkspaceEnrollmentBrokerKeys()
-	svc.cfg.SessionEngine = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+	svc.cfg.SessionEngine = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 		return brokerEngineResult(), nil
 	}
 	var closed bool
-	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+	svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 		return SessionEngineResult{
 			Engine:                    brokerEngineResult().Engine,
 			NonBrokerRegistrationKeys: []string{key},
@@ -186,7 +186,7 @@ func TestLoadSessionWithMPCRetainsPriorEngineOnEnrollmentCollision(t *testing.T)
 	svc.mu.Lock()
 	priorEngine := svc.sessionEngines[created.ID]
 	svc.mu.Unlock()
-	_, err = svc.LoadSessionWithMCP(t.Context(), created.ID, []mcp.ServerConfig{{Name: "client"}})
+	_, err = svc.LoadSessionWithMCP(t.Context(), created.ID, []MCPServerSpec{mcp.ServerConfig{Name: "client"}})
 	var collision *WorkspaceEnrollmentCollisionError
 	if !errors.As(err, &collision) || collision.Key != key || !errors.Is(err, ErrFailedPrecondition) {
 		t.Fatalf("MCP load collision = %v, want typed failed-precondition %q", err, key)
@@ -215,7 +215,7 @@ func TestCallSessionEngineCollisionSettlementClearsEnrollment(t *testing.T) {
 	svc, broker, created := newWorkspaceEnrollmentHTTPService(t, false)
 	const key = "mcp__prior__tool"
 	replacePersistedBrokerLedger(t, svc, created, []string{key}, true)
-	svc.cfg.SessionContextEngine = func(_ context.Context, _ session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, keys []string, _ session.SessionID) (SessionEngineResult, error) {
+	svc.cfg.SessionContextEngine = func(_ context.Context, _ session.SessionID, _ *session.Principal, _ ExecutionWorkspaceAcquirer, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, keys []string, _ session.SessionID) (SessionEngineResult, error) {
 		if slices.Contains(keys, "mcp__replacement__tool") {
 			return SessionEngineResult{}, &WorkspaceEnrollmentCollisionError{Key: key}
 		}

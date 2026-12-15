@@ -13,7 +13,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -101,7 +100,7 @@ func TestIdentityBrokerRefusedCreateReleasesWhatItBuilt(t *testing.T) {
 		cfg.MaxSessionEngines = 1
 		cfg.PlacementProvider = provider
 		cfg.PlacementScope = "test"
-		cfg.SessionEngine = func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			built.Add(1)
 			eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model"})
 			return server.SessionEngineResult{Engine: eng, ModelID: "test-model", ProviderID: "test", Close: func() error { closed.Add(1); return nil }}, nil

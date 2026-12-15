@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -32,7 +31,7 @@ type modelSwitchProbe struct {
 }
 
 func (p *modelSwitchProbe) factory() server.SessionEngineFactory {
-	return func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		p.mu.Lock()
 		p.selectors = append(p.selectors, sel)
 		p.mu.Unlock()
@@ -331,7 +330,7 @@ func TestSetModelRefusedWhileRunning(t *testing.T) {
 	ctx := context.Background()
 	release := make(chan struct{})
 	entered := make(chan struct{})
-	blocking := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	blocking := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
 				close(entered)

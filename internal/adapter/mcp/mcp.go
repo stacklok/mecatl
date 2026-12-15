@@ -263,6 +263,11 @@ type ServerConfig struct {
 	CandidateBudget *CandidateListBudget
 }
 
+// MCPServerName returns the server's name. It makes ServerConfig satisfy the
+// opaque spec interface the session server passes to its engine factories, so the
+// server names no adapter type; the server reads only the name.
+func (c ServerConfig) MCPServerName() string { return c.Name }
+
 // ValidateClientURL validates a CLIENT-PROVIDED Streamable HTTP MCP endpoint
 // before it is mounted per-session (e.g. an editor's session/new mcpServers
 // entry). It is a deliberate SSRF backstop applied ONLY to the untrusted client

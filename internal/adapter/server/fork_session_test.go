@@ -22,7 +22,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -59,7 +58,7 @@ func TestForkSessionInheritsHistoryAndLabels(t *testing.T) {
 	)
 	// Two turns: the source's and the fork's (each rehydrated engine is a fresh
 	// mockllm, but give two so a re-drive is robust).
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		calls.Add(1)
 		gotSel.Store(sel)
 		eng := agent.NewEngine(agent.Deps{
@@ -175,7 +174,7 @@ func TestForkSessionEffortOverride(t *testing.T) {
 		gotSel atomic.Value
 		calls  atomic.Int32
 	)
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		calls.Add(1)
 		gotSel.Store(sel)
 		eng := agent.NewEngine(agent.Deps{
@@ -246,7 +245,7 @@ func TestForkSessionEffortOverride(t *testing.T) {
 func TestForkSessionEmptyEffortInherits(t *testing.T) {
 	ctx := context.Background()
 	wantSel := server.ProviderSelector{ProviderID: "openrouter", ModelID: "m", ReasoningEffort: "low"}
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("r"), mockllm.TextTurn("r")),
 			Catalog: tool.NewCatalog(),
@@ -581,7 +580,7 @@ func TestHTTPForkSessionRoundTrip(t *testing.T) {
 
 // effortFactory is a SessionEngine factory that stamps the selector's effort onto
 // the result so the fork's ResolvedModel echo + label carry it.
-func effortFactory(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+func effortFactory(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 	eng := agent.NewEngine(agent.Deps{
 		LLM:     mockllm.New(mockllm.TextTurn("r"), mockllm.TextTurn("r")),
 		Catalog: tool.NewCatalog(),

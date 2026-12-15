@@ -46,7 +46,7 @@ func TestAgentDefinitionCreateTransportParity(t *testing.T) {
 				eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "shared-model"})
 				store := memstore.New()
 				svc, err := newPlacementTestService(server.Config{
-					Engine: eng, Store: store, ClientMCPOnCreate: true,
+					Engine: eng, Store: store, ClientMCPOnCreate: true, ClientMCPPartition: partitionClientMCP,
 					DefaultResolvedModel: server.ResolvedModel{ProviderID: "default-provider", ModelID: "default-model"},
 					AgentDefSessionEngine: func(_ context.Context, sel server.ProviderSelector, _ server.SessionProfile, mode session.PermissionMode, _ session.Limits, name string, _ []tool.Tool) (server.SessionEngineResult, error) {
 						calls.Add(1)

@@ -10,7 +10,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -46,11 +45,11 @@ func newBrokerSuccessorService(t *testing.T, store port.SessionStore, ids ...ses
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"broker-old"}}, Provenance: "test"}
 		},
-		SessionEngine: func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
+		SessionEngine: func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode) (SessionEngineResult, error) {
 			t.Fatal("broker successor used ordinary SessionEngine")
 			return SessionEngineResult{}, nil
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []mcp.ServerConfig, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, _ []string) (SessionEngineResult, error) {
 			if tools == nil {
 				t.Fatal("broker successor received nil broker tools")
 			}
@@ -124,7 +123,7 @@ func TestBrokerSuccessorsRejectPriorBrokerKeyOwnedByNonBroker(t *testing.T) {
 				t.Fatal(err)
 			}
 			var closed bool
-			svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
+			svc.cfg.SessionEngineWithTools = func(context.Context, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string) (SessionEngineResult, error) {
 				return SessionEngineResult{
 					Engine:                    brokerEngineResult().Engine,
 					NonBrokerRegistrationKeys: []string{"broker-old"},

@@ -32,7 +32,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
 	"github.com/stacklok/mecatl/internal/mcpapi"
@@ -146,7 +145,7 @@ type SessionEngineResult struct {
 	// MountedClientMCP names the client-provided MCP servers that ACTUALLY
 	// CONNECTED for this session — never an echo of what was requested. It is nil
 	// when no specs were passed, and SHORTER than the request when some server was
-	// unreachable (mcp.NewManager keeps only successful connections).
+	// unreachable (the host's MCP manager keeps only successful connections).
 	//
 	// It exists because connecting is best-effort in composition and that is the
 	// right default for ONE of the two callers, not both. The ACP adapter wants a
@@ -299,7 +298,7 @@ type ResolvedModel struct {
 // factory echoes the mode back as SessionEngineResult.BuiltForMode so the Service
 // can detect a stale engine across a mode change and rebuild via THIS same path
 // (the run-entry/rehydration seam), never resolving a model itself.
-type SessionEngineFactory func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode) (SessionEngineResult, error)
+type SessionEngineFactory func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode) (SessionEngineResult, error)
 
 // DebugSessionEngineFactory builds the dedicated engine for a debug session.
 // targetFingerprint and targetOwner bind every evidence/MCP read to the exact
@@ -454,7 +453,7 @@ func (*WorkspaceEnrollmentCollisionError) Unwrap() error { return ErrFailedPreco
 // SessionEngineWithToolsFactory is the explicit per-session catalogue seam used
 // for host-owned wrapper tools. Tools are ordinary arguments: catalogue assembly
 // must not recover them from context values or a process-global fallback.
-type SessionEngineWithToolsFactory func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (SessionEngineResult, error)
+type SessionEngineWithToolsFactory func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (SessionEngineResult, error)
 
 // ExecutionWorkspaceAcquirer lazily borrows the exact server-authorized session
 // workspace as a source-only capability. The caller owns the returned release.
@@ -467,7 +466,16 @@ type ExecutionWorkspaceAcquirer func(context.Context) (tool.Workspace, func() er
 // carrying a live instruction snapshot; ordinary builds and rehydration receive empty.
 // sessionToolKeys carries the exact frozen registration names; nil means derive
 // keys from the tools, while a non-nil empty slice requests a frozen empty set.
-type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
+type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
+
+// MCPServerSpec is one client or operator MCP server the host mounts into an
+// engine. The Service never looks inside it: it passes the specs to the engine
+// factories, keeps a copy for rehydration, and reads the name to check that every
+// requested server mounted. The factory built by the host knows the concrete type
+// and turns an unexpected one into an error.
+type MCPServerSpec interface {
+	MCPServerName() string
+}
 
 // MCPProvider is what the Service calls on the connected MCP servers: the
 // catalog-level resource and prompt inspection RPCs. It is deliberately narrower
@@ -649,6 +657,15 @@ type Config struct {
 	// catalog-level inspection RPCs. Optional and nil-safe: when nil, the list
 	// RPCs return empty and the read/get RPCs return ErrNoMCPProvider.
 	MCPProvider MCPProvider
+	// ClientMCPPartition classifies client-provided MCP servers into the specs the
+	// engine factories mount. ClientMCPFromWire is its only caller on the wire path.
+	// The host sets it to the one classifier its ACP surface also uses, so both
+	// surfaces reject the same entries (stdio, sse, malformed names) the same way.
+	// Nil means the deployment has no classifier and refuses every non-empty
+	// client MCP list with ErrClientMCPUnsupported; no factory is called, and the
+	// deployment does not advertise mcp_servers_on_create. A classifier that
+	// returns a nil spec is refused rather than trusted.
+	ClientMCPPartition func([]mcpapi.ClientServer) ([]MCPServerSpec, error)
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
 	MCPSources []MCPSourceInfo
@@ -1395,7 +1412,7 @@ type Service struct {
 	// deleted on session removal (CloseSession, a failed create's rollback) or
 	// full shutdown — never on a mere rebuild-attempt rollback, since the specs
 	// remain valid for the session's surviving prior engine.
-	clientMCPSpecs map[session.SessionID][]mcp.ServerConfig
+	clientMCPSpecs map[session.SessionID][]MCPServerSpec
 
 	// reservedIDs holds caller-chosen session ids (WithSessionID) that are
 	// mid-create: reserved under s.mu at the top of createSession and released
@@ -1984,7 +2001,7 @@ func NewService(cfg Config) (*Service, error) {
 		authorizationExpiry:      make(map[session.SessionID]*authorizationExpiry),
 		sessionEnvironments:      make(map[session.SessionID]tool.Environment),
 		sessionEnvironmentCloses: make(map[session.SessionID]func() error),
-		clientMCPSpecs:           make(map[session.SessionID][]mcp.ServerConfig),
+		clientMCPSpecs:           make(map[session.SessionID][]MCPServerSpec),
 		reservedIDs:              make(map[session.SessionID]struct{}),
 		runEntryGenerations:      make(map[session.SessionID]uint64),
 		replayedApprovals:        make(map[session.SessionID]struct{}),
@@ -2252,7 +2269,7 @@ type createSessionOpts struct {
 	// clientMCP are the client-provided MCP servers to mount for this session,
 	// already classified AND policy-checked by Service.ClientMCPFromWire. Empty is
 	// the byte-identical shared-engine path.
-	clientMCP []mcp.ServerConfig
+	clientMCP []MCPServerSpec
 	// clientMCPStrict requires every server in clientMCP to actually connect, or
 	// the create fails with ErrClientMCPUnreachable. Set only by WithClientMCP,
 	// which is the wire path's only entry — the ACP path keeps composition's
@@ -2337,7 +2354,7 @@ func WithAgentDefinitionName(name string) CreateSessionOption {
 // worst a bypass attempt achieves is a session with no client MCP, never an
 // unvalidated mount.
 type ClientMCPGrant struct {
-	specs []mcp.ServerConfig
+	specs []MCPServerSpec
 }
 
 // IsEmpty reports whether the grant carries no servers — either because the
@@ -2368,7 +2385,7 @@ func WithClientMCP(grant ClientMCPGrant) CreateSessionOption {
 		if grant.IsEmpty() {
 			return
 		}
-		o.clientMCP = append([]mcp.ServerConfig(nil), grant.specs...)
+		o.clientMCP = append([]MCPServerSpec(nil), grant.specs...)
 		o.clientMCPStrict = true
 	}
 }
@@ -2933,7 +2950,7 @@ func (s *Service) authorizeDebugTarget(ctx context.Context, id session.SessionID
 	return nil
 }
 
-func (s *Service) validateDebugCreate(ctx context.Context, profile SessionProfile, specs []mcp.ServerConfig, opts createSessionOpts) error {
+func (s *Service) validateDebugCreate(ctx context.Context, profile SessionProfile, specs []MCPServerSpec, opts createSessionOpts) error {
 	if opts.debugTargetID == "" {
 		return nil
 	}
@@ -2999,7 +3016,7 @@ func (s *Service) bindRelatedIncarnations(ctx context.Context, opts *createSessi
 // outlives the caller's cancellation, so a saved session is not left
 // unregistered by a client that went away, and is bounded, so a slow broker
 // cannot hold the session's runEntryMu.
-func (s *Service) createSession(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
+func (s *Service) createSession(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
 	sess, err := s.createSessionRecord(ctx, mode, limits, sel, specs, profile, opts)
 	if err == nil && sess != nil {
 		openCtx, cancelOpen := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
@@ -3010,7 +3027,7 @@ func (s *Service) createSession(ctx context.Context, mode session.PermissionMode
 }
 
 //nolint:gocyclo // Creation intentionally keeps placement, ownership, limits, engine selection, and persistence in one transaction.
-func (s *Service) createSessionRecord(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
+func (s *Service) createSessionRecord(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
 	if profile != ProfileDefault && profile != ProfileNoFS {
 		return nil, fmt.Errorf("%w: unknown session profile %q", ErrInvalidArgument, profile)
 	}
@@ -3307,7 +3324,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 // profile-aware workspace rule and the carryover snapshot semantics.
 //
 //nolint:gocyclo // Creation keeps factory, authorization, broker ownership, registration, and teardown in one transaction.
-func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
+func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
 	ctx = withExecutionCapabilities(ctx, placement.AdmittedCapabilities)
 	switch {
 	case opts.agentDefinitionName != "":
@@ -3537,7 +3554,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		lastUsed:                 s.cfg.Now(),
 	}
 	if len(specs) > 0 {
-		s.clientMCPSpecs[sess.ID] = append([]mcp.ServerConfig(nil), specs...)
+		s.clientMCPSpecs[sess.ID] = append([]MCPServerSpec(nil), specs...)
 	}
 	s.mu.Unlock()
 
@@ -3690,12 +3707,14 @@ func (s *Service) CompatibilityInfo(ctx context.Context) *mecatlv1.GetCompatibil
 }
 
 // featureScope projects the deployment policy the feature registry filters on.
-// It reads the SAME Config value the enforcement seam reads, which is what keeps
-// the advertisement and the refusal from disagreeing.
+// It reads the SAME Config values the enforcement seam reads, which is what keeps
+// the advertisement and the refusal from disagreeing: client MCP is advertised
+// only when the deployment permits it AND wires a classifier, since without one
+// ClientMCPFromWire refuses every non-empty list.
 func (s *Service) featureScope() FeatureScope {
 	return FeatureScope{
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
-		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
+		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate && s.cfg.ClientMCPPartition != nil,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
 		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 		SessionModelSwitch:       s.cfg.SessionEngine != nil,
@@ -3706,7 +3725,7 @@ func (s *Service) featureScope() FeatureScope {
 // contract: every requested server must appear in the factory's mounted set.
 //
 // The problem it closes: connecting client MCP is best-effort in composition
-// (mcp.NewManager keeps the servers that answered and drops the rest, and returns
+// (the host's MCP manager keeps the servers that answered and drops the rest, and returns
 // an error only when EVERY one fails). That is right for the ACP adapter, whose
 // peer is the operator's own editor and for whom a degraded session beats no
 // session. It is wrong for a wire caller, which sees none of composition's WARNs
@@ -3722,7 +3741,7 @@ func (s *Service) featureScope() FeatureScope {
 // The error names the SERVER NAMES that did not mount — client-supplied
 // identifiers, which the caller already knows. It carries no URL and, per AC9.5,
 // no header value: those are secret-shaped and never appear in an error.
-func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, strict bool) error {
+func verifyClientMCPMounted(requested []MCPServerSpec, mounted []string, strict bool) error {
 	if !strict || len(requested) == 0 {
 		return nil
 	}
@@ -3732,8 +3751,8 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 	}
 	var missing []string
 	for _, spec := range requested {
-		if _, ok := mountedSet[spec.Name]; !ok {
-			missing = append(missing, spec.Name)
+		if _, ok := mountedSet[spec.MCPServerName()]; !ok {
+			missing = append(missing, spec.MCPServerName())
 		}
 	}
 	if len(missing) == 0 {
@@ -3749,9 +3768,9 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 //
 // Order is load-bearing, and it is the ordinary "400 before 501" shape:
 //
-//  1. CLASSIFY, unconditionally, through the shared mcp.PartitionClientServers —
-//     the same validator the ACP surface uses. A stdio or sse entry is rejected
-//     AS SUCH on every deployment, so "No stdio MCP, ever" (AGENTS.md) stays an
+//  1. CLASSIFY, unconditionally, through Config.ClientMCPPartition, which the
+//     host sets to the classifier the ACP surface also uses. A stdio or sse entry
+//     is rejected AS SUCH on every deployment, so "No stdio MCP, ever" (AGENTS.md) stays an
 //     invariant of the request shape rather than a downstream consequence of a
 //     policy flag that some future composition root might flip. Classification is
 //     pure string work: it opens no connection and has no side effect, so running
@@ -3760,6 +3779,11 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 //     does not accept is refused with the typed ErrClientMCPUnsupported
 //     (UNIMPLEMENTED / 501), never silently dropped — a client whose servers were
 //     quietly ignored would run a session it believes has tools it does not have.
+//
+// A deployment that sets no ClientMCPPartition has no classifier, so it refuses
+// every non-empty list with ErrClientMCPUnsupported: the hook is the only place
+// client MCP servers are classified, so its absence closes the feature rather than
+// opening it.
 //
 // An empty list returns an EMPTY grant and no error on EVERY deployment: sending
 // no MCP servers is not a use of the feature, so a TCP deployment must not fail an
@@ -3775,9 +3799,17 @@ func (s *Service) ClientMCPFromWire(servers []mcpapi.ClientServer) (ClientMCPGra
 	if len(servers) == 0 {
 		return ClientMCPGrant{}, nil
 	}
-	specs, err := mcp.PartitionClientServers(servers)
+	if s.cfg.ClientMCPPartition == nil {
+		return ClientMCPGrant{}, fmt.Errorf("%w: this deployment has no client MCP classifier", ErrClientMCPUnsupported)
+	}
+	specs, err := s.cfg.ClientMCPPartition(servers)
 	if err != nil {
 		return ClientMCPGrant{}, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+	}
+	// A nil spec is a fault in the host's classifier, not in the request. Refuse it
+	// here so no later read of a spec's name can panic, whatever the host wired.
+	if slices.Contains(specs, MCPServerSpec(nil)) {
+		return ClientMCPGrant{}, errors.New("server: the client MCP classifier returned a nil spec")
 	}
 	if !s.cfg.ClientMCPOnCreate {
 		return ClientMCPGrant{}, fmt.Errorf("%w: this API surface is reachable over TCP; client-provided MCP servers require a UNIX-socket listener with HTTP disabled", ErrClientMCPUnsupported)
@@ -3801,7 +3833,7 @@ func (s *Service) ClientMCPFromWire(servers []mcpapi.ClientServer) (ClientMCPGra
 //
 // The per-session engine's MCP manager is torn down by CloseSession (editor
 // disconnect) or by the Service's Close.
-func (s *Service) CreateSessionWithMCP(ctx context.Context, mode session.PermissionMode, limits session.Limits, specs []mcp.ServerConfig) (*session.Session, error) {
+func (s *Service) CreateSessionWithMCP(ctx context.Context, mode session.PermissionMode, limits session.Limits, specs []MCPServerSpec) (*session.Session, error) {
 	// Thin wrapper over the generalized create path with the ZERO provider
 	// selector and the DEFAULT profile: no specs uses the shared engine (today's
 	// behaviour), specs build a per-session engine. The zero selector leaves the
@@ -4165,7 +4197,7 @@ func (s *Service) Close() {
 	environmentCloses := s.sessionEnvironmentCloses
 	s.sessionEnvironmentCloses = make(map[session.SessionID]func() error)
 	s.sessionEnvironments = make(map[session.SessionID]tool.Environment)
-	s.clientMCPSpecs = make(map[session.SessionID][]mcp.ServerConfig)
+	s.clientMCPSpecs = make(map[session.SessionID][]MCPServerSpec)
 	s.cfg.IdentityAgents.Close()
 	// Close all per-session event subscriptions so subscriber goroutines can exit
 	// cleanly. Close owns both shutdown and channel closure while holding subMu: a
@@ -6024,7 +6056,7 @@ func (s *Service) RecoverNotice(id session.SessionID) string {
 //
 // The per-session engine's MCP manager is torn down by CloseSession (editor
 // disconnect) or by the Service's Close.
-func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, specs []mcp.ServerConfig) (*session.Session, error) {
+func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, specs []MCPServerSpec) (*session.Session, error) {
 	if len(specs) == 0 {
 		return s.LoadSession(ctx, id)
 	}
@@ -6104,7 +6136,7 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		// shell-less Environment with an honest nofs ref.
 		s.sessionEnvironments[id] = tool.MustEnvironment(sess.EnvironmentRef, nofs.New(), memledger.New(), nil)
 	}
-	s.clientMCPSpecs[id] = append([]mcp.ServerConfig(nil), specs...)
+	s.clientMCPSpecs[id] = append([]MCPServerSpec(nil), specs...)
 	s.mu.Unlock()
 	return sess, nil
 }
@@ -7691,7 +7723,7 @@ func modeScopedEnvironment(env tool.Environment, mode session.PermissionMode) (t
 // zero-selector session through the factory when the shared engine booted
 // with an unresolved intent-driven default model, so the per-session build
 // resolves it at session-build time instead of freezing "".
-func (s *Service) sessionNeedsPerFactory(sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string) bool {
+func (s *Service) sessionNeedsPerFactory(sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string) bool {
 	return s.cfg.SessionContextEngine != nil || sel != (ProviderSelector{}) || len(specs) > 0 || profile == ProfileNoFS ||
 		s.cfg.DefaultModelPending || workspace != s.cfg.SharedEngineRoot
 }

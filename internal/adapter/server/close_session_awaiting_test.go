@@ -21,7 +21,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -42,7 +41,7 @@ func newCloseSurfaceFixtureWithLease(t *testing.T, withLease bool, provider port
 	store := memstore.New()
 	lease := &fakeLease{}
 	fixture := &closeSurfaceFixture{store: store, lease: lease}
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		catalog := tool.NewCatalog()
 		for _, candidate := range tools {
 			catalog.MustRegister(candidate)
