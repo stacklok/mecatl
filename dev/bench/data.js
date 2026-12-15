@@ -463612,6 +463612,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797345542748,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "32e22aed806e34da7463d71590876bb236dfdd6b",
+          "message": "refactor(server): import the identity broker contract instead of the broker (#3263)",
+          "timestamp": "2026-12-15T15:26:42+01:00",
+          "tree_id": "2a06e64859ef054c6c8da365621e815db21472eb",
+          "url": "https://github.com/stacklok/mecatl/commit/32e22aed806e34da7463d71590876bb236dfdd6b"
+        },
+        "date": 1797346440989,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -667982,6 +668016,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797346436948,
+  "lastUpdate": 1797346441855,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
