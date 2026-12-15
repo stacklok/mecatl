@@ -13,15 +13,15 @@ FROM cgr.dev/chainguard/node:latest-dev@sha256:bba4022cf28bf11aba10a9eba3c75a19e
 WORKDIR /home/node/src
 COPY --chown=65532:65532 . .
 
-RUN corepack pnpm@12.25.1 install --frozen-lockfile \
-    && corepack pnpm@12.25.1 run build
+RUN corepack pnpm@12.29.0 install --frozen-lockfile \
+    && corepack pnpm@12.29.0 run build
 RUN cd examples/slack-bot \
-    && corepack pnpm@12.25.1 install --frozen-lockfile \
-    && corepack pnpm@12.25.1 run build
+    && corepack pnpm@12.29.0 install --frozen-lockfile \
+    && corepack pnpm@12.29.0 run build
 
 FROM builder AS production-dependencies
-RUN cd examples/slack-bot && corepack pnpm@12.25.1 prune --prod
-RUN corepack pnpm@12.25.1 prune --prod
+RUN cd examples/slack-bot && corepack pnpm@12.29.0 prune --prod
+RUN corepack pnpm@12.29.0 prune --prod
 
 FROM cgr.dev/chainguard/node:latest@sha256:a07f4b39140d6747807c61cfd6e79edd13a05ca24052f49d07ab286a1e96761f
 
