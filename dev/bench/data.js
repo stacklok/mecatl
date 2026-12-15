@@ -465760,6 +465760,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797356084218,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "accc39283ea510b47a5dc0789b59af0439d70e51",
+          "message": "chore(ci): check that the server closure builds against the published engine (#3280)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:22:24+01:00",
+          "tree_id": "79c0155aca7cacd8e31763bd8187a468917025fa",
+          "url": "https://github.com/stacklok/mecatl/commit/accc39283ea510b47a5dc0789b59af0439d70e51"
+        },
+        "date": 1797356858422,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -671048,6 +671082,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797356854130,
+  "lastUpdate": 1797356859557,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
