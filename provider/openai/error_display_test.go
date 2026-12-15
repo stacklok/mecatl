@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/packages/ssestream"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/packages/ssestream"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -54,7 +54,7 @@ func TestSDKStreamErrorProjection(t *testing.T) {
 				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", canary, tc.payload)
 			}))
 			defer srv.Close()
-			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
+			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
 			var sdkErr *ssestream.StreamError
 			var classified *responseStreamError
 			if !errors.As(err, &sdkErr) || !errors.Is(err, sdkErr) {
@@ -96,7 +96,7 @@ func TestSDKJSONFailureDisplay(t *testing.T) {
 				fmt.Fprintf(w, "data: %s\n\n", tc.payload)
 			}))
 			defer srv.Close()
-			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
+			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
 			if !strings.Contains(err.Error(), tc.display) || strings.Contains(err.Error(), "synthetic-json-canary") {
 				t.Fatalf("decode display = %v", err)
 			}
@@ -156,7 +156,7 @@ func TestProviderErrorDisplayIsClosed(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
+			err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
 			for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", fmt.Errorf("terminal: %w", err))} {
 				if strings.Contains(text, canary) {
 					t.Errorf("unsafe display: %s", text)
@@ -223,7 +223,7 @@ func TestInBandErrorDisplayPreservesRawClassification(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
+				err := collectStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
 				var classified *responseStreamError
 				if !errors.As(err, &classified) || classified.RetryDisposition() != tc.want || classified.StatusCode() != tc.status || classified.ProviderHTTPStatus() != 0 || classified.ProviderInBandStatus() != providerErrorStatus(tc.code, tc.message) {
 					t.Fatalf("classification lost: %v", err)

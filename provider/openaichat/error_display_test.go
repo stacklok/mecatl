@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	oai "github.com/openai/openai-go/v3"
+	oai "github.com/openai/openai-go/v4"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -32,7 +32,7 @@ func TestProviderErrorDisplayIsClosed(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			err := displayStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)))
+			err := displayStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()))
 			for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", fmt.Errorf("terminal: %w", err))} {
 				if strings.Contains(text, canary) {
 					t.Errorf("unsafe display: %s", text)
@@ -89,7 +89,7 @@ func TestHTTPErrorDisplayPreservesRawClassification(t *testing.T) {
 				fmt.Fprintf(w, `{"error":{"code":%q,"type":%q,"message":%q}}`, tc.code, tc.kind, tc.message)
 			}))
 			defer srv.Close()
-			err := displayStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL)))
+			err := displayStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), testAllowLoopbackHTTP()))
 			var classified *openaichatStreamError
 			if !errors.As(err, &classified) || classified.RetryDisposition() != tc.want || classified.StatusCode() != 503 {
 				t.Fatalf("classification lost: %v", err)

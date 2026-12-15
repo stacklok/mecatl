@@ -29,7 +29,7 @@ func TestVisibleReasoning_Scenario3_SummaryRequestAndReplayFields(t *testing.T) 
 					_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
 				}))
 				defer srv.Close()
-				opts := []Option{WithAPIKey("test-key"), WithBaseURL(srv.URL + "/v1"), WithReasoningEffort(effort)}
+				opts := []Option{WithAPIKey("test-key"), WithBaseURL(srv.URL + "/v1"), WithReasoningEffort(effort), testAllowLoopbackHTTP()}
 				switch route {
 				case "canonical":
 					opts = append(opts, WithCacheDialect(CacheDialectOpenAI))
@@ -86,7 +86,7 @@ func TestVisibleReasoning_Scenario3_UnsupportedSummaryCompatibility(t *testing.T
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+			p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 			seq, err := p.Stream(context.Background(), port.LLMRequest{Model: "gpt-test", Messages: []session.Message{session.NewUserMessage("hello")}})
 			if err != nil {
 				t.Fatalf("Stream: %v", err)

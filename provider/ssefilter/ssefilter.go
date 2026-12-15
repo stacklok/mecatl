@@ -53,7 +53,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4/option"
 )
 
 // NewKeepaliveFilter returns the outermost middleware that wraps an SSE response

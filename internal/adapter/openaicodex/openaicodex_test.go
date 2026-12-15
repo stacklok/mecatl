@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 )
 
 var testNow = time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
@@ -588,7 +588,7 @@ func TestOpenAICodexIsAdjunctOnly(t *testing.T) {
 			}
 			for _, spec := range gen.Specs {
 				path := strings.Trim(spec.(*ast.ImportSpec).Path.Value, `"`)
-				if path == "github.com/openai/openai-go/v3/responses" {
+				if path == "github.com/openai/openai-go/v4/responses" {
 					t.Errorf("%s imports successful Responses implementation package", file)
 				}
 			}

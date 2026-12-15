@@ -3,6 +3,8 @@ package app
 import (
 	"net/http"
 
+	openaioption "github.com/openai/openai-go/v4/option"
+
 	"github.com/stacklok/mecatl/contracts/sessionaffinity"
 	"github.com/stacklok/mecatl/engine/port"
 )
@@ -26,6 +28,24 @@ func withRootSessionCorrelation(client *http.Client) *http.Client {
 
 func withRootSessionCorrelationTransport(base http.RoundTripper) http.RoundTripper {
 	return sessionCorrelationRoundTripper{base: base}
+}
+
+// rootSessionCorrelationMiddleware stamps X-Mecatl-Root-Session-ID at the
+// openai-go SDK middleware layer, which runs outside v4's directLoopbackTransport
+// so loopback HTTP endpoints (such as ToolHive proxy mode) keep root-session
+// correlation even when custom http.Client transports are bypassed.
+func rootSessionCorrelationMiddleware() openaioption.Middleware {
+	return func(req *http.Request, next openaioption.MiddlewareNext) (*http.Response, error) {
+		out := req.Clone(req.Context())
+		if out.Header == nil {
+			out.Header = make(http.Header)
+		}
+		out.Header.Del(rootSessionIDHeader)
+		if id, ok := port.RootSessionIDFromContext(req.Context()); ok && sessionaffinity.ValidValue(string(id)) {
+			out.Header.Set(rootSessionIDHeader, string(id))
+		}
+		return next(out)
+	}
 }
 
 // withCodexSessionCorrelationTransport runs inside the Codex request policy,

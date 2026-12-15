@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	openaichatoption "github.com/openai/openai-go/v3/option"
+	openaioption "github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
@@ -1033,6 +1034,10 @@ func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.O
 		// caller that passes its own WithHTTPClient (the gateway entries, which
 		// already refuse redirects and additionally inject a bearer) still wins.
 		opts = append(opts, openai.WithHTTPClient(withRootSessionCorrelation(&http.Client{CheckRedirect: openaicompat.RefuseRedirects})))
+		opts = append(opts, openai.WithRequestOption(openaioption.WithMiddleware(rootSessionCorrelationMiddleware())))
+		if key != "" && isLoopbackHTTPBaseURL(baseURL) {
+			opts = append(opts, openai.WithRequestOption(openaioption.WithUnsafeAllowHTTP()))
+		}
 		opts = append(opts, extra...)
 		opts = append(opts, openai.WithMaxRetries(0))
 		var llm port.LLMProvider = openai.New(opts...)
@@ -1099,8 +1104,12 @@ func newOpenCodeEntry(cfg Config, id, key, baseURL string, extra ...openaichat.O
 		// per-session/heal re-mint.
 		opts = append(opts, openaichat.WithCacheDialect(openaichatCacheDialectFor(id, baseURL, cfg)))
 		opts = append(opts, openaichat.WithHTTPClient(withRootSessionCorrelation(&http.Client{CheckRedirect: openaicompat.RefuseRedirects})))
+		opts = append(opts, openaichat.WithRequestOption(openaioption.WithMiddleware(rootSessionCorrelationMiddleware())))
+		if key != "" && isLoopbackHTTPBaseURL(baseURL) {
+			opts = append(opts, openaichat.WithRequestOption(openaioption.WithUnsafeAllowHTTP()))
+		}
 		opts = append(opts, extra...)
-		opts = append(opts, openaichat.WithRequestOption(openaichatoption.WithMaxRetries(0)))
+		opts = append(opts, openaichat.WithRequestOption(openaioption.WithMaxRetries(0)))
 		var llm port.LLMProvider = openaichat.New(opts...)
 		return llmresilience.Wrap(llm, providerResilienceConfig(cfg, id))
 	}
@@ -1550,6 +1559,27 @@ func resolveToolhiveIntent(cfg Config) (toolhiveIntent, bool) {
 // so "HTTPS://gw" must not silently downgrade to proxy mode. url.Hostname()
 // strips the port and the IPv6 brackets, so "[::1]:8080" needs no special case.
 // An unparseable gateway_url fails CLOSED (proxy fallback).
+// isLoopbackHTTPBaseURL reports whether raw is an explicit plaintext http://
+// URL targeting localhost or a literal loopback IP (matching openai-go v4's
+// direct-loopback predicate). Composition uses this to opt static-key loopback
+// routes (ToolHive proxy mode and explicit loopback --*-base-url overrides)
+// into option.WithUnsafeAllowHTTP while keeping remote http:// rejected.
+func isLoopbackHTTPBaseURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || u.Opaque != "" {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func gatewayURLIsHTTPS(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -1722,12 +1752,11 @@ func newToolhiveAnthropicEntry(cfg Config, intent toolhiveIntent, meta *liveMeta
 // #265): it talks to the real gateway_url (no local proxy hop) with an
 // in-process OIDC access token injected by a bearer RoundTripper. It reuses
 // newOpenAICompatEntry (the SAME construction/resilience path as the proxy
-// entry) with a placeholder key — the openai-go SDK stamps
-// `Authorization: Bearer <placeholder>` on every request BEFORE the
-// *http.Client.Transport fires, so the bearerRoundTripper STRIPS that header
-// and sets `Bearer <real-token>` per request (mirroring the ToolHive proxy's
-// own Rewrite: pkg/llm/proxy/proxy.go Del + Set). The placeholder is never sent
-// on the wire.
+// entry) with an empty SDK API key so the authoritative bearerRoundTripper owns
+// authentication — matching newToolhiveAnthropicEntry and openaibearer, and
+// preventing openai-go v4 from bypassing bearerRoundTripper on loopback HTTP
+// development endpoints. bearerRoundTripper still strips any conflicting auth
+// header before setting `Bearer <real-token>` per request.
 //
 // The HTTP client composes TWO policies: the bearerRoundTripper (token
 // injection) over the SDK's default transport, AND RefuseRedirects
@@ -1772,7 +1801,7 @@ func newDirectGatewayClient(cfg Config, intent toolhiveIntent, configPath string
 }
 
 func newDirectGatewayEntry(cfg Config, id string, intent toolhiveIntent, client *http.Client) providerEntry {
-	entry := newOpenAICompatEntry(cfg, id, toolhivellm.PlaceholderToken, intent.baseURL,
+	entry := newOpenAICompatEntry(cfg, id, "", intent.baseURL,
 		openai.WithHTTPClient(withRootSessionCorrelation(client)))
 	// The direct-mode lister shares the SAME bearer-authenticated client so
 	// the Build-time probe (probeToolhive) and the live refresh authenticate

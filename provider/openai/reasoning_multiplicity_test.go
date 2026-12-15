@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/responses"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -280,7 +280,7 @@ func TestRecoveryRemovesEveryPackedReasoningItem(t *testing.T) {
 	}), []session.ToolCall{{ID: "call_1", ItemID: "fc_keep", Name: "Read", Args: json.RawMessage(`{}`)}})
 	assistant.ProviderPhase = "commentary"
 
-	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	seq, err := p.Stream(context.Background(), port.LLMRequest{
 		Model:    "gpt-5.6-terra",
 		Messages: []session.Message{session.NewUserMessage("go"), assistant},
