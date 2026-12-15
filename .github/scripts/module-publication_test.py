@@ -162,8 +162,11 @@ class RequestTests(unittest.TestCase):
     def test_requests(self):
         self.assertEqual(p.request('{"adapters":"v1.2.3-rc.1","engine":"v0.2.0"}'),
                          {"engine": "v0.2.0", "adapters": "v1.2.3-rc.1"})
+        self.assertEqual(list(p.request('{"engine":"v0.2.0","identitybroker":"v0.1.0","agentdef":"v0.2.0"}')),
+                         ["agentdef", "identitybroker", "engine"])
         for raw in ('{}', '[]', '{"engine":1}', '{".":"v0.1.0"}',
-                    '{"environment/microvm":"v0.1.0"}', '{"new":"v0.1.0"}',
+                    '{"environment/microvm":"v0.1.0"}', '{"integration/microvm":"v0.1.0"}',
+                    '{"new":"v0.1.0"}',
                     '{"engine":"v0.1.0","engine":"v0.2.0"}'):
             with self.subTest(raw=raw), self.assertRaises(p.CheckError):
                 p.request(raw)
@@ -408,12 +411,21 @@ class LocalTests(unittest.TestCase):
             p.inventory(self.root, self.env)
 
     def test_order_cycles_and_consumer_dependency(self):
-        for dependency in ("provider/openai", ".", "new", "engine"):
-            with self.subTest(dependency=dependency):
-                self.write("engine/go.mod", f"module {p.identity('engine')}\n\ngo 1.27.3\n"
+        # A publishable module cannot require a consumer, an unknown module, itself,
+        # or a module published after it.
+        for module, dependency in (("engine", "provider/openai"), ("engine", "."), ("engine", "new"),
+                                   ("engine", "engine"), ("identitybroker", "engine"),
+                                   ("identitybroker", "integration/microvm")):
+            with self.subTest(module=module, dependency=dependency):
+                self.write(f"{module}/go.mod", f"module {p.identity(module)}\n\ngo 1.27.3\n"
                            f"require {p.identity(dependency)} v0.1.0\n")
                 with self.assertRaisesRegex(p.CheckError, "dependency/cycle/order drift"):
                     p.inventory(self.root, self.env)
+                self.write(f"{module}/go.mod", f"module {p.identity(module)}\n\ngo 1.27.3\n")
+        # identitybroker publishes after agentdef, so agentdef is an allowed dependency.
+        self.write("identitybroker/go.mod", f"module {p.identity('identitybroker')}\n\ngo 1.27.3\n"
+                   f"require {p.identity('agentdef')} v0.1.0\n")
+        p.inventory(self.root, self.env)
 
     def test_prepare_real_go_exact_bytes_and_only_earlier_selected_pins(self):
         self.require("adapters")
@@ -444,6 +456,21 @@ class LocalTests(unittest.TestCase):
         data = json.loads(args.metadata.read_text())
         self.assertEqual(set(data["files"]), {"engine/go.mod", "engine/go.sum"})
         parsed = p.parse_mod(self.root, self.env, self.root / "engine/go.mod")
+        self.assertEqual(p.requirements(parsed)[p.identity("agentdef")][0], "v0.2.0")
+
+    def test_prepare_identitybroker_with_selected_or_existing_agentdef(self):
+        for exact in ("v0.1.0", "v0.2.0"):
+            self.publish("agentdef", exact)
+        self.require("identitybroker", "agentdef")
+        self.commit()
+        args = self.args(module="identitybroker")
+        p.prepare(args, {"identitybroker": "v0.1.0"}, self.env)
+        self.assertEqual(json.loads(args.metadata.read_text())["files"], {})
+        args.metadata = self.base / "selected-metadata.json"
+        p.prepare(args, {"agentdef": "v0.2.0", "identitybroker": "v0.1.0"}, self.env)
+        data = json.loads(args.metadata.read_text())
+        self.assertEqual(set(data["files"]), {"identitybroker/go.mod", "identitybroker/go.sum"})
+        parsed = p.parse_mod(self.root, self.env, self.root / "identitybroker/go.mod")
         self.assertEqual(p.requirements(parsed)[p.identity("agentdef")][0], "v0.2.0")
 
     def test_prepare_allows_ignored_test_outputs(self):
@@ -550,6 +577,25 @@ class LocalTests(unittest.TestCase):
             for key in ("Module", "Go", "Toolchain", "Replace"):
                 self.assertEqual(parsed.get(key), originals[path][2].get(key))
         self.assertNotIn("engine/go.mod", data["files"])
+
+    def test_reconcile_first_publication_raises_development_placeholder_pin(self):
+        # Before its first tag, consumers require identitybroker at v0.0.0 through a
+        # local replacement. Adoption raises the pin and keeps the replacement.
+        consumers = (".", "integration/microvm")
+        for path in consumers:
+            self.require(path, "identitybroker", "v0.0.0", replacement=True)
+        self.commit()
+        originals = p.inventory(self.root, self.env)
+        args = self.args()
+        p.reconcile(args, {"identitybroker": "v0.1.0"}, self.env)
+        data = json.loads(args.metadata.read_text())
+        for path in consumers:
+            name = str(Path(path) / "go.mod")
+            self.assertIn(name, data["files"])
+            parsed = p.parse_mod(self.root / path, self.env, self.root / name)
+            self.assertEqual(p.requirements(parsed)[p.identity("identitybroker")][0], "v0.1.0")
+            self.assertEqual(parsed.get("Replace"), originals[path][2].get("Replace"))
+        self.assertNotIn("identitybroker/go.mod", data["files"])
 
     def test_reconcile_selected_module_with_selected_dependency(self):
         self.publish("agentdef", "v0.2.0")

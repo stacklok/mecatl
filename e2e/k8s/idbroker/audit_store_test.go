@@ -27,8 +27,8 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 )
 
 // The reference audit collector (deploy/mecak8s-audit-collector) delivers the

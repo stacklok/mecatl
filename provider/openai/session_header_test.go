@@ -104,7 +104,7 @@ func TestProviderSessionHeaderExact(t *testing.T) {
 		_, _ = io.WriteString(w, completedResponseSSE)
 	}))
 	defer srv.Close()
-	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	ctx := port.WithSessionID(context.Background(), id)
 	for range 2 {
 		drainSessionHeaderFallbackStream(ctx, t, p, "model")
@@ -137,7 +137,7 @@ func TestProviderSessionHeaderOptional(t *testing.T) {
 				_, _ = io.WriteString(w, completedResponseSSE)
 			}))
 			defer srv.Close()
-			drainSessionHeaderStream(tc.ctx, t, New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1")), "model")
+			drainSessionHeaderStream(tc.ctx, t, New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP()), "model")
 			if got := <-header; got != "" {
 				t.Errorf("optional session header = %q, want omitted", got)
 			}
@@ -198,7 +198,7 @@ func TestProviderSessionHeaderConcurrentIsolationRace(t *testing.T) {
 		_, _ = io.WriteString(w, completedResponseSSE)
 	}))
 	defer srv.Close()
-	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"))
+	p := New(WithAPIKey("k"), WithBaseURL(srv.URL+"/v1"), testAllowLoopbackHTTP())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup

@@ -60,6 +60,13 @@ publish. Monitor the run through the adoption PR:
   dependency versions across the workspace and opens one metadata-only adoption
   PR. Sync can update modules with no direct dependency on the selected releases;
   it preserves explicit sibling-pin policy. No additional modules receive tags.
+  On a module's first publication, this raises consumers' `v0.0.0` placeholder
+  requirements to the new version and keeps their local replacements.
+
+Root application releases refuse a root `go.mod` that requires any sibling module
+at a version without a published module tag, including a `v0.0.0` placeholder:
+hosts that import the tagged root cannot resolve it. Publish the module and merge
+its adoption PR before cutting the release.
 
 Preparation and reconciliation can add indirect requirements, remove obsolete
 requirements, and update Go/toolchain directives. Review those changes in adoption.

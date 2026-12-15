@@ -23,15 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
-
 	tuiClient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
-	execclient "github.com/stacklok/mecatl/internal/executor/client"
 )
 
 const namespace = "execution-qualification"
@@ -365,44 +361,26 @@ func TestKindExecutionDerivativeUtility(t *testing.T) {
 			t.Fatal("unique utility is present in supported base image")
 		}
 	}
-	t.Run("incompatible_protocol", func(t *testing.T) {
-		revision := kindTemplateRevision(t, ctx, client, "incompatible-derivative")
-		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, "incompatible-derivative", revision)
+	// The image's /mecatl-executor drops Commands; the provider runs /.mecatl's instead.
+	t.Run("environment_image_cannot_replace_executor", func(t *testing.T) {
+		id := "incompatible-derivative"
+		revision := kindTemplateRevision(t, ctx, client, id)
+		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, id, revision)
 		ref := environmentForBinding(t, ctx, kubeconfig, sessionID)
 		ready := waitReady(t, ctx, client, owner, sessionID, ref)
-		before := readExecutionStatus(t, ctx, kubeconfig, ref.ID)
-		if before.PVCUID == "" {
-			t.Fatal("negative control has no retained workspace")
+		rc, release := acquireRun(t, ctx, client, owner, sessionID, ready, id)
+		defer release()
+		result, err := runCommand(ctx, client, rc, "cat /proc/1/cmdline", 30*time.Second)
+		if err != nil || result.ExitCode != 0 ||
+			!strings.HasPrefix(result.Stdout, "/.mecatl/mecatl-executor\x00serve\x00") {
+			t.Fatalf("executor did not run from /.mecatl: exit=%d cmdline=%q err=%v",
+				result.ExitCode, result.Stdout, err)
 		}
-		pod := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "execution.mecatl.dev/environment="+ref.ID, "-o", "jsonpath={.items[0].metadata.name}")
-		// Seed independently of the intentionally misconfigured executor.
-		runKubectl(t, ctx, kubeconfig, "exec", "-n", namespace, pod, "--", "/bin/sh", "-c", "printf 'retained-negative-control\\n' > /workspace/qualification-sentinel")
-		claim, err := client.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: ready.Environment, Owner: owner, BindingID: sessionID, RunID: "incompatible-qualification", OperationID: "incompatible-qualification", TTL: time.Minute})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: sessionID, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
-		corrupt := "/usr/local/bin/mecatl-operator-utility && " +
-			"printf 'corrupted\\n' > qualification-sentinel"
-		_, err = runCommand(ctx, client, rc, corrupt, 30*time.Second)
-		if grpcstatus.Code(err) != codes.Unimplemented ||
-			errors.Is(err, execclient.ErrOutcomeUnknown) {
-			t.Fatalf("executor without Commands: err=%v, want unimplemented and not started", err)
-		}
-		read, err := client.Workspace(rc).Read(ctx, "qualification-sentinel")
-		if err != nil || string(read) != "retained-negative-control\n" {
-			t.Fatalf("Files service lost the retained workspace: %s", remoteErrorCode(err))
-		}
-		after := readExecutionStatus(t, ctx, kubeconfig, ref.ID)
-		if after.PVCUID != before.PVCUID || after.PodUID != before.PodUID {
-			t.Fatal("negative qualification did not retain the exact workspace")
-		}
-		if uid := kubeValue(t, ctx, kubeconfig, "get", "pvc", "-n", namespace, "-l", "execution.mecatl.dev/environment="+ref.ID, "-o", "jsonpath={.items[0].metadata.uid}"); uid != before.PVCUID {
-			t.Fatal("negative qualification replaced or deleted the retained PVC")
-		}
-		out, err := command(ctx, kubeconfig, "exec", "-n", namespace, pod, "--", "cat", "/workspace/qualification-sentinel").CombinedOutput()
-		if err != nil || string(out) != "retained-negative-control\n" {
-			t.Fatal("incompatible derivative corrupted retained workspace")
+		utility := "/usr/local/bin/mecatl-operator-utility"
+		result, err = runCommand(ctx, client, rc, utility, 30*time.Second)
+		if err != nil || result.ExitCode != 0 || result.Stdout != "mecatl-operator-utility-v1\n" {
+			t.Fatalf("environment image replaced the executor: exit=%d err=%v",
+				result.ExitCode, err)
 		}
 	})
 }

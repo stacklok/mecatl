@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
+	ib "github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/lineage"
 )
 
 // record is one audit event as the toolhive-core audit logger writes it,

@@ -13,13 +13,16 @@ import (
 // The session server package (internal/adapter/server) is meant to leave the root
 // module (#3093). That works only when it stops reaching the rest of the root
 // module. This ratchet records what it reaches today in
-// testdata/server_closure.txt. The file can only shrink: a root package or contract
-// package that is not listed fails the test, and so does such a line the server no
-// longer reaches, so a PR that removes an import deletes the matching lines in the
-// same change. Third-party module lines are informative: a dependency bump that
+// testdata/server_closure.txt. The file can only shrink: a package of this
+// repository that is not listed fails the test, and so does such a line the
+// server no longer reaches, so a PR that removes an import deletes the matching
+// lines in the same change. Repository packages are listed one by one, whether
+// they belong to the root module or to another module of the repository (engine
+// aside), so a new package of the identity broker module fails the test like a new
+// root package does. Third-party module lines are informative: a dependency bump that
 // adds or drops a transitive module (a routine Renovate PR) is logged by the test
 // and does not fail it, because nobody can run -update on a bot's branch. What the
-// server imports from the root module is what must not grow.
+// server imports from this repository is what must not grow.
 //
 // The numbers come from the same query a reader can run by hand from the root of a
 // checkout (standard library, engine and the server itself are not counted). It is
@@ -40,8 +43,8 @@ const (
 
 // closure entry kinds.
 const (
-	kindRepo     = "repo"     // a package of the root module, by path relative to its root
-	kindContract = "contract" // a package under contracts/ of the root module
+	kindRepo     = "repo"     // a package of a module of this repository outside contracts/, by path relative to the repository
+	kindContract = "contract" // a package under contracts/, of the root module or of its own module (the driver)
 	kindModule   = "module"   // a third-party module path
 )
 
@@ -82,26 +85,21 @@ func compareClosure(allowed, reached []closureEntry) (added, stale []closureEntr
 // allowlist entry. ok is false for the server itself and for engine packages: the
 // engine module is bounded by its own layering test.
 func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok bool) {
-	switch modulePath {
-	case serverClosureEngine:
+	if modulePath == serverClosureEngine || importPath == serverClosurePackage {
 		return closureEntry{}, false
-	case serverClosureRoot:
-		if importPath == serverClosurePackage {
-			return closureEntry{}, false
-		}
-		rel := strings.TrimPrefix(importPath, serverClosureRoot+"/")
-		if strings.HasPrefix(rel, "contracts/") {
-			return closureEntry{kind: kindContract, name: rel}, true
-		}
-		return closureEntry{kind: kindRepo, name: rel}, true
-	default:
-		if strings.HasPrefix(modulePath, serverClosureRoot+"/") {
-			// Another module of this repository (go.work): it counts like a root
-			// package, so reaching one fails the test instead of only being logged.
-			return closureEntry{kind: kindRepo, name: modulePath}, true
-		}
+	}
+	// A package of the root module, or of another module of this repository
+	// (go.work), is listed by its path relative to the repository: another
+	// module's packages count like root packages, one by one, so reaching a new
+	// one fails the test instead of hiding behind its module's line.
+	if modulePath != serverClosureRoot && !strings.HasPrefix(modulePath, serverClosureRoot+"/") {
 		return closureEntry{kind: kindModule, name: modulePath}, true
 	}
+	rel := strings.TrimPrefix(importPath, serverClosureRoot+"/")
+	if strings.HasPrefix(rel, "contracts/") {
+		return closureEntry{kind: kindContract, name: rel}, true
+	}
+	return closureEntry{kind: kindRepo, name: rel}, true
 }
 
 // parseClosureLine parses one allowlist line. isEntry is false for blank lines and
@@ -242,7 +240,7 @@ func readSources(t *testing.T, dir string) {
 	}
 }
 
-// splitDrift separates the drift that fails the test (root packages and contracts)
+// splitDrift separates the drift that fails the test (repository packages and contracts)
 // from the drift that is only reported (third-party modules).
 func splitDrift(entries []closureEntry) (fatal, informative []closureEntry) {
 	for _, e := range entries {
@@ -348,8 +346,10 @@ func TestClassifyClosurePackage(t *testing.T) {
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},
 		{serverClosureRoot, serverClosureRoot + "/contracts/sessionaffinity", closureEntry{kind: kindContract, name: "contracts/sessionaffinity"}, true},
-		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: serverClosureRoot + "/adapters"}, true},
-		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: serverClosureRoot + "/provider/openai"}, true},
+		{serverClosureRoot + "/adapters", serverClosureRoot + "/adapters/x", closureEntry{kind: kindRepo, name: "adapters/x"}, true},
+		{serverClosureRoot + "/provider/openai", serverClosureRoot + "/provider/openai", closureEntry{kind: kindRepo, name: "provider/openai"}, true},
+		{serverClosureRoot + "/identitybroker", serverClosureRoot + "/identitybroker/contract", closureEntry{kind: kindRepo, name: "identitybroker/contract"}, true},
+		{serverClosureRoot + "/contracts/gen/go/mecatl/driver", serverClosureRoot + "/contracts/gen/go/mecatl/driver", closureEntry{kind: kindContract, name: "contracts/gen/go/mecatl/driver"}, true},
 		{"github.com/stacklok/mecatlx", "github.com/stacklok/mecatlx/p", closureEntry{kind: kindModule, name: "github.com/stacklok/mecatlx"}, true},
 		{"github.com/stacklok/toolhive", "github.com/stacklok/toolhive/pkg/auth", closureEntry{kind: kindModule, name: "github.com/stacklok/toolhive"}, true},
 	}

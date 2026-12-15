@@ -9,12 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 )
+
+func testAllowLoopbackHTTP() Option {
+	return WithRequestOption(option.WithUnsafeAllowHTTP())
+}
 
 type providerMetadataCarrier interface {
 	error
@@ -57,6 +61,7 @@ func TestProviderErrorMetadataHTTPPreservesSDKError(t *testing.T) {
 		WithAPIKey("test-key"),
 		WithBaseURL(srv.URL+"/private/../v1?token=must-not-leak#fragment"),
 		WithRequestOption(option.WithMaxRetries(0)),
+		testAllowLoopbackHTTP(),
 	)
 	seq, err := provider.Stream(context.Background(), port.LLMRequest{
 		Model: "test-model", Messages: []session.Message{session.NewUserMessage("hi")},
@@ -106,7 +111,7 @@ func TestProviderHTTPErrorOmitsInvalidRequestIDFromDisplay(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	provider := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)))
+	provider := New(WithAPIKey("test-key"), WithBaseURL(srv.URL+"/v1"), WithRequestOption(option.WithMaxRetries(0)), testAllowLoopbackHTTP())
 	seq, err := provider.Stream(context.Background(), port.LLMRequest{Model: "test-model", Messages: []session.Message{session.NewUserMessage("hi")}})
 	if err != nil {
 		t.Fatalf("Stream: %v", err)

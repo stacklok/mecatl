@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // Key names a held credential. For a session's main agent both IDs are the

@@ -22,13 +22,13 @@ import (
 	"github.com/stacklok/toolhive/pkg/vmcp/callbinding"
 
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
 )
 
 // The tests in this file drive the connect link (connect.go). None is

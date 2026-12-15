@@ -443,7 +443,7 @@ jobs:
     # Official image includes browsers and OS libraries; avoid apt mirror setup.
     # Keep its version aligned with both @playwright/test pins (checked below).
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --user 1001:1001 --init --ipc=host
     defaults:
       run:
@@ -880,7 +880,7 @@ jobs:
     if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.studio_relevant == 'true' || needs.changes.outputs.go_relevant == 'true')
     runs-on: ubuntu-24.04
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --user 1001:1001 --init --ipc=host
     defaults:
       run:
@@ -1026,6 +1026,17 @@ jobs:
           (cd internal/adaptersupport && go build ./...)
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
+
+      - name: go build (identity broker module)
+        run: cd identitybroker && go build ./...
+
+      # The workspace resolves any workspace module without a require, so only
+      # GOWORK=off proves the broker, tests included, builds on its own go.mod
+      # and never reaches the root module or engine. The task owns the checks.
+      - name: Check the identity broker module without the workspace
+        env:
+          GOFLAGS: -mod=readonly
+        run: task test:identitybroker-standalone
 
       - name: go build (agentdef module)
         run: cd agentdef && go build ./...
@@ -1448,6 +1459,9 @@ jobs:
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
 
+      - name: golangci-lint (identity broker module)
+        run: cd identitybroker && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
+
       - name: golangci-lint (agentdef module)
         run: cd agentdef && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
@@ -1700,7 +1714,7 @@ jobs:
     #   GO-2026-6810 (GHSA-mgcc-cww5-fp2q), GO-2026-6812 (GHSA-vvm8-gf78-28g4),
     #   GO-2026-6813 (GHSA-6mp9-8xrw-74r4) — github.com/go-jose/go-jose/v3@v3.0.5
     #   (final v3 release; fixes exist only in v4.1.5/v4.1.6+). Pulled into the
-    #   root module ONLY via github.com/stacklok/toolhive/pkg/authserver ->
+    #   root and identity broker modules ONLY via github.com/stacklok/toolhive/pkg/authserver ->
     #   github.com/ory/fosite@v0.49.0 (upstream migration PR ory/fosite#892 is
     #   still open). ToolHive v0.77.0 already mitigates these in front of fosite
     #   (pkg/authserver/internal/fositejose from toolhive#7012 and #7090), and
@@ -1765,6 +1779,18 @@ jobs:
           set -o pipefail
           cd agentdef && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+
+      # The identity broker carries toolhive/pkg/authserver, so it inherits the
+      # root's go-jose/v3 allowlist with the same expiry.
+      - name: govulncheck (identity broker module — allowlisted gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd identitybroker && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go \
+                GO-2026-6810:until=2027-01-10 \
+                GO-2026-6812:until=2027-01-10 \
+                GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
 
       - name: govulncheck (OIDC authn module — strict, no allowlist)
         shell: bash

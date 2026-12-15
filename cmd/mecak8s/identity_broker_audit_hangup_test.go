@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 )
 
 // TestSIGHUPReopensTheAuditFile pins that after a tool renames the identity

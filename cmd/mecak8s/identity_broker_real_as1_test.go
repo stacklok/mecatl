@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // TestIdentityBrokerAgainstRealAS1 starts mecak8s with the identity broker on

@@ -1,6 +1,6 @@
 // Package openaichat implements port.LLMProvider over the OpenAI Chat
 // Completions API (POST /v1/chat/completions) using
-// github.com/openai/openai-go/v3. It names the PROTOCOL, not a single vendor:
+// github.com/openai/openai-go/v4. It names the PROTOCOL, not a single vendor:
 // any endpoint speaking the OpenAI Chat Completions wire protocol (OpenCode Go,
 // Groq, Together, DeepSeek, vLLM, ...) is served by this one adapter with a
 // different base URL + credential. Its first consumer is the composition
@@ -34,8 +34,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"

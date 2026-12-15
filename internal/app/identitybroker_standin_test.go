@@ -12,8 +12,8 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	brokerlineage "github.com/stacklok/mecatl/internal/identitybroker/lineage"
+	"github.com/stacklok/mecatl/identitybroker"
+	brokerlineage "github.com/stacklok/mecatl/identitybroker/lineage"
 )
 
 // TestAnAPITeamMemberRecordsAStandInParent is #2986's slice test through the

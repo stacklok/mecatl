@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
 )
 
 // auditEvent is one audit event as the toolhive-core logger wrote it.

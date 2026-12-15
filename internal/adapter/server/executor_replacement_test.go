@@ -13,25 +13,36 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
-// replacingRunProvider refuses AcquireRun with ErrExecutorReplacing while
-// refusals is non-zero, counting down when positive.
+// replacingRunProvider refuses AcquireRun, and Reattach, with
+// ErrExecutorReplacing while the matching counter is non-zero, counting down
+// when positive.
 type replacingRunProvider struct {
 	nativeRunProvider
-	refusals          atomic.Int64
-	reattachReplacing bool
-	awaitHook         func(context.Context) error
-	awaits            atomic.Int64
+	refusals         atomic.Int64
+	reattachRefusals atomic.Int64
+	reattaches       atomic.Int64
+	awaitHook        func(context.Context) error
+	awaits           atomic.Int64
+}
+
+func countDown(n *atomic.Int64) bool {
+	left := n.Load()
+	if left > 0 {
+		n.Add(-1)
+	}
+	return left != 0
 }
 
 func (p *replacingRunProvider) Reattach(
 	ctx context.Context,
 	req server.PlacementReattachRequest,
 ) (server.PlacementBinding, error) {
-	if p.reattachReplacing {
+	p.reattaches.Add(1)
+	if countDown(&p.reattachRefusals) {
 		return server.PlacementBinding{}, server.ErrExecutorReplacing
 	}
 	return p.nativeRunProvider.Reattach(ctx, req)
@@ -41,10 +52,7 @@ func (p *replacingRunProvider) AcquireRun(
 	ctx context.Context,
 	req server.ExecutionRunRequest,
 ) (server.ExecutionRunHandle, error) {
-	if left := p.refusals.Load(); left != 0 {
-		if left > 0 {
-			p.refusals.Add(-1)
-		}
+	if countDown(&p.refusals) {
 		p.acquires.Add(1)
 		return nil, server.ErrExecutorReplacing
 	}
@@ -215,6 +223,21 @@ func TestPromptWaitsForExecutorReplacementWithoutSessionLock(t *testing.T) {
 	}
 }
 
+func TestPromptWaitsWhenReattachReportsReplacing(t *testing.T) {
+	provider := newReplacingRunProvider()
+	provider.reattachRefusals.Store(2)
+	store := memstore.New()
+	svc := replacingService(t, provider, provider, store, mockllm.New(mockllm.TextTurn("hi")))
+	sess := replacingSession(t, store, "replacing-reattach")
+
+	finish(t, svc, sess.ID, receive(t, startPrompt(t.Context(), svc, sess.ID), "prompt start"))
+	if provider.reattaches.Load() != 3 || provider.awaits.Load() != 2 ||
+		provider.acquires.Load() != 1 {
+		t.Fatalf("reattaches=%d awaits=%d acquires=%d, want 3/2/1", provider.reattaches.Load(),
+			provider.awaits.Load(), provider.acquires.Load())
+	}
+}
+
 func TestSessionTeardownDuringExecutorWait(t *testing.T) {
 	teardowns := map[string]func(*server.Service, session.SessionID) error{
 		"end": func(svc *server.Service, id session.SessionID) error {
@@ -336,10 +359,8 @@ func TestExecutorReplacingFailsFastWithoutAwaiter(t *testing.T) {
 }
 
 func TestNonRunPathReturnsExecutorReplacing(t *testing.T) {
-	provider := &replacingRunProvider{
-		nativeRunProvider: nativeRunProvider{ref: replacingRef},
-		reattachReplacing: true,
-	}
+	provider := newReplacingRunProvider()
+	provider.reattachRefusals.Store(-1)
 	store := memstore.New()
 	svc := replacingService(t, provider, provider, store, mockllm.New())
 	sess := replacingSession(t, store, "replacing-compact")

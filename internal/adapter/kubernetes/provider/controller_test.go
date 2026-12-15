@@ -569,7 +569,7 @@ func TestRuntimeStatusKeepsAConcurrentFence(t *testing.T) {
 	t.Cleanup(r.queue.ShutDown)
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "workspace-test"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "executor-test"}}
-	if err := r.updateRuntimeStatus(ctx, observed, pvc, pod, true); err != nil {
+	if err := r.updateRuntimeStatus(ctx, observed, pvc, pod, true, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	requireFenced(t, d, observed.GetName())
@@ -847,11 +847,15 @@ func testProfiles() *Profiles {
 		capacityLimit:          map[string]int{"go": 100},
 		executorServiceAccount: "test-mecatl-execution-executor",
 		executorTrust:          testExecutorTrust(),
+		executorImage:          testExecutorImage,
 		retention: map[string]map[string]WorkspaceRetention{
 			"go": {revision: WorkspaceRetain},
 		},
 	}
 }
+
+const testExecutorImage = "registry.test/mecatl-executor@sha256:" +
+	"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 func testExecutorTrust() ExecutorTrust {
 	return ExecutorTrust{
@@ -866,6 +870,7 @@ func testPodInputs(profiles *Profiles, pod *corev1.Pod) executorPodInputs {
 		pvc:            "workspace-test",
 		serviceAccount: profiles.executorServiceAccount,
 		trust:          profiles.executorTrust,
+		executorImage:  profiles.executorImage,
 		serverArgs:     testServerArgs(),
 	}
 	for _, volume := range pod.Spec.Volumes {

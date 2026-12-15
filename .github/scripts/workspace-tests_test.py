@@ -344,7 +344,7 @@ elif name == "cosign":
         module_path = "fixture.invalid/root"
         root_packages = [module_path] + [module_path + "/" + package for package in (
             "cmd/mecated", "internal/other", "internal/dtogen", "cmd/mecatui/ui",
-            "internal/app", "internal/adapter/server", "internal/identitybroker")]
+            "internal/app", "internal/adapter/server", "internal/identitybrokerintegration")]
         self.env["ROOT_PACKAGES"] = ",".join(root_packages)
         names = ["TestTaskGenerationAndFreshness", "ExampleShape", "FuzzDecode"]
         names += [f"TestCase{index}" for index in range(7)]

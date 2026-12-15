@@ -171,6 +171,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -348,6 +349,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -625,6 +627,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download matching microVM bootstrap defaults
@@ -754,6 +757,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -923,6 +927,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 
@@ -1095,6 +1100,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.guard.outputs.commit }}
+          build-args: |
+            BUILD_ID=${{ env.VERSION }}
       - name: Sign image
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
       - name: Generate SBOM
@@ -1821,6 +1828,7 @@ jobs:
             internal/adaptersupport/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 

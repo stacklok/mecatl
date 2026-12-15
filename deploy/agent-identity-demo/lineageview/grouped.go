@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
+	ib "github.com/stacklok/mecatl/identitybroker"
 )
 
 // atOnce is how close two calls of one run must be decided to count as

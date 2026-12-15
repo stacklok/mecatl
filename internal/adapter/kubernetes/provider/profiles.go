@@ -62,6 +62,7 @@ type Profiles struct {
 	executorServiceAccount string
 	executorTrust          ExecutorTrust
 	executorKeepalive      kubernetes.ExecutorKeepalive
+	executorImage          string
 }
 
 // WithExecutorServiceAccount sets the chart-owned identity for Pod construction and validation.
@@ -80,6 +81,20 @@ func (p *Profiles) WithExecutorTrust(trust ExecutorTrust) *Profiles {
 func (p *Profiles) WithExecutorKeepalive(keepalive kubernetes.ExecutorKeepalive) *Profiles {
 	p.executorKeepalive = keepalive
 	return p
+}
+
+// WithExecutorImage sets the image executor Pods mount at /.mecatl.
+func (p *Profiles) WithExecutorImage(ref string) *Profiles {
+	p.executorImage = ref
+	return p
+}
+
+// ValidateExecutorImage requires a digest-pinned reference.
+func ValidateExecutorImage(ref string) error {
+	if !pinnedImage.MatchString(ref) {
+		return errors.New("executor image must be digest-pinned")
+	}
+	return nil
 }
 
 type resolvedProfile struct {

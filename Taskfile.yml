@@ -53,6 +53,7 @@ vars:
     - engine
     - agentdef
     - internal/adaptersupport
+    - identitybroker
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -86,7 +87,7 @@ vars:
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
-  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybroker
+  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybrokerintegration
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -122,6 +123,9 @@ tasks:
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
       - cd internal/adaptersupport && go build ./...
+      # The identity broker is its own module so the session server and outside
+      # hosts can embed it without the root module.
+      - cd identitybroker && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -788,7 +792,7 @@ tasks:
       - sh .github/scripts/execution-consumer.sh
 
   server:closure:
-    desc: Check and count what internal/adapter/server reaches in the root module and third-party modules (#3093).
+    desc: Check and count what internal/adapter/server reaches in this repository's modules and third-party modules (#3093).
     cmds:
       - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
 
@@ -812,6 +816,36 @@ tasks:
     cmds:
       - cd engine && GOWORK=off go build ./...
       - cd engine && GOWORK=off go test ./...
+
+  test:identitybroker-standalone:
+    desc: |
+      Prove the identity broker module builds, vets + tests with NO workspace
+      (GOWORK=off): it, tests included, never reaches the root module or engine.
+      Its go.mod must not require either, its module graph must not hold either
+      (a require adds it without failing the build), and no package in its
+      `go list -deps -test` closure may belong to either. CI's Build job runs it.
+    cmds:
+      - cmd: |
+          cd identitybroker
+          if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl(/engine)?"'; then
+            echo "identitybroker/go.mod requires the root module or engine" >&2
+            exit 1
+          fi
+      - cd identitybroker && GOWORK=off go build ./...
+      - cd identitybroker && GOWORK=off go vet ./...
+      - cmd: |
+          cd identitybroker
+          modules="$(GOWORK=off go list -m all)" || exit 1
+          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl(/engine)? '; then
+            echo "the identity broker module's graph holds the root module or engine" >&2
+            exit 1
+          fi
+          deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
+          if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl(/engine)?$'; then
+            echo "the identity broker module, tests included, reaches root module or engine packages" >&2
+            exit 1
+          fi
+      - cd identitybroker && GOWORK=off go test ./...
 
   test:provider-standalone:
     desc: |
@@ -1335,6 +1369,7 @@ tasks:
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1361,8 +1396,8 @@ tasks:
       govulncheck has no native allowlist, so the JSON stream is filtered through
       .github/scripts/govulncheck-gate.go (a `go run` filter — no jq/external
       tool): it fails on any NEW reachable vuln or EXPIRED allowlist entry while
-      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT module
-      temporarily allowlists GO-2026-6810/6812/6813 (go-jose/v3 via
+      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT and
+      identity broker modules temporarily allowlist GO-2026-6810/6812/6813 (go-jose/v3 via
       toolhive/pkg/authserver -> ory/fosite@v0.49.0, mitigated by ToolHive's
       fositejose guards; see .github/workflows/ci.yml) until 2027-01-10; the
       ENGINE and library modules are STRICT (no allowlist). `pipefail` + the
@@ -1380,6 +1415,8 @@ tasks:
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
+      - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0

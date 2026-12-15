@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 	contract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 

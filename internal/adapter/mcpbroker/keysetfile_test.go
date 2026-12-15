@@ -10,7 +10,7 @@ import (
 )
 
 // These tests are duplicated with keysetfile.go's twin in
-// internal/identitybroker/adapter/as1server; see keysetfile.go for why. Keep
+// identitybroker/adapter/as1server; see keysetfile.go for why. Keep
 // both tables the same.
 
 func TestCheckKeySetFile(t *testing.T) {

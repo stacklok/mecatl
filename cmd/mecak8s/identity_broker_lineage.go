@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/stacklok/mecatl/identitybroker/lineage"
 	"github.com/stacklok/mecatl/internal/flaghelp"
-	"github.com/stacklok/mecatl/internal/identitybroker/lineage"
 )
 
 // lineageCommand is the subcommand that walks audit records.

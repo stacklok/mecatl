@@ -23,15 +23,17 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 ORDER = (
-    "agentdef", "engine", "contracts/gen/go/mecatl/driver", "provider/ssefilter",
-    "internal/adaptersupport", "authn/oidc", "provider/anthropic",
+    "agentdef", "identitybroker", "engine", "contracts/gen/go/mecatl/driver",
+    "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic",
     "provider/openai", "provider/openaichat", "adapters",
 )
+# Never tagged here: root, runtime, test-only, and unpublished internal modules.
 CONSUMERS = (".", "environment/microvm", "integration/microvm")
 PREFIX = "github.com/stacklok/mecatl"
 REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {
     "agentdef": ("",),
+    "identitybroker": ("", "/adapter/as1server", "/adapter/brokerconfig"),
     "engine": ("/agent",),
     "contracts/gen/go/mecatl/driver": ("/v1",),
     "provider/ssefilter": ("",),
