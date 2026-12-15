@@ -24,8 +24,9 @@
   hosts, which build it against the published `engine`. Code it reaches must not use
   unreleased `engine` APIs; `task test:execution-consumer` checks this.
 - `task test:server-consumer` builds `adapter/server` against the published `engine`
-  and `agentdef`. It fails when the server uses an `engine` API that is not released
-  yet; the CI step is advisory until the session module replaces it.
+  and `agentdef`, and the other tagged siblings at their pinned versions. It fails
+  when the server uses an API that is not released yet; the CI step is advisory
+  until the session module replaces it.
 - `adapter/server` is to leave the root module (#3093), so what it reaches only
   shrinks. `internal/apicheck/testdata/server_closure.txt` lists the third-party
   modules in its import closure and, one by one, the packages it reaches in this

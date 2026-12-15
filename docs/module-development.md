@@ -28,9 +28,10 @@ use sibling APIs that are not available at their declared published versions.
 `internal/adapter/server` and its closure in a throwaway module that selects
 `engine` and `agentdef` from the module proxy, never from the checkout, and
 replaces only sibling modules whose pinned version has no tag yet. It fails when
-the server uses an engine API that is not in the engine version the root `go.mod`
-requires; release the engine as described in [module publication](module-publication.md)
-and adopt the new pin to fix it. The CI step is advisory and goes away when the
+the server uses an API that is not in the published version of `engine`, or of
+another sibling the root `go.mod` pins (for example `identitybroker`); release the
+module as described in [module publication](module-publication.md) and adopt the
+new pin to fix it. The CI step is advisory and goes away when the
 session module builds with `GOWORK=off` against published pins.
 
 ## Develop and validate a cross-module change
