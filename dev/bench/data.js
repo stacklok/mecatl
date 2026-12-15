@@ -515438,6 +515438,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797350866356,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a49308b150fe9eb3bee391246e950d760f897cf2",
+          "message": "test: take the MCP server spec type in the two tests added with #3218 (#3283)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T17:44:24+01:00",
+          "tree_id": "4d51ea211315572a58bc1bb5bb9d8a009e60516f",
+          "url": "https://github.com/stacklok/mecatl/commit/a49308b150fe9eb3bee391246e950d760f897cf2"
+        },
+        "date": 1797353818999,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13169,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12881.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -670060,6 +670099,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797353812410,
+  "lastUpdate": 1797353819881,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
