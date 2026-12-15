@@ -317,7 +317,7 @@ read-only because the user model is writable. Setting `XDG_CONFIG_HOME` also
 relocates `mecatl/settings.yaml`, `mecatl/soul.md`, and `mecatl/auth.yaml`
 lookup, so account for those files explicitly.
 
-On Kubernetes 1.36 or newer, a ToolHive-packaged skill can instead be mounted
+On Kubernetes 1.36 or later, a ToolHive-packaged skill can instead be mounted
 straight from an OCI artifact. Its `SKILL.md` must be at the artifact root.
 Mount each artifact at `<XDG_CONFIG_HOME>/mecatl/skills/<skill-name>` and keep
 `skills.autoDiscover: true`:
