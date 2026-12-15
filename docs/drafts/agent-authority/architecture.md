@@ -23,34 +23,33 @@ flowchart TD
 
 For a single standalone Mecatl installation, embedding the Authority inside the broker avoids operating an extra network service. Running it as a standalone service pays off when multiple runtimes or gateways share assignments and definition ceilings without adopting a full enterprise platform.
 
-### Platform deployment (SEP with central AS)
+### Platform deployment (SEP with Platform Authorization Server)
 
-In SEP, the broker, central authorization server and trusted gateways consume the Agent Authority as a separate service. The service runs the same Go module that standalone Mecatl embeds. It owns instance registrations and reads principal bindings and suspension status from Directory. See the [extraction plan](broker-extraction.md#extraction-plan) and [service contract](service.md).
+In SEP, Directory ([SEP PR #8088](https://github.com/stacklok/stacklok-enterprise-platform/pull/8088)) owns `AgentPrincipal`s, connector/model grants, budgets and suspension, while the Platform Authorization Server (PAS, [SEP PR #8118](https://github.com/stacklok/stacklok-enterprise-platform/pull/8118)) is Mecatl's only authorization server and issues single-call gateway tokens (`V`) directly via one RFC 8693 exchange (never issuing an ID-JAG to itself; `id-jag` stays for external gateways behind another AS, per [mecatl#3273](https://github.com/stacklok/mecatl/issues/3273)). The Agent Authority supplies `AgentDef` admission, pinned ceilings and runtime `AgentInstance` registrations—embedded in Mecatl's extracted broker in Milestone 1, and runnable later either as a module inside Enterprise Manager alongside Directory or as a [dedicated service](service.md) (see [hosting options](broker-extraction.md#hosting-options)).
 
 ```mermaid
 flowchart TD
     H[Atrium mecak8s harness] -->|Register instance and request a call| B[Mecatl broker]
     subgraph Platform[Platform authorization]
-        U[Central authorization server]
+        U[Platform Authorization Server]
         I[Agent Authority]
-        U -->|Verify representation and ceiling at exchange| I
     end
-    B -->|Register agent instance| I
-    B -->|Exchange user grant and agent credential| U
-    U -->|Verify live session and actor| B
-    B -->|Redeem identity assertion| R[Gateway authorization server]
+    B -->|Register instance and get signed status| I
+    B -->|Exchange session handle + Authority-signed status| U
+    U -->|Single-use per-call gateway token V| B
+    B -->|Dispatch call with V| CG[SEP Connector Gateway]
     S[Independent workload] -->|Present platform credential| G[Trusted gateway]
     G -->|Get current assignment and registered limits| I
     P[Hosted agent platform] -->|Signed workload authorization grant| A[Receiving authorization server]
-    A -.->|Resolve enrolled principal| E[SEP Directory]
-    I -.->|Read org bindings and status| E
-    I -.->|Load approved revision| D[Definition source adapter]
+    A -.->|Resolve AgentPrincipal| E[SEP Directory]
+    I -.->|Read AgentPrincipal and status| E
+    I -.->|Load approved AgentDef| D[Definition source adapter]
     I -->|Resolve canonical tools| C[Tool catalog and admin policy]
 ```
 
-In this deployment, the broker checks local session, parent, run and registered-maximum limits before exchange. At exchange, the central authorization server verifies the live session with the broker and checks the instance's assignment and registered maximum against the Authority (directly or via an Authority-signed status within the freshness bound), then binds the issued assertion to the verified instance and effective operation. The gateway enforces the actual dispatched `(server, tool)`, argument hash and resource access before forwarding. These are separate decisions, not necessarily separate network calls.
+In this deployment, the broker checks local session, parent, run and registered-maximum limits before exchange, then calls PAS with its client-bound session handle, the requested call and a short-lived **Authority-signed status assertion**. PAS verifies the broker's client credential, the unrevoked session handle and the Authority's signed status offline via JWKS—**zero synchronous callbacks from PAS to the broker or Authority on the hot exchange path**. PAS verifies the requested `(server, tool)` against the assertion's registered limits, clamps `V`'s expiry to the earliest authoritative deadline, and issues `V` carrying both the logical `AgentPrincipal` and the verified `instance_id` (parsed in `toolhive-core`, preserved by `sep-auth`). The gateway enforces `access(User) ∩ DirectConnectorGrant(AgentPrincipal) ∩ V`'s single-call binding before forwarding.
 
-Mecatl exchanges credentials for each protected call, so a synchronous Authority lookup at exchange still affects every call. The gateway can enforce the signed operation binding locally only if the token expires by the earliest deadline of the evidence used at exchange. A short token lifetime alone does not account for time already spent in caches. For tokens that outlive that deadline or direct workloads without a signed operation binding, require sufficiently fresh assignment and revocation evidence at use or deny.
+Because PAS verifies the Authority-signed status offline and clamps `V`'s expiry to the earliest deadline of the evidence used at exchange, the gateway enforces `V` locally without calling the Authority again. A short token lifetime alone does not account for time already spent in caches. For tokens that can outlive that deadline or direct workloads without an AS-minted binding, require sufficiently fresh assignment and revocation evidence at use or deny.
 
 ## Agent Authority capabilities
 
@@ -78,9 +77,9 @@ The Authority can verify credentials directly or accept [authenticated workload 
 
 ### Broker-mediated agents
 
-In [Mecatl](deployments/mecatl.md), the broker checks the session and parent when registering a child. For each protected call it combines the registered maximum supplied by the Authority with the session, parent and run restrictions. The broker retains the user's grant and records the authorization decision.
+In [Mecatl](deployments/mecatl.md), the broker checks the session and parent when registering a child. For each protected call it combines the registered maximum supplied by the Authority with the session, parent and run restrictions, and records the authorization decision. In SEP, PAS holds upstream SaaS credentials and the user's delegated grant approval; the broker holds only its session-scoped opaque delegated refresh grant (never exposed to `mecak8s`) and revokes that handle at PAS when the session closes.
 
-For [delegated OAuth access](../agent-identity/mcp-authorization.md#authorization-credentials-and-dispatch), the user authorization server checks with the tenant's broker that the acting instance belongs to an open session owned by the grant subject. The Authority cannot establish that relationship.
+For [delegated OAuth access](../agent-identity/mcp-authorization.md#authorization-credentials-and-dispatch) in SEP's single-AS issuance mode, the authenticated broker itself calls PAS per call, so PAS needs no live callback to the broker: revoking the session-scoped handle on session close causes PAS to refuse further issuance even if the Authority assignment stays active. Live broker callbacks apply only to an external AS-1 / `id-jag` flow where another caller presents an actor credential.
 
 ### Independently authenticated workloads
 
@@ -94,7 +93,7 @@ Hosted agents are a boundary case, not a required consumer of the Agent Authorit
 
 Suppose a token covers both `github.read` and `github.merge`, but the agent may only use `github.read`. The gateway must check the actual server and tool against the agent's limits before dispatch. It rejects `github.merge` even if the token permits it. The Authority supplies the registered limits. Argument- and resource-level authorization (such as PR 42 vs. PR 43) and the resource's own access checks remain at the gateway or backend where full request parameters exist.
 
-For instance-specific decisions, verified token claims or an authenticated lookup must bind the decision to the verified tenant, instance ID and operation through exchange and dispatch. Reject a missing, inactive or mismatched instance even when the principal matches. For [Mecatl calls](../agent-identity/mcp-authorization.md#authorization-credentials-and-dispatch), match the server, tool, argument hash and operation ID and atomically admit the token at most once across gateway replicas. This verifies the registered actor, not which child actually ran.
+For instance-specific decisions, verified token claims or an authenticated lookup must bind the decision to the verified tenant, logical `AgentPrincipal`, `instance_id` and operation through exchange and dispatch. In SEP and ToolHive, `act` carries the logical principal for Directory grants, budgets and metering alongside an optional verified companion `instance_id` parsed by `toolhive-core` and preserved by `sep-auth` for session binding, sibling isolation and instance retirement. Reject a missing, inactive or mismatched instance even when the principal matches. For [Mecatl calls](../agent-identity/mcp-authorization.md#authorization-credentials-and-dispatch), match the server, tool, argument hash and operation ID and atomically admit the token at most once across gateway replicas. This verifies the registered actor, not which child actually ran.
 
 If the workload can use the same token directly at a backend that ignores those limits, the gateway cannot enforce them. Restrict the token to the gateway or enforce the same limits at the backend. A check inside an untrusted runtime alone is insufficient.
 
@@ -109,7 +108,9 @@ Keep the initiating agent, executor and user distinct. When a credential proves 
 
 ## When does the AS need a live check?
 
-Each verifier must know how old its evidence may be and verify an origin-signed `verified_at` timestamp from the authoritative source. Refresh stale evidence or refuse the request. When assignment status is relayed (for example, from the broker alongside its live session check), the Authority signs a status assertion binding the verified tenant, instance, workload, authentication path, registered limits and `verified_at` timestamp. In SEP, where Directory owns principal suspension, `verified_at` must carry Directory's authoritative observation timestamp (never a refreshed local clock on a cached Directory read) so multi-hop caches cannot compound the withdrawal window and an in-process harness cannot forge freshness.
+Each verifier must know how old its evidence may be and verify an origin-signed `verified_at` timestamp from the authoritative source. Refresh stale evidence or refuse the request. When assignment status is attached by the authenticated broker to its token exchange, the Authority signs a status assertion binding the verified tenant, `AgentPrincipal`, `instance_id`, workload, authentication path, authorized presenter, registered limits, `verified_at` and audience (PAS). In SEP, where Directory owns principal suspension, `verified_at` must carry Directory's authoritative observation timestamp (never a refreshed local clock on a cached Directory read) so multi-hop caches cannot compound the withdrawal window and an in-process harness cannot forge freshness.
+
+**Directory outage separation in SEP:** PAS's rule to keep serving last-loaded connector catalog and overrides during a Directory outage ([SEP PR #8118](https://github.com/stacklok/stacklok-enterprise-platform/pull/8118)) applies to human-user connector config only. All agent status lookups—both `Agent Authority -> Directory` and `PAS -> Directory` (for hosted agents such as Claude)—must use isolated, freshness-bounded caches that fail closed once `verified_at` passes the withdrawal window, even while human traffic continues.
 
 [Retiring an instance](deployments/acceptance.md#5-migrate-from-atrium-to-substrate) illustrates three separate checks:
 
@@ -119,6 +120,6 @@ Each verifier must know how old its evidence may be and verify an origin-signed 
 
 ## Deployment alternatives
 
-The Authority can run inside the broker with operator-configured assignments and filesystem definitions; actor credential-signing keys belong to the broker or an external workload issuer, not the Authority. Other consumers can share a module or call a separate service. Moving code into a separate process protects broker credential-signing keys, Authority status-signing keys and trusted assignments only if the harness cannot access those keys or modify assignments. Protecting refresh grants also requires isolating the broker that holds them.
+The Authority can run embedded inside the broker (standalone Mecatl OSS and Atrium Milestone 1), as a module inside Enterprise Manager alongside Directory in SEP, or as a standalone verification service; actor credential-signing keys belong to the broker or an external workload issuer, not the Authority. Moving code into a separate process protects broker credential-signing keys, Authority status-signing keys and trusted assignments only if the harness cannot access those keys or modify assignments. Protecting session-scoped delegated handles also requires isolating the broker that holds them (while PAS isolates upstream SaaS credentials).
 
-An existing organizational directory can supply agent bindings without duplicating them in the Authority. An existing authorization server can take the user AS role only if it supports the [broker's exchange and live verification requirements](broker-extraction.md#what-can-sep-share). Neither integration requires a new issuer.
+An existing organizational directory can supply agent bindings without duplicating them in the Authority. An existing authorization server can take the PAS / user AS role only if it supports the [broker's exchange and freshness requirements](broker-extraction.md#what-can-sep-share). Neither integration requires a new issuer.
