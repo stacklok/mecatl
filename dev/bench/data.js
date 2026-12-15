@@ -462538,6 +462538,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797339969603,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fc8df5fc24b6a19aa64e9c1fb61e4fa3d98c2fae",
+          "message": "chore(deps): update javascript dependencies (#3142)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T14:53:13+01:00",
+          "tree_id": "eb88bcd0afad6fa38372feca5526f671c4a82038",
+          "url": "https://github.com/stacklok/mecatl/commit/fc8df5fc24b6a19aa64e9c1fb61e4fa3d98c2fae"
+        },
+        "date": 1797343531162,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -666449,6 +666483,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797343526911,
+  "lastUpdate": 1797343532266,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
