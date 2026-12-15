@@ -515041,6 +515041,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797350011053,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e0e4ec75473f943dea62facd9b873691ac4e72e1",
+          "message": "feat(sdk): expose agentDefinitionName, transcript point lookup, and mcpRefresh (#3279)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Antigravity <noreply@google.com>",
+          "timestamp": "2026-12-15T16:49:14+01:00",
+          "tree_id": "cc06cfdd7b835b7fe8ba21b43ac637c51d7ec71d",
+          "url": "https://github.com/stacklok/mecatl/commit/e0e4ec75473f943dea62facd9b873691ac4e72e1"
+        },
+        "date": 1797350866356,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13195,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12906,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -669549,6 +669588,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797350861050,
+  "lastUpdate": 1797350867128,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
