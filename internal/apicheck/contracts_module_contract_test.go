@@ -3,6 +3,7 @@ package apicheck
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -65,6 +66,38 @@ func TestContractsModuleRequiresNoMecatlModule(t *testing.T) {
 	}
 	if found := mecatlRequirements(mod); len(found) > 0 {
 		t.Fatalf("contracts/go.mod requires %v; the contracts module must not require any %s module", found, mecatlModulePrefix)
+	}
+}
+
+// TestContractsModuleResolvesWithoutTheWorkspace catches what go.mod alone cannot: in
+// workspace mode a Go file under contracts/ can import another mecatl package with no
+// require line, and build, test and `task deps:sync` still pass. With GOWORK=off the
+// module resolves only what its go.mod declares, so the import fails here instead of at
+// publication. The module graph and the package closure, tests included, must hold no
+// other mecatl module.
+func TestContractsModuleResolvesWithoutTheWorkspace(t *testing.T) {
+	repo := repoRoot(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Dir = filepath.Join(repo, "contracts")
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("GOWORK=off go %s in contracts/: %v\n%s", strings.Join(args, " "), err, output)
+		}
+		return string(output)
+	}
+	for _, line := range strings.Fields(run("list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}}{{end}}", "./...")) {
+		if line != contractsModule && (line == mecatlModulePrefix || strings.HasPrefix(line, mecatlModulePrefix+"/")) {
+			t.Fatalf("contracts/ reaches the module %s without the workspace; the contracts module must be a leaf", line)
+		}
+	}
+	for _, line := range strings.Split(run("list", "-m", "all"), "\n") {
+		path, _, _ := strings.Cut(line, " ")
+		if path != contractsModule && (path == mecatlModulePrefix || strings.HasPrefix(path, mecatlModulePrefix+"/")) {
+			t.Fatalf("the contracts module graph holds %s; it must hold no other mecatl module", path)
+		}
 	}
 }
 

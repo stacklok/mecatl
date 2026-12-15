@@ -2,7 +2,8 @@
 # Builds execution/testdata/consumer as an outside host: engine resolves to the
 # published version the root go.mod requires. A sibling module the root pins at the
 # untagged placeholder v0.0.0 (contracts, before its first tag) resolves to the
-# checkout instead, because no proxy can serve it.
+# checkout instead, because no proxy can serve it. Any other sibling pinned at v0.0.0
+# still fails the `go list -m all` below.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -17,18 +18,14 @@ go mod init example.test/consumer >/dev/null 2>&1
 go mod edit \
 	-require=github.com/stacklok/mecatl@v0.0.0 \
 	-replace=github.com/stacklok/mecatl="$root"
-# Go ignores the root's own replace directives when the root is a dependency, so a
-# sibling pinned at v0.0.0 has to be replaced here. Once the root pins a real
-# version this adds nothing and the sibling resolves from the proxy like the rest.
-(cd "$root" && go list -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all) >"$dir/siblings"
-while read -r module version; do
-	case "$module" in
-	github.com/stacklok/mecatl/*) ;;
-	*) continue ;;
-	esac
-	[ "$version" = v0.0.0 ] || continue
-	go mod edit -replace="$module=$root/${module#github.com/stacklok/mecatl/}"
-done <"$dir/siblings"
+# Go ignores the root's own replace directives when the root is a dependency, so the
+# contracts module, which the root pins at the placeholder v0.0.0 until its first tag,
+# has to be replaced here. Only contracts: a different sibling at v0.0.0 must fail the
+# `go list -m all` below. Once the root pins a real contracts version this adds nothing.
+contracts=github.com/stacklok/mecatl/contracts
+if [ "$(cd "$root" && GOWORK=off go list -m -f '{{.Version}}' "$contracts")" = v0.0.0 ]; then
+	go mod edit -replace="$contracts=$root/contracts"
+fi
 go mod tidy
 # A host loads the root's whole requirement graph. A sibling module the root
 # still requires at an untagged version (such as v0.0.0) fails here, even when
