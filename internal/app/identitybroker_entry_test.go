@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // The tests in this file build with the identity broker's gateway entries and

@@ -8,7 +8,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // Scheduled-run session open (credentials-and-lifecycle.md, "Scheduled-run

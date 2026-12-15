@@ -57,6 +57,11 @@ on the Go toolchain version that `go.work` declares.
   `integration/microvm` test harness. `agentdef` holds the agent definition format
   that the engine's `agentfs` adapter and the identity broker share, so the broker
   reads definitions without importing the engine.
+- **`identitybroker`** holds the identity broker and its adapters, with its
+  standard-library-only contract in `identitybroker/contract`. It never imports the
+  root module, so the session server and an outside host can embed the broker. It is
+  published as an experimental module with no compatibility promise; see its
+  [compatibility policy](../identitybroker/COMPATIBILITY.md).
 
 ### How the direction is enforced
 

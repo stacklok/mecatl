@@ -102,10 +102,18 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     assert images.index(validator) < images.index(build)
     assert "    needs: preflight" in release_pr
     assert release_pr.index(validator) < release_pr.index("name: Refuse or clean up an in-flight release") < release_pr.index("name: Mint the release app token")
+    # A root release must not require an unpublished sibling module; refuse it
+    # before any other preflight work and before release write authority.
+    pins = "sh .github/scripts/release-sibling-pins.sh"
+    assert preflight.index("ref: refs/heads/main") < preflight.index(pins) < preflight.index("docker/setup-buildx-action@")
+    assert release_pr.count(pins) == 1
     release_tag = release_tag_path.read_text(encoding="utf-8")
     assert "timeout-minutes: 10" in release_tag
     assert release_tag.index("name: Decide whether to tag") < release_tag.index("name: Validate execution base images before tagging") < release_tag.index("name: Mint the release app token")
     assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + validator in release_tag
+    assert release_tag.count(pins) == 1
+    assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + pins in release_tag
+    assert release_tag.index("name: Decide whether to tag") < release_tag.index(pins) < release_tag.index("name: Mint the release app token")
     assert "Build execution images before tagging" not in release_tag
     assert 'docker buildx build --platform linux/amd64,linux/arm64 --file "$dockerfile" --output=type=cacheonly .' not in release_tag
 

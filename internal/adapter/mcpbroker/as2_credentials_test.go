@@ -22,12 +22,12 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/inprocesshttp"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
 )
 
 // The tests in this file make gateway calls, an ID-JAG from the real AS-1

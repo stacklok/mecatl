@@ -16,11 +16,11 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/definitionloader"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // offeredTools is a mock model that records the tools each request offers,

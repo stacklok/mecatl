@@ -12,12 +12,12 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // The tests in this file run each kind of helper agent's gateway call

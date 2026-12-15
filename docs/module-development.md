@@ -131,8 +131,13 @@ Complete registration in the PR that introduces the module:
 3. Register publication handling in
    [`module-publication.py`](../.github/scripts/module-publication.py).
    Independently versioned modules need dependency-ordered `ORDER` and `IMPORTS`
-   entries; root, runtime, and test-only modules need `CONSUMERS` and reconciliation
-   handling. For a publishable module, follow the
+   entries; root, runtime, test-only, and unpublished internal modules need
+   `CONSUMERS` and reconciliation handling. A consumer may require an unpublished
+   module at `v0.0.0` with a local `replace` only when nothing outside the
+   repository imports that consumer, as `integration/microvm` does for
+   `environment/microvm`. Outside hosts import the root module and ignore its
+   `replace` directives, so a module the root requires is published before a root
+   release. For a publishable module, follow the
    [workflow registration checklist](../.github/workflows/publish-modules.yml).
 4. If the published adapters dependency closure changes, update
    [`check-module-publication.sh`](../.github/scripts/check-module-publication.sh)

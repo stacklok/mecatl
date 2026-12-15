@@ -1,3 +1,5 @@
+repo     identitybroker  # its own module; #3192 narrows the server to the contract
+repo     identitybroker/contract
 repo     internal/adapter/childstore
 repo     internal/adapter/credentialstore
 repo     internal/adapter/mcp  # #3191
@@ -6,7 +8,6 @@ repo     internal/adapter/resourceurl
 repo     internal/adapter/toolkit
 repo     internal/agentcredential
 repo     internal/creatediag
-repo     internal/identitybroker  # #3192
 repo     internal/mcpapi  # leaf, stdlib only; moves into the module at the cut (#3191), at a path outside any internal/ of the server, because the MCP adapter imports it
 repo     internal/mcpbroker
 repo     internal/sessionretention

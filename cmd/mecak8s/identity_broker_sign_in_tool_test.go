@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 )
 
 // signInToolScript is a mock model that calls calendar's sign-in tool, then

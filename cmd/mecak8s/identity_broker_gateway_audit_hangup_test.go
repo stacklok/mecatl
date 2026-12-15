@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // TestSIGHUPReopensTheGatewayAuditFile pins that after a tool renames the

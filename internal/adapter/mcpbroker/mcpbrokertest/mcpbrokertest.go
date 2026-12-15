@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/internal/testseam"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // CallbackURL is the gateway callback StartAS2 configures; AS-2's issuer is
