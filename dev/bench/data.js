@@ -465402,6 +465402,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797353811517,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01d29e9881004c53e3bbcaa74a8037cb1c389289",
+          "message": "refactor(contracts): give the harness protobuf code and the session-affinity contract their own module (#3223)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:21:27+01:00",
+          "tree_id": "7ee11326184598ade0a1a46dc04afdca1288c2d1",
+          "url": "https://github.com/stacklok/mecatl/commit/01d29e9881004c53e3bbcaa74a8037cb1c389289"
+        },
+        "date": 1797356084218,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -670537,6 +670571,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797356080067,
+  "lastUpdate": 1797356085079,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
