@@ -513056,6 +513056,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797343536461,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b215a7741914af3542ab5517eb6d3ac5c7e229f",
+          "message": "chore(identitybroker): adopt identitybroker v0.1.0 (#3271)\n\nCo-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T14:04:29Z",
+          "tree_id": "25e02c0d878da13af30e2f1bb9cfc081b56ef075",
+          "url": "https://github.com/stacklok/mecatl/commit/7b215a7741914af3542ab5517eb6d3ac5c7e229f"
+        },
+        "date": 1797344319356,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -666994,6 +667033,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797344315526,
+  "lastUpdate": 1797344320036,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
