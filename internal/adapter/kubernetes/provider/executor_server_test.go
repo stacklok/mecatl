@@ -55,7 +55,7 @@ func TestExecutorPodRunsTheServer(t *testing.T) {
 		{Name: "health", ContainerPort: 7444, Protocol: corev1.ProtocolTCP},
 	}
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyAlways ||
-		!reflect.DeepEqual(c.Command, []string{"/mecatl-executor", "serve"}) ||
+		!reflect.DeepEqual(c.Command, []string{"/.mecatl/mecatl-executor", "serve"}) ||
 		!reflect.DeepEqual(c.Args, wantArgs) ||
 		!reflect.DeepEqual(c.Ports, wantPorts) {
 		t.Fatalf("executor does not run the server: policy=%s command=%q args=%q ports=%+v",
@@ -189,6 +189,7 @@ func TestExecutorDriftCheckRequiresTheServer(t *testing.T) {
 		serviceAccount: profiles.executorServiceAccount,
 		tlsSecret:      readServerCertificatePin(env).SecretName,
 		trust:          testExecutorTrust(),
+		executorImage:  testExecutorImage,
 		serverArgs:     testServerArgs(),
 	}
 	if err := validatePod(env, profile, inputs, pod); err != nil {

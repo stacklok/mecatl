@@ -240,10 +240,15 @@ image_step_done pki
 # digest and creates a matching digest alias for Kubernetes.
 ko_platform=linux/$(kube get node -o jsonpath='{.items[0].status.nodeInfo.architecture}')
 build_ko() {
-  package=$1 repo=$2
-  dev env KO_DEFAULTPLATFORMS="$ko_platform" KO_DOCKER_REPO="$repo" ko build --local --bare "$package" | tail -n 1
+  package=$1 repo=$2 version=${3:-}
+  dev env VERSION="$version" KO_DEFAULTPLATFORMS="$ko_platform" KO_DOCKER_REPO="$repo" \
+    ko build --local --bare "$package" | tail -n 1
 }
-provider_tag=$(build_ko ./cmd/mecatl-execution-provider ko.local/mecatl-execution-provider)
+# The provider labels executor Pods with its version.
+provider_version=$(git -C "$root" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null ||
+  printf %s dev)
+provider_tag=$(build_ko ./cmd/mecatl-execution-provider ko.local/mecatl-execution-provider \
+  "$provider_version")
 image_step_done provider_build
 agent_tag=$(build_ko ./cmd/mecak8s ko.local/mecak8s)
 image_step_done agent_build
@@ -290,6 +295,10 @@ image_step_done base_image
 workload_tag="localhost/mecatl-execution-workload:e2e"
 "$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-workload/Dockerfile" -t "$workload_tag" "$root" >/dev/null
 image_step_done workload_build
+executor_tag="localhost/mecatl-executor:e2e"
+"$runtime" build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-executor/Dockerfile" \
+  -t "$executor_tag" "$root" >/dev/null
+image_step_done executor_build
 # Give BuildKit a resolvable, run-unique local name; verify it still names the
 # exact built image before using it as FROM (a raw config ID is not a FROM ref).
 executor_base="localhost/mecatl-execution-base:qual-$run_id"
@@ -310,7 +319,7 @@ incompatible_tag="localhost/mecatl-execution-incompatible:e2e"
 image_step_done incompatible_derivative_build
 
 load_index=0
-for item in "$provider_tag" "$agent_tag" "$oidc_tag" "$netprobe_tag"; do
+for item in "$provider_tag" "$agent_tag" "$oidc_tag" "$netprobe_tag" "$executor_tag"; do
   archive="$state/images/$(printf '%s' "$item" | sha256sum | cut -c1-16).tar"
   "$runtime" save "$item" -o "$archive" >/dev/null
   kind load image-archive "$archive" --name "$cluster"
@@ -333,7 +342,11 @@ netprobe_image=$(pin_loaded "$netprobe_tag")
 workload_image=$(pin_loaded "$workload_tag")
 derivative_image=$(pin_loaded "$derivative_tag")
 incompatible_image=$(pin_loaded "$incompatible_tag")
-printf 'provider=%s\nagent=%s\noidc=%s\nnetprobe=%s\nworkload=%s\nderivative=%s\nincompatible=%s\ngo_base=%s\n' "$provider_image" "$agent_image" "$oidc_image" "$netprobe_image" "$workload_image" "$derivative_image" "$incompatible_image" "$go_image" >"$state/images/proof"
+executor_image=$(pin_loaded "$executor_tag")
+printf '%s\n' "provider=$provider_image" "agent=$agent_image" "oidc=$oidc_image" \
+  "netprobe=$netprobe_image" "workload=$workload_image" "derivative=$derivative_image" \
+  "incompatible=$incompatible_image" "executor=$executor_image" "go_base=$go_image" \
+  >"$state/images/proof"
 image_step_done pin_loaded
 phase_done images
 
@@ -494,6 +507,7 @@ set -- upgrade --install mecatl-execution "$root/deploy/helm/mecatl-execution" \
 helm_kube "$@" \
   --set fullnameOverride=mecatl-execution \
   --set-string provider.image="$provider_image" \
+  --set-string provider.executorImage="$executor_image" \
   --set provider.imagePullPolicy=IfNotPresent \
   --set-file provider.securityManifest="$state/pki/manifest.json" \
   --wait --timeout=4m

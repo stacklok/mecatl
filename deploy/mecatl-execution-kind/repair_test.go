@@ -387,7 +387,12 @@ func TestProductionHelmInstallsCurrentCRDAndCanonicalTemplates(t *testing.T) {
 	if strings.Contains(deploy, "--skip-crds") || strings.Contains(deploy, "--server-side=false") {
 		t.Fatal("initial provider install must use Helm's default CRD and apply mode")
 	}
-	for _, required := range []string{"template-recipes.yaml", "templates-values-$run_id.yaml", "--set-string execution.templateRevision=\"$go_revision\""} {
+	for _, required := range []string{
+		"template-recipes.yaml",
+		"templates-values-$run_id.yaml",
+		"--set-string execution.templateRevision=\"$go_revision\"",
+		"--set-string provider.executorImage=\"$executor_image\"",
+	} {
 		if !strings.Contains(string(body), required) {
 			t.Fatalf("qualification deploy does not wire %q", required)
 		}
@@ -452,7 +457,7 @@ func TestQualifiedLiveHandoffRejectsDriftBeforeCredentialLoader(t *testing.T) {
 			writeFixture(t, filepath.Join(state, "pki/ca.crt"), "public CA", 0o600)
 			writeFixture(t, filepath.Join(state, "pki/ca.key"), "PRIVATE-SENTINEL", 0o600)
 			var proof, aliases strings.Builder
-			for _, name := range []string{"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible"} {
+			for _, name := range fixtureImages {
 				proof.WriteString(name + "=ko.local/" + name + "@" + digest + "\n")
 				aliases.WriteString("ko.local/" + name + "@" + digest + " type " + digest + "\nko.local/" + name + ":head type " + digest + "\n")
 			}
@@ -682,9 +687,14 @@ handoff_digest
 	}
 }
 
+var fixtureImages = []string{
+	"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible", "executor",
+}
+
 func TestProductionThenLiveImageAlias(t *testing.T) {
 	// The alias fixture exercises the load loop without the runner's timing helper.
-	production := "image_step_done() { :; }\n" + scriptRange(t, "run.sh", "load_index=0\nfor item in", "printf 'provider=%s")
+	production := "image_step_done() { :; }\n" +
+		scriptRange(t, "run.sh", "load_index=0\nfor item in", "printf '%s\\n' \"provider=")
 	live := scriptRange(t, "live.sh", ". \"$root/deploy/mecatl-execution-kind/images.sh\"", "\nif [ \"$qualified\" = 1 ]; then")
 	helper, err := os.ReadFile("images.sh")
 	if err != nil {
@@ -705,7 +715,7 @@ func TestProductionThenLiveImageAlias(t *testing.T) {
 				alias := "ko.local/provider@" + digest
 				db := filepath.Join(root, "db")
 				var sourceRows strings.Builder
-				for _, name := range []string{"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible"} {
+				for _, name := range fixtureImages {
 					sourceRows.WriteString("ko.local/" + name + ":head type " + digest + "\n")
 				}
 				writeFixture(t, db, sourceRows.String(), 0o600)
@@ -735,7 +745,7 @@ esac
 `, 0o700)
 				writeFixture(t, filepath.Join(root, "bin/kind"), "#!/bin/sh\nset -eu\ntest \"$1 $2\" = 'load image-archive'\ntest -f \"$3\"\ntest \"$4 $5\" = '--name owned'\n", 0o700)
 				env := []string{"PATH=" + filepath.Join(root, "bin") + ":" + os.Getenv("PATH"), "root=" + root, "state=" + root, "runtime=" + runtime, "cluster=owned", "DB=" + db, "TAGS=" + filepath.Join(root, "tags")}
-				for _, name := range []string{"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible"} {
+				for _, name := range fixtureImages {
 					env = append(env, name+"_tag=ko.local/"+name+":head")
 				}
 				out, err := runStep(t, root, production, env...)
@@ -753,7 +763,7 @@ esac
 					t.Fatalf("wrong alias: %s", out)
 				}
 				tags, err := os.ReadFile(filepath.Join(root, "tags"))
-				if err != nil || string(tags) != strings.Repeat("tag\n", 7) {
+				if err != nil || string(tags) != strings.Repeat("tag\n", len(fixtureImages)) {
 					t.Fatalf("must create each alias once, never overwrite/re-tag: %q, %v", tags, err)
 				}
 			})
