@@ -459316,6 +459316,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797323339336,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0a356e879b81e5966cd64e543919864550ca945d",
+          "message": "chore(deps): lock file maintenance (#3255)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T10:23:39+01:00",
+          "tree_id": "a6b50917b18de92bdc8277685fa4e3fa1b5fb094",
+          "url": "https://github.com/stacklok/mecatl/commit/0a356e879b81e5966cd64e543919864550ca945d"
+        },
+        "date": 1797327334406,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -661850,6 +661884,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797327330805,
+  "lastUpdate": 1797327335111,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
