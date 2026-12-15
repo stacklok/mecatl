@@ -464686,6 +464686,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797350005530,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e0e4ec75473f943dea62facd9b873691ac4e72e1",
+          "message": "feat(sdk): expose agentDefinitionName, transcript point lookup, and mcpRefresh (#3279)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Antigravity <noreply@google.com>",
+          "timestamp": "2026-12-15T16:49:14+01:00",
+          "tree_id": "cc06cfdd7b835b7fe8ba21b43ac637c51d7ec71d",
+          "url": "https://github.com/stacklok/mecatl/commit/e0e4ec75473f943dea62facd9b873691ac4e72e1"
+        },
+        "date": 1797350860133,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -669515,6 +669549,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797350855940,
+  "lastUpdate": 1797350861050,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
