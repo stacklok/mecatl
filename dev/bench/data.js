@@ -512262,6 +512262,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797337239748,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c5a88f9f27bb5704ff89f1ebc07f1fb1950e257d",
+          "message": "chore(deps): synchronize Go workspace module metadata (#3270)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T13:54:12+01:00",
+          "tree_id": "959580fc4267a8a261f4555825cc0e3240f4ae67",
+          "url": "https://github.com/stacklok/mecatl/commit/c5a88f9f27bb5704ff89f1ebc07f1fb1950e257d"
+        },
+        "date": 1797339974022,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13165.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12875.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -665972,6 +666011,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797339970486,
+  "lastUpdate": 1797339974915,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
