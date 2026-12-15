@@ -510277,6 +510277,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797330057499,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1f297e5d55afad0d7da276591229a1e76f236b3",
+          "message": "refactor(identitybroker): move the identity broker into its own module (#3201)\n\nCo-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T10:26:49Z",
+          "tree_id": "b84ed0b404ba034d323c9aeabcdfa0c0346354eb",
+          "url": "https://github.com/stacklok/mecatl/commit/c1f297e5d55afad0d7da276591229a1e76f236b3"
+        },
+        "date": 1797331203179,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13177,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12888.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -663417,6 +663456,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797331199525,
+  "lastUpdate": 1797331203891,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
