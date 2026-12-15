@@ -302,7 +302,7 @@ func TestClearSessionExcludesStaleAwaitingResume(t *testing.T) {
 		secondLoad:       make(chan struct{}),
 	}
 	placement := &clearResumeRacePlacement{
-		testPlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+		testPlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 		entered:               make(chan struct{}),
 		release:               make(chan struct{}),
 	}
@@ -621,7 +621,7 @@ func newClearGenerationRaceService(t *testing.T, llm *mockllm.Provider, ownershi
 		secondLoad:       make(chan struct{}),
 	}
 	placement := &clearResumeRacePlacement{
-		testPlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+		testPlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 		entered:               make(chan struct{}),
 		release:               make(chan struct{}),
 	}

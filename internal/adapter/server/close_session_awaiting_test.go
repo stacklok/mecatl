@@ -56,7 +56,7 @@ func newCloseSurfaceFixtureWithLease(t *testing.T, withLease bool, provider port
 	}
 	svc, err := server.NewService(server.Config{
 		Engine: shared, Store: store,
-		PlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+		PlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 		PlacementScope:    "test",
 		SharedEngineRoot:  "/ws",
 		Now:               func() time.Time { return time.Unix(0, 0) }, SessionEngine: factory,

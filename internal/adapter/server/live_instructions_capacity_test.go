@@ -26,7 +26,7 @@ func TestFailedUnguidedAdmissionReleasesReservation(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test"})
 	fail := true
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws", AwaitContextWindow: func(context.Context, string, string) error {
+	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws", AwaitContextWindow: func(context.Context, string, string) error {
 		if fail {
 			return errors.New("unavailable")
 		}
@@ -67,7 +67,7 @@ func TestUnguidedRunsReleaseLiveInstructionReservations(t *testing.T) {
 		}
 	})}, mockllm.TextTurn("one"), mockllm.TextTurn("two"), mockllm.TextTurn("three"), mockllm.TextTurn("four"))
 	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
+	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestUnguidedParkedApprovalRetainsLiveInstructionReservation(t *testing.T) {
 			var executed atomic.Int64
 			cat.MustRegister(&writeAskTool{ran: &executed})
 			eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
-			svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
+			svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -207,7 +207,7 @@ func TestIdleLoadsDoNotConsumeLiveInstructionCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
+	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestLiveInstructionsRetainedAcrossParkedApproval(t *testing.T) {
 	cat.MustRegister(&writeAskTool{ran: &executed})
 	store := memstore.New()
 	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
+	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestLiveInstructionCapacityAndCloseRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("one"), mockllm.TextTurn("two")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
+	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
 	}

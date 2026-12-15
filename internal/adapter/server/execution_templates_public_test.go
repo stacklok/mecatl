@@ -303,7 +303,7 @@ func TestBoundExecutionCapabilitiesRespectPersistedAuthority(t *testing.T) {
 	catalog.MustRegister(fstools.NewShellTool())
 	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: catalog, Policy: permpolicy.NewPolicy(nil, nil), Model: "test"})
 	store := memstore.New()
-	provider := &offlineReadPlacementProvider{testPlacementProvider: testPlacementProvider{root: "/ws"}}
+	provider := &offlineReadPlacementProvider{testPlacementProvider: testPlacementProvider{Root: "/ws"}}
 	root := session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"Read", tool.ShellToolName}}, Provenance: "test"}
 	build := func() *server.Service {
 		t.Helper()
@@ -346,7 +346,7 @@ func TestBoundExecutionCapabilitiesAcrossTransportsAndRestart(t *testing.T) {
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { modelRequest = req })}, mockllm.TextTurn("ok"))
 	engine := agent.NewEngine(agent.Deps{LLM: llm, Catalog: catalog, Policy: permpolicy.NewPolicy(nil, nil), Model: "test"})
 	store := memstore.New()
-	provider := &offlineReadPlacementProvider{testPlacementProvider: testPlacementProvider{root: "/ws"}}
+	provider := &offlineReadPlacementProvider{testPlacementProvider: testPlacementProvider{Root: "/ws"}}
 	makeService := func() *server.Service {
 		t.Helper()
 		svc, err := newPlacementTestService(server.Config{Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "test", SessionEngine: profileRecordingFactory("ok", &atomic.Value{}, &atomic.Int32{})})

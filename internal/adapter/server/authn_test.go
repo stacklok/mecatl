@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,10 +11,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
@@ -23,40 +20,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
-
-// dialGRPCSecure stands up an in-memory gRPC server with the given Authenticator
-// installed as interceptors, returning a client and cleanup. The returned client
-// sends no credentials; tests attach metadata per-call.
-func dialGRPCSecure(t *testing.T, svc *server.Service, auth *server.Authenticator) (mecatlv1.HarnessServiceClient, func()) {
-	t.Helper()
-	lis := bufconn.Listen(1 << 20)
-	gs := grpc.NewServer(
-		grpc.UnaryInterceptor(auth.UnaryInterceptor()),
-		grpc.StreamInterceptor(auth.StreamInterceptor()),
-	)
-	mecatlv1.RegisterHarnessServiceServer(gs, server.NewHarnessServer(svc))
-	go func() { _ = gs.Serve(lis) }()
-
-	conn, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return lis.DialContext(ctx)
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	return mecatlv1.NewHarnessServiceClient(conn), func() {
-		_ = conn.Close()
-		gs.Stop()
-		_ = lis.Close()
-	}
-}
-
-// bearerCtx returns a context carrying an Authorization: Bearer <tok> metadata.
-func bearerCtx(ctx context.Context, tok string) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
-}
 
 func TestAuthenticationRejectionDiagnosticsAreCategorizedAndSafe(t *testing.T) {
 	t.Parallel()

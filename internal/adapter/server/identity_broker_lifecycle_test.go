@@ -117,7 +117,7 @@ func TestIdentityBrokerClosesEvenWhenReferenceConfirmationFails(t *testing.T) {
 	failConfirm := &atomic.Bool{}
 	svc := newIdentityBrokerService(t, broker, mockllm.New(), func(cfg *server.Config) {
 		placement := referencePlacement{
-			testPlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+			testPlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 			failConfirm:           failConfirm,
 		}
 		cfg.SharedEngineRoot, cfg.PlacementProvider, cfg.PlacementScope = "/ws", placement, "test"

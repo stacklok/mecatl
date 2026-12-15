@@ -374,7 +374,7 @@ func TestAwaitingPersistAndDrainLifecycleIsAtomic(t *testing.T) {
 			svc, err := server.NewService(server.Config{
 				Engine: eng, Store: store, SessionLease: lease, LeaseOwner: "atomic-drain",
 				LeaseTTL: time.Hour, LeaseRenewInterval: time.Hour,
-				PlacementProvider: testPlacementProvider{root: "/ws"},
+				PlacementProvider: testPlacementProvider{Root: "/ws"},
 				PlacementScope:    "test",
 				SharedEngineRoot:  "/ws",
 			})
@@ -496,7 +496,7 @@ func newGracefulDrainService(t *testing.T, store port.SessionStore, lease port.S
 	svc, err := server.NewService(server.Config{
 		Engine:             eng,
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{root: "/ws"},
+		PlacementProvider:  testPlacementProvider{Root: "/ws"},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/ws",
 		SessionLease:       lease,
@@ -596,7 +596,7 @@ func TestShutdownPreservesAwaitingDurableEventProjection(t *testing.T) {
 				Engine: eng, Store: store, EventLog: eventLog, SessionLease: lease, LeaseOwner: "relay-drain",
 				MutationCapability: capability,
 				LeaseTTL:           time.Hour, LeaseRenewInterval: time.Hour,
-				PlacementProvider: testPlacementProvider{root: "/ws"},
+				PlacementProvider: testPlacementProvider{Root: "/ws"},
 				PlacementScope:    "test",
 				SharedEngineRoot:  "/ws",
 			})

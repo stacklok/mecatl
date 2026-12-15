@@ -285,7 +285,7 @@ func newCapabilityService(t *testing.T, lease port.SessionLease, capability *ser
 	svc, err := server.NewService(server.Config{
 		Engine:             eng,
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{root: "/ws"},
+		PlacementProvider:  testPlacementProvider{Root: "/ws"},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/ws",
 		SessionLease:       lease,
@@ -330,7 +330,7 @@ func TestPostLossEventAppendIsRejectedAndDiagnosed(t *testing.T) {
 	svc, err := server.NewService(server.Config{
 		Engine: eng, Store: store, EventLog: log, SessionLease: lease, LeaseOwner: "event-loss",
 		LeaseTTL: time.Hour, LeaseRenewInterval: time.Millisecond, MutationCapability: capability,
-		Diagnostics: diag, PlacementProvider: testPlacementProvider{root: "/ws"}, PlacementScope: "test", SharedEngineRoot: "/ws",
+		Diagnostics: diag, PlacementProvider: testPlacementProvider{Root: "/ws"}, PlacementScope: "test", SharedEngineRoot: "/ws",
 	})
 	if err != nil {
 		t.Fatal(err)
