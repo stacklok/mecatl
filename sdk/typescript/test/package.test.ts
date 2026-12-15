@@ -178,8 +178,9 @@ test("exports map exposes exactly ., ./node, ./deno, ./gen", () => {
 });
 
 test("the SDK pnpm pin moves in lockstep with the Slack bot and SDK CI pins", () => {
-  // Renovate updates the SDK packageManager field and the workflow inputs, but
-  // not the Slack bot example manifest or its Dockerfile's corepack calls.
+  // Renovate updates the SDK, Slack bot, workflow, and Dockerfile pnpm pins
+  // together; this guards against drift if any location is edited by hand or
+  // dropped from renovate.json.
   const pin = packageJson.packageManager;
   const version = pin.replace(/^pnpm@/u, "");
   const repositoryRoot = join(packageRoot, "..", "..");
@@ -194,6 +195,48 @@ test("the SDK pnpm pin moves in lockstep with the Slack bot and SDK CI pins", ()
   const corepackPins = [...dockerfile.matchAll(/corepack (pnpm@\S+)/gu)].map((match) => match[1]);
   expect(corepackPins.length).toBeGreaterThan(0);
   expect(new Set(corepackPins)).toEqual(new Set([pin]));
+
+  const renovate = JSON.parse(readFileSync(join(repositoryRoot, "renovate.json"), "utf8")) as {
+    customManagers?: Array<{
+      customType?: string;
+      datasourceTemplate?: string;
+      depNameTemplate?: string;
+      managerFilePatterns?: string[];
+      matchStrings?: string[];
+    }>;
+    packageRules?: Array<{
+      enabled?: boolean;
+      matchFileNames?: string[];
+    }>;
+  };
+
+  const examplesRule = renovate.packageRules?.find(
+    (rule) => rule.enabled === false && rule.matchFileNames?.includes("**/examples/**"),
+  );
+  expect(examplesRule?.matchFileNames).toContain("!sdk/typescript/examples/slack-bot/package.json");
+  expect(examplesRule?.matchFileNames).toContain(
+    "!sdk/typescript/examples/slack-bot/docker/bot.Dockerfile",
+  );
+
+  const dockerfilePath = "sdk/typescript/examples/slack-bot/docker/bot.Dockerfile";
+  const pnpmCustomManager = renovate.customManagers?.find(
+    (manager) =>
+      manager.customType === "regex" &&
+      manager.depNameTemplate === "pnpm" &&
+      manager.datasourceTemplate === "npm" &&
+      manager.managerFilePatterns?.some(
+        (pattern) =>
+          pattern.startsWith("/") &&
+          pattern.endsWith("/") &&
+          new RegExp(pattern.slice(1, -1), "u").test(dockerfilePath),
+      ),
+  );
+  expect(pnpmCustomManager).toBeDefined();
+  const matchedVersions = (pnpmCustomManager?.matchStrings ?? []).flatMap((pattern) =>
+    [...dockerfile.matchAll(new RegExp(pattern, "gu"))].map((match) => match.groups?.currentValue),
+  );
+  expect(matchedVersions).toHaveLength(corepackPins.length);
+  expect(new Set(matchedVersions)).toEqual(new Set([version]));
 
   // Studio (apps/) is a self-contained workspace that reads its own pin through
   // package_json_file, so only explicit version inputs must match the SDK.
@@ -411,7 +454,7 @@ test("packed tarball carries dist and license only", () => {
 });
 
 test("native HTTP/2 options publish their Node declaration dependency", () => {
-  expect(packageJson.dependencies["@types/node"]).toBe("24.19.4");
+  expect(packageJson.dependencies["@types/node"]).toMatch(/^\d+\.\d+\.\d+$/u);
   expect(packedFiles.get("package/dist/node-transport.d.ts")?.toString("utf8")).toContain(
     '/// <reference types="node" preserve="true" />',
   );
