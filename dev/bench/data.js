@@ -466476,6 +466476,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797358316298,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d3735c092cfa0cb9c3041c965a79c925b0edc19e",
+          "message": "feat(kernel): add live model streaming, decoupled runs, and session subscriptions (#3262) (#3278)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-15T12:30:59-08:00",
+          "tree_id": "1edf13b2df16359f86ab58eeb31db417c0e6c299",
+          "url": "https://github.com/stacklok/mecatl/commit/d3735c092cfa0cb9c3041c965a79c925b0edc19e"
+        },
+        "date": 1797367498391,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -672070,6 +672104,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797367494382,
+  "lastUpdate": 1797367499462,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
