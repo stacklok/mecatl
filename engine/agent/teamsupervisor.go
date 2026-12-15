@@ -191,6 +191,9 @@ type MemberSpec struct {
 	// lead's top-level task, or a teammate's role briefing).
 	InitialPrompt string
 	// Selector is the composition-validated explicit target, if one was requested.
+	// It may be effort-only (Target.Model == "" with Target.ReasoningEffort != ""),
+	// preserving automatic routing or the member's own resolved model while
+	// overriding its reasoning effort.
 	Selector *ResolvedModelSelector
 }
 
@@ -274,9 +277,11 @@ type MemberBuild struct {
 // isolated member MAY be given Shell while a base-sharing read-only member must not.
 //
 // routedModel is the OPT-IN router's concrete model for an undefined member.
-// For provider-aware selections (explicit or automatic), spec.Selector carries
+// For provider-aware selections (explicit or automatic) or effort-only overrides
+// (Target.Model == "" with Target.ReasoningEffort != ""), spec.Selector carries
 // the complete target and evidence to the same factory. A defined member without
-// an explicit selector keeps its own model.
+// an explicit model selector keeps its own model, applying any effort override
+// from spec.Selector.Target.ReasoningEffort.
 type MemberEngine func(spec MemberSpec, routedModel string) MemberBuild
 
 // Supervisor orchestrates one agent team. Build it with NewSupervisor, enrol
@@ -887,6 +892,13 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		s.team.RemoveMember(spec.Name)
 		return fmt.Errorf("%w for %q", ErrNilEngine, spec.Name)
 	}
+	if explicitEffort != "" && strings.TrimSpace(eng.ReasoningEffort()) != explicitEffort {
+		if build.Close != nil {
+			_ = build.Close()
+		}
+		s.team.RemoveMember(spec.Name)
+		return fmt.Errorf("per-member `reasoning_effort` override %q is not supported by member factory for %q", explicitEffort, spec.Name)
+	}
 	if !hasModelSelector {
 		routeAccepted := strings.TrimSpace(routedModel) == "" ||
 			(eng.Model() == strings.TrimSpace(routedModel) &&
@@ -1144,13 +1156,6 @@ func (s *Supervisor) memberSelectionEvidence(name string) (provider, explicitRou
 func (s *Supervisor) MemberModel(name string) string {
 	if m, ok := s.members[name]; ok {
 		return m.engine.Model()
-	}
-	return ""
-}
-
-func (s *Supervisor) memberReasoningEffort(name string) string {
-	if m, ok := s.members[name]; ok {
-		return strings.TrimSpace(m.engine.ReasoningEffort())
 	}
 	return ""
 }

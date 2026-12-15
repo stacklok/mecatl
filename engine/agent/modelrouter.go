@@ -17,10 +17,14 @@ import (
 )
 
 // ModelTarget is a provider/model target selected for delegated work. An empty
-// Provider preserves the caller's contextual provider. ReasoningEffort is an
-// inert, composition-owned token forwarded to target engine factories ("" means
+// Provider preserves the caller's contextual provider. ReasoningEffort is a
+// composition-applied token forwarded to target engine factories ("" means
 // inherit the parent effort; "auto" pins the provider default; other tokens
-// name a requested effort tier).
+// name a requested effort tier). On named-specialist factories
+// (WithAgentModelEngineFactory, WithAgentWritableModelEngineFactory) and team
+// member factories (MemberSpec.Selector), an effort-only target (Model == ""
+// with ReasoningEffort != "") means "preserve the target's own resolved
+// provider/model and override only its reasoning effort."
 type ModelTarget struct {
 	Provider        string
 	Model           string
@@ -74,6 +78,9 @@ func delegationEffortError(prefix, raw string) string {
 // ResolvedModelSelector is composition's validated interpretation of one explicit
 // delegation selector. ProviderBearing distinguishes a contextual bare model from
 // a selector that explicitly carries provider intent (including pair aliases).
+// On Team member specs, a selector may be effort-only (Target.Model == "" with
+// Target.ReasoningEffort != ""), preserving automatic routing or the member's
+// own resolved model while overriding its reasoning effort.
 type ResolvedModelSelector struct {
 	Target                 ModelTarget
 	ActualProvider         string

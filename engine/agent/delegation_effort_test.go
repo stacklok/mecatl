@@ -338,7 +338,7 @@ func TestSubagentReasoningEffortSpecialistsWritableForkAndResume(t *testing.T) {
 	}
 	declineAgentSpec = false
 
-	// 4. Writable explorer standalone effort.
+	// 4. Writable explorer standalone effort & writable fork + effort.
 	res, err = st.ExecuteWithParent(t.Context(),
 		session.NewToolCall("call-rw-effort", "Subagent", json.RawMessage(`{"prompt":"x","mode":"read-write","reasoning_effort":"high"}`)),
 		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
@@ -347,6 +347,21 @@ func TestSubagentReasoningEffortSpecialistsWritableForkAndResume(t *testing.T) {
 	}
 	if len(rwTargets) != 1 || rwTargets[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT-RW", ReasoningEffort: "high"}) {
 		t.Fatalf("writable explorer target = %+v", rwTargets)
+	}
+
+	rwTargets = nil
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-rw-fork", "Subagent", json.RawMessage(`{"prompt":"continue","mode":"read-write","fork":true,"reasoning_effort":"low"}`)),
+		memEnv("/ws"), nil,
+		parentCaps{
+			children:    newChildRunRegistry(),
+			forkHistory: func() []session.Message { return []session.Message{session.NewUserMessage("prior")} },
+		})
+	if err != nil || res.IsError {
+		t.Fatalf("writable fork + effort failed: res=%+v err=%v", res, err)
+	}
+	if len(rwTargets) != 1 || rwTargets[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT-RW", ReasoningEffort: "low"}) {
+		t.Fatalf("writable fork target = %+v", rwTargets)
 	}
 
 	// 5. Fork + reasoning_effort allowed (both read-only and read-write); fork + model + effort rejected.
@@ -428,7 +443,24 @@ func TestSubagentReasoningEffortSpecialistsWritableForkAndResume(t *testing.T) {
 		t.Fatalf("bg resumed persisted effort = %q (err=%v), want max", resumedBG.ReasoningEffort, err)
 	}
 
-	// Legacy persisted child (empty ProviderID/ModelID) resumed with reasoning_effort re-mints and persists.
+	// Writable resume + reasoning_effort updates and persists effort via writableEngineFactory.
+	rwTargets = nil
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-resume-rw", "Subagent", json.RawMessage(`{"prompt":"apply edit","mode":"read-write","resume":"`+string(forkChildID)+`","reasoning_effort":"medium"}`)),
+		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("writable resume+effort failed: res=%+v err=%v", res, err)
+	}
+	if len(rwTargets) != 1 || rwTargets[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT", ReasoningEffort: "medium"}) {
+		t.Fatalf("writable resume target = %+v", rwTargets)
+	}
+	resumedRW, err := store.Load(t.Context(), forkChildID)
+	if err != nil || resumedRW.ReasoningEffort != "medium" {
+		t.Fatalf("writable resumed persisted effort = %q (err=%v), want medium", resumedRW.ReasoningEffort, err)
+	}
+
+	// Legacy persisted child (empty ProviderID/ModelID) resumed with reasoning_effort re-mints, persists,
+	// AND a subsequent resume omitting reasoning_effort keeps the persisted effort.
 	legacyID := session.SessionID("subagent-legacy")
 	legacySess := newChildSessionInEnvironment(legacyID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, st.childEngine.now())
 	if err := store.Save(t.Context(), legacySess); err != nil {
@@ -448,6 +480,32 @@ func TestSubagentReasoningEffortSpecialistsWritableForkAndResume(t *testing.T) {
 	if err != nil || legacyAfter.ReasoningEffort != "auto" {
 		t.Fatalf("legacy resumed persisted effort = %q (err=%v), want auto", legacyAfter.ReasoningEffort, err)
 	}
+	// Follow-up resume omitting reasoning_effort must still honor persisted "auto".
+	roTargets = nil
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-legacy-resume-2", "Subagent", json.RawMessage(`{"prompt":"continue again","resume":"subagent-legacy"}`)),
+		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("second legacy resume failed: res=%+v err=%v", res, err)
+	}
+	if len(roTargets) != 1 || roTargets[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT", ReasoningEffort: "auto"}) {
+		t.Fatalf("second legacy resume target = %+v, want persisted auto", roTargets)
+	}
+	// Writable legacy resume with explicit reasoning_effort uses writableEngineFactory.
+	rwTargets = nil
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-legacy-resume-rw", "Subagent", json.RawMessage(`{"prompt":"edit","mode":"read-write","resume":"subagent-legacy","reasoning_effort":"high"}`)),
+		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("writable legacy resume+effort failed: res=%+v err=%v", res, err)
+	}
+	if len(rwTargets) != 1 || rwTargets[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT-RW", ReasoningEffort: "high"}) {
+		t.Fatalf("writable legacy resume target = %+v", rwTargets)
+	}
+	legacyRWAfter, err := store.Load(t.Context(), legacyID)
+	if err != nil || legacyRWAfter.ReasoningEffort != "high" {
+		t.Fatalf("writable legacy persisted effort = %q (err=%v), want high", legacyRWAfter.ReasoningEffort, err)
+	}
 
 	// resume + model + reasoning_effort still rejected.
 	res, err = st.ExecuteWithParent(t.Context(),
@@ -459,17 +517,26 @@ func TestSubagentReasoningEffortSpecialistsWritableForkAndResume(t *testing.T) {
 }
 
 func TestParallelReasoningEffortStandaloneRoutedPrecedenceAndJudge(t *testing.T) {
+	store := memstore.New()
 	var (
-		mu    sync.Mutex
-		built []ModelTarget
+		mu            sync.Mutex
+		built         []ModelTarget
+		declineRouted bool
 	)
-	judgeRan := false
-	judge := branchJudgeFunc(func(context.Context, []BranchSummary, string) (int, string, session.AuxiliaryUsage, error) {
-		judgeRan = true
-		return 0, "best", session.AuxiliaryUsage{}, nil
+	judgeEngine := NewEngine(Deps{
+		LLM: mockllm.New(
+			mockllm.TextTurn(`{"winner":0,"rationale":"branch 0 wins"}`),
+			mockllm.TextTurn(`{"winner":0,"rationale":"branch 0 wins"}`),
+		),
+		Catalog:         tool.NewCatalog(),
+		Policy:          allowAllInt(),
+		Model:           "PARENT-JUDGE",
+		ReasoningEffort: "high",
 	})
+	judge := NewEngineJudge(judgeEngine)
 	pt := NewParallelTool(markerEngineWithEffort("DEFAULT", "high"), routerForker{},
 		WithParallelProvider("parent"),
+		WithParallelStore(store),
 		WithParallelJudge(judge),
 		WithParallelSelectorResolver(func(_, _ string) (ResolvedModelSelector, error) {
 			return ResolvedModelSelector{Target: ModelTarget{Provider: "anthropic", Model: "claude-opus", ReasoningEffort: "max"}, ActualProvider: "anthropic"}, nil
@@ -477,12 +544,84 @@ func TestParallelReasoningEffortStandaloneRoutedPrecedenceAndJudge(t *testing.T)
 		WithParallelEngineFactory(func(target ModelTarget) (*Engine, bool) {
 			mu.Lock()
 			built = append(built, target)
+			decline := declineRouted
 			mu.Unlock()
+			if decline && target.Model == "routed-m" {
+				return nil, false
+			}
 			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
 		})).(*ParallelTool)
 
-	// 1. Standalone reasoning_effort with automatic routing + join=judge: branches get routed model with overridden effort; judge still runs unchanged.
+	// 1. Standalone reasoning_effort WITHOUT router: exercises defaultEffortEngine path directly
+	// and stamps "low" on every persisted branch session while judge stays on parent model/effort.
+	branchIDs := map[session.SessionID]struct{}{}
 	res, err := pt.ExecuteWithParent(t.Context(),
+		session.NewToolCall("par-standalone", "Parallel", json.RawMessage(`{"tasks":["branch a","branch b"],"join":"judge","reasoning_effort":"low"}`)),
+		memEnv("/ws"),
+		func(ev session.Event) {
+			if ev.Type == session.EvParallelBranch && ev.Parallel != nil && ev.Parallel.ChildID != "" {
+				mu.Lock()
+				branchIDs[session.SessionID(ev.Parallel.ChildID)] = struct{}{}
+				mu.Unlock()
+			}
+		},
+		parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("parallel standalone effort without router failed: res=%+v err=%v", res, err)
+	}
+	if len(built) != 1 || built[0] != (ModelTarget{Provider: "parent", Model: "DEFAULT", ReasoningEffort: "low"}) {
+		t.Fatalf("standalone without router built = %+v, want single defaultEffortEngine at effort=low", built)
+	}
+	if len(branchIDs) != 2 {
+		t.Fatalf("expected 2 persisted branch IDs for standalone Parallel call, got %v", branchIDs)
+	}
+	for id := range branchIDs {
+		bs, loadErr := store.Load(t.Context(), id)
+		if loadErr != nil || bs.ReasoningEffort != "low" {
+			t.Fatalf("standalone branch %s persisted effort = %q (err=%v), want low", id, bs.ReasoningEffort, loadErr)
+		}
+	}
+	if judgeEngine.Model() != "PARENT-JUDGE" || judgeEngine.ReasoningEffort() != "high" {
+		t.Fatalf("judge engine mutated: model=%q effort=%q", judgeEngine.Model(), judgeEngine.ReasoningEffort())
+	}
+
+	// 2. Standalone reasoning_effort with route-declined fallback: falls back to defaultEffortEngine (NOT t.childEngine).
+	built = nil
+	branchIDs = map[session.SessionID]struct{}{}
+	declineRouted = true
+	res, err = pt.ExecuteWithParent(t.Context(),
+		session.NewToolCall("par-decline", "Parallel", json.RawMessage(`{"tasks":["branch a"],"reasoning_effort":"xhigh"}`)),
+		memEnv("/ws"),
+		func(ev session.Event) {
+			if ev.Type == session.EvParallelBranch && ev.Parallel != nil && ev.Parallel.ChildID != "" {
+				mu.Lock()
+				branchIDs[session.SessionID(ev.Parallel.ChildID)] = struct{}{}
+				mu.Unlock()
+			}
+		},
+		parentCaps{
+			children: newChildRunRegistry(),
+			routeDecision: func(context.Context, string) modelRoutingResult {
+				return modelRoutingResult{category: "deep", provider: "anthropic", model: "routed-m", reasoningEffort: "low", ok: true}
+			},
+		})
+	declineRouted = false
+	if err != nil || res.IsError {
+		t.Fatalf("parallel route-declined effort failed: res=%+v err=%v", res, err)
+	}
+	if len(branchIDs) != 1 {
+		t.Fatalf("expected 1 unique branch ID on route-declined call, got %v", branchIDs)
+	}
+	for id := range branchIDs {
+		declinedSess, loadErr := store.Load(t.Context(), id)
+		if loadErr != nil || declinedSess.ReasoningEffort != "xhigh" {
+			t.Fatalf("route-declined branch persisted effort = %q (err=%v), want xhigh (not parent high)", declinedSess.ReasoningEffort, loadErr)
+		}
+	}
+
+	// 3. Standalone reasoning_effort with automatic routing + join=judge: branches get routed model with overridden effort.
+	built = nil
+	res, err = pt.ExecuteWithParent(t.Context(),
 		session.NewToolCall("par-1", "Parallel", json.RawMessage(`{"tasks":["branch a","branch b"],"join":"judge","reasoning_effort":"low"}`)),
 		memEnv("/ws"), nil,
 		parentCaps{
@@ -491,8 +630,8 @@ func TestParallelReasoningEffortStandaloneRoutedPrecedenceAndJudge(t *testing.T)
 				return modelRoutingResult{category: "deep", provider: "anthropic", model: "routed-m", reasoningEffort: "xhigh", ok: true}
 			},
 		})
-	if err != nil || res.IsError || !judgeRan {
-		t.Fatalf("parallel routed + standalone effort failed: res=%+v err=%v judgeRan=%v", res, err, judgeRan)
+	if err != nil || res.IsError {
+		t.Fatalf("parallel routed + standalone effort failed: res=%+v err=%v", res, err)
 	}
 	// First call is preflight defaultEffortEngine; subsequent calls are routed branches with overridden "low".
 	foundRouted := 0
@@ -508,7 +647,7 @@ func TestParallelReasoningEffortStandaloneRoutedPrecedenceAndJudge(t *testing.T)
 		t.Fatalf("expected 2 routed branches with effort=low, got %+v", built)
 	}
 
-	// 2. Explicit model + reasoning_effort overrides alias authored effort ("max" -> "auto").
+	// 4. Explicit model + reasoning_effort overrides alias authored effort ("max" -> "auto").
 	built = nil
 	res, err = pt.ExecuteWithParent(t.Context(),
 		session.NewToolCall("par-2", "Parallel", json.RawMessage(`{"tasks":["a"],"model":"deep","reasoning_effort":"auto"}`)),
@@ -520,18 +659,12 @@ func TestParallelReasoningEffortStandaloneRoutedPrecedenceAndJudge(t *testing.T)
 		t.Fatalf("parallel explicit target = %+v", built)
 	}
 
-	// 3. Fail-closed when engineFactory is nil.
+	// 5. Fail-closed when engineFactory is nil.
 	noFactory := NewParallelTool(markerEngineWithEffort("DEFAULT", "high"), routerForker{}).(*ParallelTool)
 	res, err = noFactory.Execute(t.Context(), session.NewToolCall("par-fail", "Parallel", json.RawMessage(`{"tasks":["a"],"reasoning_effort":"low"}`)), memEnv("/ws"))
 	if err != nil || !res.IsError || !strings.Contains(res.Content, "reasoning_effort") {
 		t.Fatalf("parallel without engineFactory must fail closed: res=%+v err=%v", res, err)
 	}
-}
-
-type branchJudgeFunc func(context.Context, []BranchSummary, string) (int, string, session.AuxiliaryUsage, error)
-
-func (f branchJudgeFunc) Judge(ctx context.Context, c []BranchSummary, criteria string) (int, string, session.AuxiliaryUsage, error) {
-	return f(ctx, c, criteria)
 }
 
 func TestTeamReasoningEffortStandaloneRoutedPrecedenceAndFailClosed(t *testing.T) {
@@ -621,7 +754,71 @@ func TestTeamReasoningEffortStandaloneRoutedPrecedenceAndFailClosed(t *testing.T
 		t.Fatalf("team fallback targets = %+v, want retry with effort=high", targets)
 	}
 
-	// 3. Fail-closed when static factory ignores spec.Selector.Target.ReasoningEffort.
+	// 3. Named specialist member with standalone reasoning_effort, model+effort, and provider-bearing rejection.
+	var specSeen []MemberSpec
+	specTeam := NewTeamTool(func(_ *team.Team, spec MemberSpec, _ string) MemberBuild {
+		specSeen = append(specSeen, spec)
+		effort := ""
+		if spec.Selector != nil {
+			effort = spec.Selector.Target.ReasoningEffort
+		}
+		return MemberBuild{Engine: markerEngineWithEffort("SPEC", effort), Provider: "parent"}
+	}, WithTeamSelectorResolver(func(provider, model string) (ResolvedModelSelector, error) {
+		return ResolvedModelSelector{
+			Target:          ModelTarget{Provider: provider, Model: model, ReasoningEffort: "max"},
+			ActualProvider:  provider,
+			ProviderBearing: provider != "",
+		}, nil
+	})).(*TeamTool)
+	specArgs, _ := json.Marshal(teamArgs{
+		Goal: "goal",
+		Members: []TeamMemberArg{
+			{Name: "lead", Role: "lead", Agent: "reviewer", ReasoningEffort: "low"},
+			{Name: "peer", Role: "review", Agent: "reviewer", Model: "opus", ReasoningEffort: "high"},
+		},
+	})
+	res, err = specTeam.Execute(t.Context(), session.NewToolCall("team-spec", "Team", specArgs), memEnv(t.TempDir()))
+	if err != nil || res.IsError {
+		t.Fatalf("team named specialist effort failed: res=%+v err=%v", res, err)
+	}
+	if len(specSeen) != 2 ||
+		specSeen[0].AgentType != "reviewer" || specSeen[0].Selector == nil || specSeen[0].Selector.Target != (ModelTarget{ReasoningEffort: "low"}) ||
+		specSeen[1].AgentType != "reviewer" || specSeen[1].Selector == nil || specSeen[1].Selector.Target != (ModelTarget{Model: "opus", ReasoningEffort: "high"}) {
+		t.Fatalf("unexpected team specialist specs: %+v", specSeen)
+	}
+	badSpecArgs, _ := json.Marshal(teamArgs{
+		Goal:    "goal",
+		Members: []TeamMemberArg{{Name: "lead", Role: "lead", Agent: "reviewer", Provider: "anthropic", Model: "opus", ReasoningEffort: "low"}},
+	})
+	res, err = specTeam.Execute(t.Context(), session.NewToolCall("team-spec-bad", "Team", badSpecArgs), memEnv(t.TempDir()))
+	if err != nil || !res.IsError || !strings.Contains(res.Content, "provider-bearing") {
+		t.Fatalf("team named specialist provider-bearing + effort must fail: res=%+v err=%v", res, err)
+	}
+
+	// 4. Supervisor.AddMember fails closed BEFORE forking workspace and removes member from team when factory ignores reasoning_effort.
+	forkCalled := false
+	countingForker := forkerFunc(func(_ context.Context, env tool.Environment, _ string) (tool.Environment, func() error, string, error) {
+		forkCalled = true
+		return env, func() error { return nil }, "", nil
+	})
+	tm := team.New("sup-fail")
+	sup := NewSupervisor(tm, memEnv(t.TempDir()), func(MemberSpec, string) MemberBuild {
+		return MemberBuild{Engine: NewEngine(Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: allowAllInt(), Model: "static"})}
+	}, WithForker(countingForker))
+	if err := sup.AddMember(t.Context(), MemberSpec{
+		Name: "lead", Lead: true, Mutating: true, InitialPrompt: "go",
+		Selector: &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: "high"}},
+	}); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
+		t.Fatalf("Supervisor.AddMember must reject unapplied reasoning_effort, got %v", err)
+	}
+	if forkCalled {
+		t.Fatal("Supervisor.AddMember must reject unapplied reasoning_effort before invoking forker")
+	}
+	if len(tm.Members()) != 0 {
+		t.Fatalf("rejected member must be removed from team.Team, got %+v", tm.Members())
+	}
+
+	// 5. Fail-closed at TeamTool when static factory ignores spec.Selector.Target.ReasoningEffort.
 	staticTeam := NewTeamTool(func(_ *team.Team, _ MemberSpec, _ string) MemberBuild {
 		return MemberBuild{Engine: NewEngine(Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: allowAllInt(), Model: "static"})}
 	}).(*TeamTool)
@@ -633,8 +830,22 @@ func TestTeamReasoningEffortStandaloneRoutedPrecedenceAndFailClosed(t *testing.T
 	}
 }
 
+type forkerFunc func(context.Context, tool.Environment, string) (tool.Environment, func() error, string, error)
+
+func (f forkerFunc) Fork(ctx context.Context, env tool.Environment, label string) (tool.Environment, func() error, string, error) {
+	return f(ctx, env, label)
+}
+
 func TestSubagentReasoningEffortFailClosedWithoutFactories(t *testing.T) {
+	store := memstore.New()
+	legacyID := session.SessionID("subagent-nofac-legacy")
+	legacySess := newChildSessionInEnvironment(legacyID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, markerEngineWithEffort("DEFAULT", "auto").now())
+	if err := store.Save(t.Context(), legacySess); err != nil {
+		t.Fatalf("save legacy session: %v", err)
+	}
+
 	noFactory := NewSubagentTool(markerEngineWithEffort("DEFAULT", "auto"),
+		WithSubagentStore(store),
 		WithWritableChildEngine(markerEngineWithEffort("DEFAULT-RW", "auto")),
 		WithAgentEngines(map[string]*Engine{"rev": markerEngineWithEffort("REV", "auto")}, []AgentMeta{{Name: "rev"}}),
 		WithAgentWritableEngineFactory(func(string) (*Engine, bool) { return markerEngineWithEffort("REV-RW", "auto"), true }),
@@ -648,6 +859,8 @@ func TestSubagentReasoningEffortFailClosedWithoutFactories(t *testing.T) {
 		{"agent_ro", `{"prompt":"x","agent":"rev","reasoning_effort":"low"}`},
 		{"agent_rw", `{"prompt":"x","agent":"rev","mode":"read-write","reasoning_effort":"low"}`},
 		{"fork", `{"prompt":"x","fork":true,"reasoning_effort":"low"}`},
+		{"resume_ro", `{"prompt":"x","resume":"subagent-nofac-legacy","reasoning_effort":"low"}`},
+		{"resume_rw", `{"prompt":"x","mode":"read-write","resume":"subagent-nofac-legacy","reasoning_effort":"low"}`},
 	} {
 		res, err := noFactory.ExecuteWithParent(t.Context(),
 			session.NewToolCall(session.ToolCallID("call-"+tc.name), "Subagent", json.RawMessage(tc.args)),
@@ -656,5 +869,105 @@ func TestSubagentReasoningEffortFailClosedWithoutFactories(t *testing.T) {
 		if err != nil || !res.IsError || !strings.Contains(res.Content, "reasoning_effort") {
 			t.Fatalf("%s without factory must fail closed: res=%+v err=%v", tc.name, res, err)
 		}
+	}
+
+	// Resume when factory returns an engine with empty ReasoningEffort must not persist an untruthful effort.
+	persistedID := session.SessionID("subagent-silent-fac")
+	persistedSess := newChildSessionInEnvironment(persistedID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, markerEngineWithEffort("DEFAULT", "low").now())
+	persistedSess.ProviderID = "parent"
+	persistedSess.ModelID = "DEFAULT"
+	persistedSess.ReasoningEffort = "low"
+	if err := store.Save(t.Context(), persistedSess); err != nil {
+		t.Fatalf("save persisted session: %v", err)
+	}
+	silentFactory := NewSubagentTool(markerEngineWithEffort("DEFAULT", "low"),
+		WithSubagentProvider("parent"),
+		WithSubagentStore(store),
+		WithSubagentEngineFactory(func(target ModelTarget) (*Engine, bool) {
+			return markerEngineWithEffort(target.Model, ""), true
+		})).(*SubagentTool)
+	res, err := silentFactory.ExecuteWithParent(t.Context(),
+		session.NewToolCall("call-silent-resume", "Subagent", json.RawMessage(`{"prompt":"x","resume":"subagent-silent-fac","reasoning_effort":"max"}`)),
+		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("silent factory resume failed: res=%+v err=%v", res, err)
+	}
+	loaded, err := store.Load(t.Context(), persistedID)
+	if err != nil || loaded.ReasoningEffort != "low" {
+		t.Fatalf("silent factory resume must not overwrite persisted effort untruthfully: got %q (err=%v), want low", loaded.ReasoningEffort, err)
+	}
+}
+
+func TestSubagentRoutableSpecialistAndResolverlessModelEffort(t *testing.T) {
+	var (
+		roTargets   []ModelTarget
+		rwTargets   []ModelTarget
+		specTargets []ModelTarget
+		decline     bool
+	)
+	st := NewSubagentTool(markerEngineWithEffort("DEFAULT", "medium"),
+		WithSubagentProvider("parent"),
+		WithSubagentEngineFactory(func(target ModelTarget) (*Engine, bool) {
+			roTargets = append(roTargets, target)
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
+		}),
+		WithWritableChildEngine(markerEngineWithEffort("DEFAULT-RW", "medium")),
+		WithWritableEngineFactory(func(target ModelTarget) (*Engine, bool) {
+			rwTargets = append(rwTargets, target)
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
+		}),
+		WithAgentEngines(map[string]*Engine{"rev": markerEngineWithEffort("REV", "medium")}, []AgentMeta{{Name: "rev"}}),
+		WithRoutableAgents([]string{"rev"}),
+		WithAgentModelEngineFactory(func(_ string, target ModelTarget) (*Engine, bool) {
+			specTargets = append(specTargets, target)
+			if decline && target.Model == "routed-m" {
+				return nil, false
+			}
+			model := target.Model
+			if model == "" {
+				model = "REV"
+			}
+			return markerEngineWithEffort(model, target.ReasoningEffort), true
+		}),
+	).(*SubagentTool)
+
+	// 1. Resolver-less model + reasoning_effort (both read-only and writable).
+	res, err := st.Execute(t.Context(), session.NewToolCall("c-ro-m", "Subagent", json.RawMessage(`{"prompt":"x","model":"m1","reasoning_effort":"low"}`)), memEnv("/ws"))
+	if err != nil || res.IsError || len(roTargets) != 1 || roTargets[0] != (ModelTarget{Model: "m1", ReasoningEffort: "low"}) {
+		t.Fatalf("resolver-less RO model+effort: res=%+v err=%v targets=%+v", res, err, roTargets)
+	}
+	res, err = st.Execute(t.Context(), session.NewToolCall("c-rw-m", "Subagent", json.RawMessage(`{"prompt":"x","mode":"read-write","model":"m2","reasoning_effort":"high"}`)), memEnv("/ws"))
+	if err != nil || res.IsError || len(rwTargets) != 1 || rwTargets[0] != (ModelTarget{Model: "m2", ReasoningEffort: "high"}) {
+		t.Fatalf("resolver-less RW model+effort: res=%+v err=%v targets=%+v", res, err, rwTargets)
+	}
+
+	// 2. Routable specialist + standalone reasoning_effort: route hit overrides routed effort.
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("c-spec-route", "Subagent", json.RawMessage(`{"prompt":"x","agent":"rev","reasoning_effort":"low"}`)),
+		memEnv("/ws"), nil,
+		parentCaps{
+			children: newChildRunRegistry(),
+			routeDecision: func(context.Context, string) modelRoutingResult {
+				return modelRoutingResult{category: "deep", provider: "anthropic", model: "routed-m", reasoningEffort: "max", ok: true}
+			},
+		})
+	if err != nil || res.IsError || len(specTargets) != 1 || specTargets[0] != (ModelTarget{Provider: "anthropic", Model: "routed-m", ReasoningEffort: "low"}) {
+		t.Fatalf("routable specialist hit: res=%+v err=%v targets=%+v", res, err, specTargets)
+	}
+
+	// 3. Routable specialist + standalone reasoning_effort: route decline falls back to effort-only specialist rebuild.
+	specTargets = nil
+	decline = true
+	res, err = st.ExecuteWithParent(t.Context(),
+		session.NewToolCall("c-spec-decline", "Subagent", json.RawMessage(`{"prompt":"x","agent":"rev","reasoning_effort":"xhigh"}`)),
+		memEnv("/ws"), nil,
+		parentCaps{
+			children: newChildRunRegistry(),
+			routeDecision: func(context.Context, string) modelRoutingResult {
+				return modelRoutingResult{category: "deep", provider: "anthropic", model: "routed-m", reasoningEffort: "low", ok: true}
+			},
+		})
+	if err != nil || res.IsError || len(specTargets) != 2 || specTargets[1] != (ModelTarget{ReasoningEffort: "xhigh"}) {
+		t.Fatalf("routable specialist decline fallback: res=%+v err=%v targets=%+v", res, err, specTargets)
 	}
 }

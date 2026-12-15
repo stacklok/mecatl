@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,10 +84,6 @@ func fixtureModels() []*mecatlv1.ModelInfo {
 }
 
 func copyDiscoveryModelInfo(model *mecatlv1.ModelInfo) mecatlv1.ModelInfo {
-	var levels []string
-	if raw := model.GetEffortLevels(); raw != nil {
-		levels = append([]string(nil), raw...)
-	}
 	return mecatlv1.ModelInfo{
 		Id:                model.GetId(),
 		ProviderId:        model.GetProviderId(),
@@ -95,7 +92,7 @@ func copyDiscoveryModelInfo(model *mecatlv1.ModelInfo) mecatlv1.ModelInfo {
 		Reasoning:         model.GetReasoning(),
 		ContextLimit:      model.GetContextLimit(),
 		PromptCached:      model.GetPromptCached(),
-		EffortLevels:      levels,
+		EffortLevels:      slices.Clone(model.GetEffortLevels()),
 		EffortLevelsKnown: model.GetEffortLevelsKnown(),
 	}
 }
@@ -344,7 +341,7 @@ func TestInvariant_agent_model_discovery_Scenario3_InventoryBoundCursor(t *testi
 		"addition": append(append([]*mecatlv1.ModelInfo(nil), original...), &mecatlv1.ModelInfo{ProviderId: "zeta", Id: "added"}),
 		"removal":  original[:2],
 	}
-	for _, field := range []string{"provider_id", "model_id", "display_name", "image", "reasoning", "context_limit"} {
+	for _, field := range []string{"provider_id", "model_id", "display_name", "image", "reasoning", "context_limit", "effort_levels_known", "effort_levels"} {
 		changed := append([]*mecatlv1.ModelInfo(nil), original...)
 		modelCopy := copyDiscoveryModelInfo(original[0])
 		changed[0] = &modelCopy
@@ -361,6 +358,11 @@ func TestInvariant_agent_model_discovery_Scenario3_InventoryBoundCursor(t *testi
 			changed[0].Reasoning = !changed[0].Reasoning
 		case "context_limit":
 			changed[0].ContextLimit++
+		case "effort_levels_known":
+			changed[0].EffortLevelsKnown = !changed[0].EffortLevelsKnown
+		case "effort_levels":
+			changed[0].EffortLevelsKnown = true
+			changed[0].EffortLevels = []string{"low", "high"}
 		}
 		variants[field] = changed
 	}
@@ -944,5 +946,21 @@ func TestDiscoverModelsExposesEffortLevelsAndOmitsOnRouterRows(t *testing.T) {
 	}
 	if len(qDecoded.Models) != 0 {
 		t.Fatalf("query 'xhigh' matched effort_levels instead of text fields: %+v", qDecoded.Models)
+	}
+
+	// 6. Deterministic sort tie-breaking on effort_levels_known and effort_levels.
+	tieModels := []*mecatlv1.ModelInfo{
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: []string{"low", "medium"}},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: false},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: []string{"high"}},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: nil},
+	}
+	projected := discoveryProjection(tieModels, nil)
+	if len(projected) != 4 ||
+		*projected[0].EffortLevelsKnown ||
+		!*projected[1].EffortLevelsKnown || len(*projected[1].EffortLevels) != 0 ||
+		!slices.Equal(*projected[2].EffortLevels, []string{"high"}) ||
+		!slices.Equal(*projected[3].EffortLevels, []string{"low", "medium"}) {
+		t.Fatalf("effort sort tie-breaking not deterministic: %+v", projected)
 	}
 }

@@ -8312,55 +8312,54 @@ func buildSubagentTargetEngineFactory(cfg Config, provReg *providerRegistry, par
 	}
 }
 
-func lookupAgentTargetBaseProvider(provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, targetProvider string) (port.LLMProvider, bool) {
-	if targetProvider == parentProviderID && parentProvider != nil {
-		return parentProvider, true
-	}
-	entry, found := provReg.Lookup(targetProvider)
-	if !found || !entry.available || entry.provider == nil {
-		return nil, false
-	}
-	return entry.provider, true
-}
-
-func resolveAgentTargetOverride(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, agentName string, target agent.ModelTarget, allowPinnedModelOverride bool) (agents.AgentDef, port.LLMProvider, agent.ModelTarget, bool) {
-	agentName = strings.TrimSpace(agentName)
-	target.Provider = strings.TrimSpace(target.Provider)
-	target.Model = strings.TrimSpace(target.Model)
-	target.ReasoningEffort = strings.TrimSpace(target.ReasoningEffort)
-	effortOnly := target.Model == "" && target.ReasoningEffort != ""
-	if reg == nil || agentName == "" || (target.Model == "" && !effortOnly) {
-		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
-	}
-	def, ok := reg.Get(agentName)
-	if !ok {
-		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
-	}
-	if !effortOnly && strings.TrimSpace(def.Model) != "" && (!allowPinnedModelOverride || target.Provider != "") {
-		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
-	}
-	if effortOnly {
+func resolveAgentTargetProvider(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, def agents.AgentDef, target agent.ModelTarget) (port.LLMProvider, agent.ModelTarget, bool) {
+	if target.Model == "" {
 		target.Provider, target.Model, _ = resolveProviderModelTarget(cfg, provReg, def, parentProviderID, parentModel)
 		if strings.TrimSpace(target.Model) == "" {
-			return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+			return nil, agent.ModelTarget{}, false
 		}
 	} else if target.Provider == "" {
 		target.Provider, _ = resolveProviderModel(cfg, provReg, def, parentProviderID, parentModel)
 	}
 	if inline, found := defInlineMCPServer(def); found {
 		cfg.diag().Log(ctx, port.LevelInfo, "specialist target override declined: def has inline MCP servers (v1 scope limit)", "agent", def.Name, "server", inline.Name)
-		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+		return nil, agent.ModelTarget{}, false
 	}
-	baseProvider, ok := lookupAgentTargetBaseProvider(provReg, parentProvider, parentProviderID, target.Provider)
-	if !ok {
-		return agents.AgentDef{}, nil, agent.ModelTarget{}, false
+	baseProvider := parentProvider
+	if target.Provider != parentProviderID || baseProvider == nil {
+		entry, found := provReg.Lookup(target.Provider)
+		if !found || !entry.available || entry.provider == nil {
+			return nil, agent.ModelTarget{}, false
+		}
+		baseProvider = entry.provider
 	}
-	return def, childEffortProvider(provReg, parentProvider, baseProvider, target.Provider, target.ReasoningEffort), target, true
+	return childEffortProvider(provReg, parentProvider, baseProvider, target.Provider, target.ReasoningEffort), target, true
+}
+
+func normalizeAgentTarget(agentName string, target agent.ModelTarget) (string, agent.ModelTarget, bool) {
+	agentName = strings.TrimSpace(agentName)
+	target.Provider = strings.TrimSpace(target.Provider)
+	target.Model = strings.TrimSpace(target.Model)
+	target.ReasoningEffort = strings.TrimSpace(target.ReasoningEffort)
+	if agentName == "" || (target.Model == "" && target.ReasoningEffort == "") {
+		return "", agent.ModelTarget{}, false
+	}
+	return agentName, target, true
 }
 
 func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, runner tool.CommandRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
-		def, childProvider, resolved, ok := resolveAgentTargetOverride(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, reg, agentName, target, true)
+		agentName, target, ok := normalizeAgentTarget(agentName, target)
+		if reg == nil || !ok {
+			return nil, false
+		}
+		def, ok := reg.Get(agentName)
+		// Read-only specialists allow bare model overrides on pinned defs, but reject
+		// provider-switching overrides on pinned defs; effort-only overrides preserve the def's target.
+		if !ok || (target.Model != "" && target.Provider != "" && strings.TrimSpace(def.Model) != "") {
+			return nil, false
+		}
+		childProvider, resolved, ok := resolveAgentTargetProvider(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, def, target)
 		if !ok {
 			return nil, false
 		}
@@ -8380,7 +8379,17 @@ func buildAgentTargetEngineFactory(ctx context.Context, cfg Config, provReg *pro
 func buildAgentWritableTargetEngineFactory(ctx context.Context, cfg Config, provReg *providerRegistry, parentProvider port.LLMProvider, parentProviderID, parentModel string, reg *agents.Registry, skillIdx skillIndex, defaultHooks port.HookRunner, mainMgr *mcp.Manager) func(string, agent.ModelTarget) (*agent.Engine, bool) {
 	mainRunner := directWriteCommandRunner(cfg)
 	return func(agentName string, target agent.ModelTarget) (*agent.Engine, bool) {
-		def, childProvider, resolved, ok := resolveAgentTargetOverride(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, reg, agentName, target, false)
+		agentName, target, ok := normalizeAgentTarget(agentName, target)
+		if reg == nil || !ok {
+			return nil, false
+		}
+		def, ok := reg.Get(agentName)
+		// Writable specialists reject model overrides on pinned defs; effort-only
+		// overrides keep the def's resolved provider/model intact.
+		if !ok || (target.Model != "" && strings.TrimSpace(def.Model) != "") {
+			return nil, false
+		}
+		childProvider, resolved, ok := resolveAgentTargetProvider(ctx, cfg, provReg, parentProvider, parentProviderID, parentModel, def, target)
 		if !ok {
 			return nil, false
 		}

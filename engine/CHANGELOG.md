@@ -18,9 +18,15 @@ API snapshots live in [`engine/api/`](./api/).
   `Parallel`, and `Team` accepting the neutral effort vocabulary (`auto`, `low`,
   `medium`, `high`, `xhigh`, `max`), standalone or combined with `model`,
   `agent`, `mode:"read-write"`, `fork`, and `resume` (persisting on resumed
-  child sessions). Explicit call-level effort overrides alias and router
-  category effort, keeps automatic routing active when `model` is omitted, and
-  fails closed when a deployment cannot apply it. Added (minor).
+  child sessions via `Session.SetModelSelection`). Explicit call-level effort
+  overrides alias and router category effort, keeps automatic routing active
+  when `model` is omitted, and fails closed when a deployment cannot apply it.
+  Named-specialist factories (`WithAgentModelEngineFactory`,
+  `WithAgentWritableModelEngineFactory`) and team member factories
+  (`MemberEngine`, `TeamMemberEngineFactory`) may now receive effort-only
+  targets (`Model == ""` with `ReasoningEffort != ""`) meaning "keep the
+  target's resolved provider/model and override only its reasoning effort."
+  Added (minor).
 
 - **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
   string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and

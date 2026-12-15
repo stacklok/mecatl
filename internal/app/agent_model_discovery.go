@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -292,35 +293,12 @@ func discoveryProjection(models []*mecatlv1.ModelInfo, routerCategories []permco
 		if aKnown != bKnown {
 			return !aKnown
 		}
-		return compareStringSlices(projection[a].EffortLevels, projection[b].EffortLevels) < 0
+		if !aKnown {
+			return false
+		}
+		return slices.Compare(*projection[a].EffortLevels, *projection[b].EffortLevels) < 0
 	})
 	return projection
-}
-
-func compareStringSlices(a, b *[]string) int {
-	var as, bs []string
-	if a != nil {
-		as = *a
-	}
-	if b != nil {
-		bs = *b
-	}
-	for i := 0; i < len(as) && i < len(bs); i++ {
-		if as[i] != bs[i] {
-			if as[i] < bs[i] {
-				return -1
-			}
-			return 1
-		}
-	}
-	switch {
-	case len(as) < len(bs):
-		return -1
-	case len(as) > len(bs):
-		return 1
-	default:
-		return 0
-	}
 }
 
 func discoveryProjectionDigest(projection []agentModelDiscoveryModel) string {

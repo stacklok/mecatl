@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1192,6 +1193,10 @@ func WithSubagentProvider(provider string) SubagentOption {
 // WithAgentModelEngineFactory rebuilds a named specialist on a provider/model
 // target while preserving its scoped tools, prompt, and limits. Bare model overrides
 // use the specialist's provider; automatic routing may select another provider.
+// An effort-only target (target.Model == "" with target.ReasoningEffort != "")
+// preserves the specialist's own resolved provider/model (pinned or unpinned) and
+// overrides only its reasoning effort; a decline on an explicit effort override
+// fails closed rather than falling back to the prebuilt engine.
 func WithAgentModelEngineFactory(f func(agentName string, target ModelTarget) (*Engine, bool)) SubagentOption {
 	return func(t *SubagentTool) { t.agentModelFactory = f }
 }
@@ -1226,7 +1231,12 @@ func WithAgentWritableEngineFactory(f func(agentName string) (*Engine, bool)) Su
 }
 
 // WithAgentWritableModelEngineFactory rebuilds a writable named specialist on a
-// routed provider/model target. A decline falls back to the default writable specialist.
+// routed provider/model target or an effort-only target (target.Model == "" with
+// target.ReasoningEffort != ""). For a routed model target, a decline falls back
+// to the default writable specialist (WithAgentWritableEngineFactory). For an
+// effort-only target, the factory preserves the specialist's own resolved
+// provider/model (pinned or unpinned) while overriding its reasoning effort, and
+// a decline fails closed.
 func WithAgentWritableModelEngineFactory(f func(agentName string, target ModelTarget) (*Engine, bool)) SubagentOption {
 	return func(t *SubagentTool) { t.agentWritableModelFactory = f }
 }
@@ -1701,6 +1711,31 @@ func explicitEffort(explicit *ResolvedModelSelector) string {
 	return strings.TrimSpace(explicit.Target.ReasoningEffort)
 }
 
+// stampChildTarget stamps initial provider/model/effort labels onto a fresh
+// child session, or updates a resumed child session's effort via
+// Session.SetModelSelection when an explicit reasoning_effort override was
+// applied by the engine.
+func stampChildTarget(child *session.Session, engine *Engine, provider string, resuming bool, requestedEffort string) error {
+	if !resuming {
+		if provider != "" {
+			child.ProviderID = provider
+			child.ModelID = engine.Model()
+		}
+		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
+			child.ReasoningEffort = effort
+		}
+		return nil
+	}
+	if requestedEffort == "" {
+		return nil
+	}
+	effort := strings.TrimSpace(engine.ReasoningEffort())
+	if effort == "" {
+		return nil
+	}
+	return child.SetModelSelection(child.ProviderID, child.ModelID, effort)
+}
+
 func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagentArgs, writable bool, routedModel string, routedTarget ModelTarget, explicit *ResolvedModelSelector) (engine *Engine, limits session.Limits, errResult session.ToolResult, routed, ok bool) {
 	wantAgent := strings.TrimSpace(args.Agent)
 	wantModel := strings.TrimSpace(args.Model)
@@ -1721,10 +1756,7 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 		if _, found := t.agentEngines[wantAgent]; !found {
 			return nil, session.Limits{}, session.NewToolError(callID, "Subagent: "+t.unknownAgentHint(wantAgent)), false, false
 		}
-		effort := wantEffort
-		if effort == "" {
-			effort = explicitEffort(explicit)
-		}
+		effort := cmp.Or(wantEffort, explicitEffort(explicit))
 		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel, ReasoningEffort: effort})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
@@ -2421,16 +2453,6 @@ func (t *SubagentTool) prepareChildSession(ctx context.Context, call session.Too
 		_ = cleanupWS()
 		return nil, tool.Environment{}, noop, "", false, errRes, false
 	}
-	// RESUME-START persist (issue #38): children otherwise persist only at their
-	// TERMINAL, so a resumed child loaded for a new long run would keep its OLD
-	// snapshot ModifiedAt — the composition layer's child-session GC age pass
-	// could delete it MID-RUN. Re-saving the just-loaded (recovered + re-homed)
-	// session refreshes the snapshot's last-modified time, so an in-flight
-	// resumed child is always "fresh" to the sweep. Same best-effort
-	// persistChild discipline as the terminal save (failures swallowed).
-	if resuming {
-		t.persistChild(ctx, child)
-	}
 	return child, runEnv, cleanupWS, advisory, editsSurvived, session.ToolResult{}, true
 }
 
@@ -2545,15 +2567,13 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 		if (providerID == "") != (modelID == "") {
 			return session.NewToolError(call.ID, "Subagent: resumed subagent has incomplete provider/model binding"), nil
 		}
-		if providerID != "" || args.ReasoningEffort != "" {
-			factory := t.engineFactory
-			if writable {
-				factory = t.writableEngineFactory
-			}
-			effort := strings.TrimSpace(persisted.ReasoningEffort)
-			if args.ReasoningEffort != "" {
-				effort = args.ReasoningEffort
-			}
+		persistedEffort := strings.TrimSpace(persisted.ReasoningEffort)
+		factory := t.engineFactory
+		if writable {
+			factory = t.writableEngineFactory
+		}
+		if providerID != "" || args.ReasoningEffort != "" || (persistedEffort != "" && factory != nil) {
+			effort := cmp.Or(args.ReasoningEffort, persistedEffort)
 			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: effort}
 			if providerID == "" {
 				target.Provider = t.providerID
@@ -2567,14 +2587,17 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			}
 			reminted, found := factory(target)
 			if !found || reminted == nil {
-				if providerID == "" {
+				if providerID == "" && args.ReasoningEffort != "" {
 					return session.NewToolError(call.ID, "Subagent: failed to apply `reasoning_effort` to the resumed subagent"), nil
 				}
-				return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unknown or unavailable"), nil
-			}
-			engine = reminted
-			if providerID != "" {
-				resumeTarget = &target
+				if providerID != "" {
+					return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unknown or unavailable"), nil
+				}
+			} else {
+				engine = reminted
+				if providerID != "" {
+					resumeTarget = &target
+				}
 			}
 		}
 	}
@@ -2728,20 +2751,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if !ok {
 		return errResult, nil
 	}
-	if !resuming {
-		if actualProvider != "" {
-			child.ProviderID = actualProvider
-			child.ModelID = engine.Model()
-		}
-		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
-			child.ReasoningEffort = effort
-		}
-	} else if args.ReasoningEffort != "" {
-		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
-			child.ReasoningEffort = effort
-		} else {
-			child.ReasoningEffort = args.ReasoningEffort
-		}
+	if err := stampChildTarget(child, engine, actualProvider, resuming, args.ReasoningEffort); err != nil {
+		_ = cleanupWS()
+		return session.NewToolError(call.ID, fmt.Sprintf("Subagent: failed to update resumed child effort: %v", err)), nil
 	}
 	// The child is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
@@ -2770,9 +2782,15 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			_ = cleanupWS()
 			return session.NewToolError(call.ID, fmt.Sprintf("Subagent: durable child session could not be created: %v", err)), nil
 		}
-	} else if err := resumeChildSession(ctx, t.store, child); err != nil {
-		_ = cleanupWS()
-		return session.NewToolError(call.ID, fmt.Sprintf("Subagent: resumed child session was not admitted: %v", err)), nil
+	} else {
+		if err := resumeChildSession(ctx, t.store, child); err != nil {
+			_ = cleanupWS()
+			return session.NewToolError(call.ID, fmt.Sprintf("Subagent: resumed child session was not admitted: %v", err)), nil
+		}
+		// RESUME-START persist (issue #38): refresh the resumed snapshot's
+		// last-modified time (and any updated ReasoningEffort) after admission
+		// so GC never deletes an in-flight resumed child (best-effort).
+		t.persistChild(ctx, child)
 	}
 	// Tear down the run workspace after the child fully drains. For a writable
 	// (direct-write) child this is a no-op — cleanupWS is the no-op returned by
@@ -3130,20 +3148,9 @@ func (t *SubagentTool) driveBackground(ctx context.Context, b backgroundChild) {
 		endOnError(errResult)
 		return
 	}
-	if !b.resuming {
-		if b.provider != "" {
-			child.ProviderID = b.provider
-			child.ModelID = b.engine.Model()
-		}
-		if effort := strings.TrimSpace(b.engine.ReasoningEffort()); effort != "" {
-			child.ReasoningEffort = effort
-		}
-	} else if b.args.ReasoningEffort != "" {
-		if effort := strings.TrimSpace(b.engine.ReasoningEffort()); effort != "" {
-			child.ReasoningEffort = effort
-		} else {
-			child.ReasoningEffort = b.args.ReasoningEffort
-		}
+	if err := stampChildTarget(child, b.engine, b.provider, b.resuming, b.args.ReasoningEffort); err != nil {
+		endOnError(session.NewToolError(b.call.ID, fmt.Sprintf("Subagent: failed to update resumed child effort: %v", err)))
+		return
 	}
 	if b.resuming || !b.caps.authorityBound {
 		b.caps.inheritOwner(child)

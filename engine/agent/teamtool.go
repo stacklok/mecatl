@@ -48,9 +48,12 @@ const maxTeamPreview = 200
 // serves both paths.
 //
 // routedModel is the OPT-IN model router's concrete model id for an UNDEFINED
-// member, "" otherwise. When a selector is resolved (explicitly or by routing),
-// spec.Selector carries the full provider/model target and its evidence to the
-// same factory. A defined member without an explicit selector uses its own def.
+// member, "" otherwise. When a selector is resolved (explicitly, automatically,
+// or as an effort-only override with Target.Model == "" and
+// Target.ReasoningEffort != ""), spec.Selector carries the full target and its
+// evidence to the same factory. A defined member without an explicit model
+// selector keeps its own model while honoring any effort override on
+// spec.Selector.Target.ReasoningEffort.
 type TeamMemberEngineFactory func(t *team.Team, spec MemberSpec, routedModel string) MemberBuild
 
 // TeamMemberArg is one roster entry the model supplies in a Team call. It maps
@@ -429,10 +432,6 @@ func (t *TeamTool) run(ctx context.Context, call session.ToolCall, env tool.Envi
 			// down explicitly here to avoid leaking them.
 			sup.cleanupAll()
 			return session.NewToolError(call.ID, fmt.Sprintf("forming team failed at member %d (%q): %v", i, spec.Name, err)), nil
-		}
-		if wantEffort, _ := normalizeDelegationReasoningEffort(args.Members[i].ReasoningEffort); wantEffort != "" && sup.memberReasoningEffort(spec.Name) != wantEffort {
-			sup.cleanupAll()
-			return session.NewToolError(call.ID, fmt.Sprintf("forming team failed at member %d (%q): per-member `reasoning_effort` override is not supported in this deployment", i, spec.Name)), nil
 		}
 	}
 
