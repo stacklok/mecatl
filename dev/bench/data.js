@@ -463254,6 +463254,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797344314739,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29541485+ChrisJBurns@users.noreply.github.com",
+            "name": "Chris Burns",
+            "username": "ChrisJBurns"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "73bed4ebc82699676e5c76dbf941a3a94e3f1d46",
+          "message": "fix(release): keep standalone resolution sums out of adoption metadata (#3272)\n\nCo-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T14:26:36Z",
+          "tree_id": "f72238dd9ca7f59d7265c9a81566dca42b285b4e",
+          "url": "https://github.com/stacklok/mecatl/commit/73bed4ebc82699676e5c76dbf941a3a94e3f1d46"
+        },
+        "date": 1797345542748,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -667471,6 +667505,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797345538481,
+  "lastUpdate": 1797345543846,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
