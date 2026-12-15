@@ -972,7 +972,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// unchanged.
 	limits := mergeLimits(s.limits, build.Limits)
 	provider := strings.TrimSpace(build.Provider)
-	if provider == "" && spec.Selector != nil {
+	if provider == "" && hasModelSelector {
 		provider = strings.TrimSpace(selected.ActualProvider)
 	}
 	sess, err := newTeamMemberSessionInEnvironment(s.sessionID(spec.Name), mode, ws, limits, build.Engine.now(), s.teamID, spec.Name, s.caps.parentSessionID, s.caps.parentIncarnation)
