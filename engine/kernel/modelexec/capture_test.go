@@ -242,9 +242,9 @@ func TestAppendLimitErrorDoesNotFallBack(t *testing.T) {
 		t.Fatalf("appends = %d; fallback re-authored", f.backend.appends.Load())
 	}
 	f.backend.setHook(nil)
-	res, err := it.Retry(context.Background())
+	res, err := it.RetryCommit(context.Background())
 	if err != nil || res.Stage != modelexec.StageCompleted || res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) || inv.calls != 1 {
-		t.Fatalf("Retry() = %+v, %v", res, err)
+		t.Fatalf("RetryCommit() = %+v, %v", res, err)
 	}
 	s := f.loaded(t)
 	requireResponse(t, s, res.RequestID, wantResp)

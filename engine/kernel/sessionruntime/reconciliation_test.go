@@ -333,8 +333,8 @@ func TestDelayedAppendFencedAfterTakeover(t *testing.T) {
 	if !errors.Is(out.err, session.ErrAcceptanceUnknown) || out.res.Stage != sessionruntime.RunStageOutcomeCommit || !out.res.Invoked || inv.calls.Load() != 1 {
 		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
-	if err := run.Retry(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("Retry() after takeover = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("RetryCommit() after takeover = %v", err)
 	}
 	if err := run.Cancel(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Cancel() after takeover = %v", err)

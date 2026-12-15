@@ -545,11 +545,11 @@ func runWait(rt *sessionruntime.SessionRuntime, in sessionruntime.RunInput) (ses
 	return run.Wait(context.Background())
 }
 
-// retryWait retries a paused run and waits for the retried step to settle.
+// retryWait retries a paused run's commit and waits for the retried step to settle.
 func retryWait(t *testing.T, run *sessionruntime.Run) (sessionruntime.RunResult, error) {
 	t.Helper()
-	if err := run.Retry(); err != nil {
-		t.Fatalf("Retry() = %v", err)
+	if err := run.RetryCommit(); err != nil {
+		t.Fatalf("RetryCommit() = %v", err)
 	}
 	return run.Wait(context.Background())
 }
@@ -564,8 +564,8 @@ func requireRunDone(t *testing.T, rt *sessionruntime.SessionRuntime, run *sessio
 	if err := run.Cancel(); !errors.Is(err, sessionruntime.ErrRunEnded) {
 		t.Fatalf("Cancel() after end = %v", err)
 	}
-	if err := run.Retry(); !errors.Is(err, sessionruntime.ErrRunEnded) {
-		t.Fatalf("Retry() after end = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, sessionruntime.ErrRunEnded) {
+		t.Fatalf("RetryCommit() after end = %v", err)
 	}
 	if active, ok := rt.ActiveRun(); ok || active != nil {
 		t.Fatalf("ActiveRun() = %v, %v after end", active, ok)

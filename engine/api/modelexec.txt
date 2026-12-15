@@ -1,6 +1,6 @@
     ifacemethod func (Invoker).Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)
     method func (*Interaction).Execute(opCtx context.Context) (Result, error)
-    method func (*Interaction).Retry(opCtx context.Context) (Result, error)
+    method func (*Interaction).RetryCommit(opCtx context.Context) (Result, error)
     method func (OutcomeKind).String() string
     method func (Progress).Clone() Progress
     method func (Stage).String() string

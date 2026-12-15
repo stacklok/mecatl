@@ -15,7 +15,7 @@
 // The Interaction never retries storage, re-invokes the model, truncates or
 // fabricates an outcome, settles requested tool calls, or ends the run. A
 // commit whose acceptance is unknown pauses the Interaction until an explicit
-// Retry resubmits the gate's frozen batch. An outcome that cannot be captured
+// RetryCommit resubmits the gate's frozen batch. An outcome that cannot be captured
 // returns ErrCaptureFailed with bounded, payload-free evidence for the caller's
 // RunEndedCaptureFailed closeout.
 //

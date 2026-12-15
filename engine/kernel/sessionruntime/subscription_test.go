@@ -462,8 +462,8 @@ func TestOutcomeReloadRequiredNeverClaimsDiscard(t *testing.T) {
 		}
 		p.store.setHook(nil)
 		p.commitBehind(t, p.sid)
-		if err := run.Retry(); err != nil {
-			t.Fatalf("Retry() = %v", err)
+		if err := run.RetryCommit(); err != nil {
+			t.Fatalf("RetryCommit() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
 		if !errors.Is(err, session.ErrRetryExpired) || !res.ReloadRequired {
@@ -646,8 +646,8 @@ func TestSubscribeZeroGap(t *testing.T) {
 		}
 		requireNoEvent(t, sub)
 		p.store.setHook(nil)
-		if err := run.Retry(); err != nil {
-			t.Fatalf("Retry() = %v", err)
+		if err := run.RetryCommit(); err != nil {
+			t.Fatalf("RetryCommit() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
 		if err != nil || res.EndReason != session.RunEndedCompleted || sc.calls.Load() != 1 {

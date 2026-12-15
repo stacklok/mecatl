@@ -6,7 +6,7 @@ var (
 	// ErrNoInvoker reports StartRun on a runtime whose Config.Invoker is nil.
 	// Nothing is authored or started.
 	ErrNoInvoker = errors.New("session runtime has no invoker")
-	// ErrRunEnded reports Run.Cancel or Run.Retry on a run that has reached
+	// ErrRunEnded reports Run.Cancel or Run.RetryCommit on a run that has reached
 	// RunStateDone. It never refers to, or affects, any later run.
 	ErrRunEnded = errors.New("session runtime run has ended")
 	// ErrSubscriptionClosed reports Subscription.Next after Close.

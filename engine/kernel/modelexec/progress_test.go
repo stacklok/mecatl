@@ -365,8 +365,8 @@ func TestObserverStages(t *testing.T) {
 		}
 		requireStages(t, &o, rc)
 		f.backend.setHook(nil)
-		if _, err := it.Retry(context.Background()); err != nil {
-			t.Fatalf("Retry() = %v", err)
+		if _, err := it.RetryCommit(context.Background()); err != nil {
+			t.Fatalf("RetryCommit() = %v", err)
 		}
 		requireStages(t, &o, rc, adm, inv, oc, done)
 	})
@@ -382,8 +382,8 @@ func TestObserverStages(t *testing.T) {
 		}
 		requireStages(t, &o, rc, adm, inv, oc)
 		f.backend.setHook(nil)
-		if _, err := it.Retry(context.Background()); err != nil {
-			t.Fatalf("Retry() = %v", err)
+		if _, err := it.RetryCommit(context.Background()); err != nil {
+			t.Fatalf("RetryCommit() = %v", err)
 		}
 		requireStages(t, &o, oc, done)
 	})

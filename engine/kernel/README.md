@@ -49,7 +49,7 @@ invocation, and outcome capture with best-effort usage.
 [`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
 `resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
 out-of-band `Commit`/`WaitCommit`/`RetryCommit`, non-blocking `StartRun` with
-`ActiveRun` and scoped `*Run` handles (`Status`, `Wait`, `Retry`, `Cancel`),
+`ActiveRun` and scoped `*Run` handles (`Status`, `Wait`, `RetryCommit`, `Cancel`),
 unified `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalResponse` handoff plus unread progress coalescing and lag handling,
 explicit `Reload`, and ordered `Shutdown` that drains an interrupted run's

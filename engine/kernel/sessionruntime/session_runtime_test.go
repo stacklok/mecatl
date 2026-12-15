@@ -662,9 +662,9 @@ func TestNilAndZeroRunsAreSafe(t *testing.T) {
 			t.Fatal("unconstructed run has non-zero status")
 		}
 		for name, err := range map[string]error{
-			"Wait":   second(run.Wait(context.Background())),
-			"Retry":  run.Retry(),
-			"Cancel": run.Cancel(),
+			"Wait":        second(run.Wait(context.Background())),
+			"RetryCommit": run.RetryCommit(),
+			"Cancel":      run.Cancel(),
 		} {
 			if !errors.Is(err, resourcegroup.ErrInvalid) {
 				t.Errorf("%s() = %v, want resourcegroup.ErrInvalid", name, err)

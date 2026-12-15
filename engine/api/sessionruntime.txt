@@ -5,7 +5,7 @@
     method func (*Authoring).ReplaceUsage(id session.UsageID, report session.UsageReport) error
     method func (*Authoring).ReplaceUserInstructions(v session.UserInstructions) error
     method func (*Run).Cancel() error
-    method func (*Run).Retry() error
+    method func (*Run).RetryCommit() error
     method func (*Run).Status() RunStatus
     method func (*Run).Wait(ctx context.Context) (RunResult, error)
     method func (*SessionRuntime).ActiveRun() (*Run, bool)

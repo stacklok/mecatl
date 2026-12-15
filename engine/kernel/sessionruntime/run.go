@@ -204,7 +204,7 @@ const (
 	// RunStateRunning means a driver goroutine is executing the run.
 	RunStateRunning RunState = iota
 	// RunStatePaused means the run stopped on unknown acceptance and awaits
-	// Run.Retry.
+	// Run.RetryCommit.
 	RunStatePaused
 	// RunStateDone is terminal.
 	RunStateDone
@@ -244,7 +244,7 @@ type RunStatus struct {
 // accessors and resourcegroup.ErrInvalid from error-returning methods.
 //
 // The run's sticky operation context derives from group ownership, survives
-// Retry, and ends on Cancel, Shutdown, or run exit. Fields marked as driver
+// RetryCommit, and ends on Cancel, Shutdown, or run exit. Fields marked as driver
 // state are touched only by the driver; successive driver goroutines are
 // ordered through SessionRuntime.mu, which guards the remaining fields.
 type Run struct {
@@ -269,7 +269,7 @@ type Run struct {
 	res          RunResult
 	pendingUsage *session.UsageReport
 	// endReason, primaryErr, and closeoutUsage (usage added by a
-	// capture-failure closeout) survive a paused closeout for Retry.
+	// capture-failure closeout) survive a paused closeout for RetryCommit.
 	endReason     session.RunEndedReason
 	primaryErr    error
 	closeoutUsage session.UsageID
@@ -311,7 +311,7 @@ func (run *Run) Status() RunStatus {
 
 // Wait blocks until the current driver step settles, then returns its
 // detached result and error: an error matching session.ErrAcceptanceUnknown
-// for a pause (see Retry), or the run's final result and primary error once
+// for a pause (see RetryCommit), or the run's final result and primary error once
 // done. A paused or done run returns at once. Any number of callers may wait,
 // repeatedly. If ctx ends first it returns a zero result and ctx.Err() without
 // affecting the run. A nil or zero receiver or nil ctx returns
@@ -335,7 +335,7 @@ func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 	return st.res.clone(), st.err
 }
 
-// Retry resubmits this paused run's frozen batch once, at the request,
+// RetryCommit resubmits this paused run's frozen batch once, at the request,
 // outcome, or closeout commit, on a new driver goroutine under the run's
 // original operation context, and returns without waiting; observe it with
 // Wait, Status, or a Subscription. It never re-authors a batch and never
@@ -344,7 +344,7 @@ func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 // error after lease loss, ErrRunEnded once the run is done, and
 // sessiongate.ErrBusy while it is running. A nil or zero receiver returns
 // resourcegroup.ErrInvalid.
-func (run *Run) Retry() error {
+func (run *Run) RetryCommit() error {
 	if !run.valid() {
 		return resourcegroup.ErrInvalid
 	}
@@ -369,7 +369,7 @@ func (run *Run) Retry() error {
 // releasing group ownership: it cancels the run's operation context, which
 // refuses further execution admission and signals admitted invocation. The
 // driver then records the run as interrupted where its stage allows; a paused
-// run does so on Retry. Cancel claims no rollback, rejected acceptance, or
+// run does so on RetryCommit. Cancel claims no rollback, rejected acceptance, or
 // cessation of external effects, never releases the lease, and never blocks.
 // It is idempotent while the run is running or paused. It returns, in order
 // of precedence, resourcegroup.ErrGroupShuttingDown after Shutdown, the
@@ -441,7 +441,7 @@ func (run *Run) absorb(m modelexec.Result) {
 // Outcomes, as reported by Run.Wait:
 //   - A request commit failing before append starts no run; an uncertain
 //     commit (session.ErrAcceptanceUnknown) at the request, outcome, or
-//     closeout commit pauses the run for Run.Retry; a commit leaving the
+//     closeout commit pauses the run for Run.RetryCommit; a commit leaving the
 //     Session reload-required stops with ReloadRequired set (and returns
 //     session.ErrReloadRequired on a closeout).
 //   - A canceled operation (Run.Cancel or Shutdown) before or during
@@ -649,7 +649,7 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 	}
 	var m modelexec.Result
 	if retry {
-		m, err = run.it.Retry(run.ctx)
+		m, err = run.it.RetryCommit(run.ctx)
 	} else {
 		m, err = run.it.Execute(run.ctx)
 	}
@@ -776,7 +776,7 @@ func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool,
 	return r.afterCloseout(run, res, err)
 }
 
-// afterCloseout resolves a closeout attempt: uncertainty pauses for Retry;
+// afterCloseout resolves a closeout attempt: uncertainty pauses for RetryCommit;
 // acceptance records the ending and returns the run's primary error.
 func (*SessionRuntime) afterCloseout(run *Run, res session.CommitResult, err error) (bool, error) {
 	run.res.CloseoutCommit = res

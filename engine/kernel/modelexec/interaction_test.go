@@ -38,10 +38,10 @@ func TestExecuteRetryValidation(t *testing.T) {
 	var zero modelexec.Interaction
 	var nilInteraction *modelexec.Interaction
 	for name, call := range map[string]func() (modelexec.Result, error){
-		"zero Execute": func() (modelexec.Result, error) { return zero.Execute(context.Background()) },
-		"nil Execute":  func() (modelexec.Result, error) { return nilInteraction.Execute(context.Background()) },
-		"zero Retry":   func() (modelexec.Result, error) { return zero.Retry(context.Background()) },
-		"nil Retry":    func() (modelexec.Result, error) { return nilInteraction.Retry(context.Background()) },
+		"zero Execute":     func() (modelexec.Result, error) { return zero.Execute(context.Background()) },
+		"nil Execute":      func() (modelexec.Result, error) { return nilInteraction.Execute(context.Background()) },
+		"zero RetryCommit": func() (modelexec.Result, error) { return zero.RetryCommit(context.Background()) },
+		"nil RetryCommit":  func() (modelexec.Result, error) { return nilInteraction.RetryCommit(context.Background()) },
 	} {
 		if _, err := call(); !errors.Is(err, modelexec.ErrInvalid) {
 			t.Fatalf("%s = %v; want ErrInvalid", name, err)
@@ -55,11 +55,11 @@ func TestExecuteRetryValidation(t *testing.T) {
 		t.Fatalf("Execute(nil) = %v", err)
 	}
 	//nolint:staticcheck // SA1012: nil context is the rejected input under test.
-	if _, err := it.Retry(nil); !errors.Is(err, modelexec.ErrInvalid) {
-		t.Fatalf("Retry(nil) = %v", err)
+	if _, err := it.RetryCommit(nil); !errors.Is(err, modelexec.ErrInvalid) {
+		t.Fatalf("RetryCommit(nil) = %v", err)
 	}
-	if res, err := it.Retry(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) || res.Stage != modelexec.StageInitial {
-		t.Fatalf("idle Retry() = %+v, %v", res, err)
+	if res, err := it.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) || res.Stage != modelexec.StageInitial {
+		t.Fatalf("idle RetryCommit() = %+v, %v", res, err)
 	}
 	if _, err := it.Execute(context.Background()); err != nil {
 		t.Fatalf("Execute() = %v", err)
@@ -67,8 +67,8 @@ func TestExecuteRetryValidation(t *testing.T) {
 	if res, err := it.Execute(context.Background()); !errors.Is(err, modelexec.ErrInteractionComplete) || res.Stage != modelexec.StageCompleted {
 		t.Fatalf("second Execute() = %+v, %v", res, err)
 	}
-	if _, err := it.Retry(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
-		t.Fatalf("terminal Retry() = %v", err)
+	if _, err := it.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+		t.Fatalf("terminal RetryCommit() = %v", err)
 	}
 	if inv.calls != 1 || f.backend.appends.Load() != 2 {
 		t.Fatalf("calls = %d, appends = %d", inv.calls, f.backend.appends.Load())
@@ -325,12 +325,12 @@ func TestRequestCommitUnknownPausesUntilRetry(t *testing.T) {
 		t.Fatal("paused Execute appended")
 	}
 	f.backend.setHook(nil)
-	res, err := it.Retry(context.Background())
+	res, err := it.RetryCommit(context.Background())
 	if err != nil || res.Stage != modelexec.StageCompleted || inv.calls != 1 {
-		t.Fatalf("Retry() = %+v, %v (calls %d)", res, err, inv.calls)
+		t.Fatalf("RetryCommit() = %+v, %v (calls %d)", res, err, inv.calls)
 	}
 	if res.RequestCommit.Proposal != paused.RequestCommit.Proposal || !res.RequestCommit.Accepted || res.RequestID != paused.RequestID {
-		t.Fatal("Retry did not resubmit the exact frozen proposal")
+		t.Fatal("RetryCommit did not resubmit the exact frozen proposal")
 	}
 	rebuilt, err := modelrequest.Reconstruct(f.snapshot(t), res.RequestID, commitLimits())
 	if err != nil || rebuilt.CID() != inv.req.CID() {
@@ -362,15 +362,15 @@ func TestRequestCommitReloadZeroInvocation(t *testing.T) {
 				t.Fatalf("Execute() = %v", err)
 			}
 			f.commitBehind(t)
-			res, err := it.Retry(context.Background())
+			res, err := it.RetryCommit(context.Background())
 			if !errors.Is(err, tc.want) || res.Stage != modelexec.StageRequestCommit || !res.RequestCommit.ReloadRequired || res.Invoked || inv.calls != 0 {
-				t.Fatalf("Retry() = %+v, %v", res, err)
+				t.Fatalf("RetryCommit() = %+v, %v", res, err)
 			}
 			if tc.want == session.ErrReloadRequired && !res.RequestCommit.Accepted {
 				t.Fatal("newer head not reported accepted")
 			}
-			if _, err := it.Retry(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
-				t.Fatalf("terminal Retry() = %v", err)
+			if _, err := it.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+				t.Fatalf("terminal RetryCommit() = %v", err)
 			}
 		})
 	}
@@ -507,9 +507,9 @@ func TestOutcomeCommitUnknownRetryKeepsSingleInvocation(t *testing.T) {
 		t.Fatalf("paused Execute() = %v", err)
 	}
 	f.backend.setHook(nil)
-	res, err := it.Retry(context.Background())
+	res, err := it.RetryCommit(context.Background())
 	if err != nil || res.Stage != modelexec.StageCompleted || inv.calls != 1 || res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || !res.OutcomeCommit.Accepted {
-		t.Fatalf("Retry() = %+v, %v (calls %d)", res, err, inv.calls)
+		t.Fatalf("RetryCommit() = %+v, %v (calls %d)", res, err, inv.calls)
 	}
 	if len(res.RequestedCalls) != 3 || res.UsageID == (session.UsageID{}) || res.UsageErr != nil {
 		t.Fatalf("provisional results not published: %+v", res)
@@ -555,12 +555,12 @@ func TestRetryRefusedBeforeAttempt(t *testing.T) {
 		other := make(chan error, 1)
 		go func() { _, err := f.gate.Retry(); other <- err }()
 		<-entered
-		res, err := it.Retry(context.Background())
+		res, err := it.RetryCommit(context.Background())
 		if !errors.Is(err, sessiongate.ErrBusy) || res.Stage != modelexec.StageOutcomeCommit || res.OutcomeCommit != paused.OutcomeCommit {
-			t.Fatalf("busy Retry() = %+v, %v", res, err)
+			t.Fatalf("busy RetryCommit() = %+v, %v", res, err)
 		}
 		if _, err := it.Execute(context.Background()); !errors.Is(err, sessiongate.ErrPendingCommit) {
-			t.Fatalf("Execute() after busy Retry = %v", err)
+			t.Fatalf("Execute() after busy RetryCommit = %v", err)
 		}
 		close(release)
 		if err := <-other; err != nil {
@@ -576,12 +576,12 @@ func TestRetryRefusedBeforeAttempt(t *testing.T) {
 		if err := f.loseLease(); err != nil {
 			t.Fatal(err)
 		}
-		res, err := it.Retry(context.Background())
+		res, err := it.RetryCommit(context.Background())
 		if !errors.Is(err, f.handle.Context().Err()) || res.Stage != modelexec.StageOutcomeCommit || res.OutcomeCommit != paused.OutcomeCommit || inv.calls != 1 {
-			t.Fatalf("Retry() = %+v, %v", res, err)
+			t.Fatalf("RetryCommit() = %+v, %v", res, err)
 		}
-		if _, err := it.Retry(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
-			t.Fatalf("terminal Retry() = %v", err)
+		if _, err := it.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrNoPendingCommit) {
+			t.Fatalf("terminal RetryCommit() = %v", err)
 		}
 	})
 }
@@ -597,9 +597,9 @@ func TestOutcomeCommitAcceptedNewerHead(t *testing.T) {
 		t.Fatalf("Execute() = %v", err)
 	}
 	f.commitBehind(t)
-	res, err := it.Retry(context.Background())
+	res, err := it.RetryCommit(context.Background())
 	if !errors.Is(err, session.ErrReloadRequired) || res.Stage != modelexec.StageOutcomeCommit || !res.OutcomeCommit.Accepted || !res.OutcomeCommit.ReloadRequired || inv.calls != 1 {
-		t.Fatalf("Retry() = %+v, %v", res, err)
+		t.Fatalf("RetryCommit() = %+v, %v", res, err)
 	}
 }
 

@@ -41,8 +41,8 @@ func TestOwnershipEndedRefusesWork(t *testing.T) {
 	// A run handle whose runtime lost ownership refuses control first.
 	run := &Run{rt: r, state: RunStatePaused, step: &runStep{done: make(chan struct{})}}
 	r.run, r.mode = run, modeRun
-	if err := run.Retry(); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Retry() = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RetryCommit() = %v", err)
 	}
 	if err := run.Cancel(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Cancel() = %v", err)

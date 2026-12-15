@@ -88,10 +88,10 @@ type RequestedCallDelta struct {
 // Observer observes nothing. Callbacks must not call back into the same
 // Interaction.
 type Observer struct {
-	// OnStage is optional. It is called on the Execute or Retry goroutine
+	// OnStage is optional. It is called on the Execute or RetryCommit goroutine
 	// whenever the Interaction enters StageRequestCommit, StageAdmission,
 	// StageInvoke, StageOutcomeCommit, StageCaptureFailed, or StageCompleted,
-	// including when Retry re-enters a commit stage before resubmitting.
+	// including when RetryCommit re-enters a commit stage before resubmitting.
 	OnStage func(Stage)
 	// OnProgress is optional. It is called on the goroutine that called emit,
 	// possibly an Invoker-owned one, with a validated Progress it owns. Calls

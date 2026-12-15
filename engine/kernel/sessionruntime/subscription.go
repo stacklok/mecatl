@@ -278,7 +278,7 @@ type RunStageEvent struct {
 	Stage RunStage
 }
 
-// RunPausedEvent reports a run paused on unknown acceptance; Run.Retry
+// RunPausedEvent reports a run paused on unknown acceptance; Run.RetryCommit
 // resumes it.
 type RunPausedEvent struct {
 	// Run is the run handle.

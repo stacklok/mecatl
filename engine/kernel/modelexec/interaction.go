@@ -30,7 +30,7 @@ const (
 	// Interaction can never re-enter invocation.
 	stateRunning
 	// statePaused retains an uncertain frozen batch in the gate and accepts
-	// only Retry.
+	// only RetryCommit.
 	statePaused
 	// stateDone is terminal.
 	stateDone
@@ -42,7 +42,7 @@ const (
 //
 // The Invoker is called at most once over the Interaction's lifetime, and
 // only after the request commitment was accepted without reload and final
-// admission was granted. Neither Execute nor Retry retries a commit
+// admission was granted. Neither Execute nor RetryCommit retries a commit
 // automatically.
 type Interaction struct {
 	gate    *sessiongate.Gate
@@ -85,7 +85,7 @@ func (it *Interaction) finish(err error) (Result, error) {
 	return it.result(), err
 }
 
-// pause retains the gate's uncertain frozen batch for an explicit Retry.
+// pause retains the gate's uncertain frozen batch for an explicit RetryCommit.
 func (it *Interaction) pause(err error) (Result, error) {
 	it.state = statePaused
 	return it.result(), err
@@ -98,7 +98,7 @@ func (it *Interaction) pause(err error) (Result, error) {
 // It returns sessiongate.ErrPendingCommit without work while paused and
 // ErrInteractionComplete once started. A request-commit error matching
 // session.ErrAcceptanceUnknown, or an outcome-commit one, pauses the
-// Interaction for Retry. An accepted commit that leaves the gate
+// Interaction for RetryCommit. An accepted commit that leaves the gate
 // reload-required returns session.ErrReloadRequired. An admission refusal or
 // Invoker error is returned as is, and the Invoker's Outcome is then ignored
 // and nothing is persisted for it. An uncapturable outcome returns
@@ -125,13 +125,13 @@ func (it *Interaction) Execute(opCtx context.Context) (Result, error) {
 	return it.afterRequestCommit(opCtx, res, err)
 }
 
-// Retry resubmits the gate's frozen batch once when paused and continues as
-// Execute would after that commit. It never re-authors a batch or re-invokes
+// RetryCommit resubmits the gate's frozen batch once when paused and continues
+// as Execute would after that commit. It never re-authors a batch or re-invokes
 // the Invoker. It returns sessiongate.ErrNoPendingCommit when not paused. A
 // retry refused with sessiongate.ErrBusy, or another uncertain outcome, stays
 // paused; other refusals are terminal. A nil or zero receiver or nil opCtx
 // returns ErrInvalid.
-func (it *Interaction) Retry(opCtx context.Context) (Result, error) {
+func (it *Interaction) RetryCommit(opCtx context.Context) (Result, error) {
 	if !it.valid() || opCtx == nil {
 		return Result{}, ErrInvalid
 	}
@@ -323,8 +323,8 @@ func (it *Interaction) commitOutcome(out Outcome, withUsage bool) (res session.C
 }
 
 // afterOutcomeCommit resolves an outcome-commit attempt. usage is the
-// Invoker's report for a capture failure, or nil on Retry, whose frozen batch
-// cannot fail before append.
+// Invoker's report for a capture failure, or nil on RetryCommit, whose frozen
+// batch cannot fail before append.
 func (it *Interaction) afterOutcomeCommit(res session.CommitResult, err error, usage *session.UsageReport) (Result, error) {
 	it.res.OutcomeCommit = res
 	switch {

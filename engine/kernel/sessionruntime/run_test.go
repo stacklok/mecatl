@@ -358,8 +358,8 @@ func TestRunDetachedWaitDuringInvoke(t *testing.T) {
 	if s.ActiveRun() == (session.RunID{}) {
 		t.Fatal("request not accepted before invocation")
 	}
-	if err := run.Retry(); !errors.Is(err, sessiongate.ErrBusy) {
-		t.Fatalf("Retry() = %v", err)
+	if err := run.RetryCommit(); !errors.Is(err, sessiongate.ErrBusy) {
+		t.Fatalf("RetryCommit() = %v", err)
 	}
 	if _, err := run.Wait(canceledContext()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Wait(canceled) = %v", err)
