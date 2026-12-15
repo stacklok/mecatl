@@ -215,6 +215,9 @@ test("the SDK pnpm pin moves in lockstep with the Slack bot and SDK CI pins", ()
   );
   expect(examplesRule?.matchFileNames).toContain("!sdk/typescript/examples/slack-bot/package.json");
   expect(examplesRule?.matchFileNames).toContain(
+    "!sdk/typescript/examples/slack-bot/pnpm-lock.yaml",
+  );
+  expect(examplesRule?.matchFileNames).toContain(
     "!sdk/typescript/examples/slack-bot/docker/bot.Dockerfile",
   );
 
