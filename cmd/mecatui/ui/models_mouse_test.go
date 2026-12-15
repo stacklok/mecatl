@@ -95,7 +95,7 @@ func TestModelsMouseUseMatchesKeysAndOffscreenSelection(t *testing.T) {
 					updated, c := m.Update(choose)
 					m, cmd = updated.(Model), c
 				}
-				if m.modal != nil || m.phase != phaseConnecting || cmd == nil || m.createModelSelection != (client.ModelSelection{ProviderID: "provider", ModelID: "model-00"}) {
+				if m.modal != nil || m.phase != phaseConnecting || cmd == nil {
 					t.Fatal("Use model and keyboard must act on selected offscreen model")
 				}
 				token := m.modelSwitchRequestToken
@@ -105,6 +105,9 @@ func TestModelsMouseUseMatchesKeysAndOffscreenSelection(t *testing.T) {
 					t.Fatal("duplicate model switch")
 				}
 				m = feedModelSwitchBusiness(t, m, cmd)
+				if m.createModelSelection != (client.ModelSelection{ProviderID: "provider", ModelID: "model-00"}) {
+					t.Fatal("Use model and keyboard must commit selected offscreen model")
+				}
 				conv := m.deps.Session.(*fakeConv)
 				if conv.carryoverCount != 1 {
 					t.Fatal("both input paths must issue exactly one carryover")
@@ -139,8 +142,12 @@ func TestModelsMouseRowsAndContinuationsRemainSelectOnly(t *testing.T) {
 		}
 	}
 	_ = m.View()
-	m, _ = clickFrameHit(m, modelsMouseControl(t, m, true), false)
-	if m.createModelSelection.ModelID != inventory[1].ID || m.modal != nil {
+	m, cmd := clickFrameHit(m, modelsMouseControl(t, m, true), false)
+	if m.modal != nil || cmd == nil {
+		t.Fatal("explicit action did not trigger model switch")
+	}
+	m = feedModelSwitchBusiness(t, m, cmd)
+	if m.createModelSelection.ModelID != inventory[1].ID {
 		t.Fatal("explicit action did not use clicked model")
 	}
 }
@@ -312,8 +319,12 @@ func TestModelsMouseCompactPreservesBrowsingAndDropsOptionalHelp(t *testing.T) {
 	if s.rowBudget == 0 || s.list.CursorID() != selected {
 		t.Fatal("compact restoration lost selection")
 	}
-	m, _ = clickFrameHit(m, modelsMouseControl(t, m, true), true)
-	if m.modal != nil || m.createModelSelection.ModelID != "model-20" {
+	m, cmd := clickFrameHit(m, modelsMouseControl(t, m, true), true)
+	if m.modal != nil || cmd == nil {
+		t.Fatal("restored primary did not trigger model switch")
+	}
+	m = feedModelSwitchBusiness(t, m, cmd)
+	if m.createModelSelection.ModelID != "model-20" {
 		t.Fatal("restored primary must apply the preserved selection")
 	}
 }
@@ -515,9 +526,6 @@ func TestModelsMouseUntrustedChromeGeometry(t *testing.T) {
 				t.Fatal("visible action did not act")
 			}
 			if primary {
-				if m.createModelSelection.ModelID != "model-00" {
-					t.Fatal("visible Use model selected wrong model")
-				}
 				token := m.modelSwitchRequestToken
 				updated, duplicate := m.Update(surfaceHitMsg{ID: hit.id})
 				m = updated.(Model)
@@ -525,6 +533,9 @@ func TestModelsMouseUntrustedChromeGeometry(t *testing.T) {
 					t.Fatal("action submitted twice")
 				}
 				m = feedModelSwitchBusiness(t, m, cmd)
+				if m.createModelSelection.ModelID != "model-00" {
+					t.Fatal("visible Use model selected wrong model")
+				}
 				if m.deps.Session.(*fakeConv).carryoverCount != 1 {
 					t.Fatal("visible Use model must select exactly once")
 				}

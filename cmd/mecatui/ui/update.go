@@ -771,18 +771,10 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// explicit /effort clear or a model-default reset.
 		sel := msg.sel
 		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
-			if m.caps.SessionModelReset {
-				sel.ReasoningEffort = msg.snapshot.ResolvedModel.OverrideReasoningEffort
-			} else if snapEffort := msg.snapshot.ResolvedModel.RequestedReasoningEffort; snapEffort != "" {
-				sel.ReasoningEffort = snapEffort
-			} else if !m.sessionSelectionAdopted && m.createModelSelection.ReasoningEffort == effortAuto {
-				sel.ReasoningEffort = effortAuto
-			}
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.snapshot.ResolvedModel, false)
 		}
 		m.resolvedEpoch++
-		m.modelCatalog.active = sel
-		m.createModelSelection = sel
-		m.pickedThisSession = sel
+		(&m).setActiveModelSelection(sel)
 		m.keepAdoptedModelAcrossSelectionClear()
 		m.sessionSelectionAdopted = false
 		if msg.resetModel || sel.IsZero() {
@@ -805,7 +797,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.phase = phaseIdle
 		if msg.fallback != nil && (client.IsAgentBoundRefusal(msg.err) || client.IsProviderChangeRefusal(msg.err)) {
 			m.statusMsg = ""
-			return msg.fallback(m)
+			return msg.fallback(m, client.IsAgentBoundRefusal(msg.err))
 		}
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
@@ -824,9 +816,25 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, tea.Batch(focusCmd, (&m).armLiveFeed()), true
 	case modelSwitchReadyMsg:
 		// The target's authoritative transcript is already complete and correlated.
-		// Only now may we discard the source projection or arm target interaction.
+		// Only now may we commit selection state, discard the source projection,
+		// or arm target interaction.
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, nil, true
+		}
+		// Adopt target capabilities before resolving preserved effort so
+		// preservedEffortForModelSwitch inspects the target server's contract
+		// while m.sessionSelectionAdopted and m.createModelSelection still hold
+		// the intact pre-switch source state.
+		m.caps = msg.ready.Capabilities
+		sel := msg.sel
+		if !msg.reset.model && sel.ReasoningEffort == "" {
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, msg.reset.agentBound)
+		}
+		(&m).setActiveModelSelection(sel)
+		m.sessionSelectionAdopted = false
+		m.liveSessionKeepsClearedPick = false
+		if msg.reset.model || sel.ProviderID == "" && sel.ModelID == "" {
+			m.pinWorkspaceToServerDefault()
 		}
 		m = m.resetSession()
 		m.conv = conversationFromTranscript(msg.transcript.Messages)
@@ -836,7 +844,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// The source close is deliberately scheduled only after the target
 		// projection and metadata are installed. Its best-effort result cannot
 		// roll back the target.
-		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID)), handled
 	case modelSwitchFailedMsg:
 		// The source was deliberately left bound and open. Restore only its live feed;
 		// no reset or rebind is permitted on this path, so its transcript and metadata

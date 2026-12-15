@@ -277,14 +277,13 @@ func TestModelsFilterNarrows(t *testing.T) {
 	if m.phase != phaseConnecting {
 		t.Fatalf("enter should drive phaseConnecting (seamless switch), phase = %v", m.phase)
 	}
+	// Running the armed cmd fires CreateSessionWithCarryover with the live session id
+	// as the source — the seamless switch's carryover seam — and commits the selection
+	// on modelSwitchReadyMsg.
+	m = feedModelSwitchBusiness(t, m, cmd)
 	if m.createModelSelection != want {
 		t.Errorf("createModelSelection = %+v, want the filtered+chosen %+v", m.createModelSelection, want)
 	}
-	// Running the armed cmd fires CreateSessionWithCarryover with the live session id
-	// as the source — the seamless switch's carryover seam.
-	// Run only create/carryover and persistence; spinner/focus lifecycle commands
-	// do not contribute to these assertions.
-	m = feedModelSwitchBusiness(t, m, cmd)
 	if got := conv(m).carryoverCalls(); got != 1 {
 		t.Errorf("CreateSessionWithCarryover calls = %d, want 1 (seamless carryover switch)", got)
 	}
@@ -328,12 +327,14 @@ func conv(m Model) *fakeConv {
 	return c
 }
 
-// feedModelSwitchBusiness executes the source-known model-switch batch: create or
-// carryover, then selection persistence. Each business leaf and every meaningful
-// reducer follow-up runs through feedCmd. It deliberately skips only lifecycle
-// waits: the spinner tick, outer textarea-focus blink, and a failed handoff's
-// focus/live-feed waits (focus and feed rearming already mutate the model
-// synchronously in that reducer).
+// feedModelSwitchBusiness executes the source-known model-switch batch:
+//   - carryover (commit-on-ready): Batch(carryover, spinner), where persistence
+//     runs inside modelSwitchReadyMsg's follow-up batch;
+//   - plain no-session create: Batch(create, save, spinner).
+//
+// Either may be wrapped in an outer Batch(business, focus) when dispatched from
+// the /models modal. It deliberately skips only lifecycle waits: the spinner
+// tick, outer textarea-focus blink, and a failed handoff's focus/live-feed waits.
 func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	batchMsg := runCmd(cmd)
@@ -342,18 +343,15 @@ func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 		t.Fatalf("model switch command = %T, want business batch or outer Batch(business, focus)", batchMsg)
 	}
 	business := batch
-	if len(batch) == 2 {
-		businessMsg := runCmd(batch[0])
-		business, ok = businessMsg.(tea.BatchMsg)
-		if !ok {
-			t.Fatalf("outer model switch business command = %T, want Batch(create, save, spinner)", businessMsg)
-		}
+	msg := runCmd(batch[0])
+	if inner, isBatch := msg.(tea.BatchMsg); isBatch {
+		business = inner
+		msg = runCmd(business[0])
 	}
-	if len(business) != 3 {
-		t.Fatalf("model switch business command has %d leaves, want create/save/spinner batch", len(business))
+	if len(business) != 2 && len(business) != 3 {
+		t.Fatalf("model switch business command has %d leaves, want 2 (carryover/spinner) or 3 (create/save/spinner)", len(business))
 	}
 
-	msg := runCmd(business[0])
 	switch msg.(type) {
 	case modelSwitchReadyMsg, client.SessionReadyMsg:
 		mm, followup := m.Update(msg)
@@ -375,7 +373,10 @@ func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 	default:
 		t.Fatalf("model switch business command returned unsupported message %T", msg)
 	}
-	return feedCmd(t, m, business[1])
+	if len(business) == 3 {
+		return feedCmd(t, m, business[1])
+	}
+	return m
 }
 
 func TestFeedModelSwitchBusinessHandlesPlainCreateFailure(t *testing.T) {
@@ -1080,10 +1081,10 @@ func TestModelsSaveFailureFailSoft(t *testing.T) {
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = mm.(Model)
 	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
+	m = feedModelSwitchBusiness(t, m, cmd) // runs carryover + failing Save, skips spinner/focus lifecycle
 	if m.createModelSelection != want {
 		t.Fatalf("active should hold for the run despite the save failure, got %+v", m.createModelSelection)
 	}
-	m = feedModelSwitchBusiness(t, m, cmd) // runs carryover + failing Save, skips spinner/focus lifecycle
 	if !strings.Contains(stripANSIstr(m.statusMsg), "could not persist") {
 		t.Errorf("a persist failure should surface as a notice, got %q", stripANSIstr(m.statusMsg))
 	}
@@ -1655,11 +1656,14 @@ func TestModelsPickerCustomProviderStatusRendersAlongsideFloor(t *testing.T) {
 			m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // move past Server default
 			mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 			m = mm.(Model)
-			if !handled || m.createModelSelection != wantSelection || m.phase != phaseConnecting || m.modal != nil {
-				t.Fatalf("Enter selection = %+v, phase=%v modal=%T handled=%v; want %+v, connecting, closed, handled",
-					m.createModelSelection, m.phase, m.modal, handled, wantSelection)
+			if !handled || m.phase != phaseConnecting || m.modal != nil {
+				t.Fatalf("Enter phase=%v modal=%T handled=%v; want connecting, closed, handled",
+					m.phase, m.modal, handled)
 			}
 			m = feedModelSwitchBusiness(t, m, cmd)
+			if m.createModelSelection != wantSelection {
+				t.Fatalf("committed selection = %+v, want %+v", m.createModelSelection, wantSelection)
+			}
 			if conv(m).createdSel != wantSelection || conv(m).carryoverCalls() != 1 {
 				t.Fatalf("restart request = selection %+v, carryover calls %d; want %+v, 1",
 					conv(m).createdSel, conv(m).carryoverCalls(), wantSelection)
