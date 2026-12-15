@@ -3,6 +3,7 @@ package sessionruntime_test
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,8 +16,9 @@ func TestProvisionalResponseClone(t *testing.T) {
 	if got := (sessionruntime.ProvisionalResponse{}).Clone(); !reflect.DeepEqual(got, sessionruntime.ProvisionalResponse{}) {
 		t.Fatalf("zero Clone() = %+v", got)
 	}
+	run := new(sessionruntime.Run)
 	orig := sessionruntime.ProvisionalResponse{
-		LaunchID: 7,
+		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
 			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
@@ -25,7 +27,7 @@ func TestProvisionalResponseClone(t *testing.T) {
 		Truncated: true,
 	}
 	want := sessionruntime.ProvisionalResponse{
-		LaunchID: 7,
+		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
 			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
@@ -116,39 +118,48 @@ func sameProgress(a, b modelexec.Progress) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-func TestProvisionalTruncationKeepsRunAndProgress(t *testing.T) {
+func TestProvisionalTruncationStopsContentAndCallForwarding(t *testing.T) {
 	sc := newScripted()
 	p := newPrepared(t, sc, nil)
 	_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
 	run := startRun(t, p.rt, userRun("hello"))
-	updates := []modelexec.Progress{
-		{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: "a"}},
-		// A kind conflict on the existing item truncates the cache.
+	u0 := modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: "a"}}
+	uUsage := modelexec.Progress{UsageSnapshot: usageReport()}
+	for _, u := range []modelexec.Progress{
+		u0,
+		// A kind conflict on the existing item truncates the cache and stops
+		// forwarding content and call deltas.
 		{ContentDelta: &modelexec.ContentDelta{PartIndex: 1, Kind: session.ResponseContentReasoning, Text: "b"}},
 		{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: "c"}},
-		{UsageSnapshot: usageReport()},
-	}
-	for _, u := range updates {
+		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 2, Name: "read", Arguments: []byte(`{}`)}},
+		uUsage,
+	} {
 		sc.emit(t, u)
 	}
-	// Live delivery continues past truncation.
 	evs := requireEvents(t, sub, stage(sessionruntime.RunStageRequestCommit), committed, stage(sessionruntime.RunStageAdmission),
-		stage(sessionruntime.RunStageInvoke), progress, progress, progress, progress)
-	for i, u := range updates {
-		if got := evs[4+i].ModelProgress.Progress; !sameProgress(got, u) {
-			t.Fatalf("progress %d = %+v, want %+v", i, got, u)
-		}
+		stage(sessionruntime.RunStageInvoke), progress, truncated, progress)
+	if got := evs[4].ModelProgress.Progress; !sameProgress(got, u0) {
+		t.Fatalf("first progress = %+v, want %+v", got, u0)
 	}
-	st, _ := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
+	st, late := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
 	prov := st.Provisional
-	if prov == nil || !prov.Truncated || provisionalText(prov) != "a" || prov.Usage == nil || !prov.Usage.Equal(*usageReport()) {
+	if prov == nil || prov.Run != run || !prov.Truncated || provisionalText(prov) != "a" || prov.Usage == nil || !prov.Usage.Equal(*usageReport()) {
 		t.Fatalf("Provisional = %+v", prov)
 	}
+	if tr := evs[5].ProvisionalTruncated; tr.Run != run || tr.RunID != prov.RunID || tr.RequestID != prov.RequestID {
+		t.Fatalf("ProvisionalTruncated = %+v", tr)
+	}
+	if got := evs[6].ModelProgress.Progress; !sameProgress(got, uUsage) {
+		t.Fatalf("usage progress = %+v, want %+v", got, uUsage)
+	}
+	requireNoEvent(t, sub)
+	requireNoEvent(t, late)
 	sc.finish(t, modelexec.Outcome{Response: textResponse("ac")}, nil)
 	if res, err := run.Wait(context.Background()); err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
-	requireEvents(t, sub, stage(sessionruntime.RunStageOutcomeCommit), committed, stage(sessionruntime.RunStageCloseout), committed, ended)
+	requireEvents(t, sub, runResolved...)
+	requireEvents(t, late, runResolved...)
 }
 
 func TestProvisionalPayloadLimitsTruncateBelowCommitLimits(t *testing.T) {
@@ -165,9 +176,11 @@ func TestProvisionalPayloadLimitsTruncateBelowCommitLimits(t *testing.T) {
 	part := func(i int) modelexec.Progress {
 		return modelexec.Progress{ContentDelta: &modelexec.ContentDelta{PartIndex: i, Kind: session.ResponseContentOutput, Text: strings.Repeat(string(rune('a'+i)), partBytes)}}
 	}
+	_, live := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
 	run := startRun(t, p.rt, userRun("hello"))
-	// Eleven valid parts sum past PayloadLimits.MaxBytes; the eleventh is
-	// refused by the cache, not the stream.
+	// Eleven valid parts sum past PayloadLimits.MaxBytes; the eleventh
+	// truncates the cache, emits EventProvisionalTruncated, and suppresses
+	// further content/call deltas so live and late subscribers match.
 	n := payloadMax/partBytes + 1
 	var kept strings.Builder
 	for i := range n {
@@ -176,20 +189,41 @@ func TestProvisionalPayloadLimitsTruncateBelowCommitLimits(t *testing.T) {
 			kept.WriteString(part(i).ContentDelta.Text)
 		}
 	}
+	wantLive := append(slices.Clone(runStart), make([]want, n-1)...)
+	for i := range n - 1 {
+		wantLive[len(runStart)+i] = progress
+	}
+	wantLive = append(wantLive, truncated)
+	liveEvs := requireEvents(t, live, wantLive...)
+	var liveText strings.Builder
+	for i := range n - 1 {
+		liveText.WriteString(liveEvs[len(runStart)+i].ModelProgress.Progress.ContentDelta.Text)
+	}
+	if liveText.String() != kept.String() {
+		t.Fatalf("live prefix = %q, want %q", liveText.String(), kept.String())
+	}
 	st, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
-	if st.Provisional == nil || !st.Provisional.Truncated || provisionalText(st.Provisional) != kept.String() {
+	if st.Provisional == nil || st.Provisional.Run != run || !st.Provisional.Truncated || provisionalText(st.Provisional) != kept.String() {
 		t.Fatalf("Provisional = %+v", st.Provisional)
 	}
-	// Live delivery continues past truncation.
+	// Further content deltas are suppressed (no gap after truncation), while
+	// UsageSnapshot continues forwarding to both subscribers.
 	sc.emit(t, part(n))
-	if got := requireEvents(t, sub, progress)[0].ModelProgress.Progress; !sameProgress(got, part(n)) {
-		t.Fatalf("progress = %+v, want %+v", got, part(n))
+	requireNoEvent(t, live)
+	requireNoEvent(t, sub)
+	u := modelexec.Progress{UsageSnapshot: usageReport()}
+	sc.emit(t, u)
+	for _, s := range []*sessionruntime.Subscription{live, sub} {
+		if got := requireEvents(t, s, progress)[0].ModelProgress.Progress; !sameProgress(got, u) {
+			t.Fatalf("usage progress = %+v, want %+v", got, u)
+		}
 	}
 	sc.finish(t, modelexec.Outcome{Response: textResponse("done")}, nil)
 	res, err := run.Wait(context.Background())
 	if err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
+	requireEvents(t, live, runResolved...)
 	requireEvents(t, sub, runResolved...)
 	requireResponse(t, p.loaded(t, p.sid), res.RequestID, *textResponse("done"))
 }

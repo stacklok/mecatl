@@ -232,18 +232,27 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 			if before.Truncated {
 				t.Fatalf("fitting updates truncated: %+v", before)
 			}
-			b.apply(tc.overrun)
+			if got := b.apply(tc.overrun); got != progressTruncated {
+				t.Fatalf("overrun apply() = %v, want progressTruncated", got)
+			}
 			after := b.snapshot()
 			if !after.Truncated {
 				t.Fatal("overrun did not truncate")
 			}
 			after.Truncated = false
 			requireSameProvisional(t, after, before)
-			// Truncation stops growth, even for updates that would fit, but
-			// usage replacement continues.
-			b.apply(output(0, 0, "z"))
-			b.apply(call(9, "", "", "z"))
-			b.apply(modelexec.Progress{UsageSnapshot: usage(5)})
+			// Truncation stops growth and suppresses further content/call
+			// forwarding, even for updates that would fit, while usage
+			// replacement and forwarding continue.
+			if got := b.apply(output(0, 0, "z")); got != progressDrop {
+				t.Fatalf("post-truncation content apply() = %v, want progressDrop", got)
+			}
+			if got := b.apply(call(9, "", "", "z")); got != progressDrop {
+				t.Fatalf("post-truncation call apply() = %v, want progressDrop", got)
+			}
+			if got := b.apply(modelexec.Progress{UsageSnapshot: usage(5)}); got != progressForward {
+				t.Fatalf("post-truncation usage apply() = %v, want progressForward", got)
+			}
 			final := b.snapshot()
 			if !final.Truncated || final.Usage == nil || *final.Usage.Buckets[0].Counters.Input != 5 {
 				t.Fatalf("after truncation = %+v", final)

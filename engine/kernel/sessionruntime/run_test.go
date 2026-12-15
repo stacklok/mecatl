@@ -95,10 +95,10 @@ func TestRunHappyPath(t *testing.T) {
 			if st := run.Status(); st.Err != nil || st.Result.RunID != res.RunID || st.Result.Stage != sessionruntime.RunStageCompleted {
 				t.Fatalf("Status() = %+v", st)
 			}
-			// The Session is idle for another run with a distinct launch.
+			// The Session is idle for another run with a distinct handle.
 			next := startRun(t, p.rt, userRun("again"))
-			if next.LaunchID() == run.LaunchID() {
-				t.Fatal("LaunchID reused")
+			if next == run {
+				t.Fatal("Run handle reused")
 			}
 			if _, err := next.Wait(context.Background()); err != nil || inv.calls.Load() != 2 {
 				t.Fatalf("second run = %v", err)
@@ -242,7 +242,7 @@ func TestRunRequestCommitUnknownPausesUntilRetry(t *testing.T) {
 		}
 	}
 	if st := run.Status(); st.State != sessionruntime.RunStatePaused || !errors.Is(st.Err, session.ErrAcceptanceUnknown) ||
-		st.Result.RequestCommit != paused.RequestCommit || st.LaunchID != run.LaunchID() {
+		st.Result.RequestCommit != paused.RequestCommit {
 		t.Fatalf("Status() = %+v", st)
 	}
 	if active, ok := p.rt.ActiveRun(); !ok || active != run {
@@ -1048,7 +1048,7 @@ func TestStartRunDoesNotWaitForStorage(t *testing.T) {
 	}
 	b.await(t)
 	if st := run.Status(); st.State != sessionruntime.RunStateRunning || st.Result.Stage != sessionruntime.RunStageRequestCommit ||
-		st.Result.RunID != (session.RunID{}) || st.LaunchID != run.LaunchID() {
+		st.Result.RunID != (session.RunID{}) {
 		t.Fatalf("Status() during request commit = %+v", st)
 	}
 	if active, ok := p.rt.ActiveRun(); !ok || active != run {
@@ -1103,7 +1103,7 @@ func TestRunPublishesCausalEvents(t *testing.T) {
 
 	// A subscriber attaching mid-invoke receives the coalesced tip cache.
 	mid, late, err := p.rt.Subscribe(sessionruntime.SubscribeOptions{})
-	if err != nil || mid.ActiveRun != run || mid.Provisional == nil || mid.Provisional.LaunchID != run.LaunchID() ||
+	if err != nil || mid.ActiveRun != run || mid.Provisional == nil || mid.Provisional.Run != run ||
 		len(mid.Provisional.Items) != 1 || mid.Provisional.Items[0].Content.Parts[0].Text != "hello" {
 		t.Fatalf("mid-invoke Subscribe() = %+v, %v", mid.Provisional, err)
 	}
@@ -1113,12 +1113,12 @@ func TestRunPublishesCausalEvents(t *testing.T) {
 		kind  sessionruntime.EventKind
 		stage sessionruntime.RunStage
 	}
+	// Both unread deltas for part 0 coalesce into one EventModelProgress.
 	want := []step{
 		{sessionruntime.EventRunStage, sessionruntime.RunStageRequestCommit},
 		{kind: sessionruntime.EventCommitted},
 		{sessionruntime.EventRunStage, sessionruntime.RunStageAdmission},
 		{sessionruntime.EventRunStage, sessionruntime.RunStageInvoke},
-		{kind: sessionruntime.EventModelProgress},
 		{kind: sessionruntime.EventModelProgress},
 		{sessionruntime.EventRunStage, sessionruntime.RunStageOutcomeCommit},
 		{kind: sessionruntime.EventCommitted},
@@ -1131,7 +1131,7 @@ func TestRunPublishesCausalEvents(t *testing.T) {
 	head := state.Snapshot.Head()
 	var res sessionruntime.RunResult
 	for i, w := range want {
-		if i == 6 {
+		if i == 5 {
 			b.open()
 			res, err = run.Wait(context.Background())
 			requireCompleted(t, p, inv, res, err)
@@ -1143,20 +1143,22 @@ func TestRunPublishesCausalEvents(t *testing.T) {
 		switch ev.Kind {
 		case sessionruntime.EventCommitted:
 			c := ev.Committed
-			if c.PrevHead != head || c.Source != sessionruntime.CommitSourceRun || c.LaunchID != run.LaunchID() {
+			if c.PrevHead != head || c.Source != sessionruntime.CommitSourceRun || c.Run != run {
 				t.Fatalf("event %d = %+v; want chained from %v", i, c, head)
 			}
 			head = c.Snapshot.Head()
 		case sessionruntime.EventRunStage:
-			if ev.RunStage.LaunchID != run.LaunchID() || (i > 1) != (ev.RunStage.RequestID == mid.Provisional.RequestID) {
+			if ev.RunStage.Run != run || (i > 1) != (ev.RunStage.RequestID == mid.Provisional.RequestID) {
 				t.Fatalf("event %d = %+v", i, ev.RunStage)
 			}
 		case sessionruntime.EventModelProgress:
-			if ev.ModelProgress.RequestID != mid.Provisional.RequestID || ev.ModelProgress.RunID != mid.Provisional.RunID {
-				t.Fatalf("event %d = %+v", i, ev.ModelProgress)
+			mp := ev.ModelProgress
+			if mp.Run != run || mp.RequestID != mid.Provisional.RequestID || mp.RunID != mid.Provisional.RunID ||
+				mp.Progress.ContentDelta == nil || mp.Progress.ContentDelta.Text != "hello" {
+				t.Fatalf("event %d = %+v", i, mp)
 			}
 		case sessionruntime.EventRunEnded:
-			if ev.RunEnded.RunID != res.RunID || ev.RunEnded.Err != nil || ev.RunEnded.Result.EndReason != session.RunEndedCompleted {
+			if ev.RunEnded.Run != run || ev.RunEnded.RunID != res.RunID || ev.RunEnded.Err != nil || ev.RunEnded.Result.EndReason != session.RunEndedCompleted {
 				t.Fatalf("event %d = %+v", i, ev.RunEnded)
 			}
 		}

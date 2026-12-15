@@ -658,8 +658,8 @@ func third[T, U any](_ T, _ U, err error) error { return err }
 
 func TestNilAndZeroRunsAreSafe(t *testing.T) {
 	for _, run := range []*sessionruntime.Run{nil, {}} {
-		if st := run.Status(); run.LaunchID() != 0 || st.LaunchID != 0 || st.Err != nil || st.Result.Stage != sessionruntime.RunStageInitial {
-			t.Fatal("unconstructed run has identity or status")
+		if st := run.Status(); st.Err != nil || st.Result.Stage != sessionruntime.RunStageInitial {
+			t.Fatal("unconstructed run has non-zero status")
 		}
 		for name, err := range map[string]error{
 			"Wait":   second(run.Wait(context.Background())),

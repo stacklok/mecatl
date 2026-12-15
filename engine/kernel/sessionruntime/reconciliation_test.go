@@ -158,10 +158,10 @@ func TestReloadPreservesUnobservedOutcomesUntilSuccess(t *testing.T) {
 		}
 		requireStale(t, run)
 		requireRunDone(t, p.rt, run)
-		// LaunchIDs never reset on Reload.
+		// Each launch after Reload gets a distinct *Run handle.
 		next := startRun(t, p.rt, userRun("fresh"))
-		if next.LaunchID() == run.LaunchID() {
-			t.Fatal("LaunchID reused after Reload")
+		if next == run {
+			t.Fatal("Run handle reused after Reload")
 		}
 		if _, err := next.Wait(context.Background()); err != nil {
 			t.Fatalf("next run = %v", err)

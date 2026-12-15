@@ -21,20 +21,22 @@ import (
 // calls keyed by item index) follows modelexec.Progress coordinates and needs
 // provider usage experience; revisit with real streaming adapters.
 type ProvisionalResponse struct {
-	// LaunchID is the run launch that streamed this response.
-	LaunchID LaunchID
+	// Run is the run handle that streamed this response.
+	Run *Run
 	// RunID is the accepted run of the request.
 	RunID session.RunID
 	// RequestID is the accepted ModelRequest being answered.
 	RequestID session.ModelRequestID
 	// Items are coalesced items in ascending ItemIndex order; nil when none.
 	Items []ProvisionalItem
-	// Usage is the latest cumulative provisional usage snapshot, or nil.
+	// Usage is the latest complete provisional usage snapshot for this single
+	// request (not the whole session), or nil.
 	Usage *session.UsageReport
 	// Truncated reports that cumulative Config.Session.Policy.PayloadLimits
 	// overflowed or that a delta conflicted with an item's branch or content
-	// kind. Items then stop growing and are incomplete; reconcile to the
-	// committed ModelResponse. Usage replacement continues.
+	// kind. Items then freeze and further content/call EventModelProgress
+	// updates are suppressed; reconcile to the committed ModelResponse. Usage
+	// replacement and forwarding continue.
 	Truncated bool
 }
 
@@ -115,7 +117,7 @@ type ProvisionalCall struct {
 // leaves the items unchanged and only sets truncated. Appends are amortized
 // O(1) in delta size; index lookups are O(log n) binary searches.
 type provisionalBuilder struct {
-	launchID  LaunchID
+	run       *Run
 	requestID session.ModelRequestID
 	limits    codec.Limits
 
@@ -155,18 +157,41 @@ func compareItem(it *provisionalItem, index int) int { return cmp.Compare(it.ind
 
 func comparePart(p *provisionalPart, index int) int { return cmp.Compare(p.index, index) }
 
-// apply folds one validated Progress update into the cache.
-func (b *provisionalBuilder) apply(p modelexec.Progress) {
+// progressAction describes how SessionRuntime should publish a Progress update
+// after folding it into the provisional tip cache.
+type progressAction int
+
+const (
+	// progressForward publishes the update as EventModelProgress.
+	progressForward progressAction = iota
+	// progressTruncated reports the false->true truncation transition; the
+	// runtime publishes one EventProvisionalTruncated and drops the update.
+	progressTruncated
+	// progressDrop suppresses a content or call delta after truncation.
+	progressDrop
+)
+
+// apply folds one validated Progress update into the cache and returns the
+// publication action for subscribers.
+func (b *provisionalBuilder) apply(p modelexec.Progress) progressAction {
 	switch {
 	case p.UsageSnapshot != nil:
 		u := p.UsageSnapshot.Clone()
 		b.usage = &u
+		return progressForward
 	case b.truncated:
+		return progressDrop
 	case p.ContentDelta != nil:
 		b.applyContent(*p.ContentDelta)
 	case p.CallDelta != nil:
 		b.applyCall(*p.CallDelta)
+	default:
+		return progressDrop
 	}
+	if b.truncated {
+		return progressTruncated
+	}
+	return progressForward
 }
 
 // applyContent appends d's text to its part, creating the item and part as
@@ -285,7 +310,7 @@ func (b *provisionalBuilder) applyCall(d modelexec.RequestedCallDelta) {
 
 // snapshot returns a freshly allocated, fully detached copy of the cache.
 func (b *provisionalBuilder) snapshot() *ProvisionalResponse {
-	out := &ProvisionalResponse{LaunchID: b.launchID, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
+	out := &ProvisionalResponse{Run: b.run, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
 	if len(b.items) > 0 {
 		out.Items = make([]ProvisionalItem, len(b.items))
 		for i, it := range b.items {

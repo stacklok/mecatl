@@ -197,13 +197,6 @@ func (r RunResult) clone() RunResult {
 	return r
 }
 
-// LaunchID identifies one run launch within one live SessionRuntime, for
-// equality and event correlation before a session.RunID is accepted. It is
-// nonzero when valid, never persisted, carries no ordering contract, and is
-// not reset by Reload; another runtime instance for the same Session
-// allocates independently.
-type LaunchID uint64
-
 // RunState is the closed in-memory lifecycle of a Run.
 type RunState int
 
@@ -234,8 +227,6 @@ func (s RunState) String() string {
 type RunStatus struct {
 	// State is the run's lifecycle state.
 	State RunState
-	// LaunchID is the run's launch identity.
-	LaunchID LaunchID
 	// Result is detached. While running it is the latest settled result (zero
 	// before any) updated with the live Stage and, once accepted, RunID and
 	// RequestID; while paused or done it is that step's result.
@@ -246,22 +237,22 @@ type RunStatus struct {
 	Err error
 }
 
-// Run is a handle to one run launched by SessionRuntime.StartRun. It is safe
-// for concurrent use and only ever controls its own launch. A nil or zero Run
-// returns zero values from accessors and resourcegroup.ErrInvalid from
-// error-returning methods.
+// Run is a handle to one run launched by SessionRuntime.StartRun. Pointer
+// identity correlates a launch across events and ProvisionalResponse, including
+// before a session.RunID is accepted. It is safe for concurrent use and only
+// ever controls its own launch. A nil or zero Run returns zero values from
+// accessors and resourcegroup.ErrInvalid from error-returning methods.
 //
 // The run's sticky operation context derives from group ownership, survives
 // Retry, and ends on Cancel, Shutdown, or run exit. Fields marked as driver
 // state are touched only by the driver; successive driver goroutines are
 // ordered through SessionRuntime.mu, which guards the remaining fields.
 type Run struct {
-	rt       *SessionRuntime
-	launchID LaunchID
-	ctx      context.Context
-	cancel   context.CancelFunc
-	input    RunInput
-	it       *modelexec.Interaction
+	rt     *SessionRuntime
+	ctx    context.Context
+	cancel context.CancelFunc
+	input  RunInput
+	it     *modelexec.Interaction
 
 	// state, step, and settled are guarded by rt.mu. step is the current or
 	// last driver step; settled is the last step that finished, or nil.
@@ -295,14 +286,6 @@ type runStep struct {
 // valid reports whether run came from StartRun.
 func (run *Run) valid() bool { return run != nil && run.rt != nil }
 
-// LaunchID returns the run's launch identity, or zero for a nil or zero Run.
-func (run *Run) LaunchID() LaunchID {
-	if run == nil {
-		return 0
-	}
-	return run.launchID
-}
-
 // Status returns a detached snapshot of the run without blocking on its work.
 func (run *Run) Status() RunStatus {
 	if !run.valid() {
@@ -311,7 +294,7 @@ func (run *Run) Status() RunStatus {
 	r := run.rt
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := RunStatus{State: run.state, LaunchID: run.launchID}
+	st := RunStatus{State: run.state}
 	if run.state != RunStateRunning {
 		st.Result, st.Err = run.step.res.clone(), run.step.err
 		return st
@@ -521,8 +504,6 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 	if err := r.claimLocked(); err != nil {
 		return nil, err
 	}
-	r.nextLaunchID++
-	run.launchID = LaunchID(r.nextLaunchID)
 	run.ctx, run.cancel = context.WithCancel(r.handle.Context())
 	r.mode, r.run = modeRun, run
 	r.unobservedCommit = nil
@@ -562,13 +543,15 @@ func (r *SessionRuntime) enterRunStage(run *Run, stage RunStage) {
 	defer r.mu.Unlock()
 	run.liveStage = stage
 	r.publishLocked(Event{Kind: EventRunStage, RunStage: &RunStageEvent{
-		LaunchID: run.launchID, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Stage: stage,
+		Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Stage: stage,
 	}}, pruneNone, session.ModelRequestID{})
 }
 
 // onRunProgress is the Interaction's OnProgress, called with a detached,
 // validated update while Invoke is active. It folds p into the provisional
-// cache and publishes it; it never blocks on subscribers.
+// cache and publishes either EventModelProgress or one
+// EventProvisionalTruncated on truncation; content/call deltas after truncation
+// are suppressed while UsageSnapshot continues. It never blocks on subscribers.
 func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -577,14 +560,21 @@ func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 	}
 	if r.provisional == nil {
 		r.provisional = &provisionalBuilder{
-			launchID: run.launchID, requestID: run.acceptedRequestID,
+			run: run, requestID: run.acceptedRequestID,
 			limits: r.cfg.Session.Policy.PayloadLimits,
 		}
 	}
-	r.provisional.apply(p)
-	r.publishProgressLocked(Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{
-		LaunchID: run.launchID, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Progress: p,
-	}}, r.provisional)
+	switch r.provisional.apply(p) {
+	case progressForward:
+		r.publishProgressLocked(Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{
+			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Progress: p,
+		}})
+	case progressTruncated:
+		r.publishLocked(Event{Kind: EventProvisionalTruncated, ProvisionalTruncated: &ProvisionalTruncatedEvent{
+			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID,
+		}}, pruneNone, session.ModelRequestID{})
+	case progressDrop:
+	}
 }
 
 // discardIfUnpersisted clears the provisional cache and publishes
@@ -608,7 +598,7 @@ func (r *SessionRuntime) discardIfUnpersisted(run *Run, m modelexec.Result, err 
 	}
 	r.provisional = nil
 	r.publishLocked(Event{Kind: EventProvisionalDiscarded, ProvisionalDiscarded: &ProvisionalDiscardedEvent{
-		LaunchID: run.launchID, RunID: prov.requestID.RunID(), RequestID: prov.requestID,
+		Run: run, RunID: prov.requestID.RunID(), RequestID: prov.requestID,
 	}}, pruneRequest, prov.requestID)
 }
 
@@ -622,7 +612,8 @@ func (r *SessionRuntime) startStepLocked(run *Run, retry bool) {
 // driveStep runs one driver step and publishes its outcome: an uncertain
 // commit leaves the run paused in modeRun (EventRunPaused); anything else ends
 // the run, clears any unresolved provisional cache without claiming
-// non-persistence, returns to idle, and publishes EventRunEnded.
+// non-persistence, releases driver-only payloads, returns to idle, and
+// publishes EventRunEnded.
 func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	paused, err := r.drive(run, retry)
 	res := run.res.clone()
@@ -632,18 +623,16 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	run.settled, run.liveStage = st, res.Stage
 	if paused {
 		run.state = RunStatePaused
-		if r.provisional != nil && res.Stage == RunStageOutcomeCommit {
-			r.flushSheddingLocked(r.provisional)
-		}
 		r.publishLocked(Event{Kind: EventRunPaused, RunPaused: &RunPausedEvent{
-			LaunchID: run.launchID, RunID: run.acceptedRequestID.RunID(), Stage: res.Stage, Result: res, Err: err,
+			Run: run, RunID: run.acceptedRequestID.RunID(), Stage: res.Stage, Result: res, Err: err,
 		}}, pruneNone, session.ModelRequestID{})
 	} else {
 		run.state = RunStateDone
+		run.input, run.it, run.pendingUsage = RunInput{}, nil, nil
 		run.cancel()
 		r.mode, r.run, r.provisional = modeIdle, nil, nil
 		r.publishLocked(Event{Kind: EventRunEnded, RunEnded: &RunEndedEvent{
-			LaunchID: run.launchID, RunID: run.acceptedRequestID.RunID(), Result: res, Err: err,
+			Run: run, RunID: run.acceptedRequestID.RunID(), Result: res, Err: err,
 		}}, pruneAll, session.ModelRequestID{})
 	}
 	close(st.done)

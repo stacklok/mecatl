@@ -5,7 +5,6 @@
     method func (*Authoring).ReplaceUsage(id session.UsageID, report session.UsageReport) error
     method func (*Authoring).ReplaceUserInstructions(v session.UserInstructions) error
     method func (*Run).Cancel() error
-    method func (*Run).LaunchID() LaunchID
     method func (*Run).Retry() error
     method func (*Run).Status() RunStatus
     method func (*Run).Wait(ctx context.Context) (RunResult, error)
@@ -33,8 +32,8 @@ const CommitSourceOutOfBand CommitSource = 0
 const CommitSourceRun CommitSource = 1
 const EventCommitted EventKind = 0
 const EventModelProgress EventKind = 2
-const EventProgressDropped EventKind = 3
 const EventProvisionalDiscarded EventKind = 4
+const EventProvisionalTruncated EventKind = 3
 const EventReloaded EventKind = 1
 const EventRunEnded EventKind = 7
 const EventRunPaused EventKind = 6
@@ -54,31 +53,30 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
 type Authoring struct{}
 type CommitSource int
-type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; LaunchID LaunchID; ReloadRequired bool}
+type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
 type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; Invoker modelexec.Invoker}
-type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProgressDropped *ProgressDroppedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent}
+type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent}
 type EventKind int
-type LaunchID uint64
-type ModelProgressEvent struct{LaunchID LaunchID; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
-type ProgressDroppedEvent struct{LaunchID LaunchID; RunID session.RunID; RequestID session.ModelRequestID; Count uint64; Provisional *ProvisionalResponse}
+type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
 type ProvisionalCall struct{ProviderCallID string; Name string; Arguments []byte}
 type ProvisionalContent struct{Kind session.ResponseContentKind; Parts []ProvisionalTextPart}
-type ProvisionalDiscardedEvent struct{LaunchID LaunchID; RunID session.RunID; RequestID session.ModelRequestID}
+type ProvisionalDiscardedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
 type ProvisionalItem struct{ItemIndex int; Content *ProvisionalContent; Call *ProvisionalCall}
-type ProvisionalResponse struct{LaunchID LaunchID; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Truncated bool}
+type ProvisionalResponse struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Truncated bool}
 type ProvisionalTextPart struct{PartIndex int; Text string}
+type ProvisionalTruncatedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
 type ReloadedEvent struct{Snapshot session.Snapshot}
 type Run struct{}
-type RunEndedEvent struct{LaunchID LaunchID; RunID session.RunID; Result RunResult; Err error}
+type RunEndedEvent struct{Run *Run; RunID session.RunID; Result RunResult; Err error}
 type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string}
-type RunPausedEvent struct{LaunchID LaunchID; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
+type RunPausedEvent struct{Run *Run; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
 type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
 type RunStage int
-type RunStageEvent struct{LaunchID LaunchID; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
+type RunStageEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
 type RunState int
-type RunStatus struct{State RunState; LaunchID LaunchID; Result RunResult; Err error}
+type RunStatus struct{State RunState; Result RunResult; Err error}
 type SessionRuntime struct{}
-type SubscribeOptions struct{Buffer int; MaxPendingProgress int}
+type SubscribeOptions struct{Buffer int}
 type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalResponse}
 type Subscription struct{}
 var ErrNoInvoker error

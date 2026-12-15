@@ -150,7 +150,7 @@ var (
 	committed   = want{kind: sessionruntime.EventCommitted}
 	reloaded    = want{kind: sessionruntime.EventReloaded}
 	progress    = want{kind: sessionruntime.EventModelProgress}
-	dropped     = want{kind: sessionruntime.EventProgressDropped}
+	truncated   = want{kind: sessionruntime.EventProvisionalTruncated}
 	discarded   = want{kind: sessionruntime.EventProvisionalDiscarded}
 	paused      = want{kind: sessionruntime.EventRunPaused}
 	ended       = want{kind: sessionruntime.EventRunEnded}
@@ -170,7 +170,7 @@ func payloadKind(ev sessionruntime.Event) (sessionruntime.EventKind, int) {
 		sessionruntime.EventCommitted:            ev.Committed != nil,
 		sessionruntime.EventReloaded:             ev.Reloaded != nil,
 		sessionruntime.EventModelProgress:        ev.ModelProgress != nil,
-		sessionruntime.EventProgressDropped:      ev.ProgressDropped != nil,
+		sessionruntime.EventProvisionalTruncated: ev.ProvisionalTruncated != nil,
 		sessionruntime.EventProvisionalDiscarded: ev.ProvisionalDiscarded != nil,
 		sessionruntime.EventRunStage:             ev.RunStage != nil,
 		sessionruntime.EventRunPaused:            ev.RunPaused != nil,
@@ -247,18 +247,14 @@ func TestSubscribeOptionsValidation(t *testing.T) {
 	p := newPrepared(t, returning(modelexec.Outcome{Response: textResponse("ok")}), nil)
 	for _, opts := range []sessionruntime.SubscribeOptions{
 		{Buffer: -1},
-		{MaxPendingProgress: -1},
-		{Buffer: 4, MaxPendingProgress: 4},
-		{Buffer: 4, MaxPendingProgress: 5},
-		{MaxPendingProgress: 256}, // default Buffer is 256
-		{MaxPendingProgress: 1000},
+		{Buffer: -100},
 	} {
 		if _, sub, err := p.rt.Subscribe(opts); !errors.Is(err, resourcegroup.ErrInvalid) || sub != nil {
 			t.Errorf("Subscribe(%+v) = %v, %v; want resourcegroup.ErrInvalid", opts, sub, err)
 		}
 	}
 	for _, opts := range []sessionruntime.SubscribeOptions{
-		{}, {Buffer: 1}, {Buffer: 10}, {Buffer: 10, MaxPendingProgress: 9}, {MaxPendingProgress: 255},
+		{}, {Buffer: 1}, {Buffer: 10},
 	} {
 		subscribe(t, p.rt, opts)
 	}
@@ -282,7 +278,7 @@ func TestEventKindString(t *testing.T) {
 		sessionruntime.EventCommitted:            "committed",
 		sessionruntime.EventReloaded:             "reloaded",
 		sessionruntime.EventModelProgress:        "model-progress",
-		sessionruntime.EventProgressDropped:      "progress-dropped",
+		sessionruntime.EventProvisionalTruncated: "provisional-truncated",
 		sessionruntime.EventProvisionalDiscarded: "provisional-discarded",
 		sessionruntime.EventRunStage:             "run-stage",
 		sessionruntime.EventRunPaused:            "run-paused",
@@ -330,7 +326,7 @@ func TestOutOfBandCommitsPublish(t *testing.T) {
 	evs = append(evs, requireEvents(t, sub, committed)...)
 	for i, ev := range evs {
 		c := ev.Committed
-		if c.Source != sessionruntime.CommitSourceOutOfBand || c.LaunchID != 0 || c.ReloadRequired || recordsIn(t, c) != 1 {
+		if c.Source != sessionruntime.CommitSourceOutOfBand || c.Run != nil || c.ReloadRequired || recordsIn(t, c) != 1 {
 			t.Fatalf("event %d = %+v", i, c)
 		}
 	}
@@ -358,7 +354,7 @@ func TestAcceptedWithNewerHeadPublishes(t *testing.T) {
 		t.Fatalf("RetryCommit() = %+v, %v; want accepted with newer head", res, err)
 	}
 	c := requireEvents(t, sub, committed)[0].Committed
-	if !c.ReloadRequired || c.Source != sessionruntime.CommitSourceOutOfBand || c.LaunchID != 0 || c.PrevHead != st.Snapshot.Head() || recordsIn(t, c) != 1 {
+	if !c.ReloadRequired || c.Source != sessionruntime.CommitSourceOutOfBand || c.Run != nil || c.PrevHead != st.Snapshot.Head() || recordsIn(t, c) != 1 {
 		t.Fatalf("Committed = %+v", c)
 	}
 	// The locally applied head is what Snapshot and new subscriptions see,
@@ -422,7 +418,7 @@ func TestOutcomeReloadRequiredNeverClaimsDiscard(t *testing.T) {
 	}
 	requireStopped := func(t *testing.T, ev *sessionruntime.RunEndedEvent, run *sessionruntime.Run, target error) {
 		t.Helper()
-		if ev.LaunchID != run.LaunchID() || !errors.Is(ev.Err, target) || !ev.Result.ReloadRequired || ev.Result.EndReason != "" ||
+		if ev.Run != run || !errors.Is(ev.Err, target) || !ev.Result.ReloadRequired || ev.Result.EndReason != "" ||
 			ev.Result.Stage != sessionruntime.RunStageOutcomeCommit {
 			t.Fatalf("RunEnded = %+v", ev)
 		}
@@ -546,7 +542,7 @@ func TestSubscribeZeroGap(t *testing.T) {
 		sc.emit(t, delta(2))
 		st, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
 		prov := st.Provisional
-		if st.ActiveRun != run || prov == nil || prov.LaunchID != run.LaunchID() || prov.RunID == (session.RunID{}) ||
+		if st.ActiveRun != run || prov == nil || prov.Run != run || prov.RunID == (session.RunID{}) ||
 			prov.RequestID.RunID() != prov.RunID || prov.Truncated || provisionalText(prov) != deltaText(1, 2) {
 			t.Fatalf("SubscribeState = %+v (provisional %+v)", st, prov)
 		}
@@ -554,12 +550,11 @@ func TestSubscribeZeroGap(t *testing.T) {
 			t.Fatal("SubscribeState.Snapshot diverged")
 		}
 		requireNoEvent(t, sub) // nothing before attach is replayed
-		sc.emit(t, delta(3))
-		sc.emit(t, delta(4))
 		text := provisionalText(prov)
-		for _, ev := range requireEvents(t, sub, progress, progress) {
-			mp := ev.ModelProgress
-			if mp.LaunchID != run.LaunchID() || mp.RunID != prov.RunID || mp.RequestID != prov.RequestID {
+		for _, i := range []int{3, 4} {
+			sc.emit(t, delta(i))
+			mp := requireEvents(t, sub, progress)[0].ModelProgress
+			if mp.Run != run || mp.RunID != prov.RunID || mp.RequestID != prov.RequestID {
 				t.Fatalf("ModelProgress = %+v", mp)
 			}
 			text += mp.Progress.ContentDelta.Text
@@ -591,7 +586,10 @@ func TestSubscribeZeroGap(t *testing.T) {
 		sc.emit(t, delta(2))
 		sc.finish(t, modelexec.Outcome{Response: textResponse(deltaText(1, 2))}, nil)
 		bOutcome.await(t)
-		evs := requireEvents(t, early, seq(runStart, []want{progress, progress, stage(sessionruntime.RunStageOutcomeCommit)})...)
+		evs := requireEvents(t, early, seq(runStart, []want{progress, stage(sessionruntime.RunStageOutcomeCommit)})...)
+		if got := evs[4].ModelProgress.Progress.ContentDelta.Text; got != deltaText(1, 2) {
+			t.Fatalf("coalesced progress = %q, want %q", got, deltaText(1, 2))
+		}
 
 		// The cache stays frozen while the outcome append is in flight.
 		st, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
@@ -601,7 +599,7 @@ func TestSubscribeZeroGap(t *testing.T) {
 		requireNoEvent(t, sub)
 		bOutcome.open()
 		c := requireEvents(t, sub, committed)[0].Committed
-		if c.PrevHead != st.Snapshot.Head() || c.Source != sessionruntime.CommitSourceRun || c.LaunchID != run.LaunchID() {
+		if c.PrevHead != st.Snapshot.Head() || c.Source != sessionruntime.CommitSourceRun || c.Run != run {
 			t.Fatalf("outcome Committed = %+v", c)
 		}
 		// Accepting the outcome cleared the cache atomically with publishing it.
@@ -662,7 +660,7 @@ func TestSubscribeZeroGap(t *testing.T) {
 		// The early subscriber saw the pause; its unread progress was pruned
 		// once the retried outcome was accepted.
 		evs := requireEvents(t, early, seq(runStart, []want{stage(sessionruntime.RunStageOutcomeCommit), paused}, runResolved)...)
-		if pe := evs[5].RunPaused; pe.LaunchID != run.LaunchID() || pe.Stage != sessionruntime.RunStageOutcomeCommit || !errors.Is(pe.Err, session.ErrAcceptanceUnknown) || pe.RunID != res.RunID {
+		if pe := evs[5].RunPaused; pe.Run != run || pe.Stage != sessionruntime.RunStageOutcomeCommit || !errors.Is(pe.Err, session.ErrAcceptanceUnknown) || pe.RunID != res.RunID {
 			t.Fatalf("RunPaused = %+v", pe)
 		}
 		if requireChain(t, st0.Snapshot.Head(), evs) != final {
@@ -726,7 +724,7 @@ func TestProvisionalDiscardedOnProvenNonPersistence(t *testing.T) {
 			}
 			evs := requireEvents(t, sub, tc.events...)
 			for _, ev := range evs {
-				if d := ev.ProvisionalDiscarded; d != nil && (d.LaunchID != run.LaunchID() || d.RunID != res.RunID || d.RequestID != res.RequestID) {
+				if d := ev.ProvisionalDiscarded; d != nil && (d.Run != run || d.RunID != res.RunID || d.RequestID != res.RequestID) {
 					t.Fatalf("ProvisionalDiscarded = %+v", d)
 				}
 			}
@@ -794,111 +792,133 @@ func TestStalledSubscriberNeverBlocks(t *testing.T) {
 	if _, err := tiny.Next(context.Background()); !errors.Is(err, sessionruntime.ErrSubscriberLagged) {
 		t.Fatalf("tiny Next() = %v", err)
 	}
-	// The stalled subscriber shed all progress and kept every structural event.
+	// The stalled subscriber coalesced progress (pruned on commit/discard) and
+	// kept every structural event.
 	requireEvents(t, stalled, seq(runStart, runResolved, []want{committed}, runStart, runDiscard)...)
 	if _, err := stalled.Next(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("stalled Next() after drain = %v", err)
 	}
 }
 
-// progressModel is a subscriber's provisional display: it appends each
-// ModelProgress and replaces itself with each ProgressDropped snapshot.
-type progressModel struct {
-	text       string
-	individual uint64
-	dropped    uint64
-}
-
-func (m *progressModel) apply(t *testing.T, run *sessionruntime.Run, evs ...sessionruntime.Event) {
-	t.Helper()
-	for _, ev := range evs {
-		switch {
-		case ev.ModelProgress != nil:
-			m.text += ev.ModelProgress.Progress.ContentDelta.Text
-			m.individual++
-		case ev.ProgressDropped != nil:
-			d := ev.ProgressDropped
-			if d.LaunchID != run.LaunchID() || d.Provisional == nil || d.Provisional.RequestID != d.RequestID || d.Provisional.Truncated || d.Count == 0 {
-				t.Fatalf("ProgressDropped = %+v", d)
-			}
-			m.text = provisionalText(d.Provisional)
-			m.dropped += d.Count
-		}
-	}
-}
-
-func TestProgressSheddingResync(t *testing.T) {
-	opts := sessionruntime.SubscribeOptions{Buffer: 16, MaxPendingProgress: 4}
-	start := func(t *testing.T) (*scripted, *prepared, *sessionruntime.Subscription, *sessionruntime.Run) {
+func TestProgressTailCoalescing(t *testing.T) {
+	t.Run("coalesces unread content, call, and usage deltas", func(t *testing.T) {
 		sc := newScripted()
 		p := newPrepared(t, sc, nil)
-		_, sub := subscribe(t, p.rt, opts)
-		return sc, p, sub, startRun(t, p.rt, userRun("hello"))
-	}
-	emit := func(t *testing.T, sc *scripted, from, through int) {
-		for i := from; i <= through; i++ {
-			sc.emit(t, delta(i))
+		_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16})
+		run := startRun(t, p.rt, userRun("hello"))
+		requireEvents(t, sub, runStart...)
+
+		u1 := usageReport()
+		*u1.Buckets[0].Counters.Input = 10
+		u2 := usageReport()
+		*u2.Buckets[0].Counters.Input = 42
+
+		// Interleave deltas across two content parts, one call, and two usage
+		// snapshots while the subscriber is not reading.
+		for _, u := range []modelexec.Progress{
+			delta(1),
+			{UsageSnapshot: u1},
+			{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 1, Kind: session.ResponseContentOutput, Text: "p1a"}},
+			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "write", Arguments: []byte(`{"k":`)}},
+			delta(2),
+			delta(3),
+			{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 1, Kind: session.ResponseContentOutput, Text: "p1b"}},
+			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1b", Arguments: []byte(`"v"}`)}},
+			{UsageSnapshot: u2},
+		} {
+			sc.emit(t, u)
 		}
-	}
-	end := func(t *testing.T, sc *scripted, sub *sessionruntime.Subscription, run *sessionruntime.Run, m *progressModel, total int) {
-		t.Helper()
+		// Nine updates collapse to four distinct tail slots in first-seen order:
+		// content(0,0), usage, content(0,1), call(1).
+		evs := requireEvents(t, sub, progress, progress, progress, progress)
+		if got := evs[0].ModelProgress; got.Run != run || got.Progress.ContentDelta == nil || got.Progress.ContentDelta.Text != deltaText(1, 3) {
+			t.Fatalf("slot 0 = %+v", got)
+		}
+		if got := evs[1].ModelProgress.Progress.UsageSnapshot; got == nil || !got.Equal(*u2) {
+			t.Fatalf("slot 1 usage = %+v, want %+v", got, u2)
+		}
+		if got := evs[2].ModelProgress.Progress.ContentDelta; got == nil || got.PartIndex != 1 || got.Text != "p1ap1b" {
+			t.Fatalf("slot 2 = %+v", got)
+		}
+		if got := evs[3].ModelProgress.Progress.CallDelta; got == nil || got.ProviderCallID != "call-1b" || got.Name != "write" || string(got.Arguments) != `{"k":"v"}` {
+			t.Fatalf("slot 3 = %+v", got)
+		}
 		requireNoEvent(t, sub)
-		if m.text != deltaText(1, total) || m.individual+m.dropped != uint64(total) {
-			t.Fatalf("model = %+v; want %q covering %d updates", m, deltaText(1, total), total)
+
+		// Once drained, live deltas deliver individually as they are read.
+		sc.emit(t, delta(4))
+		if got := requireEvents(t, sub, progress)[0].ModelProgress.Progress.ContentDelta.Text; got != deltaText(4, 4) {
+			t.Fatalf("delta 4 = %q", got)
 		}
-		sc.finish(t, modelexec.Outcome{Response: textResponse(m.text)}, nil)
+		sc.finish(t, modelexec.Outcome{Response: textResponse(deltaText(1, 4))}, nil)
 		if _, err := run.Wait(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		requireEvents(t, sub, runResolved...)
-	}
-
-	t.Run("resync after lag", func(t *testing.T) {
-		sc, _, sub, run := start(t)
-		var m progressModel
-		// Four updates queue; the fifth overflows MaxPendingProgress, pruning
-		// them; later ones shed in O(1).
-		emit(t, sc, 1, 7)
-		// Reading makes headroom; the next update resynchronizes with one
-		// snapshot covering everything shed through it.
-		requireEvents(t, sub, runStart[0])
-		emit(t, sc, 8, 10)
-		evs := requireEvents(t, sub, seq(runStart[1:], []want{dropped, progress, progress})...)
-		if d := evs[3].ProgressDropped; d.Count != 8 || provisionalText(d.Provisional) != deltaText(1, 8) {
-			t.Fatalf("ProgressDropped = %+v", d)
-		}
-		m.apply(t, run, evs...)
-		// Falling behind again with an empty queue: an idle Next re-arms
-		// delivery before the next update.
-		emit(t, sc, 11, 15)
-		requireNoEvent(t, sub)
-		emit(t, sc, 16, 17)
-		evs = requireEvents(t, sub, dropped, progress)
-		if d := evs[0].ProgressDropped; d.Count != 6 || provisionalText(d.Provisional) != deltaText(1, 16) {
-			t.Fatalf("second ProgressDropped = %+v", d)
-		}
-		m.apply(t, run, evs...)
-		end(t, sc, sub, run, &m, 17)
 	})
 
-	t.Run("lag again while resync queued", func(t *testing.T) {
-		sc, _, sub, run := start(t)
-		var m progressModel
-		emit(t, sc, 1, 7)
-		requireEvents(t, sub, runStart[0])
-		emit(t, sc, 8, 10) // ProgressDropped(8), then two updates, all unread
-		requireEvents(t, sub, runStart[1])
-		// The queued resync counts toward MaxPendingProgress; overflowing
-		// prunes it too and carries its count forward.
-		emit(t, sc, 11, 13)
-		requireEvents(t, sub, runStart[2])
-		emit(t, sc, 14, 15)
-		evs := requireEvents(t, sub, runStart[3], dropped, progress)
-		if d := evs[1].ProgressDropped; d.Count != 14 || provisionalText(d.Provisional) != deltaText(1, 14) {
-			t.Fatalf("ProgressDropped = %+v", d)
+	t.Run("truncation closes coalescing tail", func(t *testing.T) {
+		sc := newScripted()
+		p := newPrepared(t, sc, nil)
+		_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16})
+		run := startRun(t, p.rt, userRun("hello"))
+		requireEvents(t, sub, runStart...)
+
+		u1 := usageReport()
+		*u1.Buckets[0].Counters.Input = 10
+		u2 := usageReport()
+		*u2.Buckets[0].Counters.Input = 25
+		u3 := usageReport()
+		*u3.Buckets[0].Counters.Input = 50
+
+		sc.emit(t, modelexec.Progress{UsageSnapshot: u1})
+		sc.emit(t, delta(1))
+		// Kind conflict truncates and closes the coalescing tail.
+		sc.emit(t, modelexec.Progress{ContentDelta: &modelexec.ContentDelta{PartIndex: 1, Kind: session.ResponseContentReasoning, Text: "x"}})
+		// Post-truncation usage updates coalesce with each other, not across the
+		// ProvisionalTruncated boundary.
+		sc.emit(t, modelexec.Progress{UsageSnapshot: u2})
+		sc.emit(t, modelexec.Progress{UsageSnapshot: u3})
+
+		evs := requireEvents(t, sub, progress, progress, truncated, progress)
+		if got := evs[0].ModelProgress.Progress.UsageSnapshot; got == nil || !got.Equal(*u1) {
+			t.Fatalf("pre-truncation usage = %+v", got)
 		}
-		m.apply(t, run, evs...)
-		end(t, sc, sub, run, &m, 15)
+		if got := evs[1].ModelProgress.Progress.ContentDelta; got == nil || got.Text != deltaText(1, 1) {
+			t.Fatalf("pre-truncation content = %+v", got)
+		}
+		if evs[2].ProvisionalTruncated.Run != run {
+			t.Fatalf("ProvisionalTruncated = %+v", evs[2].ProvisionalTruncated)
+		}
+		if got := evs[3].ModelProgress.Progress.UsageSnapshot; got == nil || !got.Equal(*u3) {
+			t.Fatalf("post-truncation usage = %+v", got)
+		}
+		sc.finish(t, modelexec.Outcome{Response: textResponse("done")}, nil)
+		if _, err := run.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireEvents(t, sub, runResolved...)
+	})
+
+	t.Run("distinct keys exceeding buffer lag only slow subscriber", func(t *testing.T) {
+		sc := newScripted()
+		p := newPrepared(t, sc, nil)
+		// runStart uses 4 slots; Buffer 6 leaves room for 2 distinct unread keys.
+		_, slow := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 6})
+		_, healthy := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
+		run := startRun(t, p.rt, userRun("hello"))
+		for i := range 3 {
+			sc.emit(t, modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: i, Kind: session.ResponseContentOutput, Text: "x"}})
+		}
+		if _, err := slow.Next(context.Background()); !errors.Is(err, sessionruntime.ErrSubscriberLagged) {
+			t.Fatalf("slow Next() = %v, want ErrSubscriberLagged", err)
+		}
+		requireEvents(t, healthy, seq(runStart, []want{progress, progress, progress})...)
+		sc.finish(t, modelexec.Outcome{Response: textResponse("ok")}, nil)
+		if _, err := run.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireEvents(t, healthy, runResolved...)
 	})
 }
 
@@ -914,26 +934,21 @@ func TestCommitAndDiscardPruneProgress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sc := newScripted()
 			p := newPrepared(t, sc, nil)
-			_, queued := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16, MaxPendingProgress: 4})
-			_, shedding := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16, MaxPendingProgress: 2})
+			_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16})
 			run := startRun(t, p.rt, userRun("hello"))
 			for i := 1; i <= 5; i++ {
 				sc.emit(t, delta(i))
 			}
-			requireEvents(t, queued, runStart[0])
-			for i := 6; i <= 8; i++ {
-				sc.emit(t, delta(i))
-			}
-			// queued now holds ProgressDropped(6) and two updates; shedding is
-			// still shedding. Neither reads before the request resolves.
-			sc.finish(t, modelexec.Outcome{Response: textResponse(deltaText(1, 8))}, tc.err)
+			// Trigger ProvisionalTruncated and a post-truncation UsageSnapshot so
+			// unread ModelProgress and ProvisionalTruncated are both pruned.
+			sc.emit(t, modelexec.Progress{ContentDelta: &modelexec.ContentDelta{PartIndex: 1, Kind: session.ResponseContentReasoning, Text: "x"}})
+			sc.emit(t, modelexec.Progress{UsageSnapshot: usageReport()})
+			sc.finish(t, modelexec.Outcome{Response: textResponse(deltaText(1, 5))}, tc.err)
 			if _, err := run.Wait(context.Background()); !errors.Is(err, tc.err) {
 				t.Fatalf("run = %v", err)
 			}
-			requireEvents(t, queued, seq(runStart[1:], tc.tail)...)
-			requireEvents(t, shedding, seq(runStart, tc.tail)...)
-			requireNoEvent(t, queued)
-			requireNoEvent(t, shedding)
+			requireEvents(t, sub, seq(runStart, tc.tail)...)
+			requireNoEvent(t, sub)
 		})
 	}
 }
@@ -972,7 +987,7 @@ func TestStructuralOverflowLagsOnlySlowSubscriber(t *testing.T) {
 func TestSubscribersDoNotAlias(t *testing.T) {
 	sc := newScripted()
 	p := newPrepared(t, sc, nil)
-	opts := sessionruntime.SubscribeOptions{Buffer: 32, MaxPendingProgress: 4}
+	opts := sessionruntime.SubscribeOptions{Buffer: 32}
 	_, a := subscribe(t, p.rt, opts)
 	_, b := subscribe(t, p.rt, opts)
 	run := startRun(t, p.rt, userRun("hello"))
@@ -980,44 +995,29 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 		requireEvents(t, s, runStart...)
 	}
 
-	callDelta := func() modelexec.Progress {
-		return modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "read", Arguments: []byte(`{"p":1}`)}}
-	}
-	sc.emit(t, callDelta())
+	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "read", Arguments: []byte(`{"p":`)}})
+	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Arguments: []byte(`1}`)}})
 	sc.emit(t, modelexec.Progress{UsageSnapshot: usageReport()})
+	wantCall := modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "read", Arguments: []byte(`{"p":1}`)}}
 	evA := requireEvents(t, a, progress, progress)
 	ca, ua := evA[0].ModelProgress.Progress.CallDelta, evA[1].ModelProgress.Progress.UsageSnapshot
 	ca.Arguments[0], ca.ProviderCallID = 'X', "mutated"
 	*ua.Buckets[0].Counters.Input, *ua.Buckets[0].SelectedModel, ua.Raw.Data[0] = 999, "mutated", 'X'
 	evB := requireEvents(t, b, progress, progress)
-	if got := evB[0].ModelProgress.Progress; !reflect.DeepEqual(got, callDelta()) {
+	if got := evB[0].ModelProgress.Progress; !reflect.DeepEqual(got, wantCall) {
 		t.Fatalf("B CallDelta = %+v", got.CallDelta)
 	}
 	if got := evB[1].ModelProgress.Progress.UsageSnapshot; !got.Equal(*usageReport()) {
 		t.Fatalf("B UsageSnapshot = %+v", got)
 	}
 
-	// Both lag and resynchronize with their own snapshots.
-	for i := 1; i <= 5; i++ {
-		sc.emit(t, delta(i))
-	}
-	requireNoEvent(t, a)
-	requireNoEvent(t, b)
-	sc.emit(t, delta(6))
-	da := requireEvents(t, a, dropped)[0].ProgressDropped
-	orig := da.Provisional.Clone()
-	if len(orig.Items) != 2 || orig.Items[1].Call == nil || orig.Usage == nil || provisionalText(&orig) != deltaText(1, 6) {
-		t.Fatalf("Provisional = %+v", orig)
-	}
-	mutateProvisional(da.Provisional)
-	da.Count = 0
-	db := requireEvents(t, b, dropped)[0].ProgressDropped
-	if db.Count != 6 || !sameProvisional(*db.Provisional, orig) {
-		t.Fatalf("B ProgressDropped = %+v (provisional %+v)", db, db.Provisional)
-	}
-	// The runtime's cache is untouched too.
-	if st, _ := subscribe(t, p.rt, opts); !sameProvisional(*st.Provisional, orig) {
-		t.Fatalf("cache = %+v", st.Provisional)
+	// Mutating SubscribeState.Provisional cannot alter the runtime's cache or
+	// another subscriber's snapshot.
+	st1, _ := subscribe(t, p.rt, opts)
+	orig := st1.Provisional.Clone()
+	mutateProvisional(st1.Provisional)
+	if st2, _ := subscribe(t, p.rt, opts); !sameProvisional(*st2.Provisional, orig) {
+		t.Fatalf("cache = %+v", st2.Provisional)
 	}
 
 	sc.finish(t, modelexec.Outcome{Response: richResponse()}, nil)
@@ -1213,15 +1213,15 @@ func TestReloadKeepsSubscriptions(t *testing.T) {
 		t.Fatal("Reloaded snapshot is not the stored head")
 	}
 	run := startRun(t, p.rt, userRun("second"))
-	if run.LaunchID() == first.LaunchID() {
-		t.Fatal("LaunchID reused after Reload")
+	if run == first {
+		t.Fatal("Run handle reused after Reload")
 	}
 	if _, err := run.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	evs := requireEvents(t, sub, seq(runStart, runResolved)...)
 	for _, ev := range evs {
-		if ev.RunStage != nil && ev.RunStage.LaunchID != run.LaunchID() {
+		if ev.RunStage != nil && ev.RunStage.Run != run {
 			t.Fatalf("RunStage = %+v", ev.RunStage)
 		}
 	}
@@ -1230,14 +1230,13 @@ func TestReloadKeepsSubscriptions(t *testing.T) {
 	}
 }
 
-func TestPausedOutcomeFlushesSheddingSubscriber(t *testing.T) {
+func TestPausedOutcomePreservesCoalescedProgress(t *testing.T) {
 	sc := newScripted()
 	p := newPrepared(t, sc, nil)
 	p.store.setHook(nth(2, lostAckAppend)) // the outcome append lands but its ack is lost
-	_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16, MaxPendingProgress: 2})
+	_, sub := subscribe(t, p.rt, sessionruntime.SubscribeOptions{Buffer: 16})
 	run := startRun(t, p.rt, userRun("hello"))
-	// The third update overflows MaxPendingProgress, pruning the first two;
-	// the rest are shed while nothing is read.
+	// All five deltas coalesce into one unread progress slot while nothing is read.
 	for i := 1; i <= 5; i++ {
 		sc.emit(t, delta(i))
 	}
@@ -1245,20 +1244,18 @@ func TestPausedOutcomeFlushesSheddingSubscriber(t *testing.T) {
 	if _, err := run.Wait(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
 		t.Fatalf("Wait() = %v", err)
 	}
-	// Pausing resynchronizes the shedding subscriber before RunPaused.
-	evs := requireEvents(t, sub, seq(runStart, []want{stage(sessionruntime.RunStageOutcomeCommit), dropped, paused})...)
-	d := evs[5].ProgressDropped
-	if d.LaunchID != run.LaunchID() || d.Count != 5 || d.Provisional == nil || d.Provisional.RequestID != d.RequestID ||
-		d.Provisional.Truncated || provisionalText(d.Provisional) != deltaText(1, 5) {
-		t.Fatalf("ProgressDropped = %+v (provisional %+v)", d, d.Provisional)
+	evs := requireEvents(t, sub, seq(runStart, []want{progress, stage(sessionruntime.RunStageOutcomeCommit), paused})...)
+	mp := evs[4].ModelProgress
+	if mp.Run != run || mp.Progress.ContentDelta == nil || mp.Progress.ContentDelta.Text != deltaText(1, 5) {
+		t.Fatalf("ModelProgress = %+v", mp)
 	}
-	if pe := evs[6].RunPaused; pe.Stage != sessionruntime.RunStageOutcomeCommit || !errors.Is(pe.Err, session.ErrAcceptanceUnknown) {
+	if pe := evs[6].RunPaused; pe.Run != run || pe.Stage != sessionruntime.RunStageOutcomeCommit || !errors.Is(pe.Err, session.ErrAcceptanceUnknown) {
 		t.Fatalf("RunPaused = %+v", pe)
 	}
 	requireNoEvent(t, sub)
 	// A fresh subscriber sees the same frozen tip.
 	st, fresh := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
-	if st.ActiveRun != run || st.Provisional == nil || !sameProvisional(*st.Provisional, *d.Provisional) {
+	if st.ActiveRun != run || st.Provisional == nil || st.Provisional.Run != run || provisionalText(st.Provisional) != deltaText(1, 5) {
 		t.Fatalf("paused SubscribeState = %+v (provisional %+v)", st, st.Provisional)
 	}
 	p.store.setHook(nil)
@@ -1287,7 +1284,7 @@ func TestInvocationFailureOutcomeClearsProvisional(t *testing.T) {
 	// The accepted InvocationFailure pruned the unread progress and cleared
 	// the cache before closeout; nothing claims a discard.
 	evs := requireEvents(t, streaming, seq(runStart, []want{stage(sessionruntime.RunStageOutcomeCommit), committed, stage(sessionruntime.RunStageCloseout)})...)
-	if c := evs[5].Committed; c.Source != sessionruntime.CommitSourceRun || c.LaunchID != run.LaunchID() || countRecords(c.Snapshot).failures != 1 {
+	if c := evs[5].Committed; c.Source != sessionruntime.CommitSourceRun || c.Run != run || countRecords(c.Snapshot).failures != 1 {
 		t.Fatalf("outcome Committed = %+v", c)
 	}
 	requireNoEvent(t, streaming)
@@ -1318,8 +1315,8 @@ func TestLeaseLossMidInvokeDrainsWithoutDiscard(t *testing.T) {
 	appends := p.store.appends.Load()
 	run := startRun(t, p.rt, userRun("hello"))
 	sc.emit(t, delta(1))
-	sc.emit(t, delta(2))
 	requireEvents(t, sub, seq(runStart, []want{progress})...)
+	sc.emit(t, delta(2))
 	// delta(2) stays queued. Lease loss ends the invocation's context, so the
 	// scripted Invoke returns ctx.Err() while still active.
 	done := waitAsync(context.Background(), run)
@@ -1340,11 +1337,11 @@ func TestLeaseLossMidInvokeDrainsWithoutDiscard(t *testing.T) {
 	ev := nextEvent(t, sub)
 	switch {
 	case ev.ModelProgress != nil:
-		if ev.ModelProgress.Progress.ContentDelta == nil || ev.ModelProgress.Progress.ContentDelta.Text != deltaText(2, 2) {
+		if ev.ModelProgress.Run != run || ev.ModelProgress.Progress.ContentDelta == nil || ev.ModelProgress.Progress.ContentDelta.Text != deltaText(2, 2) {
 			t.Fatalf("drained ModelProgress = %+v", ev.ModelProgress)
 		}
 	case ev.RunEnded != nil:
-		if e := ev.RunEnded; e.LaunchID != run.LaunchID() || e.Err == nil || e.Result.EndReason != "" || e.Result.OutcomeKind != modelexec.OutcomeNone {
+		if e := ev.RunEnded; e.Run != run || e.Err == nil || e.Result.EndReason != "" || e.Result.OutcomeKind != modelexec.OutcomeNone {
 			t.Fatalf("RunEnded = %+v", e)
 		}
 	default:
@@ -1378,7 +1375,7 @@ func TestRunCommitAcceptedWithNewerHeadPublishes(t *testing.T) {
 		if c == nil {
 			continue
 		}
-		if c.Source != sessionruntime.CommitSourceRun || c.LaunchID != run.LaunchID() || c.ReloadRequired != (i == 9) {
+		if c.Source != sessionruntime.CommitSourceRun || c.Run != run || c.ReloadRequired != (i == 9) {
 			t.Fatalf("event %d Committed = %+v", i, c)
 		}
 	}

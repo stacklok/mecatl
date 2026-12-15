@@ -1,8 +1,10 @@
 package sessionruntime
 
 import (
+	"bytes"
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -14,39 +16,28 @@ import (
 const (
 	// defaultSubscribeBuffer is SubscribeOptions.Buffer's zero-value default.
 	defaultSubscribeBuffer = 256
-	// defaultMaxPendingProgress caps the default MaxPendingProgress.
-	defaultMaxPendingProgress = 128
+	// initialRingCap caps initial ring-buffer allocation until demand grows.
+	initialRingCap = 16
 )
 
 // SubscribeOptions bounds one Subscription's in-memory queue.
 type SubscribeOptions struct {
-	// Buffer bounds queued events. Zero selects 256; negative is invalid.
+	// Buffer bounds queued events. Unread EventModelProgress deltas in the
+	// contiguous queue tail coalesce in place by item/part/usage key; when
+	// Buffer still fills, the subscriber closes with ErrSubscriberLagged. Zero
+	// selects 256; negative is invalid.
 	Buffer int
-	// MaxPendingProgress bounds queued EventModelProgress and
-	// EventProgressDropped events; beyond it the subscriber sheds progress
-	// and later resynchronizes with one EventProgressDropped. Zero selects
-	// min(128, Buffer/2); negative or a positive value >= Buffer is invalid,
-	// so at least one slot is always reserved for structural events.
-	MaxPendingProgress int
 }
 
 // resolve applies defaults and validates o.
-func (o SubscribeOptions) resolve() (buffer, maxPending int, err error) {
-	if o.Buffer < 0 || o.MaxPendingProgress < 0 {
-		return 0, 0, resourcegroup.ErrInvalid
+func (o SubscribeOptions) resolve() (int, error) {
+	if o.Buffer < 0 {
+		return 0, resourcegroup.ErrInvalid
 	}
-	buffer = o.Buffer
-	if buffer == 0 {
-		buffer = defaultSubscribeBuffer
+	if o.Buffer == 0 {
+		return defaultSubscribeBuffer, nil
 	}
-	maxPending = o.MaxPendingProgress
-	switch {
-	case maxPending == 0:
-		maxPending = min(defaultMaxPendingProgress, buffer/2)
-	case maxPending >= buffer:
-		return 0, 0, resourcegroup.ErrInvalid
-	}
-	return buffer, maxPending, nil
+	return o.Buffer, nil
 }
 
 // SubscribeState is the state atomically captured when a Subscription
@@ -71,10 +62,14 @@ const (
 	EventCommitted EventKind = iota
 	// EventReloaded reports state replaced by an explicit Reload.
 	EventReloaded
-	// EventModelProgress delivers one provisional streamed update.
+	// EventModelProgress delivers one provisional streamed update (possibly
+	// coalesced across unread deltas for the same item/part or usage key).
 	EventModelProgress
-	// EventProgressDropped replaces shed progress with a coalesced snapshot.
-	EventProgressDropped
+	// EventProvisionalTruncated reports that the active request's provisional
+	// content/call stream hit PayloadLimits or a branch/kind conflict and froze;
+	// further content/call EventModelProgress updates are suppressed while
+	// UsageSnapshot updates continue.
+	EventProvisionalTruncated
 	// EventProvisionalDiscarded reports that the active request's provisional
 	// output was proven not persisted.
 	EventProvisionalDiscarded
@@ -95,8 +90,8 @@ func (k EventKind) String() string {
 		return "reloaded"
 	case EventModelProgress:
 		return "model-progress"
-	case EventProgressDropped:
-		return "progress-dropped"
+	case EventProvisionalTruncated:
+		return "provisional-truncated"
 	case EventProvisionalDiscarded:
 		return "provisional-discarded"
 	case EventRunStage:
@@ -117,7 +112,7 @@ const (
 	// CommitSourceOutOfBand is a commit not made by a run, such as
 	// SessionRuntime.Commit or the creation record.
 	CommitSourceOutOfBand CommitSource = iota
-	// CommitSourceRun is a commit made by the run identified by LaunchID.
+	// CommitSourceRun is a commit made by the run identified by CommittedEvent.Run.
 	CommitSourceRun
 )
 
@@ -146,8 +141,8 @@ type Event struct {
 	Reloaded *ReloadedEvent
 	// ModelProgress is set for EventModelProgress.
 	ModelProgress *ModelProgressEvent
-	// ProgressDropped is set for EventProgressDropped.
-	ProgressDropped *ProgressDroppedEvent
+	// ProvisionalTruncated is set for EventProvisionalTruncated.
+	ProvisionalTruncated *ProvisionalTruncatedEvent
 	// ProvisionalDiscarded is set for EventProvisionalDiscarded.
 	ProvisionalDiscarded *ProvisionalDiscardedEvent
 	// RunStage is set for EventRunStage.
@@ -172,13 +167,9 @@ func (e Event) clone() Event {
 		c := *e.ModelProgress
 		c.Progress = c.Progress.Clone()
 		e.ModelProgress = &c
-	case e.ProgressDropped != nil:
-		c := *e.ProgressDropped
-		if c.Provisional != nil {
-			p := c.Provisional.Clone()
-			c.Provisional = &p
-		}
-		e.ProgressDropped = &c
+	case e.ProvisionalTruncated != nil:
+		c := *e.ProvisionalTruncated
+		e.ProvisionalTruncated = &c
 	case e.ProvisionalDiscarded != nil:
 		c := *e.ProvisionalDiscarded
 		e.ProvisionalDiscarded = &c
@@ -203,8 +194,8 @@ func (e Event) progress(request session.ModelRequestID, all bool) bool {
 	switch {
 	case e.ModelProgress != nil:
 		return all || e.ModelProgress.RequestID == request
-	case e.ProgressDropped != nil:
-		return all || e.ProgressDropped.RequestID == request
+	case e.ProvisionalTruncated != nil:
+		return all || e.ProvisionalTruncated.RequestID == request
 	}
 	return false
 }
@@ -220,8 +211,8 @@ type CommittedEvent struct {
 	Snapshot session.Snapshot
 	// Source attributes the commit.
 	Source CommitSource
-	// LaunchID is the committing run with CommitSourceRun, else zero.
-	LaunchID LaunchID
+	// Run is the committing run handle with CommitSourceRun, else nil.
+	Run *Run
 	// ReloadRequired reports that the commit applied locally but storage had
 	// a newer head, so an explicit Reload is needed before further writes.
 	ReloadRequired bool
@@ -235,9 +226,11 @@ type ReloadedEvent struct {
 }
 
 // ModelProgressEvent is one provisional streamed update of the active request.
+// Unread updates for the same content part, call item, or usage snapshot may be
+// coalesced before delivery.
 type ModelProgressEvent struct {
-	// LaunchID is the streaming run launch.
-	LaunchID LaunchID
+	// Run is the streaming run handle.
+	Run *Run
 	// RunID is the accepted run.
 	RunID session.RunID
 	// RequestID is the accepted request being answered.
@@ -246,23 +239,18 @@ type ModelProgressEvent struct {
 	Progress modelexec.Progress
 }
 
-// ProgressDroppedEvent replaces progress this subscriber shed while it lagged.
-// The subscriber should replace, not extend, its provisional buffer with
-// Provisional, which covers coalesced updates within Config.Session.Policy.PayloadLimits
-// through the latest update covered by this resync; if Truncated, items are
-// incomplete until the outcome commits.
-type ProgressDroppedEvent struct {
-	// LaunchID is the streaming run launch.
-	LaunchID LaunchID
+// ProvisionalTruncatedEvent reports that the active request's provisional
+// content/call stream hit Config.Session.Policy.PayloadLimits or a branch/kind
+// conflict and froze. No further content or call EventModelProgress updates
+// arrive for this request; UsageSnapshot updates continue, and the committed
+// ModelResponse supersedes provisional output.
+type ProvisionalTruncatedEvent struct {
+	// Run is the streaming run handle.
+	Run *Run
 	// RunID is the accepted run.
 	RunID session.RunID
-	// RequestID is the accepted request being answered.
+	// RequestID is the request whose provisional output truncated.
 	RequestID session.ModelRequestID
-	// Count is the number of progress updates this event replaces.
-	Count uint64
-	// Provisional is the coalesced provisional snapshot; if Truncated, its
-	// items are incomplete until the outcome commits.
-	Provisional *ProvisionalResponse
 }
 
 // ProvisionalDiscardedEvent reports that the request's provisional output was
@@ -270,8 +258,8 @@ type ProgressDroppedEvent struct {
 // was uncapturable, or the outcome batch was rejected before any append. It
 // is never sent when persistence is uncertain.
 type ProvisionalDiscardedEvent struct {
-	// LaunchID is the streaming run launch.
-	LaunchID LaunchID
+	// Run is the streaming run handle.
+	Run *Run
 	// RunID is the accepted run.
 	RunID session.RunID
 	// RequestID is the request whose provisional output is discarded.
@@ -280,8 +268,8 @@ type ProvisionalDiscardedEvent struct {
 
 // RunStageEvent reports a run entering Stage.
 type RunStageEvent struct {
-	// LaunchID is the run launch.
-	LaunchID LaunchID
+	// Run is the run handle.
+	Run *Run
 	// RunID is the accepted run, or zero before its request commit is accepted.
 	RunID session.RunID
 	// RequestID is the accepted request, or zero before acceptance.
@@ -293,8 +281,8 @@ type RunStageEvent struct {
 // RunPausedEvent reports a run paused on unknown acceptance; Run.Retry
 // resumes it.
 type RunPausedEvent struct {
-	// LaunchID is the run launch.
-	LaunchID LaunchID
+	// Run is the run handle.
+	Run *Run
 	// RunID is the accepted run, or zero if its request commit is unresolved.
 	RunID session.RunID
 	// Stage is the paused commit stage.
@@ -310,8 +298,8 @@ type RunPausedEvent struct {
 // was written: Result.EndReason is empty when no closeout was accepted, such
 // as after a failed request commit or ownership loss.
 type RunEndedEvent struct {
-	// LaunchID is the run launch.
-	LaunchID LaunchID
+	// Run is the run handle.
+	Run *Run
 	// RunID is the accepted run, or zero if its request commit was never
 	// accepted.
 	RunID session.RunID
@@ -321,6 +309,31 @@ type RunEndedEvent struct {
 	Err error
 }
 
+// progressKind discriminates unread tail-coalescing keys in Subscription.
+type progressKind uint8
+
+const (
+	progressContent progressKind = iota + 1
+	progressCall
+	progressUsage
+)
+
+// progressKey identifies one coalescing progress slot within the unread tail.
+type progressKey struct {
+	kind      progressKind
+	itemIndex int
+	partIndex int
+}
+
+// queuedEvent is one ring-buffer slot. For EventModelProgress entries, key is
+// non-zero and text or args holds the subscriber-owned append buffer until pop.
+type queuedEvent struct {
+	ev   Event
+	key  progressKey
+	text *strings.Builder
+	args []byte
+}
+
 // Subscription is one pull-based, bounded, session-scoped event stream from
 // SessionRuntime.Subscribe. Events arrive in causal FIFO order. It is safe for
 // concurrent use; Close may race Next. A nil or zero Subscription is inert.
@@ -328,28 +341,23 @@ type RunEndedEvent struct {
 // Lock order is SessionRuntime.mu before mu; mu is a leaf lock and its holder
 // never acquires SessionRuntime.mu.
 type Subscription struct {
-	rt         *SessionRuntime
-	buffer     int
-	maxPending int
+	rt     *SessionRuntime
+	buffer int
 	// notify is 1-buffered so wakeups never block publishers.
 	notify chan struct{}
 
-	mu    sync.Mutex
-	queue []Event
-	// head is the index of the next unread event in queue; compacting on drain
-	// or half-capacity avoids reallocating the backing slice during streaming.
-	head int
-	// closed is set by Close, lagged on structural overflow, and shutdown
-	// once Shutdown finishes draining; each stops further enqueueing.
+	mu sync.Mutex
+	// queue is a ring buffer growing up to buffer slots; head is the oldest
+	// unread index and count is the number of live entries.
+	queue []queuedEvent
+	head  int
+	count int
+	// tail indexes unread EventModelProgress slots after the latest structural
+	// event so slow subscribers receive coalesced deltas in O(delta) time.
+	tail map[progressKey]int
+	// closed is set by Close, lagged on buffer overflow, and shutdown once
+	// Shutdown finishes draining; each stops further enqueueing.
 	closed, lagged, shutdown bool
-	// pendingProgress counts queued progress and progress-dropped events.
-	pendingProgress int
-	// shedding drops progress for shedRequest, counting it in shedCount,
-	// until a resync fits. shedWaitDrain defers that resync until Next has
-	// made room after shedding began.
-	shedding, shedWaitDrain bool
-	shedRequest             session.ModelRequestID
-	shedCount               uint64
 }
 
 // Subscribe atomically captures the current SubscribeState and registers a
@@ -362,7 +370,7 @@ func (r *SessionRuntime) Subscribe(opts SubscribeOptions) (SubscribeState, *Subs
 	if !r.valid() {
 		return SubscribeState{}, nil, resourcegroup.ErrInvalid
 	}
-	buffer, maxPending, err := opts.resolve()
+	buffer, err := opts.resolve()
 	if err != nil {
 		return SubscribeState{}, nil, err
 	}
@@ -378,7 +386,7 @@ func (r *SessionRuntime) Subscribe(opts SubscribeOptions) (SubscribeState, *Subs
 	if r.provisional != nil {
 		st.Provisional = r.provisional.snapshot()
 	}
-	sub := &Subscription{rt: r, buffer: buffer, maxPending: maxPending, notify: make(chan struct{}, 1)}
+	sub := &Subscription{rt: r, buffer: buffer, notify: make(chan struct{}, 1)}
 	r.subs[sub] = struct{}{}
 	return st, sub, nil
 }
@@ -392,8 +400,8 @@ const (
 	pruneAll
 )
 
-// publishLocked enqueues a structural event to every subscriber, dropping
-// any that lag. r.mu must be held.
+// publishLocked enqueues a structural or non-coalescing event to every
+// subscriber, dropping any that lag. r.mu must be held.
 func (r *SessionRuntime) publishLocked(ev Event, scope pruneScope, request session.ModelRequestID) {
 	for sub := range r.subs {
 		sub.mu.Lock()
@@ -405,46 +413,17 @@ func (r *SessionRuntime) publishLocked(ev Event, scope pruneScope, request sessi
 	}
 }
 
-// publishProgressLocked enqueues provisional progress to every subscriber.
-// prov is the cache that already includes ev's update; its snapshot is built at
-// most once across all resynchronizing subscribers because Next clones on read.
-// r.mu must be held.
-func (r *SessionRuntime) publishProgressLocked(ev Event, prov *provisionalBuilder) {
-	var snap *ProvisionalResponse
-	snapshot := func() *ProvisionalResponse {
-		if snap == nil {
-			snap = prov.snapshot()
-		}
-		return snap
-	}
+// publishProgressLocked enqueues one EventModelProgress to every subscriber,
+// coalescing into unread tail slots and dropping any subscriber whose buffer
+// overflows. r.mu must be held.
+func (r *SessionRuntime) publishProgressLocked(ev Event) {
 	for sub := range r.subs {
 		sub.mu.Lock()
-		sub.enqueueProgressLocked(ev, snapshot)
+		remove := sub.enqueueProgressLocked(ev)
 		sub.mu.Unlock()
-	}
-}
-
-// flushSheddingLocked emits one EventProgressDropped resync to any subscriber
-// still shedding for prov's request before an outcome commit pauses, so
-// existing subscribers see the same frozen provisional tip as a fresh Subscribe
-// while the run waits for Run.Retry. r.mu must be held.
-func (r *SessionRuntime) flushSheddingLocked(prov *provisionalBuilder) {
-	var snap *ProvisionalResponse
-	for sub := range r.subs {
-		sub.mu.Lock()
-		if !sub.closed && !sub.lagged && !sub.shutdown && sub.shedding && sub.shedRequest == prov.requestID && sub.progressRoomLocked() {
-			if snap == nil {
-				snap = prov.snapshot()
-			}
-			sub.pushLocked(Event{Kind: EventProgressDropped, ProgressDropped: &ProgressDroppedEvent{
-				LaunchID: prov.launchID, RunID: prov.requestID.RunID(), RequestID: prov.requestID,
-				Count: sub.shedCount, Provisional: snap,
-			}})
-			sub.pendingProgress++
-			sub.resetShedLocked()
-			sub.wakeLocked()
+		if remove {
+			delete(r.subs, sub)
 		}
-		sub.mu.Unlock()
 	}
 }
 
@@ -456,126 +435,194 @@ func (s *Subscription) wakeLocked() {
 	}
 }
 
-// lenLocked returns the number of unread queued events.
-func (s *Subscription) lenLocked() int { return len(s.queue) - s.head }
-
-// progressRoomLocked reports whether one progress or resync event fits while
-// preserving at least one slot for structural events.
-func (s *Subscription) progressRoomLocked() bool {
-	return s.pendingProgress < s.maxPending && s.lenLocked() < s.buffer-1
-}
-
-// pushLocked appends ev to the queue, compacting consumed head slots first when
-// needed so steady-state streaming reuses its backing slice.
-func (s *Subscription) pushLocked(ev Event) {
-	if s.head > 0 && len(s.queue) == cap(s.queue) {
-		n := copy(s.queue, s.queue[s.head:])
-		clear(s.queue[n:])
-		s.queue = s.queue[:n]
-		s.head = 0
-	}
-	s.queue = append(s.queue, ev)
-}
-
-// popLocked removes and returns the front event, zeroing the slot for GC.
-func (s *Subscription) popLocked() Event {
-	ev := s.queue[s.head]
-	s.queue[s.head] = Event{}
-	s.head++
-	if s.head == len(s.queue) {
-		s.queue = s.queue[:0]
-		s.head = 0
-	}
-	return ev
-}
-
-// resetShedLocked leaves shedding mode.
-func (s *Subscription) resetShedLocked() {
-	s.shedding, s.shedWaitDrain, s.shedCount, s.shedRequest = false, false, 0, session.ModelRequestID{}
-}
-
-// pruneLocked removes queued progress for request (or all progress) in place
-// and returns how many updates the removed events represented.
-func (s *Subscription) pruneLocked(request session.ModelRequestID, all bool) uint64 {
-	var updates uint64
-	kept := s.queue[:0]
-	for _, ev := range s.queue[s.head:] {
-		if !ev.progress(request, all) {
-			kept = append(kept, ev)
-			continue
-		}
-		s.pendingProgress--
-		if ev.ProgressDropped != nil {
-			updates += ev.ProgressDropped.Count
-		} else {
-			updates++
-		}
-	}
-	clear(s.queue[len(kept):])
-	s.queue = kept
+// markLaggedLocked marks s overflowed and releases its queued storage.
+func (s *Subscription) markLaggedLocked() {
+	s.lagged = true
+	s.queue = nil
 	s.head = 0
-	return updates
+	s.count = 0
+	s.tail = nil
+	s.wakeLocked()
 }
 
-// enqueueProgressLocked queues one progress event, or enters shedding (pruning
-// queued progress for that request, bounded by Buffer) and drops subsequent
-// updates in O(1) while the subscriber lags, resynchronizing with one
-// EventProgressDropped once room returns. It never blocks or fails the
-// publisher.
-func (s *Subscription) enqueueProgressLocked(ev Event, snapshot func() *ProvisionalResponse) {
-	if s.closed || s.lagged || s.shutdown {
+// pushLocked appends item to the ring buffer, growing up to s.buffer when
+// needed, and returns the slot index where item was stored.
+func (s *Subscription) pushLocked(item queuedEvent) int {
+	if s.count == len(s.queue) {
+		oldLen := len(s.queue)
+		newCap := min(s.buffer, max(oldLen*2, initialRingCap))
+		grown := make([]queuedEvent, newCap)
+		if s.count > 0 {
+			n := copy(grown, s.queue[s.head:])
+			copy(grown[n:], s.queue[:s.head])
+			for k, idx := range s.tail {
+				s.tail[k] = (idx - s.head + oldLen) % oldLen
+			}
+		}
+		s.queue = grown
+		s.head = 0
+	}
+	idx := (s.head + s.count) % len(s.queue)
+	s.queue[idx] = item
+	s.count++
+	return idx
+}
+
+// popLocked removes and returns the front event, zeroing its slot for GC and
+// finalizing any coalesced text or argument buffer.
+func (s *Subscription) popLocked() Event {
+	idx := s.head
+	item := s.queue[idx]
+	s.queue[idx] = queuedEvent{}
+	s.count--
+	if s.count == 0 {
+		s.head = 0
+	} else {
+		s.head = (s.head + 1) % len(s.queue)
+	}
+	if item.key != (progressKey{}) && s.tail[item.key] == idx {
+		delete(s.tail, item.key)
+	}
+	if item.text != nil {
+		item.ev.ModelProgress.Progress.ContentDelta.Text = item.text.String()
+	}
+	if item.key.kind == progressCall {
+		item.ev.ModelProgress.Progress.CallDelta.Arguments = item.args
+	}
+	return item.ev
+}
+
+// pruneLocked removes queued progress for request (or all progress) in place,
+// preserving ring order and clearing tail coalescing state.
+func (s *Subscription) pruneLocked(request session.ModelRequestID, all bool) {
+	if s.count == 0 {
+		clear(s.tail)
 		return
 	}
-	mp := ev.ModelProgress
-	request := mp.RequestID
-	if s.shedding && s.shedRequest != request {
-		s.resetShedLocked()
+	capQ := len(s.queue)
+	kept := 0
+	for i := range s.count {
+		src := (s.head + i) % capQ
+		item := s.queue[src]
+		if item.ev.progress(request, all) {
+			continue
+		}
+		dst := (s.head + kept) % capQ
+		if dst != src {
+			s.queue[dst] = item
+		}
+		kept++
 	}
-	room := s.progressRoomLocked()
+	for i := kept; i < s.count; i++ {
+		s.queue[(s.head+i)%capQ] = queuedEvent{}
+	}
+	s.count = kept
+	if s.count == 0 {
+		s.head = 0
+	}
+	clear(s.tail)
+}
+
+// progressKeyFor derives the unread tail-coalescing key for p.
+func progressKeyFor(p modelexec.Progress) progressKey {
 	switch {
-	case s.shedding && !s.shedWaitDrain && room:
-		s.pushLocked(Event{Kind: EventProgressDropped, ProgressDropped: &ProgressDroppedEvent{
-			LaunchID: mp.LaunchID, RunID: mp.RunID, RequestID: request,
-			Count: s.shedCount + 1, Provisional: snapshot(),
-		}})
-		s.pendingProgress++
-		s.resetShedLocked()
-		s.wakeLocked()
-	case s.shedding:
-		s.shedCount++
-	case !room:
-		s.shedCount = s.pruneLocked(request, false) + 1
-		s.shedding, s.shedWaitDrain, s.shedRequest = true, true, request
+	case p.ContentDelta != nil:
+		return progressKey{kind: progressContent, itemIndex: p.ContentDelta.ItemIndex, partIndex: p.ContentDelta.PartIndex}
+	case p.CallDelta != nil:
+		return progressKey{kind: progressCall, itemIndex: p.CallDelta.ItemIndex}
 	default:
-		s.pushLocked(ev)
-		s.pendingProgress++
-		s.wakeLocked()
+		return progressKey{kind: progressUsage}
 	}
 }
 
-// enqueueStructuralLocked first prunes progress made obsolete by ev, then
-// queues it. If ev still does not fit, the subscriber is marked lagged and
-// emptied, and remove reports that the caller must unregister it.
+// enqueueProgressLocked coalesces ev into an existing unread tail slot for the
+// same request and key when possible, or pushes a new subscriber-owned slot.
+// On buffer overflow it marks s lagged and returns remove=true.
+func (s *Subscription) enqueueProgressLocked(ev Event) (remove bool) {
+	if s.closed || s.lagged || s.shutdown {
+		return false
+	}
+	mp := ev.ModelProgress
+	key := progressKeyFor(mp.Progress)
+	if idx, ok := s.tail[key]; ok {
+		slot := &s.queue[idx]
+		if slot.ev.ModelProgress.RequestID == mp.RequestID {
+			switch key.kind {
+			case progressContent:
+				d := mp.Progress.ContentDelta
+				if slot.ev.ModelProgress.Progress.ContentDelta.Kind == d.Kind {
+					slot.text.WriteString(d.Text)
+					return false
+				}
+			case progressCall:
+				d := mp.Progress.CallDelta
+				c := slot.ev.ModelProgress.Progress.CallDelta
+				if d.ProviderCallID != "" {
+					c.ProviderCallID = d.ProviderCallID
+				}
+				if d.Name != "" {
+					c.Name = d.Name
+				}
+				slot.args = append(slot.args, d.Arguments...)
+				return false
+			case progressUsage:
+				u := mp.Progress.UsageSnapshot.Clone()
+				slot.ev.ModelProgress.Progress.UsageSnapshot = &u
+				return false
+			}
+		}
+	}
+	if s.count >= s.buffer {
+		s.markLaggedLocked()
+		return true
+	}
+	qe := queuedEvent{key: key}
+	mpCopy := *mp
+	switch key.kind {
+	case progressContent:
+		d := *mp.Progress.ContentDelta
+		var b strings.Builder
+		b.WriteString(d.Text)
+		d.Text = ""
+		mpCopy.Progress = modelexec.Progress{ContentDelta: &d}
+		qe.text = &b
+	case progressCall:
+		d := *mp.Progress.CallDelta
+		qe.args = bytes.Clone(d.Arguments)
+		d.Arguments = nil
+		mpCopy.Progress = modelexec.Progress{CallDelta: &d}
+	case progressUsage:
+		u := mp.Progress.UsageSnapshot.Clone()
+		mpCopy.Progress = modelexec.Progress{UsageSnapshot: &u}
+	}
+	qe.ev = Event{Kind: EventModelProgress, ModelProgress: &mpCopy}
+	idx := s.pushLocked(qe)
+	if s.tail == nil {
+		s.tail = map[progressKey]int{}
+	}
+	s.tail[key] = idx
+	s.wakeLocked()
+	return false
+}
+
+// enqueueStructuralLocked first prunes progress made obsolete by ev, closes
+// any open progress-coalescing tail, and then queues ev. If ev still does not
+// fit, the subscriber is marked lagged and emptied, and remove reports that the
+// caller must unregister it.
 func (s *Subscription) enqueueStructuralLocked(ev Event, scope pruneScope, request session.ModelRequestID) (remove bool) {
 	if s.closed || s.lagged || s.shutdown {
 		return false
 	}
 	if scope != pruneNone {
 		s.pruneLocked(request, scope == pruneAll)
-		if scope == pruneAll || s.shedRequest == request {
-			s.resetShedLocked()
-		}
+	} else {
+		clear(s.tail)
 	}
-	if s.lenLocked() >= s.buffer {
-		s.lagged = true
-		s.queue = nil
-		s.head = 0
-		s.pendingProgress = 0
-		s.resetShedLocked()
-		s.wakeLocked()
+	if s.count >= s.buffer {
+		s.markLaggedLocked()
 		return true
 	}
-	s.pushLocked(ev)
+	s.pushLocked(queuedEvent{ev: ev})
 	s.wakeLocked()
 	return false
 }
@@ -598,18 +645,8 @@ func (s *Subscription) tryNextLocked(ctx, owned context.Context) (ev Event, read
 	case s.lagged:
 		return Event{}, true, ErrSubscriberLagged
 	}
-	if s.lenLocked() > 0 {
-		ev = s.popLocked()
-		if ev.ModelProgress != nil || ev.ProgressDropped != nil {
-			s.pendingProgress--
-		}
-		if s.shedding && s.shedWaitDrain && s.progressRoomLocked() {
-			s.shedWaitDrain = false
-		}
-		return ev, true, nil
-	}
-	if s.shedding && s.shedWaitDrain && s.progressRoomLocked() {
-		s.shedWaitDrain = false
+	if s.count > 0 {
+		return s.popLocked(), true, nil
 	}
 	switch {
 	case s.shutdown:
@@ -624,11 +661,11 @@ func (s *Subscription) tryNextLocked(ctx, owned context.Context) (ev Event, read
 
 // Next returns the next event, blocking until one is queued or ctx ends. It
 // returns ErrSubscriptionClosed after Close and ErrSubscriberLagged after a
-// structural overflow, both before any queued event. Otherwise queued events
-// drain first; then it returns resourcegroup.ErrGroupShuttingDown after
-// Shutdown or the ownership context's error after lease loss. If ctx ends
-// first it returns ctx.Err() and leaves the subscription open. A nil or zero
-// receiver or nil ctx returns resourcegroup.ErrInvalid.
+// buffer overflow, both before any queued event. Otherwise queued events drain
+// first; then it returns resourcegroup.ErrGroupShuttingDown after Shutdown or
+// the ownership context's error after lease loss. If ctx ends first it returns
+// ctx.Err() and leaves the subscription open. A nil or zero receiver or nil ctx
+// returns resourcegroup.ErrInvalid.
 func (s *Subscription) Next(ctx context.Context) (Event, error) {
 	if s == nil || s.rt == nil || ctx == nil {
 		return Event{}, resourcegroup.ErrInvalid
@@ -641,6 +678,10 @@ func (s *Subscription) Next(ctx context.Context) (Event, error) {
 		if ready {
 			if err != nil {
 				return Event{}, err
+			}
+			// EventModelProgress slots are already subscriber-owned on enqueue.
+			if ev.Kind == EventModelProgress {
+				return ev, nil
 			}
 			return ev.clone(), nil
 		}
@@ -668,8 +709,8 @@ func (s *Subscription) Close() {
 	s.closed = true
 	s.queue = nil
 	s.head = 0
-	s.pendingProgress = 0
-	s.resetShedLocked()
+	s.count = 0
+	s.tail = nil
 	s.wakeLocked()
 	s.mu.Unlock()
 }

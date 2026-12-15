@@ -20,7 +20,7 @@
 // RunEndedCaptureFailed closeout.
 //
 // While invoked, the Invoker may stream display-only Progress (content
-// deltas, requested-call deltas, and cumulative usage snapshots) through the
+// deltas, requested-call deltas, and per-invocation usage snapshots) through the
 // emit callback. Each update is validated against StepInput.Limits, detached,
 // and passed to StepInput.Observer.OnProgress; invalid updates are dropped
 // without failing the invocation. emit is an in-flight barrier: callbacks are

@@ -22,9 +22,10 @@ type Progress struct {
 	ContentDelta *ContentDelta
 	// CallDelta appends to one provisional requested call.
 	CallDelta *RequestedCallDelta
-	// UsageSnapshot is the complete cumulative provisional usage observed so
-	// far. Each snapshot replaces the previous one (never summed) and is
-	// superseded by the Outcome's Usage. It must be active.
+	// UsageSnapshot is the complete latest-replacement provisional usage
+	// observed so far for this single invocation (not the whole session). Each
+	// snapshot replaces the previous one (never summed) and is superseded by
+	// the Outcome's Usage. It must be active.
 	UsageSnapshot *session.UsageReport
 }
 

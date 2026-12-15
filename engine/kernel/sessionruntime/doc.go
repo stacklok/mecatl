@@ -51,10 +51,13 @@
 // within Config.Session.Policy.PayloadLimits, stays frozen through its
 // outcome commit, and is cleared when the outcome is accepted, when
 // non-persistence is proven (EventProvisionalDiscarded), or silently when the
-// run ends unresolved. Each Subscription is bounded: a lagging subscriber
-// enters shedding (pruning queued progress for that request), drops subsequent
-// progress in O(1), and later resynchronizes with one EventProgressDropped,
-// while one that cannot queue a structural event fails with
+// run ends unresolved. If content or call deltas overflow PayloadLimits or
+// conflict in branch or kind, the cache freezes (Truncated), publishes one
+// EventProvisionalTruncated, and suppresses further content and call deltas
+// while continuing to forward UsageSnapshot updates. Each Subscription is
+// bounded: unread EventModelProgress deltas in the queue tail coalesce in
+// place by item/part/usage key, obsolete progress is pruned when its request
+// resolves, and any buffer overflow closes only that subscriber with
 // ErrSubscriberLagged. Publishers never block on subscribers.
 //
 // # Provisional scope

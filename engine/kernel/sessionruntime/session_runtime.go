@@ -66,8 +66,6 @@ type SessionRuntime struct {
 	// unobservedCommit is a resolved detached commit outcome that no caller
 	// has returned yet; WaitCommit reports it once.
 	unobservedCommit *commitOp
-	// nextLaunchID is the last allocated LaunchID; it never resets.
-	nextLaunchID uint64
 	// published is the latest locally applied accepted snapshot, advanced
 	// only by onCommit and Reload, so Snapshot and Subscribe agree exactly.
 	published session.Snapshot
@@ -112,7 +110,7 @@ func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.Commi
 	ev := &CommittedEvent{PrevHead: prev.Head(), Snapshot: next, ReloadRequired: res.ReloadRequired}
 	scope, cleared := pruneNone, session.ModelRequestID{}
 	if run := r.run; r.mode == modeRun && run != nil {
-		ev.Source, ev.LaunchID = CommitSourceRun, run.launchID
+		ev.Source, ev.Run = CommitSourceRun, run
 		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
 			for rec := range recs {
 				if mr, ok := rec.ModelRequest(); ok {
@@ -312,7 +310,7 @@ func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 // otherwise with sessiongate.Gate.Reload's errors, including
 // sessiongate.ErrNotReloadRequired. On success, it discards an unobserved
 // commit outcome and publishes EventReloaded with the reloaded snapshot;
-// subscriptions stay open and LaunchIDs keep increasing.
+// subscriptions stay open.
 //
 // A reloaded history may hold an active run this runtime does not drive; see
 // Load for the deferred handling.

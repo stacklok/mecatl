@@ -529,7 +529,7 @@ func mustIdle(t *testing.T, rt *sessionruntime.SessionRuntime) {
 func startRun(t *testing.T, rt *sessionruntime.SessionRuntime, in sessionruntime.RunInput) *sessionruntime.Run {
 	t.Helper()
 	run, err := rt.StartRun(in)
-	if err != nil || run == nil || run.LaunchID() == 0 {
+	if err != nil || run == nil {
 		t.Fatalf("StartRun() = %v, %v", run, err)
 	}
 	return run
@@ -558,7 +558,7 @@ func retryWait(t *testing.T, run *sessionruntime.Run) (sessionruntime.RunResult,
 // methods report ErrRunEnded, and that the runtime owns no run.
 func requireRunDone(t *testing.T, rt *sessionruntime.SessionRuntime, run *sessionruntime.Run) {
 	t.Helper()
-	if st := run.Status(); st.State != sessionruntime.RunStateDone || st.LaunchID != run.LaunchID() {
+	if st := run.Status(); st.State != sessionruntime.RunStateDone {
 		t.Fatalf("Status() = %+v, want done", st)
 	}
 	if err := run.Cancel(); !errors.Is(err, sessionruntime.ErrRunEnded) {
