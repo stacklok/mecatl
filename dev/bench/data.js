@@ -509880,6 +509880,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797328086186,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4864da550c23dcceebc925fdd4213e088905f58e",
+          "message": "test(catalog): update tests for models removed in catalog refresh (#3266)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T11:08:21+01:00",
+          "tree_id": "74e82ad0d879ebefc1c8012dc6d73a9012aa61f1",
+          "url": "https://github.com/stacklok/mecatl/commit/4864da550c23dcceebc925fdd4213e088905f58e"
+        },
+        "date": 1797330057499,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13203,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12911.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -662906,6 +662945,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797330053144,
+  "lastUpdate": 1797330058313,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
