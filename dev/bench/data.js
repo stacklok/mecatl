@@ -459674,6 +459674,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797327334406,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "41898282+github-actions[bot]@users.noreply.github.com",
+            "name": "github-actions[bot]",
+            "username": "github-actions[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "88b9a1b1edbefee483abdfc01e11e5a35eae75af",
+          "message": "chore(catalog): refresh models.dev curated subset (#3256)\n\nCo-authored-by: github-actions[bot] <github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T10:25:20+01:00",
+          "tree_id": "8a2903af9b16402402b8eff15ddaef2b4653aad4",
+          "url": "https://github.com/stacklok/mecatl/commit/88b9a1b1edbefee483abdfc01e11e5a35eae75af"
+        },
+        "date": 1797328081550,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -662361,6 +662395,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797328077710,
+  "lastUpdate": 1797328082361,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
