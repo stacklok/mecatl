@@ -511865,6 +511865,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797333616236,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "913296f3d74b20795eede5bb94a019acd142e6ab",
+          "message": "build(deps): negate Slack bot lockfile in Renovate examples rule (#3269)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T13:07:52+01:00",
+          "tree_id": "8909f235a1e6e03320fbd30ca186e49119c29f9e",
+          "url": "https://github.com/stacklok/mecatl/commit/913296f3d74b20795eede5bb94a019acd142e6ab"
+        },
+        "date": 1797337239748,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13191,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12901,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -665461,6 +665500,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797337235553,
+  "lastUpdate": 1797337240702,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
