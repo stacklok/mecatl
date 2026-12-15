@@ -9,7 +9,9 @@ import {
   ProtocolError,
   SESSION_ID_HEADER_NAME,
   ServerError,
+  ServerFeature,
   SessionMode,
+  TranscriptPointStatus,
 } from "../src/index.js";
 
 interface SeenCall {
@@ -413,6 +415,136 @@ describe("session lifecycle transport parity", () => {
     expect("mode" in (createBodies[0] ?? {})).toBe(false);
     expect(createBodies[1]?.mode).toBe("default");
     expect((await session.snapshot()).mode).toBe(SessionMode.Yolo);
+    await http.close();
+  });
+
+  it("agentDefinitionName and transcript point lookup round-trip over grpc and http", async () => {
+    const grpcCreateRequests: string[] = [];
+    const grpcTranscriptRequests: Array<{ incarnation: string; toolCallId: string }> = [];
+    const grpc = connect({
+      transport: createRouterTransport((router) => {
+        router.service(HarnessService, {
+          createSession: (request) => {
+            grpcCreateRequests.push(request.agentDefinitionName);
+            return {
+              resolvedAgentDefinitionName: request.agentDefinitionName,
+              sessionId: "agent-session",
+            };
+          },
+          getCompatibilityInfo: () => ({
+            apiMajor: 2,
+            capabilities: { mcpRefresh: true },
+            features: [
+              ServerFeature.ServerInfo,
+              ServerFeature.SessionAgentDefinitions,
+              ServerFeature.TranscriptPoint,
+            ],
+          }),
+          getSessionTranscript: (request) => {
+            grpcTranscriptRequests.push({
+              incarnation: request.incarnation,
+              toolCallId: request.toolCallId,
+            });
+            return {
+              complete: true,
+              messages: [{ role: "assistant", text: "found" }],
+              point: {
+                messageIndex: 0,
+                status: TranscriptPointStatus.Transcript,
+                toolCallId: request.toolCallId,
+              },
+              sessionId: request.sessionId,
+            };
+          },
+        });
+      }),
+      transportKind: "grpc",
+    });
+
+    const grpcCompatibility = await grpc.server.compatibility();
+    expect(grpcCompatibility.capabilities.mcpRefresh).toBe(true);
+    const grpcSession = await grpc.sessions.create({ agentDefinitionName: "reviewer" });
+    const grpcTranscript = await grpcSession.transcript({
+      incarnation: "inc-42",
+      toolCallId: "call-7",
+    });
+    expect(grpcCreateRequests).toEqual(["reviewer"]);
+    expect(grpcTranscriptRequests).toEqual([{ incarnation: "inc-42", toolCallId: "call-7" }]);
+    expect(grpcTranscript.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 0,
+      status: TranscriptPointStatus.Transcript,
+      toolCallId: "call-7",
+    });
+    await grpc.close();
+
+    const httpCreateBodies: Record<string, unknown>[] = [];
+    const httpTranscriptQueries: Array<{ incarnation: string | null; toolCallId: string | null }> =
+      [];
+    const http = connect({
+      transport: createHttpTransport({
+        baseUrl: "http://mecatl.test",
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/v1/compatibility") {
+            return Response.json({
+              api_major: 2,
+              capabilities: { mcp_refresh: true },
+              features: [
+                ServerFeature.ServerInfo,
+                ServerFeature.SessionAgentDefinitions,
+                ServerFeature.TranscriptPoint,
+              ],
+            });
+          }
+          if (url.pathname === "/v1/sessions") {
+            const body = init?.body === undefined ? {} : JSON.parse(String(init.body));
+            httpCreateBodies.push(body);
+            return Response.json(
+              {
+                resolved_agent_definition_name: body.agent_definition_name,
+                session_id: "agent-session",
+              },
+              { status: 201 },
+            );
+          }
+          if (url.pathname === "/v1/sessions/agent-session/transcript") {
+            httpTranscriptQueries.push({
+              incarnation: url.searchParams.get("incarnation"),
+              toolCallId: url.searchParams.get("tool_call_id"),
+            });
+            return Response.json({
+              complete: true,
+              messages: [{ role: "assistant", text: "found" }],
+              point: {
+                message_index: 0,
+                status: TranscriptPointStatus.Transcript,
+                tool_call_id: url.searchParams.get("tool_call_id"),
+              },
+              session_id: "agent-session",
+            });
+          }
+          throw new Error(`unexpected path ${url.pathname}`);
+        },
+      }),
+      transportKind: "http",
+    });
+
+    const httpCompatibility = await http.server.compatibility();
+    expect(httpCompatibility.capabilities.mcpRefresh).toBe(true);
+    const httpSession = await http.sessions.create({ agentDefinitionName: "reviewer" });
+    const httpTranscript = await httpSession.transcript({
+      incarnation: "inc-42",
+      toolCallId: "call-7",
+    });
+    expect(httpCreateBodies).toEqual([{ agent_definition_name: "reviewer" }]);
+    expect(httpTranscriptQueries).toEqual([{ incarnation: "inc-42", toolCallId: "call-7" }]);
+    expect(httpTranscript.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 0,
+      status: TranscriptPointStatus.Transcript,
+      toolCallId: "call-7",
+    });
     await http.close();
   });
 

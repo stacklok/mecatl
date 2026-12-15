@@ -11,8 +11,9 @@ import {
   ServerCapabilitiesSchema,
   SessionCapabilitiesSchema,
   SessionSchema,
+  TranscriptPointSchema,
 } from "../src/gen/mecatl/v1/harness_pb.js";
-import { connect, ProtocolError, SessionMode } from "../src/index.js";
+import { connect, ProtocolError, SessionMode, TranscriptPointStatus } from "../src/index.js";
 import { projectSessionSnapshot, projectSessionTranscript } from "../src/session-projections.js";
 
 function session() {
@@ -228,6 +229,82 @@ describe("session projections", () => {
     expect(transcript?.messages[0]?.toolResult?.blocks[0]?.audience).toEqual(["user"]);
   });
 
+  it("transcript projects point metadata, strips private fields in archived messages, and detaches", () => {
+    const archivedProto = create(GetSessionTranscriptResponseSchema, {
+      complete: true,
+      kind: "main",
+      point: {
+        archivedMessages: [
+          {
+            parts: [{ data: new Uint8Array([5, 6]), kind: 1, mimeType: "image/png" }],
+            providerPhase: "private-phase",
+            reasoning: "private-reasoning",
+            reasoningItemId: "private-id",
+            role: "assistant",
+            text: "archived",
+            toolCalls: [{ args: "{}", id: "call-1", name: "Read" }],
+          },
+        ],
+        messageIndex: 0,
+        status: TranscriptPointStatus.CompactionArchive,
+        toolCallId: "call-1",
+      },
+      sessionId: "session",
+    });
+    const archived = projectSessionTranscript(archivedProto, "session");
+    expect(archived?.point).toEqual({
+      archivedMessages: [
+        {
+          parts: [{ data: new Uint8Array([5, 6]), kind: 1, mimeType: "image/png", url: "" }],
+          role: "assistant",
+          text: "archived",
+          toolCalls: [{ args: "{}", id: "call-1", name: "Read" }],
+        },
+      ],
+      messageIndex: 0,
+      status: TranscriptPointStatus.CompactionArchive,
+      toolCallId: "call-1",
+    });
+    expect(archived?.point?.archivedMessages[0]).not.toHaveProperty("reasoning");
+    expect(archived?.point?.archivedMessages[0]).not.toHaveProperty("providerPhase");
+    expect(archived?.point?.archivedMessages[0]).not.toHaveProperty("reasoningItemId");
+
+    const protoPart = archivedProto.point?.archivedMessages[0]?.parts[0];
+    expect(protoPart).toBeDefined();
+    if (protoPart !== undefined) protoPart.data[0] = 9;
+    expect(archived?.point?.archivedMessages[0]?.parts[0]?.data[0]).toBe(5);
+
+    const mismatch = projectSessionTranscript(
+      create(GetSessionTranscriptResponseSchema, {
+        complete: false,
+        point: { status: TranscriptPointStatus.OtherIncarnation },
+        sessionId: "session",
+      }),
+      "session",
+    );
+    expect(mismatch?.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 0,
+      status: TranscriptPointStatus.OtherIncarnation,
+    });
+    expect(mismatch?.point).not.toHaveProperty("toolCallId");
+
+    const future = projectSessionTranscript(
+      create(GetSessionTranscriptResponseSchema, {
+        complete: true,
+        point: { messageIndex: 2, status: "future_status", toolCallId: "call-2" },
+        sessionId: "session",
+      }),
+      "session",
+    );
+    expect(future?.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 2,
+      status: "future_status",
+      toolCallId: "call-2",
+    });
+  });
+
   it("snapshot and transcript reject malformed or mismatched responses", async () => {
     let getKind: "missing" | "mismatch" | "unknown-mode" = "missing";
     let transcriptId = "";
@@ -348,6 +425,12 @@ describe("session projections", () => {
         "toolCalls",
         "toolResult",
       ].sort(),
+    );
+    expect(fields(GetSessionTranscriptResponseSchema)).toEqual(
+      ["activity", "complete", "kind", "messages", "point", "relationship", "sessionId"].sort(),
+    );
+    expect(fields(TranscriptPointSchema)).toEqual(
+      ["archivedMessages", "messageIndex", "status", "toolCallId"].sort(),
     );
   });
 });

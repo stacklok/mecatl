@@ -15,6 +15,7 @@ import type {
   ServerCapabilities as ProtoServerCapabilities,
   Session as ProtoSession,
   SessionRelationship as ProtoSessionRelationship,
+  TranscriptPoint as ProtoTranscriptPoint,
   ToolCall,
   ToolResult,
   Usage,
@@ -156,6 +157,8 @@ export interface ServerCapabilities {
   readonly debugMcp: boolean;
   readonly workspaceEnrollment: boolean;
   readonly mcpConnectorStatus: boolean;
+  /** Whether direct/global MCP source reconciliation is wired. */
+  readonly mcpRefresh: boolean;
 }
 
 /** An authoritative, detached view of one durable session. @public */
@@ -201,6 +204,40 @@ export interface SessionActivityReplayStatus {
   readonly authoritative: boolean;
 }
 
+/** Known status values reported by {@link SessionTranscriptPoint.status}. @public */
+export const TranscriptPointStatus = {
+  Transcript: "transcript",
+  CompactionArchive: "compaction_archive",
+  NotKept: "not_kept",
+  OtherIncarnation: "other_incarnation",
+  Ambiguous: "ambiguous",
+} as const;
+
+/** One known transcript-point status value. @public */
+export type TranscriptPointStatus =
+  (typeof TranscriptPointStatus)[keyof typeof TranscriptPointStatus];
+
+/** Location of a requested tool call or incarnation mismatch in a transcript read. @public */
+export interface SessionTranscriptPoint {
+  /** Requested tool call ID; absent when only an incarnation mismatch was reported. */
+  readonly toolCallId?: string;
+  /**
+   * Where the call was found: `"transcript"`, `"compaction_archive"`, `"not_kept"`,
+   * `"other_incarnation"`, `"ambiguous"`, or a future unknown value.
+   */
+  readonly status: string;
+  /**
+   * Index of the message that made the call in `messages` or `archivedMessages`,
+   * as `status` indicates; `0` otherwise.
+   */
+  readonly messageIndex: number;
+  /**
+   * Human-display projection of the compaction archive holding the call,
+   * populated when `status === "compaction_archive"`.
+   */
+  readonly archivedMessages: readonly SessionTranscriptMessage[];
+}
+
 /** The authoritative, ordered conversation for one session. @public */
 export interface SessionTranscript {
   readonly sessionId: string;
@@ -209,6 +246,8 @@ export interface SessionTranscript {
   readonly activity?: SessionActivityReplayStatus;
   readonly kind: string;
   readonly relationship?: SessionRelationship;
+  /** Location of the requested tool call or incarnation mismatch, when queried. */
+  readonly point?: SessionTranscriptPoint;
 }
 
 function present(value: string): string | undefined {
@@ -278,6 +317,7 @@ export function projectServerCapabilities(value: ProtoServerCapabilities): Serve
     ...(value.manualDream === undefined ? {} : { manualDream: manualDream(value.manualDream) }),
     mcp: value.mcp,
     mcpConnectorStatus: value.mcpConnectorStatus,
+    mcpRefresh: value.mcpRefresh,
     memory: value.memory,
     modelSelection: value.modelSelection,
     posture: value.posture,
@@ -359,6 +399,15 @@ function transcriptMessage(value: ConversationMessage): SessionTranscriptMessage
     text: value.text,
     toolCalls: value.toolCalls.map(toolCall),
     ...(value.toolResult === undefined ? {} : { toolResult: toolResult(value.toolResult) }),
+  };
+}
+
+function transcriptPoint(value: ProtoTranscriptPoint): SessionTranscriptPoint {
+  return {
+    archivedMessages: value.archivedMessages.map(transcriptMessage),
+    messageIndex: value.messageIndex,
+    status: value.status,
+    ...(present(value.toolCallId) === undefined ? {} : { toolCallId: value.toolCallId }),
   };
 }
 
@@ -489,6 +538,7 @@ export function projectSessionTranscript(
     complete: value.complete,
     kind: value.kind,
     messages: value.messages.map(transcriptMessage),
+    ...(value.point === undefined ? {} : { point: transcriptPoint(value.point) }),
     ...(value.relationship === undefined ? {} : { relationship: relationship(value.relationship) }),
     sessionId: value.sessionId,
   };

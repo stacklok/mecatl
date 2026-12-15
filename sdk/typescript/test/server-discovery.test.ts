@@ -60,6 +60,7 @@ const completeCapabilities = {
   },
   mcp: true,
   mcpConnectorStatus: true,
+  mcpRefresh: true,
   memory: true,
   modelSelection: true,
   posture: "future-posture",

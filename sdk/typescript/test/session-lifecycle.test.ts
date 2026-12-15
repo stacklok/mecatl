@@ -11,6 +11,7 @@ import {
   ServerError,
   ServerFeature,
   SessionMode,
+  TranscriptPointStatus,
   TransportError,
   UnsupportedFeatureError,
 } from "../src/index.js";
@@ -122,6 +123,150 @@ describe("session lifecycle", () => {
       );
       await client.close();
     }
+  });
+
+  it("gates agentDefinitionName on session_agent_definitions and verifies the server echo", async () => {
+    const requested: string[] = [];
+    let advertised = false;
+    let echoed = "";
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: (request) => {
+          requested.push(request.agentDefinitionName);
+          return { resolvedAgentDefinitionName: echoed, sessionId: "created" };
+        },
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: advertised
+            ? [ServerFeature.ServerInfo, ServerFeature.SessionAgentDefinitions]
+            : [ServerFeature.ServerInfo],
+        }),
+      });
+    });
+
+    const withoutFeature = connect({ transport });
+    await expect(
+      withoutFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof UnsupportedFeatureError &&
+        error.feature === ServerFeature.SessionAgentDefinitions,
+    );
+    expect(requested).toEqual([]);
+    // Empty string preserves ordinary session creation without requiring the feature.
+    await expect(
+      withoutFeature.sessions.create({ agentDefinitionName: "" }),
+    ).resolves.toMatchObject({ id: "created" });
+    expect(requested).toEqual([""]);
+    await withoutFeature.close();
+
+    advertised = true;
+    const withFeature = connect({ transport });
+    echoed = "";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+    echoed = "other-agent";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+    echoed = "release-reviewer";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).resolves.toMatchObject({ id: "created" });
+    expect(requested).toEqual(["", "release-reviewer", "release-reviewer", "release-reviewer"]);
+    await withFeature.close();
+  });
+
+  it("transcript gates point selectors on transcript_point and keeps plain reads compatible", async () => {
+    const seen: Array<{
+      readonly caller: string | null;
+      readonly incarnation: string;
+      readonly toolCallId: string;
+    }> = [];
+    let advertised = false;
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: () => ({ sessionId: "session" }),
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: advertised
+            ? [ServerFeature.ServerInfo, ServerFeature.TranscriptPoint]
+            : [ServerFeature.ServerInfo],
+        }),
+        getSessionTranscript: (request, context) => {
+          seen.push({
+            caller: context.requestHeader.get("x-caller"),
+            incarnation: request.incarnation,
+            toolCallId: request.toolCallId,
+          });
+          return {
+            complete: true,
+            messages: [{ role: "assistant", text: "checked" }],
+            ...(request.toolCallId
+              ? {
+                  point: {
+                    messageIndex: 0,
+                    status: TranscriptPointStatus.Transcript,
+                    toolCallId: request.toolCallId,
+                  },
+                }
+              : {}),
+            sessionId: request.sessionId,
+          };
+        },
+      });
+    });
+
+    const withoutFeature = connect({ transport });
+    const legacySession = await withoutFeature.sessions.create({});
+    await expect(legacySession.transcript()).resolves.toMatchObject({
+      complete: true,
+      sessionId: "session",
+    });
+    await expect(
+      legacySession.transcript({ incarnation: "inc-1", toolCallId: "call-1" }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof UnsupportedFeatureError && error.feature === ServerFeature.TranscriptPoint,
+    );
+    await expect(legacySession.transcript({ incarnation: "inc-1" })).rejects.toBeInstanceOf(
+      UnsupportedFeatureError,
+    );
+    await expect(legacySession.transcript({ toolCallId: "call-1" })).rejects.toBeInstanceOf(
+      UnsupportedFeatureError,
+    );
+    expect(seen).toEqual([{ caller: null, incarnation: "", toolCallId: "" }]);
+    await withoutFeature.close();
+
+    advertised = true;
+    const withFeature = connect({ transport });
+    const session = await withFeature.sessions.create({});
+    const onHeader = vi.fn();
+    const onTrailer = vi.fn();
+    const result = await session.transcript({
+      headers: { "x-caller": "audit" },
+      incarnation: "inc-1",
+      onHeader,
+      onTrailer,
+      toolCallId: "call-1",
+    });
+    expect(result.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 0,
+      status: TranscriptPointStatus.Transcript,
+      toolCallId: "call-1",
+    });
+    expect(onHeader).toHaveBeenCalledTimes(1);
+    expect(onTrailer).toHaveBeenCalledTimes(1);
+    expect(seen.at(-1)).toEqual({
+      caller: "audit",
+      incarnation: "inc-1",
+      toolCallId: "call-1",
+    });
+    await withFeature.close();
   });
 
   it("create, get, fork, close, and delete map to their RPCs", async () => {

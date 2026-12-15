@@ -29,7 +29,10 @@ const session = await client.sessions.create({});
 
 Load a known session with `client.sessions.get(sessionId)`. Use
 `client.sessions.fork(sessionId)` when the application needs a new session with
-the source conversation history.
+the source conversation history. Pass `agentDefinitionName` to
+`client.sessions.create()` to bind a new session root to a named agent
+definition when the server advertises `ServerFeature.SessionAgentDefinitions`;
+the SDK verifies that the server echoes the bound name verbatim.
 
 `session.close()` releases runtime resources without removing stored state.
 `session.delete()` permanently removes the session and its store-managed
@@ -96,6 +99,12 @@ Snapshots and transcripts are detached, readonly SDK values. They do not expose
 generated protobuf messages or provider-private replay fields. The `complete`
 field on a transcript confirms that it came from one authoritative session-store
 load. Activity replay remains a separate, non-authoritative event view.
+
+To verify a session incarnation or locate a tool call from an audit record, pass
+`incarnation` (and optionally `toolCallId`) to `transcript()` when the server
+advertises `ServerFeature.TranscriptPoint`. The server reports the match in
+`transcript.point`, including archived messages when compaction moved the call
+out of active history.
 
 ## Change a session
 

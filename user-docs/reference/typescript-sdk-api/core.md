@@ -189,6 +189,8 @@ For entry points and runtime support, see the [SDK API overview](./index.md).
 | [`SessionTokenUsage`](#api-sessiontokenusage-interface) | Interface |
 | [`SessionTranscript`](#api-sessiontranscript-interface) | Interface |
 | [`SessionTranscriptMessage`](#api-sessiontranscriptmessage-interface) | Interface |
+| [`SessionTranscriptOptions`](#api-sessiontranscriptoptions-interface) | Interface |
+| [`SessionTranscriptPoint`](#api-sessiontranscriptpoint-interface) | Interface |
 | [`SetModelOptions`](#api-setmodeloptions-interface) | Interface |
 | [`Skills`](#api-skills-interface) | Interface |
 | [`Soul`](#api-soul-interface) | Interface |
@@ -218,6 +220,8 @@ For entry points and runtime support, see the [SDK API overview](./index.md).
 | [`TitleAttemptEventPayload`](#api-titleattempteventpayload-interface) | Interface |
 | [`ToolCallEventPayload`](#api-toolcalleventpayload-interface) | Interface |
 | [`ToolResultEventPayload`](#api-toolresulteventpayload-interface) | Interface |
+| [`TranscriptPointStatus`](#api-transcriptpointstatus-typealias) | Type alias |
+| [`TranscriptPointStatus`](#api-transcriptpointstatus-variable) | Variable |
 | [`TransportError`](#api-transporterror-class) | Class |
 | [`TransportKind`](#api-transportkind-typealias) | Type alias |
 | [`TurnEndEventPayload`](#api-turnendeventpayload-interface) | Interface |
@@ -1399,6 +1403,14 @@ Session-creation fields map directly onto CreateSessionRequest.
 
 ```ts
 export interface CreateSessionOptions
+```
+
+<Heading as="h4" id="api-createsessionoptions-agentdefinitionname-propertysignature"><code>CreateSessionOptions.agentDefinitionName</code></Heading>
+
+Named AgentDef to bind this session's root to. Requires the `session_agent_definitions` server feature; the SDK verifies the server echoes the bound name verbatim.
+
+```ts
+agentDefinitionName?: string;
 ```
 
 <Heading as="h4" id="api-createsessionoptions-debugmcpservers-propertysignature"><code>CreateSessionOptions.debugMcpServers</code></Heading>
@@ -4481,6 +4493,14 @@ readonly mcp: boolean;
 readonly mcpConnectorStatus: boolean;
 ```
 
+<Heading as="h4" id="api-servercapabilities-mcprefresh-propertysignature"><code>ServerCapabilities.mcpRefresh</code></Heading>
+
+Whether direct/global MCP source reconciliation is wired.
+
+```ts
+readonly mcpRefresh: boolean;
+```
+
 <Heading as="h4" id="api-servercapabilities-memory-propertysignature"><code>ServerCapabilities.memory</code></Heading>
 
 ```ts
@@ -5032,19 +5052,21 @@ Throws: `ProtocolError` when the server response is missing or mismatched.
 
 <Heading as="h4" id="api-session-transcript-methodsignature"><code>Session.transcript</code></Heading>
 
-Reads the authoritative model-visible conversation.
+Reads the authoritative model-visible conversation. Pass `incarnation` (and optionally `toolCallId`) to verify a session incarnation or locate a specific tool call; requires `ServerFeature.TranscriptPoint`.
 
 ```ts
-transcript(options?: RequestOptions): Promise<SessionTranscript>;
+transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript>;
 ```
 
 Parameters:
 
-- `options` (`RequestOptions`, optional): Request headers, cancellation signal, and deadline.
+- `options` (`SessionTranscriptOptions`, optional): Optional transcript-point selector plus request headers, cancellation signal, and deadline.
 
 Returns: `Promise<SessionTranscript>`: The ordered transcript without provider-private replay fields.
 
 Throws: `ProtocolError` when the server response is missing or mismatched.
+
+Throws: `UnsupportedFeatureError` when `incarnation` or `toolCallId` is set on a server without `transcript_point`.
 
 <Heading as="h3" id="api-sessionactivity-interface"><code>SessionActivity</code></Heading>
 
@@ -5711,6 +5733,14 @@ readonly kind: string;
 readonly messages: readonly SessionTranscriptMessage[];
 ```
 
+<Heading as="h4" id="api-sessiontranscript-point-propertysignature"><code>SessionTranscript.point</code></Heading>
+
+Location of the requested tool call or incarnation mismatch, when queried.
+
+```ts
+readonly point?: SessionTranscriptPoint;
+```
+
 <Heading as="h4" id="api-sessiontranscript-relationship-propertysignature"><code>SessionTranscript.relationship</code></Heading>
 
 ```ts
@@ -5759,6 +5789,70 @@ readonly toolCalls: readonly ToolCallEventPayload[];
 
 ```ts
 readonly toolResult?: ToolResultEventPayload;
+```
+
+<Heading as="h3" id="api-sessiontranscriptoptions-interface"><code>SessionTranscriptOptions</code></Heading>
+
+Options accepted by `Session.transcript`.
+
+```ts
+export interface SessionTranscriptOptions extends RequestOptions
+```
+
+<Heading as="h4" id="api-sessiontranscriptoptions-incarnation-propertysignature"><code>SessionTranscriptOptions.incarnation</code></Heading>
+
+Session incarnation to verify, matching an audit record's agent-instance reference. Requires the `transcript_point` server feature.
+
+```ts
+incarnation?: string;
+```
+
+<Heading as="h4" id="api-sessiontranscriptoptions-toolcallid-propertysignature"><code>SessionTranscriptOptions.toolCallId</code></Heading>
+
+Tool-call ID to locate in the transcript or compaction archive. Requires `incarnation` and the `transcript_point` server feature.
+
+```ts
+toolCallId?: string;
+```
+
+<Heading as="h3" id="api-sessiontranscriptpoint-interface"><code>SessionTranscriptPoint</code></Heading>
+
+Location of a requested tool call or incarnation mismatch in a transcript read.
+
+```ts
+export interface SessionTranscriptPoint
+```
+
+<Heading as="h4" id="api-sessiontranscriptpoint-archivedmessages-propertysignature"><code>SessionTranscriptPoint.archivedMessages</code></Heading>
+
+Human-display projection of the compaction archive holding the call, populated when `status === "compaction_archive"`.
+
+```ts
+readonly archivedMessages: readonly SessionTranscriptMessage[];
+```
+
+<Heading as="h4" id="api-sessiontranscriptpoint-messageindex-propertysignature"><code>SessionTranscriptPoint.messageIndex</code></Heading>
+
+Index of the message that made the call in `messages` or `archivedMessages`, as `status` indicates; `0` otherwise.
+
+```ts
+readonly messageIndex: number;
+```
+
+<Heading as="h4" id="api-sessiontranscriptpoint-status-propertysignature"><code>SessionTranscriptPoint.status</code></Heading>
+
+Where the call was found: `"transcript"`, `"compaction_archive"`, `"not_kept"`, `"other_incarnation"`, `"ambiguous"`, or a future unknown value.
+
+```ts
+readonly status: string;
+```
+
+<Heading as="h4" id="api-sessiontranscriptpoint-toolcallid-propertysignature"><code>SessionTranscriptPoint.toolCallId</code></Heading>
+
+Requested tool call ID; absent when only an incarnation mismatch was reported.
+
+```ts
+readonly toolCallId?: string;
 ```
 
 <Heading as="h3" id="api-setmodeloptions-interface"><code>SetModelOptions</code></Heading>
@@ -7441,6 +7535,14 @@ A decoded direct-team stream frame.
 export type TeamRunEvent = TeamMemberRunEvent | TeamOutcomeRunEvent;
 ```
 
+<Heading as="h3" id="api-transcriptpointstatus-typealias"><code>TranscriptPointStatus</code></Heading>
+
+One known transcript-point status value.
+
+```ts
+export type TranscriptPointStatus = (typeof TranscriptPointStatus)[keyof typeof TranscriptPointStatus];
+```
+
 <Heading as="h3" id="api-transportkind-typealias"><code>TransportKind</code></Heading>
 
 Transport implementations supported by the SDK.
@@ -7678,6 +7780,20 @@ The API major implemented by this SDK.
 
 ```ts
 SUPPORTED_API_MAJOR = 2
+```
+
+<Heading as="h3" id="api-transcriptpointstatus-variable"><code>TranscriptPointStatus</code></Heading>
+
+Known status values reported by `SessionTranscriptPoint.status`.
+
+```ts
+TranscriptPointStatus: {
+    readonly Transcript: "transcript";
+    readonly CompactionArchive: "compaction_archive";
+    readonly NotKept: "not_kept";
+    readonly OtherIncarnation: "other_incarnation";
+    readonly Ambiguous: "ambiguous";
+}
 ```
 
 <Heading as="h3" id="api-workspaceenrollmentstatus-variable"><code>WorkspaceEnrollmentStatus</code></Heading>
