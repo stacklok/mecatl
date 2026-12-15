@@ -508292,6 +508292,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797281639445,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21c52f39d22472e80e7bb879f48de22a227d8487",
+          "message": "docs(execution): document bring-your-own environment images (#3249)",
+          "timestamp": "2026-12-15T07:57:34+01:00",
+          "tree_id": "861846b812cd66a77104ef2723427005867beb1b",
+          "url": "https://github.com/stacklok/mecatl/commit/21c52f39d22472e80e7bb879f48de22a227d8487"
+        },
+        "date": 1797318604463,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13170.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12881,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -660862,6 +660901,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797318600790,
+  "lastUpdate": 1797318605415,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
