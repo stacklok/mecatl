@@ -461464,6 +461464,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797332713452,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dfc8a849fa38ab01f1b20db2ce928dea90ddb768",
+          "message": "build(deps): keep Slack bot and SDK tests in sync with Renovate (#3268)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>",
+          "timestamp": "2026-12-15T12:04:28+01:00",
+          "tree_id": "22f4d22b8c796b3d6d63f891c2bb25dcb724e16d",
+          "url": "https://github.com/stacklok/mecatl/commit/dfc8a849fa38ab01f1b20db2ce928dea90ddb768"
+        },
+        "date": 1797333609820,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -664916,6 +664950,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797333604074,
+  "lastUpdate": 1797333611121,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
