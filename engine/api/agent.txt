@@ -351,7 +351,7 @@ type SubagentTool struct{}
 type Supervisor struct{}
 type SupervisorOption func(*Supervisor)
 type TeamEvent struct{Member string; MemberSessionID string; MemberIncarnation session.IncarnationID; Event session.Event; ContextWindow int}
-type TeamMemberArg struct{Name string "json:\"name\""; Role string "json:\"role\""; Mutating bool "json:\"mutating,omitempty\""; Agent string "json:\"agent,omitempty\""; Provider string "json:\"provider,omitempty\""; Model string "json:\"model,omitempty\""}
+type TeamMemberArg struct{Name string "json:\"name\""; Role string "json:\"role\""; Mutating bool "json:\"mutating,omitempty\""; Agent string "json:\"agent,omitempty\""; Provider string "json:\"provider,omitempty\""; Model string "json:\"model,omitempty\""; ReasoningEffort string "json:\"reasoning_effort,omitempty\""}
 type TeamMemberEngineFactory func(t *team.Team, spec MemberSpec, routedModel string) MemberBuild
 type TeamOption func(*TeamTool)
 type TeamOutcome struct{Rounds int; Quiescent bool; Members []MemberOutcome; Report string; Findings []session.TeamFindingSnapshot; BudgetExhausted bool; Usage session.Usage}

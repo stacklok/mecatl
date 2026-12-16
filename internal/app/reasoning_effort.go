@@ -7,11 +7,13 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 )
 
-// The NEUTRAL reasoning-effort vocabulary. It is a COMPOSITION-level
-// string vocabulary, deliberately NOT a port enum: the loop never branches on it,
-// the engine/api surface stays clean, and the per-provider adapter maps the
-// neutral token to its own SDK enum. "auto" / "" mean UNSET — do not send a
-// reasoning-effort field at all (the provider's own default applies).
+// The NEUTRAL reasoning-effort vocabulary. It is deliberately NOT a port enum:
+// the loop never branches on effort semantics, and per-provider adapters map
+// the neutral token to their own SDK enum. "auto" / "" mean UNSET at provider
+// resolution time — do not send a reasoning-effort field at all (the provider's
+// own default applies). Delegation tool schemas in engine/agent/modelrouter.go
+// mirror the same closed 6-token set while keeping "auto" distinct from ""
+// (omitted/inherit); TestDelegationEffortVocabularyMatchesApp pins parity.
 const (
 	effortAuto   = "auto"
 	effortLow    = "low"
@@ -33,11 +35,12 @@ var validReasoningEfforts = map[string]struct{}{
 }
 
 // NormalizeReasoningEffort validates and canonicalises a reasoning-effort token
-// against the neutral vocabulary. It trims + lowercases, treats "auto"
-// and "" as UNSET (returns "", true), and returns ("", false) for any token
-// outside the closed set — the caller treats false as "unset + WARN" (fail-soft:
-// an unknown token must never produce a 400-causing wire param). It is the SINGLE
-// validator for the neutral effort vocabulary, shared by composition + CLI folds.
+// against the neutral vocabulary for composition + CLI folds. It trims +
+// lowercases, treats "auto" and "" as UNSET (returns "", true), and returns
+// ("", false) for any token outside the closed set — the caller treats false as
+// "unset + WARN" (fail-soft: an unknown token must never produce a 400-causing
+// wire param). Delegation tool-call arguments use engine/agent's sibling
+// validator, which preserves "auto" as an explicit provider-default reset.
 func NormalizeReasoningEffort(token string) (string, bool) {
 	t := strings.ToLower(strings.TrimSpace(token))
 	if t == "" || t == effortAuto {

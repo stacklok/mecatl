@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -48,9 +49,13 @@ const maxTeamPreview = 200
 // serves both paths.
 //
 // routedModel is the OPT-IN model router's concrete model id for an UNDEFINED
-// member, "" otherwise. When a selector is resolved (explicitly or by routing),
-// spec.Selector carries the full provider/model target and its evidence to the
-// same factory. A defined member without an explicit selector uses its own def.
+// member, "" otherwise. When a selector is resolved (explicitly, automatically,
+// or as an effort-only override with Target.Model == "" and
+// Target.ReasoningEffort != ""), spec.Selector carries the full target and its
+// evidence to the same factory. A defined member without an explicit model
+// selector keeps its own model while honoring any effort override on
+// spec.Selector.Target.ReasoningEffort. Returning a nil Engine fails closed
+// when an explicit override cannot be applied.
 type TeamMemberEngineFactory func(t *team.Team, spec MemberSpec, routedModel string) MemberBuild
 
 // TeamMemberArg is one roster entry the model supplies in a Team call. It maps
@@ -72,6 +77,9 @@ type TeamMemberArg struct {
 	// Provider and Model form this member's optional explicit selector.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ReasoningEffort optionally overrides this member's reasoning effort
+	// ("auto", "low", "medium", "high", "xhigh", or "max").
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // teamArgs is the argument payload the model supplies when calling the Team tool.
@@ -112,7 +120,8 @@ var teamSchema = json.RawMessage(`{
           "mutating": {"type": "boolean", "description": "True if the member needs to edit/write files (runs in a self-contained copied workspace with edit/write/shell). False (default) runs read-only in an isolated throwaway git worktree with full shell for INSPECTION (git log/show, cat, build, test) but no Edit/Write. Neither is merged back."},
           "agent": {"type": "string", "description": "Optional configured specialist definition for this member."},
           "provider": {"type": "string", "description": "Optional provider id for this member's model selector. Requires model."},
-          "model": {"type": "string", "description": "Optional model selector for this member. Omit provider and model to retain current routing."}
+          "model": {"type": "string", "description": "Optional model selector for this member. Omit provider and model to retain current routing."},
+          "reasoning_effort": {"type": "string", "enum": ["inherit", "auto", "low", "medium", "high", "xhigh", "max"], "description": "Optional reasoning effort level for this member. 'inherit' (default, same as omitting) keeps the inherited, specialist, alias, or routed effort; 'auto' overrides a pinned effort back to the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically (or omitted if the model accepts no effort tiers). Combinable with agent, model, or automatic routing."}
         },
         "required": ["name", "role"]
       }
@@ -548,12 +557,19 @@ func (t *TeamTool) resolveMemberSelectors(members []TeamMemberArg) ([]MemberSpec
 		if !validDelegationSelectorValue(members[i].Provider) || !validDelegationSelectorValue(members[i].Model) {
 			return nil, fmt.Errorf("member %q: selector values must be valid UTF-8 without control or format characters and at most 512 bytes", specs[i].Name)
 		}
+		effort, effortOK := normalizeDelegationReasoningEffort(members[i].ReasoningEffort)
+		if !effortOK {
+			return nil, errors.New(delegationEffortError(fmt.Sprintf("member %q", specs[i].Name), members[i].ReasoningEffort))
+		}
 		provider := strings.TrimSpace(members[i].Provider)
 		model := strings.TrimSpace(members[i].Model)
 		if provider != "" && model == "" {
 			return nil, fmt.Errorf("member %q: `provider` requires `model`", specs[i].Name)
 		}
 		if model == "" {
+			if effort != "" {
+				specs[i].Selector = &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: effort}}
+			}
 			continue
 		}
 		if t.selectorResolver == nil {
@@ -569,6 +585,9 @@ func (t *TeamTool) resolveMemberSelectors(members []TeamMemberArg) ([]MemberSpec
 		}
 		if specs[i].AgentType != "" && resolved.ProviderBearing {
 			return nil, fmt.Errorf("member %q: a named specialist does not accept a provider-bearing selector", specs[i].Name)
+		}
+		if effort != "" {
+			resolved.Target.ReasoningEffort = effort
 		}
 		specs[i].Selector = &resolved
 	}

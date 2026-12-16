@@ -322,6 +322,9 @@ func toolDisciplineHints(tools []tool.ToolSpec) string {
 			writeSentence(&b, "Use same-turn read-only Subagent calls instead for independent result-only fan-out.")
 		}
 	}
+	if present["Subagent"] || present["Parallel"] || present["Team"] {
+		writeSentence(&b, "Omit reasoning_effort on delegation calls by default to keep inherited, alias, or routed effort; set it only when a task specifically warrants dialing reasoning down (for example low for mechanical lookups) or up (for example high or xhigh for deep analysis).")
+	}
 	if present["Remember"] || present["Recall"] || present["SearchMemory"] ||
 		present["RememberUser"] || present["RecallUser"] || present["SearchUserModel"] {
 		writeSentence(&b, "Use the memory tools to persist or recall durable facts across sessions.")

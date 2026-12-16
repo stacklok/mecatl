@@ -191,6 +191,9 @@ type MemberSpec struct {
 	// lead's top-level task, or a teammate's role briefing).
 	InitialPrompt string
 	// Selector is the composition-validated explicit target, if one was requested.
+	// It may be effort-only (Target.Model == "" with Target.ReasoningEffort != ""),
+	// preserving automatic routing or the member's own resolved model while
+	// overriding its reasoning effort.
 	Selector *ResolvedModelSelector
 }
 
@@ -274,9 +277,13 @@ type MemberBuild struct {
 // isolated member MAY be given Shell while a base-sharing read-only member must not.
 //
 // routedModel is the OPT-IN router's concrete model for an undefined member.
-// For provider-aware selections (explicit or automatic), spec.Selector carries
+// For provider-aware selections (explicit or automatic) or effort-only overrides
+// (Target.Model == "" with Target.ReasoningEffort != ""), spec.Selector carries
 // the complete target and evidence to the same factory. A defined member without
-// an explicit selector keeps its own model.
+// an explicit model selector keeps its own model, applying any effort override
+// from spec.Selector.Target.ReasoningEffort. A factory that cannot honor an
+// explicit reasoning_effort override fails closed by returning a nil Engine
+// (consistent with Subagent and Parallel target factories).
 type MemberEngine func(spec MemberSpec, routedModel string) MemberBuild
 
 // Supervisor orchestrates one agent team. Build it with NewSupervisor, enrol
@@ -833,8 +840,13 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// routeTask sees one classification at a time.
 	var routedCategory, routedModel, routingReason string
 	var routingDecision *session.RoutingDecision
-	selected := ResolvedModelSelector{}
+	hasModelSelector := spec.Selector != nil && strings.TrimSpace(spec.Selector.Target.Model) != ""
+	explicitEffort := ""
 	if spec.Selector != nil {
+		explicitEffort = strings.TrimSpace(spec.Selector.Target.ReasoningEffort)
+	}
+	selected := ResolvedModelSelector{}
+	if hasModelSelector {
 		selected = *spec.Selector
 		if selected.ExplicitRouterCategory == "" {
 			routingReason = session.RoutingReasonPinnedModel
@@ -843,6 +855,9 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		var routedTarget ModelTarget
 		routedCategory, routedTarget, routingReason, routingDecision = s.maybeRouteMember(ctx, spec)
 		routedModel = routedTarget.Model
+		if explicitEffort != "" {
+			routedTarget.ReasoningEffort = explicitEffort
+		}
 		selected = ResolvedModelSelector{Target: routedTarget, ActualProvider: routedTarget.Provider}
 	}
 
@@ -852,16 +867,24 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// Pass the selection in the existing member spec, so one factory handles both
 	// explicit provider choices and automatic routed targets.
 	buildSpec := spec
-	if strings.TrimSpace(selected.Target.Model) != "" {
+	if strings.TrimSpace(selected.Target.Model) != "" || strings.TrimSpace(selected.Target.ReasoningEffort) != "" {
 		buildSpec.Selector = &selected
+	} else {
+		buildSpec.Selector = nil
 	}
 	build := s.factory(buildSpec, selected.Target.Model)
 	eng := build.Engine
-	if eng == nil && spec.Selector == nil && routedModel != "" {
+	if eng == nil && !hasModelSelector && routedModel != "" {
 		if build.Close != nil {
 			_ = build.Close()
 		}
-		build = s.factory(spec, "")
+		fallbackSpec := spec
+		if explicitEffort != "" {
+			fallbackSpec.Selector = &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: explicitEffort}}
+		} else {
+			fallbackSpec.Selector = nil
+		}
+		build = s.factory(fallbackSpec, "")
 		eng = build.Engine
 	}
 	if eng == nil {
@@ -871,7 +894,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		s.team.RemoveMember(spec.Name)
 		return fmt.Errorf("%w for %q", ErrNilEngine, spec.Name)
 	}
-	if spec.Selector == nil {
+	if !hasModelSelector {
 		routeAccepted := strings.TrimSpace(routedModel) == "" ||
 			(eng.Model() == strings.TrimSpace(routedModel) &&
 				(selected.Target.Provider == "" || build.Provider == selected.Target.Provider))
@@ -944,7 +967,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// unchanged.
 	limits := mergeLimits(s.limits, build.Limits)
 	provider := strings.TrimSpace(build.Provider)
-	if provider == "" && spec.Selector != nil {
+	if provider == "" && hasModelSelector {
 		provider = strings.TrimSpace(selected.ActualProvider)
 	}
 	sess, err := newTeamMemberSessionInEnvironment(s.sessionID(spec.Name), mode, ws, limits, build.Engine.now(), s.teamID, spec.Name, s.caps.parentSessionID, s.caps.parentIncarnation)

@@ -156,6 +156,7 @@ func TestToolDisciplineHints(t *testing.T) {
 		"Do not use Parallel merely for independent read-only investigation; use same-turn Subagent calls instead.",
 		"Use Team only for workers that must coordinate through shared tasks or messages over multiple rounds.",
 		"Use same-turn read-only Subagent calls instead for independent result-only fan-out.",
+		"Omit reasoning_effort on delegation calls by default",
 		"Use the memory tools to persist or recall durable facts across sessions.",
 		"Make independent tool calls in parallel; never pass placeholder or guessed arguments.",
 	} {
@@ -164,10 +165,13 @@ func TestToolDisciplineHints(t *testing.T) {
 		}
 	}
 
-	// Shell absent → no reserve-Shell line.
+	// Shell absent → no reserve-Shell line, no delegation reasoning_effort line.
 	noShell := prompt.Build(prompt.Config{Tools: []tool.ToolSpec{{Name: "Read"}}}).StablePrefix
 	if strings.Contains(noShell, "Reserve Shell") {
 		t.Errorf("Shell-absent catalog should omit the reserve-Shell line\nprefix=%q", noShell)
+	}
+	if strings.Contains(noShell, "reasoning_effort") {
+		t.Errorf("delegation-absent catalog should omit reasoning_effort guidance\nprefix=%q", noShell)
 	}
 	if !strings.Contains(noShell, "Make independent tool calls in parallel") {
 		t.Errorf("parallel line must always be present\nprefix=%q", noShell)
