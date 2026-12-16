@@ -40,19 +40,6 @@ func (t lifecycleMarkerTool) Execute(_ context.Context, call session.ToolCall, _
 	return session.NewToolResult(call.ID, t.name), nil
 }
 
-type lifecycleParkingTool struct {
-	*lifecycleTool
-	authorization session.ExternalAuthorization
-}
-
-func (t *lifecycleParkingTool) RequestAuthorization(context.Context, session.ToolCall) (session.ExternalAuthorization, bool, error) {
-	return t.authorization, true, nil
-}
-
-func (*lifecycleParkingTool) AbortAuthorization(context.Context, session.ExternalAuthorization) error {
-	return nil
-}
-
 type failNextAuthorizationSaveStore struct {
 	port.SessionStore
 	failures atomic.Int32

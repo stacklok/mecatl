@@ -357,3 +357,16 @@ func drainLifecycleRun(t *testing.T, svc *Service, result MCPAuthorizationResult
 	svc.FinishRun("authorization-session", result.Run)
 	return events
 }
+
+type lifecycleParkingTool struct {
+	*lifecycleTool
+	authorization session.ExternalAuthorization
+}
+
+func (t *lifecycleParkingTool) RequestAuthorization(context.Context, session.ToolCall) (session.ExternalAuthorization, bool, error) {
+	return t.authorization, true, nil
+}
+
+func (*lifecycleParkingTool) AbortAuthorization(context.Context, session.ExternalAuthorization) error {
+	return nil
+}
