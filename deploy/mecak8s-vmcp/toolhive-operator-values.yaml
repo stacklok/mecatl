@@ -1,0 +1,9 @@
+# Fixture values for the pinned ToolHive operator chart.
+operator:
+  env:
+    # Keep this disposable fixture out of ToolHive's anonymous usage telemetry
+    # and update checks. Pods do not inherit the developer's shell environment,
+    # and the pinned v0.45.0 operator does not pass this opt-out to the workloads
+    # it creates, so vmcp.yaml sets it on the vMCP and proxy runner pods too.
+    - name: TOOLHIVE_SKIP_UPDATE_CHECK
+      value: "true"
