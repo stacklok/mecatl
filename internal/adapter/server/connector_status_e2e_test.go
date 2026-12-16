@@ -2,11 +2,9 @@ package server
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 
-	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
@@ -19,26 +17,6 @@ type connectorBrokerSpy struct {
 func (s *connectorBrokerSpy) AttachSession(ctx context.Context, id session.SessionID) (brokercontract.Attachment, brokercontract.AttachOutcome, error) {
 	s.attaches++
 	return s.Service.AttachSession(ctx, id)
-}
-
-type connectorStoreSpy struct {
-	port.SessionStore
-	saves int
-	loads int
-	fail  bool
-}
-
-func (s *connectorStoreSpy) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
-	s.loads++
-	return s.SessionStore.Load(ctx, id)
-}
-
-func (s *connectorStoreSpy) Save(ctx context.Context, sess *session.Session) error {
-	s.saves++
-	if s.fail {
-		return errors.New("injected aggregate save failure")
-	}
-	return s.SessionStore.Save(ctx, sess)
 }
 
 func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brokercontract.EnrollmentState, catalogue brokercontract.CatalogueState) {

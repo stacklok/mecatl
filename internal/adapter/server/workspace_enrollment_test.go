@@ -159,22 +159,6 @@ func (b *enrollmentBroker) AttachSession(ctx context.Context, id session.Session
 	return b.attachment, outcome, nil
 }
 
-type enrollmentTool struct {
-	name     string
-	executed *atomic.Int32
-}
-
-func (t enrollmentTool) Spec() tool.ToolSpec {
-	return tool.ToolSpec{Name: t.name, Schema: json.RawMessage(`{"type":"object"}`)}
-}
-func (enrollmentTool) ReadOnly() bool { return true }
-func (t enrollmentTool) Execute(context.Context, session.ToolCall, tool.Environment) (session.ToolResult, error) {
-	if t.executed != nil {
-		t.executed.Add(1)
-	}
-	return session.NewToolResult("call", "ok"), nil
-}
-
 func newWorkspaceEnrollmentHTTPService(t *testing.T, ownershipEnforced bool) (*Service, *enrollmentBroker, *session.Session) {
 	t.Helper()
 	return newWorkspaceEnrollmentServiceWithStore(t, ownershipEnforced, memstore.New())

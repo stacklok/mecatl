@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
+	"sync/atomic"
 
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
@@ -11,6 +13,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
@@ -69,4 +72,40 @@ func (s *successorBrokerStore) Create(ctx context.Context, sess *session.Session
 		return errors.New("injected successor persistence failure")
 	}
 	return s.Store.Create(ctx, sess)
+}
+
+type connectorStoreSpy struct {
+	port.SessionStore
+	saves int
+	loads int
+	fail  bool
+}
+
+func (s *connectorStoreSpy) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
+	s.loads++
+	return s.SessionStore.Load(ctx, id)
+}
+
+func (s *connectorStoreSpy) Save(ctx context.Context, sess *session.Session) error {
+	s.saves++
+	if s.fail {
+		return errors.New("injected aggregate save failure")
+	}
+	return s.SessionStore.Save(ctx, sess)
+}
+
+type enrollmentTool struct {
+	name     string
+	executed *atomic.Int32
+}
+
+func (t enrollmentTool) Spec() tool.ToolSpec {
+	return tool.ToolSpec{Name: t.name, Schema: json.RawMessage(`{"type":"object"}`)}
+}
+func (enrollmentTool) ReadOnly() bool { return true }
+func (t enrollmentTool) Execute(context.Context, session.ToolCall, tool.Environment) (session.ToolResult, error) {
+	if t.executed != nil {
+		t.executed.Add(1)
+	}
+	return session.NewToolResult("call", "ok"), nil
 }
