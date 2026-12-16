@@ -5,7 +5,7 @@ package server_test
 // backend, as replicas behind a gateway do. A run on A is held open by a
 // blocking tool. These tests pin what each request answers on the replica that
 // runs the run and on the one that does not, over HTTP and gRPC, and what
-// changes once the run has settled, with Config.ReleaseWhenIdle off and on.
+// changes once the run has settled, with Config.LeaseReleaseWhenIdle off and on.
 //
 // The contract they pin is written once, in "Run controls across replicas" in
 // docs/architecture/deployment-and-hardening.md. Change both together.
@@ -193,16 +193,16 @@ func newAffinityReplica(t *testing.T, name string, c *affinityCluster, clock *aw
 		EnableSteer: true,
 	})
 	svc, err := newPlacementTestService(server.Config{
-		Engine:             engine,
-		Store:              c.store,
-		EventLog:           c.log,
-		SessionLease:       c.lease,
-		LeaseOwner:         name,
-		LeaseTTL:           idleTTL,
-		LeaseRenewInterval: time.Hour, // the fake clock never moves, so the renewer never needs to tick
-		MutationCapability: capability,
-		Now:                clock.Now,
-		ReleaseWhenIdle:    o.release,
+		Engine:               engine,
+		Store:                c.store,
+		EventLog:             c.log,
+		SessionLease:         c.lease,
+		LeaseOwner:           name,
+		LeaseTTL:             idleTTL,
+		LeaseRenewInterval:   time.Hour, // the fake clock never moves, so the renewer never needs to tick
+		MutationCapability:   capability,
+		Now:                  clock.Now,
+		LeaseReleaseWhenIdle: o.release,
 	})
 	if err != nil {
 		t.Fatalf("new service %s: %v", name, err)
@@ -224,7 +224,7 @@ func newAffinityReplica(t *testing.T, name string, c *affinityCluster, clock *aw
 
 // affinityOptions configures both replicas of a cluster.
 type affinityOptions struct {
-	release bool // Config.ReleaseWhenIdle
+	release bool // Config.LeaseReleaseWhenIdle
 	ask     bool // the first turn calls a tool that asks for permission
 }
 
@@ -423,7 +423,7 @@ func transcriptUserTexts(t *testing.T, store port.SessionStore, id session.Sessi
 
 // TestAffinityRunControlsOnOtherReplica pins every answer B gives while A runs
 // the run, and that none of them reaches A's run. The answers do not depend on
-// ReleaseWhenIdle while the run is live, so both settings run the same steps.
+// LeaseReleaseWhenIdle while the run is live, so both settings run the same steps.
 func TestAffinityRunControlsOnOtherReplica(t *testing.T) {
 	for _, release := range []bool{false, true} {
 		name := "release-when-idle-off"
@@ -606,7 +606,7 @@ func affinityGetEvents(t *testing.T, r *affinityReplica, id session.SessionID) [
 // TestAffinityAfterRunSettles pins what each replica answers once A's run has
 // settled. A steer, cancel-steer or cancel that names the settled run answers
 // stale_run_control on both replicas whatever the setting. What differs is the
-// next prompt: with ReleaseWhenIdle off A keeps the lease and B refuses the
+// next prompt: with LeaseReleaseWhenIdle off A keeps the lease and B refuses the
 // prompt; with it on B takes the session over, and the run, with its controls,
 // now lives on B.
 func TestAffinityAfterRunSettles(t *testing.T) {
@@ -617,7 +617,7 @@ func TestAffinityAfterRunSettles(t *testing.T) {
 		sendExactControlsWantStale(t, c.a, id, settled, "settled steer", "on A after the run settled")
 		sendExactControlsWantStale(t, c.b, id, settled, "settled steer", "on B after the run settled")
 		if c.lease.free(t, id) {
-			t.Fatal("lease is free after A's run settled with ReleaseWhenIdle off")
+			t.Fatal("lease is free after A's run settled with LeaseReleaseWhenIdle off")
 		}
 		promptWantLeasedElsewhere(t, c.b, id, "on B after A's run settled")
 		// A still holds the lease, so its next prompt runs there.
@@ -639,7 +639,7 @@ func TestAffinityAfterRunSettles(t *testing.T) {
 		sendExactControlsWantStale(t, c.a, id, settled, "settled steer", "on A after the run settled")
 		sendExactControlsWantStale(t, c.b, id, settled, "settled steer", "on B after the run settled")
 		if !c.lease.free(t, id) {
-			t.Fatal("lease is still held after A's run settled with ReleaseWhenIdle on")
+			t.Fatal("lease is still held after A's run settled with LeaseReleaseWhenIdle on")
 		}
 
 		// B takes the session over: a prompt on B starts the next run there.
@@ -813,7 +813,7 @@ func TestAffinityLiveStreamIsProcessLocal(t *testing.T) {
 // TestAffinityUnqualifiedSteerFollowsTheLease: Service.Steer without a run id,
 // the routing call behind a Converse steer frame, promotes the steer into a new
 // run on a replica with no run of its own only when the lease is free. After A's
-// run has settled, B refuses it while A keeps the lease (ReleaseWhenIdle off) and
+// run has settled, B refuses it while A keeps the lease (LeaseReleaseWhenIdle off) and
 // runs it once A has released the lease (on).
 func TestAffinityUnqualifiedSteerFollowsTheLease(t *testing.T) {
 	for _, release := range []bool{false, true} {

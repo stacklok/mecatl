@@ -403,7 +403,7 @@ the session keeps reading `running` until a prompt takes it over, so the retry b
 ends in a prompt with backoff.
 
 Controls need affinity only while a run is live. A control that names a settled run
-answers `stale_run_control` on every replica. With `server.Config.ReleaseWhenIdle` off,
+answers `stale_run_control` on every replica. With `server.Config.LeaseReleaseWhenIdle` off,
 the default, the replica that ran the last turn keeps the lease, so prompts must also
 reach it or get `session_leased_elsewhere` until it exits or the lease expires. With the
 option on, the lease is released once the run settles (the exceptions are in
