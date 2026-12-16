@@ -96,9 +96,9 @@ Kubernetes session lease remains the ownership authority.
 A `mecak8s` pod keeps a session's lease for as long as the session stays loaded
 on it, including between turns. Pin each session to the pod that ran its last
 turn, or expect 409 from the other pods until that pod exits or the lease
-expires. Go applications that embed the server package can set
-`server.Config.LeaseReleaseWhenIdle` to release the lease when a run settles. The
-`mecak8s` binary does not set it, and the chart has no value for it.
+expires. The `mecak8s` binary and its chart have no setting that releases the
+lease between turns; applications that embed the server can choose that, as
+described in [SessionLease](/building/go/extension-points/session-lease.md#lease-lifecycle).
 
 Outbound model requests also carry `X-Mecatl-Root-Session-ID`. The root field
 stays constant across a main run's subagents, Parallel branches, team members,
