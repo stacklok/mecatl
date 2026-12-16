@@ -518217,6 +518217,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797414991003,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ce607559eaad087f302fd5556c99608e6e687529",
+          "message": "test(server): guard the test closure and add servertest (#3288)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T11:32:51+01:00",
+          "tree_id": "4b6729e6d861f045633cb48581b14b297ac6badf",
+          "url": "https://github.com/stacklok/mecatl/commit/ce607559eaad087f302fd5556c99608e6e687529"
+        },
+        "date": 1797417968579,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13168,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12886,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -673637,6 +673676,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797417962514,
+  "lastUpdate": 1797417969566,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
