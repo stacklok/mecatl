@@ -2,7 +2,7 @@ package app
 
 import (
 	mcpsource "github.com/stacklok/mecatl/internal/adapter/mcp/source"
-	serveradapter "github.com/stacklok/mecatl/internal/adapter/server"
+	serveradapter "github.com/stacklok/mecatl/session/server"
 )
 
 // The server package owns its own copy of the MCP inventory types

@@ -12,7 +12,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/jevrouter"
 	"github.com/stacklok/mecatl/internal/adapter/openaicompat"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 const (

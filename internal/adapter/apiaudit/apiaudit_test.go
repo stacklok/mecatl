@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	ib "github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 var owner = &session.Principal{Issuer: "https://idp.example.com", Subject: "alice-204", GrantType: session.GrantTypeUser}

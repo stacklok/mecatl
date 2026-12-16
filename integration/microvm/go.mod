@@ -7,6 +7,7 @@ require (
 	github.com/stacklok/mecatl v0.0.52
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/environment/microvm v0.0.0
+	github.com/stacklok/mecatl/session v0.0.0
 	go.uber.org/goleak v1.3.0
 )
 
@@ -325,3 +326,5 @@ replace github.com/stacklok/mecatl/internal/adaptersupport => ../../internal/ada
 replace github.com/stacklok/mecatl/identitybroker => ../../identitybroker
 
 replace github.com/stacklok/mecatl/agentdef => ../../agentdef
+
+replace github.com/stacklok/mecatl/session => ../../session

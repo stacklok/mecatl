@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/cliconfig"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // TestCallerIdentity_Scenario1_MisconfiguredOIDCFailsToStart pins AC1.6: with

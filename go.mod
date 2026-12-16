@@ -3,7 +3,6 @@ module github.com/stacklok/mecatl
 go 1.27.3
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/glamour/v2 v2.1.0
@@ -49,6 +48,7 @@ require (
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0
 	github.com/stacklok/mecatl/provider/openai v0.3.1
 	github.com/stacklok/mecatl/provider/openaichat v0.3.1
+	github.com/stacklok/mecatl/session v0.0.0
 	github.com/stacklok/toolhive v0.80.0
 	github.com/stacklok/toolhive-core v0.0.65
 	github.com/stacklok/typesafe-go v0.1.0
@@ -86,6 +86,7 @@ require (
 )
 
 require (
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2 // indirect
 	cel.dev/cel-go v0.33.4 // indirect
 	cel.dev/expr v0.26.0 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
@@ -345,3 +346,5 @@ replace github.com/stacklok/mecatl/provider/openaichat => ./provider/openaichat
 replace github.com/stacklok/mecatl/provider/ssefilter => ./provider/ssefilter
 
 replace github.com/stacklok/mecatl/agentdef => ./agentdef
+
+replace github.com/stacklok/mecatl/session => ./session

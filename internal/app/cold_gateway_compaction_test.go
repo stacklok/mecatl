@@ -20,7 +20,7 @@ import (
 	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	serveradapter "github.com/stacklok/mecatl/internal/adapter/server"
+	serveradapter "github.com/stacklok/mecatl/session/server"
 )
 
 const (

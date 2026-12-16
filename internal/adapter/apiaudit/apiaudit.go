@@ -21,7 +21,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	ib "github.com/stacklok/mecatl/identitybroker"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // The recorder is what the server records through: both interfaces are

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 // staleSessionSweepInterval is the ticker cadence for the sweep. A

@@ -18,9 +18,9 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/agentcredential"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
+	"github.com/stacklok/mecatl/session/agentcredential"
+	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // This file is the single construction site of the MCP broker adapter: it is

@@ -22,8 +22,8 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/creatediag"
+	"github.com/stacklok/mecatl/session/creatediag"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func newOperationID() (string, error) {

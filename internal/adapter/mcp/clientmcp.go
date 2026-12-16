@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/mcpapi"
+	"github.com/stacklok/mecatl/session/mcpapi"
 )
 
 // MaxClientServers caps how many MCP servers ONE client may declare on a single

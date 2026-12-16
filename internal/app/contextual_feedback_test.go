@@ -6,7 +6,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestPlanApprovalReceiptLifecycleClearsThroughRealService(t *testing.T) {

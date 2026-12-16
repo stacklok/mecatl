@@ -17,8 +17,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 // crashOrphanedSessionFixture builds a StateRunning session whose trailing

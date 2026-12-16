@@ -16,7 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/openaicompat"
 	"github.com/stacklok/mecatl/internal/adapter/openrouter"
-	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 // Coordination, publication and admission regressions live in

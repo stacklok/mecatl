@@ -9,7 +9,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
-	"github.com/stacklok/mecatl/internal/mcpapi"
+	"github.com/stacklok/mecatl/session/mcpapi"
 )
 
 // Prompt is defined in the leaf package internal/mcpapi so the session server can

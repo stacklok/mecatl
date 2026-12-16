@@ -44,7 +44,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/mcpapi"
+	"github.com/stacklok/mecatl/session/mcpapi"
 )
 
 // ErrUnknownServer is returned (wrapped) by the Provider routing methods when a

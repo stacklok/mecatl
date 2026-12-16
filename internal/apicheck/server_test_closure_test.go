@@ -205,12 +205,12 @@ func TestTestClosureFromGoList(t *testing.T) {
 	root := serverClosureRoot
 	output := goListLine(root, root+"/internal/adapter/skills") +
 		// A package rebuilt for the server's test binary counts once, under its plain path.
-		goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/internal/adapter/server.test]") +
+		goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/session/server.test]") +
 		goListLine(root, root+"/internal/adapter/microvm") +
 		// The server, its two test packages, the generated main, and the fixtures below it.
 		goListLine(root, serverClosurePackage) +
-		goListLine(root, serverClosurePackage+" [github.com/stacklok/mecatl/internal/adapter/server.test]") +
-		goListLine(root, serverClosurePackage+"_test [github.com/stacklok/mecatl/internal/adapter/server.test]") +
+		goListLine(root, serverClosurePackage+" [github.com/stacklok/mecatl/session/server.test]") +
+		goListLine(root, serverClosurePackage+"_test [github.com/stacklok/mecatl/session/server.test]") +
 		goListLine(root, serverClosurePackage+".test") +
 		goListLine(root, serverClosurePackage+"/servertest") +
 		// Other modules of the repository, and third-party modules, are allowed.
@@ -251,7 +251,7 @@ func TestTestClosureRejectsAnUnlistedRootPackage(t *testing.T) {
 		}
 		return out
 	}
-	base := goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/internal/adapter/server.test]") +
+	base := goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/session/server.test]") +
 		goListLine(root, root+"/internal/adapter/skills")
 	for _, tt := range []struct {
 		name                 string
@@ -260,7 +260,7 @@ func TestTestClosureRejectsAnUnlistedRootPackage(t *testing.T) {
 	}{
 		{name: "the tests reach what is listed", output: base},
 		{name: "a test file imports a root package that is not listed", output: base + goListLine(root, root+"/internal/adapter/osfs"), wantAdded: []string{"repo internal/adapter/osfs"}},
-		{name: "the same import reached through a test variant", output: base + goListLine(root, root+"/internal/adapter/osfs [github.com/stacklok/mecatl/internal/adapter/server.test]"), wantAdded: []string{"repo internal/adapter/osfs"}},
+		{name: "the same import reached through a test variant", output: base + goListLine(root, root+"/internal/adapter/osfs [github.com/stacklok/mecatl/session/server.test]"), wantAdded: []string{"repo internal/adapter/osfs"}},
 		{name: "a test file imports a module the server module may require", output: base + goListLine(serverClosureEngine, serverClosureEngine+"/adapter/memfs") + goListLine(root+"/adapters", root+"/adapters/jsonlstore")},
 		{name: "a listed package is no longer reached", output: goListLine(root, root+"/internal/adapter/skills"), wantStale: []string{"repo internal/adapter/microvm"}},
 	} {

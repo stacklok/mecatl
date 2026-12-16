@@ -32,11 +32,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/jevrouter"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
 	anthropicprovider "github.com/stacklok/mecatl/provider/anthropic"
 	openairesponse "github.com/stacklok/mecatl/provider/openai"
 	openaichatprovider "github.com/stacklok/mecatl/provider/openaichat"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestRootSessionProviderCorrelation_ConfiguredGuardrailDispatchPreservesRoot(t *testing.T) {

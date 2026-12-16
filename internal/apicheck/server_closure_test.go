@@ -35,7 +35,7 @@ import (
 //	  ./internal/adapter/server
 
 const (
-	serverClosurePackage = "github.com/stacklok/mecatl/internal/adapter/server"
+	serverClosurePackage = "github.com/stacklok/mecatl/session/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
 	// The contracts module holds the generated Harness API code, the session-affinity

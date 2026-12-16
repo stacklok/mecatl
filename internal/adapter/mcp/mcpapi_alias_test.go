@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/stacklok/mecatl/internal/mcpapi"
+	"github.com/stacklok/mecatl/session/mcpapi"
 )
 
 // The adapter's DTOs and sentinel are aliases of the leaf package's, so the server

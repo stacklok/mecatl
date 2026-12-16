@@ -12,8 +12,8 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 const discoveryCooldown = 10 * time.Second
