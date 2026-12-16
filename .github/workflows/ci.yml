@@ -1045,6 +1045,11 @@ jobs:
           GOFLAGS: -mod=readonly
         run: task test:identitybroker-standalone
 
+      # The session module: the session server (session/server) and the packages it
+      # needs, which outside hosts import to serve the Harness API.
+      - name: go build (session module)
+        run: cd session && go build ./...
+
       - name: go build (agentdef module)
         run: cd agentdef && go build ./...
 
@@ -1093,19 +1098,20 @@ jobs:
       # server closure in a throwaway module against that version and shows
       # skew on a PR without blocking it. It needs the module proxy. Delete this
       # step, `task test:server-consumer` and the server_skew category of
-      # relevant-changes.sh when the session module (#3093, #3196) builds with
-      # GOWORK=off against published pins.
+      # relevant-changes.sh when the session module (#3093) builds with
+      # GOWORK=off against published pins (`task test:session-standalone`, #3197).
       - name: Build the session server against the published engine
         if: needs.changes.outputs.server_skew_relevant == 'true'
         continue-on-error: true
         run: task test:server-consumer
 
-      # The server's test packages must build in a module of their own (#3195):
-      # this builds them with GOWORK=off in a throwaway module that holds only the
-      # server and the root packages that move with it at the cut, and requires
-      # only the sibling modules the session module may require. Replace it with
-      # the session module's standalone build when the cut lands (#3196).
-      - name: Build the session server's tests without the root module
+      # The session module, tests included, must build on its own go.mod without
+      # the root module (#3195, #3196): this builds it with GOWORK=off in a
+      # throwaway copy that takes the sibling modules from the checkout and allows
+      # only the siblings the session module may require. Replace it with
+      # `task test:session-standalone` once the sibling tags it pins carry the
+      # engine API the server uses (#3197).
+      - name: Build the session module and its tests without the root module
         run: task test:server-tests-standalone
 
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
@@ -1490,6 +1496,9 @@ jobs:
       - name: golangci-lint (identity broker module)
         run: cd identitybroker && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
+      - name: golangci-lint (session module)
+        run: cd session && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
+
       - name: golangci-lint (agentdef module)
         run: cd agentdef && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
@@ -1815,6 +1824,14 @@ jobs:
         run: |
           set -o pipefail
           cd contracts && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The session module is published for outside hosts of the Harness API: they
+      # get its own pins, not the versions the root's graph selects.
+      - name: govulncheck (session module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd session && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # The identity broker carries toolhive/pkg/authserver, so it inherits the
       # root's go-jose/v3 allowlist with the same expiry.

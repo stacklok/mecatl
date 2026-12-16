@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 ORDER = (
     "agentdef", "identitybroker", "engine", "contracts", "contracts/gen/go/mecatl/driver",
     "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic",
-    "provider/openai", "provider/openaichat", "adapters",
+    "provider/openai", "provider/openaichat", "adapters", "session",
 )
 # Never tagged here: root, runtime, test-only, and unpublished internal modules.
 CONSUMERS = (".", "environment/microvm", "integration/microvm")
@@ -44,6 +44,7 @@ IMPORTS = {
     "provider/openai": ("",),
     "provider/openaichat": ("",),
     "adapters": ("/grpcdriver", "/jsonlstore", "/redisstore"),
+    "session": ("/server",),
 }
 
 

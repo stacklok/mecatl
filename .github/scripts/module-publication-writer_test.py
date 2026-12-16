@@ -529,7 +529,7 @@ class WorkflowTests(unittest.TestCase):
                     "${{ needs.preflight.outputs.source }}": self.source,
                     "${{ needs.preflight.outputs.versions }}": json.dumps(self.versions),
                     "${{ needs.preflight.outputs.branch }}": self.branch,
-                    "${{ needs.adapters.outputs.head }}": parent,
+                    "${{ needs.session.outputs.head }}": parent,
                     "${{ steps.app.outputs.token }}": "fixture-not-a-secret",
                     "${{ needs.prepare.outputs.selected == 'true' && needs.publish.outputs.head || inputs.parent }}":
                         published if module in self.versions else parent}

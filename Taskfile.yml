@@ -55,6 +55,7 @@ vars:
     - internal/adaptersupport
     - contracts
     - identitybroker
+    - session
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -88,7 +89,8 @@ vars:
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
-  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybrokerintegration ./internal/serverintegration
+  # The server shard also runs the session module (session/server is its longest test binary).
+  RACE_SHARD_SERVER: ./internal/identitybrokerintegration ./internal/serverintegration
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -128,6 +130,9 @@ tasks:
       # The identity broker is its own module so the session server and outside
       # hosts can embed it without the root module.
       - cd identitybroker && go build ./...
+      # The session module holds the session server (session/server) and the
+      # packages it needs, so an outside host can serve the Harness API from it.
+      - cd session && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -574,8 +579,9 @@ tasks:
 
   # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
   # test binaries of up to 17 minutes under -race, so their top-level tests are
-  # split into parts; app and server run their RACE_SHARD_* packages; `root` runs every other
-  # root package; `modules` runs every other module and the microvm_dev gates.
+  # split into parts; app and server run their RACE_SHARD_* packages, and server also runs the
+  # session module; `root` runs every other root package; `modules` runs every other module and
+  # the microvm_dev gates.
   # Together the shards run exactly test:race.
   test:race:shard:
     desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, server, root, or modules)
@@ -631,7 +637,9 @@ tasks:
 
   test:_race-shard-server:
     internal: true
-    cmds:
+    deps:
+      - task: test:_module
+        vars: {MODULE: session, RACE: '-race'}
       - task: test:_race-packages
         vars: {PACKAGES: '{{.RACE_SHARD_SERVER}}'}
 
@@ -643,7 +651,7 @@ tasks:
   test:_race-shard-modules:
     internal: true
     vars:
-      MODULES: {ref: 'without .GO_MODULES "."'}
+      MODULES: {ref: 'without .GO_MODULES "." "session"'}
     deps:
       - for: {var: MODULES}
         task: test:_module
@@ -799,12 +807,12 @@ tasks:
       - sh .github/scripts/server-consumer.sh
 
   test:server-tests-standalone:
-    desc: Build the session server's test packages with GOWORK=off in a throwaway module holding only the server and the root packages that move with it (#3195).
+    desc: Build the session module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
     cmds:
       - sh .github/scripts/server-tests-standalone.sh
 
   server:closure:
-    desc: Check and count what internal/adapter/server reaches in this repository's modules and third-party modules (#3093).
+    desc: Check and count what session/server reaches in this repository's modules and third-party modules (#3093).
     cmds:
       - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
 
@@ -818,6 +826,43 @@ tasks:
     desc: Prove the test-only microVM integration module tests with GOWORK=off.
     cmds:
       - cd integration/microvm && GOWORK=off go test ./...
+
+  test:session-standalone:
+    desc: |
+      Prove the session module builds, vets + tests with NO workspace
+      (GOWORK=off) against the sibling versions session/go.mod pins: it, tests
+      included, never reaches the root module. Its go.mod must not require the
+      root module, its module graph must not hold it, and no package in its
+      `go list -deps -test` closure may belong to it. Until the engine API the
+      server uses is published (#3190, #3197) the build fails on the published
+      engine, so CI does not run this task yet; test:server-tests-standalone
+      runs the same build with the siblings taken from the checkout.
+    cmds:
+      - cmd: |
+          cd session
+          if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl"'; then
+            echo "session/go.mod requires the root module" >&2
+            exit 1
+          fi
+          if go mod edit -json | grep -E '"Replace"'; then
+            echo "session/go.mod has a replace directive; a publishable module has none" >&2
+            exit 1
+          fi
+      - cd session && GOWORK=off go build ./...
+      - cd session && GOWORK=off go vet ./...
+      - cmd: |
+          cd session
+          modules="$(GOWORK=off go list -m all)" || exit 1
+          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl '; then
+            echo "the session module's graph holds the root module" >&2
+            exit 1
+          fi
+          deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
+          if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl$'; then
+            echo "the session module, tests included, reaches root module packages" >&2
+            exit 1
+          fi
+      - cd session && GOWORK=off go test ./...
 
   test:engine-standalone:
     desc: |
@@ -1383,6 +1428,7 @@ tasks:
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd session && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1431,6 +1477,9 @@ tasks:
       # contracts/ is the published module of the generated Harness API code; its own
       # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
       - cmd: set -o pipefail; cd contracts && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The session module is published for outside hosts of the Harness API: its own
+      # pins, not the root's selected versions, are what those hosts get. No allowlist.
+      - cmd: set -o pipefail; cd session && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
       - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
@@ -1455,6 +1504,7 @@ tasks:
       - '"$GOLANGCI_LINT" run --allow-parallel-runners --fix ./...'
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
+      - 'cd session && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/ssefilter && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
