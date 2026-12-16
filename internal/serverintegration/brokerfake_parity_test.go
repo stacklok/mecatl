@@ -127,6 +127,23 @@ func (r *parityRun) record(step string, value any) {
 	r.log = append(r.log, step+": "+toString(value))
 }
 
+// recordDeadline logs the outcome of a step whose bounded wait is meant to
+// run out: an expired deadline is its expected outcome, not a failure.
+func (r *parityRun) recordDeadline(step string, err error) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		r.log = append(r.log, step+": deadline exceeded")
+		return
+	}
+	r.record(step, err)
+}
+
+// cancelled returns a context that is already cancelled.
+func cancelled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
 // await returns what ch delivers, failing the scenario at step when nothing
 // arrives within parityWait.
 func await[T any](r *parityRun, step string, ch <-chan T) T {
@@ -204,6 +221,41 @@ func (r *parityRun) blockingCall() (parityCall, <-chan struct{}, func()) {
 			return session.ToolResult{}, ctx.Err()
 		}
 	}, entered, release
+}
+
+// drainingCall is a call func whose calls, once their context is cancelled,
+// close cancelled and still wait for release before they return: a runtime
+// that cancels calls without waiting for them to drain returns before
+// release. A call that is never cancelled returns ok at release. release is
+// safe to call more than once, and the test's cleanup calls it.
+func (r *parityRun) drainingCall() (call parityCall, entered, cancelled <-chan struct{}, release func()) {
+	enteredCh := make(chan struct{})
+	cancelledCh := make(chan struct{})
+	released := make(chan struct{})
+	var enter, cancel, leave sync.Once
+	release = func() { leave.Do(func() { close(released) }) }
+	r.t.Cleanup(release)
+	return func(ctx context.Context, _ session.ToolCall) (session.ToolResult, error) {
+		enter.Do(func() { close(enteredCh) })
+		select {
+		case <-released:
+			return session.NewToolResult("call", "ok"), nil
+		case <-ctx.Done():
+			cancel.Do(func() { close(cancelledCh) })
+			<-released
+			return session.ToolResult{}, ctx.Err()
+		}
+	}, enteredCh, cancelledCh, release
+}
+
+// releaseAfterCancel returns a release step for waitsFor that first records
+// that the call in flight saw its cancellation, then lets it return.
+func (r *parityRun) releaseAfterCancel(cancelled <-chan struct{}, release func()) func() {
+	return func() {
+		await(r, "call sees its cancellation", cancelled)
+		r.record("call cancelled", true)
+		release()
+	}
 }
 
 // waitsFor reports whether op is still running after a short wait, then lets
@@ -338,19 +390,18 @@ var parityScenarios = []struct {
 }, {
 	name: "DeleteSession cancels the calls in flight and invalidates every handle",
 	run: func(r *parityRun) {
-		entered := make(chan struct{})
-		var once sync.Once
-		broker := r.build(func(ctx context.Context, _ session.ToolCall) (session.ToolResult, error) {
-			once.Do(func() { close(entered) })
-			<-ctx.Done()
-			return session.ToolResult{}, ctx.Err()
-		})
+		call, entered, cancelled, release := r.drainingCall()
+		broker := r.build(call)
 		first := r.attach("attach", broker, "parity-session")
 		r.record("commit", first.Commit(r.ctx()))
 		second := r.attach("attach again", broker, "parity-session")
 		called := r.callInFlight(first, entered)
-		deleted, err := broker.DeleteSession(r.ctx(), "parity-session")
-		r.record("delete", err)
+		var deleted brokercontract.DeleteOutcome
+		r.waitsFor("delete", r.releaseAfterCancel(cancelled, release), func(ctx context.Context) error {
+			var err error
+			deleted, err = broker.DeleteSession(ctx, "parity-session")
+			return err
+		})
 		r.record("delete outcome", string(deleted))
 		r.record("call in flight", await(r, "call in flight", called))
 		r.call("call first", first)
@@ -365,7 +416,38 @@ var parityScenarios = []struct {
 		again := r.attach("attach after delete", broker, "parity-session")
 		r.record("same binding", first.Binding() == again.Binding())
 	},
-	want: []string{"attach: created", "commit: ok", "attach again: reattached", "delete: ok", "delete outcome: deleted", "call in flight: canceled", "call first: state unavailable", "call second: state unavailable", "commit second: state unavailable", "close second: ok", "close second outcome: closed", "delete again: ok", "delete again outcome: not_found", "attach after delete: created", "same binding: false"},
+	want: []string{"attach: created", "commit: ok", "attach again: reattached", "delete waited: true", "call cancelled: true", "delete: ok", "delete outcome: deleted", "call in flight: canceled", "call first: state unavailable", "call second: state unavailable", "commit second: state unavailable", "close second: ok", "close second outcome: closed", "delete again: ok", "delete again outcome: not_found", "attach after delete: created", "same binding: false"},
+}, {
+	name: "Abort of a provisional creation cancels and joins a call in flight",
+	run: func(r *parityRun) {
+		call, entered, cancelled, release := r.drainingCall()
+		broker := r.build(call)
+		creator := r.attach("attach", broker, "parity-session")
+		called := r.callInFlight(creator, entered)
+		r.waitsFor("abort", r.releaseAfterCancel(cancelled, release), creator.Abort)
+		r.record("call in flight", await(r, "call in flight", called))
+		r.attach("attach after abort", broker, "parity-session")
+	},
+	want: []string{"attach: created", "abort waited: true", "call cancelled: true", "abort: ok", "call in flight: canceled", "attach after abort: created"},
+}, {
+	name: "a bounded Close gives up on a call that does not drain",
+	run: func(r *parityRun) {
+		call, entered, release := r.blockingCall()
+		broker := r.build(call)
+		attachment := r.attach("attach", broker, "parity-session")
+		called := r.callInFlight(attachment, entered)
+		ctx, cancel := context.WithTimeout(r.ctx(), 50*time.Millisecond)
+		defer cancel()
+		closed, err := attachment.Close(ctx)
+		r.recordDeadline("bounded close", err)
+		r.record("bounded close outcome", string(closed))
+		release()
+		r.record("call in flight", await(r, "call in flight", called))
+		closed, err = attachment.Close(r.ctx())
+		r.record("close again", err)
+		r.record("close again outcome", string(closed))
+	},
+	want: []string{"attach: created", "bounded close: deadline exceeded", "bounded close outcome: closed", "call in flight: ok", "close again: ok", "close again outcome: already_closed"},
 }, {
 	name: "Commit after DeleteSession finds no state",
 	run: func(r *parityRun) {
@@ -379,11 +461,14 @@ var parityScenarios = []struct {
 }, {
 	name: "runtime Close ends every session",
 	run: func(r *parityRun) {
-		broker := r.build(answerOK)
+		call, entered, cancelled, release := r.drainingCall()
+		broker := r.build(call)
 		first := r.attach("attach one", broker, "parity-one")
 		r.record("commit one", first.Commit(r.ctx()))
 		second := r.attach("attach two", broker, "parity-two")
-		r.record("close runtime", broker.close())
+		called := r.callInFlight(first, entered)
+		r.waitsFor("close runtime", r.releaseAfterCancel(cancelled, release), func(context.Context) error { return broker.close() })
+		r.record("call in flight", await(r, "call in flight", called))
 		r.call("call one", first)
 		r.call("call two", second)
 		r.record("commit two", second.Commit(r.ctx()))
@@ -395,7 +480,7 @@ var parityScenarios = []struct {
 		r.record("close handle outcome", string(closed))
 		r.record("close runtime again", broker.close())
 	},
-	want: []string{"attach one: created", "commit one: ok", "attach two: created", "close runtime: ok", "call one: state unavailable", "call two: state unavailable", "commit two: state unavailable", "attach after close: state unavailable", "delete after close: state unavailable", "close handle: ok", "close handle outcome: closed", "close runtime again: ok"},
+	want: []string{"attach one: created", "commit one: ok", "attach two: created", "close runtime waited: false", "close runtime: ok", "call cancelled: true", "call in flight: canceled", "call one: state unavailable", "call two: state unavailable", "commit two: state unavailable", "attach after close: state unavailable", "delete after close: state unavailable", "close handle: ok", "close handle outcome: closed", "close runtime again: ok"},
 }, {
 	name: "invalid session IDs are refused with the contract rule",
 	run: func(r *parityRun) {
@@ -437,7 +522,9 @@ var parityScenarios = []struct {
 		broker := r.build(answerOK)
 		attachment := r.attach("attach", broker, "parity-session")
 		unknown := session.ExternalAuthorization{ID: "unknown", Binding: "unknown-binding", ExpiresAt: time.Now().Add(time.Hour)}
-		_, err := attachment.PresentAuthorization(r.ctx(), unknown)
+		_, err := attachment.PrepareGrantedAuthorization(r.ctx(), session.PendingAuthorization{Authorization: unknown, Call: session.NewToolCall("parked", "mcp__calendar__list", json.RawMessage(`{}`))})
+		r.record("prepare granted authorization", err)
+		_, err = attachment.PresentAuthorization(r.ctx(), unknown)
 		r.record("present authorization", err)
 		_, err = attachment.AuthorizationStatus(r.ctx(), unknown)
 		r.record("authorization status", err)
@@ -460,8 +547,92 @@ var parityScenarios = []struct {
 			r.record("completed enrollment", completed)
 		}
 	},
-	want: []string{"attach: created", "present authorization: authorization not found", "authorization status: authorization not found", "cancel authorization: authorization not found", "begin enrollment: error", "observe enrollment: state unavailable", "cancel enrollment: authorization not found", "observe invalid ref: error", "reset enrollment: ok", "reports completed enrollment: true", "completed enrollment: false"},
+	want: []string{"attach: created", "prepare granted authorization: authorization not found", "present authorization: authorization not found", "authorization status: authorization not found", "cancel authorization: authorization not found", "begin enrollment: error", "observe enrollment: state unavailable", "cancel enrollment: authorization not found", "observe invalid ref: error", "reset enrollment: ok", "reports completed enrollment: true", "completed enrollment: false"},
+}, {
+	name: "a cancelled context is refused before anything else",
+	run: func(r *parityRun) {
+		// The call func honours its context: with one that ignores it, the
+		// real runtime usually runs a call whose context is already
+		// cancelled (its opCtx.Err check races context.AfterFunc), so the
+		// outcome would not be deterministic.
+		call, _, _ := r.blockingCall()
+		broker := r.build(call)
+		attachment := r.attach("attach", broker, "parity-session")
+		ctx := cancelled()
+		_, _, err := broker.AttachSession(ctx, "parity-session")
+		r.record("attach", err)
+		_, err = broker.DeleteSession(ctx, "parity-session")
+		r.record("delete", err)
+		r.record("call", invoke(ctx, attachment))
+		r.recordAttachmentMethods(ctx, attachment)
+		r.record("commit", attachment.Commit(ctx))
+		r.record("abort", attachment.Abort(ctx))
+		_, err = attachment.Close(ctx)
+		r.record("close", err)
+		_, err = attachment.Close(r.ctx())
+		r.record("close with a live context", err)
+	},
+	want: slices.Concat(
+		[]string{"attach: created", "attach: canceled", "delete: canceled", "call: canceled"},
+		attachmentMethodOutcomes("canceled", "canceled", "canceled"),
+		[]string{"commit: canceled", "abort: canceled", "close: canceled", "close with a live context: ok"},
+	),
+}, {
+	name: "authorization and enrollment on a closed handle",
+	run: func(r *parityRun) {
+		broker := r.build(answerOK)
+		attachment := r.attach("attach", broker, "parity-session")
+		_, err := attachment.Close(r.ctx())
+		r.record("close", err)
+		r.recordAttachmentMethods(r.ctx(), attachment)
+	},
+	want: slices.Concat([]string{"attach: created", "close: ok"}, attachmentMethodOutcomes("attachment closed", "attachment closed", "attachment closed")),
+}, {
+	name: "authorization and enrollment on a deleted session",
+	run: func(r *parityRun) {
+		broker := r.build(answerOK)
+		attachment := r.attach("attach", broker, "parity-session")
+		_, err := broker.DeleteSession(r.ctx(), "parity-session")
+		r.record("delete", err)
+		r.recordAttachmentMethods(r.ctx(), attachment)
+	},
+	want: slices.Concat([]string{"attach: created", "delete: ok"}, attachmentMethodOutcomes("state unavailable", "state unavailable", "state unavailable")),
 }}
+
+// recordAttachmentMethods records every authorization and enrollment method
+// of attachment under ctx, with a reference no transaction has.
+func (r *parityRun) recordAttachmentMethods(ctx context.Context, attachment brokercontract.Attachment) {
+	unknown := session.ExternalAuthorization{ID: "unknown", Binding: "unknown-binding", ExpiresAt: time.Now().Add(time.Hour)}
+	ref := brokercontract.WorkspaceEnrollmentRef{ID: "enrollment-unknown", RequiredServices: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	_, err := attachment.PrepareGrantedAuthorization(ctx, session.PendingAuthorization{Authorization: unknown})
+	r.record("prepare granted authorization", err)
+	_, err = attachment.PresentAuthorization(ctx, unknown)
+	r.record("present authorization", err)
+	_, err = attachment.AuthorizationStatus(ctx, unknown)
+	r.record("authorization status", err)
+	_, err = attachment.CancelAuthorization(ctx, unknown)
+	r.record("cancel authorization", err)
+	r.record("reset enrollment", attachment.ResetWorkspaceEnrollment(ctx))
+	_, err = attachment.BeginWorkspaceEnrollment(ctx)
+	r.record("begin enrollment", err)
+	_, err = attachment.ObserveWorkspaceEnrollment(ctx, ref)
+	r.record("observe enrollment", err)
+	_, err = attachment.CancelWorkspaceEnrollment(ctx, ref)
+	r.record("cancel enrollment", err)
+	_, err = attachment.ObserveWorkspaceEnrollment(ctx, brokercontract.WorkspaceEnrollmentRef{})
+	r.record("observe invalid ref", err)
+}
+
+// attachmentMethodOutcomes is what recordAttachmentMethods logs when every
+// authorization method answers auth, every enrollment method enrollment, and
+// observing an invalid reference invalid.
+func attachmentMethodOutcomes(auth, enrollment, invalid string) []string {
+	return []string{
+		"prepare granted authorization: " + auth, "present authorization: " + auth, "authorization status: " + auth, "cancel authorization: " + auth,
+		"reset enrollment: " + enrollment, "begin enrollment: " + enrollment, "observe enrollment: " + enrollment, "cancel enrollment: " + enrollment,
+		"observe invalid ref: " + invalid,
+	}
+}
 
 // TestBrokerFakeMatchesTheRealRuntime runs each lifecycle scenario on
 // brokerfake and on the real broker runtime, and requires the outcomes the
