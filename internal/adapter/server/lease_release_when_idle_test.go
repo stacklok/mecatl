@@ -313,11 +313,11 @@ func idleCreate(t *testing.T, r *idleReplica) session.SessionID {
 // idleTurn runs one prompt to its end on r, the way a wire relay does.
 func idleTurn(t *testing.T, r *idleReplica, id session.SessionID, text string) string {
 	t.Helper()
-	return idleTurnAs(t, context.Background(), r, id, text)
+	return idleTurnAs(context.Background(), t, r, id, text)
 }
 
 // idleTurnAs is idleTurn with the caller's context, which can carry a principal.
-func idleTurnAs(t *testing.T, ctx context.Context, r *idleReplica, id session.SessionID, text string) string {
+func idleTurnAs(ctx context.Context, t *testing.T, r *idleReplica, id session.SessionID, text string) string {
 	t.Helper()
 	run, err := r.svc.StartRun(ctx, id, text)
 	if err != nil {
@@ -389,7 +389,7 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 		t.Fatal("created session has no incarnation")
 	}
 
-	idleTurnAs(t, as, c.a, id, "first")
+	idleTurnAs(as, t, c.a, id, "first")
 	waitIdleReleases(t, c.lease, 1)
 	if !c.lease.free(t, id) {
 		t.Fatal("lease is still held after A's run settled")
@@ -402,14 +402,14 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := idleTurnAs(t, as, c.b, id, "second"); got != "reply two" {
+	if got := idleTurnAs(as, t, c.b, id, "second"); got != "reply two" {
 		t.Fatalf("B reply = %q", got)
 	}
 	afterB, err := c.store.Load(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := idleTurnAs(t, as, c.a, id, "third"); got != "reply three" {
+	if got := idleTurnAs(as, t, c.a, id, "third"); got != "reply three" {
 		t.Fatalf("A reply = %q", got)
 	}
 	afterA, err := c.store.Load(ctx, id)
@@ -657,7 +657,7 @@ func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 			eng := agent.NewEngine(agent.Deps{
 				LLM:     requests,
 				Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "per-session",
-				Store:   shared,
+				Store: shared,
 			})
 			return server.SessionEngineResult{Engine: eng, Close: func() error { return nil }}, nil
 		}
