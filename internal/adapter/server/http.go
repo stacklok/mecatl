@@ -1261,11 +1261,11 @@ func (h *HTTPHandler) approvePlan(w http.ResponseWriter, r *http.Request) {
 // Events until the channel closes. It is the SHARED relay for the ApprovePlan
 // path (a merged event stream the Service owns — distinct from relayRunSSE,
 // which drains a single *agent.Run and owns run.Cancel/deregister). It mirrors
-// relayRunSSE's discipline exactly: SSE framing, dead-client drain-to-discard,
-// the durable event-log Append (decoupled from the client write, cancel-detached
-// so a dead client never stops the log), the EvPermissionAsk Persist, the
-// log-only-kind client-wire skip, and cancel-on-send-error (via the passed
-// cancel, which the Service's ctx-watcher turns into a run cancel).
+// relayRunSSE's discipline: SSE framing, dead-client drain-to-discard, the
+// EvPermissionAsk Persist, the log-only-kind client-wire skip, and
+// cancel-on-send-error (via the passed cancel, which the Service's ctx-watcher
+// turns into a run cancel). ApprovePlan appends every event to the durable log
+// itself before sending it, so this relay records nothing.
 func (h *HTTPHandler) relayEventsSSE(w http.ResponseWriter, r *http.Request, id session.SessionID, events <-chan session.Event, flusher http.Flusher, cancel context.CancelFunc) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -1273,12 +1273,6 @@ func (h *HTTPHandler) relayEventsSSE(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	// appendEvent uses a cancel-detached ctx so a dead client never stops the
-	// durable log (it must record the post-disconnect tail, including the terminal
-	// EvResult) — the same discipline as relayRunSSE.
-	logCtx := context.WithoutCancel(r.Context())
-	recorder := NewRunEventRecorder(logCtx, h.svc, id)
-	defer recorder.Close()
 	enc := json.NewEncoder(w)
 	failed := false
 	fail := func() {
@@ -1287,14 +1281,12 @@ func (h *HTTPHandler) relayEventsSSE(w http.ResponseWriter, r *http.Request, id 
 	}
 	for ev := range events {
 		if failed {
-			// drain-to-discard: the client is gone. Still append to the durable
-			// log, but skip Persist / the client write.
-			recorder.Observe(ev)
+			// drain-to-discard: the client is gone. Skip Persist / the client write.
 			continue
 		}
 		// autoApprove=false: this path IS the plan-approval resolution — running
 		// the auto-approve observer inside it would recurse.
-		if !h.svc.relayEvent(r.Context(), id, ev, false, recorder) {
+		if !h.svc.relayEvent(r.Context(), id, ev, false, nil) {
 			continue // log-only event: consumed by the durable log, not relayed to the client wire
 		}
 		if _, err := w.Write([]byte("data: ")); err != nil {

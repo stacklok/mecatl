@@ -194,6 +194,34 @@ func WatchTerminalForTest(gapped bool, recorded error) error {
 // credential the holder accepts as naming that agent, which no broker issued.
 var UnsignedCredentialForTest = unsignedTestCredential
 
+// HoldLeaseForTest takes a lease hold for id, as MaybeAutoApprovePlan does
+// before a headless auto-approve continuation, and returns the function that
+// ends it. It lets an external test settle a plan run while a continuation is
+// pending without racing the continuation goroutine.
+func (s *Service) HoldLeaseForTest(id session.SessionID) func() {
+	return s.holdLease(id).end
+}
+
+// ReleaseLeaseIfSettledForTest asks for the LeaseReleaseWhenIdle release of id,
+// as any concurrent caller that settles something does.
+func (s *Service) ReleaseLeaseIfSettledForTest(id session.SessionID) {
+	s.releaseLeaseIfSettled(id)
+}
+
+// SetBeforeApprovePlanContinuationStartForTest installs fn to run between the
+// two runs of an ApprovePlan, after the plan run has settled. Call it before the
+// service handles requests.
+func (s *Service) SetBeforeApprovePlanContinuationStartForTest(fn func()) {
+	s.beforeApprovePlanContinuationStart = fn
+}
+
+// SetBeforeAutoApproveContinuationStartForTest installs fn to run between the
+// plan run and the proceed run of a headless auto-approve. Call it before the
+// service handles requests.
+func (s *Service) SetBeforeAutoApproveContinuationStartForTest(fn func()) {
+	s.beforeAutoApproveContinuationStart = fn
+}
+
 // SetExecutorWaitForTest overrides how long a run entry waits for executor
 // replacement. Call it before the service handles requests.
 func (s *Service) SetExecutorWaitForTest(d time.Duration) {

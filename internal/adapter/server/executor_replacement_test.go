@@ -485,6 +485,7 @@ func parkedPlanContinuation(
 	provider *replacingRunProvider,
 	llm *mockllm.Provider,
 	id session.SessionID,
+	configure ...func(*server.Config),
 ) (*server.Service, *session.Session, *blockingPlanResultLog) {
 	t.Helper()
 	store := memstore.New()
@@ -504,10 +505,14 @@ func parkedPlanContinuation(
 		LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(allowRules(), nil),
 		Model: "test-model", Interactive: true, Store: store,
 	})
-	svc, err := newPlacementTestService(server.Config{
+	cfg := server.Config{
 		Engine: engine, Store: store, EventLog: log, PlacementProvider: provider,
 		PlacementScope: "test", ExecutionAccess: provider, SharedEngineRoot: "/native",
-	})
+	}
+	for _, apply := range configure {
+		apply(&cfg)
+	}
+	svc, err := newPlacementTestService(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

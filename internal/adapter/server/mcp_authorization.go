@@ -59,8 +59,12 @@ func brokerStateLost(err error) bool {
 }
 
 type authorizationExpiry struct {
-	timer   AuthorizationTimer
-	retries int
+	// authorizationID is the pending authorization the timer was armed for.
+	// stopAuthorizationExpiryFor stops the timer only for that authorization, so
+	// resolving one authorization cannot disarm the timer of a newer one.
+	authorizationID string
+	timer           AuthorizationTimer
+	retries         int
 }
 
 // MCPAuthorizationPresentation returns a live browser URL only after owner
@@ -71,9 +75,12 @@ func (s *Service) MCPAuthorizationPresentation(ctx context.Context, id session.S
 	}
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return "", err
 	}
+	// Presenting settles nothing: give back a lease that only this call took.
+	defer s.releaseControlLeaseLocked(id, took)
 	sess, pending, err := s.loadMatchingAuthorization(ctx, id, control)
 	if err != nil {
 		return "", err
@@ -98,7 +105,7 @@ func (s *Service) MCPAuthorizationPresentation(ctx context.Context, id session.S
 
 // RecheckMCPAuthorization observes the exact broker transaction. Pending is
 // inert; granted and terminal outcomes have exactly one continuation winner.
-func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.SessionID, control MCPAuthorizationControl) (MCPAuthorizationResult, error) {
+func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.SessionID, control MCPAuthorizationControl) (result MCPAuthorizationResult, err error) {
 	recheckStart := time.Now()
 	if _, err := s.GetSession(ctx, id); err != nil { // owner check before lock
 		return MCPAuthorizationResult{}, errAuthorizationSessionUnavailable
@@ -108,9 +115,11 @@ func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.Sessio
 	defer unlock()
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization recheck: lock acquired",
 		"session", string(id), "authorization", control.AuthorizationID, "lock_wait", time.Since(lockWaitStart).String())
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return MCPAuthorizationResult{}, err
 	}
+	defer func() { s.releaseAfterAuthorizationControlLocked(id, took, result, err) }()
 	sess, pending, err := s.loadMatchingAuthorization(ctx, id, control)
 	if err != nil {
 		s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization recheck: no matching pending authorization",
@@ -171,7 +180,7 @@ func (s *Service) RecheckMCPAuthorization(ctx context.Context, id session.Sessio
 	if statusErr != nil {
 		return MCPAuthorizationResult{}, authorizationOutcomeError(statusErr)
 	}
-	result, err := s.applyAuthorizationStatusLocked(ctx, sess, pending, status)
+	result, err = s.applyAuthorizationStatusLocked(ctx, sess, pending, status)
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization recheck: complete",
 		"session", string(id), "authorization", pending.Authorization.ID, "final_status", string(status),
 		"total_elapsed", time.Since(recheckStart).String(), "err", errString(err))
@@ -187,15 +196,17 @@ func errString(err error) string {
 }
 
 // CancelMCPAuthorization precisely cancels and resolves one pending control.
-func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.SessionID, control MCPAuthorizationControl) (MCPAuthorizationResult, error) {
+func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.SessionID, control MCPAuthorizationControl) (result MCPAuthorizationResult, err error) {
 	if _, err := s.GetSession(ctx, id); err != nil { // owner check before lock
 		return MCPAuthorizationResult{}, errAuthorizationSessionUnavailable
 	}
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return MCPAuthorizationResult{}, err
 	}
+	defer func() { s.releaseAfterAuthorizationControlLocked(id, took, result, err) }()
 	sess, pending, err := s.loadMatchingAuthorization(ctx, id, control)
 	if err != nil {
 		return MCPAuthorizationResult{}, err
@@ -231,6 +242,36 @@ func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.Session
 		return MCPAuthorizationResult{}, authorizationOutcomeError(cancelErr)
 	}
 	return s.applyAuthorizationStatusLocked(ctx, sess, pending, status)
+}
+
+// releaseAfterAuthorizationControlLocked is the Config.LeaseReleaseWhenIdle
+// policy for the end of a recheck or cancel. A continuation run that the control
+// started releases the lease when it settles. An authorization that resolved
+// without a run (cancelled, denied or expired with no continuation) has no run
+// left to do so; resolving it already stopped its expiry timer, so the lease
+// goes now. Every other end (a stale or replayed decision, a broker or status
+// error, a poll that finds the authorization still pending) leaves the session
+// as it was and gives back only a lease this control took. A relay that appends
+// the control's status afterwards holds the lease (holdLease), so the release
+// waits for its append. The caller holds runEntryMu for id.
+func (s *Service) releaseAfterAuthorizationControlLocked(id session.SessionID, took bool, result MCPAuthorizationResult, err error) {
+	if result.Run != nil {
+		return
+	}
+	if err == nil && result.Status != session.AuthorizationPending {
+		s.releaseLeaseIfSettledLocked(id)
+		return
+	}
+	s.releaseControlLeaseLocked(id, took)
+}
+
+// releaseControlLeaseLocked gives back the session lease after a control that
+// started no run, when this control took it (acquireControlLease). The caller
+// holds runEntryMu for id.
+func (s *Service) releaseControlLeaseLocked(id session.SessionID, took bool) {
+	if took {
+		s.releaseLeaseIfSettledLocked(id)
+	}
 }
 
 // authorizationOutcomeError reports a broker's invalid cancellation outcome as
@@ -378,7 +419,7 @@ func (s *Service) continueGrantedAuthorizationLocked(ctx context.Context, sess *
 		_ = sess.RestoreAuthorizationClaim(claimed)
 		return MCPAuthorizationResult{}, fmt.Errorf("%w: persist authorization claim", ErrInternal)
 	}
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, pending.Authorization.ID)
 	// A lazy bundle grant changes the attachment's model-visible metadata, but the
 	// parked session engine still owns its pre-authorization catalog. Publish the
 	// declared-only authenticated snapshot and rebuild from that exact snapshot
@@ -529,7 +570,7 @@ func (s *Service) registerAndStartGrantedAuthorization(ctx context.Context, sess
 			"session", string(sess.ID), "transition", string(transition))
 		return fmt.Errorf("%w: start authorization continuation: %s", ErrInternal, transition)
 	}
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, claimed.Authorization.ID)
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization: granted continuation started", "session", string(sess.ID))
 	return nil
 }
@@ -599,7 +640,7 @@ func (s *Service) resolveAuthorizationWithFailureLocked(ctx context.Context, ses
 			}
 		}
 	}()
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, pending.Authorization.ID)
 	if !allowContinuation {
 		if err := s.appendAuthorizationResolution(ctx, sess.ID, pending, results, status); err != nil {
 			return MCPAuthorizationResult{}, fmt.Errorf("%w: persist terminal authorization lifecycle", ErrInternal)
@@ -922,8 +963,16 @@ func (s *Service) registerPrepared(id session.SessionID, run *agent.Run, sess *s
 // state the caller already has removes that failure mode outright rather than
 // retrying around it.
 func (s *Service) scheduleAuthorizationExpiry(id session.SessionID, pending session.PendingAuthorization, ok bool) {
+	s.scheduleAuthorizationExpiryHolding(id, pending, ok, nil)
+}
+
+// scheduleAuthorizationExpiryHolding is scheduleAuthorizationExpiry for a parked
+// run's FinishRun, which took hold before the run left the registry. The hold
+// ends once the expiry entry is in place, which then keeps the lease.
+func (s *Service) scheduleAuthorizationExpiryHolding(id session.SessionID, pending session.PendingAuthorization, ok bool, hold *leaseHold) {
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
+	defer hold.endLocked()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -933,13 +982,15 @@ func (s *Service) scheduleAuthorizationExpiry(id session.SessionID, pending sess
 	if !ok {
 		s.cfg.Diagnostics.Log(context.Background(), port.LevelWarn, "authorization expiry scheduling skipped: no pending authorization in the finished run's session",
 			"session", string(id))
+		// Nothing is parked here and no timer will run: do not keep the lease.
+		s.releaseLeaseIfSettledLocked(id)
 		return
 	}
 	delay := pending.Authorization.ExpiresAt.Sub(s.cfg.Now())
 	if delay < 0 {
 		delay = 0
 	}
-	entry := &authorizationExpiry{}
+	entry := &authorizationExpiry{authorizationID: pending.Authorization.ID}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -963,12 +1014,25 @@ func (s *Service) scheduleAuthorizationExpiry(id session.SessionID, pending sess
 	}
 }
 
+// stopAuthorizationExpiry stops the session's expiry timer, whatever it was
+// armed for. Session-wide teardown (close, lease loss, registration repair)
+// uses it; resolving one authorization uses stopAuthorizationExpiryFor.
 func (s *Service) stopAuthorizationExpiry(id session.SessionID) {
+	s.stopAuthorizationExpiryFor(id, "")
+}
+
+// stopAuthorizationExpiryFor stops the session's expiry timer only when it was
+// armed for authorizationID ("" matches any).
+func (s *Service) stopAuthorizationExpiryFor(id session.SessionID, authorizationID string) {
 	s.mu.Lock()
 	entry := s.authorizationExpiry[id]
+	if entry == nil || (authorizationID != "" && entry.authorizationID != authorizationID) {
+		s.mu.Unlock()
+		return
+	}
 	delete(s.authorizationExpiry, id)
 	s.mu.Unlock()
-	if entry != nil && entry.timer != nil {
+	if entry.timer != nil {
 		entry.timer.Stop()
 	}
 }
@@ -983,6 +1047,11 @@ func (s *Service) expireAuthorization(id session.SessionID, authorizationID stri
 
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
+	// Whatever way this expiry ends, give back a lease nothing here needs, once:
+	// it keeps the lease while a run is live, an expiry timer is armed, or a hold
+	// is taken. Resolving the authorization, finding it settled elsewhere and
+	// running out of retries each forget the expiry entry first.
+	defer s.releaseLeaseIfSettledLocked(id)
 	if err := s.acquireLease(context.Background(), id); err != nil {
 		s.retryAuthorizationExpiry(id, authorizationID, entry, err)
 		return
@@ -994,6 +1063,7 @@ func (s *Service) expireAuthorization(id session.SessionID, authorizationID stri
 	}
 	pending, ok := matchingAuthorization(sess, MCPAuthorizationControl{SessionID: id, AuthorizationID: authorizationID})
 	if !ok {
+		// Resolved elsewhere or already settled: nothing is pending here any more.
 		s.clearAuthorizationExpiry(id, entry)
 		return
 	}
@@ -1019,6 +1089,12 @@ func (s *Service) retryAuthorizationExpiry(id session.SessionID, authorizationID
 	}
 	if entry.retries >= maxAuthorizationExpiryRetries {
 		entry.timer = nil
+		if s.cfg.LeaseReleaseWhenIdle {
+			// Nothing local will act on this authorization again; the stored
+			// session stays pending for whichever replica rechecks or cancels it.
+			// Forget the entry, so expireAuthorization gives the lease back.
+			delete(s.authorizationExpiry, id)
+		}
 		s.mu.Unlock()
 		s.cfg.Diagnostics.Log(context.Background(), port.LevelWarn, "external authorization expiry retries exhausted",
 			"session", string(id), "err", cause.Error())
@@ -1056,11 +1132,13 @@ func (s *Service) clearAuthorizationExpiry(id session.SessionID, entry *authoriz
 func (s *Service) drainAuthorizationContinuation(id session.SessionID, run *agent.Run) {
 	ctx := context.Background()
 	recorder := NewRunEventRecorder(ctx, s, id)
-	defer recorder.Close()
 	for ev := range run.Events() {
 		s.relayEvent(ctx, id, ev, false, recorder)
 		s.PublishSessionEvent(id, ev)
 	}
+	// Flush the buffered tail before the run settles: a release of the session
+	// lease (Config.LeaseReleaseWhenIdle) would refuse a later append.
+	recorder.Close()
 	s.FinishRun(id, run)
 }
 

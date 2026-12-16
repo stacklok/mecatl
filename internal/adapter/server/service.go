@@ -1147,6 +1147,40 @@ type Config struct {
 	// non-positive value defaults to LeaseTTL/3. Ignored when SessionLease is nil.
 	LeaseRenewInterval time.Duration
 
+	// LeaseReleaseWhenIdle releases a session's lease as soon as nothing on this
+	// process needs it: after a run's terminal snapshot is saved and the run has
+	// left the registry, and after a control that started no run. While a run is
+	// live the lease is held and renewed as before. The default, false, holds the
+	// lease for as long as the session stays loaded on this process, released only
+	// by CloseSession, drain and shutdown.
+	//
+	// Turn it on for a service with several replicas behind a load balancer: the
+	// next turn of a finished conversation can then be served by any replica
+	// instead of failing with ErrSessionLeasedElsewhere on every replica but the
+	// one that ran the previous turn. Only the lease is released. The per-session
+	// engine stays until SessionEngineIdleTimeout reclaims it, so a later turn on
+	// the same replica stays cheap. A replica that gives up the lease between
+	// turns rebuilds the session from the store when it takes the next turn, the
+	// way a restart does.
+	//
+	// The lease is kept while a run is parked for external authorization, and
+	// across the two runs of a plan approval the server continues itself (exact
+	// plan control, ApprovePlan and headless auto-approve), so the proceed run
+	// cannot lose the session in between. ApprovePlan appends its stream to the
+	// event log itself, so a caller that only relays the stream never appends
+	// after the release. A plan approval that the client continues with its own
+	// prompt releases like any other run: that prompt takes the lease again, and
+	// fails with ErrSessionLeasedElsewhere if another replica won it first, so the
+	// client retries. An authorization or workspace enrollment control that starts
+	// no run gives back only a lease it took itself. A run that fails admission
+	// after it took the lease still keeps it.
+	//
+	// Live fan-out (Subscribe, StreamSessionLive) is process-local, so a client
+	// watching one replica does not see the events of a run on another; the
+	// durable watch (the event log) is the cross-replica path. Ignored when
+	// SessionLease is nil.
+	LeaseReleaseWhenIdle bool
+
 	// Scheduler is the OPTIONAL in-process scheduled-tasks tick loop (issue #189).
 	// When wired, NewService stores it on the Service so Close drains it
 	// (Stop cancels the tick loop + joins in-flight fires) and Drain arms its drain
@@ -1372,10 +1406,20 @@ type Service struct {
 	brokerMu          keyedMutex
 	// authorizationExpiry is Service-owned and guarded by mu.
 	authorizationExpiry map[session.SessionID]*authorizationExpiry
+	// leaseHolds counts, per session, the callers that need the session lease
+	// while no run of theirs is registered (Config.LeaseReleaseWhenIdle). It is
+	// guarded by mu. See holdLease.
+	leaseHolds map[session.SessionID]*leaseHoldCount
 	// beforeAuthorizationContinuationStart is an inert test synchronization seam.
 	// It is configured before serving and runs while the continuation handoff lock
 	// is held, immediately before cancellation is disarmed.
 	beforeAuthorizationContinuationStart func()
+	// beforeApprovePlanContinuationStart and beforeAutoApproveContinuationStart
+	// are inert test synchronization seams. They are configured before serving
+	// and run between the two runs of a plan approval, after the plan run has
+	// settled and before the proceed run starts.
+	beforeApprovePlanContinuationStart func()
+	beforeAutoApproveContinuationStart func()
 	// steerPromotionStarted and steerPromotionRegistered are inert test
 	// synchronization seams. They run after a steer is admitted to promotion and
 	// after its replacement run is registered, respectively.
@@ -2007,6 +2051,7 @@ func NewService(cfg Config) (*Service, error) {
 		instructionSnapshots:     make(map[session.SessionID]liveInstructionSnapshot),
 		brokerAttachments:        make(map[session.SessionID]brokercontract.Attachment),
 		authorizationExpiry:      make(map[session.SessionID]*authorizationExpiry),
+		leaseHolds:               make(map[session.SessionID]*leaseHoldCount),
 		sessionEnvironments:      make(map[session.SessionID]tool.Environment),
 		sessionEnvironmentCloses: make(map[session.SessionID]func() error),
 		clientMCPSpecs:           make(map[session.SessionID][]MCPServerSpec),
@@ -7136,10 +7181,12 @@ func (s *Service) relayDetachedControlRun(ctx context.Context, id session.Sessio
 	// values while detaching cancellation exactly as the HTTP/gRPC relays do.
 	relayCtx := context.WithoutCancel(ctx)
 	recorder := NewRunEventRecorder(relayCtx, s, id)
-	defer recorder.Close()
 	for ev := range run.Events() {
 		s.relayEvent(ctx, id, ev, true, recorder)
 	}
+	// Flush the buffered tail before the run settles: settling can release the
+	// session lease (Config.LeaseReleaseWhenIdle), after which an append is refused.
+	recorder.Close()
 	s.finishRelayRun(relayCtx, id, run)
 }
 
@@ -8841,10 +8888,13 @@ func (s *Service) resumeFromAwaitingOnce(
 //     mode; the model re-plans on the next prompt).
 //
 // The returned channel carries the MERGED event stream of the resumed run and
-// (on allow) the continuation run, closing once both have ended. The caller
-// (gRPC/HTTP relay) owns the wire discipline: appendEvent per event, skip the
-// three log-only kinds on the client wire, Persist on EvPermissionAsk, and —
-// critically — CANCEL ctx on a send error / client disconnect so this method's
+// (on allow) the continuation run, closing once both have ended. Every event is
+// appended to the durable event log before it is sent on the channel, on a
+// cancel-detached copy of ctx (which keeps the caller's identity), so the caller
+// must not append them again. The caller (gRPC/HTTP relay) owns the wire
+// discipline: skip the log-only kinds on the client wire, Persist on
+// EvPermissionAsk, and — critically — CANCEL ctx on a send error / client
+// disconnect so this method's
 // internal ctx-watcher cancels the LIVE run (the run is registered in s.runs
 // like any other; this method deregisters it after drain). The caller MUST
 // cancel the passed ctx once it stops draining, or the run can wedge behind a
@@ -8854,6 +8904,11 @@ func (s *Service) ApprovePlan(ctx context.Context, id session.SessionID, targetM
 	return s.approvePlan(ctx, id, targetMode, note, generation)
 }
 
+// approvePlan runs the plan-approval resume and its continuation. It appends
+// the merged stream to the durable log itself, and holds the session lease
+// (Config.LeaseReleaseWhenIdle) from before the resume until both runs have
+// settled and their last event is appended: the release that the resumed run's
+// settle asks for between the two runs waits for the hold.
 func (s *Service) approvePlan(ctx context.Context, id session.SessionID, targetMode session.PermissionMode, note string, generation runEntryGeneration) (<-chan session.Event, error) {
 	if s.draining.Load() {
 		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
@@ -8898,19 +8953,29 @@ func (s *Service) approvePlan(ctx context.Context, id session.SessionID, targetM
 	// caller approves THE PLAN this session is parked on, and the askID is read
 	// off the snapshot rather than supplied. There is no caller expectation to
 	// enforce, so it passes no expected run id.
+	hold := s.holdLease(id)
 	resumed, rerr := s.resumeFromAwaiting(ctx, id, agent.ApprovalResolution{AskID: ask.AskID, Verdict: verdict}, "", generation)
 	if rerr != nil {
+		// Ending the hold releases nothing by itself: a resume that loses to a
+		// concurrent ApprovePlan leaves the winner's lease alone, and a failed
+		// admission keeps the lease it took, like any other run entry.
+		hold.end()
 		return nil, rerr
 	}
 
 	go func() {
 		defer close(out)
+		// Ends after the last append and before the channel closes, so the
+		// release the settled runs asked for runs once nothing is left to record.
+		defer hold.end()
+		recorder := NewRunEventRecorder(context.WithoutCancel(ctx), s, id)
 		// (4a) Drain the resumed run. On the same-process channel path
 		// (resumeFromAwaiting returned nil — a concurrent Approve routed the
 		// verdict to an existing live run), there is nothing to relay here.
 		var resumedStop session.StopReason
 		if resumed != nil {
-			resumedStop = s.forwardRunEvents(ctx, id, resumed, out)
+			resumedStop = s.forwardRunEvents(ctx, id, resumed, out, recorder)
+			recorder.Close()
 			s.FinishRun(id, resumed)
 		}
 		// (5) Atomic continuation (allow paths only). A deny leaves the session
@@ -8929,6 +8994,9 @@ func (s *Service) approvePlan(ctx context.Context, id session.SessionID, targetM
 		// (loadAndReopen → engineAndEnvironmentFor CASE 1 rebuild on the flipped
 		// mode → execute model). The StopPlanApproved-completed session is
 		// reopened to idle by loadAndReopen.
+		if hook := s.beforeApprovePlanContinuationStart; hook != nil {
+			hook()
+		}
 		cont, cerr := s.startRunContent(ctx, id, proceed, nil, runPurposeChat, generation, false, false)
 		if cerr != nil {
 			// Surface the continuation-launch failure honestly on the stream as a
@@ -8941,10 +9009,13 @@ func (s *Service) approvePlan(ctx context.Context, id session.SessionID, targetM
 				Stop:  session.StopError,
 				Error: "continuation run failed to start: " + cerr.Error(),
 			}
-			out <- session.Event{Type: session.EvResult, Result: res}
+			failed := session.Event{Type: session.EvResult, Result: res}
+			recorder.Observe(failed)
+			out <- failed
 			return
 		}
-		s.forwardRunEvents(ctx, id, cont, out)
+		s.forwardRunEvents(ctx, id, cont, out, recorder)
+		recorder.Close()
 		s.FinishRun(id, cont)
 	}()
 
@@ -8955,11 +9026,12 @@ func (s *Service) approvePlan(ctx context.Context, id session.SessionID, targetM
 // returning the terminal StopReason (empty if none). It watches ctx: when ctx
 // is cancelled (the relay stopped draining — client disconnect or a send-error
 // cancel) it cancels the LIVE run so the producer unwedges and the run's
-// terminal EvResult is emitted before close. It does NOT appendEvent / Persist
-// / log-only-filter — those are the RELAY's discipline (the caller of
-// ApprovePlan owns the wire), this only forwards the raw events. It registers
+// terminal EvResult is emitted before close. It appends each event it forwards
+// to the durable log through recorder, before forwarding it, so the log never
+// trails what the client saw. It does NOT Persist / log-only-filter — those are
+// the RELAY's discipline (the caller of ApprovePlan owns the wire). It registers
 // nothing (the run is already registered by its producer).
-func (s *Service) forwardRunEvents(ctx context.Context, id session.SessionID, run *agent.Run, out chan<- session.Event) session.StopReason {
+func (s *Service) forwardRunEvents(ctx context.Context, id session.SessionID, run *agent.Run, out chan<- session.Event, recorder *RunEventRecorder) session.StopReason {
 	stopWatch := make(chan struct{})
 	go func() {
 		select {
@@ -8976,6 +9048,7 @@ func (s *Service) forwardRunEvents(ctx context.Context, id session.SessionID, ru
 		// producer — the run is already being cancelled by the ctx-watcher above,
 		// which will end it and close Events(). This mirrors the live relays'
 		// drain-to-discard after a dead client.
+		recorder.Observe(ev)
 		select {
 		case out <- ev:
 		case <-ctx.Done():
@@ -9412,7 +9485,8 @@ func (s *Service) appendEvent(ctx context.Context, id session.SessionID, ev sess
 //  1. Observe the event through the run-scoped durable recorder. It buffers
 //     streaming deltas and durably flushes them before this event when it is a
 //     boundary; client liveness never gates observation, so the post-disconnect
-//     tail still includes the terminal EvResult.
+//     tail still includes the terminal EvResult. A nil recorder skips this step
+//     for a stream its producer has recorded already (ApprovePlan).
 //  2. skip the client wire for the five log-only kinds (EvApproval,
 //     EvCompactionArchive, EvUserPrompt, EvNetworkAttempt, EvRequestManifest)
 //     — recorded above but NOT forwarded. EvAuthorizationRequired and
@@ -9428,7 +9502,9 @@ func (s *Service) appendEvent(ctx context.Context, id session.SessionID, ev sess
 // Each call site retains its OWN wire framing (gRPC Send vs SSE Write), its
 // cancel-on-error, and its drain-to-discard guard.
 func (s *Service) relayEvent(ctx context.Context, id session.SessionID, ev session.Event, autoApprove bool, recorder *RunEventRecorder) (forward bool) {
-	recorder.Observe(ev)
+	if recorder != nil {
+		recorder.Observe(ev)
+	}
 	// A non-ask event means the run is PROGRESSING (a tool result, a turn end, a
 	// verdict, the terminal EvResult) — it is no longer parked awaiting. Clear the
 	// runState.awaiting flag so Close's cancel loop does not skip a resumed-mid-
@@ -9534,7 +9610,11 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 		// Live run: deliver the verdict through the Service-owned lifecycle gate.
 		// Clear may have marked this exact run cancelling after LookupRun; in that
 		// case refuse both the verdict and its continuation.
+		// Hold the lease before the verdict, so the release the run's settle asks
+		// for waits for the proceed run that autoApproveContinuation starts.
+		hold := s.holdLease(id)
 		if err := s.approveLiveRun(id, run, ev.Ask.AskID, session.VerdictAllowOnce, ""); err != nil {
+			hold.end()
 			s.cfg.Diagnostics.Log(ctx, port.LevelWarn,
 				"plan_mode_auto_approve: auto-approve failed (ask stays parked)",
 				"session", string(id), "err", err.Error())
@@ -9556,7 +9636,7 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 		// events to the durable log (appendEvent) so it never wedges. The
 		// continuation's events are NOT relayed to the original client stream
 		// (same discipline as the cross-process path's drain goroutine).
-		go s.autoApproveContinuation(ctx, id, generation)
+		go s.autoApproveContinuation(ctx, id, generation, hold)
 		return
 	}
 	// Cross-process: the run is dead, the session is parked in the store. Drive
@@ -9572,19 +9652,16 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 		return
 	}
 	// Drain the merged event stream in a background goroutine so the relay loop
-	// is not blocked. The auto-approved run's events are forwarded to the same
-	// durable log (appendEvent) and the stream is drained to completion. The
-	// relay that owns the client stream handles the client-wire discipline for
-	// the ORIGINAL run; this goroutine only ensures the auto-approve continuation
-	// is not orphaned.
+	// is not blocked. approvePlan has already appended the auto-approved run's
+	// events to the durable log; the stream is drained to completion. The relay
+	// that owns the client stream handles the client-wire discipline for the
+	// ORIGINAL run; this goroutine only ensures the auto-approve continuation is
+	// not orphaned.
 	go func() {
-		recorder := NewRunEventRecorder(context.WithoutCancel(ctx), s, id)
-		defer recorder.Close()
-		for ev := range events {
+		for range events {
 			// Drain to completion — the continuation run's events are not relayed
 			// to a client here (the client's stream is the original run's), but
 			// the run must not wedge behind a full channel.
-			recorder.Observe(ev)
 		}
 	}()
 }
@@ -9608,10 +9685,15 @@ func (s *Service) MaybeAutoApprovePlan(ctx context.Context, id session.SessionID
 // than StopPlanApproved (cancel/error) is NOT continued (the plan was not
 // approved); only a StopPlanApproved terminal proceeds, matching
 // ApprovePlan's `resumedStop == StopPlanApproved` gate.
-func (s *Service) autoApproveContinuation(ctx context.Context, id session.SessionID, generation runEntryGeneration) {
+func (s *Service) autoApproveContinuation(ctx context.Context, id session.SessionID, generation runEntryGeneration, hold *leaseHold) {
 	// The continuation acts without a user request, so it has no access token.
 	logCtx := detachFromRequest(context.WithoutCancel(ctx))
 	deadline := time.Now().Add(autoApproveWaitTimeout)
+	// MaybeAutoApprovePlan took this hold before the verdict. Every path that
+	// starts no proceed run ends it here, which runs the release the plan run's
+	// settle asked for meanwhile; a plan run that has not settled yet releases
+	// when it does.
+	defer hold.end()
 	for {
 		sess, err := s.GetSession(logCtx, id)
 		if err != nil {
@@ -9641,13 +9723,25 @@ func (s *Service) autoApproveContinuation(ctx context.Context, id session.Sessio
 	// mode → execute model). The StopPlanApproved-completed session is reopened
 	// to idle by loadAndReopen.
 	proceed := agent.PlanApprovedProceedText + "\n\nOperator note: auto-approved: no human reviewed this plan"
+	if hook := s.beforeAutoApproveContinuationStart; hook != nil {
+		hook()
+	}
 	cont, cerr := s.startRunContent(logCtx, id, proceed, nil, runPurposeChat, generation, false, false)
 	if cerr != nil {
 		s.cfg.Diagnostics.Log(logCtx, port.LevelWarn,
 			"plan_mode_auto_approve: continuation run failed to start",
 			"session", string(id), "err", cerr.Error())
+		// The plan run's relay may not have called FinishRun yet, so no release
+		// may be pending on the hold, and a late FinishRun can find its run no
+		// longer registered and release nothing. End the hold and ask for the
+		// release here; it is a no-op while a run is still registered.
+		hold.end()
+		s.releaseLeaseIfSettled(id)
 		return
 	}
+	// The proceed run is registered and keeps the lease itself; its settle
+	// releases it.
+	hold.end()
 	recorder := NewRunEventRecorder(logCtx, s, id)
 	for ev := range cont.Events() {
 		recorder.Observe(ev)
@@ -9783,12 +9877,18 @@ func (s *Service) mutationLeaseContext(parent context.Context, id session.Sessio
 // is surfaced as an infrastructure failure (the operator misconfigured the
 // backend; fail loud rather than silently run two writers).
 //
-// HOLD-FOR-SESSION-LIFE is deliberate: once Acquire succeeds the lease is kept
-// even if the caller's subsequent run-launch (engineAndEnvironmentFor) fails — the
-// lease is released ONLY by CloseSession / shutdown (releaseLease), never per-run.
-// A future reader must NOT "fix" this into a run-scoped release: that would drop
-// the lease between turns and let a competitor steal a session this process is
-// still driving across re-entries.
+// HOLD-FOR-SESSION-LIFE is the default and is deliberate: once Acquire succeeds
+// the lease is kept even if the caller's subsequent run-launch
+// (engineAndEnvironmentFor) fails — it is released by CloseSession / shutdown
+// (releaseLease), and a failed admission leaves it held. Config.LeaseReleaseWhenIdle
+// adds one more release point: releaseLeaseIfSettled, called once a run has
+// settled (terminal snapshot saved, run out of the registry) or a control
+// started none. A lease hold (holdLease) defers it across the two runs of an
+// accepted plan approval, so the lease a continuation re-enters through here is
+// still the one the plan run held. Without the option a release per run would
+// drop the lease between turns and let a competitor steal a session this process
+// is still driving across re-entries, so do not add a run-scoped release
+// anywhere else.
 //
 // The Acquire RPC is bounded by leaseAcquireTimeout so a wedged backend cannot
 // stall run-entry indefinitely (this runs under s.runEntryMu on the hot path).
@@ -10107,6 +10207,142 @@ func (s *Service) releaseLease(id session.SessionID) {
 		// invalidation rather than accumulating a per-session tombstone.
 		s.cfg.MutationCapability.Remove(id)
 	}
+}
+
+// releaseLeaseIfSettled is the Config.LeaseReleaseWhenIdle policy: it gives up
+// the session lease once nothing on this process needs it. A run's caller calls
+// it after the run's terminal snapshot is saved and the run has left the
+// registry (removeRunState), in that order, so a replica never releases a lease
+// for a snapshot it has not written. It is not part of removeRunState on
+// purpose: removeRunState also runs between the two runs of an accepted plan
+// approval, where a release would let another replica win the lease before the
+// continuation re-enters.
+//
+// It takes the session's run-entry lock so that it cannot interleave with a new
+// run of the same session that has passed acquireLease but has not registered
+// yet. Callers that already hold the lock use releaseLeaseIfSettledLocked.
+func (s *Service) releaseLeaseIfSettled(id session.SessionID) {
+	if !s.cfg.LeaseReleaseWhenIdle || s.cfg.SessionLease == nil {
+		return
+	}
+	unlock := s.runEntryMu.lock(id)
+	defer unlock()
+	s.releaseLeaseIfSettledLocked(id)
+}
+
+// releaseLeaseIfSettledLocked is releaseLeaseIfSettled for a caller holding
+// runEntryMu for id. It shares releaseLease's release path. It keeps the lease
+// while the session has a registered run, a run parked for external
+// authorization (its expiry timer needs the session to stay this process's), or
+// a lease hold. A release asked for while a hold is taken runs when the last
+// hold ends.
+func (s *Service) releaseLeaseIfSettledLocked(id session.SessionID) {
+	if !s.cfg.LeaseReleaseWhenIdle || s.cfg.SessionLease == nil {
+		return
+	}
+	s.mu.Lock()
+	if holds := s.leaseHolds[id]; holds != nil {
+		holds.releaseWanted = true
+		s.mu.Unlock()
+		return
+	}
+	_, live := s.runs[id]
+	_, parked := s.authorizationExpiry[id]
+	s.mu.Unlock()
+	if live || parked {
+		return
+	}
+	s.releaseLease(id)
+}
+
+// leaseHoldCount is one session's entry in Service.leaseHolds.
+type leaseHoldCount struct {
+	holds int
+	// releaseWanted records a release that was asked for while a hold was taken.
+	releaseWanted bool
+}
+
+// leaseHold keeps the session lease on this process while its caller needs it
+// with no run of its own registered: between the two runs of a plan approval,
+// while a parked run waits for its authorization expiry timer, while an exact
+// plan continuation waits for its executor, and while a relay appends a
+// control's status. A hold never releases the lease by itself; it defers a
+// release that another caller asks for until the last hold ends. A nil hold
+// (Config.LeaseReleaseWhenIdle off) does nothing.
+type leaseHold struct {
+	s     *Service
+	id    session.SessionID
+	ended atomic.Bool
+}
+
+// holdLease takes a lease hold for id. The caller ends it exactly once, with end
+// or endLocked; ending it again does nothing.
+func (s *Service) holdLease(id session.SessionID) *leaseHold {
+	if !s.cfg.LeaseReleaseWhenIdle || s.cfg.SessionLease == nil {
+		return nil
+	}
+	s.mu.Lock()
+	holds := s.leaseHolds[id]
+	if holds == nil {
+		holds = &leaseHoldCount{}
+		s.leaseHolds[id] = holds
+	}
+	holds.holds++
+	s.mu.Unlock()
+	return &leaseHold{s: s, id: id}
+}
+
+// end ends the hold for a caller that does not hold runEntryMu for its session.
+func (h *leaseHold) end() {
+	if h.drop() {
+		h.s.releaseLeaseIfSettled(h.id)
+	}
+}
+
+// endLocked ends the hold for a caller that holds runEntryMu for its session.
+func (h *leaseHold) endLocked() {
+	if h.drop() {
+		h.s.releaseLeaseIfSettledLocked(h.id)
+	}
+}
+
+// drop removes the hold and reports whether it was the session's last one with
+// a release asked for while it was taken.
+func (h *leaseHold) drop() bool {
+	if h == nil || !h.ended.CompareAndSwap(false, true) {
+		return false
+	}
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	holds := h.s.leaseHolds[h.id]
+	if holds == nil {
+		return false
+	}
+	holds.holds--
+	if holds.holds > 0 {
+		return false
+	}
+	delete(h.s.leaseHolds, h.id)
+	return holds.releaseWanted
+}
+
+// acquireControlLease acquires the session lease for a control that may end
+// without starting a run, and reports whether this call took it: the lease was
+// not held here before. Such a control gives back only a lease it took, so an
+// inspection, a refused control or a failed acquire (during Drain, for example)
+// never releases a lease something else on this process holds. The caller holds
+// runEntryMu for id.
+func (s *Service) acquireControlLease(ctx context.Context, id session.SessionID) (took bool, err error) {
+	s.mu.Lock()
+	_, preHeld := s.heldLeases[id]
+	s.mu.Unlock()
+	if err := s.acquireLease(ctx, id); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	_, held := s.heldLeases[id]
+	s.mu.Unlock()
+	return !preHeld && held, nil
 }
 
 // staleSessionWindow is the staleness age horizon for a persisted "running"
@@ -10792,15 +11028,30 @@ func (s *Service) FinishRun(id session.SessionID, run *agent.Run) {
 	parked := run.Outcome() == agent.RunOutcomeAuthorizationPending
 	var pending session.PendingAuthorization
 	var pendingOK bool
-	if parked && st.sess != nil {
-		pending, pendingOK = st.sess.PendingAuthorization()
+	var hold *leaseHold
+	if parked {
+		if st.sess != nil {
+			pending, pendingOK = st.sess.PendingAuthorization()
+		}
+		// A run parked for external authorization keeps the lease; its expiry
+		// timer and the continuation it resumes into are this process's. Hold it
+		// from before the run leaves the registry until the timer is armed.
+		hold = s.holdLease(id)
 	}
 	s.teardownExecution(st)
 	s.removeRunState(id, st)
 	s.clearGuardrailReviewDetails(id)
 	if parked {
-		s.scheduleAuthorizationExpiry(id, pending, pendingOK)
+		s.scheduleAuthorizationExpiryHolding(id, pending, pendingOK, hold)
+		return
 	}
+	// A proceed run that the server starts after this one (ApprovePlan, headless
+	// auto-approve) holds the lease across the gap, so this release waits for it.
+	// A plan run that settles at StopPlanApproved with nothing following, because
+	// the client sends its own prompt or a durable approval is resumed elsewhere,
+	// releases like any other run: the continuation then takes the lease again,
+	// on this replica or another. See also finishExactPlanRun.
+	s.releaseLeaseIfSettled(id)
 }
 
 // Subscribe registers a new per-session live event subscriber and returns a
