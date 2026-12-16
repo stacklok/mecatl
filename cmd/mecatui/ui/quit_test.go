@@ -447,3 +447,11 @@ func (errSession) SetModel(_ context.Context, _ string, _ client.ModelChange) (c
 func (errSession) ForkSession(_ context.Context, _, _ string) (string, error) {
 	return "", context.DeadlineExceeded
 }
+
+func (errSession) ForkSessionResetEffort(_ context.Context, _ string) (string, error) {
+	return "", context.DeadlineExceeded
+}
+
+func (errSession) ResetModelWithCarryover(_ context.Context, _, _ string, _ bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	return "", client.Capabilities{}, client.ResolvedModel{}, context.DeadlineExceeded
+}

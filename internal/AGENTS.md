@@ -23,10 +23,16 @@
 - The root `execution/` package re-exports `adapter/kubernetes/client` for Stacklok
   hosts, which build it against the published `engine`. Code it reaches must not use
   unreleased `engine` APIs; `task test:execution-consumer` checks this.
+- `task test:server-consumer` builds `adapter/server` against the published `engine`
+  and `agentdef`, and the other tagged siblings at their pinned versions. It fails
+  when the server uses an API that is not released yet; the CI step is advisory
+  until the session module replaces it.
 - `adapter/server` is to leave the root module (#3093), so what it reaches only
-  shrinks. `internal/apicheck/testdata/server_closure.txt` lists the root packages and
-  third-party modules in its import closure; `task server:closure` checks it and prints
-  the counts. A failure names an unlisted root package (an import was added; remove it,
+  shrinks. `internal/apicheck/testdata/server_closure.txt` lists the third-party
+  modules in its import closure and, one by one, the packages it reaches in this
+  repository: the root module's and those of other repository modules, such as the
+  identity broker, but not engine's. `task server:closure` checks it and prints the
+  counts. A failure names an unlisted repository package (an import was added; remove it,
   or add the line by hand and say why in the PR) or a stale line (an import went away;
   delete the line, or run `go test ./internal/apicheck -run TestServerImportClosure -update`).
   Drift in third-party module lines is only logged, so dependency bumps do not fail it.

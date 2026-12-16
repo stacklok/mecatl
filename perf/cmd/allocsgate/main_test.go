@@ -207,3 +207,58 @@ func TestParseAllocs(t *testing.T) {
 		t.Errorf("parsed %d benchmarks, want 2: %v", len(got), got)
 	}
 }
+
+func TestRunAcceptRegression(t *testing.T) {
+	t.Run("regression accepted exits 0 with notice and table", func(t *testing.T) {
+		old := writeBench(t, benchLine("BenchmarkBuild-12", 21))
+		cur := writeBench(t, benchLine("BenchmarkBuild-12", 27))
+		r := run([]string{"-accept-regression", old, cur})
+		if r.exitCode != 0 {
+			t.Fatalf("exit = %d, want 0\nsummary:\n%s", r.exitCode, r.summary)
+		}
+		for _, want := range []string{
+			"::notice title=allocs/op regression accepted::",
+			"BenchmarkBuild-12: 21 -> 27 allocs/op",
+			"| BenchmarkBuild-12 | 21 | 27 | +28.6% | ACCEPTED |",
+		} {
+			if !strings.Contains(r.summary, want) {
+				t.Errorf("summary missing %q\ngot:\n%s", want, r.summary)
+			}
+		}
+	})
+
+	t.Run("empty new still fails closed under accept-regression", func(t *testing.T) {
+		old := writeBench(t, benchLine("BenchmarkBuild-12", 21))
+		cur := writeBench(t, "goos: linux", "PASS")
+		r := run([]string{"-accept-regression", old, cur})
+		if r.exitCode != 1 {
+			t.Fatalf("exit = %d, want 1\nsummary:\n%s", r.exitCode, r.summary)
+		}
+		if !strings.Contains(r.summary, "ZERO benchmarks") {
+			t.Errorf("summary missing ZERO benchmarks\ngot:\n%s", r.summary)
+		}
+	})
+
+	t.Run("corrupt old still fails closed under accept-regression", func(t *testing.T) {
+		old := writeBench(t, "garbage")
+		cur := writeBench(t, benchLine("BenchmarkBuild-12", 21))
+		r := run([]string{"-accept-regression", old, cur})
+		if r.exitCode != 1 {
+			t.Fatalf("exit = %d, want 1\nsummary:\n%s", r.exitCode, r.summary)
+		}
+		if !strings.Contains(r.summary, "corrupt") {
+			t.Errorf("summary missing corrupt\ngot:\n%s", r.summary)
+		}
+	})
+
+	t.Run("invalid arguments exit 2", func(t *testing.T) {
+		r := run([]string{"-unknown-flag", "old.txt", "new.txt"})
+		if r.exitCode != 2 {
+			t.Fatalf("exit = %d, want 2\nsummary:\n%s", r.exitCode, r.summary)
+		}
+		r = run([]string{"only-one-arg.txt"})
+		if r.exitCode != 2 {
+			t.Fatalf("exit = %d, want 2\nsummary:\n%s", r.exitCode, r.summary)
+		}
+	})
+}

@@ -138,6 +138,62 @@ func TestEffectiveModelSetterUpdatesApprovalIdentityOnly(t *testing.T) {
 	if s.modelID != "gpt-5" {
 		t.Fatalf("context-only update changed approval model id to %q", s.modelID)
 	}
+	// Same-model update with concrete ModelID refreshes effort fields (e.g. plan-mode alias switch).
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5", ReasoningEffort: "xhigh", RequestedReasoningEffort: "xhigh"}) {
+		t.Fatal("same-model effort change should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "xhigh" || m.resolvedSessionModel.RequestedReasoningEffort != "xhigh" || m.resolvedSessionModel.ContextWindow != 128000 {
+		t.Fatalf("after same-model effort update: %+v", m.resolvedSessionModel)
+	}
+	// Context-window-only partial update (empty ModelID) must preserve existing effort fields.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ContextWindow: 200000}) {
+		t.Fatal("context window raise should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "xhigh" || m.resolvedSessionModel.RequestedReasoningEffort != "xhigh" || m.resolvedSessionModel.ContextWindow != 200000 {
+		t.Fatalf("partial context-only update clobbered effort: %+v", m.resolvedSessionModel)
+	}
+	// Same-model switch back to Auto clears effort fields cleanly.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5"}) {
+		t.Fatal("same-model switch back to auto should report changed=true")
+	}
+	if m.resolvedSessionModel.ReasoningEffort != "" || m.resolvedSessionModel.RequestedReasoningEffort != "" {
+		t.Fatalf("after same-model switch to auto: %+v", m.resolvedSessionModel)
+	}
+}
+
+// TestEffectiveModelSetterSyncsOverridesOnSameModel proves a same-model update
+// replaces the explicit override fields rather than keeping the previous
+// session's, whether the incoming session inherits the default or resolves the
+// same model ID on another provider.
+func TestEffectiveModelSetterSyncsOverridesOnSameModel(t *testing.T) {
+	m := planAskModel(t, true)
+	(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "high",
+	})
+	// A server-default session resolving to the same model ID clears the overrides.
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high"}) {
+		t.Fatal("same-model update that clears overrides should report changed=true")
+	}
+	if got := m.resolvedSessionModel; got.OverrideProviderID != "" || got.OverrideModelID != "" || got.OverrideReasoningEffort != "" {
+		t.Fatalf("overrides after a server-default same-model update = (%q,%q,%q), want empty",
+			got.OverrideProviderID, got.OverrideModelID, got.OverrideReasoningEffort)
+	}
+	// The same model ID on another provider replaces the whole identity.
+	(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "auto",
+	})
+	if !(&m).setResolvedSessionModel(client.ResolvedModel{
+		ProviderID: "azure", ModelID: "gpt-5", ContextWindow: 1000,
+		OverrideProviderID: "azure", OverrideModelID: "gpt-5",
+	}) {
+		t.Fatal("cross-provider same-model update should report changed=true")
+	}
+	got := m.resolvedSessionModel
+	if got.ProviderID != "azure" || got.OverrideProviderID != "azure" || got.OverrideReasoningEffort != "" || got.ContextWindow != 1000 {
+		t.Fatalf("after cross-provider same-model update: %+v, want azure identity with replaced overrides", got)
+	}
 }
 
 func TestApprovalExpandOpensDetailsWithoutChangingModelExpandState(t *testing.T) {

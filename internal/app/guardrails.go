@@ -582,8 +582,13 @@ const (
 // configured = src != srcNone. A slot that is bound but unresolvable falls through to the
 // gate value (fail-soft — a broken slot never wedges the checker).
 func resolveGuardrailBinding(cfg Config, reg *providerRegistry) (providerID, model string, src guardrailSource, configured bool, err error) {
+	providerID, model, _, src, configured, err = resolveGuardrailBindingWithEffort(cfg, reg)
+	return providerID, model, src, configured, err
+}
+
+func resolveGuardrailBindingWithEffort(cfg Config, reg *providerRegistry) (providerID, model, effort string, src guardrailSource, configured bool, err error) {
 	if cfg.GuardrailsDisabled {
-		return "", "", srcNone, false, nil
+		return "", "", "", srcNone, false, nil
 	}
 	var selector, explicitProvider string
 	if cfg.GuardrailSlot != nil {
@@ -595,7 +600,7 @@ func resolveGuardrailBinding(cfg Config, reg *providerRegistry) (providerID, mod
 	} else if selector = strings.TrimSpace(cfg.GuardrailsModel); selector != "" {
 		src = srcGate
 	} else {
-		return "", "", srcNone, false, nil
+		return "", "", "", srcNone, false, nil
 	}
 	var target ModelTarget
 	var targetErr error
@@ -612,17 +617,17 @@ func resolveGuardrailBinding(cfg Config, reg *providerRegistry) (providerID, mod
 		targetErr = nil
 	}
 	if targetErr != nil {
-		return "", "", srcNone, false, fmt.Errorf("guardrail model selector %q is not resolvable", selector)
+		return "", "", "", srcNone, false, fmt.Errorf("guardrail model selector %q is not resolvable", selector)
 	}
-	providerID, model = target.ProviderID, target.Model
+	providerID, model, effort = target.ProviderID, target.Model, strings.TrimSpace(target.Effort)
 	if model == "" {
-		return "", "", srcNone, false, fmt.Errorf("guardrail model selector %q resolves to inherit", selector)
+		return "", "", "", srcNone, false, fmt.Errorf("guardrail model selector %q resolves to inherit", selector)
 	}
 	if providerID == "" {
-		return "", "", srcNone, false, fmt.Errorf("guardrail provider is empty")
+		return "", "", "", srcNone, false, fmt.Errorf("guardrail provider is empty")
 	}
 	if _, ok := reg.Lookup(providerID); !ok {
-		return "", "", srcNone, false, fmt.Errorf("guardrail provider %q is not configured", providerID)
+		return "", "", "", srcNone, false, fmt.Errorf("guardrail provider %q is not configured", providerID)
 	}
 	if src == srcSlot {
 		gate := strings.TrimSpace(cfg.GuardrailsModel)
@@ -637,7 +642,7 @@ func resolveGuardrailBinding(cfg Config, reg *providerRegistry) (providerID, mod
 			}
 		}
 	}
-	return providerID, model, src, true, nil
+	return providerID, model, effort, src, true, nil
 }
 
 // resolveGuardrailsCheckerModel is the legacy pure projection retained for helper tests.
@@ -681,12 +686,19 @@ func guardrailsCheckerDeps(cfg Config, provReg *providerRegistry, provider port.
 	if cfg.GuardrailsDisabled {
 		return agent.Deps{}, false
 	}
-	var providerID, resolved string
+	var providerID, resolved, effort string
 	var configured bool
 	if cfg.guardrailConfigured {
-		providerID, resolved, configured = cfg.guardrailProviderID, cfg.guardrailModel, true
+		providerID, resolved, effort, configured = cfg.guardrailProviderID, cfg.guardrailModel, cfg.guardrailEffort, true
 	} else {
-		resolved, _, configured = resolveGuardrailsCheckerModel(cfg)
+		if target, ok := resolveSlotTarget(cfg, slotGuardrail, parentProviderID); ok && target.Model != "" {
+			resolved, effort, configured = target.Model, strings.TrimSpace(target.Effort), true
+		} else {
+			resolved, _, configured = resolveGuardrailsCheckerModel(cfg)
+			if target, known := lookupModelAliasTarget(cfg, strings.TrimSpace(cfg.GuardrailsModel)); known {
+				effort = strings.TrimSpace(target.Effort)
+			}
+		}
 		providerID = parentProviderID
 	}
 	if !configured {
@@ -706,7 +718,7 @@ func guardrailsCheckerDeps(cfg Config, provReg *providerRegistry, provider port.
 	pc := promptConfig(modelCfgFor(cfg, resolved), cfg.gitStatus)
 	pc.Role = contextualReviewerSystemPrompt
 	providerModel := session.ProviderModelID{ProviderID: providerID, ModelID: resolved}
-	deps := childEngineDepsForProvider(cfg, "guardrail-reviewer", atAuto(provider), providerModel, windowFn,
+	deps := childEngineDepsForProvider(cfg, "guardrail-reviewer", slotEffortProvider(provReg, provider, providerID, effort), providerModel, windowFn,
 		tool.NewCatalog(), pc, nil)
 	deps.MaxNoProgressNudges = -1
 	deps.ToolReviewer = nil

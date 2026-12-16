@@ -120,3 +120,36 @@ func TestQualificationShardsPartitionClusterTests(t *testing.T) {
 		t.Errorf("workflow matrix shards %v differ from shards.txt shards %v", matrix, listed)
 	}
 }
+
+func TestQualificationPullsPythonOnlyWhereThirdPartyImageRuns(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := scriptRange(t, "run.sh", "shard=${MECATL_EXECUTION_QUAL_SHARD:-}", "\nrun_id=")
+	script := "handoff=0\n" + selection + "\nprintf %s \"$third_party_image\""
+	want := map[string]string{"": "1"}
+	for _, row := range readShards(t) {
+		if row.shard == "none" {
+			continue
+		}
+		if want[row.shard] != "1" {
+			want[row.shard] = "0"
+		}
+		if row.test == "TestKindExecutionThirdPartyEnvironmentImage" {
+			want[row.shard] = "1"
+		}
+	}
+	for shard, pull := range want {
+		out, err := runStep(
+			t,
+			t.TempDir(),
+			script,
+			"root="+repo,
+			"MECATL_EXECUTION_QUAL_SHARD="+shard,
+		)
+		if err != nil || string(out) != pull {
+			t.Errorf("shard %q: third_party_image=%q want %q: %v", shard, out, pull, err)
+		}
+	}
+}

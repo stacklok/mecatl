@@ -20,8 +20,8 @@ import (
 	"github.com/stacklok/mecatl/engine/learning"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/creatediag"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // HTTPHandler is the HTTP/SSE adapter over the shared Service. It serves the
@@ -285,13 +285,13 @@ type mcpServerIn struct {
 // transport-neutral shape the shared classifier consumes. Like its gRPC peer it
 // is a pure field mapping and makes no decisions: classification and the
 // deployment policy both live behind Service.ClientMCPFromWire.
-func clientMCPFromJSON(in []mcpServerIn) []mcp.ClientServer {
+func clientMCPFromJSON(in []mcpServerIn) []mcpapi.ClientServer {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]mcp.ClientServer, 0, len(in))
+	out := make([]mcpapi.ClientServer, 0, len(in))
 	for _, m := range in {
-		out = append(out, mcp.ClientServer{
+		out = append(out, mcpapi.ClientServer{
 			Name:    m.Name,
 			Command: m.Command,
 			URL:     m.URL,
@@ -356,6 +356,9 @@ type resolvedModelJSON struct {
 	ContextWindow            int64  `json:"context_window"`
 	ReasoningEffort          string `json:"reasoning_effort,omitempty"`
 	RequestedReasoningEffort string `json:"requested_reasoning_effort,omitempty"`
+	OverrideProviderID       string `json:"override_provider_id,omitempty"`
+	OverrideModelID          string `json:"override_model_id,omitempty"`
+	OverrideReasoningEffort  string `json:"override_reasoning_effort,omitempty"`
 }
 
 func placementMetadataToJSON(meta session.PlacementMetadata) *placementMetadataJSON {
@@ -369,11 +372,20 @@ func placementMetadataToJSON(meta session.PlacementMetadata) *placementMetadataJ
 // the zero value (round-trips to "absent" so the client falls back to today's
 // behavior). Mirrors resolvedModelToProto.
 func resolvedModelToJSON(rm ResolvedModel) *resolvedModelJSON {
-	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" && rm.RequestedReasoningEffort == "" {
+	if rm.ProviderID == "" && rm.ModelID == "" && rm.ContextWindow == 0 && rm.ReasoningEffort == "" && rm.RequestedReasoningEffort == "" &&
+		rm.OverrideProviderID == "" && rm.OverrideModelID == "" && rm.OverrideReasoningEffort == "" {
 		return nil
 	}
-	return &resolvedModelJSON{ProviderID: rm.ProviderID, ModelID: rm.ModelID, ContextWindow: rm.ContextWindow,
-		ReasoningEffort: rm.ReasoningEffort, RequestedReasoningEffort: rm.RequestedReasoningEffort}
+	return &resolvedModelJSON{
+		ProviderID:               rm.ProviderID,
+		ModelID:                  rm.ModelID,
+		ContextWindow:            rm.ContextWindow,
+		ReasoningEffort:          rm.ReasoningEffort,
+		RequestedReasoningEffort: rm.RequestedReasoningEffort,
+		OverrideProviderID:       rm.OverrideProviderID,
+		OverrideModelID:          rm.OverrideModelID,
+		OverrideReasoningEffort:  rm.OverrideReasoningEffort,
+	}
 }
 
 type contextOccupancyJSON struct {
@@ -692,11 +704,13 @@ func (h *HTTPHandler) setModel(w http.ResponseWriter, r *http.Request) {
 }
 
 type successorBody struct {
-	WorktreeSelector *string `json:"worktree_selector,omitempty"`
-	Title            string  `json:"title,omitempty"`
-	ProviderID       string  `json:"provider_id,omitempty"`
-	ModelID          string  `json:"model_id,omitempty"`
-	ReasoningEffort  string  `json:"reasoning_effort,omitempty"`
+	WorktreeSelector     *string `json:"worktree_selector,omitempty"`
+	Title                string  `json:"title,omitempty"`
+	ProviderID           string  `json:"provider_id,omitempty"`
+	ModelID              string  `json:"model_id,omitempty"`
+	ReasoningEffort      string  `json:"reasoning_effort,omitempty"`
+	ResetModel           bool    `json:"reset_model,omitempty"`
+	ResetReasoningEffort bool    `json:"reset_reasoning_effort,omitempty"`
 }
 
 func decodeOptionalStrictJSON(r *http.Request, dst any) error {
@@ -721,6 +735,10 @@ func (h *HTTPHandler) clearSession(w http.ResponseWriter, r *http.Request) {
 	var body successorBody
 	if err := decodeOptionalStrictJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if body.ResetModel || body.ResetReasoningEffort {
+		writeError(w, http.StatusBadRequest, "reset_model and reset_reasoning_effort are only supported on /fork")
 		return
 	}
 	selector := ""
@@ -748,6 +766,7 @@ func (h *HTTPHandler) forkSession(w http.ResponseWriter, r *http.Request) {
 	newID, err := h.svc.ForkSessionSuccessor(r.Context(), ForkSuccessorRequest{
 		Source: session.SessionID(r.PathValue("id")), Placement: SuccessorPlacement{Selector: selector, SelectorPresent: body.WorktreeSelector != nil},
 		Title: body.Title, ProviderID: body.ProviderID, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort,
+		ResetModel: body.ResetModel, ResetReasoningEffort: body.ResetReasoningEffort,
 	})
 	if err != nil {
 		writeServiceError(w, err)

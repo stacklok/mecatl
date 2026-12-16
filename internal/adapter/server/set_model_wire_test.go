@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -22,7 +23,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -154,7 +154,7 @@ func TestSetModelRunningIsFailedPreconditionOnBothTransports(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	var once sync.Once
-	blocking := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	blocking := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
 				once.Do(func() { close(entered) })
@@ -262,6 +262,17 @@ func TestSetModelAgentBoundIsInvalidArgumentOnBothTransports(t *testing.T) {
 	}
 	built := len(probe.built())
 
+	// The agent definition owns an agent-bound session's model and effort, so
+	// GetSession reports it as the resolved model and leaves override_* empty.
+	snap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(agent-bound): %v", err)
+	}
+	if rm := snap.GetSession().GetResolvedModel(); rm.GetModelId() != "def-model" ||
+		rm.GetOverrideProviderId() != "" || rm.GetOverrideModelId() != "" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("agent-bound resolved_model = %v, want def-model with empty override_* fields", rm)
+	}
+
 	_, grpcErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(sess.ID), ModelId: strp("gpt-5-mini")})
 	if status.Code(grpcErr) != codes.InvalidArgument {
 		t.Fatalf("gRPC SetModel on an agent-bound session = %v, want InvalidArgument", grpcErr)
@@ -285,7 +296,7 @@ func TestSetModelResponseDescribesTheNewModel(t *testing.T) {
 	probe := &modelSwitchProbe{}
 	svc := modelSwitchServiceWith(t, memstore.New(), probe, func(cfg *server.Config) {
 		inner := probe.factory()
-		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			res, err := inner(ctx, sel, specs, profile, workspace, mode)
 			res.Capabilities = port.ProviderCapabilities{Image: sel.ModelID == "gpt-5-mini"}
 			return res, err
@@ -317,5 +328,252 @@ func TestSetModelResponseDescribesTheNewModel(t *testing.T) {
 	caps, _ := out["session_capabilities"].(map[string]any)
 	if code != http.StatusOK || caps["image"] != true {
 		t.Fatalf("HTTP status %d session_capabilities = %v, want image true for gpt-5-mini", code, out["session_capabilities"])
+	}
+}
+
+// TestSessionModelResetWireParity proves that session_model_reset is advertised,
+// SetModel clears model_id="" over both gRPC and HTTP, and ForkSession honors
+// reset_model and reset_reasoning_effort over both transports (including
+// cross-provider resets and conflict refusals).
+func TestSessionModelResetWireParity(t *testing.T) {
+	ctx := context.Background()
+	svc := modelSwitchService(t, memstore.New(), &modelSwitchProbe{})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	srv := httptest.NewServer(server.NewHTTPHandler(svc))
+	defer srv.Close()
+
+	info, err := client.GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
+	if err != nil {
+		t.Fatalf("GetCompatibilityInfo: %v", err)
+	}
+	if !slices.Contains(info.GetFeatures(), server.FeatureSessionModelReset) || server.FeatureSessionModelReset != "session_model_reset" {
+		t.Fatalf("features = %v, want session_model_reset advertised", info.GetFeatures())
+	}
+
+	// gRPC SetModel with model_id: "" resets same-provider session to server default.
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	// Before reset, GetSession echoes the explicit stored overrides over gRPC and HTTP.
+	preGRPC, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(pre-reset): %v", err)
+	}
+	if rm := preGRPC.GetSession().GetResolvedModel(); rm.GetOverrideProviderId() != "openai" || rm.GetOverrideModelId() != "gpt-5-mini" || rm.GetOverrideReasoningEffort() != "high" {
+		t.Fatalf("gRPC pre-reset overrides = (%q,%q,%q), want (openai,gpt-5-mini,high)",
+			rm.GetOverrideProviderId(), rm.GetOverrideModelId(), rm.GetOverrideReasoningEffort())
+	}
+	resp, err := client.SetModel(ctx, &mecatlv1.SetModelRequest{
+		SessionId: string(sess.ID), ModelId: strp(""), ReasoningEffort: strp(""),
+	})
+	if err != nil {
+		t.Fatalf("gRPC SetModel(reset): %v", err)
+	}
+	if rm := resp.GetSession().GetResolvedModel(); rm.GetProviderId() != "openai" || rm.GetModelId() != "shared-model" || rm.GetReasoningEffort() != "" ||
+		rm.GetOverrideProviderId() != "" || rm.GetOverrideModelId() != "" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("gRPC SetModel(reset) resolved_model = %v, want openai/shared-model with empty overrides", rm)
+	}
+	if got := mustLoad(t, svc, sess.ID); got.ProviderID != "" || got.ModelID != "" || got.ReasoningEffort != "" {
+		t.Fatalf("gRPC SetModel(reset) stored = %q/%q/%q, want empty", got.ProviderID, got.ModelID, got.ReasoningEffort)
+	}
+
+	// HTTP SetModel with model_id: "" resets same-provider session to server default.
+	sessHTTP, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "low"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider(http): %v", err)
+	}
+	preHTTPResp, err := http.Get(srv.URL + "/v1/sessions/" + string(sessHTTP.ID))
+	if err != nil {
+		t.Fatalf("HTTP GetSession(pre-reset): %v", err)
+	}
+	var preHTTPOut map[string]any
+	_ = json.NewDecoder(preHTTPResp.Body).Decode(&preHTTPOut)
+	_ = preHTTPResp.Body.Close()
+	if preRM, _ := preHTTPOut["resolved_model"].(map[string]any); preRM["override_provider_id"] != "openai" || preRM["override_model_id"] != "gpt-5-mini" || preRM["override_reasoning_effort"] != "low" {
+		t.Fatalf("HTTP pre-reset overrides = %v, want openai/gpt-5-mini/low", preRM)
+	}
+	code, out := setModelHTTP(t, svc, sessHTTP.ID, `{"model_id":"","reasoning_effort":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("HTTP SetModel(reset) status = %d: %v", code, out)
+	}
+	rm, _ := out["resolved_model"].(map[string]any)
+	if rm["model_id"] != "shared-model" || rm["provider_id"] != "openai" {
+		t.Fatalf("HTTP SetModel(reset) resolved_model = %v, want openai/shared-model", rm)
+	}
+	if _, has := rm["override_provider_id"]; has {
+		t.Fatalf("HTTP post-reset resolved_model should omit empty override_provider_id: %v", rm)
+	}
+	if _, has := rm["override_reasoning_effort"]; has {
+		t.Fatalf("HTTP post-reset resolved_model should omit empty override_reasoning_effort: %v", rm)
+	}
+
+	// Cross-provider SetModel reset returns stable error code model_reset_requires_fork
+	// over both gRPC (ErrorInfo) and HTTP (RFC 9457 problem code).
+	cross, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{},
+		server.ProviderSelector{ProviderID: "anthropic", ModelID: "claude-opus", ReasoningEffort: "auto"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider(anthropic): %v", err)
+	}
+	crossSnap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(cross.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession(cross): %v", err)
+	}
+	if crossRM := crossSnap.GetSession().GetResolvedModel(); crossRM.GetOverrideReasoningEffort() != "auto" {
+		t.Fatalf("cross explicit auto override_reasoning_effort = %q, want auto", crossRM.GetOverrideReasoningEffort())
+	}
+	_, crossResetErr := client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: string(cross.ID), ModelId: strp("")})
+	st, _ := status.FromError(crossResetErr)
+	if st.Code() != codes.InvalidArgument {
+		t.Fatalf("gRPC cross-provider reset code = %v, want InvalidArgument", st.Code())
+	}
+	foundReason := false
+	for _, d := range st.Details() {
+		if ei, ok := d.(*errdetails.ErrorInfo); ok && ei.GetDomain() == "mecatl.stacklok.com" && ei.GetReason() == "model_reset_requires_fork" {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Fatalf("gRPC cross-provider reset details = %v, want ErrorInfo reason model_reset_requires_fork", st.Details())
+	}
+	httpCrossCode, httpCrossOut := setModelHTTP(t, svc, cross.ID, `{"model_id":""}`)
+	if httpCrossCode != http.StatusBadRequest || httpCrossOut["code"] != "model_reset_requires_fork" {
+		t.Fatalf("HTTP cross-provider reset = (%d, %v), want (400, code=model_reset_requires_fork)", httpCrossCode, httpCrossOut)
+	}
+	forkResp, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetModel: true, ResetReasoningEffort: true,
+	})
+	if err != nil {
+		t.Fatalf("gRPC ForkSession(reset): %v", err)
+	}
+	forked := mustLoad(t, svc, session.SessionID(forkResp.GetSessionId()))
+	if forked.ProviderID != "" || forked.ModelID != "" || forked.ReasoningEffort != "" {
+		t.Fatalf("gRPC ForkSession(reset) stored = %q/%q/%q, want empty", forked.ProviderID, forked.ModelID, forked.ReasoningEffort)
+	}
+	if _, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetModel: true, ProviderId: "openai",
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("gRPC ForkSession(reset_model + provider_id) = %v, want InvalidArgument", err)
+	}
+	if _, err := client.ForkSession(ctx, &mecatlv1.ForkSessionRequest{
+		SourceSessionId: string(cross.ID), ResetReasoningEffort: true, ReasoningEffort: "high",
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("gRPC ForkSession(reset_reasoning_effort + reasoning_effort) = %v, want InvalidArgument", err)
+	}
+
+	// Cross-provider ForkSession with reset_model + reset_reasoning_effort over HTTP.
+	httpFork := func(body string) (int, map[string]any) {
+		r, err := http.Post(srv.URL+"/v1/sessions/"+string(cross.ID)+"/fork", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST /fork: %v", err)
+		}
+		defer r.Body.Close()
+		var dec map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&dec)
+		return r.StatusCode, dec
+	}
+	fCode, fOut := httpFork(`{"reset_model":true,"reset_reasoning_effort":true}`)
+	if fCode != http.StatusCreated {
+		t.Fatalf("HTTP ForkSession(reset) status = %d: %v", fCode, fOut)
+	}
+	httpForkID, _ := fOut["session_id"].(string)
+	httpForked := mustLoad(t, svc, session.SessionID(httpForkID))
+	if httpForked.ProviderID != "" || httpForked.ModelID != "" || httpForked.ReasoningEffort != "" {
+		t.Fatalf("HTTP ForkSession(reset) stored = %q/%q/%q, want empty", httpForked.ProviderID, httpForked.ModelID, httpForked.ReasoningEffort)
+	}
+	if c, _ := httpFork(`{"reset_model":true,"model_id":"gpt-5"}`); c != http.StatusBadRequest {
+		t.Fatalf("HTTP ForkSession(reset_model + model_id) status = %d, want 400", c)
+	}
+	if c, _ := httpFork(`{"reset_reasoning_effort":true,"reasoning_effort":"high"}`); c != http.StatusBadRequest {
+		t.Fatalf("HTTP ForkSession(reset_reasoning_effort + reasoning_effort) status = %d, want 400", c)
+	}
+
+	// HTTP /clear rejects fork-only reset fields rather than silently ignoring them.
+	for _, body := range []string{`{"reset_model":true}`, `{"reset_reasoning_effort":true}`} {
+		r, err := http.Post(srv.URL+"/v1/sessions/"+string(cross.ID)+"/clear", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST /clear(%s): %v", body, err)
+		}
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /clear(%s) status = %d, want 400", body, r.StatusCode)
+		}
+	}
+}
+
+// TestResolvedModelOmitsOverrideEffortWhenInheritedFromAliasOrSlot proves that
+// when a server alias or plan slot supplies a non-empty effective/requested
+// effort without an explicit per-session effort override, both gRPC and HTTP
+// echo the effective effort while leaving override_reasoning_effort empty.
+func TestResolvedModelOmitsOverrideEffortWhenInheritedFromAliasOrSlot(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	baseFactory := probe.factory()
+	svc := modelSwitchServiceWith(t, memstore.New(), probe, func(cfg *server.Config) {
+		cfg.DefaultResolvedModel = server.ResolvedModel{
+			ProviderID:               "openai",
+			ModelID:                  "shared-model",
+			ReasoningEffort:          "medium",
+			RequestedReasoningEffort: "medium",
+		}
+		cfg.SessionEngine = func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, root string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			res, err := baseFactory(ctx, sel, specs, profile, root, mode)
+			if err != nil {
+				return res, err
+			}
+			// Simulate models.slots.plan / models.default alias effort when no
+			// explicit per-session effort override was provided.
+			if sel.ReasoningEffort == "" {
+				res.ReasoningEffort = "xhigh"
+				res.RequestedReasoningEffort = "xhigh"
+			}
+			return res, nil
+		}
+	})
+	client, cleanup := dialGRPC(t, svc)
+	defer cleanup()
+	srv := httptest.NewServer(server.NewHTTPHandler(svc))
+	defer srv.Close()
+
+	// Explicit model override with no effort override (e.g. plan slot supplies xhigh).
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModePlan, session.Limits{},
+		server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"})
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	grpcSnap, err := client.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("gRPC GetSession: %v", err)
+	}
+	rm := grpcSnap.GetSession().GetResolvedModel()
+	if rm.GetReasoningEffort() != "xhigh" || rm.GetRequestedReasoningEffort() != "xhigh" {
+		t.Fatalf("gRPC effective/requested effort = (%q,%q), want (xhigh,xhigh)", rm.GetReasoningEffort(), rm.GetRequestedReasoningEffort())
+	}
+	if rm.GetOverrideProviderId() != "openai" || rm.GetOverrideModelId() != "gpt-5-mini" || rm.GetOverrideReasoningEffort() != "" {
+		t.Fatalf("gRPC overrides = (%q,%q,%q), want (openai,gpt-5-mini,\"\")",
+			rm.GetOverrideProviderId(), rm.GetOverrideModelId(), rm.GetOverrideReasoningEffort())
+	}
+
+	httpResp, err := http.Get(srv.URL + "/v1/sessions/" + string(sess.ID))
+	if err != nil {
+		t.Fatalf("HTTP GetSession: %v", err)
+	}
+	defer httpResp.Body.Close()
+	var httpOut map[string]any
+	if err := json.NewDecoder(httpResp.Body).Decode(&httpOut); err != nil {
+		t.Fatalf("decode HTTP GetSession: %v", err)
+	}
+	httpRM, _ := httpOut["resolved_model"].(map[string]any)
+	if httpRM["reasoning_effort"] != "xhigh" || httpRM["requested_reasoning_effort"] != "xhigh" {
+		t.Fatalf("HTTP effective/requested effort = %v, want xhigh/xhigh", httpRM)
+	}
+	if httpRM["override_provider_id"] != "openai" || httpRM["override_model_id"] != "gpt-5-mini" {
+		t.Fatalf("HTTP model overrides = %v, want openai/gpt-5-mini", httpRM)
+	}
+	if _, has := httpRM["override_reasoning_effort"]; has {
+		t.Fatalf("HTTP resolved_model should omit empty override_reasoning_effort: %v", httpRM)
 	}
 }

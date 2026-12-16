@@ -50,6 +50,12 @@ and drivers, once into `sdk/typescript/src/gen` for the TypeScript SDK. CI regen
 and fails on any diff, so a proto change and its generated code always land together.
 Required-field annotations (`buf.validate`) document intent; the Go server enforces them.
 
+The generated Go code is not part of the root module. `contracts/go.mod` declares
+`github.com/stacklok/mecatl/contracts`, which holds `v1`, `execution/v1`, `executor/v1`,
+the `sessionaffinity` package and the `.proto` sources; `driver` is a nested module of
+its own. Import paths are unchanged. [`contracts/COMPATIBILITY.md`](../../contracts/COMPATIBILITY.md)
+says which of these packages the compatibility promise covers.
+
 ### Wire API compatibility
 
 The gRPC and HTTP/SSE contracts use an API major plus feature identifiers, with
@@ -170,8 +176,11 @@ saving, so a refusal or a failed build saves nothing, and it registers that engi
 the save. Run entry rebuilds any engine whose built selector differs from the stored one,
 which covers a restart, a lease takeover, and a save that failed after the swap. A provider
 change, an agent-bound session, and a model absent from the provider's listed inventory are
-refused; a provider change still uses `ForkSession`. The `session_model_switch` feature
-tells clients to use it and to fork otherwise.
+refused; a provider change still uses `ForkSession`. Empty `model_id` (`""`, requiring both `session_model_switch` and `session_model_reset`)
+clears the explicit provider/model override back to the server default on the same
+provider (returning `model_reset_requires_fork` when resetting would change providers), and `ForkSession` accepts `reset_model` and `reset_reasoning_effort` for
+cross-provider or fork-based resets (`session_model_reset`). Under `session_model_reset`, `ResolvedModel` also echoes the session's stored explicit overrides (`override_provider_id`, `override_model_id`, `override_reasoning_effort`) separately from effective/requested values so clients never confuse inherited alias or slot effort with explicit overrides. The `session_model_switch`
+feature tells clients to use `SetModel` in place and to fork otherwise.
 
 `SetMode` is rejected mid-turn, because changing posture would race permission checks
 already in flight; clients defer it to the next prompt. The exception is a stored session

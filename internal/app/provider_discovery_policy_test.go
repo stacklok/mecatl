@@ -31,7 +31,7 @@ func TestProviderModelDiscovery_Scenario2_ResolutionMatrix(t *testing.T) {
 		{"no suffix match", Config{contextWindows: map[string]map[string]int{"a": {"m": 222222}}}, "a", "vendor/m", discoveryProvider{eligible: true}, 0, windowUnknown},
 		{"live after failure", Config{}, "a", "m", discoveryProvider{eligible: true, observations: []modelEntry{{ID: "m", ContextLimit: 333333}}, outcome: providerStatus{State: statusUnauthorized}}, 333333, windowLive},
 		{"catalog before failure", Config{}, providerAnthropic, catAnthropicModel, discoveryProvider{eligible: true, outcome: providerStatus{State: statusUnreachable}}, catAnthropicCtx, windowCatalog},
-		{"catalog namespace", Config{}, providerOpenAICodex, "gpt-5", discoveryProvider{eligible: true}, catalogContextWindow(providerOpenAI, "gpt-5"), windowCatalog},
+		{"catalog namespace", Config{}, providerOpenAICodex, "gpt-6.2-sol", discoveryProvider{eligible: true}, catalogContextWindow(providerOpenAI, "gpt-6.2-sol"), windowCatalog},
 		{"no lister", Config{}, "a", "m", discoveryProvider{}, 128000, windowFallback},
 		{"healthy omission", Config{}, "a", "m", discoveryProvider{eligible: true, outcome: providerStatus{State: statusOK}}, 128000, windowFallback},
 		{"refresh preserves omission", Config{}, "a", "m", discoveryProvider{eligible: true, inFlight: true, outcome: providerStatus{State: statusOK}}, 128000, windowFallback},

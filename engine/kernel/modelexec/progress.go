@@ -1,0 +1,152 @@
+package modelexec
+
+import (
+	"bytes"
+	"unicode/utf8"
+
+	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/session"
+)
+
+// Progress is one provisional, display-only update streamed by an Invoker
+// while Invoke is active. It is a union: exactly one branch must be non-nil;
+// zero and multi-branch values are invalid and dropped. Progress is never
+// persisted and never alters the canonical Outcome; consumers must reconcile
+// to the committed ModelResponse and usage once the outcome commit resolves.
+//
+// Provisional: the branch set and coordinate model are settled for #3262 but
+// still need provider usage experience; revisit when real streaming adapters
+// or partial-response capture (#2664) land.
+type Progress struct {
+	// ContentDelta appends text to one provisional content part.
+	ContentDelta *ContentDelta
+	// CallDelta appends to one provisional requested call.
+	CallDelta *RequestedCallDelta
+	// UsageSnapshot is the complete latest-replacement provisional usage
+	// observed so far for this single invocation (not the whole session). Each
+	// snapshot replaces the previous one (never summed) and is superseded by
+	// the Outcome's Usage. It must be active.
+	UsageSnapshot *session.UsageReport
+}
+
+// Clone returns a deep copy of p that shares no mutable backing with it. The
+// zero Progress clones to itself.
+func (p Progress) Clone() Progress {
+	if p.ContentDelta != nil {
+		c := *p.ContentDelta
+		p.ContentDelta = &c
+	}
+	if p.CallDelta != nil {
+		c := *p.CallDelta
+		c.Arguments = bytes.Clone(c.Arguments)
+		p.CallDelta = &c
+	}
+	if p.UsageSnapshot != nil {
+		c := p.UsageSnapshot.Clone()
+		p.UsageSnapshot = &c
+	}
+	return p
+}
+
+// ContentDelta is an incremental text fragment of provisional response
+// content.
+type ContentDelta struct {
+	// ItemIndex is a non-negative provisional display coordinate of the
+	// content item. It need not match the committed ModelResponse.Items index.
+	ItemIndex int
+	// PartIndex is a non-negative provisional display coordinate of the text
+	// part within the item.
+	PartIndex int
+	// Kind is session.ResponseContentOutput, ResponseContentReasoning, or
+	// ResponseContentRefusal.
+	Kind session.ResponseContentKind
+	// Text is valid UTF-8 to append to the part. Empty is allowed.
+	Text string
+}
+
+// RequestedCallDelta is an incremental fragment of a provisional requested
+// call, keyed solely by ItemIndex (a call is one response item).
+//
+// It is strictly display-only: it grants no tool-execution authority,
+// establishes no session.RequestedCallID, and need not match the committed
+// response. Only the accepted outcome commit yields requested calls.
+type RequestedCallDelta struct {
+	// ItemIndex is a non-negative provisional display coordinate of the call
+	// item. It need not match the committed ModelResponse.Items index.
+	ItemIndex int
+	// ProviderCallID sets or updates the provider's call identifier when
+	// non-empty (valid UTF-8). Empty leaves any earlier value unchanged.
+	ProviderCallID string
+	// Name sets or updates the tool name when non-empty (valid UTF-8). Empty
+	// leaves any earlier value unchanged.
+	Name string
+	// Arguments are raw argument bytes to append; their schema is uninterpreted.
+	Arguments []byte
+}
+
+// Observer receives an Interaction's synchronous notifications. The zero
+// Observer observes nothing. Callbacks must not call back into the same
+// Interaction.
+type Observer struct {
+	// OnStage is optional. It is called on the Execute or RetryCommit goroutine
+	// whenever the Interaction enters StageRequestCommit, StageAdmission,
+	// StageInvoke, StageOutcomeCommit, StageCaptureFailed, or StageCompleted,
+	// including when RetryCommit re-enters a commit stage before resubmitting.
+	OnStage func(Stage)
+	// OnProgress is optional. It is called on the goroutine that called emit,
+	// possibly an Invoker-owned one, with a validated Progress it owns. Calls
+	// are serialized, and none runs after Invoke returns. It must not block.
+	OnProgress func(Progress)
+}
+
+// validateAndDetachProgress checks one Progress update against limits and
+// returns a detached copy, or false if the update must be dropped. Bounds
+// apply per update; cumulative assembly budgets belong to the consumer.
+func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool) {
+	branches := 0
+	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil} {
+		if set {
+			branches++
+		}
+	}
+	if branches != 1 {
+		return Progress{}, false
+	}
+	var ok bool
+	switch {
+	case p.ContentDelta != nil:
+		ok = validContentDelta(*p.ContentDelta, limits)
+	case p.CallDelta != nil:
+		ok = validCallDelta(*p.CallDelta, limits)
+	default:
+		ok = p.UsageSnapshot.State == session.UsageReportActive && codec.Check(*p.UsageSnapshot, limits) == nil
+	}
+	if !ok {
+		return Progress{}, false
+	}
+	return p.Clone(), true
+}
+
+// validContentDelta validates one ContentDelta against per-update bounds.
+func validContentDelta(d ContentDelta, limits codec.Limits) bool {
+	switch d.Kind {
+	case session.ResponseContentOutput, session.ResponseContentReasoning, session.ResponseContentRefusal:
+	default:
+		return false
+	}
+	return d.ItemIndex >= 0 && d.PartIndex >= 0 &&
+		len(d.Text) <= limits.MaxStringBytes && len(d.Text) <= limits.MaxBytes &&
+		utf8.ValidString(d.Text)
+}
+
+// validCallDelta validates one RequestedCallDelta against per-update bounds.
+func validCallDelta(d RequestedCallDelta, limits codec.Limits) bool {
+	if d.ItemIndex < 0 || len(d.ProviderCallID) > limits.MaxStringBytes || len(d.Name) > limits.MaxStringBytes || len(d.Arguments) > limits.MaxByteStringBytes {
+		return false
+	}
+	// Overflow-safe aggregate bound: each subtraction stays non-negative.
+	if len(d.ProviderCallID) > limits.MaxBytes || len(d.Name) > limits.MaxBytes-len(d.ProviderCallID) || len(d.Arguments) > limits.MaxBytes-len(d.ProviderCallID)-len(d.Name) {
+		return false
+	}
+	return utf8.ValidString(d.ProviderCallID) && utf8.ValidString(d.Name)
+}

@@ -456,7 +456,10 @@ func TestWorkspaceSnapshotCommandFailures(t *testing.T) {
 					if scenario == "canceled" && !errors.Is(err, context.Canceled) {
 						t.Fatalf("cancellation: %v", err)
 					}
-					if time.Since(start) > 3*time.Second || (process != nil && process.ProcessState == nil) {
+					// The bound catches a hung release (the sleep helper runs for a minute).
+					// It also covers re-executing this -race test binary as the helper,
+					// which took over 3 s on a saturated CI runner.
+					if time.Since(start) > 10*time.Second || (process != nil && process.ProcessState == nil) {
 						t.Fatalf("process/pipes not released: %v after %v", err, time.Since(start))
 					}
 				})

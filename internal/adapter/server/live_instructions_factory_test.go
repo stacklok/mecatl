@@ -14,7 +14,6 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -33,10 +32,10 @@ func TestFactorySessionLiveInstructionsAcrossRebuild(t *testing.T) {
 		})}, mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
 		return agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
 	}
-	factory := func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{Engine: build(), Close: func() error { return nil }}, nil
 	}
-	svc, err := newPlacementTestService(server.Config{Engine: build(), Store: memstore.New(), PlacementProvider: testPlacementProvider{root: "/ws", workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws", SessionEngine: factory})
+	svc, err := newPlacementTestService(server.Config{Engine: build(), Store: memstore.New(), PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws", SessionEngine: factory})
 	if err != nil {
 		t.Fatal(err)
 	}

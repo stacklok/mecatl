@@ -23,6 +23,50 @@ must be accepted by `session` before an execution boundary can use it. The
 [model-request example](modelrequest/example_test.go) shows the complete authoring
 and reconstruction flow.
 
+[`groupstorage`](groupstorage/doc.go) declares the compatible lease and history
+storage authority (`Store` and `Backend`), with monotonic `Generation` fencing,
+idempotent `Claim` retry via `AcquisitionID`, member pagination, and atomic
+root-commit indexing (`LookupGroup`). The
+[history adapters](../adapter/history/README.md) implement this storage
+authority (`mem.New`) alongside its reusable conformance suite.
+
+[`resourcegroup`](resourcegroup/doc.go) implements generic local residency:
+`Manager` opens and renews group leases using an injected `Clock`, coalesces
+concurrent `Load` calls, and coordinates shutdown; `Group` hosts resident
+`Resource` instances through generic `Load` and `Create`, bounds teardown, and
+handles involuntary lease loss.
+
+[`sessiongate`](sessiongate/doc.go) serializes a hosted Session's authoring,
+synchronous commit attempts with ordered `OnCommit` notification, explicit
+`Retry`/`Reload`, and final execution admission, with bounded `Shutdown`.
+
+[`modelexec`](modelexec/doc.go) defines the provider-neutral streaming
+`Invoker` (`Progress` deltas and per-invocation usage snapshots behind an in-flight
+`emit` barrier) and `Observer`, and drives one synchronous model interaction
+through a gate: atomic request commitment, final admission, at-most-once
+invocation, and outcome capture with best-effort usage.
+
+[`toolexec`](toolexec/doc.go) defines the two-phase `Executor` (`Prepare` and
+`Execute`) and `Observer`, and drives one synchronous commit-gated tool call
+through a gate: active-response membership check, preparation of effective
+`ToolInvocation` intent or pre-invocation `NotInvoked`, invocation commitment,
+final admission, at-most-once execution with strictly released bounded output
+and optional scrubbed `Diagnostic`, and disposition capture.
+
+[`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
+`resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
+out-of-band `Commit`/`WaitCommit`/`RetryCommit`, non-blocking `StartRun` driving
+sequential multi-turn `model → tool → model` runs (with optional `ToolExecutor`
+and `MaxModelSteps`, `ActiveRun`, and scoped `*Run` handles: `Status`, `Wait`,
+`RetryCommit`, `Cancel`), unified `Subscribe` event streams with atomic snapshot
+and bounded in-RAM `ProvisionalResponse` handoff plus unread progress coalescing
+and lag handling, explicit `Reload`, and ordered `Shutdown` that drains an
+interrupted run's closeout before closing subscriptions and the gate. Concurrent
+read-only tool execution and mutation barriers (`#2893`) and recovery of runs
+the runtime does not drive remain deferred. The
+[two-kind example](sessionruntime/example_test.go) demonstrates coexisting
+resource kinds in one Group without registration.
+
 Each layer's `format` package owns mutable persistence DTOs, generated codecs,
 and payload-local validation. Aggregates own cross-record legality; valid encoding
 alone proves neither lifecycle legality nor storage acceptance.

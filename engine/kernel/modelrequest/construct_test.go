@@ -45,7 +45,7 @@ func newConstructionFixtureWithConfig(t *testing.T, config session.Config) *cons
 	t.Helper()
 	limits := testLimits()
 	limits.MaxArrayElements = 16384
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	requireConstruction(t, err)
 	id, err := sessionid.ParseSessionID("SES1111111111111111111111")
 	requireConstruction(t, err)

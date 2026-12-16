@@ -29,7 +29,10 @@ const session = await client.sessions.create({});
 
 Load a known session with `client.sessions.get(sessionId)`. Use
 `client.sessions.fork(sessionId)` when the application needs a new session with
-the source conversation history.
+the source conversation history. Pass `agentDefinitionName` to
+`client.sessions.create()` to bind a new session root to a named agent
+definition when the server advertises `ServerFeature.SessionAgentDefinitions`;
+the SDK verifies that the server echoes the bound name verbatim.
 
 `session.close()` releases runtime resources without removing stored state.
 `session.delete()` permanently removes the session and its store-managed
@@ -97,6 +100,12 @@ generated protobuf messages or provider-private replay fields. The `complete`
 field on a transcript confirms that it came from one authoritative session-store
 load. Activity replay remains a separate, non-authoritative event view.
 
+To verify a session incarnation or locate a tool call from an audit record, pass
+`incarnation` (and optionally `toolCallId`) to `transcript()` when the server
+advertises `ServerFeature.TranscriptPoint`. The server reports the match in
+`transcript.point`, including archived messages when compaction moved the call
+out of active history.
+
 ## Change a session
 
 Rename an eligible session or change its permission mode:
@@ -123,7 +132,12 @@ const switched = await session.setModel({ modelId: 'gpt-5-mini', reasoningEffort
 The model must belong to the session's own provider; switching provider needs a
 fork through `client.sessions.fork()`. Check for
 `ServerFeature.SessionModelSwitch` in `client.server.compatibility()` first, and
-fork when the server does not advertise it.
+fork when the server does not advertise it. To reset an explicit override back
+to the server's configured default in place, pass `modelId: ""` (requires both
+`ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`) or
+`reasoningEffort: ""`. If resetting the model would change providers, the server
+rejects the call with error code `model_reset_requires_fork`, so fall back to
+`client.sessions.fork(session.id, { resetModel: true })`.
 
 Request one manual compaction pass with `session.compact()`. It returns `true`
 when the server reduced the model-visible history and `false` when no reduction
@@ -151,8 +165,12 @@ invalidate the source handle. Close or delete the source and successor
 independently according to the application's retention policy.
 
 `clear()` accepts an optional opaque `worktreeSelector`. `fork()` also accepts
-`providerId`, `modelId`, `reasoningEffort`, `title`, and `worktreeSelector`. The
-SDK passes worktree selectors to the server without interpreting them.
+`providerId`, `modelId`, `reasoningEffort`, `resetModel`,
+`resetReasoningEffort`, `title`, and `worktreeSelector`. Passing
+`resetModel: true` or `resetReasoningEffort: true` requires
+`ServerFeature.SessionModelReset`; otherwise the SDK throws
+`UnsupportedFeatureError`. The SDK passes worktree selectors to the server
+without interpreting them.
 
 ## Retry a failed model step
 

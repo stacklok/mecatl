@@ -122,20 +122,6 @@ func buildCapsService(
 	return svc
 }
 
-// capsFromCreate reads the canonical deployment-wide compatibility projection.
-func capsFromCreate(t *testing.T, svc *server.Service) *mecatlv1.ServerCapabilities {
-	t.Helper()
-	client, cleanup := dialGRPC(t, svc)
-	defer cleanup()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	resp, err := client.GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
-	if err != nil {
-		t.Fatalf("GetCompatibilityInfo: %v", err)
-	}
-	return resp.GetCapabilities()
-}
-
 // TestCapabilitiesMediaFromProvider asserts the image/audio caps are driven by the
 // composition-supplied DefaultCapabilities (the catalog ∩ adapter intersection for
 // the default provider+model) — NOT the bare engine seam

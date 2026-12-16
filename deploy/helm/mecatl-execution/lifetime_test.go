@@ -41,6 +41,9 @@ func TestChartRequiresExplicitNamespaceBudgets(t *testing.T) {
 	if _, err := renderLifetime(t, nil, "--set", "resourceGovernance.persistentVolumeClaims="); err == nil || !strings.Contains(err.Error(), "persistentVolumeClaims") {
 		t.Fatalf("missing operator-owned PVC budget accepted: %v", err)
 	}
+	if _, err := renderLifetime(t, nil, "--set", "resourceGovernance.pods=null"); err == nil || !strings.Contains(err.Error(), "pods") {
+		t.Fatalf("absent operator-owned pod budget accepted: %v", err)
+	}
 	objects, err := renderLifetime(t, nil, "--set-string", "resourceGovernance.persistentVolumeClaims=1000", "--set-string", "resourceGovernance.executionEnvironments=1000")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +51,24 @@ func TestChartRequiresExplicitNamespaceBudgets(t *testing.T) {
 	hard := objects["ResourceQuota/test-mecatl-execution"]["spec"].(map[string]any)["hard"].(map[string]any)
 	if hard["persistentvolumeclaims"] != "1000" || hard["count/executionenvironments.execution.mecatl.dev"] != "1000" {
 		t.Fatalf("explicit budgets not preserved: %v", hard)
+	}
+}
+
+func TestChartOmitsNamespaceGovernanceWhenDisabled(t *testing.T) {
+	objects, err := renderLifetime(t, nil, "--set-json", `resourceGovernance={"enabled":false,"pods":null,`+
+		`"persistentVolumeClaims":null,"executionEnvironments":null,`+
+		`"requestsCPU":null,"requestsMemory":null,"requestsStorage":null,"requestsEphemeralStorage":null,`+
+		`"limitsCPU":null,"limitsMemory":null,"limitsEphemeralStorage":null}`)
+	if err != nil {
+		t.Fatalf("disabled governance without budgets rejected: %v", err)
+	}
+	for key := range objects {
+		if strings.HasPrefix(key, "ResourceQuota/") || strings.HasPrefix(key, "LimitRange/") {
+			t.Fatalf("disabled governance rendered %s", key)
+		}
+	}
+	if _, ok := objects["Deployment/test-mecatl-execution"]; !ok {
+		t.Fatal("disabled governance dropped the provider Deployment")
 	}
 }
 
@@ -612,9 +633,12 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 13 {
-		t.Fatalf("retained resources=%d, want ten ConfigMaps, two workload policies, "+
-			"and executor ServiceAccount", len(retained))
+	if len(retained) != 14 {
+		t.Fatalf(
+			"retained resources=%d, want eleven ConfigMaps, two workload policies, "+
+				"and executor ServiceAccount",
+			len(retained),
+		)
 	}
 	authority := "ConfigMap/test-mecatl-execution-security-authority"
 	capacity := "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"
@@ -1279,6 +1303,8 @@ func renderLifetimeWithFile(t *testing.T, objects map[string]map[string]any, val
 		"--kubeconfig", config, "--kube-context", "offline", "--namespace", "ns",
 		"-f", values,
 		"--set-string", "provider.image=example.invalid/provider@sha256:" + strings.Repeat("a", 64),
+		"--set-string", "provider.executorImage=example.invalid/executor@sha256:" +
+			strings.Repeat("e", 64),
 		"--set", "provider.securitySecretName=synthetic",
 		"--set", "provider.executorClientTLS.secretName=synthetic-executor-client",
 		"--set", "provider.executorClientTLS.uri=spiffe://mecatl.test/provider/executor-client",

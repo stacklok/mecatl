@@ -589,6 +589,35 @@ func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelect
 	return resp.GetSessionId(), snapshot.Capabilities, snapshot.ResolvedModel, nil
 }
 
+// ResetModelWithCarryover forks sourceSessionID while explicitly resetting the
+// inherited provider/model override back to the server default (reset_model:
+// true). When resetEffort is true, it also clears any inherited reasoning
+// effort override (reset_reasoning_effort: true); otherwise a non-empty
+// reasoningEffort overrides the effort on the successor.
+func (c *Client) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, Capabilities, ResolvedModel, error) {
+	if sourceSessionID == "" {
+		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: source session ID is required")
+	}
+	req := &mecatlv1.ForkSessionRequest{
+		SourceSessionId:      sourceSessionID,
+		ResetModel:           true,
+		ResetReasoningEffort: resetEffort,
+	}
+	if !resetEffort {
+		req.ReasoningEffort = reasoningEffort
+	}
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), req)
+	if err != nil {
+		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: %w", err)
+	}
+	c.noteOpened(resp.GetSessionId())
+	snapshot, err := c.GetSession(ctx, resp.GetSessionId())
+	if err != nil {
+		return "", Capabilities{}, ResolvedModel{}, err
+	}
+	return resp.GetSessionId(), snapshot.Capabilities, snapshot.ResolvedModel, nil
+}
+
 func withoutSessionAffinity(ctx context.Context) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	md = md.Copy()
@@ -656,6 +685,21 @@ func (c *Client) ForkSession(ctx context.Context, srcID, title, reasoningEffort 
 		SourceSessionId: srcID,
 		Title:           title,
 		ReasoningEffort: reasoningEffort,
+	})
+	if err != nil {
+		return "", fmt.Errorf("fork session: %w", err)
+	}
+	c.noteOpened(resp.GetSessionId())
+	return resp.GetSessionId(), nil
+}
+
+// ForkSessionResetEffort forks srcID while clearing any inherited reasoning
+// effort override back to unset (server/alias/slot default).
+func (c *Client) ForkSessionResetEffort(ctx context.Context, srcID, title string) (string, error) {
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, srcID)), &mecatlv1.ForkSessionRequest{
+		SourceSessionId:      srcID,
+		Title:                title,
+		ResetReasoningEffort: true,
 	})
 	if err != nil {
 		return "", fmt.Errorf("fork session: %w", err)

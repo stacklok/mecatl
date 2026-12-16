@@ -62,7 +62,7 @@ func TestPinnedEmptyRuntimeRebuildsNonzeroSharedEngine(t *testing.T) {
 	svc, err := newTestServerService(server.Config{
 		Engine: engine, Store: store, SharedEngineRevision: 9,
 		OperationPin: runtimes.pin, OperationRevision: mcpOperationRevision,
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			factoryCalls.Add(1)
 			return server.SessionEngineResult{Engine: engine, RuntimeRevision: 0}, nil
 		},
@@ -242,12 +242,12 @@ func TestMCPSourceReconciliation_Scenario2_ProductionEngineRevisionMatrix(t *tes
 		profile server.SessionProfile
 		mode    session.PermissionMode
 		sel     server.ProviderSelector
-		specs   []mcp.ServerConfig
+		specs   []server.MCPServerSpec
 	}{
 		{name: "default", profile: server.ProfileDefault},
 		{name: "selector", profile: server.ProfileDefault, sel: server.ProviderSelector{ProviderID: providerOpenAI, ModelID: "test-model"}},
 		{name: "no-fs", profile: server.ProfileNoFS},
-		{name: "client-mcp", profile: server.ProfileDefault, specs: []mcp.ServerConfig{{Name: "client", URL: newMCPTestServer(t)}}},
+		{name: "client-mcp", profile: server.ProfileDefault, specs: []server.MCPServerSpec{mcp.ServerConfig{Name: "client", URL: newMCPTestServer(t)}}},
 		{name: "mode", profile: server.ProfileDefault, mode: session.ModePlan},
 	}
 	for _, row := range rows {
@@ -372,7 +372,7 @@ func TestMCPSourceReconciliation_Scenario2_RuntimeConsistencyMatrix(t *testing.T
 	productionFactory := sessionEngineFactory(Config{Model: "test-model"}, reg, provider, store, policy, hookexec.New(nil), runRuntimes, prompt.RootAssembler{}, assets, nil)
 	initial := agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Model: "test-model"})
 	var builtRevision atomic.Uint64
-	factory := func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		result, buildErr := productionFactory(ctx, sel, specs, profile, workspace, mode)
 		if buildErr == nil {
 			builtRevision.Store(result.RuntimeRevision)

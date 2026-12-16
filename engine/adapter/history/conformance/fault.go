@@ -29,14 +29,14 @@ func (s *lostAckBackend) Append(ctx context.Context, id resourceid.ID, expected 
 	return got, err
 }
 
-func lostAcknowledgement(t *testing.T, factory Factory) {
+func lostAcknowledgement(t *testing.T, space backendSpace) {
 	transportErr := errors.New("transport lost acknowledgement")
-	backend := &lostAckBackend{Backend: factory(t), lost: transportErr}
+	id := resourceid.New("FOO")
+	backend := &lostAckBackend{Backend: space.bind(id), lost: transportErr}
 	client, err := history.New(backend, policy())
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := resourceid.New("FOO")
 	root, _ := encoded(t, id, history.CommitRef{}, "root")
 	r1, err := client.Identify(id, root)
 	if err != nil {
@@ -110,8 +110,9 @@ func waitSignal(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-func delayedRequest(t *testing.T, factory historyFactory) {
-	backend := factory(t, policy())
+func delayedRequest(t *testing.T, space backendSpace) {
+	id := resourceid.New("FOO")
+	backend := space.history(t, id, policy())
 	forwardCtx, stopForward := context.WithCancel(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &delayedStore{History: backend, started: make(chan struct{}), release: make(chan struct{}),
@@ -120,7 +121,6 @@ func delayedRequest(t *testing.T, factory historyFactory) {
 	release := func() { releaseOnce.Do(func() { close(client.release) }) }
 	callerDone := make(chan struct{})
 	callerResult := make(chan appendResult, 1)
-	id := resourceid.New("FOO")
 	root, _ := encoded(t, id, history.CommitRef{}, "root")
 	r1, err := backend.Identify(id, root)
 	if err != nil {
@@ -157,8 +157,9 @@ func delayedRequest(t *testing.T, factory historyFactory) {
 	got, err := backend.Resolve(context.Background(), id, r1)
 	wantResolution(t, got, err, history.StatusNotObserved, r1, history.CommitRef{})
 	otherID := resourceid.New("FOO")
+	otherBackend := space.history(t, otherID, policy())
 	other, otherRef := encoded(t, otherID, history.CommitRef{}, "independent history")
-	appendAccepted(t, backend, otherID, other, otherRef)
+	appendAccepted(t, otherBackend, otherID, other, otherRef)
 	got, err = backend.Append(context.Background(), id, child)
 	wantResolution(t, got, err, history.StatusConflict, r2, history.CommitRef{})
 	release()

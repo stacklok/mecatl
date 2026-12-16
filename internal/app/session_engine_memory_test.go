@@ -97,7 +97,7 @@ func TestSessionEngineFactoryRegistersMemoryToolsForClientMCP(t *testing.T) {
 	mem, um := memoryStoresForTest(t)
 	factory := memoryToolFactory(t, catalogAssets{memStore: mem, userModelStore: um})
 
-	res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{{Name: "cli", URL: url}}, server.ProfileDefault, "", session.ModeDefault)
+	res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{mcp.ServerConfig{Name: "cli", URL: url}}, server.ProfileDefault, "", session.ModeDefault)
 	if err != nil {
 		t.Fatalf("factory(client specs): %v", err)
 	}

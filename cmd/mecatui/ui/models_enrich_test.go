@@ -185,7 +185,7 @@ func TestModelsFooterMentionsGlobalDefault(t *testing.T) {
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 	out := stripANSIstr(m.View().Content)
-	if !strings.Contains(out, "ctrl+g set global default") {
+	if !strings.Contains(out, "ctrl+g set/clear global default") {
 		t.Errorf("picker footer should mention ctrl+g, got:\n%s", out)
 	}
 	if !strings.Contains(out, "★ global default") {
@@ -204,8 +204,8 @@ func TestModelsSetGlobalDefaultPersists(t *testing.T) {
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 
-	// Move to the 4th row (openrouter/claude) and ctrl+g it.
-	for i := 0; i < 3; i++ {
+	// Move past Server default to the 4th model row (openrouter/claude) and ctrl+g it.
+	for i := 0; i < 4; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})

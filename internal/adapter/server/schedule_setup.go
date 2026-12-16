@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
+	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // Schedule setup (credentials-and-lifecycle.md, "Schedule setup"): a

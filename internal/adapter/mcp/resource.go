@@ -8,38 +8,16 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
-// Resource is the adapter's value-object view of a single resource advertised by
-// a remote MCP server. It is deliberately a plain struct (no SDK types) so the
-// rest of the harness — and a later gRPC stage — can consume it without taking a
-// dependency on the MCP SDK. Server records which connected server owns it.
-//
-// ReadOnly is always true: a resource is a read; exposing one never mutates the
-// server. The field exists so the resource-reading tool can advertise ReadOnly()
-// uniformly and so callers do not special-case the concept.
-type Resource struct {
-	Server      string
-	URI         string
-	Name        string
-	Title       string
-	Description string
-	MIMEType    string
-	Size        int64
-	ReadOnly    bool
-}
+// Resource is defined in the leaf package internal/mcpapi so the session server can
+// name it without importing this adapter. The alias names the identical type.
+type Resource = mcpapi.Resource
 
-// ResourceContents is the adapter's view of one chunk of a read resource's body.
-// Text holds UTF-8 textual content; Blob holds raw binary bytes. Exactly one is
-// normally populated per chunk by a well-behaved server. The harness never
-// base64-dumps Blob into the model context — readResource summarizes binary
-// chunks instead (see flattenResourceContents).
-type ResourceContents struct {
-	URI      string
-	MIMEType string
-	Text     string
-	Blob     []byte
-}
+// ResourceContents is defined in the leaf package internal/mcpapi; the alias names
+// the identical type.
+type ResourceContents = mcpapi.ResourceContents
 
 // resourceFromSDK translates an SDK *Resource into the adapter value object,
 // tagging it with the owning server name. A nil input yields the zero value.

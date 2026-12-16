@@ -4,7 +4,7 @@
 # that family's runners. It answers ONE question per category: could any changed
 # path affect this category of job?
 #
-# Usage:  ... | bash relevant-changes.sh <go|sdk|site|studio|microvm|execution_shim>
+# Usage:  ... | bash relevant-changes.sh <go|sdk|site|studio|microvm|execution_shim|server_skew>
 #
 #   go   — the Go build/test matrix (build, test-race-*, analysis/lint, vuln,
 #          fuzz-smoke, api-compat).
@@ -41,6 +41,11 @@
 #          closure and the exact workflow/scripts that execute those jobs. Other
 #          known component trees skip; unknown paths run fail-closed.
 #   execution_shim — the shim's import closure, checked by execution-consumer.sh.
+#   server_skew — the session server's import closure, checked by
+#          server-consumer.sh against the PUBLISHED engine. Engine source is not
+#          relevant: the check never compiles the checkout's engine, so a PR that
+#          changes only engine/ skips it. Delete this category with the script
+#          when the session module (#3093) replaces the check.
 #
 # The classification is fail-closed. Any malformed, empty, or unterminated input
 # prints "true" (RUN the family) regardless of category, and an unknown category
@@ -109,7 +114,7 @@ irrelevant() {
       # proof's own recipe/classifier changes. A Go source edit alone cannot
       # alter an existing immutable tag.
       case "$1" in
-        go.mod|go.sum|agentdef/go.mod|agentdef/go.sum|engine/go.mod|engine/go.sum|adapters/go.mod|adapters/go.sum|internal/adaptersupport/go.mod|internal/adaptersupport/go.sum|contracts/gen/go/mecatl/driver/go.mod|contracts/gen/go/mecatl/driver/go.sum|integration/microvm/go.mod|integration/microvm/go.sum|Taskfile.yml|.github/workflows/ci.yml|.github/scripts/check-module-publication*.sh|.github/scripts/relevant-changes*.sh)
+        go.mod|go.sum|agentdef/go.mod|agentdef/go.sum|engine/go.mod|engine/go.sum|adapters/go.mod|adapters/go.sum|internal/adaptersupport/go.mod|internal/adaptersupport/go.sum|contracts/go.mod|contracts/go.sum|contracts/gen/go/mecatl/driver/go.mod|contracts/gen/go/mecatl/driver/go.sum|integration/microvm/go.mod|integration/microvm/go.sum|Taskfile.yml|.github/workflows/ci.yml|.github/scripts/check-module-publication*.sh|.github/scripts/relevant-changes*.sh)
           return 1 ;;
       esac
       return 0
@@ -129,8 +134,18 @@ irrelevant() {
       case "$1" in
         execution/*|internal/adapter/kubernetes/*|internal/executor/client/*|\
         contracts/gen/go/mecatl/execution/*|contracts/gen/go/mecatl/executor/*|\
-        go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
+        contracts/go.mod|contracts/go.sum|go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
         .github/scripts/execution-consumer.sh|.github/scripts/relevant-changes.sh)
+          return 1 ;;
+      esac
+      return 0
+      ;;
+    server_skew)
+      case "$1" in
+        internal/*|contracts/*|mcp/*|\
+        go.mod|go.sum|go.work|Taskfile.yml|.github/workflows/ci.yml|\
+        .github/scripts/server-consumer.sh|.github/scripts/server-consumer_test.sh|\
+        .github/scripts/relevant-changes.sh)
           return 1 ;;
       esac
       return 0

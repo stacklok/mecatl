@@ -53,14 +53,15 @@ func wantPageError(t *testing.T, page history.Page, err, target error) {
 
 // readBoundaries checks both seams: core chain checks must not hide a backend
 // that accepts an unindexed lower anchor, including at EOF.
-func readBoundaries(t *testing.T, factory Factory) {
+func readBoundaries(t *testing.T, space backendSpace) {
 	ctx := context.Background()
-	backend := factory(t)
+	id, foreignID := resourceid.New("FOO"), resourceid.New("FOO")
+	backend := space.bind(id)
 	s, err := history.New(backend, policy())
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, foreignID := resourceid.New("FOO"), resourceid.New("FOO")
+	foreignHistory := space.history(t, foreignID, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "root")
 	second, r2 := encoded(t, id, r1, "second")
 	third, r3 := encoded(t, id, r2, "third")
@@ -69,7 +70,7 @@ func readBoundaries(t *testing.T, factory Factory) {
 	appendAccepted(t, s, id, root, r1)
 	appendAccepted(t, s, id, second, r2)
 	appendAccepted(t, s, id, third, r3)
-	appendAccepted(t, s, foreignID, foreignRoot, foreign)
+	appendAccepted(t, foreignHistory, foreignID, foreignRoot, foreign)
 	for _, test := range []struct {
 		name           string
 		after, through history.CommitRef
@@ -77,6 +78,7 @@ func readBoundaries(t *testing.T, factory Factory) {
 		{"lower-wrong-cid", history.CommitRef{Sequence: 1, CID: r2.CID}, r3},
 		{"lower-foreign", foreign, r3},
 		{"lower-future", future, r3},
+		{"after-above-through", r2, r1},
 		{"lower-sequence-only", history.CommitRef{Sequence: 1}, r3},
 		{"lower-cid-only", history.CommitRef{CID: r1.CID}, r3},
 		{"lower-negative", history.CommitRef{Sequence: -1, CID: r1.CID}, r3},
@@ -107,10 +109,10 @@ func readBoundaries(t *testing.T, factory Factory) {
 	}
 }
 
-func stablePagination(t *testing.T, factory historyFactory) {
-	s := factory(t, policy())
+func stablePagination(t *testing.T, space backendSpace) {
 	ctx := context.Background()
 	id := resourceid.New("FOO")
+	s := space.history(t, id, policy())
 	root, r1 := encoded(t, id, history.CommitRef{}, "\x00opaque\xff")
 	second, r2 := encoded(t, id, r1, "second")
 	third, r3 := encoded(t, id, r2, "third")
@@ -158,12 +160,12 @@ func stablePagination(t *testing.T, factory historyFactory) {
 	}
 }
 
-func pageHintDoesNotRaisePolicy(t *testing.T, factory historyFactory) {
+func pageHintDoesNotRaisePolicy(t *testing.T, spaces spaceFactory) {
 	id := resourceid.New("FOO")
 	b, ref := encoded(t, id, history.CommitRef{}, "opaque")
 	p := policy()
 	p.MaxPageBytes = encodedLen(t, b) - 1
-	s := factory(t, p)
+	s := spaces(t).history(t, id, p)
 	appendAccepted(t, s, id, b, ref)
 	req := history.ReadRequest{Through: ref, MaxCommits: 1}
 	for range 2 {
@@ -175,7 +177,7 @@ func pageHintDoesNotRaisePolicy(t *testing.T, factory historyFactory) {
 	}
 	// Only a new explicitly configured History can use the diagnostic hint.
 	p.MaxPageBytes = encodedLen(t, b)
-	s = factory(t, p)
+	s = spaces(t).history(t, id, p)
 	appendAccepted(t, s, id, b, ref)
 	page, err := s.Read(context.Background(), id, req)
 	wantPage(t, page, err, ref, b)
@@ -183,15 +185,15 @@ func pageHintDoesNotRaisePolicy(t *testing.T, factory historyFactory) {
 
 // misalignedReadPolicy verifies that sharing storage never silently raises a
 // reader's independent byte or DTO materialization caps.
-func misalignedReadPolicy(t *testing.T, factory Factory) {
+func misalignedReadPolicy(t *testing.T, spaces spaceFactory) {
 	for _, bound := range []string{"bytes", "records", "kind", "payload"} {
 		t.Run(bound, func(t *testing.T) {
-			backend := factory(t)
+			id := resourceid.New("FOO")
+			backend := spaces(t).bind(id)
 			writer, err := history.New(backend, policy())
 			if err != nil {
 				t.Fatal(err)
 			}
-			id := resourceid.New("FOO")
 			c, _ := encoded(t, id, history.CommitRef{}, "read bounds")
 			c.Records[0].Kind = "opaque-kind-longer-than-history"
 			c.Records = append(c.Records, c.Records[0].Clone())
@@ -228,8 +230,9 @@ func misalignedReadPolicy(t *testing.T, factory Factory) {
 }
 
 // independentInstancePolicies proves retry windows live in History, not Backend.
-func independentInstancePolicies(t *testing.T, factory Factory) {
-	backend := factory(t)
+func independentInstancePolicies(t *testing.T, space backendSpace) {
+	id := resourceid.New("FOO")
+	backend := space.bind(id)
 	p := policy()
 	p.RetryWindow = 1
 	narrow, err := history.New(backend, p)
@@ -241,7 +244,6 @@ func independentInstancePolicies(t *testing.T, factory Factory) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := resourceid.New("FOO")
 	root, r1 := encoded(t, id, history.CommitRef{}, "root")
 	second, r2 := encoded(t, id, r1, "second")
 	third, r3 := encoded(t, id, r2, "third")

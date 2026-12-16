@@ -38,7 +38,7 @@ func main() {
 func run() error { //nolint:gocyclo // Startup validation and owned-resource shutdown stay in one composition root.
 	var addr, healthAddr, namespace, templatesPath, manifestPath, keyDirectory, authorityConfigMap, executorServiceAccount string
 	var executorClientDirectory, executorClientURI string
-	var executorCASecret, executorCAKey, executorTrustConfigMap string
+	var executorCASecret, executorCAKey, executorTrustConfigMap, executorImage string
 	var reloadInterval, recheckInterval time.Duration
 	executorKeepalive := protocol.DefaultExecutorKeepalive()
 	var maxConcurrentStreams, maxConcurrentRPCs, maxConcurrentRPCsPerClient int
@@ -68,6 +68,8 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		"key of the executor CA bundle in --executor-ca-secret")
 	flag.StringVar(&executorTrustConfigMap, "executor-trust-configmap", "",
 		"chart-owned ConfigMap holding the provider URI executors accept")
+	flag.StringVar(&executorImage, "executor-image", "",
+		"digest-pinned image mounted read-only at /.mecatl in executor Pods")
 	flag.DurationVar(
 		&executorKeepalive.Interval,
 		executorKeepaliveIntervalFlag,
@@ -96,6 +98,9 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		return errors.New("--executor-client-uri, --executor-ca-secret, " +
 			"and --executor-trust-configmap are required")
 	}
+	if err := provider.ValidateExecutorImage(executorImage); err != nil {
+		return fmt.Errorf("--executor-image: %w", err)
+	}
 	if namespace == "" || authorityConfigMap == "" || reloadInterval <= 0 || reloadInterval > time.Minute || maxConcurrentStreams < 1 || maxConcurrentStreams > 1024 || maxConcurrentRPCs < 1 || maxConcurrentRPCs > 4096 || maxConcurrentRPCsPerClient < 1 || maxConcurrentRPCsPerClient > maxConcurrentRPCs {
 		return errors.New("required identity, security reload interval, or RPC concurrency bounds are invalid")
 	}
@@ -112,7 +117,8 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 			CAKey:           executorCAKey,
 			ClientConfigMap: executorTrustConfigMap,
 		}).
-		WithExecutorKeepalive(executorKeepalive)
+		WithExecutorKeepalive(executorKeepalive).
+		WithExecutorImage(executorImage)
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		return fmt.Errorf("build in-cluster Kubernetes config: %w", err)

@@ -36,12 +36,12 @@ func TestToolHiveImportsStayBehindApprovedAdapterLeaves(t *testing.T) {
 		"cmd/mecatui/resource_discovery.go":           true,
 		"internal/adapter/resourceurl/resourceurl.go": true,
 		// AS-1, hosted on ToolHive's embedded authorization server (#2490).
-		"internal/identitybroker/adapter/as1server/as1server.go": true,
+		"identitybroker/adapter/as1server/as1server.go": true,
 		// The identity broker's delegate client at AS-1 (#2607).
-		"internal/identitybroker/adapter/as1server/delegate.go": true,
+		"identitybroker/adapter/as1server/delegate.go": true,
 		// AS-1's actor-token validator, which implements ToolHive's
 		// interface with the broker's CredentialVerifier (#2654).
-		"internal/identitybroker/adapter/as1server/actorvalidator.go": true,
+		"identitybroker/adapter/as1server/actorvalidator.go": true,
 	}
 	const toolHiveModule = "github.com/stacklok/toolhive"
 	if err := filepath.WalkDir(root, func(sourcePath string, entry fs.DirEntry, walkErr error) error {

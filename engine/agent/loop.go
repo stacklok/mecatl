@@ -253,6 +253,12 @@ type Deps struct {
 
 	// Model is the provider model identifier sent on every request.
 	Model string
+	// ReasoningEffort is the reasoning-effort token bound to this engine (for
+	// example "auto", "low", ..., "max"), or "" when unspecified. The engine
+	// treats it as opaque metadata — child creation stamps it on fresh child
+	// sessions alongside Model so request manifests and resumes preserve the
+	// effort the child started with.
+	ReasoningEffort string
 	// ProviderModel is the exact immutable provider/model identity selected by
 	// composition for this engine's primary LLM calls. Utility-result collection uses
 	// it to attribute this engine's main usage; nested auxiliary usage retains its
@@ -528,6 +534,12 @@ func (e *Engine) ContextWindow() int {
 // adapter/proto type crosses here. Used by the Subagent / Parallel / Team delegation
 // emit sites to populate the generic Model field (issue #112).
 func (e *Engine) Model() string { return e.deps.Model }
+
+// ReasoningEffort returns the reasoning-effort token bound to this engine
+// (deps.ReasoningEffort), or "" when unspecified. Child creation sites stamp
+// it onto fresh child sessions alongside Model so request manifests and child
+// resumes stay consistent with the effort the child engine actually runs at.
+func (e *Engine) ReasoningEffort() string { return e.deps.ReasoningEffort }
 
 // HasTool reports whether a tool with the given registered name is present in
 // the Engine's catalog. It is the read-only seam a surface adapter uses to
@@ -1931,7 +1943,6 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 				return
 			}
 		}
-		firstIteration = false
 
 		// Step 2: stop conditions BEFORE the model call (limit / cancellation / token
 		// budget). preTurnTerminal owns the precedence and the matching terminate call;
@@ -1944,6 +1955,8 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 			e.terminate(ctx, r, sess, session.StopError, lastText, total, err, false)
 			return
 		}
+		e.saveAtFirstTurn(ctx, r, sess, firstIteration)
+		firstIteration = false
 		turnIdx := sess.Counters.Turns - 1
 		port.SetAttemptTurnIndex(ctx, turnIdx)
 		e.emit(r, session.Event{Type: session.EvTurnStart, Turn: turnIdx})
@@ -4032,6 +4045,27 @@ func (e *Engine) emitResult(r *Run, _ *session.Session, reason session.StopReaso
 			Progress:    progress,
 		},
 	})
+}
+
+// saveAtFirstTurn persists the session once per run, as soon as the first
+// BeginTurn has made it running: the snapshot then holds the prompt (and any
+// boundary injection) recorded so far. The saves that follow come only after the
+// first model reply or tool result, so without this one a process that dies
+// during the first model call or a long tool call leaves a snapshot with no
+// prompt while the event log has it. A persisted running snapshot is a shape run
+// entry already repairs with Session.Abandon. Every runLoop caller is the tail
+// of a distinct run entry, so the loop's first iteration is the run's first turn.
+// It is a helper only to keep runLoop under the cyclomatic-complexity limit.
+func (e *Engine) saveAtFirstTurn(ctx context.Context, r *Run, sess *session.Session, firstTurn bool) {
+	if !firstTurn {
+		return
+	}
+	// The save is best effort and sits before the first model request, so it is
+	// bounded like the terminal save: a wedged store delays the run by at most
+	// sessionPersistenceTimeout, and a failure only logs a warning.
+	saveCtx, cancel := context.WithTimeout(ctx, sessionPersistenceTimeout)
+	defer cancel()
+	e.save(saveCtx, r, sess)
 }
 
 const sessionPersistenceTimeout = 5 * time.Second

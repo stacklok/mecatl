@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
+	ib "github.com/stacklok/mecatl/identitybroker"
 )
 
 // row is one record as /api/events lists it. Every field is always

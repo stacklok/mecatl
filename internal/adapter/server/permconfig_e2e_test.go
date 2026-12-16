@@ -68,7 +68,7 @@ func newConfigService(t *testing.T, llm *mockllm.Provider, opts permconfig.Optio
 		Store:            memstore.New(),
 		SharedEngineRoot: root,
 		PlacementProvider: testPlacementProvider{
-			root: root, workspaces: seededWorkspaces(files), firstBind: &atomic.Bool{},
+			Root: root, Workspaces: seededWorkspaces(files), FirstBind: &atomic.Bool{},
 		},
 		PlacementScope: "test",
 		Now:            func() time.Time { return time.Unix(0, 0) },

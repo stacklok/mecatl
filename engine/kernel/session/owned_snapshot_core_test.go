@@ -25,7 +25,7 @@ func ownedCoreFixture(t *testing.T, maxRecords int) (*session.Session, *history.
 	p := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16,
 		SoftMaxRetainedRecords: maxRecords, SoftMaxPayloadBytes: 1 << 20, SoftMaxDecodedWork: 1 << 30,
 		MaxRetainedRecords: maxRecords, MaxPayloadBytes: 1 << 20, MaxDecodedWork: 1 << 30}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

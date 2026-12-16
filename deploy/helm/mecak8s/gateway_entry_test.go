@@ -12,9 +12,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
 )
 
 // gatewayEntryValues adds to the production identity broker profile a

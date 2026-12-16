@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/memory"
 )
 
 // ReflectionReceipt is the bounded result of an explicit reflection request.
@@ -88,7 +87,7 @@ func (s *Service) ReflectSession(ctx context.Context, id session.SessionID) (*me
 		if workspaceErr != nil {
 			return nil, workspaceErr
 		}
-		ctx = memory.WithWorkspace(ctx, workspace)
+		ctx = s.decorateRunContext(ctx, sess.ID, workspace)
 	}
 	r, err := s.cfg.ReflectSession(ctx, sess)
 	if len(r.Usage.Buckets) > 0 {

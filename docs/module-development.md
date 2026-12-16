@@ -24,6 +24,16 @@ Independent module releases qualify declared dependencies and public downloads
 through [module publication](module-publication.md). Unreleased revisions can
 use sibling APIs that are not available at their declared published versions.
 
+`task test:server-consumer` shows that skew for the session server. It builds
+`internal/adapter/server` and its closure in a throwaway module that selects
+`engine` and `agentdef` from the module proxy, never from the checkout, and
+replaces only sibling modules whose pinned version has no tag yet. It fails when
+the server uses an API that is not in the published version of `engine`, or of
+another sibling the root `go.mod` pins (for example `identitybroker`); release the
+module as described in [module publication](module-publication.md) and adopt the
+new pin to fix it. The CI step is advisory and goes away when the
+session module builds with `GOWORK=off` against published pins.
+
 ## Develop and validate a cross-module change
 
 1. Inspect the affected modules' `go.mod` files and their dependents. Assess public
@@ -64,10 +74,13 @@ task deps:sync
 git diff -- go.work '**/go.mod' '**/go.sum'
 ```
 
-This runs native `go work sync`, explicitly using this checkout's workfile even
-under an inherited `GOWORK` override. It raises relevant member requirements to
-the versions selected by the combined workspace graph. `task tidy` is an alias
-for this operation.
+This runs `go work sync` to a fixed point (local `replace` chains can need more
+than one pass to prune redundant indirects), explicitly using this checkout's
+workfile even under an inherited `GOWORK` override, and populates standalone
+`go.sum` checksums (`GOWORK=off go mod download`) for every workspace module so
+standalone (`GOWORK=off`) builds do not fail with missing checksums. It raises
+relevant member requirements to the versions selected by the combined workspace
+graph. `task tidy` is an alias for this operation.
 
 After committing intended metadata, verify synchronization:
 
@@ -79,6 +92,29 @@ CI Build and local `ci`/`check:pr` use this check. It runs sync and fails on sta
 unstaged, or untracked metadata changes, leaving any resulting edits for review.
 It can modify files even when it fails. `task test:module-metadata` checks only
 cleanliness; CI also runs it after tests to catch incidental metadata changes.
+
+### Renovate Go dependency PRs
+
+Renovate updates Go `require` versions in member `go.mod` files without running
+standalone `go mod tidy` (which ignores `go.work` and fails whenever `main`
+imports an unreleased sibling package) and without touching in-repo
+`github.com/stacklok/mecatl` module pins. Because Renovate cannot run
+`go work sync`, Go dependency PRs fail `task test:workspace-sync` until
+synchronized manually:
+
+```sh
+gh pr checkout <PR>
+task deps:sync
+git diff -- go.work '**/go.mod' '**/go.sum'
+```
+
+Review, commit, and push the synchronized metadata before merging. Note that
+pushing a commit to a Renovate PR pauses Renovate's automatic rebasing on that
+branch until you tick its rebase/retry checkbox (which discards custom commits).
+Major-version Go updates still run Renovate's import-path rewriter (which runs
+standalone `go mod tidy`), so they may report a Renovate artifact failure when
+`main` imports an unreleased sibling package; resolve those with the same manual
+checkout and `task deps:sync` fix-up.
 
 Sync does not remove every unused requirement or add missing sibling requirements.
 When adding a sibling dependency, declare a real published baseline explicitly.
@@ -105,8 +141,13 @@ Complete registration in the PR that introduces the module:
 3. Register publication handling in
    [`module-publication.py`](../.github/scripts/module-publication.py).
    Independently versioned modules need dependency-ordered `ORDER` and `IMPORTS`
-   entries; root, runtime, and test-only modules need `CONSUMERS` and reconciliation
-   handling. For a publishable module, follow the
+   entries; root, runtime, test-only, and unpublished internal modules need
+   `CONSUMERS` and reconciliation handling. A consumer may require an unpublished
+   module at `v0.0.0` with a local `replace` only when nothing outside the
+   repository imports that consumer, as `integration/microvm` does for
+   `environment/microvm`. Outside hosts import the root module and ignore its
+   `replace` directives, so a module the root requires is published before a root
+   release. For a publishable module, follow the
    [workflow registration checklist](../.github/workflows/publish-modules.yml).
 4. If the published adapters dependency closure changes, update
    [`check-module-publication.sh`](../.github/scripts/check-module-publication.sh)

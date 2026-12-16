@@ -40,7 +40,7 @@ keep a per-session tool sidecar.
 
 The identity broker keeps a separate audit stream of who acted, for whom, and
 what it decided. Its `identitybroker.Recorder` sink
-(`internal/identitybroker/adapter/auditsink`) writes each record as a
+(`identitybroker/adapter/auditsink`) writes each record as a
 toolhive-core audit event and reports a failed write back to the broker. For a
 record the broker waits for, it then withholds what the record covers, such as
 a call's gateway token; closes and refusals take effect anyway. mecak8s's own
@@ -109,17 +109,18 @@ machine rather than setting fields. A session saved while awaiting approval
 reloads with its pending ask, a terminal session keeps its exact stop reason, and
 the token ledger carries over so a run budget continues across restart.
 
-The server saves at session creation, when a run pauses for approval, and at run
-end. A lookup that misses the in-memory registry falls back to the store. An
-approval against a persisted awaiting session rebuilds the engine and resumes the
-loop at the ask; any other stored session has no run, so approve or cancel returns
-`ErrNoActiveRun`. An in-flight stream is never resumed. The JSONL store replaces
-snapshots atomically under a per-session file lock shared with its sidecars.
-Optional capabilities are found by type assertion. `port.PrunableStore` is the
-retention mechanism; policy lives in `internal/app/childgc.go`, and all cleanup
-goes through `internal/sessionretention/planner.go`, which protects running,
-awaiting, live, and leased sessions. See
-[session storage operations](../../user-docs/operating/session-storage-operations.md).
+The server saves at session creation, when a run starts, when a run pauses for
+approval, and at run end. A lookup that misses the in-memory registry falls back
+to the store. An approval against a persisted awaiting session rebuilds the
+engine and resumes the loop at the ask; any other stored session has no run, so
+approve or cancel returns `ErrNoActiveRun`. An in-flight stream is never
+resumed. The JSONL store replaces snapshots atomically under a per-session file
+lock shared with its sidecars. Optional capabilities are found by type
+assertion. `port.PrunableStore` is the retention mechanism; policy lives in
+`internal/app/childgc.go`, and all cleanup goes through
+`internal/sessionretention/planner.go`, which protects running, awaiting, live,
+and leased sessions. See [session storage
+operations](../../user-docs/operating/session-storage-operations.md).
 
 ### Session lease and single-writer
 

@@ -18,7 +18,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -27,7 +26,7 @@ import (
 // otherwise), echoing it back as ModelID + BuiltForMode — the composition factory's
 // mode contract, faked. It builds a fresh engine each call so a rebuild is observable.
 func modeRecordingFactory(sessionModel, planModel string, modes *[]session.PermissionMode, calls *atomic.Int32) server.SessionEngineFactory {
-	return func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		calls.Add(1)
 		model := sessionModel
 		if mode == session.ModePlan && planModel != "" {
@@ -152,7 +151,7 @@ func TestModeRebuildReEmitsCapabilities(t *testing.T) {
 	store := memstore.New()
 	const sessionModel, planModel = "gpt-5", "opus-plan"
 	// A factory returning DISTINCT caps per mode (the plan model is image-capable here).
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		model, caps := sessionModel, port.ProviderCapabilities{}
 		if mode == session.ModePlan {
 			model, caps = planModel, port.ProviderCapabilities{Image: true}
@@ -307,7 +306,7 @@ func TestSetModeRejectedMidTurn(t *testing.T) {
 	// signals `entered` so the test does not race the goroutine into the provider call.
 	release := make(chan struct{})
 	entered := make(chan struct{})
-	blocking := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	blocking := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(port.LLMRequest) {
 				close(entered)
@@ -407,7 +406,7 @@ func TestModeFlipEndToEndModelObserved(t *testing.T) {
 
 	var observedModels []string
 	// A mode-aware factory whose engine records the model the provider received.
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		model := sessionModel
 		if mode == session.ModePlan {
 			model = planModel
@@ -467,7 +466,7 @@ func TestPreP3FactoryBuiltForModeEmptyNoRebuild(t *testing.T) {
 	store := memstore.New()
 	var calls atomic.Int32
 	// A mode-unaware factory: builds a per-session engine but leaves BuiltForMode "".
-	preP3 := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	preP3 := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		calls.Add(1)
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("pre-p3"), mockllm.TextTurn("pre-p3")),
@@ -561,7 +560,7 @@ func TestNoFSModeRebuildKeepsProfile(t *testing.T) {
 		modesSeen      []session.PermissionMode
 		factoryCallCnt atomic.Int32
 	)
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		factoryCallCnt.Add(1)
 		mu.Lock()
 		profilesSeen = append(profilesSeen, profile)
@@ -625,7 +624,7 @@ func TestModeRebuildSerializedByRunEntryMu(t *testing.T) {
 	for i := range turns {
 		turns[i] = mockllm.TextTurn("ok")
 	}
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		model := sessionModel
 		if mode == session.ModePlan {
 			model = planModel
@@ -701,7 +700,7 @@ func TestModeRebuildCrossSessionConcurrentNoRace(t *testing.T) {
 	for i := range turns {
 		turns[i] = mockllm.TextTurn("ok")
 	}
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		model := sessionModel
 		if mode == session.ModePlan {
 			model = planModel
@@ -833,7 +832,7 @@ func TestEngineAndWorkspaceForResolutionMatrix(t *testing.T) {
 				ctx := context.Background()
 				store := memstore.New()
 				var calls atomic.Int32
-				preP3 := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+				preP3 := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 					calls.Add(1)
 					eng := agent.NewEngine(agent.Deps{
 						LLM:     mockllm.New(mockllm.TextTurn("pre-p3"), mockllm.TextTurn("pre-p3")),
@@ -1115,7 +1114,7 @@ func TestEngineAndWorkspaceForResolutionMatrix(t *testing.T) {
 				var calls1 atomic.Int32
 				// Profile-recording factory for svc1.
 				var gotProfile1 atomic.Value
-				pfactory1 := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+				pfactory1 := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 					calls1.Add(1)
 					gotProfile1.Store(profile)
 					eng := agent.NewEngine(agent.Deps{
@@ -1135,7 +1134,7 @@ func TestEngineAndWorkspaceForResolutionMatrix(t *testing.T) {
 				// Simulate restart: new service over same store.
 				var calls2 atomic.Int32
 				var gotProfile2 atomic.Value
-				pfactory2 := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+				pfactory2 := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 					calls2.Add(1)
 					gotProfile2.Store(profile)
 					eng := agent.NewEngine(agent.Deps{
@@ -1270,7 +1269,7 @@ func TestEngineAndWorkspaceForResolutionMatrix(t *testing.T) {
 				// turn; `store` (nil for the parking svc) controls engine auto-save. calls
 				// counts factory invocations for the rehydration assertion.
 				askingSelectorFactory := func(ran *atomic.Int64, llm port.LLMProvider, engineStore port.SessionStore, calls *atomic.Int32) server.SessionEngineFactory {
-					return func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+					return func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 						if calls != nil {
 							calls.Add(1)
 						}

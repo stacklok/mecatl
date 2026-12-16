@@ -11,8 +11,8 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // lostDeleteStore deletes a session but reports it as already gone, as a
@@ -117,7 +117,7 @@ func TestIdentityBrokerClosesEvenWhenReferenceConfirmationFails(t *testing.T) {
 	failConfirm := &atomic.Bool{}
 	svc := newIdentityBrokerService(t, broker, mockllm.New(), func(cfg *server.Config) {
 		placement := referencePlacement{
-			testPlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+			testPlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 			failConfirm:           failConfirm,
 		}
 		cfg.SharedEngineRoot, cfg.PlacementProvider, cfg.PlacementScope = "/ws", placement, "test"

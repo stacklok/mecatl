@@ -189,7 +189,7 @@ func TestHTTPDecodedPathEquality(t *testing.T) {
 func TestAffinityHeaderGrantsNoAuthority(t *testing.T) {
 	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(allowRules(), nil), Model: "test-model"})
 	svc, err := server.NewService(server.Config{
-		Engine: engine, Store: memstore.New(), PlacementProvider: testPlacementProvider{root: "/ws"}, PlacementScope: "test", SharedEngineRoot: "/ws", OwnershipEnforced: true,
+		Engine: engine, Store: memstore.New(), PlacementProvider: testPlacementProvider{Root: "/ws"}, PlacementScope: "test", SharedEngineRoot: "/ws", OwnershipEnforced: true,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

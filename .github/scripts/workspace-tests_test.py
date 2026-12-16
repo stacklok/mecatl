@@ -77,6 +77,14 @@ tagged = "-tags=microvm_dev" in sys.argv
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps({"module": module, "args": sys.argv[1:],
                           "gowork": os.environ.get("GOWORK")}) + "\\n")
+if sys.argv[1] == "test" and "-list" in sys.argv and os.environ.get("TEST_NAMES"):
+    print("\\n".join(os.environ["TEST_NAMES"].split(",")))
+    print("ok  \\tfixture.invalid/root\\t0.01s")
+if sys.argv[1] == "list" and os.environ.get("ROOT_PACKAGES"):
+    patterns = [arg for arg in sys.argv[2:] if not arg.startswith("-")]
+    root = os.environ["ROOT_PACKAGES"].split(",")
+    for pattern in patterns:
+        print("\\n".join(root) if pattern == "./..." else root[0] + pattern[1:])
 if os.environ.get("PACKAGE_FIXTURE"):
     if sys.argv[1] == "build":
         Path(sys.argv[sys.argv.index("-o") + 1]).write_text("fixture binary\\n")
@@ -331,6 +339,63 @@ elif name == "cosign":
             if path != selected:
                 self.assertEqual(path.read_bytes(), before[path])
 
+    def test_race_shards_run_exactly_the_race_suite(self):
+        self.fake_go()
+        module_path = "fixture.invalid/root"
+        root_packages = [module_path] + [module_path + "/" + package for package in (
+            "cmd/mecated", "internal/other", "internal/dtogen", "cmd/mecatui/ui",
+            "internal/app", "internal/adapter/server", "internal/identitybrokerintegration")]
+        self.env["ROOT_PACKAGES"] = ",".join(root_packages)
+        names = ["TestTaskGenerationAndFreshness", "ExampleShape", "FuzzDecode"]
+        names += [f"TestCase{index}" for index in range(7)]
+        self.env["TEST_NAMES"] = ",".join(names + ["BenchmarkSkipped"])
+
+        def units(calls):
+            tested = []
+            for call in (call for call in calls if call["args"][0] == "test"):
+                self.assertIn("-race", call["args"])
+                if "-list" in call["args"]:
+                    continue
+                selected = names
+                if "-run" in call["args"]:
+                    pattern = re.compile(call["args"][call["args"].index("-run") + 1])
+                    selected = [name for name in names if pattern.search(name)]
+                    self.assertTrue(selected, call)
+                patterns = [arg for arg in call["args"][1:] if not arg.startswith("-")
+                            and arg not in selected and not arg.startswith("^(")]
+                if "-tags=microvm_dev" in call["args"]:
+                    tested.append(("tag", tuple(sorted(patterns))))
+                elif call["module"] != ".":
+                    self.assertEqual(patterns, ["./..."])
+                    tested.append((call["module"], "./..."))
+                else:
+                    for pattern in patterns:
+                        expanded = (root_packages if pattern == "./..." else
+                                    [module_path + pattern[1:]] if pattern.startswith("./")
+                                    else [pattern])
+                        tested += [(".", package, name)
+                                   for package in expanded for name in selected]
+            return sorted(tested)
+
+        # Pin CI's matrix and the Taskfile's shard list to each other.
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        matrix = re.search(r"^        shard: \$\{\{ fromJSON\(.*'(\[[^']+\])' \|\| '\[\"skip\"\]'\) \}\}$",
+                           workflow, re.M)
+        self.assertIsNotNone(matrix, "ci.yml test matrix shard list not found")
+        shards = json.loads(matrix[1])
+        taskfile = (ROOT / "Taskfile.yml").read_text()
+        enum = re.search(r"^  test:race:shard:\n(?:    .*\n)*?\s+enum: \[([^\]]+)\]", taskfile, re.M)
+        self.assertIsNotNone(enum, "test:race:shard SHARD enum not found")
+        self.assertEqual(shards, [name.strip() for name in enum[1].split(",")])
+
+        sharded = []
+        for shard in shards:
+            calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
+            self.assertTrue(calls, shard)
+            sharded += calls
+        self.assertEqual(sorted(sharded), units(self.dispatch("test:race", "")))
+        self.dispatch("test:race:shard", "", "SHARD=unknown", succeeds=False)
+
     def test_nested_and_tag_failures_propagate(self):
         self.fake_go()
         nested = next(module for module in self.modules if "/" in module)
@@ -342,6 +407,33 @@ elif name == "cosign":
                     self.assertTrue(any(("-tags=microvm_dev" in call["args"])
                                         if fail == "tag" else call["module"] == fail
                                         for call in calls), calls)
+
+    def copy_sync_scripts(self):
+        scripts_dir = self.root / ".github/scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("module-metadata.sh", "deps-sync.py"):
+            shutil.copyfile(ROOT / ".github/scripts" / name, scripts_dir / name)
+
+    def init_git_fixture(self):
+        (self.root / ".gitignore").write_text("/go.work.sum\n")
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        self.run_command(["git", "init", "-q"])
+        self.run_command(["git", "config", "user.email", "fixture@example.invalid"])
+        self.run_command(["git", "config", "user.name", "Fixture"])
+        self.run_command(["git", "add", "."])
+        self.run_command(["git", "commit", "-qm", "fixture"])
+
+    @staticmethod
+    def publish_proxy_module(proxy, modpath, version, go_mod, files):
+        versions = proxy / modpath / "@v"
+        versions.mkdir(parents=True, exist_ok=True)
+        (versions / f"{version}.mod").write_text(go_mod)
+        (versions / f"{version}.info").write_text(
+            f'{{"Version":"{version}","Time":"2026-01-01T00:00:00Z"}}')
+        with zipfile.ZipFile(versions / f"{version}.zip", "w") as archive:
+            archive.writestr(f"{modpath}@{version}/go.mod", go_mod)
+            for name, content in files.items():
+                archive.writestr(f"{modpath}@{version}/{name}", content)
 
     def test_workspace_sync_repairs_version_drift_and_requires_committed_metadata(self):
         dependency = self.base / "dependency"
@@ -358,16 +450,8 @@ elif name == "cosign":
             (directory / "fixture.go").write_text(
                 'package fixture\nimport _ "fixture.invalid/dependency"\n')
         self.run_command([GO, "work", "edit", "-fmt", "go.work"])
-        (self.root / ".gitignore").write_text("/go.work.sum\n")
-        guard = self.root / ".github/scripts/module-metadata.sh"
-        guard.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / ".github/scripts/module-metadata.sh", guard)
-        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        self.run_command(["git", "init", "-q"])
-        self.run_command(["git", "config", "user.email", "fixture@example.invalid"])
-        self.run_command(["git", "config", "user.name", "Fixture"])
-        self.run_command(["git", "add", "."])
-        self.run_command(["git", "commit", "-qm", "fixture"])
+        self.copy_sync_scripts()
+        self.init_git_fixture()
 
         # Explicit synchronization ignores another ambient workspace, even from a subdirectory.
         result = self.run_command([TASK, "test:workspace-sync"], succeeds=False,
@@ -381,6 +465,186 @@ elif name == "cosign":
         self.assertEqual(manifest.read_bytes(), before)
         self.run_command(["git", "add", "--", "**/go.mod", "go.mod"])
         self.run_command(["git", "commit", "-qm", "synchronize"])
+        self.run_command([TASK, "test:workspace-sync"])
+
+    def test_deps_sync_populates_standalone_gomod_sums_after_upgrade(self):
+        proxy = self.base / "proxy"
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depb", "v1.0.0",
+            "module fixture.invalid/depb\n\ngo 1.27\n",
+            {"b.go": "package depb\nconst V = 1\n"})
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depb", "v1.1.0",
+            "module fixture.invalid/depb\n\ngo 1.27\n",
+            {"b.go": "package depb\nconst V = 2\n"})
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depa", "v1.0.0",
+            "module fixture.invalid/depa\n\ngo 1.27\n\nrequire fixture.invalid/depb v1.0.0\n",
+            {"a.go": 'package depa\nimport "fixture.invalid/depb"\nconst V = depb.V\n'})
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depa", "v1.1.0",
+            "module fixture.invalid/depa\n\ngo 1.27\n\nrequire fixture.invalid/depb v1.1.0\n",
+            {"a.go": 'package depa\nimport "fixture.invalid/depb"\nconst V = depb.V\n'})
+        self.env["GOPROXY"] = proxy.as_uri()
+
+        consumer, bumper = self.modules[0], self.modules[1]
+        for index, module in enumerate(self.modules):
+            directory = self.root / module
+            if module in (consumer, bumper):
+                version = "v1.1.0" if module == bumper else "v1.0.0"
+                (directory / "go.mod").write_text(
+                    f"module fixture.invalid/module{index}\n\ngo 1.27\n\n"
+                    f"require fixture.invalid/depa {version}\n\n"
+                    f"require fixture.invalid/depb {version} // indirect\n")
+                (directory / "fixture.go").write_text(
+                    'package fixture\nimport "fixture.invalid/depa"\nvar _ = depa.V\n')
+                self.run_command([GO, "-C", str(directory), "mod", "tidy"],
+                                 env=dict(self.env, GOWORK="off"))
+            else:
+                (directory / "go.mod").write_text(
+                    f"module fixture.invalid/module{index}\n\ngo 1.27\n")
+                (directory / "fixture.go").write_text("package fixture\n")
+
+        self.run_command([GO, "work", "edit", "-fmt", "go.work"])
+        self.copy_sync_scripts()
+        self.init_git_fixture()
+
+        # Negative control: bare `go work sync` on Go 1.27 omits `/go.mod h1:` entries
+        # and leaves standalone (`GOWORK=off`) builds broken (golang/go#81127).
+        self.run_command([GO, "work", "sync"],
+                         env=dict(self.env, GOWORK=str(self.root / "go.work")))
+        bare_build = self.run_command(
+            [GO, "-C", str(self.root / consumer), "build", "./..."],
+            succeeds=False, env=dict(self.env, GOWORK="off"))
+        self.assertIn("missing go.sum entry for go.mod file", bare_build.stderr)
+
+        # Reset and run `task deps:sync`: standalone build passes and workspace-sync is clean.
+        self.run_command(["git", "checkout", "--", "."])
+        self.run_command(["git", "clean", "-fdq"])
+        self.run_command([TASK, "deps:sync"],
+                         env=dict(self.env, GOWORK=str(self.unrelated)))
+        sums = (self.root / consumer / "go.sum").read_text()
+        self.assertIn("fixture.invalid/depa v1.1.0 h1:", sums)
+        self.assertIn("fixture.invalid/depa v1.1.0/go.mod h1:", sums)
+        self.assertIn("fixture.invalid/depb v1.1.0 h1:", sums)
+        self.assertIn("fixture.invalid/depb v1.1.0/go.mod h1:", sums)
+        self.run_command([GO, "-C", str(self.root / consumer), "build", "./..."],
+                         env=dict(self.env, GOWORK="off"))
+        self.run_command(["git", "add", "--", ":(top,glob)**/go.mod", ":(top,glob)**/go.sum"])
+        self.run_command(["git", "commit", "-qm", "sync"])
+        self.run_command([TASK, "test:workspace-sync"])
+
+    def test_deps_sync_populates_missing_sums_after_gomod_only_bump(self):
+        proxy = self.base / "proxy"
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depa", "v1.0.0",
+            "module fixture.invalid/depa\n\ngo 1.27\n",
+            {"a.go": "package depa\nconst V = 1\n"})
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depa", "v1.1.0",
+            "module fixture.invalid/depa\n\ngo 1.27\n",
+            {"a.go": "package depa\nconst V = 2\n"})
+        self.env["GOPROXY"] = proxy.as_uri()
+
+        consumer, bumper = self.modules[0], self.modules[1]
+        for index, module in enumerate(self.modules):
+            directory = self.root / module
+            if module in (consumer, bumper):
+                (directory / "go.mod").write_text(
+                    f"module fixture.invalid/module{index}\n\ngo 1.27\n\n"
+                    "require fixture.invalid/depa v1.0.0\n")
+                (directory / "fixture.go").write_text(
+                    'package fixture\nimport "fixture.invalid/depa"\nvar _ = depa.V\n')
+                self.run_command([GO, "-C", str(directory), "mod", "tidy"],
+                                 env=dict(self.env, GOWORK="off"))
+            else:
+                (directory / "go.mod").write_text(
+                    f"module fixture.invalid/module{index}\n\ngo 1.27\n")
+                (directory / "fixture.go").write_text("package fixture\n")
+
+        # Simulate a Renovate PR without gomodTidyAll: only bumper/go.mod is edited,
+        # leaving bumper/go.sum untouched at v1.0.0.
+        (self.root / bumper / "go.mod").write_text(
+            "module fixture.invalid/module1\n\ngo 1.27\n\n"
+            "require fixture.invalid/depa v1.1.0\n")
+        self.run_command([GO, "work", "edit", "-fmt", "go.work"])
+        self.copy_sync_scripts()
+        self.init_git_fixture()
+
+        result = self.run_command([TASK, "test:workspace-sync"], succeeds=False)
+        self.assertIn("Unstaged Go module metadata", result.stderr)
+        for module in (consumer, bumper):
+            sums = (self.root / module / "go.sum").read_text()
+            self.assertIn("fixture.invalid/depa v1.1.0 h1:", sums)
+            self.assertIn("fixture.invalid/depa v1.1.0/go.mod h1:", sums)
+            self.run_command([GO, "-C", str(self.root / module), "build", "./..."],
+                             env=dict(self.env, GOWORK="off"))
+        self.run_command(["git", "add", "--", ":(top,glob)**/go.mod", ":(top,glob)**/go.sum"])
+        self.run_command(["git", "commit", "-qm", "sync"])
+        self.run_command([TASK, "test:workspace-sync"])
+
+    def test_deps_sync_converges_multipass_replace_chain(self):
+        proxy = self.base / "proxy"
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depb", "v1.0.0",
+            "module fixture.invalid/depb\n\ngo 1.27\n",
+            {"b.go": "package depb\nconst V = 1\n"})
+        self.publish_proxy_module(
+            proxy, "fixture.invalid/depb", "v1.1.0",
+            "module fixture.invalid/depb\n\ngo 1.27\n",
+            {"b.go": "package depb\nconst V = 2\n"})
+        self.env["GOPROXY"] = proxy.as_uri()
+
+        root_mod, sib_mod, bumper_mod = self.modules[0], self.modules[1], self.modules[2]
+        for index, module in enumerate(self.modules):
+            directory = self.root / module
+            if module == sib_mod:
+                (directory / "go.mod").write_text(
+                    "module fixture.invalid/sib\n\ngo 1.27\n\n"
+                    "require fixture.invalid/depb v1.0.0\n")
+                (directory / "used").mkdir()
+                (directory / "other").mkdir()
+                (directory / "used/u.go").write_text("package used\nconst V = 1\n")
+                (directory / "other/o.go").write_text(
+                    'package other\nimport "fixture.invalid/depb"\nvar _ = depb.V\n')
+            elif module == root_mod:
+                (directory / "go.mod").write_text(
+                    "module fixture.invalid/root\n\ngo 1.27\n\n"
+                    "require fixture.invalid/sib v0.1.0\n\n"
+                    "require fixture.invalid/depb v1.0.0 // indirect\n\n"
+                    f"replace fixture.invalid/sib => ./{sib_mod}\n")
+                (directory / "r.go").write_text(
+                    'package fixture\nimport "fixture.invalid/sib/used"\nvar _ = used.V\n')
+            elif module == bumper_mod:
+                (directory / "go.mod").write_text(
+                    "module fixture.invalid/bumper\n\ngo 1.27\n\n"
+                    "require fixture.invalid/depb v1.1.0\n")
+                (directory / "b.go").write_text(
+                    'package fixture\nimport "fixture.invalid/depb"\nvar _ = depb.V\n')
+            else:
+                (directory / "go.mod").write_text(
+                    f"module fixture.invalid/module{index}\n\ngo 1.27\n")
+                (directory / "fixture.go").write_text("package fixture\n")
+
+        self.run_command([GO, "work", "edit", "-fmt", "go.work"])
+        self.copy_sync_scripts()
+        self.init_git_fixture()
+
+        # Negative control: a single bare `go work sync` pass upgrades sib/go.mod
+        # but leaves the now-redundant indirect in root/go.mod until pass 2.
+        self.run_command([GO, "work", "sync"],
+                         env=dict(self.env, GOWORK=str(self.root / "go.work")))
+        self.assertIn("fixture.invalid/depb v1.1.0", (self.root / sib_mod / "go.mod").read_text())
+        self.assertIn("fixture.invalid/depb v1.0.0", (self.root / root_mod / "go.mod").read_text())
+
+        # Reset and run `task deps:sync`: converges in one invocation.
+        self.run_command(["git", "checkout", "--", "."])
+        self.run_command(["git", "clean", "-fdq"])
+        self.run_command([TASK, "deps:sync"])
+        self.assertIn("fixture.invalid/depb v1.1.0", (self.root / sib_mod / "go.mod").read_text())
+        self.assertNotIn("fixture.invalid/depb", (self.root / root_mod / "go.mod").read_text())
+        self.run_command(["git", "add", "--", ":(top,glob)**/go.mod", ":(top,glob)**/go.sum"])
+        self.run_command(["git", "commit", "-qm", "sync"])
         self.run_command([TASK, "test:workspace-sync"])
 
     def test_real_dependency_resolution_and_supplemental_sums(self):

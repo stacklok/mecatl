@@ -171,6 +171,27 @@ func TestResolvedModelFrom(t *testing.T) {
 			in:   &mecatlv1.ResolvedModel{ModelId: "some/passthrough"},
 			want: ResolvedModel{ModelID: "some/passthrough"},
 		},
+		{
+			name: "explicit stored overrides map verbatim",
+			in: &mecatlv1.ResolvedModel{
+				ProviderId:               "openai",
+				ModelId:                  "gpt-5",
+				ReasoningEffort:          "xhigh",
+				RequestedReasoningEffort: "xhigh",
+				OverrideProviderId:       "openai",
+				OverrideModelId:          "gpt-5-mini",
+				OverrideReasoningEffort:  "auto",
+			},
+			want: ResolvedModel{
+				ProviderID:               "openai",
+				ModelID:                  "gpt-5",
+				ReasoningEffort:          "xhigh",
+				RequestedReasoningEffort: "xhigh",
+				OverrideProviderID:       "openai",
+				OverrideModelID:          "gpt-5-mini",
+				OverrideReasoningEffort:  "auto",
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

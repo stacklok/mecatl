@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -13,11 +12,7 @@ import (
 func TestSDKTypescriptCore_Scenario3_ErrorCodeParity(t *testing.T) {
 	t.Parallel()
 
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate parity test source")
-	}
-	manifestPath := filepath.Join(filepath.Dir(filename), "..", "..", "..", "sdk", "typescript", "src", "errors.ts")
+	manifestPath := filepath.Join(repoRoot(t), "sdk", "typescript", "src", "errors.ts")
 	typed := parseTypescriptStringManifest(
 		t,
 		manifestPath,

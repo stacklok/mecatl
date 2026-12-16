@@ -1483,8 +1483,8 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 		// Per-slot models: the mecated flags mirror, mapped verbatim.
 		// The *cliconfig.KeyValueList flag bindings are converted to the plain
 		// map[string]string app.Config expects (nil for an unset flag).
-		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:        cfg.modelSlots.AsMap(),
 		// Subagent model router: kill-switch. =false forces the router OFF
 		// (RouterDisabled); a bare flag / =true is a harmless no-op (the router stays
@@ -1880,6 +1880,10 @@ func (s *sessionAdapter) CreateSessionWithCarryover(ctx context.Context, sourceS
 	return s.cl.CreateSessionWithCarryover(ctx, sel, sourceSessionID)
 }
 
+func (s *sessionAdapter) ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	return s.cl.ResetModelWithCarryover(ctx, sourceSessionID, reasoningEffort, resetEffort)
+}
+
 func (s *sessionAdapter) ClearSession(ctx context.Context, sourceID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error) {
 	return s.cl.ClearSession(ctx, sourceID, selector)
 }
@@ -1905,4 +1909,10 @@ func (s *sessionAdapter) SetModel(ctx context.Context, id string, change client.
 // keeps the source's title, provider, and model.
 func (s *sessionAdapter) ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error) {
 	return s.cl.ForkSession(ctx, srcID, "", reasoningEffort)
+}
+
+// ForkSessionResetEffort forks srcID while clearing its inherited reasoning
+// effort back to unset (server/alias/slot default).
+func (s *sessionAdapter) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
+	return s.cl.ForkSessionResetEffort(ctx, srcID, "")
 }

@@ -47,6 +47,7 @@ pins() {
 manifest agentdef/go.mod github.com/stacklok/mecatl/agentdef
 manifest engine/go.mod github.com/stacklok/mecatl/engine github.com/stacklok/mecatl/agentdef v0.1.0
 manifest internal/adaptersupport/go.mod github.com/stacklok/mecatl/internal/adaptersupport
+manifest contracts/go.mod github.com/stacklok/mecatl/contracts
 manifest contracts/gen/go/mecatl/driver/go.mod github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver
 manifest adapters/go.mod github.com/stacklok/mecatl/adapters
 pins v0.1.0
@@ -98,6 +99,11 @@ git -C "$repo" tag agentdef/v0.9.9 "$outside_agentdef"
 prospective reject 'agentdef outside adoption history' 'agentdef@v0.9.9 is not on'
 manifest engine/go.mod github.com/stacklok/mecatl/engine github.com/stacklok/mecatl/agentdef v0.1.0
 prospective accept 'published agentdef dependency'
+# The contracts module is checked like every other published module's manifest.
+manifest contracts/go.mod github.com/stacklok/mecatl/contracts github.com/stacklok/mecatl/engine v0.9.9
+prospective reject 'unpublished contracts dependency' 'engine@v0.9.9 has no published nested tag'
+manifest contracts/go.mod github.com/stacklok/mecatl/contracts
+prospective accept 'contracts manifest without sibling requirements'
 # Main can advance after GitHub constructs the event's test merge.
 advanced_main=$(commit advanced-main -p "$main")
 git -C "$repo" update-ref refs/remotes/origin/main "$advanced_main"

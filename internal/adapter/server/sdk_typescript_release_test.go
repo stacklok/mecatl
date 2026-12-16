@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -133,11 +132,7 @@ func TestSDKExactGRPCOnlySet(t *testing.T) {
 func TestSDKPlanApprovalContractParity(t *testing.T) {
 	t.Parallel()
 
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate TypeScript plan contract")
-	}
-	path := filepath.Join(filepath.Dir(filename), "..", "..", "..", "sdk", "typescript", "src", "plan.ts")
+	path := filepath.Join(repoRoot(t), "sdk", "typescript", "src", "plan.ts")
 	typescript := readParitySource(t, path)
 	match := regexp.MustCompile(`(?s)// BEGIN MECATL_PLAN_APPROVED_PROCEED_TEXT\s+` +
 		`export const PLAN_APPROVED_PROCEED_TEXT =\s*"([^"]+)";\s*` +
@@ -170,7 +165,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		}
 		mapped[row.backingService] = struct{}{}
 		if row.backingService == "serverInfoResponse" {
-			serverInfoSource, err := os.ReadFile(filepath.Join(filepath.Dir(sdkServerHTTPSourcePath(t)), "serverinfo.go"))
+			serverInfoSource, err := os.ReadFile("serverinfo.go")
 			if err != nil {
 				t.Fatalf("read server-info projection source: %v", err)
 			}
@@ -335,11 +330,7 @@ func TestSDKTypescriptRelease_Scenario1_StreamingShapeParity(t *testing.T) {
 
 func sdkRPCCatalogSource(t *testing.T) string {
 	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate TypeScript RPC catalog")
-	}
-	path := filepath.Join(filepath.Dir(filename), "..", "..", "..", "sdk", "typescript", "src", "rpc-catalog.ts")
+	path := filepath.Join(repoRoot(t), "sdk", "typescript", "src", "rpc-catalog.ts")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read TypeScript RPC catalog: %v", err)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/goccy/go-yaml"
 
@@ -23,9 +24,12 @@ func run(args []string, stdout io.Writer) error {
 	if len(args) == 2 && args[0] == "-validate" {
 		return validate(args[1])
 	}
-	if len(args) != 2 && len(args) != 5 {
-		return fmt.Errorf("usage: execution-templates RECIPE_FILE [WORKLOAD_IMAGE DERIVATIVE_IMAGE INCOMPATIBLE_IMAGE] OUTPUT_FILE; or execution-templates -validate TEMPLATES_FILE")
+	if len(args) != 2 && len(args) != 5 && len(args) != 6 {
+		return fmt.Errorf("usage: execution-templates RECIPE_FILE " +
+			"[WORKLOAD_IMAGE DERIVATIVE_IMAGE INCOMPATIBLE_IMAGE [PYTHON_IMAGE]] OUTPUT_FILE; " +
+			"or execution-templates -validate TEMPLATES_FILE")
 	}
+	fixture := len(args) >= 5
 	input, err := os.ReadFile(args[0]) // #nosec G703 -- local operator explicitly selects the recipe file.
 	if err != nil {
 		return err
@@ -50,15 +54,8 @@ func run(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		// The Kind harness supplies freshly built images for its three controls.
-		if len(args) == 5 {
-			recipe["image"] = args[1]
-			if id == "operator-utility" {
-				recipe["image"] = args[2] // #nosec G602 -- enclosing branch requires exactly five arguments.
-			}
-			if id == "incompatible-derivative" {
-				recipe["image"] = args[3] // #nosec G602 -- enclosing branch requires exactly five arguments.
-			}
+		if fixture {
+			recipe["image"] = fixtureImage(id, args[1], args[2:len(args)-1])
 		}
 		encoded, err := yaml.Marshal(recipe)
 		if err != nil {
@@ -82,10 +79,21 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(args) == 5 {
+	if fixture {
 		_, err = fmt.Fprintln(stdout, profiles.DefaultRevision("go"))
 	}
 	return err
+}
+
+// fixtureControls names the recipes the Kind harness gives their own images,
+// in argument order after the workload image.
+var fixtureControls = []string{"operator-utility", "incompatible-derivative", "python"}
+
+func fixtureImage(id, workload string, controls []string) string {
+	if i := slices.Index(fixtureControls, id); i >= 0 && i < len(controls) {
+		return controls[i]
+	}
+	return workload
 }
 
 // revisionEntry moves revision fields outside the hashed recipe into the entry.

@@ -169,8 +169,10 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -346,8 +348,10 @@ jobs:
           cache-dependency-path: |
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -623,8 +627,10 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download matching microVM bootstrap defaults
@@ -752,8 +758,10 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -921,8 +929,10 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 
@@ -1062,6 +1072,9 @@ jobs:
         include:
           - {name: provider, dockerfile: build/execution-provider/Dockerfile, image: mecatl-execution-provider}
           - {name: workload, dockerfile: build/execution-workload/Dockerfile, image: mecatl-execution-workload}
+          - name: executor
+            dockerfile: build/execution-executor/Dockerfile
+            image: mecatl-executor
     env:
       VERSION: ${{ needs.guard.outputs.version }}
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}
@@ -1092,6 +1105,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.guard.outputs.commit }}
+          build-args: |
+            BUILD_ID=${{ env.VERSION }}
       - name: Sign image
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
       - name: Generate SBOM
@@ -1816,8 +1831,10 @@ jobs:
             go.sum
             engine/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 
@@ -1882,7 +1899,7 @@ jobs:
       # and the ci.yml validation step.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.20.5"
+          version: "v2.20.6"
           # Capped for memory, not disk: at the default of 4 concurrent builds,
           # the darwin mecatui links exhausted the 16 GB runner and it was shut
           # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.

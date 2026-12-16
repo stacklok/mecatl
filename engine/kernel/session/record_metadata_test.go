@@ -14,7 +14,7 @@ import (
 
 func internalTestHistory(t testing.TB, limits codec.Limits) *history.History {
 	t.Helper()
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

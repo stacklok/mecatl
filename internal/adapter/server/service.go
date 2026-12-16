@@ -22,6 +22,7 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/adapter/memorytools"
 	"github.com/stacklok/mecatl/engine/adapter/nofs"
 	"github.com/stacklok/mecatl/engine/adapter/skillfs"
 	"github.com/stacklok/mecatl/engine/agent"
@@ -30,13 +31,10 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/internal/adapter/scheduler"
+	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
 	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/creatediag"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -147,7 +145,7 @@ type SessionEngineResult struct {
 	// MountedClientMCP names the client-provided MCP servers that ACTUALLY
 	// CONNECTED for this session — never an echo of what was requested. It is nil
 	// when no specs were passed, and SHORTER than the request when some server was
-	// unreachable (mcp.NewManager keeps only successful connections).
+	// unreachable (the host's MCP manager keeps only successful connections).
 	//
 	// It exists because connecting is best-effort in composition and that is the
 	// right default for ONE of the two callers, not both. The ACP adapter wants a
@@ -260,6 +258,14 @@ type ResolvedModel struct {
 	// for Auto (sessionEngine.requestedReasoningEffort). It differs from
 	// ReasoningEffort when the model doesn't accept the level.
 	RequestedReasoningEffort string
+	// OverrideProviderID, OverrideModelID, and OverrideReasoningEffort echo the
+	// session's explicit stored selector overrides (empty when inherited from
+	// server/alias/slot configuration; "auto" when effort is pinned to provider
+	// default). Carried under session_model_reset so clients never have to guess
+	// explicit overrides from resolved or requested effective values.
+	OverrideProviderID      string
+	OverrideModelID         string
+	OverrideReasoningEffort string
 }
 
 // SessionEngineFactory builds a PER-SESSION agent engine over a non-default
@@ -300,7 +306,7 @@ type ResolvedModel struct {
 // factory echoes the mode back as SessionEngineResult.BuiltForMode so the Service
 // can detect a stale engine across a mode change and rebuild via THIS same path
 // (the run-entry/rehydration seam), never resolving a model itself.
-type SessionEngineFactory func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode) (SessionEngineResult, error)
+type SessionEngineFactory func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode) (SessionEngineResult, error)
 
 // DebugSessionEngineFactory builds the dedicated engine for a debug session.
 // targetFingerprint and targetOwner bind every evidence/MCP read to the exact
@@ -455,7 +461,7 @@ func (*WorkspaceEnrollmentCollisionError) Unwrap() error { return ErrFailedPreco
 // SessionEngineWithToolsFactory is the explicit per-session catalogue seam used
 // for host-owned wrapper tools. Tools are ordinary arguments: catalogue assembly
 // must not recover them from context values or a process-global fallback.
-type SessionEngineWithToolsFactory func(ctx context.Context, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (SessionEngineResult, error)
+type SessionEngineWithToolsFactory func(ctx context.Context, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string) (SessionEngineResult, error)
 
 // ExecutionWorkspaceAcquirer lazily borrows the exact server-authorized session
 // workspace as a source-only capability. The caller owns the returned release.
@@ -468,7 +474,34 @@ type ExecutionWorkspaceAcquirer func(context.Context) (tool.Workspace, func() er
 // carrying a live instruction snapshot; ordinary builds and rehydration receive empty.
 // sessionToolKeys carries the exact frozen registration names; nil means derive
 // keys from the tools, while a non-nil empty slice requests a frozen empty set.
-type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []mcp.ServerConfig, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
+type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
+
+// MCPServerSpec is one client or operator MCP server the host mounts into an
+// engine. The Service never looks inside it: it passes the specs to the engine
+// factories, keeps a copy for rehydration, and reads the name to check that every
+// requested server mounted. The factory built by the host knows the concrete type
+// and turns an unexpected one into an error.
+type MCPServerSpec interface {
+	MCPServerName() string
+}
+
+// MCPProvider is what the Service calls on the connected MCP servers: the
+// catalog-level resource and prompt inspection RPCs. It is deliberately narrower
+// than the MCP adapter's own Provider, which also has CallTool; the Service never
+// calls a tool through it. The adapter's Manager satisfies it (asserted in
+// internal/app, which imports both). An unknown server name must come back as an
+// error that wraps mcpapi.ErrUnknownServer; the Service maps that to a client error.
+//
+// ListResources and ListPrompts take a server name; the empty name means every
+// connected server and returns the union of their snapshots, while a named server
+// returns only its own (or an error wrapping mcpapi.ErrUnknownServer when the name
+// is not connected).
+type MCPProvider interface {
+	ListResources(ctx context.Context, server string) ([]mcpapi.Resource, error)
+	ReadResource(ctx context.Context, server, uri string) (mcpapi.ResourceContents, error)
+	ListPrompts(ctx context.Context, server string) ([]mcpapi.Prompt, error)
+	GetPrompt(ctx context.Context, server, name string, args map[string]string) (mcpapi.PromptResult, error)
+}
 
 // Config wires the Service's collaborators and resolved composition values.
 type Config struct {
@@ -535,10 +568,12 @@ type Config struct {
 	// existing caller-selected ID, and the store must implement port.SessionCreator
 	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
 	OwnershipEnforced bool
-	// Audit, when non-nil and OwnershipEnforced is on, records each check
-	// that an API request's caller owns a host session as a mecak8s audit
-	// event. Checks made for the harness's own work are not recorded.
-	Audit *apiaudit.Recorder
+	// Audit, when non-nil, records two things. With OwnershipEnforced on, it
+	// records each check that an API request's caller owns a host session.
+	// It records each session deletion whether or not OwnershipEnforced is on.
+	// Checks made for the harness's own work are not recorded. Nil means
+	// auditing is off; a non-nil value must be callable.
+	Audit SessionAuditor
 	// ClientMCPOnCreate permits CLIENT-PROVIDED MCP servers on a session-creating
 	// API request (CreateSessionRequest.mcp_servers and its HTTP peer). It is a
 	// deployment/composition policy (listener-scoped authority), NOT an
@@ -629,7 +664,16 @@ type Config struct {
 	// MCPProvider exposes the connected MCP servers' resources/prompts to the
 	// catalog-level inspection RPCs. Optional and nil-safe: when nil, the list
 	// RPCs return empty and the read/get RPCs return ErrNoMCPProvider.
-	MCPProvider mcp.Provider
+	MCPProvider MCPProvider
+	// ClientMCPPartition classifies client-provided MCP servers into the specs the
+	// engine factories mount. ClientMCPFromWire is its only caller on the wire path.
+	// The host sets it to the one classifier its ACP surface also uses, so both
+	// surfaces reject the same entries (stdio, sse, malformed names) the same way.
+	// Nil means the deployment has no classifier and refuses every non-empty
+	// client MCP list with ErrClientMCPUnsupported; no factory is called, and the
+	// deployment does not advertise mcp_servers_on_create. A classifier that
+	// returns a nil spec is refused rather than trusted.
+	ClientMCPPartition func([]mcpapi.ClientServer) ([]MCPServerSpec, error)
 	// MCPSources is the startup inventory fallback used only when MCPStatus is nil.
 	// Production direct MCP composition supplies the reconciler's cached status.
 	MCPSources []MCPSourceInfo
@@ -778,6 +822,17 @@ type Config struct {
 	// It is the same seam idiom as Commands. Optional and nil-safe: when nil (user
 	// model disabled) capabilities().UserModel is false and GetUserModel returns empty.
 	UserModel UserModelLister
+
+	// RunContext decorates the context of every run entry (start, retry, resume,
+	// authorization and plan-ask continuations) and of explicit reflection when a
+	// placement binder is configured, so a host binds the values its own adapters
+	// read from the context (project memory reads the session's governance root
+	// this way). A run entry's hook receives a context that already carries the
+	// session as the causal root; reflection's receives the caller's context. It
+	// must return a context derived from its argument; nil, or a nil result,
+	// leaves the context as is. It cannot replace a run entry's causal root or run
+	// identity: the server sets both again after the hook. Optional.
+	RunContext func(ctx context.Context, info RunContextInfo) context.Context
 
 	// ReflectSession enables explicit completed-session reflection independently of
 	// automatic learning mode. Attempts expose only content-free lifecycle
@@ -1006,6 +1061,13 @@ type Config struct {
 	// (byte-identical to the pre-3a behaviour). The composition root wires the
 	// durable jsonlstore Store (which also implements EventLog) or an in-memory
 	// sibling when no store dir is configured.
+	//
+	// Deleting a session removes its events too. A log that is the Store value
+	// itself (the JSONL and Redis stores) loses them in the store's own Delete;
+	// a log that is a separate value loses them through the optional
+	// port.EventLogDeleter, which the service calls once the store delete
+	// succeeded. A failed event delete is logged and not retried. A log that
+	// does not implement it keeps its records.
 	EventLog port.EventLog
 
 	// Diagnostics is the operational logging sink the relay uses to WARN once per
@@ -1119,14 +1181,15 @@ type Config struct {
 	// gate (no new fires mid-tick during shutdown). The scheduler is STARTED by
 	// composition (app.Build) AFTER NewService — its FireFunc closes over the
 	// Service, so Build calls SetFire then Start; NewService does NOT start it.
-	// nil = no scheduling (the byte-identical default).
+	// nil = no scheduling (the byte-identical default). Only an untyped nil
+	// means that: a typed nil pointer in the interface counts as wired.
 	//
 	// NOTE: this field is the LEGACY late-attach path. The schedule surface now
 	// lives on the store-shaped scheduleManager — see ScheduleManager
 	// below. NewService still seeds the Service's manager-side scheduler reference
 	// from this field for byte-identical Close/Drain; composition attaches the
 	// scheduler via SetScheduler (delegated to the manager) AFTER NewService.
-	Scheduler *scheduler.Scheduler
+	Scheduler ScheduleFirer
 
 	// ScheduleManager is the pre-Service store-shaped schedule manager:
 	// the validated create/read/update/fire seam constructed BEFORE buildEngine
@@ -1390,7 +1453,7 @@ type Service struct {
 	// deleted on session removal (CloseSession, a failed create's rollback) or
 	// full shutdown — never on a mere rebuild-attempt rollback, since the specs
 	// remain valid for the session's surviving prior engine.
-	clientMCPSpecs map[session.SessionID][]mcp.ServerConfig
+	clientMCPSpecs map[session.SessionID][]MCPServerSpec
 
 	// reservedIDs holds caller-chosen session ids (WithSessionID) that are
 	// mid-create: reserved under s.mu at the top of createSession and released
@@ -1543,6 +1606,11 @@ type Service struct {
 	// one-time idempotent signal.
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
+	// drainCtx ends when Drain arms, stopping run entries' executor waits.
+	drainCtx    context.Context
+	drainCancel context.CancelFunc
+	// executorWait overrides runWaitDeadline in tests.
+	executorWait time.Duration
 
 	// detachedControlMu closes acknowledgement-only resumed-run admission before
 	// Close waits for detachedControlWG. Every accepted relay adds itself while
@@ -1956,10 +2024,13 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, fmt.Errorf("server: initialize cleanup token signer: %w", err)
 	}
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	drainCtx, drainCancel := context.WithCancel(context.Background())
 	svc := &Service{
 		cfg:                      cfg,
 		placementBinder:          placementBinder,
 		shutdownCtx:              shutdownCtx,
+		drainCtx:                 drainCtx,
+		drainCancel:              drainCancel,
 		attachedPlacements:       make(map[session.EnvironmentRef]*servicePlacementAttachment),
 		shutdownCancel:           shutdownCancel,
 		runs:                     make(map[session.SessionID]*runState),
@@ -1972,7 +2043,7 @@ func NewService(cfg Config) (*Service, error) {
 		autoApproveContinuations: make(map[session.SessionID]int),
 		sessionEnvironments:      make(map[session.SessionID]tool.Environment),
 		sessionEnvironmentCloses: make(map[session.SessionID]func() error),
-		clientMCPSpecs:           make(map[session.SessionID][]mcp.ServerConfig),
+		clientMCPSpecs:           make(map[session.SessionID][]MCPServerSpec),
 		reservedIDs:              make(map[session.SessionID]struct{}),
 		runEntryGenerations:      make(map[session.SessionID]uint64),
 		replayedApprovals:        make(map[session.SessionID]struct{}),
@@ -2240,7 +2311,7 @@ type createSessionOpts struct {
 	// clientMCP are the client-provided MCP servers to mount for this session,
 	// already classified AND policy-checked by Service.ClientMCPFromWire. Empty is
 	// the byte-identical shared-engine path.
-	clientMCP []mcp.ServerConfig
+	clientMCP []MCPServerSpec
 	// clientMCPStrict requires every server in clientMCP to actually connect, or
 	// the create fails with ErrClientMCPUnreachable. Set only by WithClientMCP,
 	// which is the wire path's only entry — the ACP path keeps composition's
@@ -2325,7 +2396,7 @@ func WithAgentDefinitionName(name string) CreateSessionOption {
 // worst a bypass attempt achieves is a session with no client MCP, never an
 // unvalidated mount.
 type ClientMCPGrant struct {
-	specs []mcp.ServerConfig
+	specs []MCPServerSpec
 }
 
 // IsEmpty reports whether the grant carries no servers — either because the
@@ -2356,7 +2427,7 @@ func WithClientMCP(grant ClientMCPGrant) CreateSessionOption {
 		if grant.IsEmpty() {
 			return
 		}
-		o.clientMCP = append([]mcp.ServerConfig(nil), grant.specs...)
+		o.clientMCP = append([]MCPServerSpec(nil), grant.specs...)
 		o.clientMCPStrict = true
 	}
 }
@@ -2921,7 +2992,7 @@ func (s *Service) authorizeDebugTarget(ctx context.Context, id session.SessionID
 	return nil
 }
 
-func (s *Service) validateDebugCreate(ctx context.Context, profile SessionProfile, specs []mcp.ServerConfig, opts createSessionOpts) error {
+func (s *Service) validateDebugCreate(ctx context.Context, profile SessionProfile, specs []MCPServerSpec, opts createSessionOpts) error {
 	if opts.debugTargetID == "" {
 		return nil
 	}
@@ -2987,7 +3058,7 @@ func (s *Service) bindRelatedIncarnations(ctx context.Context, opts *createSessi
 // outlives the caller's cancellation, so a saved session is not left
 // unregistered by a client that went away, and is bounded, so a slow broker
 // cannot hold the session's runEntryMu.
-func (s *Service) createSession(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
+func (s *Service) createSession(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
 	sess, err := s.createSessionRecord(ctx, mode, limits, sel, specs, profile, opts)
 	if err == nil && sess != nil {
 		openCtx, cancelOpen := context.WithTimeout(context.WithoutCancel(ctx), engineCloseTimeout)
@@ -2998,7 +3069,7 @@ func (s *Service) createSession(ctx context.Context, mode session.PermissionMode
 }
 
 //nolint:gocyclo // Creation intentionally keeps placement, ownership, limits, engine selection, and persistence in one transaction.
-func (s *Service) createSessionRecord(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
+func (s *Service) createSessionRecord(ctx context.Context, mode session.PermissionMode, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, opts createSessionOpts) (*session.Session, error) {
 	if profile != ProfileDefault && profile != ProfileNoFS {
 		return nil, fmt.Errorf("%w: unknown session profile %q", ErrInvalidArgument, profile)
 	}
@@ -3295,7 +3366,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 // profile-aware workspace rule and the carryover snapshot semantics.
 //
 //nolint:gocyclo // Creation keeps factory, authorization, broker ownership, registration, and teardown in one transaction.
-func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
+func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
 	ctx = withExecutionCapabilities(ctx, placement.AdmittedCapabilities)
 	switch {
 	case opts.agentDefinitionName != "":
@@ -3525,7 +3596,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		lastUsed:                 s.cfg.Now(),
 	}
 	if len(specs) > 0 {
-		s.clientMCPSpecs[sess.ID] = append([]mcp.ServerConfig(nil), specs...)
+		s.clientMCPSpecs[sess.ID] = append([]MCPServerSpec(nil), specs...)
 	}
 	s.mu.Unlock()
 
@@ -3584,7 +3655,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 // register. Tool presence is checked by the tools' registered names via
 // Engine.HasTool, which is nil-safe (a nil engine/catalog yields the tool caps as
 // false). The names are referenced from each owning package's exported constant
-// — memory.RememberToolName (internal/adapter/memory.NewRememberTool),
+// — memorytools.RememberToolName (engine/adapter/memorytools),
 // skillfs.ToolName (engine/adapter/skillfs), tool.ShellToolName
 // (fstools.NewShellTool) — so the cap links to the registered name
 // at COMPILE time and cannot drift on a rename.
@@ -3619,7 +3690,7 @@ func (s *Service) capabilities() *mecatlv1.ServerCapabilities {
 		// available"); opening the picker fires ListModels, which runs the refresher
 		// and populates the list, and the empty-list state is handled gracefully.
 		ModelSelection:      len(s.currentModels()) > 0 || s.modelsRefresher.Load() != nil,
-		Memory:              has(memory.RememberToolName),
+		Memory:              has(memorytools.RememberToolName),
 		Skills:              has(skillfs.ToolName),
 		Shell:               has(tool.ShellToolName),
 		Image:               pcaps.Image,
@@ -3678,12 +3749,14 @@ func (s *Service) CompatibilityInfo(ctx context.Context) *mecatlv1.GetCompatibil
 }
 
 // featureScope projects the deployment policy the feature registry filters on.
-// It reads the SAME Config value the enforcement seam reads, which is what keeps
-// the advertisement and the refusal from disagreeing.
+// It reads the SAME Config values the enforcement seam reads, which is what keeps
+// the advertisement and the refusal from disagreeing: client MCP is advertised
+// only when the deployment permits it AND wires a classifier, since without one
+// ClientMCPFromWire refuses every non-empty list.
 func (s *Service) featureScope() FeatureScope {
 	return FeatureScope{
 		ExactPlanAskControl:      s.cfg.EventLog != nil,
-		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate,
+		ClientMCPOnCreate:        s.cfg.ClientMCPOnCreate && s.cfg.ClientMCPPartition != nil,
 		SessionActivityInventory: port.SupportsActivityProjection(s.cfg.Store),
 		ScheduleSetup:            s.cfg.IdentityBroker != nil && s.schedMgr != nil && s.cfg.ScheduleSetup.Enabled,
 		SessionModelSwitch:       s.cfg.SessionEngine != nil,
@@ -3694,7 +3767,7 @@ func (s *Service) featureScope() FeatureScope {
 // contract: every requested server must appear in the factory's mounted set.
 //
 // The problem it closes: connecting client MCP is best-effort in composition
-// (mcp.NewManager keeps the servers that answered and drops the rest, and returns
+// (the host's MCP manager keeps the servers that answered and drops the rest, and returns
 // an error only when EVERY one fails). That is right for the ACP adapter, whose
 // peer is the operator's own editor and for whom a degraded session beats no
 // session. It is wrong for a wire caller, which sees none of composition's WARNs
@@ -3710,7 +3783,7 @@ func (s *Service) featureScope() FeatureScope {
 // The error names the SERVER NAMES that did not mount — client-supplied
 // identifiers, which the caller already knows. It carries no URL and, per AC9.5,
 // no header value: those are secret-shaped and never appear in an error.
-func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, strict bool) error {
+func verifyClientMCPMounted(requested []MCPServerSpec, mounted []string, strict bool) error {
 	if !strict || len(requested) == 0 {
 		return nil
 	}
@@ -3720,8 +3793,8 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 	}
 	var missing []string
 	for _, spec := range requested {
-		if _, ok := mountedSet[spec.Name]; !ok {
-			missing = append(missing, spec.Name)
+		if _, ok := mountedSet[spec.MCPServerName()]; !ok {
+			missing = append(missing, spec.MCPServerName())
 		}
 	}
 	if len(missing) == 0 {
@@ -3737,9 +3810,9 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 //
 // Order is load-bearing, and it is the ordinary "400 before 501" shape:
 //
-//  1. CLASSIFY, unconditionally, through the shared mcp.PartitionClientServers —
-//     the same validator the ACP surface uses. A stdio or sse entry is rejected
-//     AS SUCH on every deployment, so "No stdio MCP, ever" (AGENTS.md) stays an
+//  1. CLASSIFY, unconditionally, through Config.ClientMCPPartition, which the
+//     host sets to the classifier the ACP surface also uses. A stdio or sse entry
+//     is rejected AS SUCH on every deployment, so "No stdio MCP, ever" (AGENTS.md) stays an
 //     invariant of the request shape rather than a downstream consequence of a
 //     policy flag that some future composition root might flip. Classification is
 //     pure string work: it opens no connection and has no side effect, so running
@@ -3748,6 +3821,11 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 //     does not accept is refused with the typed ErrClientMCPUnsupported
 //     (UNIMPLEMENTED / 501), never silently dropped — a client whose servers were
 //     quietly ignored would run a session it believes has tools it does not have.
+//
+// A deployment that sets no ClientMCPPartition has no classifier, so it refuses
+// every non-empty list with ErrClientMCPUnsupported: the hook is the only place
+// client MCP servers are classified, so its absence closes the feature rather than
+// opening it.
 //
 // An empty list returns an EMPTY grant and no error on EVERY deployment: sending
 // no MCP servers is not a use of the feature, so a TCP deployment must not fail an
@@ -3759,13 +3837,21 @@ func verifyClientMCPMounted(requested []mcp.ServerConfig, mounted []string, stri
 // place a non-empty one comes from.
 //
 // Header values never appear in the returned error (they are secret-shaped).
-func (s *Service) ClientMCPFromWire(servers []mcp.ClientServer) (ClientMCPGrant, error) {
+func (s *Service) ClientMCPFromWire(servers []mcpapi.ClientServer) (ClientMCPGrant, error) {
 	if len(servers) == 0 {
 		return ClientMCPGrant{}, nil
 	}
-	specs, err := mcp.PartitionClientServers(servers)
+	if s.cfg.ClientMCPPartition == nil {
+		return ClientMCPGrant{}, fmt.Errorf("%w: this deployment has no client MCP classifier", ErrClientMCPUnsupported)
+	}
+	specs, err := s.cfg.ClientMCPPartition(servers)
 	if err != nil {
 		return ClientMCPGrant{}, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+	}
+	// A nil spec is a fault in the host's classifier, not in the request. Refuse it
+	// here so no later read of a spec's name can panic, whatever the host wired.
+	if slices.Contains(specs, MCPServerSpec(nil)) {
+		return ClientMCPGrant{}, errors.New("server: the client MCP classifier returned a nil spec")
 	}
 	if !s.cfg.ClientMCPOnCreate {
 		return ClientMCPGrant{}, fmt.Errorf("%w: this API surface is reachable over TCP; client-provided MCP servers require a UNIX-socket listener with HTTP disabled", ErrClientMCPUnsupported)
@@ -3789,7 +3875,7 @@ func (s *Service) ClientMCPFromWire(servers []mcp.ClientServer) (ClientMCPGrant,
 //
 // The per-session engine's MCP manager is torn down by CloseSession (editor
 // disconnect) or by the Service's Close.
-func (s *Service) CreateSessionWithMCP(ctx context.Context, mode session.PermissionMode, limits session.Limits, specs []mcp.ServerConfig) (*session.Session, error) {
+func (s *Service) CreateSessionWithMCP(ctx context.Context, mode session.PermissionMode, limits session.Limits, specs []MCPServerSpec) (*session.Session, error) {
 	// Thin wrapper over the generalized create path with the ZERO provider
 	// selector and the DEFAULT profile: no specs uses the shared engine (today's
 	// behaviour), specs build a per-session engine. The zero selector leaves the
@@ -4130,7 +4216,7 @@ func (s *Service) Close() {
 	// wired, or no manager at all). Read via HasScheduler + the manager's
 	// atomic pointer — no s.mu (the manager's atomic is the single truth).
 	if m := s.schedMgr; m != nil {
-		if sch := m.scheduler.Load(); sch != nil {
+		if sch := m.activeScheduler(); sch != nil {
 			_ = sch.Stop()
 		}
 	}
@@ -4153,7 +4239,7 @@ func (s *Service) Close() {
 	environmentCloses := s.sessionEnvironmentCloses
 	s.sessionEnvironmentCloses = make(map[session.SessionID]func() error)
 	s.sessionEnvironments = make(map[session.SessionID]tool.Environment)
-	s.clientMCPSpecs = make(map[session.SessionID][]mcp.ServerConfig)
+	s.clientMCPSpecs = make(map[session.SessionID][]MCPServerSpec)
 	s.cfg.IdentityAgents.Close()
 	// Close all per-session event subscriptions so subscriber goroutines can exit
 	// cleanly. Close owns both shutdown and channel closure while holding subMu: a
@@ -4254,6 +4340,9 @@ func (s *Service) Drain() {
 	// after the drain gate wins.
 	s.mu.Lock()
 	s.draining.Store(true)
+	if s.drainCancel != nil {
+		s.drainCancel()
+	}
 	type provisionalRun struct {
 		id session.SessionID
 		st *runState
@@ -4273,7 +4362,7 @@ func (s *Service) Drain() {
 	// The scheduler lives on the embedded scheduleManager as an
 	// atomic pointer; nil-safe (no scheduler wired, or no manager at all).
 	if m := s.schedMgr; m != nil {
-		if sch := m.scheduler.Load(); sch != nil {
+		if sch := m.activeScheduler(); sch != nil {
 			sch.Drain()
 		}
 	}
@@ -4582,7 +4671,37 @@ func (s *Service) deleteSessionFamily(ctx context.Context, id session.SessionID,
 	if !s.mutationLeaseHeld(id) {
 		return fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
-	return store.Delete(ctx, id)
+	if err := store.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.deleteSessionEvents(ctx, id)
+	return nil
+}
+
+// deleteSessionEvents removes id's durable events after the store deleted the
+// session, through the optional port.EventLogDeleter. It does nothing when no
+// event log is configured, when the log is the store itself (its Delete already
+// removed the events as a sidecar record), or when the log does not implement
+// the interface: such a log keeps its records, as the port documents.
+//
+// The session record is gone by now, so a failure cannot undo the delete and
+// nothing can find the orphaned events again: the failure is logged and the
+// delete still succeeds. The call is detached from the request's cancellation so
+// a caller that gives up after the store delete does not strand the events.
+func (s *Service) deleteSessionEvents(ctx context.Context, id session.SessionID) {
+	if s.cfg.EventLog == nil || EventLogDeletedWithSession(s.cfg.Store, s.cfg.EventLog) {
+		return
+	}
+	deleter, ok := s.cfg.EventLog.(port.EventLogDeleter)
+	if !ok {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := deleter.DeleteEvents(cleanupCtx, id); err != nil {
+		s.cfg.Diagnostics.Log(cleanupCtx, port.LevelWarn, "event log delete after session delete failed; the session's events are left behind",
+			"session", string(id), "err", err.Error())
+	}
 }
 
 // GetSession returns the persisted session under id, or ErrNotFound.
@@ -4793,8 +4912,10 @@ func (s *Service) RenameSession(ctx context.Context, id session.SessionID, title
 }
 
 // DeleteSession physically removes an owned main session and all store-managed
-// sidecars. Absence and foreign ownership are both idempotent success, preventing
-// deletion from becoming an ownership oracle. Infrastructure failures remain loud.
+// sidecars, then the session's events from a separate event log that implements
+// port.EventLogDeleter (a failure there is logged, not returned). Absence and
+// foreign ownership are both idempotent success, preventing deletion from
+// becoming an ownership oracle. Infrastructure failures remain loud.
 func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error {
 	absent, err := s.managementOwnershipPreflight(ctx, id, true)
 	if err != nil || absent {
@@ -4851,7 +4972,7 @@ func (s *Service) DeleteSession(ctx context.Context, id session.SessionID) error
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionOwner, "")
+	s.sessionRecordGone(ctx, sess, DeletionOwner, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: session deleted but reference confirmation must be retried", ErrInternal)
 	}
@@ -4928,10 +5049,11 @@ func (s *Service) DeleteSessionForRetentionCandidate(ctx context.Context, candid
 		s.cancelReferenceDelete(ctx, referenceDelete)
 		return errRetentionCandidateChanged
 	}
+	s.deleteSessionEvents(ctx, candidate.ID)
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, reason)
+	s.sessionRecordGone(ctx, sess, DeletionRetention, reason)
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -5021,7 +5143,7 @@ func (s *Service) DeleteSessionForRetention(ctx context.Context, id session.Sess
 	// The durable record is gone, so close the identity broker session before
 	// confirming the reference: a failed confirmation returns, and a retry finds
 	// the record absent and never reaches the cleanup below.
-	s.sessionRecordGone(ctx, sess, apiaudit.DeletionRetention, "")
+	s.sessionRecordGone(ctx, sess, DeletionRetention, "")
 	if err := s.confirmReferenceDelete(ctx, referenceDelete); err != nil {
 		return fmt.Errorf("%w: retention deleted session but reference confirmation must be retried", ErrInternal)
 	}
@@ -5239,15 +5361,19 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 }
 
 // ModelSwitch is the in-place model and reasoning-effort change SetModel
-// applies. A nil field keeps the session's current value; a non-nil
-// ReasoningEffort that points at "" clears the effort to the unset selector,
-// the same meaning "" has on create.
+// applies. A nil field keeps the session's current value; a non-nil ModelID
+// that points at "" clears the explicit provider/model override back to the
+// server's configured default (which must be on the session's own provider);
+// a non-nil ReasoningEffort that points at "" clears the effort to the unset
+// selector, the same meaning "" has on create.
 type ModelSwitch struct {
 	// ProviderID, when non-nil and non-empty, must name the session's own
 	// provider. It exists so a client that picked a (provider, model) pair fails
-	// clearly instead of changing provider by accident.
+	// clearly instead of changing provider by accident. Cannot be non-empty when
+	// ModelID points at "".
 	ProviderID *string
-	// ModelID is the new model on the session's provider.
+	// ModelID is the new model on the session's provider, or "" to reset to the
+	// server's configured default on the same provider.
 	ModelID *string
 	// ReasoningEffort is the new effort tier, with the create vocabulary.
 	ReasoningEffort *string
@@ -5274,8 +5400,8 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if change.ModelID == nil && change.ReasoningEffort == nil {
 		return nil, fmt.Errorf("%w: model_id or reasoning_effort is required", ErrInvalidArgument)
 	}
-	if change.ModelID != nil && strings.TrimSpace(*change.ModelID) == "" {
-		return nil, fmt.Errorf("%w: model_id must not be empty when present", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID != "" && strings.TrimSpace(*change.ModelID) == "" {
+		return nil, fmt.Errorf("%w: model_id must not be whitespace", ErrInvalidArgument)
 	}
 	if s.cfg.SessionEngine == nil {
 		return nil, fmt.Errorf("%w: this server builds no per-session engines, so a model cannot be switched in place", ErrFailedPrecondition)
@@ -5346,7 +5472,7 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	if next == prior {
 		return sess, nil
 	}
-	if change.ModelID != nil && next.ModelID != prior.ModelID {
+	if change.ModelID != nil && next.ModelID != "" && next.ModelID != prior.ModelID {
 		if err := s.checkModelKnown(next.ProviderID, next.ModelID); err != nil {
 			return nil, err
 		}
@@ -5378,22 +5504,40 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 
 // switchedSelector applies change to the session's current selector. A session
 // on the server-default provider (empty ProviderID label) is pinned to that
-// provider's registry id when its model changes, so the stored pair stays
-// unambiguous.
+// provider's registry id when its model changes to an explicit model, so the
+// stored pair stays unambiguous. An empty ModelID ("") clears both ProviderID
+// and ModelID back to the server's configured default, provided the session is
+// already on the server's default provider.
 func (s *Service) switchedSelector(current ProviderSelector, change ModelSwitch) (ProviderSelector, error) {
 	next := current
 	provider := current.ProviderID
 	if provider == "" {
 		provider = s.cfg.DefaultResolvedModel.ProviderID
 	}
-	if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
-		return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
-	}
-	if change.ModelID != nil {
-		if provider == "" {
-			return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+	if change.ModelID != nil && *change.ModelID == "" {
+		if change.ProviderID != nil && *change.ProviderID != "" {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id cannot be set when clearing model_id to the server default", ErrInvalidArgument)
 		}
-		next.ProviderID, next.ModelID = provider, *change.ModelID
+		defaultProvider := s.cfg.DefaultResolvedModel.ProviderID
+		if current.ProviderID != "" {
+			if defaultProvider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the server's default provider cannot be determined, so resetting model_id is ambiguous", ErrInvalidArgument)
+			}
+			if current.ProviderID != defaultProvider {
+				return ProviderSelector{}, fmt.Errorf("%w: resetting to server default would change provider from %q to %q; a provider change needs ForkSession", ErrModelResetRequiresFork, current.ProviderID, defaultProvider)
+			}
+		}
+		next.ProviderID, next.ModelID = "", ""
+	} else {
+		if change.ProviderID != nil && *change.ProviderID != "" && *change.ProviderID != provider {
+			return ProviderSelector{}, fmt.Errorf("%w: provider_id %q is not the session's provider %q; a provider change needs ForkSession", ErrInvalidArgument, *change.ProviderID, provider)
+		}
+		if change.ModelID != nil {
+			if provider == "" {
+				return ProviderSelector{}, fmt.Errorf("%w: the session's provider cannot be determined, so model_id is ambiguous", ErrInvalidArgument)
+			}
+			next.ProviderID, next.ModelID = provider, *change.ModelID
+		}
 	}
 	if change.ReasoningEffort != nil {
 		next.ReasoningEffort = *change.ReasoningEffort
@@ -5976,7 +6120,7 @@ func (s *Service) RecoverNotice(id session.SessionID) string {
 //
 // The per-session engine's MCP manager is torn down by CloseSession (editor
 // disconnect) or by the Service's Close.
-func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, specs []mcp.ServerConfig) (*session.Session, error) {
+func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, specs []MCPServerSpec) (*session.Session, error) {
 	if len(specs) == 0 {
 		return s.LoadSession(ctx, id)
 	}
@@ -6056,7 +6200,7 @@ func (s *Service) LoadSessionWithMCP(ctx context.Context, id session.SessionID, 
 		// shell-less Environment with an honest nofs ref.
 		s.sessionEnvironments[id] = tool.MustEnvironment(sess.EnvironmentRef, nofs.New(), memledger.New(), nil)
 	}
-	s.clientMCPSpecs[id] = append([]mcp.ServerConfig(nil), specs...)
+	s.clientMCPSpecs[id] = append([]MCPServerSpec(nil), specs...)
 	s.mu.Unlock()
 	return sess, nil
 }
@@ -6123,10 +6267,19 @@ func (s *Service) StartScheduledRunContent(ctx context.Context, id session.Sessi
 // FinishRun, exactly as for StartRunContent. Eligibility is derived exclusively from the
 // persisted typed terminal metadata and is consumed only after every fallible setup step
 // has succeeded and the recovered idle snapshot has been saved.
-//
-//nolint:gocyclo // Retry entry keeps preflight, lease, adopted-snapshot gates, and launch in one ordered transaction.
 func (s *Service) RetryFailedRun(ctx context.Context, id session.SessionID) (*agent.Run, error) {
 	generation := s.captureRunEntryGeneration(id)
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		return s.retryFailedRun(ctx, id, generation)
+	})
+}
+
+//nolint:gocyclo // Retry entry keeps preflight, lease, adopted-snapshot gates, and launch in one ordered transaction.
+func (s *Service) retryFailedRun(
+	ctx context.Context,
+	id session.SessionID,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
 	if s.draining.Load() {
 		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
 	}
@@ -6204,7 +6357,7 @@ func (s *Service) RetryFailedRun(ctx context.Context, id session.SessionID) (*ag
 	if err != nil {
 		return nil, err
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	run, err := s.promoteRunAdmission(id, st, stopAdmission, func() *agent.Run {
 		return engine.RetryFailedStep(ctx, sess, env)
 	})
@@ -6315,9 +6468,21 @@ func (s *Service) startRunContent(ctx context.Context, id session.SessionID, tex
 	// purpose authorization, and terminal-state recovery. When enabled, the
 	// preflight above keeps foreign callers out of this owner-correlated lock; this
 	// reload prevents the preflight from becoming a durable grant.
-	unlock := s.runEntryMu.lock(id)
-	defer unlock()
-	return s.startRunContentLocked(ctx, id, text, parts, purpose, generation, canPresentAuthorization, serverOwnedPlanContinuation)
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		unlock := s.runEntryMu.lock(id)
+		defer unlock()
+		return s.startRunContentLocked(
+			ctx,
+			id,
+			text,
+			parts,
+			purpose,
+			generation,
+			canPresentAuthorization,
+			serverOwnedPlanContinuation,
+			nil,
+		)
+	})
 }
 
 // deregisterTerminalRunForEntry removes an old terminal run only after ruling
@@ -6359,7 +6524,17 @@ func (s *Service) deregisterTerminalRunForEntry(id session.SessionID, sess *sess
 // prevents a competing prompt from taking the continuation's place.
 //
 //nolint:gocyclo // Run-entry repair, lease, engine resolve, and launch share one ordered transaction.
-func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionID, text string, parts []session.Content, purpose runPurpose, generation runEntryGeneration, canPresentAuthorization, serverOwnedPlanContinuation bool) (*agent.Run, error) {
+func (s *Service) startRunContentLocked(
+	ctx context.Context,
+	id session.SessionID,
+	text string,
+	parts []session.Content,
+	purpose runPurpose,
+	generation runEntryGeneration,
+	canPresentAuthorization bool,
+	serverOwnedPlanContinuation bool,
+	admitAdopted func(*session.Session) error,
+) (*agent.Run, error) {
 	if err := s.validateRunEntryGeneration(id, generation); err != nil {
 		return nil, err
 	}
@@ -6427,6 +6602,11 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	ctx = admissionCtx
 	if sess, err = s.adoptLeasedSession(ctx, id, st, sess); err != nil {
 		return nil, err
+	}
+	if admitAdopted != nil {
+		if err := admitAdopted(sess); err != nil {
+			return nil, err
+		}
 	}
 	// Repeat the entry gates against the adopted aggregate before recovery can
 	// mutate or persist it.
@@ -6539,6 +6719,11 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 	// it. A retry or a resume mints nothing: it continues the stored run and owner.
 	runID := newRunID()
 	runOwner := newRunOwner(ctx, sess, purpose)
+	// Acquire first: an entry re-entered after ErrExecutorReplacing lists once.
+	env, err = s.acquireExecution(ctx, st, sess, runID, env)
+	if err != nil {
+		return nil, err
+	}
 	// A scheduled run lists its gateway tools as this run, before the model's
 	// first turn, and runs on the engine rebuilt over them.
 	if rebuilt, err := s.prepareScheduledRunCatalogue(ctx, sess, runID, runOwner); err != nil {
@@ -6547,14 +6732,10 @@ func (s *Service) startRunContentLocked(ctx context.Context, id session.SessionI
 		engine = rebuilt
 	}
 	sess.BeginRunFor(runID, runOwner)
-	env, err = s.acquireExecution(ctx, st, sess, runID, env)
-	if err != nil {
-		return nil, err
-	}
 	if !leaseHeld() {
 		return nil, fmt.Errorf("%w: %q", ErrSessionLeasedElsewhere, id)
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	run, err := s.promoteRunAdmission(id, st, stopAdmission, func() *agent.Run {
 		return engine.Run(ctx, sess, env, agent.RunRequest{Text: text, Parts: parts, RunID: runID, CanPresentAuthorization: canPresentAuthorization})
 	})
@@ -6753,8 +6934,28 @@ func (s *Service) validatePersistedRunAsk(sess *session.Session, expectedRunID s
 	return s.validatePersistedWorkspace(sess)
 }
 
+func (s *Service) resolvePersistedRunAsk(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	resolution agent.ApprovalResolution,
+	scoped bool,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (RunAskAcknowledgement, error) {
+		return s.resolvePersistedRunAskOnce(ctx, id, expectedRunID, resolution, scoped, generation)
+	})
+}
+
 //nolint:gocyclo // restart resolution keeps validation, admission, context transfer, and exact-once relay together.
-func (s *Service) resolvePersistedRunAsk(ctx context.Context, id session.SessionID, expectedRunID string, resolution agent.ApprovalResolution, scoped bool, generation runEntryGeneration) (RunAskAcknowledgement, error) {
+func (s *Service) resolvePersistedRunAskOnce(
+	ctx context.Context,
+	id session.SessionID,
+	expectedRunID string,
+	resolution agent.ApprovalResolution,
+	scoped bool,
+	generation runEntryGeneration,
+) (RunAskAcknowledgement, error) {
 	resumeUnlock := s.resumeMu.lock(id)
 	defer resumeUnlock()
 	entryUnlock := s.runEntryMu.lock(id)
@@ -6866,7 +7067,7 @@ func (s *Service) resolvePersistedRunAsk(ctx context.Context, id session.Session
 		st.persistMu.Unlock()
 	}
 	run, err := s.promoteDetachedRunAdmission(ctx, id, st, stopRun, func() *agent.Run {
-		return engine.ResumeApproval(rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, resolution.AskID, resolution.Verdict)
+		return engine.ResumeApproval(s.rootedRunContext(ownedLeaseCtx, sess, governanceRoot), sess, env, resolution.AskID, resolution.Verdict)
 	})
 	if err != nil {
 		if scoped {
@@ -7588,7 +7789,7 @@ func modeScopedEnvironment(env tool.Environment, mode session.PermissionMode) (t
 // zero-selector session through the factory when the shared engine booted
 // with an unresolved intent-driven default model, so the per-session build
 // resolves it at session-build time instead of freezing "".
-func (s *Service) sessionNeedsPerFactory(sel ProviderSelector, specs []mcp.ServerConfig, profile SessionProfile, workspace string) bool {
+func (s *Service) sessionNeedsPerFactory(sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string) bool {
 	return s.cfg.SessionContextEngine != nil || sel != (ProviderSelector{}) || len(specs) > 0 || profile == ProfileNoFS ||
 		s.cfg.DefaultModelPending || workspace != s.cfg.SharedEngineRoot
 }
@@ -8116,27 +8317,35 @@ func (s *Service) resolvedModelFor(sess *session.Session) ResolvedModel {
 	if sess == nil {
 		return s.cfg.DefaultResolvedModel
 	}
+	var rm ResolvedModel
 	s.mu.Lock()
 	se, ok := s.sessionEngines[sess.ID]
 	s.mu.Unlock()
 	// A cached engine built for another selector (a switch whose save failed, or
 	// another replica's switch) does not describe the stored session.
-	if ok && !engineSelectorStale(se, sess) {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
-	}
-	if sess.AgentDefinitionName != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
+	switch {
+	case ok && !engineSelectorStale(se, sess):
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: se.providerID, ModelID: se.modelID, ReasoningEffort: se.reasoningEffort, RequestedReasoningEffort: se.requestedReasoningEffort})
+	case sess.AgentDefinitionName != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID,
 			ReasoningEffort:          s.appliedReasoningEffort(sess.ProviderID, sess.ModelID, sess.ReasoningEffort),
 			RequestedReasoningEffort: sess.ReasoningEffort})
+	case s.cfg.ResolveSessionModel != nil:
+		rm = s.resolveModelWindow(s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode))
+	case sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "":
+		rm = s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
+	default:
+		rm = s.resolveModelWindow(s.cfg.DefaultResolvedModel)
 	}
-	if s.cfg.ResolveSessionModel != nil {
-		rm := s.cfg.ResolveSessionModel(ProviderSelector{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort}, sess.Mode)
-		return s.resolveModelWindow(rm)
+	// An agent-bound session's model and effort belong to its agent definition,
+	// not to an explicit per-session override, so the override fields stay empty.
+	if sess.AgentDefinitionName == "" {
+		sel := storedProviderSelector(sess)
+		rm.OverrideProviderID = sel.ProviderID
+		rm.OverrideModelID = sel.ModelID
+		rm.OverrideReasoningEffort = sel.ReasoningEffort
 	}
-	if sess.ProviderID != "" || sess.ModelID != "" || sess.ReasoningEffort != "" {
-		return s.resolveModelWindow(ResolvedModel{ProviderID: sess.ProviderID, ModelID: sess.ModelID, ReasoningEffort: sess.ReasoningEffort})
-	}
-	return s.resolveModelWindow(s.cfg.DefaultResolvedModel)
+	return rm
 }
 
 // appliedReasoningEffort is the effort a session that requests requested sends
@@ -8509,9 +8718,26 @@ func (s *Service) validateAwaitingResume(sess *session.Session, resolution agent
 // mirrors rehydrateSession's loser-teardown/MaxSessionEngines guard via
 // engineAndEnvironmentFor; the resumed run is registered into s.runs like any other so
 // a concurrent Cancel/Approve reaches it and FinishRun cleans it up.
-//
+func (s *Service) resumeFromAwaiting(
+	ctx context.Context,
+	id session.SessionID,
+	resolution agent.ApprovalResolution,
+	expectedRunID string,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
+	return reenterAfterExecutorReplacement(ctx, s, id, func() (*agent.Run, error) {
+		return s.resumeFromAwaitingOnce(ctx, id, resolution, expectedRunID, generation)
+	})
+}
+
 //nolint:gocyclo // Approval resume keeps generation, lock ordering, lease, and exact-once launch in one transaction.
-func (s *Service) resumeFromAwaiting(ctx context.Context, id session.SessionID, resolution agent.ApprovalResolution, expectedRunID string, generation runEntryGeneration) (*agent.Run, error) {
+func (s *Service) resumeFromAwaitingOnce(
+	ctx context.Context,
+	id session.SessionID,
+	resolution agent.ApprovalResolution,
+	expectedRunID string,
+	generation runEntryGeneration,
+) (*agent.Run, error) {
 	if s.draining.Load() {
 		return nil, fmt.Errorf("%w: %q", ErrUnavailable, id)
 	}
@@ -8602,7 +8828,7 @@ func (s *Service) resumeFromAwaiting(ctx context.Context, id session.SessionID, 
 	if err != nil {
 		return nil, err
 	}
-	ctx = rootedRunContext(ctx, sess, governanceRoot)
+	ctx = s.rootedRunContext(ctx, sess, governanceRoot)
 	st.persistMu.Lock()
 	accepted := resolution
 	st.acceptedApproval = &accepted
@@ -10858,14 +11084,39 @@ func newRunOwner(ctx context.Context, sess *session.Session, purpose runPurpose)
 	return session.PrincipalFromContext(ctx)
 }
 
+// RunContextInfo is what Config.RunContext receives for one run entry.
+type RunContextInfo struct {
+	// SessionID is the authoritative session of the entry. For a run entry the
+	// context handed to the hook already names it as the causal root.
+	SessionID session.SessionID
+	// GovernanceRoot is the session's private governance root; "" when it has none.
+	GovernanceRoot string
+}
+
+// decorateRunContext applies Config.RunContext to ctx. A nil hook, or a hook that
+// returns a nil context, leaves ctx undecorated.
+func (s *Service) decorateRunContext(ctx context.Context, id session.SessionID, governanceRoot string) context.Context {
+	if s.cfg.RunContext == nil {
+		return ctx
+	}
+	if decorated := s.cfg.RunContext(ctx, RunContextInfo{SessionID: id, GovernanceRoot: governanceRoot}); decorated != nil {
+		return decorated
+	}
+	return ctx
+}
+
 // rootedRunContext is the context every server run entry hands to the engine: the
 // authoritative session becomes the causal root (overwriting anything the caller's
-// ctx carried), memory writes bind to the session's governance root, and the
+// ctx carried), Config.RunContext decorates it (the host binds what it keys on the
+// session, for example memory writes to the governance root), and last the
 // session's current run, its ID and the owner recorded with it, becomes the main
-// agent's run, which gateway calls and helper delegations name. A session with no
-// run ID or no recorded run owner carries no run, so its gateway calls fail closed.
-func rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
-	ctx = memory.WithWorkspace(port.WithRootSessionID(ctx, sess.ID), governanceRoot)
+// agent's run, which gateway calls and helper delegations name. The causal root
+// and the run are set again after the hook, so a hook cannot replace either. A
+// session with no run ID or no recorded run owner carries no run, so its gateway
+// calls fail closed.
+func (s *Service) rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot string) context.Context {
+	ctx = s.decorateRunContext(port.WithRootSessionID(ctx, sess.ID), sess.ID, governanceRoot)
+	ctx = port.WithRootSessionID(ctx, sess.ID)
 	if owner, ok := identityBrokerOwner(sess.RunOwner()); ok && sess.RunID() != "" {
 		return agentcredential.WithRun(ctx, agentcredential.Run{ID: sess.RunID(), Owner: owner})
 	}
@@ -10882,7 +11133,7 @@ func rootedRunContext(ctx context.Context, sess *session.Session, governanceRoot
 
 // ListMcpResources returns the resource snapshots for server (empty = union of
 // all servers). Returns nil with no provider configured.
-func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcp.Resource, error) {
+func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcpapi.Resource, error) {
 	if s.cfg.MCPProvider == nil {
 		return nil, nil
 	}
@@ -10897,23 +11148,23 @@ func (s *Service) ListMcpResources(ctx context.Context, server string) ([]mcp.Re
 // and uri must be non-empty; a nil provider yields ErrNoMCPProvider; an unknown
 // server name yields ErrInvalidArgument; a read/transport fault on a known
 // server yields ErrInternal.
-func (s *Service) ReadMcpResource(ctx context.Context, server, uri string) (mcp.ResourceContents, error) {
+func (s *Service) ReadMcpResource(ctx context.Context, server, uri string) (mcpapi.ResourceContents, error) {
 	if server == "" || uri == "" {
-		return mcp.ResourceContents{}, fmt.Errorf("%w: server and uri are required", ErrInvalidArgument)
+		return mcpapi.ResourceContents{}, fmt.Errorf("%w: server and uri are required", ErrInvalidArgument)
 	}
 	if s.cfg.MCPProvider == nil {
-		return mcp.ResourceContents{}, ErrNoMCPProvider
+		return mcpapi.ResourceContents{}, ErrNoMCPProvider
 	}
 	c, err := s.cfg.MCPProvider.ReadResource(ctx, server, uri)
 	if err != nil {
-		return mcp.ResourceContents{}, classifyMCPError(err)
+		return mcpapi.ResourceContents{}, classifyMCPError(err)
 	}
 	return c, nil
 }
 
 // ListMcpPrompts returns the prompt snapshots for server (empty = union of all
 // servers). Returns nil with no provider configured.
-func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcp.Prompt, error) {
+func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcpapi.Prompt, error) {
 	if s.cfg.MCPProvider == nil {
 		return nil, nil
 	}
@@ -10928,29 +11179,29 @@ func (s *Service) ListMcpPrompts(ctx context.Context, server string) ([]mcp.Prom
 // name must be non-empty; a nil provider yields ErrNoMCPProvider; an unknown
 // server name yields ErrInvalidArgument; an unknown prompt, missing required
 // arg, or other expansion fault on a known server yields ErrInternal.
-func (s *Service) GetMcpPrompt(ctx context.Context, server, name string, args map[string]string) (mcp.PromptResult, error) {
+func (s *Service) GetMcpPrompt(ctx context.Context, server, name string, args map[string]string) (mcpapi.PromptResult, error) {
 	if server == "" || name == "" {
-		return mcp.PromptResult{}, fmt.Errorf("%w: server and name are required", ErrInvalidArgument)
+		return mcpapi.PromptResult{}, fmt.Errorf("%w: server and name are required", ErrInvalidArgument)
 	}
 	if s.cfg.MCPProvider == nil {
-		return mcp.PromptResult{}, ErrNoMCPProvider
+		return mcpapi.PromptResult{}, ErrNoMCPProvider
 	}
 	res, err := s.cfg.MCPProvider.GetPrompt(ctx, server, name, args)
 	if err != nil {
-		return mcp.PromptResult{}, classifyMCPError(err)
+		return mcpapi.PromptResult{}, classifyMCPError(err)
 	}
 	return res, nil
 }
 
 // classifyMCPError maps a provider error to the right service sentinel so the
 // network surfaces can distinguish a client mistake from a downstream fault. An
-// unknown-server name (mcp.ErrUnknownServer) is genuinely a client error →
+// unknown-server name (mcpapi.ErrUnknownServer) is genuinely a client error →
 // ErrInvalidArgument (InvalidArgument / HTTP 400). Anything else is a
 // transport/protocol fault on a connected server → ErrInternal (Internal /
 // HTTP 500). Empty-required-field validation is handled by the callers before
 // the provider is consulted and stays InvalidArgument.
 func classifyMCPError(err error) error {
-	if errors.Is(err, mcp.ErrUnknownServer) {
+	if errors.Is(err, mcpapi.ErrUnknownServer) {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	return fmt.Errorf("%w: %v", ErrInternal, err)

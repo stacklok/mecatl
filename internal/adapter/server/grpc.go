@@ -21,7 +21,7 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
 // HarnessServer implements the generated mecatlv1.HarnessServiceServer over the
@@ -147,20 +147,20 @@ func (h *HarnessServer) CreateSession(ctx context.Context, req *mecatlv1.CreateS
 }
 
 // clientMCPFromProto maps the wire McpServerSpec list onto the transport-neutral
-// mcp.ClientServer shape the shared classifier consumes. It is a pure field
+// mcpapi.ClientServer shape the shared classifier consumes. It is a pure field
 // mapping and makes NO decisions: no defaulting, no normalisation, no
-// classification — those all belong to mcp.PartitionClientServers, which the ACP
+// classification — those all belong to the host's client MCP classifier, which the ACP
 // surface reaches through its own equivalent mapping.
 //
 // GetHeaders() is passed through as-is; header VALUES are secret-shaped and are
 // never logged, echoed, or included in an error from here on.
-func clientMCPFromProto(in []*mecatlv1.McpServerSpec) []mcp.ClientServer {
+func clientMCPFromProto(in []*mecatlv1.McpServerSpec) []mcpapi.ClientServer {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]mcp.ClientServer, 0, len(in))
+	out := make([]mcpapi.ClientServer, 0, len(in))
 	for _, m := range in {
-		out = append(out, mcp.ClientServer{
+		out = append(out, mcpapi.ClientServer{
 			Name:    m.GetName(),
 			Command: m.GetCommand(),
 			URL:     m.GetUrl(),
@@ -451,7 +451,8 @@ func (h *HarnessServer) RenameSession(ctx context.Context, req *mecatlv1.RenameS
 	return &mecatlv1.RenameSessionResponse{Session: proto}, nil
 }
 
-// DeleteSession physically removes an idle main session and store-managed sidecars.
+// DeleteSession physically removes an idle main session, its store-managed
+// sidecars, and its events.
 func (h *HarnessServer) DeleteSession(ctx context.Context, req *mecatlv1.DeleteSessionRequest) (*mecatlv1.DeleteSessionResponse, error) {
 	if err := validateGRPCSessionAffinity(ctx, req.GetSessionId()); err != nil {
 		return nil, err
@@ -510,6 +511,7 @@ func (h *HarnessServer) ForkSession(ctx context.Context, req *mecatlv1.ForkSessi
 	id, err := h.svc.ForkSessionSuccessor(ctx, ForkSuccessorRequest{
 		Source: session.SessionID(req.GetSourceSessionId()), Placement: SuccessorPlacement{Selector: req.GetWorktreeSelector(), SelectorPresent: req.WorktreeSelector != nil},
 		Title: req.GetTitle(), ProviderID: req.GetProviderId(), ModelID: req.GetModelId(), ReasoningEffort: req.GetReasoningEffort(),
+		ResetModel: req.GetResetModel(), ResetReasoningEffort: req.GetResetReasoningEffort(),
 	})
 	if err != nil {
 		return nil, toStatus(err)

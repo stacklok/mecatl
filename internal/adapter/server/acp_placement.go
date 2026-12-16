@@ -7,7 +7,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 // ACPEnvironmentOverlay decorates an already-authorized placement environment
@@ -18,7 +17,7 @@ type ACPEnvironmentOverlay func(session.SessionID, tool.Environment) (tool.Envir
 // CreateACPSession binds the composition-configured default placement before it
 // consults the ACP cwd assertion. cwd can only confirm that trusted binding; it
 // is never used to construct or select an environment.
-func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session.PermissionMode, limits session.Limits, specs []mcp.ServerConfig, overlay ACPEnvironmentOverlay) (*session.Session, error) {
+func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session.PermissionMode, limits session.Limits, specs []MCPServerSpec, overlay ACPEnvironmentOverlay) (*session.Session, error) {
 	binding, err := s.BindPlacement(ctx, DefaultPlacement(), PlacementOperationCreate)
 	if err != nil {
 		return nil, err
@@ -51,7 +50,7 @@ func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session
 // LoadACPSession owner-authorizes the snapshot, reattaches its exact persisted
 // EnvironmentRef, and only then checks cwd. It never binds a current default or
 // constructs an environment from cwd.
-func (s *Service) LoadACPSession(ctx context.Context, id session.SessionID, cwd string, specs []mcp.ServerConfig, overlay ACPEnvironmentOverlay) (*session.Session, error) {
+func (s *Service) LoadACPSession(ctx context.Context, id session.SessionID, cwd string, specs []MCPServerSpec, overlay ACPEnvironmentOverlay) (*session.Session, error) {
 	persisted, err := s.cfg.Store.Load(ctx, id)
 	if err != nil || persisted == nil || persisted.ID != id || s.authorizeSession(ctx, persisted) != nil {
 		return nil, fmt.Errorf("%w: %q", ErrNotFound, id)

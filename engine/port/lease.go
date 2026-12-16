@@ -99,5 +99,13 @@ type SessionLease interface {
 	// an unheld/unknown lease, or one whose owner/token no longer match, is
 	// success and a no-op — Release only ever drops the caller's OWN hold). A
 	// non-nil error is an infrastructure failure, never "not held".
+	//
+	// A Release MAY keep a tombstone for the id, and deleting a session does not
+	// remove it: the server never deletes a lease record. Whatever it keeps, a
+	// later Acquire for the same id, by any owner including the one that
+	// released, MUST return a STRICTLY GREATER Token than every earlier grant
+	// for that id. A session id can be reused after a delete (a caller of the
+	// server may choose the id), and a store that compares tokens would be
+	// fooled by a counter that restarted.
 	Release(ctx context.Context, l Lease) error
 }

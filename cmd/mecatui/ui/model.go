@@ -102,6 +102,16 @@ type SessionCreator interface {
 	// and model ALWAYS inherit). The caller owns closing the source session and the
 	// GetSession refetch for the fork's resolved-model echo.
 	ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error)
+	// ForkSessionResetEffort forks srcID like ForkSession but clears the source's
+	// reasoning-effort override instead of inheriting it, so the successor runs the
+	// server/alias default. A server without session_model_reset treats an empty
+	// ForkSession effort as inherit, so callers gate this on that capability.
+	ForkSessionResetEffort(ctx context.Context, srcID string) (string, error)
+	// ResetModelWithCarryover forks sourceSessionID like CreateSessionWithCarryover
+	// but resets the inherited provider/model override to the server default
+	// (and, when resetEffort is set, clears the reasoning-effort override too;
+	// otherwise reasoningEffort is the explicit effort to keep, empty inheriting).
+	ResetModelWithCarryover(ctx context.Context, sourceSessionID, reasoningEffort string, resetEffort bool) (string, client.Capabilities, client.ResolvedModel, error)
 }
 
 // SelectionStore persists + loads the client-side model selection (last-used). It
@@ -587,6 +597,12 @@ type Model struct {
 	// freshSessionBinding is true only for a session created by this UI's initial
 	// create flow or /clear successor, never for adopted, resumed, or handoff bindings.
 	freshSessionBinding bool
+	// sessionSelectionAdopted is true while the bound session was resumed or
+	// continued from a stored session rather than created or switched by this
+	// client run. While true, m.createModelSelection reflects the workspace's
+	// saved preference rather than the resumed session's own overrides, so
+	// /effort and /models never project stale workspace overrides onto it.
+	sessionSelectionAdopted bool
 	// Cleanup job handles outlive the Sessions overlay. Reopening uses them only
 	// to refetch server-owned durable progress; the UI owns no job state.
 	maintenanceCleanupJobID string
@@ -726,6 +742,15 @@ type Model struct {
 	resolvedEpoch uint64
 	// createModelSelection is the client selection for future CreateSession calls. Zero uses the server default.
 	createModelSelection client.ModelSelection
+	// liveSessionKeepsClearedPick is true when reconcileSelection cleared
+	// createModelSelection while a session was bound: that session was created with
+	// the cleared pick and still runs it, as does any /clear successor (the server
+	// carries the model over). It is also set when an effort-only switch drops
+	// sessionSelectionAdopted on a resumed session, whose own model the empty pick
+	// does not name. A zero createModelSelection then does not mean the bound
+	// session runs the server default. Cleared when a session is (re)started with
+	// an explicit selector.
+	liveSessionKeepsClearedPick bool
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
 	// providerRoute is the DOWNSTREAM provider the serving provider routed the LATEST
@@ -1157,7 +1182,10 @@ func New(deps Deps) Model {
 		// surfaces a loud warning (connectFallbackMsg) — connect still completes.
 		createModelSelection: deps.InitialModel,
 		activeMode:           initialActiveMode(deps),
-		modelCatalog:         modelCatalog{active: deps.InitialModel, globalDefault: deps.GlobalDefault},
+		modelCatalog: modelCatalog{
+			active: deps.InitialModel, globalDefault: deps.GlobalDefault,
+			workspaceDefault: deps.WorkspaceDefault, workspaceDefaultSet: deps.WorkspaceDefaultSet,
+		},
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.
 		pendingInitialPrompt: deps.InitialPrompt,
@@ -1212,6 +1240,7 @@ func New(deps Deps) Model {
 		}
 		m.conv = conversationFromTranscript(resume.Transcript.Messages)
 		m.startupAdopted = true
+		m.sessionSelectionAdopted = true
 		m.restartedThisRun = true
 		m.statusMsg = "continuing chat " + terminaltext.Sanitize(resume.Row.Title) + " — type to add a turn"
 		if resume.Pending != nil {

@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 // TestUpdateScheduleOverGRPCHonoursExpectedVersion: every read reports the

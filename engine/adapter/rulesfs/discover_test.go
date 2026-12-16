@@ -271,3 +271,73 @@ func TestGoccyYAMLMigration_Scenario3_RuleFrontmatterCompatibility(t *testing.T)
 		t.Fatalf("malformed frontmatter reason = %q, want safe location without YAML source", reason)
 	}
 }
+
+// TestDirSourceSymlinks covers symlinked rule files, a symlinked container dir,
+// a *.md symlink to a directory (silently skipped, like a real directory), and
+// a dangling *.md symlink (still a fatal cannot-read).
+func TestDirSourceSymlinks(t *testing.T) {
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatalf("symlink %s: %v", name, err)
+		}
+	}
+	names := func(ds []Discovered) string {
+		var n []string
+		for _, d := range ds {
+			n = append(n, d.Rule.Name)
+		}
+		return strings.Join(n, ",")
+	}
+
+	t.Run("symlinked file", func(t *testing.T) {
+		ext, dir := t.TempDir(), t.TempDir()
+		target := writeRule(t, ext, "real.md", "body")
+		link(t, target, filepath.Join(dir, "linked.md"))
+
+		got, skips, err := DirSource{Dir: dir}.Rules(t.Context())
+		if err != nil || len(skips) != 0 || names(got) != "linked" {
+			t.Fatalf("rules=%q skips=%+v err=%v", names(got), skips, err)
+		}
+	})
+
+	t.Run("symlinked container dir", func(t *testing.T) {
+		ext, parent := t.TempDir(), t.TempDir()
+		realDir := filepath.Join(ext, "rules")
+		writeRule(t, realDir, "phys.md", "body")
+		target := writeRule(t, ext, "other.md", "body")
+		link(t, target, filepath.Join(realDir, "viasym.md"))
+		dir := filepath.Join(parent, "rules")
+		link(t, realDir, dir)
+
+		got, skips, err := DirSource{Dir: dir}.Rules(t.Context())
+		if err != nil || len(skips) != 0 || names(got) != "phys,viasym" {
+			t.Fatalf("rules=%q skips=%+v err=%v", names(got), skips, err)
+		}
+	})
+
+	t.Run("symlink to directory skipped", func(t *testing.T) {
+		ext, dir := t.TempDir(), t.TempDir()
+		writeRule(t, dir, "ok.md", "body")
+		link(t, ext, filepath.Join(dir, "subdir.md"))
+
+		got, skips, err := DirSource{Dir: dir}.Rules(t.Context())
+		if err != nil || len(skips) != 0 || names(got) != "ok" {
+			t.Fatalf("rules=%q skips=%+v err=%v", names(got), skips, err)
+		}
+	})
+
+	t.Run("dangling symlink is fatal cannot-read", func(t *testing.T) {
+		dir := t.TempDir()
+		writeRule(t, dir, "ok.md", "body")
+		link(t, filepath.Join(dir, "does-not-exist"), filepath.Join(dir, "dangling.md"))
+
+		got, skips, err := DirSource{Dir: dir}.Rules(t.Context())
+		if err != nil || names(got) != "ok" {
+			t.Fatalf("rules=%q err=%v", names(got), err)
+		}
+		if len(skips) != 1 || !skips[0].Fatal || !strings.Contains(skips[0].Reason, "cannot read") {
+			t.Fatalf("want one fatal cannot-read skip, got %+v", skips)
+		}
+	})
+}

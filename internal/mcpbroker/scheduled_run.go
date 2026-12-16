@@ -6,8 +6,8 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
 	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // ScheduledRunAttachment is the part of an attachment that installs a

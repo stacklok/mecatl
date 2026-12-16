@@ -26,7 +26,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -117,7 +116,7 @@ func selectedTemplateService(t *testing.T, provider *Provider, store *ambiguousS
 	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "offline"})
 	cfg := server.Config{Engine: engine, Store: store, PlacementProvider: provider, ReferenceIntents: provider, PlacementScope: "test", OwnershipEnforced: true,
 		ExecutionTemplateAllowed: func(*session.Principal, string, string) bool { return true },
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: engine}, nil
 		},
 	}

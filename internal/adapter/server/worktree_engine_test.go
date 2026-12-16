@@ -11,7 +11,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -82,7 +81,7 @@ func TestInvariant_alternate_placement_rehydrates_root_scoped_engine(t *testing.
 		t.Fatal(err)
 	}
 	var factoryRoot string
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, root string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, root string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		factoryRoot = root
 		return server.SessionEngineResult{Engine: agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("reattached")), Catalog: tool.NewCatalog()})}, nil
 	}

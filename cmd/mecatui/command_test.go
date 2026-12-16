@@ -130,6 +130,15 @@ func (*sessionsLaunchCreator) ForkSession(context.Context, string, string) (stri
 	return "", nil
 }
 
+func (*sessionsLaunchCreator) ForkSessionResetEffort(context.Context, string) (string, error) {
+	return "", nil
+}
+
+func (f *sessionsLaunchCreator) ResetModelWithCarryover(context.Context, string, string, bool) (string, client.Capabilities, client.ResolvedModel, error) {
+	f.createCalls++
+	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("ResetModelWithCarryover must not be called")
+}
+
 func (f *sessionsLaunchCreator) ListSessions(context.Context) ([]client.SessionListItem, error) {
 	return f.rows, nil
 }
@@ -605,7 +614,7 @@ func TestRejectEmbeddedOnlyFlagsInConnect(t *testing.T) {
 		"openai-base-url", "openrouter-base-url", "anthropic-base-url", "opencode-base-url", "api-key-file",
 		"toolhive-llm", "toolhive-llm-base-url",
 		"model", "default-provider", "default-model", "subagent-model",
-		"model-alias", "model-alias-provider", "model-slot", "subagent-model-router",
+		"model-alias", "model-alias-provider", "model-alias-effort", "model-slot", "subagent-model-router",
 		"llm-per-attempt-timeout", "llm-stream-idle-timeout",
 		"no-prompt-cache", "anthropic-cache-ttl",
 		"memory-dir", "no-memory", "store-dir", "no-store",
@@ -698,7 +707,7 @@ func flagValueForTest(name string) string {
 	case "openai-base-url", "openrouter-base-url", "anthropic-base-url",
 		"opencode-base-url", "toolhive-llm-base-url":
 		return "http://x"
-	case "model-alias", "model-alias-provider", "model-slot", "keymap":
+	case "model-alias", "model-alias-provider", "model-alias-effort", "model-slot", "keymap":
 		return "k=v"
 	case "llm-per-attempt-timeout", "llm-stream-idle-timeout":
 		return "30s"

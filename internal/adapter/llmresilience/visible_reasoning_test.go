@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openai/openai-go/v4/option"
+
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -45,7 +47,7 @@ func TestVisibleReasoning_Scenario3_SummaryEventsStayDisplayOnly(t *testing.T) {
 					"event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"status\":\"completed\"}}\n\n")
 			}))
 			defer srv.Close()
-			provider := openaiadapter.New(openaiadapter.WithAPIKey("test-key"), openaiadapter.WithBaseURL(srv.URL+"/v1"))
+			provider := openaiadapter.New(openaiadapter.WithAPIKey("test-key"), openaiadapter.WithBaseURL(srv.URL+"/v1"), openaiadapter.WithRequestOption(option.WithUnsafeAllowHTTP()))
 			eng := agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Model: "gpt-test"})
 			sess := session.New("summary-replay", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "v1"}, session.Limits{}, time.Unix(0, 0))
 			environment := tool.MustEnvironment(sess.EnvironmentRef, memfs.NewWorkspace("/ws"), memledger.New(), nil)
@@ -165,7 +167,7 @@ func TestUnsupportedSummaryHTTP400CannotExecuteTool(t *testing.T) {
 			counter := &rejectedSummaryTool{}
 			catalog := tool.NewCatalog()
 			catalog.MustRegister(counter)
-			provider := Wrap(openaiadapter.New(openaiadapter.WithAPIKey("test-key"), openaiadapter.WithBaseURL(srv.URL+"/v1")), Config{MaxAttempts: 3})
+			provider := Wrap(openaiadapter.New(openaiadapter.WithAPIKey("test-key"), openaiadapter.WithBaseURL(srv.URL+"/v1"), openaiadapter.WithRequestOption(option.WithUnsafeAllowHTTP())), Config{MaxAttempts: 3})
 			eng := agent.NewEngine(agent.Deps{LLM: provider, Catalog: catalog, Model: "gpt-test"})
 			sess := session.New("rejected-summary", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "v1"}, session.Limits{}, time.Unix(0, 0))
 			env := tool.MustEnvironment(sess.EnvironmentRef, memfs.NewWorkspace("/ws"), memledger.New(), nil)
@@ -197,7 +199,7 @@ func TestVisibleReasoning_Scenario3_NonResponsesAdaptersOmitReasoningFields(t *t
 			return anthropic.New(anthropic.WithAPIKey("test-key"), anthropic.WithBaseURL(url))
 		}},
 		{"chat", func(url string) port.LLMProvider {
-			return openaichat.New(openaichat.WithAPIKey("test-key"), openaichat.WithBaseURL(url))
+			return openaichat.New(openaichat.WithAPIKey("test-key"), openaichat.WithBaseURL(url), openaichat.WithRequestOption(option.WithUnsafeAllowHTTP()))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

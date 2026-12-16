@@ -18,74 +18,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
-// newMCPService builds a server.Service with a configurable SessionEngine factory,
-// a shared engine that streams sharedReply, and the in-memory store/workspace.
-func newMCPService(t *testing.T, sharedReply string, factory server.SessionEngineFactory) *server.Service {
-	t.Helper()
-	svc, _ := newMCPServiceStore(t, sharedReply, factory)
-	return svc
-}
-
-// newMCPServiceStore is newMCPService that also returns the backing store, so a test
-// can pre-persist a session (e.g. a completed one) for the LoadSessionWithMCP path.
-func newMCPServiceStore(t *testing.T, sharedReply string, factory server.SessionEngineFactory) (*server.Service, *memstore.Store) {
-	t.Helper()
-	shared := agent.NewEngine(agent.Deps{
-		LLM:     mockllm.New(mockllm.TextTurn(sharedReply)),
-		Catalog: tool.NewCatalog(),
-		Policy:  permpolicy.NewPolicy(nil, nil),
-		Model:   "test-model",
-	})
-	store := memstore.New()
-	svc, err := newPlacementTestService(server.Config{
-		Engine: shared,
-		Store:  store,
-
-		DefaultLimits: session.Limits{MaxTurns: 10, MaxToolCalls: 20},
-		Now:           func() time.Time { return time.Unix(0, 0) },
-		SessionEngine: factory,
-	})
-	if err != nil {
-		t.Fatalf("new service: %v", err)
-	}
-	return svc, store
-}
-
-// persistCompleted creates a session via the store, drives it to a completed
-// terminal state, and re-persists it — so LoadSession*/LoadSessionWithMCP exercise
-// the reopen-if-completed path. It returns the session id.
-func persistCompleted(t *testing.T, store *memstore.Store) session.SessionID {
-	t.Helper()
-	sess := session.New("sess-1", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{MaxTurns: 3}, time.Unix(0, 0))
-	if err := sess.BeginTurn(); err != nil {
-		t.Fatalf("BeginTurn: %v", err)
-	}
-	if err := sess.Complete(); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
-	if err := store.Save(context.Background(), sess); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	return sess.ID
-}
-
-// finalText drains a run and returns the terminal result text.
-func finalText(t *testing.T, run *agent.Run) string {
-	t.Helper()
-	var text string
-	for ev := range run.Events() {
-		if ev.Type == session.EvResult && ev.Result != nil {
-			text = ev.Result.Text
-		}
-	}
-	return text
-}
-
 // TestCreateSessionWithMCPEmptySpecsSharedEngine asserts that with no MCP specs the
 // session uses the SHARED engine and the per-session factory is NOT called.
 func TestCreateSessionWithMCPEmptySpecsSharedEngine(t *testing.T) {
 	var called atomic.Int32
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		called.Add(1)
 		return server.SessionEngineResult{Close: func() error { return nil }}, nil
 	}
@@ -114,7 +51,7 @@ func TestCreateSessionWithMCPEmptySpecsSharedEngine(t *testing.T) {
 func TestCreateSessionWithMCPNilFactory(t *testing.T) {
 	svc := newMCPService(t, "shared", nil) // no SessionEngine
 	_, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 		t.Fatalf("want ErrInvalidArgument for specs without a factory, got %v", err)
 	}
@@ -130,8 +67,8 @@ func TestStartRunRoutesToPerSessionEngine(t *testing.T) {
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "test-model",
 	})
-	factory := func(_ context.Context, _ server.ProviderSelector, specs []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
-		if len(specs) != 1 || specs[0].URL != "https://example.test/mcp" {
+	factory := func(_ context.Context, _ server.ProviderSelector, specs []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		if len(specs) != 1 || mcpConfig(specs[0]).URL != "https://example.test/mcp" {
 			t.Errorf("factory specs = %+v", specs)
 		}
 		return server.SessionEngineResult{Engine: perSession, Close: func() error { closed.Add(1); return nil }}, nil
@@ -139,7 +76,7 @@ func TestStartRunRoutesToPerSessionEngine(t *testing.T) {
 	svc := newMCPService(t, "shared reply", factory)
 
 	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("CreateSessionWithMCP: %v", err)
 	}
@@ -188,7 +125,7 @@ func TestEndSessionEvictsLearnedAndTearsDown(t *testing.T) {
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "test-model",
 	})
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{Engine: perSession, Close: func() error { closed.Add(1); return nil }}, nil
 	}
 	shared := agent.NewEngine(agent.Deps{
@@ -213,7 +150,7 @@ func TestEndSessionEvictsLearnedAndTearsDown(t *testing.T) {
 	}
 
 	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("CreateSessionWithMCP: %v", err)
 	}
@@ -242,7 +179,7 @@ func TestEndSessionEvictsLearnedAndTearsDown(t *testing.T) {
 // registered per-session engine.
 func TestServiceCloseTearsDownSessionEngines(t *testing.T) {
 	var closed atomic.Int32
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("x")),
 			Catalog: tool.NewCatalog(),
@@ -253,11 +190,11 @@ func TestServiceCloseTearsDownSessionEngines(t *testing.T) {
 	}
 	svc := newMCPService(t, "shared", factory)
 	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]mcp.ServerConfig{{Name: "a", URL: "https://a.test/mcp"}}); err != nil {
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "a", URL: "https://a.test/mcp"}}); err != nil {
 		t.Fatalf("create a: %v", err)
 	}
 	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]mcp.ServerConfig{{Name: "b", URL: "https://b.test/mcp"}}); err != nil {
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "b", URL: "https://b.test/mcp"}}); err != nil {
 		t.Fatalf("create b: %v", err)
 	}
 	svc.Close()
@@ -274,7 +211,7 @@ func TestServiceCloseTearsDownSessionEngines(t *testing.T) {
 // StartRun uses the SHARED engine.
 func TestLoadSessionWithMCPEmptySpecsSharedEngine(t *testing.T) {
 	var called atomic.Int32
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		called.Add(1)
 		return server.SessionEngineResult{Close: func() error { return nil }}, nil
 	}
@@ -308,7 +245,7 @@ func TestLoadSessionWithMCPNilFactory(t *testing.T) {
 	svc, store := newMCPServiceStore(t, "shared", nil) // no SessionEngine
 	id := persistCompleted(t, store)
 	_, err := svc.LoadSessionWithMCP(context.Background(), id,
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 		t.Fatalf("want ErrInvalidArgument for specs without a factory, got %v", err)
 	}
@@ -325,8 +262,8 @@ func TestLoadSessionWithMCPRoutesToPerSessionEngine(t *testing.T) {
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "test-model",
 	})
-	factory := func(_ context.Context, _ server.ProviderSelector, specs []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
-		if len(specs) != 1 || specs[0].URL != "https://example.test/mcp" {
+	factory := func(_ context.Context, _ server.ProviderSelector, specs []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		if len(specs) != 1 || mcpConfig(specs[0]).URL != "https://example.test/mcp" {
 			t.Errorf("factory specs = %+v", specs)
 		}
 		return server.SessionEngineResult{Engine: perSession, Close: func() error { closed.Add(1); return nil }}, nil
@@ -335,7 +272,7 @@ func TestLoadSessionWithMCPRoutesToPerSessionEngine(t *testing.T) {
 	id := persistCompleted(t, store)
 
 	sess, err := svc.LoadSessionWithMCP(context.Background(), id,
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("LoadSessionWithMCP: %v", err)
 	}
@@ -363,13 +300,13 @@ func TestLoadSessionWithMCPRoutesToPerSessionEngine(t *testing.T) {
 // connect, so an unknown id never wastes a connect).
 func TestLoadSessionWithMCPUnknownIDNotFound(t *testing.T) {
 	var called atomic.Int32
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		called.Add(1)
 		return server.SessionEngineResult{Close: func() error { return nil }}, nil
 	}
 	svc := newMCPService(t, "shared", factory)
 	_, err := svc.LoadSessionWithMCP(context.Background(), "never-created",
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
 	if !errors.Is(err, server.ErrNotFound) {
 		t.Fatalf("LoadSessionWithMCP unknown id = %v, want ErrNotFound", err)
 	}
@@ -385,7 +322,7 @@ func TestLoadSessionWithMCPUnknownIDNotFound(t *testing.T) {
 func TestLoadSessionWithMCPReloadReplacesAndClosesPrior(t *testing.T) {
 	var firstClosed, secondClosed atomic.Int32
 	var n atomic.Int32
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("x")),
 			Catalog: tool.NewCatalog(),
@@ -402,7 +339,7 @@ func TestLoadSessionWithMCPReloadReplacesAndClosesPrior(t *testing.T) {
 	svc, store := newMCPServiceStore(t, "shared", factory)
 	id := persistCompleted(t, store)
 
-	specs := []mcp.ServerConfig{{Name: "docs", URL: "https://example.test/mcp"}}
+	specs := []server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}}
 	if _, err := svc.LoadSessionWithMCP(context.Background(), id, specs); err != nil {
 		t.Fatalf("first LoadSessionWithMCP: %v", err)
 	}

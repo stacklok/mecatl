@@ -11,7 +11,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -67,7 +66,7 @@ func TestAgentRootPublicationBindingLifecycle(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer cleanup()
-				factory := func(ctx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, workspace string, mode session.PermissionMode, tools []tool.Tool, toolKeys []string, forkSource session.SessionID) (server.SessionEngineResult, error) {
+				factory := func(ctx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, workspace string, mode session.PermissionMode, tools []tool.Tool, toolKeys []string, forkSource session.SessionID) (server.SessionEngineResult, error) {
 					res, err := assets.sessionContextFactory(ctx, id, owner, acquire, sel, specs, profile, workspace, mode, tools, toolKeys, forkSource)
 					if err == nil && fail && failure == "configuration" {
 						res.BuiltForMode = session.ModeAccept

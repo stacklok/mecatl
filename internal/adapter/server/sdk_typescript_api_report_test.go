@@ -4,18 +4,13 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func typescriptAPIReportDeclarations(t *testing.T) []map[string]struct{} {
 	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate TypeScript API reports")
-	}
-	root := filepath.Join(filepath.Dir(filename), "..", "..", "..", "sdk", "typescript", "etc")
+	root := filepath.Join(repoRoot(t), "sdk", "typescript", "etc")
 	var reports []map[string]struct{}
 	for _, name := range []string{"mecatl-sdk.api.md", "mecatl-sdk-node.api.md"} {
 		file, err := os.Open(filepath.Join(root, name))

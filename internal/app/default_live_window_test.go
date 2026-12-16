@@ -13,7 +13,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -21,7 +20,7 @@ import (
 // *calls on each invocation — the does-it-rehydrate probe (mirrors
 // rehydrate_selector_test.go's recording factory).
 func countingSessionEngineFactory(inner server.SessionEngineFactory, calls *int) server.SessionEngineFactory {
-	return func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, ws string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, ws string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		*calls++
 		return inner(ctx, sel, specs, profile, ws, mode)
 	}

@@ -1,0 +1,46 @@
+# Packages of the root module that the tests of internal/adapter/server reach
+# (`go list -test -deps`, internal and external test packages), outside the server
+# itself and internal/adapter/server/servertest. Checked by TestServerTestImportClosure
+# in server_test_closure_test.go (#3195). The list only shrinks: each PR that moves a
+# test file out of the server's directory, or swaps what it imports, deletes the lines
+# that became stale (go test ./internal/apicheck -run TestServerTestImportClosure
+# -update does it). At the end of #3195 the file holds no package line.
+#
+# Reached by the non-test build as well (also listed in server_closure.txt):
+repo     internal/adapter/childstore
+repo     internal/adapter/resourceurl
+repo     internal/agentcredential
+repo     internal/creatediag
+repo     internal/mcpapi
+repo     internal/mcpbroker
+repo     internal/sessionretention
+repo     internal/syscaller
+#
+# Reached by the tests only:
+repo     cmd/mecatui/client
+repo     internal/adapter/apiaudit
+repo     internal/adapter/credentialstore
+repo     internal/adapter/gitenv
+repo     internal/adapter/llmendpoint
+repo     internal/adapter/mcp
+repo     internal/adapter/mcp/jq
+repo     internal/adapter/mcpauthority
+repo     internal/adapter/mcpbroker
+repo     internal/adapter/mcpbroker/credentialenvelope
+repo     internal/adapter/mcpbroker/internal/testseam
+repo     internal/adapter/mcpbroker/sealedauthstorage
+repo     internal/adapter/mcpsecretfile
+repo     internal/adapter/memory
+repo     internal/adapter/microvm
+repo     internal/adapter/permconfig
+repo     internal/adapter/privatefile
+repo     internal/adapter/procgroup
+repo     internal/adapter/remoteenv
+repo     internal/adapter/scheduler
+repo     internal/adapter/sessiondebug
+repo     internal/adapter/skills
+repo     internal/adapter/telemetry
+repo     internal/adapter/toolkit
+repo     internal/adapter/xdgconfig
+repo     internal/adapter/yamldiag
+repo     mcp/oauthlogin

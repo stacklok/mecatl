@@ -5,8 +5,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker"
 )
 
 const internalBearer = "as1-internal-bearer-c41d"
@@ -36,30 +35,30 @@ func TestRequestAccessTokenEndsWithTheRequest(t *testing.T) {
 // after a request neither holds the request's access token nor records its
 // ownership checks against the request's audit record.
 func TestServerOwnedContextsHaveNoAccessToken(t *testing.T) {
-	ctx, done := withRequestAccessToken(apiaudit.WithRequest(t.Context(), "req-1"), internalToken)
+	ctx, done := withRequestAccessToken(WithAuditRequest(t.Context(), "req-1"), internalToken)
 	defer done()
 
 	if plain := t.Context(); detachFromRequest(plain) != plain {
 		t.Fatal("stripping a context with no token changed it")
 	}
-	if d := detachFromRequest(ctx); !accessTokenFromRequest(d).IsZero() || apiaudit.RequestRecord(d) != "" {
+	if d := detachFromRequest(ctx); !accessTokenFromRequest(d).IsZero() || AuditRequestID(d) != "" {
 		t.Fatal("detachFromRequest kept the token or the request's audit record")
 	}
 
 	detached, cancel := (&Service{}).detachedControlContext(ctx)
 	defer cancel()
-	if !accessTokenFromRequest(detached).IsZero() || apiaudit.RequestRecord(detached) != "" {
+	if !accessTokenFromRequest(detached).IsZero() || AuditRequestID(detached) != "" {
 		t.Fatal("detachedControlContext kept the request's token or audit record")
 	}
 
 	st := &runState{}
 	st.recordExactApprovalContext(ctx, "ask-1")
-	if approval := st.exactApprovalContexts["ask-1"]; !accessTokenFromRequest(approval).IsZero() || apiaudit.RequestRecord(approval) != "" {
+	if approval := st.exactApprovalContexts["ask-1"]; !accessTokenFromRequest(approval).IsZero() || AuditRequestID(approval) != "" {
 		t.Fatal("recordExactApprovalContext kept the request's token or audit record")
 	}
 
 	// The request itself still has its token.
-	if accessTokenFromRequest(ctx).Value() != internalBearer || apiaudit.RequestRecord(ctx) != "req-1" {
+	if accessTokenFromRequest(ctx).Value() != internalBearer || AuditRequestID(ctx) != "req-1" {
 		t.Fatal("stripping a derived context removed the request's token or audit record")
 	}
 }

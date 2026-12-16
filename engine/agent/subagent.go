@@ -1680,6 +1680,14 @@ func (t *SubagentTool) resolveExplicitSelector(callID session.ToolCallID, args *
 	return &resolved, session.ToolResult{}, true
 }
 
+// explicitEffort returns the alias-pinned effort of a resolved call-level selector.
+func explicitEffort(explicit *ResolvedModelSelector) string {
+	if explicit == nil {
+		return ""
+	}
+	return strings.TrimSpace(explicit.Target.ReasoningEffort)
+}
+
 func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagentArgs, writable bool, routedModel string, routedTarget ModelTarget, explicit *ResolvedModelSelector) (engine *Engine, limits session.Limits, errResult session.ToolResult, routed, ok bool) {
 	wantAgent := strings.TrimSpace(args.Agent)
 	wantModel := strings.TrimSpace(args.Model)
@@ -1699,7 +1707,7 @@ func (t *SubagentTool) selectChildEngine(callID session.ToolCallID, args subagen
 		if _, found := t.agentEngines[wantAgent]; !found {
 			return nil, session.Limits{}, session.NewToolError(callID, "Subagent: "+t.unknownAgentHint(wantAgent)), false, false
 		}
-		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel})
+		eng, found := t.agentModelFactory(wantAgent, ModelTarget{Model: wantModel, ReasoningEffort: explicitEffort(explicit)})
 		if !found || eng == nil {
 			return nil, session.Limits{}, session.NewToolError(callID,
 				fmt.Sprintf("Subagent: unknown or unroutable model %q for agent %q; omit `model` to run the specialist on its own model", wantModel, wantAgent)), false, false
@@ -2200,7 +2208,7 @@ func (t *SubagentTool) maybeRouteModelTarget(ctx context.Context, args subagentA
 	}
 	routed := caps.routeConfigured(ctx, args.Prompt)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }
@@ -2465,7 +2473,7 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			if writable {
 				factory = t.writableEngineFactory
 			}
-			target := ModelTarget{Provider: providerID, Model: modelID}
+			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: strings.TrimSpace(persisted.ReasoningEffort)}
 			if factory == nil {
 				return session.NewToolError(call.ID, "Subagent: persisted provider/model target is unavailable in this deployment"), nil
 			}
@@ -2627,9 +2635,14 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if !ok {
 		return errResult, nil
 	}
-	if !resuming && actualProvider != "" {
-		child.ProviderID = actualProvider
-		child.ModelID = engine.Model()
+	if !resuming {
+		if actualProvider != "" {
+			child.ProviderID = actualProvider
+			child.ModelID = engine.Model()
+		}
+		if effort := strings.TrimSpace(engine.ReasoningEffort()); effort != "" {
+			child.ReasoningEffort = effort
+		}
 	}
 	// The child is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
@@ -3018,9 +3031,14 @@ func (t *SubagentTool) driveBackground(ctx context.Context, b backgroundChild) {
 		endOnError(errResult)
 		return
 	}
-	if !b.resuming && b.provider != "" {
-		child.ProviderID = b.provider
-		child.ModelID = b.engine.Model()
+	if !b.resuming {
+		if b.provider != "" {
+			child.ProviderID = b.provider
+			child.ModelID = b.engine.Model()
+		}
+		if effort := strings.TrimSpace(b.engine.ReasoningEffort()); effort != "" {
+			child.ReasoningEffort = effort
+		}
 	}
 	if b.resuming || !b.caps.authorityBound {
 		b.caps.inheritOwner(child)

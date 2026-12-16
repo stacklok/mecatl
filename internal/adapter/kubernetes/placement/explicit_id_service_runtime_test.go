@@ -29,7 +29,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -124,7 +123,7 @@ func TestServiceExplicitIDConcurrentMismatchCannotAbortPersistedWinner(t *testin
 			newService := func() *server.Service {
 				cfg := server.Config{
 					Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "test", OwnershipEnforced: true,
-					SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+					SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 						return server.SessionEngineResult{Engine: engine}, nil
 					},
 				}
@@ -215,7 +214,7 @@ func TestServiceExplicitIDPrepublicationFailureCannotAbortPersistedWinner(t *tes
 	newService := func() *server.Service {
 		svc, svcErr := server.NewService(server.Config{
 			Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "test", OwnershipEnforced: true,
-			SessionEngine: func(ctx context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			SessionEngine: func(ctx context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 				if mode == session.ModePlan {
 					select {
 					case <-store.persisted:
@@ -304,7 +303,7 @@ func TestServiceExplicitIDRetryReusesRemoteAllocationAcrossRestartAndConcurrency
 		engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test"})
 		svc, svcErr := server.NewService(server.Config{
 			Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "test", OwnershipEnforced: true,
-			SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+			SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 				return server.SessionEngineResult{Engine: engine}, nil
 			},
 		})

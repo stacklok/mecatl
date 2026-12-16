@@ -762,17 +762,24 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		// A /models pick sends no effort, so the server keeps the session's current one.
-		// The selection that seeds the next session and the saved workspace pick keep it
-		// too, or a later session in this workspace would silently drop back to the default.
+		// An ordinary /models pick sends no effort, so the server keeps the session's
+		// current explicit effort override. Under session_model_reset, read the
+		// server's exact OverrideReasoningEffort directly so inherited plan-slot or
+		// CLI effort is never leaked into models.yaml while a resumed session's real
+		// override (including "auto") is preserved verbatim. Older servers fall back
+		// to RequestedReasoningEffort / local auto tracking. Never overwrite an
+		// explicit /effort clear or a model-default reset.
 		sel := msg.sel
-		if sel.ReasoningEffort == "" {
-			sel.ReasoningEffort = keptReasoningEffort(m.resolvedSessionModel, msg.snapshot.ResolvedModel)
+		if !msg.explicitEffort && !msg.resetModel && sel.ReasoningEffort == "" {
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.snapshot.ResolvedModel, false)
 		}
 		m.resolvedEpoch++
-		m.modelCatalog.active = sel
-		m.createModelSelection = sel
-		m.pickedThisSession = sel
+		(&m).setActiveModelSelection(sel)
+		m.keepAdoptedModelAcrossSelectionClear()
+		m.sessionSelectionAdopted = false
+		if msg.resetModel || sel.IsZero() {
+			m.pinWorkspaceToServerDefault()
+		}
 		m.caps = withSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		if resolved := msg.snapshot.ResolvedModel; resolved != (client.ResolvedModel{}) {
 			// Applied verbatim, not merged: an effort switch keeps the model and
@@ -788,9 +795,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		if msg.fallback != nil && client.IsAgentBoundRefusal(msg.err) {
+		if msg.fallback != nil && (client.IsAgentBoundRefusal(msg.err) || client.IsProviderChangeRefusal(msg.err)) {
 			m.statusMsg = ""
-			return msg.fallback(m)
+			return msg.fallback(m, client.IsAgentBoundRefusal(msg.err))
 		}
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
@@ -809,9 +816,25 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, tea.Batch(focusCmd, (&m).armLiveFeed()), true
 	case modelSwitchReadyMsg:
 		// The target's authoritative transcript is already complete and correlated.
-		// Only now may we discard the source projection or arm target interaction.
+		// Only now may we commit selection state, discard the source projection,
+		// or arm target interaction.
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, nil, true
+		}
+		// Adopt target capabilities before resolving preserved effort so
+		// preservedEffortForModelSwitch inspects the target server's contract
+		// while m.sessionSelectionAdopted and m.createModelSelection still hold
+		// the intact pre-switch source state.
+		m.caps = msg.ready.Capabilities
+		sel := msg.sel
+		if !msg.reset.model && sel.ReasoningEffort == "" {
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, msg.reset.agentBound)
+		}
+		(&m).setActiveModelSelection(sel)
+		m.sessionSelectionAdopted = false
+		m.liveSessionKeepsClearedPick = false
+		if msg.reset.model || sel.ProviderID == "" && sel.ModelID == "" {
+			m.pinWorkspaceToServerDefault()
 		}
 		m = m.resetSession()
 		m.conv = conversationFromTranscript(msg.transcript.Messages)
@@ -821,7 +844,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// The source close is deliberately scheduled only after the target
 		// projection and metadata are installed. Its best-effort result cannot
 		// roll back the target.
-		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID)), handled
 	case modelSwitchFailedMsg:
 		// The source was deliberately left bound and open. Restore only its live feed;
 		// no reset or rebind is permitted on this path, so its transcript and metadata
@@ -975,6 +998,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = mm.(Model)
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
+		m.liveSessionKeepsClearedPick = false
 		notice := "saved model " + terminaltext.Sanitize(modelSelLabel(msg.rejected)) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"
@@ -1214,15 +1238,6 @@ func withSessionCapabilities(current, session client.Capabilities) client.Capabi
 	current.Execution = session.Execution
 	current.SessionMediaPresent = true
 	return current
-}
-
-// keptReasoningEffort is the effort requested for the session after a switch that
-// sent none: the one in the server's snapshot, else the one the session had.
-func keptReasoningEffort(before, after client.ResolvedModel) string {
-	if after.RequestedReasoningEffort != "" {
-		return after.RequestedReasoningEffort
-	}
-	return before.RequestedReasoningEffort
 }
 
 // zeroCapabilities treats an empty execution list like the zero value.
@@ -2646,6 +2661,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		m = mm.(Model)
 		if surface, ok := m.modal.(*modelsState); ok {
 			surface.catalog.globalDefault = m.modelCatalog.globalDefault
+			surface.provenance = m.modelProvenanceLine()
 		}
 		return m, cmd, true, false
 	default:

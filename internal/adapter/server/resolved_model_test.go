@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -224,7 +223,7 @@ func TestServiceResolvedModelSelectorLiveFirst(t *testing.T) {
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "openai/gpt-5.5",
 	})
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{
 			Engine:     perSession,
 			ProviderID: sel.ProviderID,
@@ -301,7 +300,7 @@ func TestServiceResolvedModelPerSession(t *testing.T) {
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "anthropic/claude-opus-4.5",
 	})
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{
 			Engine:     perSession,
 			ProviderID: sel.ProviderID,
@@ -341,7 +340,7 @@ func TestServiceResolvedModelPerSession(t *testing.T) {
 // the raw request fields.
 func TestGRPCCreateSessionEchoesResolvedModel(t *testing.T) {
 	dflt := server.ResolvedModel{ProviderID: "openai", ModelID: "gpt-default", ContextWindow: 128000}
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{
 			Engine:     agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("X")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "m"}),
 			ProviderID: sel.ProviderID,
@@ -403,7 +402,7 @@ func TestGRPCGetSessionAfterRestartEchoesPersistedResolvedModel(t *testing.T) {
 	var factoryCalls int
 	var builtWindow int
 	resolvedWindow := window
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		factoryCalls++
 		eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: sel.ModelID, ContextWindow: func() int { return int(window) }})
 		builtWindow = eng.ContextWindow()
@@ -518,7 +517,7 @@ func TestGRPCGetSessionAfterRestartEchoesPersistedResolvedModel(t *testing.T) {
 // distinct from the default — a handler dropping it would echo zero and fail.
 func TestGRPCGetSessionEchoesResolvedModel(t *testing.T) {
 	dflt := server.ResolvedModel{ProviderID: "openai", ModelID: "gpt-default", ContextWindow: 128000}
-	factory := func(_ context.Context, sel server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{
 			Engine:     agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("X")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "m"}),
 			ProviderID: sel.ProviderID,

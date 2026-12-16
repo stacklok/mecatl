@@ -533,13 +533,13 @@ func (m *KeyValueList) AsMap() map[string]string {
 }
 
 // ModelAliasTargets combines the completed same-tier CLI maps. Provider-only
-// entries are retained with an empty model so app.Build can reject them after
-// all arguments have been parsed, independent of argument order.
-func ModelAliasTargets(models, providers *KeyValueList) app.ModelAliases {
-	if models == nil && providers == nil {
+// and effort-only entries are retained with an empty model so app.Build can
+// reject them after all arguments have been parsed, independent of argument order.
+func ModelAliasTargets(models, providers, efforts *KeyValueList) app.ModelAliases {
+	if models == nil && providers == nil && efforts == nil {
 		return nil
 	}
-	out := make(app.ModelAliases, len(models.AsMap())+len(providers.AsMap()))
+	out := make(app.ModelAliases, len(models.AsMap())+len(providers.AsMap())+len(efforts.AsMap()))
 	for name, model := range models.AsMap() {
 		out[name] = app.ModelTarget{Model: model}
 	}
@@ -548,13 +548,22 @@ func ModelAliasTargets(models, providers *KeyValueList) app.ModelAliases {
 		target.ProviderID = provider
 		out[name] = target
 	}
+	for name, effort := range efforts.AsMap() {
+		target := out[name]
+		norm := strings.ToLower(strings.TrimSpace(effort))
+		if norm == "" {
+			norm = "<empty>"
+		}
+		target.Effort = norm
+		out[name] = target
+	}
 	return out
 }
 
 // ScalarModelAliases retains the legacy scalar map for consumers not yet
-// converted to provider-aware targets. Entries with same-tier provider intent
-// are excluded so no consumer can silently discard that provider.
-func ScalarModelAliases(models, providers *KeyValueList) map[string]string {
+// converted to provider-aware targets. Entries with same-tier provider or
+// effort intent are excluded so no consumer can silently discard them.
+func ScalarModelAliases(models, providers, efforts *KeyValueList) map[string]string {
 	modelMap := models.AsMap()
 	if modelMap == nil {
 		return nil
@@ -566,18 +575,22 @@ func ScalarModelAliases(models, providers *KeyValueList) map[string]string {
 	for name := range providers.AsMap() {
 		delete(out, name)
 	}
+	for name := range efforts.AsMap() {
+		delete(out, name)
+	}
 	return out
 }
 
-// ModelFlagHelp carries the per-main help text for the two repeatable model
-// flags --model-alias and --model-slot. The two mains word these slightly
-// differently (mecatui prefixes "embedded server only:"), so the help is passed
-// in rather than hard-coded — keeping each main's --help BYTE-IDENTICAL across
-// the extraction. A zero ModelFlagHelp falls back to DefaultModelFlagHelp (the
-// mecated wording), which is what a new consumer (mecatequi) would use.
+// ModelFlagHelp carries the per-main help text for the repeatable model flags
+// --model-alias, --model-alias-provider, --model-alias-effort, and --model-slot.
+// The mains word these slightly differently (mecatui prefixes "embedded server
+// only:"), so the help is passed in rather than hard-coded — keeping each main's
+// --help BYTE-IDENTICAL across the extraction. A zero ModelFlagHelp falls back
+// to DefaultModelFlagHelp (the mecated wording).
 type ModelFlagHelp struct {
 	ModelAlias         string
 	ModelAliasProvider string
+	ModelAliasEffort   string
 	ModelSlot          string
 }
 
@@ -587,25 +600,25 @@ type ModelFlagHelp struct {
 var DefaultModelFlagHelp = ModelFlagHelp{
 	ModelAlias:         "model alias mapping as name=model-id. Repeatable; for example, --model-alias fast=gpt-4o-mini. Agent definitions can use these aliases in their `model` field.",
 	ModelAliasProvider: "provider for a same-tier --model-alias as name=provider-id. Repeatable; an entry without a matching --model-alias is invalid.",
+	ModelAliasEffort:   "reasoning effort for a same-tier --model-alias as name=level (auto, low, medium, high, xhigh, max). Repeatable; an entry without a matching --model-alias is invalid.",
 	ModelSlot:          "model binding as slot=selector. Repeatable; for example, --model-slot compaction=cheap. Slots `compaction`, `ask-reviewer`, and `guardrail` select models for those operations. The selector is a --model-alias or model identifier. An invalid selector uses the session model. `ask-reviewer` and `guardrail` slots do not enable those features.",
 }
 
-// RegisterModelFlags registers --model-alias / --model-slot on fs, each bound
-// to its own *KeyValueList, and returns the pair so the caller can thread them
-// onto app.Config (ModelAliases / ModelSlots). The help text comes from help,
-// falling back per-field to DefaultModelFlagHelp so a caller may pass a zero
-// value (or override only the fields it words differently). It is the ONE place
-// the two repeatable model flags are wired, so the two mains (and a future
-// mecatequi consumer) cannot drift apart.
-func RegisterModelFlags(fs *flag.FlagSet, help ModelFlagHelp) (aliases, aliasProviders, slots *KeyValueList) {
+// RegisterModelFlags registers --model-alias, --model-alias-provider,
+// --model-alias-effort, and --model-slot on fs, each bound to its own
+// *KeyValueList, so the mains can thread them onto app.Config. The help text
+// comes from help, falling back per-field to DefaultModelFlagHelp.
+func RegisterModelFlags(fs *flag.FlagSet, help ModelFlagHelp) (aliases, aliasProviders, aliasEfforts, slots *KeyValueList) {
 	help = help.withModelDefaults()
 	aliases = new(KeyValueList)
 	aliasProviders = new(KeyValueList)
+	aliasEfforts = new(KeyValueList)
 	slots = new(KeyValueList)
 	fs.Var(aliases, "model-alias", help.ModelAlias)
 	fs.Var(aliasProviders, "model-alias-provider", help.ModelAliasProvider)
+	fs.Var(aliasEfforts, "model-alias-effort", help.ModelAliasEffort)
 	fs.Var(slots, "model-slot", help.ModelSlot)
-	return aliases, aliasProviders, slots
+	return aliases, aliasProviders, aliasEfforts, slots
 }
 
 func (h ModelFlagHelp) withModelDefaults() ModelFlagHelp {
@@ -614,6 +627,9 @@ func (h ModelFlagHelp) withModelDefaults() ModelFlagHelp {
 	}
 	if h.ModelAliasProvider == "" {
 		h.ModelAliasProvider = DefaultModelFlagHelp.ModelAliasProvider
+	}
+	if h.ModelAliasEffort == "" {
+		h.ModelAliasEffort = DefaultModelFlagHelp.ModelAliasEffort
 	}
 	if h.ModelSlot == "" {
 		h.ModelSlot = DefaultModelFlagHelp.ModelSlot

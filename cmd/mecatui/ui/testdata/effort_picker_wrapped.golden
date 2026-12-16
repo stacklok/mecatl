@@ -1,12 +1,12 @@
  mecatui · Golden sess…
 ────────────────────────
-
 ┏━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                      ┃
 ┃  Reasoning effort    ┃
-┃     auto    (provid  ┃
+┃     default  (inher  ┃
+┃     auto     (pin p  ┃
 ┃     low              ┃
-┃  ▶● medium           ┃
+┃  ▶● medium  (server  ┃
 ┃     high             ┃
 ┃     xhigh            ┃
 ┃     max              ┃
@@ -15,12 +15,12 @@
 ┃  ↑/↓ move · pgup/pg  ┃
 ┃  dn page · home/end  ┃
 ┃   first/last         ┃
-┃  ● current  ·  auto  ┃
-┃   = provider defaul  ┃
-┃  t                   ┃
+┃  ● current  ·  defa  ┃
+┃  ult = server/alias  ┃
+┃    ·  auto = provid  ┃
+┃  er default          ┃
 ┃                      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━┛
-
 
 
 │

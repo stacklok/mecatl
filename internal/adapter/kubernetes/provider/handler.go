@@ -625,7 +625,7 @@ func wireError(code kubernetes.ErrorCode, retry bool) error {
 	return wireErrorMessage(code, retry, "")
 }
 func wireErrorMessage(code kubernetes.ErrorCode, retry bool, message string) error {
-	if !code.Valid() || (retry && code != kubernetes.CodeNotReady && code != kubernetes.CodeUnauthenticated) {
+	if !code.Valid() || (retry && !code.MayRetry()) {
 		code, retry = kubernetes.CodeInternal, false
 	}
 	grpcCode := codes.Internal
@@ -642,7 +642,7 @@ func wireErrorMessage(code kubernetes.ErrorCode, retry bool, message string) err
 		grpcCode = codes.AlreadyExists
 	case kubernetes.CodeConflict, kubernetes.CodeVersionMismatch, kubernetes.CodeDirectoryNotEmpty:
 		grpcCode = codes.Aborted
-	case kubernetes.CodeNotReady:
+	case kubernetes.CodeNotReady, kubernetes.CodeExecutorReplacing:
 		grpcCode = codes.Unavailable
 	case kubernetes.CodeFenceUnknown:
 		grpcCode = codes.FailedPrecondition

@@ -371,7 +371,8 @@ controller caches, and Kubernetes access. Liveness reports process health only.
 
 Production values require two or more provider replicas, explicit
 provider-client selectors, API-server and DNS CIDRs, and finite
-ResourceQuota/LimitRange values. Executor pods are default-deny for ingress and
+ResourceQuota/LimitRange values unless `resourceGovernance.enabled` is false,
+in which case the operator owns them. Executor pods are default-deny for ingress and
 egress, except ingress from provider pods to the executor server on TCP port
 7443. Add only profile-specific CIDR and port egress under
 `networkPolicy.workloadProfiles`; there is no implicit DNS, metadata-service,
@@ -380,7 +381,7 @@ RuntimeClass supplied by the cluster, but do not treat a RuntimeClass name alone
 as a hostile-workload isolation guarantee. CPU, memory, ephemeral storage, and
 `/tmp` are explicitly bounded per profile. Each profile also requires
 `templates.<ID>.maxEnvironments`, an adjustable admission policy pooled across
-retained revisions; the explicit namespace quota is the final global bound.
+retained revisions; the namespace quota is the final global bound.
 Lowering an ID quota below current usage blocks new reservations without
 interrupting existing allocations. Each ID's retained ConfigMap is the CAS
 capacity authority, including pending reservations. Its data must fit within

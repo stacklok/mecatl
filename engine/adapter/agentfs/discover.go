@@ -69,6 +69,10 @@ func (s DirSource) detail(path string) string {
 // Every kept def is stamped with this source's admission tier (Origin) and
 // carried with its adapter-private locator (Detail = "<label>: <path>") —
 // SkipError diagnostics keep the verbatim path as before.
+//
+// Symlinked *.md files are followed; a *.md symlink targeting a directory is
+// skipped silently like a real directory, and a dangling symlink is reported
+// as a fatal SkipError.
 func (s DirSource) Agents(_ context.Context) ([]Discovered, []SkipError, error) {
 	dir := strings.TrimSpace(s.Dir)
 	if dir == "" {
@@ -94,6 +98,13 @@ func (s DirSource) Agents(_ context.Context) ([]Discovered, []SkipError, error) 
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
+		// A symlink to a directory is skipped like a real directory. A dangling
+		// symlink fails Stat and falls through to the fatal cannot-read below.
+		if e.Type()&os.ModeSymlink != 0 {
+			if info, serr := os.Stat(path); serr == nil && info.IsDir() {
+				continue
+			}
+		}
 		raw, rerr := os.ReadFile(path)
 		if rerr != nil {
 			skips = append(skips, SkipError{Path: path, Reason: fmt.Sprintf("cannot read: %v", rerr), Fatal: true})

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,8 +68,7 @@ func TestSDKRunControls_Scenario1_FeatureRegistryParity(t *testing.T) {
 		t.Fatalf("compatibility features = %v, want %q", features, server.FeaturePromptFreeControls)
 	}
 
-	root := repoRootFromTest(t)
-	typed, err := os.ReadFile(root + "/sdk/typescript/src/server.ts")
+	typed, err := os.ReadFile(filepath.Join(repoRoot(t), "sdk", "typescript", "src", "server.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,9 +431,4 @@ func waitSessionState(t *testing.T, svc *server.Service, id session.SessionID, w
 		}
 		return sess.State
 	}(), err, want)
-}
-
-func repoRootFromTest(t *testing.T) string {
-	t.Helper()
-	return "../../.."
 }

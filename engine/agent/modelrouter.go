@@ -17,10 +17,14 @@ import (
 )
 
 // ModelTarget is a provider/model target selected for delegated work. An empty
-// Provider preserves the caller's contextual provider.
+// Provider preserves the caller's contextual provider. ReasoningEffort is an
+// inert, composition-owned token forwarded to target engine factories ("" means
+// inherit the parent effort; "auto" pins the provider default; other tokens
+// name a requested effort tier).
 type ModelTarget struct {
-	Provider string
-	Model    string
+	Provider        string
+	Model           string
+	ReasoningEffort string
 }
 
 const maxDelegationSelectorBytes = 512
@@ -54,13 +58,14 @@ type SubagentSelectorResolver func(provider, model string) (ResolvedModelSelecto
 // ModelRouteResult is one backend-neutral classifier result. Category and target are
 // validated candidates even when OK is false; OK alone says whether the route was accepted.
 type ModelRouteResult struct {
-	Category   string
-	Provider   string
-	Model      string
-	Usage      session.AuxiliaryUsage
-	Reason     string
-	OK         bool
-	Confidence *float64
+	Category        string
+	Provider        string
+	Model           string
+	ReasoningEffort string
+	Usage           session.AuxiliaryUsage
+	Reason          string
+	OK              bool
+	Confidence      *float64
 }
 
 // SubagentModelRouter configures delegated-model classification and exposes stable
@@ -73,12 +78,13 @@ type SubagentModelRouter struct {
 }
 
 type modelRoutingResult struct {
-	category string
-	provider string
-	model    string
-	reason   string
-	ok       bool
-	decision *session.RoutingDecision
+	category        string
+	provider        string
+	model           string
+	reasoningEffort string
+	reason          string
+	ok              bool
+	decision        *session.RoutingDecision
 }
 
 func validRoutingScore(score *float64) *float64 {

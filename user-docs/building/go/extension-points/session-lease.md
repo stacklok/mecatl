@@ -58,6 +58,16 @@ consulting a backend that reports this sentinel.
 
 Implementations must support concurrent operations for different session IDs.
 
+## Keep tokens increasing after a delete
+
+Deleting a session does not remove its lease record. The server never deletes
+one, and `Release` may keep a tombstone for the ID. Whatever a backend keeps, a
+later `Acquire` for the same ID, by any owner including the one that released,
+returns a token greater than every earlier grant. A session ID can be reused
+after a delete, because the caller of the server can choose the ID, and a store
+that compares tokens would be fooled by a counter that restarted. The cost is
+one small record per session that ever ran.
+
 ## Lease lifecycle
 
 The server owns acquisition, renewal, and release. The agent loop does not
@@ -139,7 +149,7 @@ locking primitive, such as etcd or a database conditional write. Preserve these
 properties:
 
 1. A live lease has at most one owner.
-1. Takeovers increase the token.
+1. Takeovers increase the token, and a released ID keeps its counter.
 1. Successful renewals retain the token.
 1. Ownership loss wraps `ErrLeaseHeld`.
 1. Release never removes another owner's hold.
@@ -159,7 +169,7 @@ func TestLease(t *testing.T) {
 ```
 
 The suite covers acquisition, renewal, release, expiry, takeover, monotonic
-tokens, idempotency, and session isolation.
+tokens, a released ID's counter, idempotency, and session isolation.
 
 ## Next steps
 

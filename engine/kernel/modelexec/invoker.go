@@ -1,0 +1,51 @@
+package modelexec
+
+import (
+	"context"
+
+	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
+	"github.com/stacklok/mecatl/engine/kernel/session"
+)
+
+// Invoker executes one immutable logical model request, optionally streaming
+// provisional Progress before its canonical terminal result.
+//
+// Provisional: when Invoke returns err != nil, any Outcome and all streamed
+// Progress are discarded and no ModelResponse is persisted, including after a
+// transport or provider abort that streamed partial output. Revisit when
+// partial-response capture on abort (#2664) is designed.
+type Invoker interface {
+	// Invoke executes req once and returns either a canonical Outcome
+	// (with err == nil, carrying exactly one of Response or Failure) or an
+	// unobserved abort/cancellation error (with zero Outcome; if err != nil,
+	// any returned Outcome is ignored). Implementations must not mutate req,
+	// must detach returned Response/Failure/Usage backing from reusable buffers,
+	// and must not fabricate InvocationFailure solely from ctx cancellation or
+	// lease loss.
+	//
+	// emit is never nil when called by an Interaction. It reports display-only
+	// Progress and returns after the update was delivered or dropped; it
+	// copies what it keeps, so the Invoker may reuse the update's backing once
+	// emit returns. Calls should be sequential; concurrent calls are safe but
+	// their relative order is unspecified. Invalid or over-limit updates and
+	// calls after Invoke returns are silently dropped and never fail the
+	// invocation. Progress never substitutes for the Outcome.
+	Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)
+}
+
+// Outcome carries one canonical terminal model observation (exactly one of
+// Response or Failure non-nil) plus optional best-effort Usage.
+//
+// Payload RunID and RequestID fields must be zero; the Interaction supplies the
+// request identity. The Interaction reads the pointed-to values only while
+// authoring the outcome commit, during which the Session copies them into owned
+// canonical bytes, so later mutation by the Invoker cannot alter history.
+type Outcome struct {
+	// Response is a complete model response, or nil.
+	Response *session.ModelResponse
+	// Failure is a normalized observed invocation failure, or nil.
+	Failure *session.InvocationFailure
+	// Usage is an optional active usage report correlated to the request. Nil
+	// records no usage.
+	Usage *session.UsageReport
+}

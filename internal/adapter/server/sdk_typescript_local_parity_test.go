@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -208,47 +207,17 @@ type localParityPaths struct {
 
 func sdkTypescriptLocalParityPaths(t *testing.T) localParityPaths {
 	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate local parity test source")
-	}
-	serverDir := filepath.Dir(filename)
-	repoRoot := filepath.Join(serverDir, "..", "..", "..")
+	root := repoRoot(t)
 	return localParityPaths{
-		clientMCPSource:     filepath.Join(repoRoot, "internal", "adapter", "mcp", "clientmcp.go"),
-		clientSource:        filepath.Join(repoRoot, "sdk", "typescript", "src", "client.ts"),
-		daemonHostingSource: filepath.Join(repoRoot, "cmd", "mecated", "daemonhosting.go"),
-		lifetimeFDSource:    filepath.Join(repoRoot, "cmd", "mecated", "lifetimefd_unix.go"),
-		mecatedMainSource:   filepath.Join(repoRoot, "cmd", "mecated", "main.go"),
-		spawnSource:         filepath.Join(repoRoot, "sdk", "typescript", "src", "spawn.ts"),
-		toolHostSource:      filepath.Join(repoRoot, "sdk", "typescript", "src", "tool-host.ts"),
-		toolSource:          filepath.Join(repoRoot, "sdk", "typescript", "src", "tool.ts"),
+		clientMCPSource:     filepath.Join(root, "internal", "adapter", "mcp", "clientmcp.go"),
+		clientSource:        filepath.Join(root, "sdk", "typescript", "src", "client.ts"),
+		daemonHostingSource: filepath.Join(root, "cmd", "mecated", "daemonhosting.go"),
+		lifetimeFDSource:    filepath.Join(root, "cmd", "mecated", "lifetimefd_unix.go"),
+		mecatedMainSource:   filepath.Join(root, "cmd", "mecated", "main.go"),
+		spawnSource:         filepath.Join(root, "sdk", "typescript", "src", "spawn.ts"),
+		toolHostSource:      filepath.Join(root, "sdk", "typescript", "src", "tool-host.ts"),
+		toolSource:          filepath.Join(root, "sdk", "typescript", "src", "tool.ts"),
 	}
-}
-
-func assertParitySets(t *testing.T, label string, left, right map[string]struct{}) {
-	t.Helper()
-	missing := setDifference(left, right)
-	extra := setDifference(right, left)
-	if len(missing) != 0 || len(extra) != 0 {
-		t.Fatalf("%s drift: missing=%v extra=%v", label, missing, extra)
-	}
-}
-
-func sourceCaptureSet(t *testing.T, source string, pattern *regexp.Regexp, label string) map[string]struct{} {
-	t.Helper()
-	matches := pattern.FindAllStringSubmatch(source, -1)
-	if len(matches) == 0 {
-		t.Fatalf("locate %s", label)
-	}
-	values := make(map[string]struct{}, len(matches))
-	for _, match := range matches {
-		if _, duplicate := values[match[1]]; duplicate {
-			t.Fatalf("duplicate %s value %q", label, match[1])
-		}
-		values[match[1]] = struct{}{}
-	}
-	return values
 }
 
 func typescriptInterfaceFields(t *testing.T, source, name string) map[string]struct{} {
