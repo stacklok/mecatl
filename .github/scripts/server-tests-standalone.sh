@@ -25,7 +25,7 @@
 # (adapters for jsonlstore and redisstore, authn/oidc), with the modules they bring.
 set -eu
 
-root=$(cd "$(dirname "$0")/../.." && pwd -P)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 module=github.com/stacklok/mecatl
 server=internal/adapter/server
 closure=$root/internal/apicheck/testdata/server_test_closure.txt
@@ -40,13 +40,17 @@ $module/internal/adaptersupport
 "
 
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT INT TERM
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 work=$dir/module
 
 # The modules the server's test packages use, with the versions the workspace
 # selects. Modules of this repository are workspace modules and carry no version.
-(cd "$root" && go list -deps -test -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' "./$server/...") |
-	sort -u >"$dir/modules"
+# Each producer writes a file first: POSIX sh has no pipefail, and a failing
+# go list or awk at the head of a pipeline would leave an empty list unnoticed.
+(cd "$root" && go list -deps -test -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' "./$server/...") >"$dir/modules.raw"
+sort -u "$dir/modules.raw" >"$dir/modules"
 
 # The server, everything below it, and the files of each listed root package
 # (not its tests, nor the packages below it, which are not listed).
@@ -75,7 +79,7 @@ while read -r path version; do
 	case "$path" in
 	"$module"/*)
 		nested=${path#"$module"/}
-		if ! printf '%s\n' "$allowed_siblings" | grep -qx "$path"; then
+		if ! printf '%s\n' "$allowed_siblings" | grep -Fqx -- "$path"; then
 			echo "the server's test packages use $path, which the session module may not require" >&2
 			exit 1
 		fi
@@ -107,17 +111,18 @@ awk '
 	block { print $1; next }
 	$1 == "require" && $2 == "(" { block = 1; next }
 	$1 == "require" { print $2 }
-' go.mod | while read -r path; do
+' go.mod >"$dir/requires"
+while read -r path; do
 	case "$path" in
 	"$module") ;;
 	"$module"/*)
-		if ! printf '%s\n' "$allowed_siblings" | grep -qx "$path"; then
+		if ! printf '%s\n' "$allowed_siblings" | grep -Fqx -- "$path"; then
 			echo "the throwaway go.mod requires $path, which the session module may not require" >&2
 			exit 1
 		fi
 		;;
 	esac
-done
+done <"$dir/requires"
 
 modules=$(grep -cv "^$module " "$dir/modules" || true)
 packages=$(grep -c . "$dir/packages" || true)
