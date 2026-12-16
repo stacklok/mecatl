@@ -10,34 +10,8 @@ import (
 // would make the server package import that package for the sake of a test. The
 // Service surface guard (ClassifyServiceBoundaries) and the shared comparison
 // helpers stay in classification.go. The guard for memory.CallerStore, a
-// root-module type, is in internal/serverintegration (#3195).
-
-// callerStoreAccessTable classifies memory.CallerStore's exported methods —
-// the "cache/index" boundary (the local backing
-// store operations for caller-partitioned user-model and project memory. Every
-// method derives its namespace from the context-carried verified principal
-// (session.PrincipalFromContext), so all are caller-owned by construction: a
-// request with no verified principal is rejected (memory: verified caller is
-// required), never silently namespaced to a shared/default bucket.
-// callerStoreScopedRationale is shared by every CallerStore method.
-// It is factored out so the repeated literal doesn't trip goconst.
-//
-// The guard that compares this table with memory.CallerStore, a root-module
-// type, is in internal/serverintegration with its own copy of the table; keep
-// the two in step. This copy stays for the rationale check of
-// TestCallerSeparation_Scenario5_ExemptionsAreExplicitAndNarrow.
-const callerStoreScopedRationale = "scoped() derives the namespace from the context principal on every call"
-
-var callerStoreAccessTable = map[string]ClassificationEntry{
-	"Remember": {KindCallerOwned, callerStoreScopedRationale},
-	"Inspect":  {KindCallerOwned, callerStoreScopedRationale},
-	"Recall":   {KindCallerOwned, callerStoreScopedRationale},
-	"List":     {KindCallerOwned, callerStoreScopedRationale},
-	"Index":    {KindCallerOwned, callerStoreScopedRationale},
-	"Search":   {KindCallerOwned, callerStoreScopedRationale},
-	"Forget":   {KindCallerOwned, callerStoreScopedRationale},
-	"Undo":     {KindCallerOwned, callerStoreScopedRationale},
-}
+// root-module type, and its table are in internal/serverintegration (#3195);
+// server.ValidateClassifiedNames validates each entry there.
 
 // systemAccessTable classifies each internal/syscaller.Root's explicit
 // shared-infrastructure scope: the NARROW operation set

@@ -34,8 +34,9 @@ func TestInvariant_owned_access_is_classified(t *testing.T) {
 // callerStoreScopedRationale is shared by every CallerStore method.
 // It is factored out so the repeated literal doesn't trip goconst.
 //
-// A copy of the server tests' table (classification_boundaries_test.go), which
-// keeps its own for the rationale check; keep the two in step.
+// This is the only copy: server.ValidateClassifiedNames validates every entry,
+// rationale included, while ClassifyCallerStoreBoundaries reflects against
+// memory.CallerStore.
 const callerStoreScopedRationale = "scoped() derives the namespace from the context principal on every call"
 
 var callerStoreAccessTable = map[string]server.ClassificationEntry{

@@ -112,7 +112,7 @@ func TestCallerSeparation_Scenario5_ExemptionsAreExplicitAndNarrow(t *testing.T)
 	// the PRODUCTION tables (not just the cases above) so a future edit that
 	// weakens a real entry's rationale fails here.
 	for _, table := range []map[string]ClassificationEntry{
-		serviceAccessTable, callerStoreAccessTable,
+		serviceAccessTable,
 	} {
 		for name, entry := range table {
 			if err := entry.validate(); err != nil {
