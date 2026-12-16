@@ -5,8 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
-	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -16,7 +14,6 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 )
 
@@ -84,17 +81,6 @@ func TestPublicPathInventoryRemainsClosed(t *testing.T) {
 		for _, forbidden := range []protoreflect.Name{"workspace_path", "workspace", "path", "root", "environment_ref", "environment_id"} {
 			if fields.ByName(forbidden) != nil {
 				t.Fatalf("public Harness message %s exposes %q", message.ProtoReflect().Descriptor().FullName(), forbidden)
-			}
-		}
-	}
-
-	for _, typ := range []reflect.Type{reflect.TypeOf(client.Placement{}), reflect.TypeOf(client.SessionSnapshot{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			name := strings.ToLower(typ.Field(i).Name)
-			for _, fragment := range []string{"path", "workspace", "cwd", "root", "mount", "environmentref"} {
-				if strings.Contains(name, fragment) {
-					t.Fatalf("ordinary client type %s exposes placement field %s", typ, typ.Field(i).Name)
-				}
 			}
 		}
 	}

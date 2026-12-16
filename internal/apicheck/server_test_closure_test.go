@@ -19,8 +19,17 @@ import (
 // testdata/server_test_closure.txt. The file can only shrink: a root-module package
 // that is not listed fails the test, and so does a listed package the tests no
 // longer reach, so a PR that removes an import deletes the matching lines in the
-// same change. When the last test file that needs the root module has moved to the
-// root integration package, the file is empty.
+// same change.
+//
+// Since the last root-dependent test moved to the root integration package
+// (internal/serverintegration, #3195), the file lists only root packages that the
+// server's non-test build reaches too (testdata/server_closure.txt): they move
+// with the server at the cut (#3196), which empties the file. A listed package the
+// non-test build does not reach fails the test, so no test may start needing a root
+// package of its own again, not even by a line added by hand.
+// .github/scripts/server-tests-standalone.sh (task test:server-tests-standalone)
+// builds the test packages with GOWORK=off in a throwaway module that holds only
+// the server and these packages.
 //
 // Only packages of the root module count. The engine, contracts, adapters,
 // authn/oidc, identitybroker and the other modules of this repository, and third-party
@@ -90,10 +99,28 @@ func testClosureFromGoList(output string) (reached []closureEntry, dirs []string
 func testClosureProblems(added, stale []closureEntry) []string {
 	var problems []string
 	for _, e := range added {
-		problems = append(problems, fmt.Sprintf("the server tests reach root-module package %s, which %s does not list. The server tests must build in a module of their own (#3195), so remove the import, or move the test that needs it to the root integration package; if it is unavoidable for now, add the line by hand and say why in the PR (-update never adds)", e.name, serverTestClosureFile))
+		problems = append(problems, fmt.Sprintf("the server tests reach root-module package %s, which %s does not list. The server tests must build in a module of their own (#3195), so remove the import, move the test that needs it to internal/serverintegration, or replace the import with a module-side fake. Adding the line by hand does not help: a package the server's non-test build does not reach is rejected too (-update never adds)", e.name, serverTestClosureFile))
 	}
 	for _, e := range stale {
 		problems = append(problems, fmt.Sprintf("%s lists %s, which the server tests no longer reach; delete the line (go test ./internal/apicheck -run TestServerTestImportClosure -update does it)", serverTestClosureFile, e.name))
+	}
+	return problems
+}
+
+// testOnlyClosureLines returns the allowlist lines that the server's non-test
+// build does not reach: root packages only the tests would need. After #3195 there
+// are none, because such a package would stay in the root module at the cut and
+// the server's tests could not build in a module of their own.
+func testOnlyClosureLines(allowed, nonTest []closureEntry) []closureEntry {
+	testOnly, _ := compareClosure(nonTest, allowed)
+	return testOnly
+}
+
+// testOnlyClosureProblems words the failure for those lines.
+func testOnlyClosureProblems(testOnly []closureEntry) []string {
+	var problems []string
+	for _, e := range testOnly {
+		problems = append(problems, fmt.Sprintf("%s lists %s, which the server's non-test build does not reach (%s does not list it): only the server tests would need it, and it would stay in the root module at the cut (#3196). Move the test that needs it to internal/serverintegration, or replace the import with a module-side fake", serverTestClosureFile, e.name, serverClosureFile))
 	}
 	return problems
 }
@@ -104,13 +131,13 @@ func serverTestClosure(t *testing.T) []closureEntry {
 	repo := repoRoot(t)
 	cmd := checkoutGoCommand(repo, repo, "list", "-test", "-deps",
 		"-f", "{{if and (not .Standard) .Module}}{{.Module.Path}}\t{{.ImportPath}}\t{{.Dir}}{{end}}",
-		"./internal/adapter/server")
+		"./internal/adapter/server/...")
 	cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -test -deps ./internal/adapter/server: %v\n%s", err, stderr.String())
+		t.Fatalf("go list -test -deps ./internal/adapter/server/...: %v\n%s", err, stderr.String())
 	}
 	reached, dirs := testClosureFromGoList(string(output))
 	for _, dir := range dirs {
@@ -137,6 +164,17 @@ func TestServerTestImportClosure(t *testing.T) {
 		if e.kind != kindRepo {
 			t.Fatalf("%s: %s is not a root-module package line (\"repo <path>\")", serverTestClosureFile, e.key())
 		}
+	}
+	nonTestData, err := os.ReadFile(filepath.FromSlash(serverClosureFile))
+	if err != nil {
+		t.Fatalf("read %s: %v", serverClosureFile, err)
+	}
+	nonTest, err := parseServerClosure(nonTestData)
+	if err != nil {
+		t.Fatalf("%s: %v", serverClosureFile, err)
+	}
+	for _, problem := range testOnlyClosureProblems(testOnlyClosureLines(allowed, nonTest)) {
+		t.Error(problem)
 	}
 	reached := serverTestClosure(t)
 	added, stale := compareClosure(allowed, reached)
@@ -250,8 +288,51 @@ func TestTestClosureProblems(t *testing.T) {
 	stale := closureEntry{kind: kindRepo, name: "internal/adapter/skills"}
 	got := testClosureProblems([]closureEntry{added}, []closureEntry{stale})
 	if len(got) != 2 ||
-		!strings.Contains(got[0], "reach root-module package internal/adapter/osfs") || !strings.Contains(got[0], "add the line by hand") ||
+		!strings.Contains(got[0], "reach root-module package internal/adapter/osfs") || !strings.Contains(got[0], "internal/serverintegration") ||
 		!strings.Contains(got[1], "lists internal/adapter/skills") || !strings.Contains(got[1], "delete the line") {
 		t.Fatalf("problems = %q", got)
+	}
+}
+
+// TestTestOnlyClosureLinesAreRejected is the negative control for the final
+// allowlist (#3195): a line the server's non-test build also reaches passes, and a
+// line only the tests would need fails, with a message that names the package and
+// the way out.
+func TestTestOnlyClosureLinesAreRejected(t *testing.T) {
+	nonTest, err := parseServerClosure([]byte("repo internal/mcpbroker\nrepo internal/syscaller  # moves at the cut\nmodule google.golang.org/grpc\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name      string
+		allowlist string
+		want      []string
+	}{
+		{name: "every line is reached by the non-test build", allowlist: "repo internal/mcpbroker\nrepo internal/syscaller\n"},
+		{name: "an empty allowlist", allowlist: "# header only\n"},
+		{name: "a line only the tests reach", allowlist: "repo internal/mcpbroker\nrepo internal/adapter/microvm\n", want: []string{"internal/adapter/microvm"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			allowed, err := parseServerClosure([]byte(tt.allowlist))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range testOnlyClosureLines(allowed, nonTest) {
+				got = append(got, e.name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("test-only lines = %v, want %v", got, tt.want)
+			}
+			problems := testOnlyClosureProblems(testOnlyClosureLines(allowed, nonTest))
+			if len(problems) != len(tt.want) {
+				t.Fatalf("problems = %q, want %d", problems, len(tt.want))
+			}
+			for i, name := range tt.want {
+				if !strings.Contains(problems[i], "lists "+name) || !strings.Contains(problems[i], "internal/serverintegration") {
+					t.Fatalf("problem = %q, want it to name %s and the integration package", problems[i], name)
+				}
+			}
+		})
 	}
 }

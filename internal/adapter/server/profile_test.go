@@ -19,7 +19,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -356,7 +355,7 @@ func TestLoadSessionWithMCPDerivesNoFSProfile(t *testing.T) {
 		calls      atomic.Int32
 	)
 	svc := noFSServiceOverStore(t, store, profileRecordingFactory("NOFS-MCP", &gotProfile, &calls), &factoryRoots)
-	if _, err := svc.LoadSessionWithMCP(ctx, sess.ID, []server.MCPServerSpec{mcp.ServerConfig{Name: "c", URL: "http://127.0.0.1:0"}}); err != nil {
+	if _, err := svc.LoadSessionWithMCP(ctx, sess.ID, []server.MCPServerSpec{testMCPSpec{Name: "c", URL: "http://127.0.0.1:0"}}); err != nil {
 		t.Fatalf("LoadSessionWithMCP: %v", err)
 	}
 	if got := gotProfile.Load(); got != server.ProfileNoFS {

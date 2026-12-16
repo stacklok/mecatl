@@ -101,8 +101,9 @@ func (s *Service) SessionEngineContextWindowForTest(id session.SessionID) (int, 
 // id (false when the session rides the shared engine). Used by the issue-#102
 // worktree-binding tests to assert a worktree session routed through the
 // per-session factory (and that rehydration rebuilt one after a simulated
-// restart). Exported via export_test.go so an _external_ test (internal/app) can
-// reach across the package boundary through the Service the app.Build returns.
+// restart). Exported via export_test.go so the external tests of this directory
+// (package server_test) can read it; it exists only in this package's test
+// binary, so no other package can use it.
 func (s *Service) HasSessionEngineForTest(id session.SessionID) bool {
 	s.mu.Lock()
 	_, ok := s.sessionEngines[id]

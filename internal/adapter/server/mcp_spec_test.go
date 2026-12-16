@@ -1,46 +1,24 @@
 package server_test
 
 import (
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
-// mcpSpecs hands adapter configs to the server as the opaque specs it takes.
-func mcpSpecs(cfgs ...mcp.ServerConfig) []server.MCPServerSpec {
-	if cfgs == nil {
-		return nil
-	}
-	specs := make([]server.MCPServerSpec, len(cfgs))
-	for i, c := range cfgs {
-		specs[i] = c
-	}
-	return specs
+// testMCPSpec is a test-local server.MCPServerSpec. The Service never looks
+// inside a spec: it hands the specs to the engine factories, keeps a copy for
+// rehydration and reads only the name. So these tests do not need the MCP
+// adapter's own config type (internal/adapter/mcp.ServerConfig), only a value
+// with the same name, URL and timeout a factory can read back. The tests that
+// need the adapter's real client classifier are in internal/serverintegration.
+type testMCPSpec struct {
+	Name string
+	URL  string
 }
 
-// mcpConfig reads a spec that a factory received back as the adapter's config.
-func mcpConfig(spec server.MCPServerSpec) mcp.ServerConfig {
-	return spec.(mcp.ServerConfig)
-}
+// MCPServerName implements server.MCPServerSpec.
+func (s testMCPSpec) MCPServerName() string { return s.Name }
 
-// mcpConfigs is mcpConfig over a whole list.
-func mcpConfigs(specs []server.MCPServerSpec) []mcp.ServerConfig {
-	if specs == nil {
-		return nil
-	}
-	cfgs := make([]mcp.ServerConfig, len(specs))
-	for i, s := range specs {
-		cfgs[i] = mcpConfig(s)
-	}
-	return cfgs
-}
-
-// partitionClientMCP is the Config.ClientMCPPartition a host sets: the adapter's
-// shared classifier, with its result handed over as opaque specs.
-func partitionClientMCP(servers []mcpapi.ClientServer) ([]server.MCPServerSpec, error) {
-	cfgs, err := mcp.PartitionClientServers(servers)
-	if err != nil {
-		return nil, err
-	}
-	return mcpSpecs(cfgs...), nil
+// mcpConfig reads a spec that a factory received back as the test's spec.
+func mcpConfig(spec server.MCPServerSpec) testMCPSpec {
+	return spec.(testMCPSpec)
 }

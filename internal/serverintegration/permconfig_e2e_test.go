@@ -1,4 +1,4 @@
-package server_test
+package serverintegration
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // seededWorkspaces returns a server.WorkspaceFactory that builds a memfs
@@ -63,11 +64,11 @@ func newConfigService(t *testing.T, llm *mockllm.Provider, opts permconfig.Optio
 		root = candidate
 		break
 	}
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine:           engine,
 		Store:            memstore.New(),
 		SharedEngineRoot: root,
-		PlacementProvider: testPlacementProvider{
+		PlacementProvider: servertest.PlacementProvider{
 			Root: root, Workspaces: seededWorkspaces(files), FirstBind: &atomic.Bool{},
 		},
 		PlacementScope: "test",
@@ -149,7 +150,7 @@ func TestE2EPerSessionConfigDiverges(t *testing.T) {
 		// /repo-plain has no settings file: Write should fall to the built-in ask.
 	}
 	svc := newConfigService(t, llm, permconfig.Options{Conventional: true, TrustProject: true}, files, write)
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	// Session A: trusted project ALLOW → no ask, tool runs.
@@ -224,7 +225,7 @@ func TestE2EProjectDenyHonored(t *testing.T) {
 		"/repo-deny": {".mecatl/settings.yaml": writeDenyYAML},
 	}
 	svc := newConfigService(t, llm, permconfig.Options{Conventional: true, TrustProject: true}, files, write)
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	sawAsk, sawDeny := runWriteSession(t, client, "/repo-deny")
@@ -252,7 +253,7 @@ func TestE2EUntrustedProjectAllowIgnored(t *testing.T) {
 		"/repo-allow": {".mecatl/settings.yaml": writeAllowYAML},
 	}
 	svc := newConfigService(t, llm, permconfig.Options{Conventional: true, TrustProject: false}, files, write)
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	sawAsk, _ := runWriteSession(t, client, "/repo-allow")
@@ -274,7 +275,7 @@ func TestE2EClaudeImportHonored(t *testing.T) {
 	}
 	svc := newConfigService(t, llm,
 		permconfig.Options{Conventional: true, ImportClaude: true, TrustProject: true}, files, write)
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	sawAsk, _ := runWriteSession(t, client, "/repo-claude")

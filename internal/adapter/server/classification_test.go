@@ -8,9 +8,11 @@ import (
 // TestInvariant_owned_access_is_classified pins AC5.1:
 // the classification guard resolves EVERY current designated
 // application-facade (*Service), in-memory-registry/event-relay (also
-// *Service), cache/index (memory.CallerStore), and shared-system
-// (syscaller.Root) boundary to exactly one valid table entry. Model-facing
-// tools are guarded at their real composition registration sites in internal/app.
+// *Service) and shared-system (syscaller.Root) boundary to exactly one valid
+// table entry. The cache/index boundary (memory.CallerStore) is a root-module
+// type; its half of this test, under the same name, is in
+// internal/serverintegration (#3195). Model-facing tools are guarded at their
+// real composition registration sites in internal/app.
 func TestInvariant_owned_access_is_classified(t *testing.T) {
 	if errs := ClassifyAllBoundaries(); len(errs) > 0 {
 		for _, err := range errs {
@@ -110,7 +112,7 @@ func TestCallerSeparation_Scenario5_ExemptionsAreExplicitAndNarrow(t *testing.T)
 	// the PRODUCTION tables (not just the cases above) so a future edit that
 	// weakens a real entry's rationale fails here.
 	for _, table := range []map[string]ClassificationEntry{
-		serviceAccessTable, callerStoreAccessTable,
+		serviceAccessTable,
 	} {
 		for name, entry := range table {
 			if err := entry.validate(); err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -186,7 +185,7 @@ func TestLoadSessionWithMPCRetainsPriorEngineOnEnrollmentCollision(t *testing.T)
 	svc.mu.Lock()
 	priorEngine := svc.sessionEngines[created.ID]
 	svc.mu.Unlock()
-	_, err = svc.LoadSessionWithMCP(t.Context(), created.ID, []MCPServerSpec{mcp.ServerConfig{Name: "client"}})
+	_, err = svc.LoadSessionWithMCP(t.Context(), created.ID, []MCPServerSpec{testMCPSpec{Name: "client"}})
 	var collision *WorkspaceEnrollmentCollisionError
 	if !errors.As(err, &collision) || collision.Key != key || !errors.Is(err, ErrFailedPrecondition) {
 		t.Fatalf("MCP load collision = %v, want typed failed-precondition %q", err, key)

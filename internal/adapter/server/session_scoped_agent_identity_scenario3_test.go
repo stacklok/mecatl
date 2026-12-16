@@ -10,7 +10,6 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
 
 // newAgentDefBoundService builds a minimal Service wired with an
@@ -127,7 +126,7 @@ func TestSessionScopedAgentIdentity_Scenario3_LoadSessionWithMCPRejected(t *test
 	svc := newAgentDefBoundService(t)
 	sess := createAgentDefBoundSession(t, svc, "release-reviewer")
 
-	specs := []MCPServerSpec{mcp.ServerConfig{Name: "srv", URL: "https://example.invalid/mcp"}}
+	specs := []MCPServerSpec{testMCPSpec{Name: "srv", URL: "https://example.invalid/mcp"}}
 	if _, err := svc.LoadSessionWithMCP(context.Background(), sess.ID, specs); err == nil || !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("LoadSessionWithMCP with client MCP servers on an agent-bound session = %v, want an ErrInvalidArgument rejection", err)
 	}

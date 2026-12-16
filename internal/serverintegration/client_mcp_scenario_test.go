@@ -1,4 +1,4 @@
-package server_test
+package serverintegration
 
 import (
 	"bytes"
@@ -33,6 +33,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // --- harness -----------------------------------------------------------------
@@ -171,7 +172,7 @@ func clientMCPServiceUnreachable(t *testing.T, permit bool, rec *mcpSpecRecorder
 				Engine: agent.NewEngine(agent.Deps{
 					LLM:     llm,
 					Catalog: cat,
-					Policy:  permpolicy.NewPolicy(allowRules(), permstore.New()),
+					Policy:  permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), permstore.New()),
 					Model:   "test-model",
 				}),
 				// The honest mounted set. The Service compares it against the request
@@ -186,7 +187,7 @@ func clientMCPServiceUnreachable(t *testing.T, permit bool, rec *mcpSpecRecorder
 			}, nil
 		},
 	}
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -251,7 +252,7 @@ func TestSDKServerEnablers_Scenario9_UDSSessionMountsMCPServers(t *testing.T) {
 			mockllm.TextTurn("used the client server"),
 		)
 		svc := clientMCPService(t, true, rec, nil, llm)
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -326,7 +327,7 @@ func TestSDKServerEnablers_Scenario9_UDSSessionMountsMCPServers(t *testing.T) {
 		// no policy consultation.
 		rec := &mcpSpecRecorder{}
 		svc := clientMCPService(t, true, rec, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		if _, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{}); err != nil {
@@ -355,7 +356,7 @@ func TestSDKServerEnablers_Scenario9_McpServersRejectedOnTCPListener(t *testing.
 	t.Run("grpc: Unimplemented with the typed code", func(t *testing.T) {
 		rec := &mcpSpecRecorder{}
 		svc := clientMCPService(t, false, rec, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -399,7 +400,7 @@ func TestSDKServerEnablers_Scenario9_McpServersRejectedOnTCPListener(t *testing.
 		// The refusal is scoped to the FIELD, not to the deployment's ability to
 		// create sessions. A network-facing daemon must keep working normally.
 		svc := clientMCPService(t, false, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		if _, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{}); err != nil {
@@ -439,7 +440,7 @@ func TestSDKServerEnablers_Scenario9_ClientMCPRefusalIsWireScoped(t *testing.T) 
 // InvalidArgument rather than a silent drop of the servers the client asked for.
 func TestSDKServerEnablers_Scenario9_ClientMCPRejectedWithDebugTarget(t *testing.T) {
 	svc := clientMCPService(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -480,7 +481,7 @@ func TestSDKServerEnablers_Scenario9_ListenerScopedFeatureAdvertisement(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			svc := clientMCPService(t, tc.permit, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
 
-			client, cleanup := dialGRPC(t, svc)
+			client, cleanup := servertest.DialGRPC(t, svc)
 			defer cleanup()
 			info, err := client.GetCompatibilityInfo(context.Background(), &mecatlv1.GetCompatibilityInfoRequest{})
 			if err != nil {
@@ -587,7 +588,7 @@ func TestInvariant_no_stdio_mcp_ever(t *testing.T) {
 				rec := &mcpSpecRecorder{}
 				svc := clientMCPService(t, permit, rec, nil, mockllm.New(mockllm.TextTurn("ok")))
 
-				client, cleanup := dialGRPC(t, svc)
+				client, cleanup := servertest.DialGRPC(t, svc)
 				_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
 					McpServers: []*mecatlv1.McpServerSpec{{
 						Name:    tc.spec.Name,
@@ -671,7 +672,7 @@ func TestSDKServerEnablers_Scenario9_McpHeadersNeverLogged(t *testing.T) {
 			mockllm.TextTurn("done"),
 		)
 		svc := clientMCPService(t, true, rec, diag, llm)
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -729,7 +730,7 @@ func TestSDKServerEnablers_Scenario9_McpHeadersNeverLogged(t *testing.T) {
 				diag := &capturingDiag{}
 				svc := clientMCPService(t, a.permit, nil, diag, mockllm.New(mockllm.TextTurn("ok")))
 
-				client, cleanup := dialGRPC(t, svc)
+				client, cleanup := servertest.DialGRPC(t, svc)
 				_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
 					McpServers: []*mecatlv1.McpServerSpec{{
 						Name:    "notes",
@@ -772,7 +773,7 @@ func TestSDKServerEnablers_Scenario9_McpHeadersNeverLogged(t *testing.T) {
 		diag := &capturingDiag{}
 		svc := clientMCPServiceUnreachable(t, true, nil, diag, mockllm.New(mockllm.TextTurn("ok")), []string{"notes"})
 
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
 			McpServers: []*mecatlv1.McpServerSpec{protoMCPEntry()},
 		})
@@ -858,7 +859,7 @@ func TestSDKServerEnablers_Scenario9_SingleMCPValidationPath(t *testing.T) {
 
 	t.Run("the wire rejection is the shared validator's, verbatim", func(t *testing.T) {
 		svc := clientMCPService(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		bad := mcp.ClientServer{Name: "notes", Type: "http", URL: "ftp://mcp.example/mcp"}
@@ -881,7 +882,7 @@ func TestSDKServerEnablers_Scenario9_SingleMCPValidationPath(t *testing.T) {
 
 	t.Run("the server cap is the shared one", func(t *testing.T) {
 		svc := clientMCPService(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		many := make([]*mecatlv1.McpServerSpec, 0, mcp.MaxClientServers+1)
@@ -949,7 +950,7 @@ func TestSDKServerEnablers_Scenario9_PartialMountFailsTheWireCreate(t *testing.T
 	t.Run("grpc: one of two unreachable", func(t *testing.T) {
 		rec := &mcpSpecRecorder{}
 		svc := clientMCPServiceUnreachable(t, true, rec, nil, mockllm.New(mockllm.TextTurn("ok")), []string{"calendar"})
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -986,7 +987,7 @@ func TestSDKServerEnablers_Scenario9_PartialMountFailsTheWireCreate(t *testing.T
 
 	t.Run("grpc: every server unreachable", func(t *testing.T) {
 		svc := clientMCPServiceUnreachable(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")), []string{"notes", "calendar"})
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -1034,7 +1035,7 @@ func TestSDKServerEnablers_Scenario9_PartialMountFailsTheWireCreate(t *testing.T
 	t.Run("full mount still succeeds", func(t *testing.T) {
 		// The guard must not be a blanket refusal: the happy path is unchanged.
 		svc := clientMCPServiceUnreachable(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")), nil)
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		cs, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -1102,7 +1103,7 @@ func TestSDKServerEnablers_Scenario9_UnreportedMountFailsClosed(t *testing.T) {
 			}, nil
 		},
 	})
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -1136,7 +1137,7 @@ func sharedTestEngine() *agent.Engine {
 
 func mustService(t *testing.T, cfg server.Config) *server.Service {
 	t.Helper()
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -1209,7 +1210,7 @@ func TestSDKServerEnablers_Scenario9_ServerNameIsValidated(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &mcpSpecRecorder{}
 			svc := clientMCPService(t, true, rec, nil, mockllm.New(mockllm.TextTurn("ok")))
-			client, cleanup := dialGRPC(t, svc)
+			client, cleanup := servertest.DialGRPC(t, svc)
 			defer cleanup()
 
 			_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -1237,7 +1238,7 @@ func TestSDKServerEnablers_Scenario9_ServerNameIsValidated(t *testing.T) {
 
 	t.Run("a legal name still works", func(t *testing.T) {
 		svc := clientMCPService(t, true, nil, nil, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 		if _, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
 			McpServers: []*mecatlv1.McpServerSpec{{Name: "notes-v2.1_x", Url: "https://a.example/mcp", Type: "http"}},
@@ -1263,7 +1264,7 @@ func TestSDKServerEnablers_Scenario9_URLCredentialsRejected(t *testing.T) {
 	t.Run("userinfo is refused outright", func(t *testing.T) {
 		diag := &capturingDiag{}
 		svc := clientMCPService(t, true, nil, diag, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{
@@ -1299,7 +1300,7 @@ func TestSDKServerEnablers_Scenario9_URLCredentialsRejected(t *testing.T) {
 		// raw URL. Here the scheme is bad, so the URL reaches a rejection path.
 		diag := &capturingDiag{}
 		svc := clientMCPService(t, true, nil, diag, mockllm.New(mockllm.TextTurn("ok")))
-		client, cleanup := dialGRPC(t, svc)
+		client, cleanup := servertest.DialGRPC(t, svc)
 		defer cleanup()
 
 		_, err := client.CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{

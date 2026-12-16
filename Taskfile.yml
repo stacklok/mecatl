@@ -798,6 +798,11 @@ tasks:
     cmds:
       - sh .github/scripts/server-consumer.sh
 
+  test:server-tests-standalone:
+    desc: Build the session server's test packages with GOWORK=off in a throwaway module holding only the server and the root packages that move with it (#3195).
+    cmds:
+      - sh .github/scripts/server-tests-standalone.sh
+
   server:closure:
     desc: Check and count what internal/adapter/server reaches in this repository's modules and third-party modules (#3093).
     cmds:

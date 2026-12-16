@@ -12,7 +12,6 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	driverv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver/v1"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
@@ -39,17 +38,6 @@ func TestPathSurfaceInventoryEnforcesPublicBoundary(t *testing.T) {
 		}
 	}
 	inspectMessages(messages)
-
-	for _, typ := range []reflect.Type{reflect.TypeOf(client.Placement{}), reflect.TypeOf(client.SessionSnapshot{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			name := strings.ToLower(typ.Field(i).Name)
-			for _, fragment := range []string{"path", "workspace", "cwd", "root", "mount", "environmentref"} {
-				if strings.Contains(name, fragment) {
-					t.Fatalf("public mecatui client type %s exposes field %s", typ, typ.Field(i).Name)
-				}
-			}
-		}
-	}
 
 	svc := newPlacementContractService(t)
 	for name, body := range map[string]string{

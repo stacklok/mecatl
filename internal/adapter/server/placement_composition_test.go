@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	microvmadapter "github.com/stacklok/mecatl/internal/adapter/microvm"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -116,35 +115,6 @@ func TestPlacementAllocationOccursOnlyForRequestedProfile(t *testing.T) {
 	}
 	if provider.defaultBinds.Load() != 1 || provider.noFSBinds.Load() != 1 {
 		t.Fatalf("bind calls after no-fs: default=%d no-fs=%d", provider.defaultBinds.Load(), provider.noFSBinds.Load())
-	}
-}
-
-func TestPlacementReadinessFailurePersistsNothingAndDoesNotFallBack(t *testing.T) {
-	store := memstore.New()
-	readinessCalls := 0
-	provider, err := microvmadapter.NewPlacementProvider("unix:///run/unused-microvmd.sock", "/host/source", "microvm-local", "test", func(context.Context) error {
-		readinessCalls++
-		return errors.New("readiness failed")
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err := server.NewService(placementLifecycleConfig(provider, store))
-	if err != nil {
-		t.Fatalf("startup must not exercise readiness: %v", err)
-	}
-	if readinessCalls != 0 {
-		t.Fatalf("startup readiness calls = %d, want 0", readinessCalls)
-	}
-	defer svc.Close()
-	if _, err := svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{}); err == nil {
-		t.Fatal("CreateSession succeeded after readiness failure")
-	}
-	if _, err := store.Load(context.Background(), "created"); err == nil {
-		t.Fatal("failed readiness persisted a session")
-	}
-	if readinessCalls != 1 {
-		t.Fatalf("create readiness calls = %d, want 1", readinessCalls)
 	}
 }
 

@@ -17,7 +17,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -42,6 +41,22 @@ type persistedApprovalContext struct {
 	root      session.SessionID
 }
 
+// persistedApprovalWorkspaceKey carries the workspace the RunContext hook binds
+// to the tool. It stands in for the memory adapter's own context key
+// (memory.WithWorkspace and memory.WorkspaceFromContext): the test checks
+// that the Service hands the governance root to the hook on a resumed run, not
+// what the host stores it under.
+type persistedApprovalWorkspaceKey struct{}
+
+func withPersistedApprovalWorkspace(ctx context.Context, workspace string) context.Context {
+	return context.WithValue(ctx, persistedApprovalWorkspaceKey{}, workspace)
+}
+
+func persistedApprovalWorkspace(ctx context.Context) string {
+	workspace, _ := ctx.Value(persistedApprovalWorkspaceKey{}).(string)
+	return workspace
+}
+
 type persistedApprovalContextTool struct {
 	contexts chan<- persistedApprovalContext
 }
@@ -50,7 +65,7 @@ func (*persistedApprovalContextTool) Spec() tool.ToolSpec { return tool.ToolSpec
 func (*persistedApprovalContextTool) ReadOnly() bool      { return false }
 func (t *persistedApprovalContextTool) Execute(ctx context.Context, call session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
 	root, _ := port.RootSessionIDFromContext(ctx)
-	t.contexts <- persistedApprovalContext{workspace: memory.WorkspaceFromContext(ctx), root: root}
+	t.contexts <- persistedApprovalContext{workspace: persistedApprovalWorkspace(ctx), root: root}
 	return session.NewToolResult(call.ID, "wrote"), nil
 }
 
@@ -89,7 +104,7 @@ func TestSDKRunControls_PersistedApprovalUsesGovernanceMemoryRoot(t *testing.T) 
 				// The host decoration the composition root installs: the tool reads the
 				// workspace the hook binds, so a run entry that skips the hook shows here.
 				RunContext: func(ctx context.Context, info server.RunContextInfo) context.Context {
-					return memory.WithWorkspace(ctx, info.GovernanceRoot)
+					return withPersistedApprovalWorkspace(ctx, info.GovernanceRoot)
 				},
 				Now: func() time.Time { return time.Unix(0, 0) },
 			})
