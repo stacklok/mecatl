@@ -5,17 +5,13 @@ import (
 	"errors"
 	"io"
 	"iter"
-	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -29,31 +25,6 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
-
-// dialGRPC stands up an in-memory gRPC server backed by svc and returns a
-// connected client plus a cleanup func.
-func dialGRPC(t *testing.T, svc *server.Service) (mecatlv1.HarnessServiceClient, func()) {
-	t.Helper()
-	lis := bufconn.Listen(1 << 20)
-	gs := grpc.NewServer()
-	mecatlv1.RegisterHarnessServiceServer(gs, server.NewHarnessServer(svc))
-	go func() { _ = gs.Serve(lis) }()
-
-	conn, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return lis.DialContext(ctx)
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	return mecatlv1.NewHarnessServiceClient(conn), func() {
-		_ = conn.Close()
-		gs.Stop()
-		_ = lis.Close()
-	}
-}
 
 // newService builds a server.Service over a real *agent.Engine wired with
 // mockllm + memfs + permpolicy + the given tools and policy rules.

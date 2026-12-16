@@ -1452,7 +1452,7 @@ func TestCreateTeamNilWorkspaceFactoryReturnsErrorNotPanic(t *testing.T) {
 		Engine: engine,
 		Store:  memstore.New(),
 		PlacementProvider: testPlacementProvider{
-			root: "/ws", workspaces: func(string) tool.Workspace { return nil },
+			Root: "/ws", Workspaces: func(string) tool.Workspace { return nil },
 		},
 		PlacementScope: "test",
 		// provider-private environment construction failure

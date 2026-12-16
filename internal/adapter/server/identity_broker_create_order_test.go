@@ -94,7 +94,7 @@ func (p *rollbackProvider) Bind(ctx context.Context, req server.PlacementBindReq
 // rolls back the placement it provisioned: the refusal comes after both are
 // built, and the session was never saved.
 func TestIdentityBrokerRefusedCreateReleasesWhatItBuilt(t *testing.T) {
-	provider := &rollbackProvider{testPlacementProvider: testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}}}
+	provider := &rollbackProvider{testPlacementProvider: testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}}}
 	var built, closed atomic.Int32
 	f := newSessionOpenFixture(t, mockllm.New(), func(cfg *server.Config) {
 		cfg.MaxSessionEngines = 1

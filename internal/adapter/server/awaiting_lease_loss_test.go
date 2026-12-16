@@ -71,7 +71,7 @@ func newAwaitingLeaseService(
 	svc, err := server.NewService(server.Config{
 		Engine:             eng,
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{root: "/ws", firstBind: &atomic.Bool{}},
+		PlacementProvider:  testPlacementProvider{Root: "/ws", FirstBind: &atomic.Bool{}},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/ws",
 		SessionLease:       lease,

@@ -221,7 +221,7 @@ func (f *crashOwnershipFixture) newService(
 	cfg := server.Config{
 		Engine:             newEngine(provider),
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{root: "/workspace", firstBind: &atomic.Bool{}},
+		PlacementProvider:  testPlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/workspace",
 		SessionEngine:      factory,
@@ -608,7 +608,7 @@ func newCrashAwaitingService(
 	svc, err := server.NewService(server.Config{
 		Engine:             eng,
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{root: "/workspace", firstBind: &atomic.Bool{}},
+		PlacementProvider:  testPlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/workspace",
 		SessionLease:       lease,
