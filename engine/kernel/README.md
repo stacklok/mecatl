@@ -46,9 +46,9 @@ synchronous commit attempts with ordered `OnCommit` notification, explicit
 through a gate: atomic request commitment, final admission, at-most-once
 invocation, and outcome capture with best-effort usage.
 
-[`toolexec`](toolexec/doc.go) defines the two-phase `Executor` (`Prepare` and
-`Execute`), optional per-call scheduling `Classifier` (`ConcurrencySerial` and
-`ConcurrencyParallelRead`), and `Observer`, and provides two commit-gated
+[`toolexec`](toolexec/doc.go) defines the `Executor` contract (`Classify`,
+`Prepare`, and `Execute`), the closed `Concurrency` scheduling vocabulary
+(`ConcurrencySerial` and `ConcurrencyParallelRead`), and `Observer`, and provides two commit-gated
 drivers over a gate: synchronous single-call `Call`, and response-level `Batch`
 for read-parallel / mutate-serial wave scheduling with immediate-barrier
 `ToolInvocation.Prerequisites` and independent ready-read disposition commits.

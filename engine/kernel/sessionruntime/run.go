@@ -512,9 +512,8 @@ func (run *Run) absorb(m modelexec.Result) {
 // driver enters RunStageTools and executes them through Config.ToolExecutor
 // via toolexec.Batch (overlapping adjacent ConcurrencyParallelRead calls and
 // committing ready dispositions independently while enforcing serial barriers
-// and durable immediate-barrier Prerequisites, or serializing all calls when
-// Config.ToolExecutor does not implement toolexec.Classifier), then commits
-// the next turn's ModelRequest once every requested call has settled. The run
+// and durable immediate-barrier Prerequisites), then commits the next turn's
+// ModelRequest once every requested call has settled. The run
 // is closed out when a response requests no tools or the run stops. Observe it
 // with Run.Wait, Run.Status, or Subscribe; stop it with Run.Cancel.
 //
@@ -626,6 +625,11 @@ func (r *SessionRuntime) toolExecutor() toolexec.Executor {
 // unavailableToolExecutor settles every call as ToolNotInvokedUnavailable
 // before invocation, so a runtime without a ToolExecutor continues its run.
 type unavailableToolExecutor struct{}
+
+// Classify serializes unavailable calls as barriers.
+func (unavailableToolExecutor) Classify(toolexec.ClassifyInput) toolexec.Concurrency {
+	return toolexec.ConcurrencySerial
+}
 
 // Prepare reports the call as not invoked because no executor is available.
 func (unavailableToolExecutor) Prepare(context.Context, toolexec.PrepareInput) (toolexec.Preparation, error) {

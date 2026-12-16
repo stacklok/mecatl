@@ -34,11 +34,10 @@
 // Config.ToolExecutor with toolexec.Batch in read-parallel / mutate-serial
 // waves: adjacent ConcurrencyParallelRead calls may overlap and commit their
 // ToolDispositions independently while sibling reads remain in flight,
-// ConcurrencySerial calls (and Executors without toolexec.Classifier) enforce
-// serial barriers with durable immediate-barrier Prerequisites, and every
-// requested call settles before the next turn's ModelRequest is committed;
-// without a ToolExecutor each call is settled as unavailable and the run
-// continues. The
+// ConcurrencySerial calls enforce serial barriers with durable
+// immediate-barrier Prerequisites, and every requested call settles before the
+// next turn's ModelRequest is committed; without a ToolExecutor each call is
+// settled as unavailable and the run continues. The
 // run is closed out once a response requests no tools, RunInput.MaxModelSteps
 // is reached, or it stops. ActiveRun returns the owned run. A Run is scoped to
 // its own launch: Wait and Status observe it, RetryCommit resubmits a batch

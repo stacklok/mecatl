@@ -240,7 +240,7 @@ func (b *Batch) pause(err error) (BatchResult, error) {
 //
 // Execute returns sessiongate.ErrPendingCommit without work while paused and
 // ErrCallComplete once started. A nil or zero receiver or nil opCtx returns
-// ErrInvalid. Any invalid Concurrency returned by Classifier.Classify fails
+// ErrInvalid. Any invalid Concurrency returned by Executor.Classify fails
 // closed with ErrCaptureFailed before any commit is appended. On any non-paused
 // return, every spawned worker has exited and released its Gate Admission.
 func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
@@ -275,8 +275,8 @@ func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
 	for i := range b.calls {
 		b.calls[i].view = views[i]
 		ordinals[i] = b.calls[i].id.RequestRelative()
-		cls, ok := classify(b.exec, views[i])
-		if !ok {
+		cls := b.exec.Classify(ClassifyInput{Call: views[i]})
+		if !cls.valid() {
 			return b.finish(ErrCaptureFailed)
 		}
 		classes[i] = cls

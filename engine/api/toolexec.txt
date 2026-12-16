@@ -1,4 +1,4 @@
-    ifacemethod func (Classifier).Classify(in ClassifyInput) Concurrency
+    ifacemethod func (Executor).Classify(in ClassifyInput) Concurrency
     ifacemethod func (Executor).Execute(ctx context.Context, in ExecuteInput) (Outcome, error)
     ifacemethod func (Executor).Prepare(ctx context.Context, in PrepareInput) (Preparation, error)
     method func (*Batch).Execute(opCtx context.Context) (BatchResult, error)
@@ -28,12 +28,11 @@ type Batch struct{}
 type BatchInput struct{Calls []session.RequestedCallID; Limits codec.Limits}
 type BatchResult struct{Settled int; LastCommit session.CommitResult; ReloadRequired bool; UnsettledInvoked []session.RequestedCallID; UnsettledUninvoked []session.RequestedCallID}
 type Call struct{}
-type Classifier interface{Classify(in ClassifyInput) Concurrency}
 type ClassifyInput struct{Call session.RequestedCallView}
 type Concurrency int
 type DispositionKind int
 type ExecuteInput struct{Invocation session.ToolInvocationView; Limits codec.Limits}
-type Executor interface{Execute(ctx context.Context, in ExecuteInput) (Outcome, error); Prepare(ctx context.Context, in PrepareInput) (Preparation, error)}
+type Executor interface{Classify(in ClassifyInput) Concurrency; Execute(ctx context.Context, in ExecuteInput) (Outcome, error); Prepare(ctx context.Context, in PrepareInput) (Preparation, error)}
 type Observer struct{OnStage func(Stage)}
 type Outcome = session.ToolDisposition
 type Preparation struct{Invocation *session.ToolInvocation; NotInvoked *session.ToolDisposition}

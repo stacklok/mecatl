@@ -20,7 +20,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
-// classifyingToolExec wraps toolExec with an optional toolexec.Classifier.
+// classifyingToolExec wraps toolExec with a custom Classify hook and per-call counters.
 type classifyingToolExec struct {
 	toolExec
 	classify func(toolexec.ClassifyInput) toolexec.Concurrency

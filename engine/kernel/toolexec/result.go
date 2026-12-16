@@ -14,7 +14,7 @@ var (
 	// opCtx.
 	ErrInvalid = errors.New("invalid tool execution argument")
 	// ErrCaptureFailed reports that tool scheduling or outcome capture failed
-	// because of an invalid Concurrency from Classifier.Classify, a
+	// because of an invalid Concurrency from Executor.Classify, a
 	// contract-violating Preparation or Outcome shape, a malformed payload, or a
 	// limit rejection of a disposition before storage append. Nothing was
 	// appended for the failing step and no error or payload text is retained. A

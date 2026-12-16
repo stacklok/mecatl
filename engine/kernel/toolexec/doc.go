@@ -7,7 +7,7 @@
 //   - Call executes one requested tool call synchronously on the caller's
 //     goroutine without starting goroutines.
 //   - Batch executes a response's requested tool calls in read-parallel /
-//     mutate-serial waves using optional Classifier classification, recording
+//     mutate-serial waves using Executor.Classify, recording
 //     immediate-barrier ToolInvocation.Prerequisites and committing ready read
 //     dispositions independently while sibling reads remain in flight.
 //

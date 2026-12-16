@@ -516,6 +516,10 @@ type executor struct {
 	execute            func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error)
 }
 
+func (*executor) Classify(toolexec.ClassifyInput) toolexec.Concurrency {
+	return toolexec.ConcurrencySerial
+}
+
 func (e *executor) Prepare(ctx context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
 	e.prepares++
 	e.prepareIn = in

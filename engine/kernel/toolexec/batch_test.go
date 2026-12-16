@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
-// batchExecutor is a concurrency-safe Executor/Classifier test double for Batch.
+// batchExecutor is a concurrency-safe Executor test double for Batch.
 type batchExecutor struct {
 	mu       sync.Mutex
 	classify func(toolexec.ClassifyInput) toolexec.Concurrency
@@ -324,7 +324,7 @@ func TestBatchConcurrentReadOverlapAndIndependentCommit(t *testing.T) {
 }
 
 func TestBatchMixedWavesBarriersAndArgumentClassification(t *testing.T) {
-	// Single tool name "op" whose Classifier inspects arguments to choose
+	// Single tool name "op" whose Classify inspects arguments to choose
 	// ConcurrencyParallelRead vs ConcurrencySerial.
 	// Sequence: [R1, R2, M3, R4, R5, M6, R7].
 	f := newBatchFixture(t, []callSpec{
@@ -439,7 +439,7 @@ func TestBatchMixedWavesBarriersAndArgumentClassification(t *testing.T) {
 }
 
 func TestBatchDefaultExecutorSerializesAllCalls(t *testing.T) {
-	f := newFixture(t) // 3 calls, using plain *executor (does NOT implement Classifier)
+	f := newFixture(t) // 3 calls, using plain *executor whose Classify returns ConcurrencySerial
 	var active atomic.Int32
 	var maxActive atomic.Int32
 	exec := &executor{
@@ -464,7 +464,7 @@ func TestBatchDefaultExecutorSerializesAllCalls(t *testing.T) {
 		t.Fatalf("Batch.Execute() = %+v, %v", res, err)
 	}
 	if maxActive.Load() != 1 {
-		t.Fatalf("default non-Classifier executor maxActive = %d, want 1", maxActive.Load())
+		t.Fatalf("serial-classifying executor maxActive = %d, want 1", maxActive.Load())
 	}
 	want := [][]uint64{nil, {1}, {2}}
 	for _, snap := range f.both(t) {
