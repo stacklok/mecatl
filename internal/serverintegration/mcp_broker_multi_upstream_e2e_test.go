@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,10 +25,12 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/governance"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
+	"github.com/stacklok/mecatl/internal/adapter/server"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -221,9 +224,14 @@ type multiUpstreamFixture struct {
 	mcpB    *multiUpstreamMCP
 	store   *multiUpstreamTokenStore
 	process *mcpbroker.Process
-	service *Service
+	service *server.Service
 	gateway *httptest.Server
 	session *session.Session
+	// sessions is the Config.Store the fixture hands to its Service, and
+	// config the whole Config, so a test reads and wraps them without
+	// reaching into the Service.
+	sessions *fixtureSessionStore
+	config   server.Config
 
 	mu              sync.Mutex
 	catalogueBuilds [][]tool.Tool
@@ -255,28 +263,30 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 		t.Fatalf("mount ToolHive handlers: %v", err)
 	}
 
-	svc, err := NewService(Config{
-		Engine: brokerEngineResult().Engine, Store: memstore.New(),
+	f.sessions = &fixtureSessionStore{Store: memstore.New()}
+	f.config = server.Config{
+		Engine: brokerEngineResult().Engine, Store: f.sessions,
 		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test", NewID: func() session.SessionID { return "broker-e2e" },
 		MCPBroker: process.Runtime, WorkspaceEnrollment: true,
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__backend-a__whoami", "mcp__backend-b__whoami"}}, Provenance: "broker-e2e-test"}
 		},
-		SessionEngineWithTools: func(_ context.Context, _ ProviderSelector, _ []MCPServerSpec, _ SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, keys []string) (SessionEngineResult, error) {
+		SessionEngineWithTools: func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode, tools []tool.Tool, keys []string) (server.SessionEngineResult, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.catalogueBuilds = append(f.catalogueBuilds, append([]tool.Tool(nil), tools...))
 			if f.failBuilds > 0 {
 				f.failBuilds--
-				return SessionEngineResult{}, errors.New("injected engine replacement failure")
+				return server.SessionEngineResult{}, errors.New("injected engine replacement failure")
 			}
-			return SessionEngineResult{
+			return server.SessionEngineResult{
 				Engine:                    brokerEngineResult().Engine,
 				BrokerRegistrationKeys:    append([]string(nil), keys...),
 				NonBrokerRegistrationKeys: []string{"Read"},
 			}, nil
 		},
-	})
+	}
+	svc, err := server.NewService(f.config)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
@@ -290,13 +300,49 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if loaded, loadErr := svc.cfg.Store.Load(t.Context(), f.session.ID); loadErr != nil || loaded == nil {
+	if loaded, loadErr := f.sessions.Load(t.Context(), f.session.ID); loadErr != nil || loaded == nil {
 		t.Fatalf("load created session %q: %v", f.session.ID, loadErr)
 	}
 	return f
 }
 
-func (f *multiUpstreamFixture) start() WorkspaceEnrollmentProjection {
+// fixtureSessionStore is the fixture's session store: a memstore whose saves
+// fail once failSaves is set, as the Service's store swapped for a failing one
+// would.
+type fixtureSessionStore struct {
+	*memstore.Store
+	failSaves atomic.Bool
+}
+
+func (s *fixtureSessionStore) Save(ctx context.Context, sess *session.Session) error {
+	if s.failSaves.Load() {
+		return errors.New("injected aggregate save failure")
+	}
+	return s.Store.Save(ctx, sess)
+}
+
+// inspectionService returns a second Service over the fixture's config, its
+// session store and its broker process, with connector inspection wired:
+// ownership enforced, the broker process as the inspector, and store and
+// broker replaced by the test's spies. It stands in for setting those fields
+// on the fixture's live Service, which a test outside the server's package
+// cannot do. Inspection reads only the store and the inspector.
+func (f *multiUpstreamFixture) inspectionService(store port.SessionStore, broker brokercontract.Service) *server.Service {
+	f.t.Helper()
+	cfg := f.config
+	cfg.OwnershipEnforced = true
+	cfg.MCPConnectorInspector = f.process.Runtime
+	cfg.Store = store
+	cfg.MCPBroker = broker
+	svc, err := server.NewService(cfg)
+	if err != nil {
+		f.t.Fatalf("NewService for inspection: %v", err)
+	}
+	f.t.Cleanup(svc.Close)
+	return svc
+}
+
+func (f *multiUpstreamFixture) start() server.WorkspaceEnrollmentProjection {
 	f.t.Helper()
 	started, err := f.service.ConnectWorkspaceServices(f.t.Context(), f.session.ID)
 	if err != nil {
@@ -335,7 +381,7 @@ func (f *multiUpstreamFixture) drive(presentation string) int {
 	return status
 }
 
-func (f *multiUpstreamFixture) connect() (WorkspaceEnrollmentProjection, []tool.Tool) {
+func (f *multiUpstreamFixture) connect() (server.WorkspaceEnrollmentProjection, []tool.Tool) {
 	f.t.Helper()
 	connected, err := f.service.ConnectWorkspaceServices(f.t.Context(), f.session.ID)
 	if err != nil {
@@ -395,7 +441,7 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-func completeMultiUpstream(t *testing.T) (*multiUpstreamFixture, WorkspaceEnrollmentProjection, []tool.Tool) {
+func completeMultiUpstream(t *testing.T) (*multiUpstreamFixture, server.WorkspaceEnrollmentProjection, []tool.Tool) {
 	t.Helper()
 	f := newMultiUpstreamFixture(t, false)
 	started := f.start()
@@ -588,7 +634,7 @@ func TestToolHiveChainFailureDoesNotPublishPartialCatalogueE2E(t *testing.T) {
 	if callsA != 0 || callsB != 0 {
 		t.Fatalf("failed catalogue discovery invoked tools A/B = %d/%d", callsA, callsB)
 	}
-	loaded, err := f.service.cfg.Store.Load(t.Context(), f.session.ID)
+	loaded, err := f.sessions.Load(t.Context(), f.session.ID)
 	if err != nil {
 		t.Fatalf("load failed enrollment: %v", err)
 	}
@@ -660,7 +706,7 @@ func TestToolHiveRefreshDoesNotReenrollMecatlSessionE2E(t *testing.T) {
 	if _, err := wrapped.Execute(t.Context(), session.NewToolCall("refresh-a", wrapped.Spec().Name, json.RawMessage(`{}`)), tool.Environment{}); err != nil {
 		t.Fatalf("invoke A after expiry: %v", err)
 	}
-	loaded, err := f.service.cfg.Store.Load(t.Context(), f.session.ID)
+	loaded, err := f.sessions.Load(t.Context(), f.session.ID)
 	if err != nil {
 		t.Fatalf("load refreshed session: %v", err)
 	}

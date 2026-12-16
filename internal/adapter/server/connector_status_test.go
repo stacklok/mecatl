@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -265,8 +267,29 @@ func TestBrokerMCPStatus_Scenario1_Capabilities(t *testing.T) {
 	}
 }
 
+// connectorProtoBoundaryRepairsUTF8 is the private-state half of the bounded
+// broker wire projection; the half that needs the real broker process moved
+// to internal/serverintegration (#3195).
+func connectorProtoBoundaryRepairsUTF8(t *testing.T) {
+	svc, _ := connectorService(t, connectorOwner())
+	ctx := session.WithPrincipal(t.Context(), connectorOwner())
+	// The mechanical proto boundary still repairs a custom producer's bytes.
+	inventory, err := svc.ListSessionMcpConnectors(ctx, "connector-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory.Connectors[0].Name = "bad\xffname"
+	repaired := toProtoConnectorInventory(inventory)
+	if !utf8.ValidString(repaired.Connectors[0].Name) {
+		t.Fatal("invalid UTF-8 reached protobuf")
+	}
+	if _, err := proto.Marshal(repaired); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBrokerMCPStatus_Scenario2_Redaction(t *testing.T) {
-	t.Run("bounded broker wire projection", brokerConnectorWireProjection)
+	t.Run("proto boundary repairs UTF-8", connectorProtoBoundaryRepairsUTF8)
 	svc, spy := connectorService(t, connectorOwner())
 	ctx := session.WithPrincipal(t.Context(), connectorOwner())
 	spy.err = errors.New("SECRET https://private.example/token")

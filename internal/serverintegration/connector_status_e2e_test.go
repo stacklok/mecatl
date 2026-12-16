@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"context"
@@ -22,12 +22,9 @@ func (s *connectorBrokerSpy) AttachSession(ctx context.Context, id session.Sessi
 func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brokercontract.EnrollmentState, catalogue brokercontract.CatalogueState) {
 	t.Helper()
 	ctx := session.WithPrincipal(t.Context(), connectorOwner())
-	f.service.cfg.OwnershipEnforced = true
-	f.service.cfg.MCPConnectorInspector = f.process.Runtime
-	spy := &connectorStoreSpy{SessionStore: f.service.cfg.Store}
-	f.service.cfg.Store = spy
-	brokerSpy := &connectorBrokerSpy{Service: f.service.cfg.MCPBroker}
-	f.service.cfg.MCPBroker = brokerSpy
+	spy := &connectorStoreSpy{SessionStore: f.sessions}
+	brokerSpy := &connectorBrokerSpy{Service: f.config.MCPBroker}
+	inspector := f.inspectionService(spy, brokerSpy)
 	before, err := spy.Load(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +41,7 @@ func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brok
 	builds := len(f.catalogueBuilds)
 	f.mu.Unlock()
 	for range 3 {
-		inventory, err := f.service.ListSessionMcpConnectors(ctx, f.session.ID)
+		inventory, err := inspector.ListSessionMcpConnectors(ctx, f.session.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,11 +121,8 @@ func TestBrokerMCPStatus_Scenario1_PersistedPendingGate(t *testing.T) {
 		t.Fatalf("cancelled terminal broker attempt = %#v, %v", cancelled, err)
 	}
 
-	f.service.cfg.OwnershipEnforced = true
-	f.service.cfg.MCPConnectorInspector = f.process.Runtime
-	store := &connectorStoreSpy{SessionStore: f.service.cfg.Store}
-	f.service.cfg.Store = store
-	inventory, err := f.service.ListSessionMcpConnectors(ctx, f.session.ID)
+	store := &connectorStoreSpy{SessionStore: f.sessions}
+	inventory, err := f.inspectionService(store, f.config.MCPBroker).ListSessionMcpConnectors(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,12 +152,12 @@ func TestBrokerMCPStatus_Scenario1_PublicationBeforeSessionCommit(t *testing.T) 
 			if failure == "engine rebuild" {
 				f.failBuilds = 1
 			} else {
-				f.service.cfg.Store = &connectorStoreSpy{SessionStore: f.service.cfg.Store, fail: true}
+				f.sessions.failSaves.Store(true)
 			}
 			if _, err := f.service.ConnectWorkspaceServices(t.Context(), f.session.ID); err == nil {
 				t.Fatal("injected failure did not fire")
 			}
-			pending, err := f.service.cfg.Store.Load(t.Context(), f.session.ID)
+			pending, err := f.sessions.Load(t.Context(), f.session.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
