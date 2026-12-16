@@ -519805,6 +519805,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797430450657,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1788dcde09b7281d9ead17b76f7b37c7c0f81b54",
+          "message": "test(server): move the MCP broker and enrolment tests (#3296)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T15:31:00+01:00",
+          "tree_id": "46fec990825c81f296df261920dd1dfc990b1003",
+          "url": "https://github.com/stacklok/mecatl/commit/1788dcde09b7281d9ead17b76f7b37c7c0f81b54"
+        },
+        "date": 1797432199491,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13168,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12880,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -675681,6 +675720,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797432195699,
+  "lastUpdate": 1797432200182,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
