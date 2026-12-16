@@ -33,8 +33,8 @@ func TestToolHiveImportsStayBehindApprovedAdapterLeaves(t *testing.T) {
 		"internal/adapter/toolhivellm/tokensource.go":                     true,
 		// RFC 9728 protected-resource discovery (#1055), a separate ToolHive
 		// import leaf unrelated to the MCP broker's own construction/discovery.
-		"cmd/mecatui/resource_discovery.go":           true,
-		"internal/adapter/resourceurl/resourceurl.go": true,
+		"cmd/mecatui/resource_discovery.go":  true,
+		"session/resourceurl/resourceurl.go": true,
 		// AS-1, hosted on ToolHive's embedded authorization server (#2490).
 		"identitybroker/adapter/as1server/as1server.go": true,
 		// The identity broker's delegate client at AS-1 (#2607).

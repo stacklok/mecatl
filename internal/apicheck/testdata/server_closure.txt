@@ -1,12 +1,4 @@
 repo     identitybroker/contract
-repo     internal/adapter/childstore
-repo     internal/adapter/resourceurl
-repo     internal/agentcredential
-repo     internal/creatediag
-repo     internal/mcpapi  # leaf, stdlib only; moves into the module at the cut (#3191), at a path outside any internal/ of the server, because the MCP adapter imports it
-repo     internal/mcpbroker
-repo     internal/sessionretention
-repo     internal/syscaller
 contract contracts/gen/go/mecatl/v1  # #3190: served by the contracts module
 contract contracts/sessionaffinity  # #3190: served by the contracts module
 module   buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go

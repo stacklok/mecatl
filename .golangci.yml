@@ -110,7 +110,7 @@ linters:
         mcpapi-stdlib-only:
           list-mode: strict
           files:
-            - '**/internal/mcpapi/**.go'
+            - '**/session/mcpapi/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1143,10 +1143,10 @@ linters:
               desc: 'the lineage walk has no test helpers'
         # The agent credential holder keeps credentials in memory for the
         # server and the MCP broker; it calls only the abstract Service.
-        internal-agentcredential:
+        session-agentcredential:
           list-mode: strict
           files:
-            - '**/internal/agentcredential/**.go'
+            - '**/session/agentcredential/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1311,9 +1311,9 @@ linters:
             - google.golang.org/grpc
             - google.golang.org/protobuf
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/adapter/server
+            - pkg: github.com/stacklok/mecatl/session/server
               desc: 'the execution client is host-neutral; placement goes in kubernetes/placement'
-            - pkg: github.com/stacklok/mecatl/internal/creatediag
+            - pkg: github.com/stacklok/mecatl/session/creatediag
               desc: 'the execution client is host-neutral; diagnostics go in placement'
         internal-adapter-kubernetes-fixture-importers:
           list-mode: lax
@@ -1382,14 +1382,14 @@ linters:
               desc: 'MCP broker test support; production code never imports it'
         # servertest and its brokerfake sub-package are fixtures for the
         # session server's tests; only test files import them (#3195).
-        internal-adapter-server-servertest-importers:
+        session-server-servertest-importers:
           list-mode: lax
           files:
             - $all
             - '!$test'
-            - '!**/internal/adapter/server/servertest/**.go'
+            - '!**/session/server/servertest/**.go'
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/adapter/server/servertest
+            - pkg: github.com/stacklok/mecatl/session/server/servertest
               desc: 'session server test fixtures; production code never imports them'
         # Only the file that applies the test seam and mcpbrokertest may name
         # its value, so no production code can build a non-zero
@@ -1405,7 +1405,7 @@ linters:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker/internal/testseam
               desc: 'test-only MCP broker settings; set them with mcpbrokertest'
         # Composition and the command roots use the MCP broker contract
-        # (internal/mcpbroker); one file constructs the adapter.
+        # (session/mcpbroker); one file constructs the adapter.
         internal-adapter-mcpbroker-importers:
           list-mode: lax
           files:
@@ -1415,7 +1415,7 @@ linters:
             - '!$test'
           deny:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker
-              desc: 'only internal/app/mcp_broker_construction.go constructs the MCP broker adapter; depend on internal/mcpbroker'
+              desc: 'only internal/app/mcp_broker_construction.go constructs the MCP broker adapter; depend on session/mcpbroker'
         # learning: reflection domain; reuses governance's canonical untrusted
         # framing and tool's canonical memory security helpers.
         core-learning:
@@ -1452,6 +1452,38 @@ linters:
           deny:
             - pkg: os
               desc: 'agent (application loop) must not import os (CLAUDE.md layering rule); side effects belong in adapters/composition'
+        # --- session module (#3196) -------------------------------------------
+        # The session server and the packages that moved with it. Outside hosts
+        # import the module without the root module, so its non-test files reach
+        # only the standard library, the module itself, the engine, the contracts
+        # module, the identity broker contract and a few third-party packages;
+        # nothing under the root module (internal/, cmd/, the root path). The glob
+        # **/session/** also matches engine/session and engine/kernel/session,
+        # hence the two exclusions (a new engine directory named session needs
+        # one too; a broader '!**/engine/**.go' excluded the module's own files
+        # in a test run, so it is not used). toolhive/pkg/oauthproto (through
+        # resourceurl) and toolhive-core/audit (through server/authn.go) ship in
+        # the first tag on purpose; a later optional change removes them.
+        session-module:
+          list-mode: strict
+          files:
+            - '**/session/**.go'
+            - '!**/engine/session/**.go'
+            - '!**/engine/kernel/session/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/session/
+            - github.com/stacklok/mecatl/engine/
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1$
+            - github.com/stacklok/mecatl/contracts/sessionaffinity$
+            - github.com/stacklok/mecatl/identitybroker/contract$
+            - github.com/stacklok/toolhive-core/audit$
+            - github.com/stacklok/toolhive/pkg/oauthproto$
+            - golang.org/x/time/rate$
+            - google.golang.org/genproto/googleapis/rpc/errdetails$
+            - google.golang.org/grpc
+            - google.golang.org/protobuf/
         # --- agentdef agent definition format module ----------------------------
         # The definition format shared by the identity broker and the harness.
         # It imports nothing from Mecatl, so neither side depends on the other
