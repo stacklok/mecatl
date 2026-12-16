@@ -88,15 +88,56 @@ func outcome(err error) string {
 	}
 }
 
+// parityWait bounds every wait of a scenario: a join, a cancellation or a call
+// in flight that drifts into blocking fails the scenario within it instead of
+// hanging the test binary.
+const parityWait = 5 * time.Second
+
 // parityRun records the outcomes of one scenario on one runtime.
 type parityRun struct {
-	t     *testing.T
-	build func(call parityCall) parityBroker
-	log   []string
+	t        *testing.T
+	scenario string
+	broker   string
+	build    func(call parityCall) parityBroker
+	log      []string
 }
 
+// ctx returns a context that expires after parityWait, for an operation that
+// may wait: a join or a call in flight.
+func (r *parityRun) ctx() context.Context {
+	ctx, cancel := context.WithTimeout(r.t.Context(), parityWait)
+	r.t.Cleanup(cancel)
+	return ctx
+}
+
+// expired fails the scenario at step: something waited longer than
+// parityWait.
+func (r *parityRun) expired(step string) {
+	r.t.Helper()
+	r.t.Fatalf("scenario %q on %s, step %q: still waiting after %v", r.scenario, r.broker, step, parityWait)
+}
+
+// record logs step's outcome. An outcome that is a context deadline means a
+// bounded wait expired, so the scenario fails there.
 func (r *parityRun) record(step string, value any) {
+	r.t.Helper()
+	if err, ok := value.(error); ok && errors.Is(err, context.DeadlineExceeded) {
+		r.expired(step)
+	}
 	r.log = append(r.log, step+": "+toString(value))
+}
+
+// await returns what ch delivers, failing the scenario at step when nothing
+// arrives within parityWait.
+func await[T any](r *parityRun, step string, ch <-chan T) T {
+	r.t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(parityWait):
+		r.expired(step)
+		panic("unreachable")
+	}
 }
 
 func toString(value any) string {
@@ -119,7 +160,7 @@ func toString(value any) string {
 
 // attach records the outcome of an attachment and returns the handle.
 func (r *parityRun) attach(step string, broker parityBroker, id session.SessionID) brokercontract.Attachment {
-	attachment, got, err := broker.AttachSession(r.t.Context(), id)
+	attachment, got, err := broker.AttachSession(r.ctx(), id)
 	if err != nil {
 		r.record(step, err)
 		return nil
@@ -130,7 +171,7 @@ func (r *parityRun) attach(step string, broker parityBroker, id session.SessionI
 
 // call records the outcome of calling the attachment's calendar tool.
 func (r *parityRun) call(step string, attachment brokercontract.Attachment) {
-	r.record(step, invoke(r.t.Context(), attachment))
+	r.record(step, invoke(r.ctx(), attachment))
 }
 
 func invoke(ctx context.Context, attachment brokercontract.Attachment) error {
@@ -145,35 +186,55 @@ func invoke(ctx context.Context, attachment brokercontract.Attachment) error {
 	return err
 }
 
-// blockingCall is a call func whose calls wait for release, after closing
-// entered once.
-func blockingCall() (parityCall, <-chan struct{}, chan<- struct{}) {
+// blockingCall is a call func whose calls wait for release (or for their
+// context), after closing entered once. release is safe to call more than
+// once, and the test's cleanup calls it, so no call outlives the test.
+func (r *parityRun) blockingCall() (parityCall, <-chan struct{}, func()) {
 	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	return func(context.Context, session.ToolCall) (session.ToolResult, error) {
-		once.Do(func() { close(entered) })
-		<-release
-		return session.NewToolResult("call", "ok"), nil
+	released := make(chan struct{})
+	var enter, leave sync.Once
+	release := func() { leave.Do(func() { close(released) }) }
+	r.t.Cleanup(release)
+	return func(ctx context.Context, _ session.ToolCall) (session.ToolResult, error) {
+		enter.Do(func() { close(entered) })
+		select {
+		case <-released:
+			return session.NewToolResult("call", "ok"), nil
+		case <-ctx.Done():
+			return session.ToolResult{}, ctx.Err()
+		}
 	}, entered, release
 }
 
 // waitsFor reports whether op is still running after a short wait, then lets
-// it finish by closing release and records op's outcome.
-func (r *parityRun) waitsFor(step string, release chan<- struct{}, op func() error) {
+// it finish by calling release and records op's outcome.
+func (r *parityRun) waitsFor(step string, release func(), op func(context.Context) error) {
+	r.t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- op() }()
+	ctx := r.ctx()
+	go func() { done <- op(ctx) }()
 	select {
 	case err := <-done:
 		r.record(step+" waited", false)
 		r.record(step, err)
-		close(release)
+		release()
 		return
 	case <-time.After(50 * time.Millisecond):
 	}
 	r.record(step+" waited", true)
-	close(release)
-	r.record(step, <-done)
+	release()
+	r.record(step, await(r, step, done))
+}
+
+// callInFlight starts a call through attachment and returns its outcome
+// channel once the call func has entered.
+func (r *parityRun) callInFlight(attachment brokercontract.Attachment, entered <-chan struct{}) <-chan error {
+	r.t.Helper()
+	called := make(chan error, 1)
+	ctx := r.ctx()
+	go func() { called <- invoke(ctx, attachment) }()
+	await(r, "call enters the tool", entered)
+	return called
 }
 
 var parityScenarios = []struct {
@@ -191,8 +252,8 @@ var parityScenarios = []struct {
 		r.record("catalogue", strings.Join([]string{tools[0].Spec().Name, toString(tools[0].ReadOnly())}, " read-only="))
 		r.call("call first", first)
 		r.call("call second", second)
-		r.record("commit first", first.Commit(r.t.Context()))
-		r.record("commit second", second.Commit(r.t.Context()))
+		r.record("commit first", first.Commit(r.ctx()))
+		r.record("commit second", second.Commit(r.ctx()))
 		r.record("query tool", first.CallMcpWithQueryTool() == nil)
 	},
 	want: []string{"attach: created", "attach again: reattached", "same binding: true", "catalogue: mcp__calendar__list read-only=true", "call first: ok", "call second: ok", "commit first: ok", "commit second: ok", "query tool: true"},
@@ -201,7 +262,7 @@ var parityScenarios = []struct {
 	run: func(r *parityRun) {
 		broker := r.build(answerOK)
 		creator := r.attach("attach", broker, "parity-session")
-		r.record("abort", creator.Abort(r.t.Context()))
+		r.record("abort", creator.Abort(r.ctx()))
 		r.call("call aborted", creator)
 		again := r.attach("attach after abort", broker, "parity-session")
 		r.record("same binding", creator.Binding() == again.Binding())
@@ -213,7 +274,7 @@ var parityScenarios = []struct {
 		broker := r.build(answerOK)
 		creator := r.attach("attach", broker, "parity-session")
 		peer := r.attach("peer attach", broker, "parity-session")
-		r.record("abort creator", creator.Abort(r.t.Context()))
+		r.record("abort creator", creator.Abort(r.ctx()))
 		r.call("call peer", peer)
 		again := r.attach("attach after abort", broker, "parity-session")
 		r.record("same binding", peer.Binding() == again.Binding())
@@ -224,9 +285,9 @@ var parityScenarios = []struct {
 	run: func(r *parityRun) {
 		broker := r.build(answerOK)
 		creator := r.attach("attach", broker, "parity-session")
-		r.record("commit", creator.Commit(r.t.Context()))
-		r.record("abort", creator.Abort(r.t.Context()))
-		r.record("abort again", creator.Abort(r.t.Context()))
+		r.record("commit", creator.Commit(r.ctx()))
+		r.record("abort", creator.Abort(r.ctx()))
+		r.record("abort again", creator.Abort(r.ctx()))
 		r.attach("attach after abort", broker, "parity-session")
 	},
 	want: []string{"attach: created", "commit: ok", "abort: ok", "abort again: ok", "attach after abort: reattached"},
@@ -236,14 +297,14 @@ var parityScenarios = []struct {
 		broker := r.build(answerOK)
 		first := r.attach("attach", broker, "parity-session")
 		second := r.attach("attach again", broker, "parity-session")
-		closed, err := first.Close(r.t.Context())
+		closed, err := first.Close(r.ctx())
 		r.record("close", err)
 		r.record("close outcome", string(closed))
-		closed, err = first.Close(r.t.Context())
+		closed, err = first.Close(r.ctx())
 		r.record("close again", err)
 		r.record("close again outcome", string(closed))
 		r.call("call closed", first)
-		r.record("commit closed", first.Commit(r.t.Context()))
+		r.record("commit closed", first.Commit(r.ctx()))
 		r.call("call peer", second)
 		r.attach("attach after close", broker, "parity-session")
 	},
@@ -251,31 +312,27 @@ var parityScenarios = []struct {
 }, {
 	name: "Close joins a call in flight",
 	run: func(r *parityRun) {
-		call, entered, release := blockingCall()
+		call, entered, release := r.blockingCall()
 		broker := r.build(call)
 		attachment := r.attach("attach", broker, "parity-session")
-		called := make(chan error, 1)
-		go func() { called <- invoke(context.Background(), attachment) }()
-		<-entered
-		r.waitsFor("close", release, func() error {
-			_, err := attachment.Close(context.Background())
+		called := r.callInFlight(attachment, entered)
+		r.waitsFor("close", release, func(ctx context.Context) error {
+			_, err := attachment.Close(ctx)
 			return err
 		})
-		r.record("call in flight", <-called)
+		r.record("call in flight", await(r, "call in flight", called))
 	},
 	want: []string{"attach: created", "close waited: true", "close: ok", "call in flight: ok"},
 }, {
 	name: "Abort joins a call in flight",
 	run: func(r *parityRun) {
-		call, entered, release := blockingCall()
+		call, entered, release := r.blockingCall()
 		broker := r.build(call)
 		attachment := r.attach("attach", broker, "parity-session")
-		r.record("commit", attachment.Commit(r.t.Context()))
-		called := make(chan error, 1)
-		go func() { called <- invoke(context.Background(), attachment) }()
-		<-entered
-		r.waitsFor("abort", release, func() error { return attachment.Abort(context.Background()) })
-		r.record("call in flight", <-called)
+		r.record("commit", attachment.Commit(r.ctx()))
+		called := r.callInFlight(attachment, entered)
+		r.waitsFor("abort", release, attachment.Abort)
+		r.record("call in flight", await(r, "call in flight", called))
 	},
 	want: []string{"attach: created", "commit: ok", "abort waited: true", "abort: ok", "call in flight: ok"},
 }, {
@@ -289,22 +346,20 @@ var parityScenarios = []struct {
 			return session.ToolResult{}, ctx.Err()
 		})
 		first := r.attach("attach", broker, "parity-session")
-		r.record("commit", first.Commit(r.t.Context()))
+		r.record("commit", first.Commit(r.ctx()))
 		second := r.attach("attach again", broker, "parity-session")
-		called := make(chan error, 1)
-		go func() { called <- invoke(context.Background(), first) }()
-		<-entered
-		deleted, err := broker.DeleteSession(r.t.Context(), "parity-session")
+		called := r.callInFlight(first, entered)
+		deleted, err := broker.DeleteSession(r.ctx(), "parity-session")
 		r.record("delete", err)
 		r.record("delete outcome", string(deleted))
-		r.record("call in flight", <-called)
+		r.record("call in flight", await(r, "call in flight", called))
 		r.call("call first", first)
 		r.call("call second", second)
-		r.record("commit second", second.Commit(r.t.Context()))
-		closed, err := second.Close(r.t.Context())
+		r.record("commit second", second.Commit(r.ctx()))
+		closed, err := second.Close(r.ctx())
 		r.record("close second", err)
 		r.record("close second outcome", string(closed))
-		deleted, err = broker.DeleteSession(r.t.Context(), "parity-session")
+		deleted, err = broker.DeleteSession(r.ctx(), "parity-session")
 		r.record("delete again", err)
 		r.record("delete again outcome", string(deleted))
 		again := r.attach("attach after delete", broker, "parity-session")
@@ -316,9 +371,9 @@ var parityScenarios = []struct {
 	run: func(r *parityRun) {
 		broker := r.build(answerOK)
 		creator := r.attach("attach", broker, "parity-session")
-		_, err := broker.DeleteSession(r.t.Context(), "parity-session")
+		_, err := broker.DeleteSession(r.ctx(), "parity-session")
 		r.record("delete", err)
-		r.record("commit", creator.Commit(r.t.Context()))
+		r.record("commit", creator.Commit(r.ctx()))
 	},
 	want: []string{"attach: created", "delete: ok", "commit: state unavailable"},
 }, {
@@ -326,16 +381,16 @@ var parityScenarios = []struct {
 	run: func(r *parityRun) {
 		broker := r.build(answerOK)
 		first := r.attach("attach one", broker, "parity-one")
-		r.record("commit one", first.Commit(r.t.Context()))
+		r.record("commit one", first.Commit(r.ctx()))
 		second := r.attach("attach two", broker, "parity-two")
 		r.record("close runtime", broker.close())
 		r.call("call one", first)
 		r.call("call two", second)
-		r.record("commit two", second.Commit(r.t.Context()))
+		r.record("commit two", second.Commit(r.ctx()))
 		r.attach("attach after close", broker, "parity-one")
-		_, err := broker.DeleteSession(r.t.Context(), "parity-one")
+		_, err := broker.DeleteSession(r.ctx(), "parity-one")
 		r.record("delete after close", err)
-		closed, err := first.Close(r.t.Context())
+		closed, err := first.Close(r.ctx())
 		r.record("close handle", err)
 		r.record("close handle outcome", string(closed))
 		r.record("close runtime again", broker.close())
@@ -354,7 +409,7 @@ var parityScenarios = []struct {
 		} {
 			r.record(tc.label+" valid", brokercontract.ValidLogicalSessionID(tc.id))
 			r.attach(tc.label+" attach", broker, tc.id)
-			deleted, err := broker.DeleteSession(r.t.Context(), tc.id)
+			deleted, err := broker.DeleteSession(r.ctx(), tc.id)
 			r.record(tc.label+" delete", err)
 			r.record(tc.label+" delete outcome", string(deleted))
 		}
@@ -382,22 +437,22 @@ var parityScenarios = []struct {
 		broker := r.build(answerOK)
 		attachment := r.attach("attach", broker, "parity-session")
 		unknown := session.ExternalAuthorization{ID: "unknown", Binding: "unknown-binding", ExpiresAt: time.Now().Add(time.Hour)}
-		_, err := attachment.PresentAuthorization(r.t.Context(), unknown)
+		_, err := attachment.PresentAuthorization(r.ctx(), unknown)
 		r.record("present authorization", err)
-		_, err = attachment.AuthorizationStatus(r.t.Context(), unknown)
+		_, err = attachment.AuthorizationStatus(r.ctx(), unknown)
 		r.record("authorization status", err)
-		_, err = attachment.CancelAuthorization(r.t.Context(), unknown)
+		_, err = attachment.CancelAuthorization(r.ctx(), unknown)
 		r.record("cancel authorization", err)
-		_, err = attachment.BeginWorkspaceEnrollment(r.t.Context())
+		_, err = attachment.BeginWorkspaceEnrollment(r.ctx())
 		r.record("begin enrollment", err)
 		ref := brokercontract.WorkspaceEnrollmentRef{ID: "enrollment-unknown", RequiredServices: 1, ExpiresAt: time.Now().Add(time.Hour)}
-		_, err = attachment.ObserveWorkspaceEnrollment(r.t.Context(), ref)
+		_, err = attachment.ObserveWorkspaceEnrollment(r.ctx(), ref)
 		r.record("observe enrollment", err)
-		_, err = attachment.CancelWorkspaceEnrollment(r.t.Context(), ref)
+		_, err = attachment.CancelWorkspaceEnrollment(r.ctx(), ref)
 		r.record("cancel enrollment", err)
-		_, err = attachment.ObserveWorkspaceEnrollment(r.t.Context(), brokercontract.WorkspaceEnrollmentRef{})
+		_, err = attachment.ObserveWorkspaceEnrollment(r.ctx(), brokercontract.WorkspaceEnrollmentRef{})
 		r.record("observe invalid ref", err)
-		r.record("reset enrollment", attachment.ResetWorkspaceEnrollment(r.t.Context()))
+		r.record("reset enrollment", attachment.ResetWorkspaceEnrollment(r.ctx()))
 		reporter, ok := attachment.(brokercontract.CompletedEnrollmentAttachment)
 		r.record("reports completed enrollment", ok)
 		if ok {
@@ -417,7 +472,7 @@ func TestBrokerFakeMatchesTheRealRuntime(t *testing.T) {
 			got := map[string][]string{}
 			for _, broker := range parityBrokers {
 				t.Run(broker.name, func(t *testing.T) {
-					run := &parityRun{t: t, build: func(call parityCall) parityBroker { return broker.build(t, call) }}
+					run := &parityRun{t: t, scenario: scenario.name, broker: broker.name, build: func(call parityCall) parityBroker { return broker.build(t, call) }}
 					scenario.run(run)
 					got[broker.name] = run.log
 					if !slices.Equal(run.log, scenario.want) {
@@ -425,7 +480,9 @@ func TestBrokerFakeMatchesTheRealRuntime(t *testing.T) {
 					}
 				})
 			}
-			if !slices.Equal(got[parityBrokers[0].name], got[parityBrokers[1].name]) {
+			// A runtime whose scenario stopped at an expired wait has no log
+			// to compare; its failure already names the step.
+			if len(got) == len(parityBrokers) && !slices.Equal(got[parityBrokers[0].name], got[parityBrokers[1].name]) {
 				t.Errorf("brokerfake and the real runtime differ:\n %s: %q\n %s: %q", parityBrokers[0].name, got[parityBrokers[0].name], parityBrokers[1].name, got[parityBrokers[1].name])
 			}
 		})
