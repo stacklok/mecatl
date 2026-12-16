@@ -88,7 +88,7 @@ vars:
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
-  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybrokerintegration
+  RACE_SHARD_SERVER: ./internal/adapter/server ./internal/identitybrokerintegration ./internal/serverintegration
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
