@@ -520202,6 +520202,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797432199491,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1b14997698b2a5672cafe42325e25d56b86f515",
+          "message": "feat(kernel): qualify independent read completion and mutation barriers (#2893) (#3294)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-16T08:34:36-08:00",
+          "tree_id": "9af3ddbba763b25a32eaf2297d808242171db304",
+          "url": "https://github.com/stacklok/mecatl/commit/c1b14997698b2a5672cafe42325e25d56b86f515"
+        },
+        "date": 1797439702191,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -676192,6 +676231,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797439698024,
+  "lastUpdate": 1797439702935,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
