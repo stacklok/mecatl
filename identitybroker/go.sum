@@ -79,6 +79,7 @@ github.com/go-viper/mapstructure/v2 v2.5.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlnd
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
 github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
 github.com/gofrs/flock v0.13.2 h1:9o62TArG4T0f8L46kSf8sLtNUGvJEfiCK9md7/ilko0=
+github.com/gofrs/flock v0.13.2/go.mod h1:OEjpF6MC2Plt1fLXTTgXwnZohWbs/Alxf2i1qTne/Vg=
 github.com/gogo/protobuf v1.3.2 h1:Ov1cvc58UF3b5XjBnZv7+opcTcQFZebYjWzi34vdm4Q=
 github.com/gogo/protobuf v1.3.2/go.mod h1:P1XiOD3dCwIKUDQYPy72D8LYyHL2YPYrpS2s69NZV8Q=
 github.com/golang-jwt/jwt/v5 v5.4.0 h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM=
@@ -175,6 +176,7 @@ github.com/moby/term v0.5.2/go.mod h1:d3djjFCrjnB+fl8NJux+EJzu0msscUP+f8it8hPkFL
 github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826 h1:RWengNIwukTxcDr9M+97sNutRR1RKhG96O6jWumTTnw=
 github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826/go.mod h1:TaXosZuwdSHYgviHp1DAtfrULt5eUgsSMsZf+YrPgl8=
 github.com/nyaruka/phonenumbers v1.8.1 h1:2K9YMQuv1dCGqjjzB1DwmdCe89khT4KPBQb2CxAMMlU=
+github.com/nyaruka/phonenumbers v1.8.1/go.mod h1:fsKPJ70O9JetEA4ggnJadYTFWwtGPvu/lETTXNXq6Cs=
 github.com/oauth2-proxy/mockoidc v0.0.0-20261103160011-e06ed0b7cb7f h1:77CbP6dbTLM36hfG6LC0pl8Hz5gCDg8fCkc9yhxBFwQ=
 github.com/oauth2-proxy/mockoidc v0.0.0-20261103160011-e06ed0b7cb7f/go.mod h1:dU2VEPKHiXjl7w1+6N+Q7iMf5iGeUJ4HAojaSTNvYQM=
 github.com/oleiade/reflections v1.1.0 h1:D+I/UsXQB4esMathlt0kkZRJZdUDmhv5zGi/HOwYTWo=
@@ -239,6 +241,7 @@ github.com/stacklok/toolhive v0.80.0/go.mod h1:TahNo0Vy3IrZs/DgGt0gjFJSiuXpZFnOc
 github.com/stacklok/toolhive-core v0.0.65 h1:aT8INRfSpzz6uA6nW1g6fy/oj2gJ+uhiTegz5BPSybQ=
 github.com/stacklok/toolhive-core v0.0.65/go.mod h1:Qp6UhodFK4qwBaUKnuUsElsXXxZb8Lk7vYTOUMe8Kj0=
 github.com/stacklok/toolhive-core/redisconn v0.0.65 h1:GHc1TZ2XYZnXJS1baq6LAzxR0nygZPiI1AfTZwwHPdg=
+github.com/stacklok/toolhive-core/redisconn v0.0.65/go.mod h1:HGcr8rCS3a8O4VCnFuWbQOQws5Iq9JEGOkU/H7TRpC0=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/objx v0.5.3 h1:jmXUvGomnU1o3W/V5h2VEradbpJDwGrzugQQvL0POH4=
 github.com/stretchr/objx v0.5.3/go.mod h1:rDQraq+vQZU7Fde9LOZLr8Tax6zZvy4kuNKF+QYS+U0=
@@ -333,6 +336,7 @@ golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf/go.mod h1:VuBSChp6hKKsNlZeim
 golang.org/x/exp/event v0.0.0-20261113113407-e3970619a1a4 h1:ppjgPbdYSgg7zMTQAf04LfYuw5ZfinR2ef6wb2wiUmc=
 golang.org/x/exp/event v0.0.0-20261113113407-e3970619a1a4/go.mod h1:2tHNSFESwQ577GdewuwUeiphsbCMtVLO85oljUBPbdc=
 golang.org/x/exp/jsonrpc2 v0.0.0-20261206190424-7640f1e0f9bf h1:aNGwn3sjp9O/txIFoOKrOKaXhaAV5Tm4k0XkO2ZFwqs=
+golang.org/x/exp/jsonrpc2 v0.0.0-20261206190424-7640f1e0f9bf/go.mod h1:67gPbOFfZ1w6r8mE+d4dFVoHKizOtR+68d9q9AslpSA=
 golang.org/x/mod v0.2.0/go.mod h1:s0Qsj1ACt9ePp/hMypM3fl4fZqREWJwdYDEqhRiZZUA=
 golang.org/x/mod v0.3.0/go.mod h1:s0Qsj1ACt9ePp/hMypM3fl4fZqREWJwdYDEqhRiZZUA=
 golang.org/x/mod v0.5.1/go.mod h1:5OXOZSfqPIIbmVBIIKWRFfZjPR0E5r58TLhUjH0a2Ro=
