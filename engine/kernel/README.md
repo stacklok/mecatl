@@ -47,24 +47,28 @@ through a gate: atomic request commitment, final admission, at-most-once
 invocation, and outcome capture with best-effort usage.
 
 [`toolexec`](toolexec/doc.go) defines the two-phase `Executor` (`Prepare` and
-`Execute`) and `Observer`, and drives one synchronous commit-gated tool call
-through a gate: active-response membership check, preparation of effective
-`ToolInvocation` intent or pre-invocation `NotInvoked`, invocation commitment,
-final admission, at-most-once execution with strictly released bounded output
-and optional scrubbed `Diagnostic`, and disposition capture.
+`Execute`), optional per-call scheduling `Classifier` (`ConcurrencySerial` and
+`ConcurrencyParallelRead`), and `Observer`, and provides two commit-gated
+drivers over a gate: synchronous single-call `Call`, and response-level `Batch`
+for read-parallel / mutate-serial wave scheduling with immediate-barrier
+`ToolInvocation.Prerequisites` and independent ready-read disposition commits.
+Each requested call runs active-response membership check, preparation of
+effective `ToolInvocation` intent or pre-invocation `NotInvoked`, invocation
+commitment, final admission, at-most-once execution with strictly released
+bounded output and optional scrubbed `Diagnostic`, and disposition capture.
 
 [`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
 `resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
 out-of-band `Commit`/`WaitCommit`/`RetryCommit`, non-blocking `StartRun` driving
-sequential multi-turn `model → tool → model` runs (with optional `ToolExecutor`
-and `MaxModelSteps`, `ActiveRun`, and scoped `*Run` handles: `Status`, `Wait`,
-`RetryCommit`, `Cancel`), unified `Subscribe` event streams with atomic snapshot
-and bounded in-RAM `ProvisionalResponse` handoff plus unread progress coalescing
-and lag handling, explicit `Reload`, and ordered `Shutdown` that drains an
-interrupted run's closeout before closing subscriptions and the gate. Concurrent
-read-only tool execution and mutation barriers (`#2893`) and recovery of runs
-the runtime does not drive remain deferred. The
-[two-kind example](sessionruntime/example_test.go) demonstrates coexisting
+multi-turn `model → tool → model` runs (executing response tool phases via
+`toolexec.Batch` with optional `ToolExecutor` and `MaxModelSteps`, `ActiveRun`,
+and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
+`Subscribe` event streams with atomic snapshot and bounded in-RAM
+`ProvisionalResponse` handoff plus unread progress coalescing and lag handling,
+explicit `Reload`, and ordered `Shutdown` that drains an interrupted run's
+closeout and any admitted tool workers before closing subscriptions and the
+gate. Recovery of runs the runtime does not drive remains deferred (`#2665`).
+The [two-kind example](sessionruntime/example_test.go) demonstrates coexisting
 resource kinds in one Group without registration.
 
 Each layer's `format` package owns mutable persistence DTOs, generated codecs,

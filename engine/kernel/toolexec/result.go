@@ -10,18 +10,20 @@ import (
 
 var (
 	// ErrInvalid reports a nil or zero receiver, a nil gate or executor,
-	// invalid Limits, an invalid CallID or Prerequisites, or a nil opCtx.
+	// invalid Limits, an invalid CallID, Calls, or Prerequisites, or a nil
+	// opCtx.
 	ErrInvalid = errors.New("invalid tool execution argument")
-	// ErrCaptureFailed reports that a Preparation or Outcome could not be
-	// captured: a contract-violating shape, a malformed payload, or a limit
-	// rejection of the disposition before storage append. Nothing was appended
-	// for the failing step and no error or payload text is retained. A valid
-	// ToolInvocation rejected for limits is not a capture failure: it settles
-	// as ToolNotInvokedPreparationFailed. The caller should end the run with
-	// session.RunEndedCaptureFailed.
+	// ErrCaptureFailed reports that tool scheduling or outcome capture failed
+	// because of an invalid Concurrency from Classifier.Classify, a
+	// contract-violating Preparation or Outcome shape, a malformed payload, or a
+	// limit rejection of a disposition before storage append. Nothing was
+	// appended for the failing step and no error or payload text is retained. A
+	// valid ToolInvocation rejected for limits is not a capture failure: it
+	// settles as ToolNotInvokedPreparationFailed. The caller should end the run
+	// with session.RunEndedCaptureFailed.
 	ErrCaptureFailed = errors.New("tool outcome capture failed")
-	// ErrCallComplete reports Execute on a Call that already started or
-	// reached a terminal state.
+	// ErrCallComplete reports Execute on a Call or Batch that already started
+	// or reached a terminal state.
 	ErrCallComplete = errors.New("tool call already complete")
 )
 

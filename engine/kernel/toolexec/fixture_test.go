@@ -226,6 +226,7 @@ type fixture struct {
 type fixtureOptions struct {
 	hold        bool
 	retryWindow int64
+	onCommit    func(prev, next session.Snapshot, res session.CommitResult)
 }
 
 type fixtureOption func(*fixtureOptions)
@@ -235,6 +236,11 @@ func withShutdownHold(o *fixtureOptions) { o.hold = true }
 
 // withRetryWindow sets the History retry window.
 func withRetryWindow(n int64) fixtureOption { return func(o *fixtureOptions) { o.retryWindow = n } }
+
+// withOnCommit registers a Gate.OnCommit observer on the fixture's gate.
+func withOnCommit(fn func(prev, next session.Snapshot, res session.CommitResult)) fixtureOption {
+	return func(o *fixtureOptions) { o.onCommit = fn }
+}
 
 func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 	t.Helper()
@@ -289,6 +295,7 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 			Clock:         f.gateClock,
 			CommitTimeout: commitTimeout,
 			Reload:        f.load,
+			OnCommit:      o.onCommit,
 		})
 		if err != nil {
 			return nil, err

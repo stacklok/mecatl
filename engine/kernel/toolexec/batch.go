@@ -1,0 +1,778 @@
+package toolexec
+
+import (
+	"context"
+	"errors"
+
+	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/session"
+	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
+)
+
+// BatchInput configures one response-level Batch. NewBatch copies Calls.
+type BatchInput struct {
+	// Calls is the response's complete unsettled call set in response order.
+	// Required and non-empty; every ID must be structurally valid, share the
+	// same RequestID, and have strictly increasing RequestRelative ordinals.
+	Calls []session.RequestedCallID
+	// Limits bounds payloads handed to and returned by the Executor. Required;
+	// NewBatch rejects invalid limits.
+	Limits codec.Limits
+}
+
+// BatchResult reports a Batch's cumulative progress. Every returned copy has
+// freshly allocated unsettled slices so callers cannot alias Batch state.
+// Commit results are factual storage evidence as defined by
+// session.CommitResult, never acceptance by themselves.
+type BatchResult struct {
+	// Settled is the cumulative count of calls whose ToolDisposition commit
+	// was accepted by this Batch. It survives pauses.
+	Settled int
+	// LastCommit is the latest ToolInvocation or ToolDisposition commit
+	// attempt's result, or zero when no commit was attempted.
+	LastCommit session.CommitResult
+	// ReloadRequired reports that a commit left the gate reload-required.
+	ReloadRequired bool
+	// UnsettledInvoked lists unsettled calls in response order for which
+	// Executor.Execute was entered. A caller closing out the run must record
+	// Indeterminate for these calls, never NotInvoked.
+	UnsettledInvoked []session.RequestedCallID
+	// UnsettledUninvoked lists unsettled calls in response order for which
+	// Executor.Execute was not entered.
+	UnsettledUninvoked []session.RequestedCallID
+}
+
+// callState tracks one call's explicit lifecycle state independently of active
+// worker counts and gate Admissions.
+type callState int
+
+const (
+	// callPending precedes an accepted ToolInvocation.
+	callPending callState = iota
+	// callInvocationCommitted marks an accepted ToolInvocation not yet admitted
+	// for Executor.Execute.
+	callInvocationCommitted
+	// callInvoked marks a call whose final Admission was granted and whose
+	// Executor.Execute is in flight.
+	callInvoked
+	// callOutcomeReady marks a call whose Executor.Execute returned (and
+	// released its Admission) but whose ToolDisposition is not yet accepted.
+	callOutcomeReady
+	// callSettled marks a call whose ToolDisposition commit was accepted.
+	callSettled
+)
+
+// pauseKind identifies which commit phase a paused Batch will resume on
+// RetryCommit.
+type pauseKind int
+
+const (
+	pauseNone pauseKind = iota
+	pauseInvocationCommit
+	pauseDispositionCommit
+)
+
+// batchCall holds per-call execution state owned exclusively by the Batch's
+// coordinator goroutine.
+type batchCall struct {
+	id          session.RequestedCallID
+	view        session.RequestedCallView
+	state       callState
+	invPrevHead history.CommitRef
+	invHead     history.CommitRef
+}
+
+// waveSpec describes one contiguous slice [start, end) of calls executed
+// together under the same immediate-barrier Prerequisites.
+type waveSpec struct {
+	start         int
+	end           int
+	prerequisites []uint64
+}
+
+// workerResult carries one worker goroutine's Executor.Execute return back to
+// the coordinator goroutine after the worker releases its Admission.
+type workerResult struct {
+	idx int
+	out Outcome
+	err error
+}
+
+// Batch drives a response's requested tool calls through a Gate using
+// read-parallel / mutate-serial wave scheduling. Obtain it from NewBatch; the
+// zero Batch is unusable. It is not safe for concurrent use: Execute and
+// RetryCommit must be serialized by the caller.
+//
+// A single coordinator goroutine (the caller's goroutine) owns all Classify,
+// Prepare, Snapshot, Commit, Retry, and Admit calls, while worker goroutines
+// run only Executor.Execute for multi-call ConcurrencyParallelRead waves. Each
+// worker releases its sessiongate.Admission before sending its result to a
+// buffered channel so ready outcomes commit independently without blocking
+// sibling workers and inFlight == 0 guarantees zero active Admissions remain.
+//
+// Batch never retries storage automatically, never re-runs Prepare or Execute
+// after a paused commit, and never ends the run.
+//
+// Provisional: Prepare and storage commits serialize on the coordinator
+// goroutine (deeper storage-wait responsiveness is #2894), read waves are
+// unbounded beyond codec.Limits (using a 1-call bridge wave above 4096 calls),
+// and per-call states cover only synchronous/worker execution (revisit for
+// hooks/asks #2670 and parkable tools #3292).
+type Batch struct {
+	gate   *sessiongate.Gate
+	exec   Executor
+	calls  []batchCall
+	limits codec.Limits
+
+	state state
+	waves []waveSpec
+
+	// Active wave execution state; survives ErrAcceptanceUnknown pauses.
+	waveIdx    int
+	nextLaunch int
+	inFlight   int
+	doneCh     chan workerResult
+	execOpCtx  context.Context
+	retryOpCtx context.Context // non-nil only during RetryCommit when opCtx != execOpCtx
+	stopRetry  func() bool     // detaches retryOpCtx AfterFunc for the active wave
+	waveCtx    context.Context
+	waveCancel context.CancelCauseFunc
+
+	// Paused commit state (valid only when state == statePaused).
+	pausedKind pauseKind
+	pausedIdx  int
+
+	// Stopping and error state; survives ErrAcceptanceUnknown pauses.
+	stopping        bool
+	captureFailed   bool
+	noCommits       bool
+	hasNoCommitsErr bool
+	primaryErr      error
+
+	// Cumulative progress reported in BatchResult.
+	settled        int
+	lastCommit     session.CommitResult
+	reloadRequired bool
+}
+
+// NewBatch validates its arguments without I/O. It returns ErrInvalid for a nil
+// gate or executor, invalid in.Limits, an empty in.Calls, any invalid call ID,
+// mismatched RequestIDs, or non-strictly-increasing RequestRelative ordinals.
+func NewBatch(gate *sessiongate.Gate, exec Executor, in BatchInput) (*Batch, error) {
+	if gate == nil || exec == nil || len(in.Calls) == 0 {
+		return nil, ErrInvalid
+	}
+	if _, err := codec.NewBudget(in.Limits); err != nil {
+		return nil, ErrInvalid
+	}
+	calls := make([]batchCall, len(in.Calls))
+	var reqID session.ModelRequestID
+	var prevRel uint64
+	for i, id := range in.Calls {
+		if id.Validate() != nil {
+			return nil, ErrInvalid
+		}
+		rel := id.RequestRelative()
+		if i == 0 {
+			reqID = id.RequestID()
+		} else if id.RequestID() != reqID || rel <= prevRel {
+			return nil, ErrInvalid
+		}
+		prevRel = rel
+		calls[i] = batchCall{id: id, state: callPending}
+	}
+	return &Batch{
+		gate:   gate,
+		exec:   exec,
+		calls:  calls,
+		limits: in.Limits,
+	}, nil
+}
+
+// valid reports whether b was built by NewBatch.
+func (b *Batch) valid() bool { return b != nil && b.gate != nil }
+
+// result constructs a detached BatchResult snapshot of b's current progress.
+func (b *Batch) result() BatchResult {
+	res := BatchResult{
+		Settled:        b.settled,
+		LastCommit:     b.lastCommit,
+		ReloadRequired: b.reloadRequired,
+	}
+	for i := range b.calls {
+		switch b.calls[i].state {
+		case callSettled:
+		case callInvoked, callOutcomeReady:
+			res.UnsettledInvoked = append(res.UnsettledInvoked, b.calls[i].id)
+		default:
+			res.UnsettledUninvoked = append(res.UnsettledUninvoked, b.calls[i].id)
+		}
+	}
+	return res
+}
+
+// finish marks the Batch terminal, cancels any active wave context, and returns
+// the final BatchResult with err. Callers must ensure inFlight == 0 first.
+func (b *Batch) finish(err error) (BatchResult, error) {
+	b.closeWave()
+	b.state = stateDone
+	return b.result(), err
+}
+
+// pause retains the gate's uncertain frozen batch for an explicit RetryCommit
+// without canceling already-admitted sibling workers.
+func (b *Batch) pause(err error) (BatchResult, error) {
+	b.state = statePaused
+	return b.result(), err
+}
+
+// Execute validates response membership, classifies all calls in one pure pass,
+// partitions them into read-parallel and serial-barrier waves with
+// immediate-barrier Prerequisites, and drives all waves to completion.
+//
+// opCtx governs all Prepare, final admission, and admitted Execute work of the
+// Batch until the Batch reaches a terminal state, including across
+// ErrAcceptanceUnknown pauses. Callers that may pause and call RetryCommit must
+// pass a sticky operation context (for example a run context) rather than a
+// per-call context canceled on return. Storage attempts remain bounded by the
+// gate's ownership context and commit timeout.
+//
+// Execute returns sessiongate.ErrPendingCommit without work while paused and
+// ErrCallComplete once started. A nil or zero receiver or nil opCtx returns
+// ErrInvalid. Any invalid Concurrency returned by Classifier.Classify fails
+// closed with ErrCaptureFailed before any commit is appended. On any non-paused
+// return, every spawned worker has exited and released its Gate Admission.
+func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
+	if !b.valid() || opCtx == nil {
+		return BatchResult{}, ErrInvalid
+	}
+	switch b.state {
+	case stateIdle:
+	case statePaused:
+		return b.result(), sessiongate.ErrPendingCommit
+	default:
+		return b.result(), ErrCallComplete
+	}
+	b.state = stateRunning
+	b.execOpCtx = opCtx
+
+	if err := opCtx.Err(); err != nil {
+		return b.finish(err)
+	}
+	snap, err := b.gate.Snapshot()
+	if err != nil {
+		b.stopGate(err, false)
+		return b.finish(err)
+	}
+	views, err := b.lookupRequestedCalls(snap)
+	if err != nil {
+		return b.finish(err)
+	}
+
+	classes := make([]Concurrency, len(b.calls))
+	ordinals := make([]uint64, len(b.calls))
+	for i := range b.calls {
+		b.calls[i].view = views[i]
+		ordinals[i] = b.calls[i].id.RequestRelative()
+		cls, ok := classify(b.exec, views[i])
+		if !ok {
+			return b.finish(ErrCaptureFailed)
+		}
+		classes[i] = cls
+	}
+	b.waves = partitionWaves(classes, ordinals)
+	b.waveIdx = 0
+	b.startWave()
+	return b.driveWaves(opCtx)
+}
+
+// RetryCommit resubmits the gate's frozen batch once when paused and resumes
+// scheduling or draining from the paused point without re-preparing or
+// re-invoking any call. When opCtx differs from Execute's opCtx, cancellation
+// of opCtx is linked additively to the active wave context for the duration of
+// this call without replacing Execute's sticky opCtx.
+//
+// It returns sessiongate.ErrNoPendingCommit when not paused. A retry refused
+// with sessiongate.ErrBusy, or another session.ErrAcceptanceUnknown, stays
+// paused without canceling already-admitted siblings. Any other terminal error
+// stops further launches and drains all in-flight workers before returning. A
+// nil or zero receiver or nil opCtx returns ErrInvalid.
+func (b *Batch) RetryCommit(opCtx context.Context) (BatchResult, error) {
+	if !b.valid() || opCtx == nil {
+		return BatchResult{}, ErrInvalid
+	}
+	if b.state != statePaused {
+		return b.result(), sessiongate.ErrNoPendingCommit
+	}
+	b.state = stateRunning
+
+	if opCtx != b.execOpCtx {
+		b.retryOpCtx = opCtx
+		b.attachRetryCtx()
+		defer func() {
+			b.detachRetryCtx()
+			b.retryOpCtx = nil
+		}()
+	}
+
+	res, err := b.gate.Retry()
+	if errors.Is(err, sessiongate.ErrBusy) {
+		return b.pause(err)
+	}
+	if res.Proposal == (history.CommitRef{}) {
+		res = b.lastCommit
+	}
+	kind, idx := b.pausedKind, b.pausedIdx
+	b.pausedKind = pauseNone
+
+	var paused bool
+	var pauseErr error
+	if kind == pauseInvocationCommit {
+		paused, pauseErr = b.afterInvocationCommit(opCtx, idx, res, err)
+	} else {
+		paused, pauseErr = b.afterDispositionCommit(idx, res, err)
+	}
+	if paused {
+		return b.pause(pauseErr)
+	}
+	return b.driveWaves(opCtx)
+}
+
+// lookupRequestedCalls performs one O(records since response + len(calls))
+// backward scan to verify that every call in b.calls belongs to the active
+// run's latest accepted ModelResponse and has no accepted ToolInvocation or
+// ToolDisposition.
+func (b *Batch) lookupRequestedCalls(snap session.Snapshot) ([]session.RequestedCallView, error) {
+	reqID := b.calls[0].id.RequestID()
+	if reqID.RunID() != snap.ActiveRun() {
+		return nil, session.ErrTransition
+	}
+	want := make(map[session.RequestedCallID]int, len(b.calls))
+	for i := range b.calls {
+		want[b.calls[i].id] = i
+	}
+	for i := snap.RecordCount() - 1; i >= 0; i-- {
+		r := snap.RecordAt(i)
+		if v, ok := r.ToolInvocation(); ok {
+			if _, ours := want[v.CallID()]; ours {
+				return nil, session.ErrTransition
+			}
+			continue
+		}
+		if v, ok := r.ToolDisposition(); ok {
+			if _, ours := want[v.CallID()]; ours {
+				return nil, session.ErrTransition
+			}
+			continue
+		}
+		if resp, ok := r.ModelResponse(); ok {
+			if resp.RequestID() != reqID {
+				return nil, session.ErrTransition
+			}
+			views := make([]session.RequestedCallView, len(b.calls))
+			found := 0
+			for call := range resp.Calls() {
+				if idx, ok := want[call.ID()]; ok {
+					views[idx] = call
+					found++
+				}
+			}
+			if found != len(b.calls) {
+				return nil, session.ErrTransition
+			}
+			return views, nil
+		}
+		if isPhaseBoundary(r) {
+			return nil, session.ErrTransition
+		}
+	}
+	return nil, session.ErrTransition
+}
+
+// partitionWaves groups calls into ordered waves with immediate-barrier
+// (transitive-reduction) Prerequisites. Each ConcurrencySerial call forms a
+// 1-call wave. Consecutive ConcurrencyParallelRead calls form concurrent waves
+// of at most maxPrerequisites calls; immediately after a full maxPrerequisites
+// wave, the next read runs as a 1-call bridge wave carrying all
+// maxPrerequisites edges and collapsing the barrier to that single call so
+// subsequent reads resume concurrently without exceeding the schema bound.
+func partitionWaves(classes []Concurrency, ordinals []uint64) []waveSpec {
+	var waves []waveSpec
+	var barrier []uint64
+	for i := 0; i < len(classes); {
+		start := i
+		var end int
+		switch {
+		case classes[i] == ConcurrencySerial:
+			end = i + 1
+		case len(barrier) == maxPrerequisites:
+			// 1-call bridge wave collapses a full maxPrerequisites barrier into
+			// one edge so following reads remain concurrent within schema limits.
+			end = i + 1
+		default:
+			end = i + 1
+			for end < len(classes) && classes[end] == ConcurrencyParallelRead && end-start < maxPrerequisites {
+				end++
+			}
+		}
+		waves = append(waves, waveSpec{
+			start:         start,
+			end:           end,
+			prerequisites: barrier,
+		})
+		nextBarrier := make([]uint64, end-start)
+		copy(nextBarrier, ordinals[start:end])
+		barrier = nextBarrier
+		i = end
+	}
+	return waves
+}
+
+// startWave initializes waveCtx and doneCh for b.waves[b.waveIdx].
+func (b *Batch) startWave() {
+	wave := b.waves[b.waveIdx]
+	b.nextLaunch = wave.start
+	b.inFlight = 0
+	if wave.end-wave.start > 1 {
+		b.doneCh = make(chan workerResult, wave.end-wave.start)
+	} else {
+		b.doneCh = nil
+	}
+	b.waveCtx, b.waveCancel = context.WithCancelCause(b.execOpCtx)
+	b.attachRetryCtx()
+}
+
+// attachRetryCtx links b.retryOpCtx (when set) to the current wave's cancel
+// function by capturing a local copy of b.waveCancel so the AfterFunc
+// goroutine never reads Batch fields concurrently with coordinator writes.
+func (b *Batch) attachRetryCtx() {
+	if b.retryOpCtx == nil || b.waveCancel == nil {
+		return
+	}
+	retryCtx := b.retryOpCtx
+	cancel := b.waveCancel
+	if retryCtx.Err() != nil {
+		cancel(context.Cause(retryCtx))
+		return
+	}
+	b.stopRetry = context.AfterFunc(retryCtx, func() { cancel(context.Cause(retryCtx)) })
+}
+
+// detachRetryCtx unregisters the current wave's retryOpCtx AfterFunc, if any.
+func (b *Batch) detachRetryCtx() {
+	if b.stopRetry != nil {
+		b.stopRetry()
+		b.stopRetry = nil
+	}
+}
+
+// closeWave releases waveCtx resources after all workers of the wave exited.
+func (b *Batch) closeWave() {
+	b.detachRetryCtx()
+	if b.waveCancel != nil {
+		b.waveCancel(nil)
+		b.waveCancel = nil
+	}
+	b.doneCh = nil
+}
+
+// opCtxErr returns Execute's sticky opCtx error or, if distinct, the current
+// call's opCtx error.
+func (b *Batch) opCtxErr(opCtx context.Context) error {
+	if err := b.execOpCtx.Err(); err != nil {
+		return err
+	}
+	if opCtx != nil && opCtx != b.execOpCtx {
+		return opCtx.Err()
+	}
+	return nil
+}
+
+// finalErr returns the error reported when the Batch terminates in stopping
+// mode. Caller opCtx cancellation takes precedence over ordinary Prepare or
+// Execute errors, but never masks ErrCaptureFailed or gate/storage errors that
+// stopped further commits.
+func (b *Batch) finalErr(opCtx context.Context) error {
+	if !b.noCommits && !b.captureFailed {
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+			return ctxErr
+		}
+	}
+	return b.primaryErr
+}
+
+// beginStop transitions b into stopping mode, signals in-flight workers via
+// waveCancel, and records err according to precedence.
+func (b *Batch) beginStop(err error, noCommits bool) {
+	b.stopping = true
+	if noCommits {
+		b.noCommits = true
+		if !b.captureFailed && (b.primaryErr == nil || !b.hasNoCommitsErr) {
+			b.primaryErr = err
+			b.hasNoCommitsErr = true
+		}
+	} else if b.primaryErr == nil {
+		b.primaryErr = err
+	}
+	if b.waveCancel != nil {
+		b.waveCancel(err)
+	}
+}
+
+// beginCaptureFailed marks capture failure terminal, stops further commits,
+// and signals in-flight workers via waveCancel.
+func (b *Batch) beginCaptureFailed() {
+	b.beginStop(ErrCaptureFailed, true)
+	b.captureFailed = true
+}
+
+// stopGate records a gate, storage, ownership, shutdown, or reload failure
+// that must stop all further commits, marking reloadRequired when reported.
+func (b *Batch) stopGate(err error, reload bool) {
+	if reload || errors.Is(err, session.ErrReloadRequired) {
+		b.reloadRequired = true
+	}
+	b.beginStop(err, true)
+}
+
+// stopOnCommitFailure handles commit failure outcomes shared by
+// afterInvocationCommit and afterDispositionCommit.
+func (b *Batch) stopOnCommitFailure(outcome commitOutcome, res session.CommitResult, err error) bool {
+	switch outcome {
+	case commitCaptureFailed:
+		b.beginCaptureFailed()
+		return true
+	case commitReloadRequired:
+		b.stopGate(session.ErrReloadRequired, true)
+		return true
+	case commitError:
+		b.stopGate(err, res.ReloadRequired)
+		return true
+	default:
+		return false
+	}
+}
+
+// driveWaves runs the current wave and all subsequent waves until completion,
+// pause, or terminal stop. Every non-paused exit leaves inFlight == 0.
+func (b *Batch) driveWaves(opCtx context.Context) (BatchResult, error) {
+	for {
+		paused, pauseErr := b.driveCurrentWave(opCtx)
+		if paused {
+			return b.pause(pauseErr)
+		}
+		if b.stopping {
+			return b.finish(b.finalErr(opCtx))
+		}
+		b.closeWave()
+		b.waveIdx++
+		if b.waveIdx >= len(b.waves) {
+			return b.finish(nil)
+		}
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+			b.beginStop(ctxErr, false)
+			return b.finish(b.finalErr(opCtx))
+		}
+		b.startWave()
+	}
+}
+
+// driveCurrentWave launches remaining calls in the active wave (draining any
+// ready sibling results non-blockingly before each Prepare), then drains all
+// in-flight workers in completion order.
+func (b *Batch) driveCurrentWave(opCtx context.Context) (paused bool, pauseErr error) {
+	wave := b.waves[b.waveIdx]
+	for !b.stopping && b.nextLaunch < wave.end {
+		// Commit any already-finished sibling outcomes promptly and observe
+		// failures before preparing the next call.
+		for !b.stopping && b.inFlight > 0 {
+			select {
+			case wr := <-b.doneCh:
+				b.inFlight--
+				if p, err := b.handleWorkerResult(opCtx, wr); p {
+					return true, err
+				}
+			default:
+				goto prepareNext
+			}
+		}
+	prepareNext:
+		if b.stopping {
+			break
+		}
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+			b.beginStop(ctxErr, false)
+			break
+		}
+		if p, err := b.launchCall(opCtx, b.nextLaunch); p {
+			return true, err
+		}
+	}
+
+	// Drain every spawned worker so zero Gate Admissions remain on exit.
+	for b.inFlight > 0 {
+		wr := <-b.doneCh
+		b.inFlight--
+		if p, err := b.handleWorkerResult(opCtx, wr); p {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// launchCall prepares call idx, commits its ToolInvocation (or pre-invocation
+// NotInvoked), and admits/launches Executor.Execute.
+func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseErr error) {
+	snap, err := b.gate.Snapshot()
+	if err != nil {
+		b.stopGate(err, false)
+		return false, nil
+	}
+	b.calls[idx].invPrevHead = snap.Head()
+
+	prep, err := b.exec.Prepare(b.waveCtx, PrepareInput{
+		Call:     b.calls[idx].view,
+		Snapshot: snap,
+		Limits:   b.limits,
+	})
+	b.nextLaunch = idx + 1
+	if err != nil {
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+			b.beginStop(ctxErr, false)
+			return false, nil
+		}
+		b.beginStop(err, false)
+		return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedInfrastructureFailed))
+	}
+	if !prep.valid() {
+		b.beginCaptureFailed()
+		return false, nil
+	}
+	if prep.NotInvoked != nil {
+		return b.commitDisposition(idx, *prep.NotInvoked)
+	}
+
+	inv := *prep.Invocation
+	inv.Prerequisites = b.waves[b.waveIdx].prerequisites
+	callID := b.calls[idx].id
+	res, err := b.gate.Commit(func(sc *session.SessionCommit) error { return sc.AddToolInvocation(callID, inv) })
+	return b.afterInvocationCommit(opCtx, idx, res, err)
+}
+
+// afterInvocationCommit resolves call idx's ToolInvocation commit attempt and,
+// only on clean acceptance, proceeds to final admission and execution.
+func (b *Batch) afterInvocationCommit(opCtx context.Context, idx int, res session.CommitResult, err error) (paused bool, pauseErr error) {
+	b.lastCommit = res
+	outcome := classifyInvocationCommit(res, err)
+	switch outcome {
+	case commitPaused:
+		b.pausedKind = pauseInvocationCommit
+		b.pausedIdx = idx
+		return true, err
+	case commitPreparationLimit:
+		return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedPreparationFailed))
+	}
+	if b.stopOnCommitFailure(outcome, res, err) {
+		return false, nil
+	}
+	b.calls[idx].invHead = res.Head
+	b.calls[idx].state = callInvocationCommitted
+	return b.admitAndLaunch(opCtx, idx)
+}
+
+// admitAndLaunch reads back the accepted ToolInvocation, acquires final Gate
+// Admission, and runs Executor.Execute (inline for a 1-call wave, or in a
+// worker goroutine for a multi-call read wave).
+func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pauseErr error) {
+	view, err := acceptedInvocation(b.gate, b.calls[idx].id, b.calls[idx].invPrevHead, b.calls[idx].invHead)
+	if err != nil {
+		b.stopGate(err, false)
+		return false, nil
+	}
+	// Propagate any already-canceled opCtx synchronously into waveCtx before
+	// Admit so Gate still checks ownership/shutdown precedence first while
+	// observing opCtx cancellation without waiting for AfterFunc scheduling.
+	if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+		b.waveCancel(ctxErr)
+	}
+	adm, err := b.gate.Admit(b.waveCtx)
+	if err != nil {
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil && (errors.Is(err, ctxErr) || errors.Is(err, b.waveCtx.Err())) {
+			b.beginStop(ctxErr, false)
+			return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedCancelled))
+		}
+		b.stopGate(err, false)
+		return false, nil
+	}
+
+	b.calls[idx].state = callInvoked
+	if b.doneCh == nil {
+		out, execErr := b.runAdmitted(adm, view)
+		return b.handleWorkerResult(opCtx, workerResult{idx: idx, out: out, err: execErr})
+	}
+	b.inFlight++
+	doneCh := b.doneCh
+	go func(idx int, adm *sessiongate.Admission, view session.ToolInvocationView) {
+		out, execErr := b.runAdmitted(adm, view) // adm.Release() completes before doneCh send
+		doneCh <- workerResult{idx: idx, out: out, err: execErr}
+	}(idx, adm, view)
+	return false, nil
+}
+
+// runAdmitted executes one admitted call under adm, releasing adm as soon as
+// Execute returns or panics (before any channel send or disposition commit).
+func (b *Batch) runAdmitted(adm *sessiongate.Admission, view session.ToolInvocationView) (Outcome, error) {
+	defer adm.Release()
+	return b.exec.Execute(adm.Context(), ExecuteInput{Invocation: view, Limits: b.limits})
+}
+
+// handleWorkerResult commits or records one finished worker's outcome.
+func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paused bool, pauseErr error) {
+	b.calls[wr.idx].state = callOutcomeReady
+	if b.noCommits {
+		return false, nil
+	}
+	if wr.err != nil {
+		reason := session.ToolIndeterminateOther
+		if b.waveCtx.Err() != nil {
+			reason = session.ToolIndeterminateCancelled
+		}
+		primary := wr.err
+		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+			reason = session.ToolIndeterminateCancelled
+			primary = ctxErr
+		}
+		b.beginStop(primary, false)
+		return b.commitDisposition(wr.idx, indeterminate(reason))
+	}
+	if !validOutcome(wr.out) {
+		b.beginCaptureFailed()
+		return false, nil
+	}
+	return b.commitDisposition(wr.idx, wr.out)
+}
+
+// commitDisposition commits d for call idx.
+func (b *Batch) commitDisposition(idx int, d session.ToolDisposition) (paused bool, pauseErr error) {
+	callID := b.calls[idx].id
+	res, err := b.gate.Commit(func(sc *session.SessionCommit) error { return sc.AddToolDisposition(callID, d) })
+	return b.afterDispositionCommit(idx, res, err)
+}
+
+// afterDispositionCommit resolves call idx's ToolDisposition commit attempt.
+func (b *Batch) afterDispositionCommit(idx int, res session.CommitResult, err error) (paused bool, pauseErr error) {
+	b.lastCommit = res
+	outcome := classifyDispositionCommit(res, err)
+	if outcome == commitPaused {
+		b.pausedKind = pauseDispositionCommit
+		b.pausedIdx = idx
+		return true, err
+	}
+	if b.stopOnCommitFailure(outcome, res, err) {
+		return false, nil
+	}
+	b.calls[idx].state = callSettled
+	b.settled++
+	return false, nil
+}

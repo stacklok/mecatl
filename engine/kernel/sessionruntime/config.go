@@ -33,11 +33,15 @@ type Config struct {
 	// goroutine; panics are not recovered and crash the process.
 	Invoker modelexec.Invoker
 	// ToolExecutor optionally prepares and executes the tool calls a run's
-	// model responses request, one call at a time. As with Invoker, a
-	// resident runtime returned by Load keeps its configured ToolExecutor.
-	// Its methods run on the runtime's driver goroutine; panics are not
-	// recovered and crash the process. When nil, each requested call is
-	// settled as session.ToolNotInvokedUnavailable and the run continues to
+	// model responses request through toolexec.Batch. As with Invoker, a
+	// resident runtime returned by Load keeps its configured ToolExecutor. If
+	// it also implements toolexec.Classifier, consecutive
+	// ConcurrencyParallelRead calls may overlap across worker goroutines while
+	// ConcurrencySerial calls (and Executors without Classifier) run as serial
+	// barriers. Classify and Prepare run on the runtime's driver goroutine and
+	// Execute may run on worker goroutines for concurrent read waves; panics
+	// are not recovered and crash the process. When nil, each requested call
+	// is settled as session.ToolNotInvokedUnavailable and the run continues to
 	// its next model turn.
 	ToolExecutor toolexec.Executor
 }

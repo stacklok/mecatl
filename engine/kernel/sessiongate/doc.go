@@ -27,8 +27,8 @@
 // execution serialize above the gate); they pin the Session against Reload
 // (ErrBusy) and hold up Shutdown's drain until released.
 //
-// Provisional: this gate is the first consumer-facing concurrency layer above
-// the passive Session for the single model-interaction slice. Queueing,
-// steering, and multi-admission policy are deliberately absent; revisit them
-// when a consumer needs concurrent tool execution or queued input.
+// Provisional: queueing, steering, and commit-slot admission fairness remain
+// absent; revisit them when storage-wait responsiveness (#2894) or queued
+// input is designed. Multiple concurrent Admissions are used by toolexec.Batch
+// for overlapping read-only tool waves while serializing commits above the gate.
 package sessiongate

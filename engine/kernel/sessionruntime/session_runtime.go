@@ -367,10 +367,12 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 // queued and returns resourcegroup.ErrGroupShuttingDown. It then shuts the
 // gate down with drainCtx. If drainCtx ends while work is unresolved, it
 // returns an error matching sessiongate.ErrUnresolvedWork and drainCtx's error
-// without claiming that the work or its external effects stopped. A paused uncertain commit or
-// run with no running goroutine does not block. It is idempotent and returns
-// nil on nil or zero receivers; a nil drainCtx returns resourcegroup.ErrInvalid.
-// Already-captured snapshots remain readable.
+// without claiming that the work or its external effects stopped. A paused
+// uncertain commit or run with no running driver goroutine does not hold up
+// the runtime wait, though Gate.Shutdown still cancels and drains up to
+// drainCtx any already-admitted concurrent tool workers. It is idempotent and
+// returns nil on nil or zero receivers; a nil drainCtx returns
+// resourcegroup.ErrInvalid. Already-captured snapshots remain readable.
 func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	if !r.valid() {
 		return nil

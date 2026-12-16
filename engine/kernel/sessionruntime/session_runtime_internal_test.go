@@ -78,12 +78,12 @@ func TestRunStageString(t *testing.T) {
 	}
 }
 
-// TestCloseUnsettledToolCallSettlement directly exercises
-// closeUnsettledToolCall's invoked-vs-uninvoked split and closeRun settlement:
-// an invoked call whose disposition commit did not succeed is settled as
-// ToolIndeterminate (never NotInvoked), while an uninvoked call and remaining
-// siblings are settled as ToolNotInvoked.
-func TestCloseUnsettledToolCallSettlement(t *testing.T) {
+// TestCloseUnsettledToolBatchSettlement directly exercises
+// closeUnsettledToolBatch's invoked-vs-uninvoked split and closeRun settlement:
+// invoked calls whose disposition commit did not succeed are settled as
+// ToolIndeterminate (never NotInvoked), while uninvoked calls are settled as
+// ToolNotInvoked.
+func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		invoked          bool
@@ -244,9 +244,20 @@ func TestCloseUnsettledToolCallSettlement(t *testing.T) {
 			if tc.wantErr != nil {
 				wantErr = tc.wantErr
 			}
-			cont, paused, err := rt.closeUnsettledToolCall(run, toolexec.Result{CallID: calls[0], Invoked: tc.invoked}, tc.callErr)
+			var bRes toolexec.BatchResult
+			if tc.invoked {
+				bRes = toolexec.BatchResult{
+					UnsettledInvoked:   calls[:1],
+					UnsettledUninvoked: calls[1:],
+				}
+			} else {
+				bRes = toolexec.BatchResult{
+					UnsettledUninvoked: calls,
+				}
+			}
+			cont, paused, err := rt.closeUnsettledToolBatch(run, bRes, tc.callErr)
 			if cont || paused || !errors.Is(err, wantErr) || run.res.EndReason != tc.wantReason || run.res.Stage != RunStageCompleted {
-				t.Fatalf("closeUnsettledToolCall() = cont=%v paused=%v err=%v res=%+v", cont, paused, err, run.res)
+				t.Fatalf("closeUnsettledToolBatch() = cont=%v paused=%v err=%v res=%+v", cont, paused, err, run.res)
 			}
 
 			snap, err := rt.Snapshot()
@@ -290,4 +301,147 @@ func TestCloseUnsettledToolCallSettlement(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("interleaved multi-call closeout preserves response order", func(t *testing.T) {
+		ctx := context.Background()
+		clock := frozenClock{now: time.Unix(1_000_000, 0)}
+		store := mem.New(clock.Now)
+		m, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
+			ResolveStorage: func(ctx context.Context, gid groupid.GroupID) (groupstorage.Backend, error) {
+				return store.OpenGroup(ctx, gid)
+			},
+			Clock:           clock,
+			LeaseDuration:   10 * time.Second,
+			RenewInterval:   4 * time.Second,
+			AttemptTimeout:  time.Second,
+			RetryInterval:   500 * time.Millisecond,
+			ShutdownTimeout: 3 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Shutdown(ctx) })
+		g, err := m.Load(ctx, groupid.NewGroupID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		limits := codec.Limits{
+			MaxBytes: 4096, MaxStringBytes: 256, MaxByteStringBytes: 1024,
+			MaxArrayElements: 16, MaxMapPairs: 16, MaxDepth: 16, MaxNodes: 512, MaxCollectionElements: 128,
+		}
+		cfg := Config{
+			Session: session.Config{
+				Policy: session.Policy{
+					CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16,
+					SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 65536, SoftMaxDecodedWork: 1 << 24,
+					MaxRetainedRecords: 128, MaxPayloadBytes: 65536, MaxDecodedWork: 1 << 24,
+				},
+				InstanceID: 1,
+				Now:        clock.Now,
+			},
+			History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+			Clock:         clock,
+			CommitTimeout: time.Second,
+		}
+		rt, sid, err := Create(ctx, g, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			runID session.RunID
+			reqID session.ModelRequestID
+			calls []session.RequestedCallID
+		)
+		if _, err := rt.gate.Commit(func(b *session.SessionCommit) error {
+			if err := b.ReplaceModelBinding(sid, session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"}); err != nil {
+				return err
+			}
+			started, err := b.StartRun()
+			if err != nil {
+				return err
+			}
+			runID = started
+			view, err := b.View()
+			if err != nil {
+				return err
+			}
+			built, err := modelrequest.Construct(view, modelrequestformat.ParametersV1{}, cfg.Session.Policy.PayloadLimits)
+			if err != nil {
+				return err
+			}
+			reqID, err = b.AddModelRequest(runID, view, session.ModelRequest{Recipe: built.Recipe()})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.gate.Commit(func(b *session.SessionCommit) error {
+			if err := b.AddModelResponse(reqID, session.ModelResponse{
+				Terminal: session.ResponseTerminalNormal,
+				Items: []session.ResponseItem{
+					{Call: &session.RequestedCall{ProviderCallID: "c1", Name: "t1", Arguments: []byte(`{}`)}},
+					{Call: &session.RequestedCall{ProviderCallID: "c2", Name: "t2", Arguments: []byte(`{}`)}},
+					{Call: &session.RequestedCall{ProviderCallID: "c3", Name: "t3", Arguments: []byte(`{}`)}},
+				},
+			}); err != nil {
+				return err
+			}
+			view, err := b.View()
+			if err != nil {
+				return err
+			}
+			resp, _ := view.RecordAt(view.RecordCount() - 1).ModelResponse()
+			for c := range resp.Calls() {
+				calls = append(calls, c.ID())
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Mark calls[0] and calls[2] invoked; leave calls[1] uninvoked.
+		if _, err := rt.gate.Commit(func(b *session.SessionCommit) error {
+			if err := b.AddToolInvocation(calls[0], session.ToolInvocation{Name: "t1"}); err != nil {
+				return err
+			}
+			return b.AddToolInvocation(calls[2], session.ToolInvocation{Name: "t3"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		runCtx, cancelRun := context.WithCancel(rt.handle.Context())
+		defer cancelRun()
+		run := &Run{rt: rt, ctx: runCtx, cancel: cancelRun, acceptedRunID: runID, acceptedRequestID: reqID}
+		wantErr := errors.New("multi unsettled")
+		bRes := toolexec.BatchResult{
+			UnsettledInvoked:   []session.RequestedCallID{calls[0], calls[2]},
+			UnsettledUninvoked: []session.RequestedCallID{calls[1]},
+		}
+		cont, paused, err := rt.closeUnsettledToolBatch(run, bRes, wantErr)
+		if cont || paused || !errors.Is(err, wantErr) || run.res.EndReason != session.RunEndedError {
+			t.Fatalf("closeUnsettledToolBatch() = cont=%v paused=%v err=%v res=%+v", cont, paused, err, run.res)
+		}
+		snap, err := rt.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []session.RequestedCallID
+		for r := range snap.Records() {
+			if d, ok := r.ToolDisposition(); ok {
+				order = append(order, d.CallID())
+				switch d.CallID() {
+				case calls[0], calls[2]:
+					if ind, ok := d.Indeterminate(); !ok || ind.Reason() != session.ToolIndeterminateOther {
+						t.Fatalf("call %v disposition = %v (%v), want Indeterminate(other)", d.CallID(), ind.Reason(), ok)
+					}
+				case calls[1]:
+					if ni, ok := d.NotInvoked(); !ok || ni.Reason() != session.ToolNotInvokedOther {
+						t.Fatalf("call %v disposition = %v (%v), want NotInvoked(other)", d.CallID(), ni.Reason(), ok)
+					}
+				}
+			}
+		}
+		if len(order) != 3 || order[0] != calls[0] || order[1] != calls[1] || order[2] != calls[2] {
+			t.Fatalf("disposition closeout order = %v, want %v", order, calls)
+		}
+	})
 }
