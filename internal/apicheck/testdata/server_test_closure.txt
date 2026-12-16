@@ -29,7 +29,6 @@ repo     internal/adapter/permconfig
 repo     internal/adapter/privatefile
 repo     internal/adapter/procgroup
 repo     internal/adapter/remoteenv
-repo     internal/adapter/scheduler
 repo     internal/adapter/sessiondebug
 repo     internal/adapter/skills
 repo     internal/adapter/telemetry
