@@ -689,7 +689,8 @@ func settleOneRunOnA(t *testing.T, c *affinityCluster) (session.SessionID, strin
 // permission ask, the stored session is awaiting and names A's run. B has no run
 // registered, so a cancel sent to B answers no_active_run instead of
 // stale_run_control. A steer and a cancel-steer sent to B still answer
-// stale_run_control. A cancel sent to A cancels the run.
+// stale_run_control, and resolving the pending ask on B answers
+// session_leased_elsewhere. A cancel sent to A cancels the run.
 func TestAffinityCancelOnOtherReplicaWhileRunAwaitsAsk(t *testing.T) {
 	c := newAffinityCluster(t, affinityOptions{ask: true})
 	sess, err := c.a.svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
@@ -720,6 +721,16 @@ func TestAffinityCancelOnOtherReplicaWhileRunAwaitsAsk(t *testing.T) {
 		map[string]string{"expected_run_id": runID, "text": "steer via B"}), http.StatusConflict, "stale_run_control")
 	wantHTTPAnswer(t, "HTTP cancel-steer on B while A's run awaits an ask", affinityPost(t, c.b, id, "/controls/cancel-steer",
 		map[string]string{"expected_run_id": runID}), http.StatusConflict, "stale_run_control")
+	stored, err := c.store.Load(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, ok := stored.PendingAsk()
+	if !ok {
+		t.Fatal("the stored session awaiting A's run has no pending ask")
+	}
+	wantHTTPAnswer(t, "HTTP resolve-ask on B while A's run awaits that ask", affinityPost(t, c.b, id, "/controls/resolve-ask",
+		map[string]string{"expected_run_id": runID, "ask_id": ask.AskID, "verdict": "deny"}), http.StatusConflict, "session_leased_elsewhere")
 	if live, ok := c.a.svc.LookupRun(id); !ok || live.RunID() != runID {
 		t.Fatal("a control sent to B ended A's run")
 	}

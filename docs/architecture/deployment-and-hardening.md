@@ -383,15 +383,24 @@ A replica answers from its own registry. On a replica that does not run the live
 | Steer or cancel-steer naming the run | `stale_run_control`: HTTP 409, gRPC `ABORTED` |
 | Cancel naming the run | `stale_run_control`; `no_active_run` (HTTP 409, gRPC `FAILED_PRECONDITION`) when the stored session is awaiting that run, for example on a permission ask |
 | Prompt, or a `Converse` stream's opening prompt | `session_leased_elsewhere` (HTTP 409, gRPC `FAILED_PRECONDITION`) while the other replica holds the lease |
+| Resolving the pending ask of a run that waits on it (`controls/resolve-ask`) | `session_leased_elsewhere` while the other replica holds the lease |
 | `Service.Steer` without a run ID (Go API; the routing call behind a `Converse` steer frame) | `ErrSessionLeasedElsewhere` while the other replica holds the lease. With the lease free it promotes the steer into a new run on this replica. On the wire a `Converse` stream must open with a prompt or a retry, so this steer cannot reach a replica that has no run of its own. |
 | `StreamSessionLive` | Opens, but never carries an event the other replica publishes |
 
 None of these requests changes the run: a steer is not enqueued and a cancel does not
-cancel. Because the lease port cannot say who holds a lease, a replica cannot tell "the
-run is live elsewhere" from "the run ended". `stale_run_control` from a replica that does
-not run the run can therefore mean either. The recovery is to retry the same control
-through affinity, not to send a new prompt: while the run is live, a prompt cannot start
-on another replica either.
+cancel. The answers do not say whether the run is live on another replica or has ended:
+`stale_run_control` from a replica that does not run the run can mean either. A client
+tells them apart from durable state, which any replica serves. While the run is live,
+the session reads `running` or `awaiting` and the event log holds no terminal `result`
+for that run ID; once the run has settled, the log holds it. The session alone is not
+enough, because it does not name its run and can already describe a newer one. So on
+`stale_run_control` from a replica the client was not pinned to, it reads the session
+and the event log: if the run is still live, it retries the same control through
+affinity, with a bound; only when the run's result is in the log does it send a new
+prompt. A new prompt while the run is live gets `session_leased_elsewhere` on another
+replica, or a precondition failure on the replica that runs it. After a holder crash
+the session keeps reading `running` until a prompt takes it over, so the retry bound
+ends in a prompt with backoff.
 
 Controls need affinity only while a run is live. A control that names a settled run
 answers `stale_run_control` on every replica. With `server.Config.ReleaseWhenIdle` off,
