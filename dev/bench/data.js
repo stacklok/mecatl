@@ -469698,6 +469698,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797439697288,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "983b0ee45c2abd7143717374053d1fddbf2128d8",
+          "message": "test(server): move the remaining root-dependent server tests and prove they build standalone (#3330)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T18:17:00+01:00",
+          "tree_id": "9acd9a6f1351a3441d680b3a9b4b7bd60a6a7901",
+          "url": "https://github.com/stacklok/mecatl/commit/983b0ee45c2abd7143717374053d1fddbf2128d8"
+        },
+        "date": 1797442169213,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -676669,6 +676703,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797442165184,
+  "lastUpdate": 1797442170080,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
