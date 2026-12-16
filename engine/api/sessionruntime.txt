@@ -39,13 +39,14 @@ const EventRunEnded EventKind = 7
 const EventRunPaused EventKind = 6
 const EventRunStage EventKind = 5
 const RunStageAdmission RunStage = 2
-const RunStageCaptureFailed RunStage = 5
-const RunStageCloseout RunStage = 6
-const RunStageCompleted RunStage = 7
+const RunStageCaptureFailed RunStage = 6
+const RunStageCloseout RunStage = 7
+const RunStageCompleted RunStage = 8
 const RunStageInitial RunStage = 0
 const RunStageInvoke RunStage = 3
 const RunStageOutcomeCommit RunStage = 4
 const RunStageRequestCommit RunStage = 1
+const RunStageTools RunStage = 5
 const RunStateDone RunState = 2
 const RunStatePaused RunState = 1
 const RunStateRunning RunState = 0
@@ -54,7 +55,7 @@ func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Conf
 type Authoring struct{}
 type CommitSource int
 type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
-type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; Invoker modelexec.Invoker}
+type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor}
 type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent}
 type EventKind int
 type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
@@ -68,9 +69,9 @@ type ProvisionalTruncatedEvent struct{Run *Run; RunID session.RunID; RequestID s
 type ReloadedEvent struct{Snapshot session.Snapshot}
 type Run struct{}
 type RunEndedEvent struct{Run *Run; RunID session.RunID; Result RunResult; Err error}
-type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string}
+type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string; MaxModelSteps int}
 type RunPausedEvent struct{Run *Run; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
-type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
+type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; ModelSteps int; ToolCalls int; ToolCommit session.CommitResult; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
 type RunStage int
 type RunStageEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
 type RunState int
@@ -83,4 +84,3 @@ var ErrNoInvoker error
 var ErrRunEnded error
 var ErrSubscriberLagged error
 var ErrSubscriptionClosed error
-var ErrToolsNotImplemented error

@@ -25,15 +25,21 @@
 // A runtime has one exclusive active mode. Commit authors out-of-band records
 // (model binding, instructions, tool catalog, usage) through a short-lived
 // Authoring handle and waits for the result; WaitCommit and RetryCommit observe
-// or resubmit it. StartRun launches one single-turn run and returns a *Run
-// handle at once: a runtime-owned driver goroutine commits StartRun, inputs,
-// and the ModelRequest atomically, wins final admission under group ownership,
-// invokes Config.Invoker at most once, commits the outcome with best-effort
-// usage, and closes the run out. ActiveRun returns the owned run. A Run is
-// scoped to its own launch: Wait and Status observe it, RetryCommit resubmits a
-// batch whose acceptance is unknown without re-authoring or re-invoking, and
-// Cancel stops it without releasing the lease. Canceling a caller's wait never
-// cancels work. Reload explicitly reconstructs accepted state after a commit
+// or resubmit it. StartRun launches one run and returns a *Run handle at once:
+// a runtime-owned driver goroutine runs sequential model → tool → model
+// turns. The first turn commits StartRun, inputs, and the ModelRequest
+// atomically; each turn wins final admission under group ownership, invokes
+// Config.Invoker at most once, and commits the outcome with best-effort usage.
+// The tool calls an accepted response requests are executed one at a time
+// through Config.ToolExecutor with toolexec, each committing its invocation
+// and disposition before the next turn's ModelRequest is committed; without a
+// ToolExecutor each call is settled as unavailable and the run continues. The
+// run is closed out once a response requests no tools, RunInput.MaxModelSteps
+// is reached, or it stops. ActiveRun returns the owned run. A Run is scoped to
+// its own launch: Wait and Status observe it, RetryCommit resubmits a batch
+// whose acceptance is unknown without re-authoring, re-preparing, or
+// re-invoking, and Cancel stops it without releasing the lease. Canceling a
+// caller's wait never cancels work. Reload explicitly reconstructs accepted state after a commit
 // reported ReloadRequired; it never runs automatically and grants no
 // invocation authority. Shutdown cancels the active run, lets it record its
 // interruption while the lease is still held, and bounds unresolved work by
@@ -62,9 +68,10 @@
 //
 // # Provisional scope
 //
-// Runs are single-turn: a response that requests tool calls settles each call
-// as not invoked (unavailable) and ends the run with an error until tool
-// execution lands (#2892). Commit requires an idle runtime, and its pauses
+// Tool calls execute sequentially; concurrent read-only execution and
+// mutation barriers are deferred (#2893), and live tool progress is not
+// streamed: subscribers observe tool facts through EventCommitted and the
+// coarse RunStageTools. Commit requires an idle runtime, and its pauses
 // are reported to its caller rather than to subscriptions. An active run in
 // accepted history that this runtime does not drive, such as one revealed by
 // Load or Reload, makes a started run fail with session.ErrTransition and is

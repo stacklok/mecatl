@@ -114,7 +114,7 @@ func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.Commi
 		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
 			for rec := range recs {
 				if mr, ok := rec.ModelRequest(); ok {
-					run.acceptedRequestID = mr.ID()
+					run.acceptedRunID, run.acceptedRequestID = mr.ID().RunID(), mr.ID()
 				}
 				if r.provisional != nil && resolvesRequest(rec, r.provisional.requestID) {
 					scope, cleared = pruneRequest, r.provisional.requestID

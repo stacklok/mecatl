@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
+	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
 // RunStage is the closed in-memory vocabulary of a run's progress. A RunResult's
@@ -35,6 +36,13 @@ const (
 	// where a run stops when its accepted outcome could not be closed out
 	// because group ownership ended.
 	RunStageOutcomeCommit
+	// RunStageTools covers the sequential preparation, invocation, and
+	// disposition commits of the tool calls an accepted model response
+	// requested. It is coarse: individual calls are observed through their
+	// committed ToolInvocation and ToolDisposition records. Stopping here
+	// means a tool commit paused, failed, or required reload, or ownership
+	// ended.
+	RunStageTools
 	// RunStageCaptureFailed means the outcome was not capturable and the
 	// capture-failure closeout was not attempted because ownership ended.
 	RunStageCaptureFailed
@@ -57,6 +65,8 @@ func (s RunStage) String() string {
 		return "invoke"
 	case RunStageOutcomeCommit:
 		return "outcome-commit"
+	case RunStageTools:
+		return "tools"
 	case RunStageCaptureFailed:
 		return "capture-failed"
 	case RunStageCloseout:
@@ -84,9 +94,9 @@ func runStage(s modelexec.Stage) RunStage {
 	return RunStageInitial
 }
 
-// RunInput describes one single-turn run. StartRun validates it against
-// Config.Session.Policy.PayloadLimits and detaches it before returning, so the
-// caller may reuse its backing afterward.
+// RunInput describes one run of one or more model turns. StartRun validates
+// it against Config.Session.Policy.PayloadLimits and detaches it before
+// returning, so the caller may reuse its backing afterward.
 type RunInput struct {
 	// UserInput optionally authors one user submission for the new run.
 	// Authoring RunID and ID fields must be zero.
@@ -101,13 +111,21 @@ type RunInput struct {
 	// UsagePurpose optionally labels UsageReport records; defaults to
 	// session.UsagePurposeMain.
 	UsagePurpose string
+	// MaxModelSteps optionally bounds the run's accepted model requests. Zero
+	// is unbounded; a negative value is invalid. When the response to request
+	// MaxModelSteps asks for tools, the run ends with session.RunEndedLimit and
+	// a bulk tool closeout, without preparing or invoking those tools.
+	MaxModelSteps int
 }
 
 // detach validates in's authoring fields and sizes before cloning it, so
 // oversized input fails without unbounded allocation. Checked copies carry
 // placeholder ordinals because persisted validation requires them.
 func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
-	out := RunInput{UsagePurpose: cmp.Or(in.UsagePurpose, session.UsagePurposeMain)}
+	if in.MaxModelSteps < 0 {
+		return RunInput{}, resourcegroup.ErrInvalid
+	}
+	out := RunInput{UsagePurpose: cmp.Or(in.UsagePurpose, session.UsagePurposeMain), MaxModelSteps: in.MaxModelSteps}
 	if in.UserInput != nil {
 		probe := *in.UserInput
 		if probe.RunID != 0 || probe.ID != 0 {
@@ -141,32 +159,45 @@ func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
 
 // RunResult reports a run's progress. Every call returns a detached copy.
 //
-// Identities and Request are provisional until RequestCommit reports
-// acceptance; they are zero when the request commit failed before
-// preparation. Commit results are factual storage evidence as defined by
-// session.CommitResult, never acceptance by themselves.
+// RunID and UserInputID come from the first turn's request commit and stay
+// fixed once its ModelRequest is accepted. RequestID, Request, RequestCommit,
+// Invoked, OutcomeKind, OutcomeCommit, RequestedCalls, UsageID, UsageErr, and
+// CaptureFailure describe the latest model turn. A turn's identities and
+// Request are provisional until its RequestCommit reports acceptance; they are
+// zero when its request commit failed before preparation, as are RunID and
+// UserInputID when that was the first turn. Commit results are factual storage
+// evidence as defined by session.CommitResult, never acceptance by themselves.
 type RunResult struct {
 	// Stage is where the run stopped, paused, or completed.
 	Stage RunStage
-	// RunID is the run started by the request commit.
+	// RunID is the run started by the first request commit.
 	RunID session.RunID
 	// UserInputID is the authored user submission, or zero without one.
 	UserInputID session.UserInputID
-	// RequestID is the ModelRequest commitment's identity.
+	// ModelSteps counts the run's accepted model requests.
+	ModelSteps int
+	// ToolCalls counts the run's tool calls whose disposition commit was
+	// accepted by tool execution, excluding calls settled by a closeout.
+	ToolCalls int
+	// ToolCommit is the latest tool invocation or disposition commit
+	// attempt's result, or zero before any.
+	ToolCommit session.CommitResult
+	// RequestID is the latest ModelRequest commitment's identity.
 	RequestID session.ModelRequestID
-	// Request is the immutable logical request handed to the Invoker.
+	// Request is the latest immutable logical request handed to the Invoker.
 	Request modelrequest.Request
-	// RequestCommit is the latest request-commit attempt's result.
+	// RequestCommit is the latest turn's latest request-commit attempt result.
 	RequestCommit session.CommitResult
-	// Invoked reports that the Invoker was called; once true the run never
-	// calls it again.
+	// Invoked reports that the latest turn called the Invoker; a turn never
+	// calls it again once invoked.
 	Invoked bool
-	// OutcomeKind is the invoked Outcome's branch, or modelexec.OutcomeNone.
+	// OutcomeKind is the latest invoked Outcome's branch, or
+	// modelexec.OutcomeNone.
 	OutcomeKind modelexec.OutcomeKind
-	// OutcomeCommit is the latest outcome-commit attempt's result.
+	// OutcomeCommit is the latest turn's latest outcome-commit attempt result.
 	OutcomeCommit session.CommitResult
-	// RequestedCalls are the accepted response's call identities in response
-	// order. The run settles them as not invoked (provisional, #2892).
+	// RequestedCalls are the latest accepted response's call identities in
+	// response order.
 	RequestedCalls []session.RequestedCallID
 	// UsageID identifies the accepted usage record, if usage was captured with
 	// the outcome or the capture-failure closeout.
@@ -228,8 +259,10 @@ type RunStatus struct {
 	// State is the run's lifecycle state.
 	State RunState
 	// Result is detached. While running it is the latest settled result (zero
-	// before any) updated with the live Stage and, once accepted, RunID and
-	// RequestID; while paused or done it is that step's result.
+	// before any) updated with the live Stage and, once the run is accepted,
+	// its RunID and the current turn's accepted RequestID (zero until that
+	// turn's request is accepted); while paused or done it is that step's
+	// result.
 	Result RunResult
 	// Err is nil while running, the paused step's error (matching
 	// session.ErrAcceptanceUnknown) while paused, and the primary error when
@@ -252,22 +285,38 @@ type Run struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	input  RunInput
-	it     *modelexec.Interaction
 
 	// state, step, and settled are guarded by rt.mu. step is the current or
 	// last driver step; settled is the last step that finished, or nil.
 	state   RunState
 	step    *runStep
 	settled *runStep
-	// liveStage and acceptedRequestID are guarded by rt.mu and feed Status and
-	// events. acceptedRequestID (and its RunID) is set once onCommit observes
-	// the accepted ModelRequest, so both are zero before request acceptance.
+	// liveStage, acceptedRunID, and acceptedRequestID are guarded by rt.mu and
+	// feed Status and events. onCommit sets both identities when it observes
+	// an accepted ModelRequest. acceptedRunID then stays fixed for the run;
+	// the driver zeroes acceptedRequestID before each later turn's request
+	// commit, so it names only the current turn's accepted request.
 	liveStage         RunStage
+	acceptedRunID     session.RunID
 	acceptedRequestID session.ModelRequestID
 
-	// Driver state.
+	// Driver state. RetryCommit routes from closingOut, toolCall, and it, in
+	// that order, never from res.Stage.
 	res          RunResult
 	pendingUsage *session.UsageReport
+	// it is the current model turn's interaction.
+	it *modelexec.Interaction
+	// turnRequestCounted reports that the current turn's accepted request was
+	// counted in res.ModelSteps, so retried later commits never recount it.
+	turnRequestCounted bool
+	// pendingCalls are the current response's unsettled calls in response
+	// order; while toolCall is non-nil it is executing pendingCalls[0].
+	pendingCalls []session.RequestedCallID
+	// toolCall is the executing or paused tool call, or nil.
+	toolCall *toolexec.Call
+	// closingOut reports that the run entered its closeout, so a paused
+	// closeout resubmits the gate's frozen batch.
+	closingOut bool
 	// endReason, primaryErr, and closeoutUsage (usage added by a
 	// capture-failure closeout) survive a paused closeout for RetryCommit.
 	endReason     session.RunEndedReason
@@ -303,10 +352,17 @@ func (run *Run) Status() RunStatus {
 		st.Result = run.settled.res.clone()
 	}
 	st.Result.Stage = run.liveStage
-	if run.acceptedRequestID != (session.ModelRequestID{}) {
-		st.Result.RunID, st.Result.RequestID = run.acceptedRequestID.RunID(), run.acceptedRequestID
+	if run.acceptedRunID != (session.RunID{}) {
+		st.Result.RunID, st.Result.RequestID = run.acceptedRunID, run.acceptedRequestID
 	}
 	return st
+}
+
+// acceptedRun returns the run's accepted RunID, or zero before acceptance.
+func (run *Run) acceptedRun() session.RunID {
+	run.rt.mu.Lock()
+	defer run.rt.mu.Unlock()
+	return run.acceptedRunID
 }
 
 // Wait blocks until the current driver step settles, then returns its
@@ -335,11 +391,14 @@ func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 	return st.res.clone(), st.err
 }
 
-// RetryCommit resubmits this paused run's frozen batch once, at the request,
-// outcome, or closeout commit, on a new driver goroutine under the run's
-// original operation context, and returns without waiting; observe it with
-// Wait, Status, or a Subscription. It never re-authors a batch and never
-// re-invokes the model once invoked. It returns, in order of precedence,
+// RetryCommit resubmits this paused run's frozen batch once, at a turn's
+// request or outcome commit, a tool call's invocation or disposition commit,
+// or the closeout commit, on a new driver goroutine under the run's original
+// operation context, and returns without waiting; once accepted the run
+// continues where it paused, through any remaining tool calls and model
+// turns. Observe it with Wait, Status, or a Subscription. It never re-authors
+// a batch, never re-prepares a tool call, and never re-invokes the model or a
+// tool once invoked. It returns, in order of precedence,
 // resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership context's
 // error after lease loss, ErrRunEnded once the run is done, and
 // sessiongate.ErrBusy while it is running. A nil or zero receiver returns
@@ -416,13 +475,23 @@ func (run *Run) prepare(b *session.SessionCommit) error {
 	return nil
 }
 
-// absorb copies an Interaction result into the run's result.
+// absorb copies an Interaction result into the run's result. Once the run is
+// accepted, RunID and UserInputID survive a later turn's request commit that
+// failed before preparation.
 func (run *Run) absorb(m modelexec.Result) {
 	res := &run.res
 	res.Stage = runStage(m.Stage)
 	res.RunID, res.RequestID, res.Request = m.RunID, m.RequestID, m.Request
 	if m.RunID == (session.RunID{}) {
-		res.UserInputID = session.UserInputID{}
+		if accepted := run.acceptedRun(); accepted != (session.RunID{}) {
+			res.RunID = accepted
+		} else {
+			res.UserInputID = session.UserInputID{}
+		}
+	}
+	if m.RequestCommit.Accepted && !run.turnRequestCounted {
+		res.ModelSteps++
+		run.turnRequestCounted = true
 	}
 	res.RequestCommit, res.Invoked = m.RequestCommit, m.Invoked
 	res.OutcomeKind, res.OutcomeCommit = m.OutcomeKind, m.OutcomeCommit
@@ -430,45 +499,68 @@ func (run *Run) absorb(m modelexec.Result) {
 	res.CaptureFailure, run.pendingUsage = m.CaptureFailure, m.PendingUsage
 }
 
-// StartRun launches one single-turn run and returns its handle without
-// waiting for storage or the model. It validates and detaches in
-// synchronously; then a runtime-owned driver goroutine commits StartRun, the
-// inputs, and the ModelRequest atomically, wins final admission, invokes
-// Config.Invoker at most once (streaming its Progress to subscriptions),
-// commits its outcome with best-effort usage, and closes the run out. Observe
-// it with Run.Wait, Run.Status, or Subscribe; stop it with Run.Cancel.
+// StartRun launches one run and returns its handle without waiting for
+// storage, the model, or tools. It validates and detaches in synchronously;
+// then a runtime-owned driver goroutine runs model turns in sequence. The
+// first turn commits StartRun, the inputs, and the ModelRequest atomically;
+// each turn wins final admission, invokes Config.Invoker at most once
+// (streaming its Progress to subscriptions), and commits its outcome with
+// best-effort usage. When an accepted response requests tool calls, the
+// driver enters RunStageTools and executes them one at a time, in response
+// order, through Config.ToolExecutor (each with its own invocation and
+// disposition commits, via toolexec.Call), then commits the next turn's
+// ModelRequest. The run is closed out when a response requests no tools or
+// the run stops. Observe it with Run.Wait, Run.Status, or Subscribe; stop it
+// with Run.Cancel.
 //
 // Outcomes, as reported by Run.Wait:
-//   - A request commit failing before append starts no run; an uncertain
-//     commit (session.ErrAcceptanceUnknown) at the request, outcome, or
-//     closeout commit pauses the run for Run.RetryCommit; a commit leaving the
-//     Session reload-required stops with ReloadRequired set (and returns
+//   - A first request commit failing before append starts no run; a later
+//     turn's request commit failing before append ends the run with
+//     RunEndedError, or RunEndedLimit for a limit error, and that error. An
+//     uncertain commit (session.ErrAcceptanceUnknown) at any request,
+//     outcome, tool invocation, tool disposition, or closeout commit pauses
+//     the run for Run.RetryCommit; a commit leaving the Session
+//     reload-required stops with ReloadRequired set (and returns
 //     session.ErrReloadRequired on a closeout).
-//   - A canceled operation (Run.Cancel or Shutdown) before or during
-//     invocation, or during the outcome commit, ends the run with
-//     RunEndedInterrupted and the context's error. An Invoker error ends it
-//     with RunEndedError and that error; nothing is persisted for its Outcome
-//     or streamed Progress.
+//   - A canceled operation (Run.Cancel or Shutdown) before or during a model
+//     invocation, during an outcome commit, during tool execution, or before
+//     the next turn's request ends the run with RunEndedInterrupted and the
+//     context's error, settling unsettled calls as ToolNotInvokedCancelled,
+//     or ToolIndeterminateCancelled when already invoked. An Invoker error
+//     ends it with RunEndedError and that error; nothing is persisted for its
+//     Outcome or streamed Progress.
 //   - A response without tool calls ends with RunEndedCompleted and a nil
 //     error; a normalized InvocationFailure with RunEndedError and a nil error.
 //     If an ordinary closeout is rejected for limits before append, it falls
 //     back to the minimal bulk RunEndedLimit ending (returning the limit error
 //     when no earlier run error applies).
-//   - Provisional (#2892): a response with tool calls settles each as not
-//     invoked (unavailable) and ends with RunEndedError and
-//     ErrToolsNotImplemented.
+//   - Tool dispositions returned by the Executor and preparation-limit
+//     settlements (ToolNotInvokedPreparationFailed) continue the run. A tool
+//     call returning an error after its disposition was accepted (for example
+//     a Prepare or Execute error, or cancellation during admission), or a
+//     terminal tool commit error, ends the run with RunEndedError (or
+//     RunEndedInterrupted on cancellation) and that error, settling remaining
+//     calls as ToolNotInvokedOther (or ToolNotInvokedCancelled) and an invoked
+//     unsettled call as ToolIndeterminateOther (or ToolIndeterminateCancelled).
+//     A tool capture failure ends it with RunEndedCaptureFailed, a bulk tool
+//     closeout, and toolexec.ErrCaptureFailed.
+//   - When a response requesting tools is the run's MaxModelSteps-th
+//     accepted request, the run ends with RunEndedLimit, a bulk tool
+//     closeout, and a nil error, without preparing those tools.
 //   - An uncapturable outcome ends with RunEndedCaptureFailed and
 //     modelexec.ErrCaptureFailed, retaining bounded evidence and usage where
 //     limits allow and otherwise the minimal bulk closeout.
 //   - After group ownership is lost nothing more is written: the run stops
 //     with the error that observed the loss, leaving it active in history.
 //
-// Provisional: runs execute one model interaction without tool execution or
-// steering.
+// Provisional: tool calls execute sequentially; concurrent read-only
+// execution and mutation barriers are deferred (#2893). No steering is
+// selected.
 //
 // StartRun fails before any work on a nil or zero receiver
 // (resourcegroup.ErrInvalid), a nil Config.Invoker (ErrNoInvoker), invalid
-// input (codec errors), Shutdown, ownership loss, or an active mode or Reload
+// input (codec errors, or resourcegroup.ErrInvalid for a negative
+// MaxModelSteps), Shutdown, ownership loss, or an active mode or Reload
 // (sessiongate.ErrBusy). An active run in accepted history that this runtime
 // does not drive makes the launched run's request commit fail with
 // session.ErrTransition.
@@ -485,16 +577,7 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 		return nil, err
 	}
 	run := &Run{rt: r, input: in}
-	it, err := modelexec.New(r.gate, r.cfg.Invoker, modelexec.StepInput{
-		Prepare:      run.prepare,
-		Parameters:   in.Parameters,
-		Limits:       limits,
-		UsagePurpose: in.UsagePurpose,
-		Observer: modelexec.Observer{
-			OnStage:    func(s modelexec.Stage) { r.onRunStage(run, s) },
-			OnProgress: func(p modelexec.Progress) { r.onRunProgress(run, p) },
-		},
-	})
+	it, err := r.newInteraction(run, run.prepare)
 	if err != nil {
 		return nil, err
 	}
@@ -509,6 +592,46 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 	r.unobservedCommit = nil
 	r.startStepLocked(run, false)
 	return run, nil
+}
+
+// newInteraction builds one model turn of run. prepare authors the run start
+// on the first turn and is nil on later turns.
+func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionCommit) error) (*modelexec.Interaction, error) {
+	return modelexec.New(r.gate, r.cfg.Invoker, modelexec.StepInput{
+		Prepare:      prepare,
+		Parameters:   run.input.Parameters,
+		Limits:       r.cfg.Session.Policy.PayloadLimits,
+		UsagePurpose: run.input.UsagePurpose,
+		Observer: modelexec.Observer{
+			OnStage:    func(s modelexec.Stage) { r.onRunStage(run, s) },
+			OnProgress: func(p modelexec.Progress) { r.onRunProgress(run, p) },
+		},
+	})
+}
+
+// toolExecutor returns Config.ToolExecutor, or unavailableToolExecutor when
+// none is configured.
+func (r *SessionRuntime) toolExecutor() toolexec.Executor {
+	if r.cfg.ToolExecutor != nil {
+		return r.cfg.ToolExecutor
+	}
+	return unavailableToolExecutor{}
+}
+
+// unavailableToolExecutor settles every call as ToolNotInvokedUnavailable
+// before invocation, so a runtime without a ToolExecutor continues its run.
+type unavailableToolExecutor struct{}
+
+// Prepare reports the call as not invoked because no executor is available.
+func (unavailableToolExecutor) Prepare(context.Context, toolexec.PrepareInput) (toolexec.Preparation, error) {
+	return toolexec.Preparation{NotInvoked: &session.ToolDisposition{
+		NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable},
+	}}, nil
+}
+
+// Execute is unreachable because Prepare never yields an invocation.
+func (unavailableToolExecutor) Execute(context.Context, toolexec.ExecuteInput) (toolexec.Outcome, error) {
+	return toolexec.Outcome{}, toolexec.ErrInvalid
 }
 
 // ActiveRun returns the run this runtime currently owns, driving or paused.
@@ -543,7 +666,7 @@ func (r *SessionRuntime) enterRunStage(run *Run, stage RunStage) {
 	defer r.mu.Unlock()
 	run.liveStage = stage
 	r.publishLocked(Event{Kind: EventRunStage, RunStage: &RunStageEvent{
-		Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Stage: stage,
+		Run: run, RunID: run.acceptedRunID, RequestID: run.acceptedRequestID, Stage: stage,
 	}}, pruneNone, session.ModelRequestID{})
 }
 
@@ -624,29 +747,61 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	if paused {
 		run.state = RunStatePaused
 		r.publishLocked(Event{Kind: EventRunPaused, RunPaused: &RunPausedEvent{
-			Run: run, RunID: run.acceptedRequestID.RunID(), Stage: res.Stage, Result: res, Err: err,
+			Run: run, RunID: run.acceptedRunID, Stage: res.Stage, Result: res, Err: err,
 		}}, pruneNone, session.ModelRequestID{})
 	} else {
 		run.state = RunStateDone
 		run.input, run.it, run.pendingUsage = RunInput{}, nil, nil
+		run.toolCall, run.pendingCalls, run.closingOut, run.turnRequestCounted = nil, nil, false, false
 		run.cancel()
 		r.mode, r.run, r.provisional = modeIdle, nil, nil
 		r.publishLocked(Event{Kind: EventRunEnded, RunEnded: &RunEndedEvent{
-			Run: run, RunID: run.acceptedRequestID.RunID(), Result: res, Err: err,
+			Run: run, RunID: run.acceptedRunID, Result: res, Err: err,
 		}}, pruneAll, session.ModelRequestID{})
 	}
 	close(st.done)
 	r.broadcastLocked()
 }
 
-// drive runs one driver step on the driver goroutine. It reports whether the
-// run paused on an uncertain commit, and the run's error.
+// drive runs one driver step on the driver goroutine: model turns alternating
+// with their responses' tool calls until the run stops or pauses. It reports
+// whether the run paused on an uncertain commit, and the run's error. A retry
+// resumes the paused commit named by driver state, never by res.Stage.
 func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
-	if retry && run.res.Stage == RunStageCloseout {
+	if retry && run.closingOut {
 		r.enterRunStage(run, RunStageCloseout)
 		res, err := r.gate.Retry()
 		return r.afterCloseout(run, res, err)
 	}
+	resumeModel := retry
+	if retry && run.toolCall != nil {
+		cont, paused, err := r.driveTools(run)
+		if !cont {
+			return paused, err
+		}
+		resumeModel = false
+	}
+	for {
+		cont, paused, err := r.driveModel(run, resumeModel)
+		if !cont {
+			return paused, err
+		}
+		resumeModel = false
+		if cont, paused, err = r.driveTools(run); !cont {
+			return paused, err
+		}
+	}
+}
+
+// halt adapts a closeout's (paused, err) to the driver helpers' (cont,
+// paused, err) results, never continuing.
+func halt(paused bool, err error) (bool, bool, error) { return false, paused, err }
+
+// driveModel executes the current model turn, or resumes its paused commit.
+// It continues (cont) only when the accepted response requests tool calls
+// the run may execute, leaving them in pendingCalls; otherwise the run
+// stopped or paused with the reported result.
+func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, err error) {
 	var m modelexec.Result
 	if retry {
 		m, err = run.it.RetryCommit(run.ctx)
@@ -655,47 +810,159 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 	}
 	run.absorb(m)
 	if errors.Is(err, session.ErrAcceptanceUnknown) {
-		return true, err
+		return false, true, err
 	}
 	if lost := r.handle.Context().Err(); lost != nil {
 		// Never write a synthetic ending under lost ownership.
-		if err == nil {
-			err = lost
-		}
-		return false, err
+		return false, false, cmp.Or(err, lost)
 	}
 	r.discardIfUnpersisted(run, m, err)
 	switch m.Stage {
 	case modelexec.StageCompleted:
-		return r.closeOutcome(run, m)
+		return r.afterOutcome(run, m)
 	case modelexec.StageCaptureFailed:
-		return r.closeCaptureFailed(run, m)
+		return halt(r.closeCaptureFailed(run, m))
 	case modelexec.StageAdmission:
 		if run.ctx.Err() != nil && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-			return r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil)
+			return halt(r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil, nil))
 		}
 	case modelexec.StageInvoke:
 		if cause := run.ctx.Err(); cause != nil {
-			return r.closeRun(run, session.RunEndedInterrupted, cause, nil)
+			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
 		}
-		return r.closeRun(run, session.RunEndedError, err, nil)
+		return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
+	case modelexec.StageRequestCommit:
+		// A later turn's refused request must not strand the accepted run.
+		if run.acceptedRun() != (session.RunID{}) && !m.RequestCommit.ReloadRequired &&
+			!errors.Is(err, session.ErrReloadRequired) && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+			reason := session.RunEndedError
+			if errors.Is(err, codec.ErrLimitExceeded) {
+				reason = session.RunEndedLimit
+			}
+			return halt(r.closeRun(run, reason, err, nil, nil))
+		}
 	}
 	run.res.ReloadRequired = m.RequestCommit.ReloadRequired || m.OutcomeCommit.ReloadRequired || errors.Is(err, session.ErrReloadRequired)
-	return false, err
+	return false, false, err
 }
 
-// closeOutcome ends a run whose outcome was accepted.
-func (r *SessionRuntime) closeOutcome(run *Run, m modelexec.Result) (bool, error) {
+// afterOutcome ends a run whose outcome was accepted, unless its response
+// requests tool calls the run may still execute.
+func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, paused bool, err error) {
+	switch {
+	case run.ctx.Err() != nil:
+		return halt(r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil, m.RequestedCalls))
+	case m.OutcomeKind == modelexec.OutcomeFailure:
+		return halt(r.closeRun(run, session.RunEndedError, nil, nil, nil))
+	case len(m.RequestedCalls) == 0:
+		return halt(r.closeRun(run, session.RunEndedCompleted, nil, nil, nil))
+	case run.input.MaxModelSteps > 0 && run.res.ModelSteps >= run.input.MaxModelSteps:
+		return halt(r.closeRunBulk(run, session.RunEndedLimit, nil))
+	}
+	run.pendingCalls = append([]session.RequestedCallID(nil), m.RequestedCalls...)
+	return true, false, nil
+}
+
+// driveTools executes pendingCalls one at a time in response order, resuming
+// a paused toolCall first, and then prepares the next model turn. It
+// continues (cont) only once every call settled and the next turn's
+// Interaction is in run.it; otherwise the run stopped or paused with the
+// reported result.
+func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
+	run.res.Stage = RunStageTools
+	r.enterRunStage(run, RunStageTools)
+	for len(run.pendingCalls) > 0 {
+		if cont, paused, err = r.driveToolCall(run); !cont {
+			return false, paused, err
+		}
+	}
 	if cause := run.ctx.Err(); cause != nil {
-		return r.closeRun(run, session.RunEndedInterrupted, cause, m.RequestedCalls)
+		// Never commit a request the canceled run would not invoke.
+		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
+	}
+	r.mu.Lock()
+	run.acceptedRequestID = session.ModelRequestID{}
+	r.mu.Unlock()
+	run.turnRequestCounted = false
+	it, err := r.newInteraction(run, nil)
+	if err != nil {
+		return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
+	}
+	run.it = it
+	return true, false, nil
+}
+
+// driveToolCall executes pendingCalls[0], or resumes a paused toolCall, and
+// advances pendingCalls on clean acceptance. An invoked call left unsettled is
+// closed out as indeterminate, never as not invoked.
+func (r *SessionRuntime) driveToolCall(run *Run) (cont, paused bool, err error) {
+	var tRes toolexec.Result
+	if run.toolCall == nil {
+		if cause := run.ctx.Err(); cause != nil {
+			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, run.pendingCalls))
+		}
+		call, newErr := toolexec.New(r.gate, r.toolExecutor(), toolexec.StepInput{
+			CallID: run.pendingCalls[0],
+			Limits: r.cfg.Session.Policy.PayloadLimits,
+		})
+		if newErr != nil {
+			return halt(r.closeRun(run, session.RunEndedError, newErr, nil, run.pendingCalls))
+		}
+		run.toolCall = call
+		tRes, err = call.Execute(run.ctx)
+	} else {
+		tRes, err = run.toolCall.RetryCommit(run.ctx)
 	}
 	switch {
-	case m.OutcomeKind == modelexec.OutcomeFailure:
-		return r.closeRun(run, session.RunEndedError, nil, nil)
-	case len(m.RequestedCalls) > 0:
-		return r.closeRun(run, session.RunEndedError, ErrToolsNotImplemented, m.RequestedCalls)
+	case tRes.Stage == toolexec.StageDispositionCommit || tRes.Stage == toolexec.StageCompleted || tRes.DispositionCommit != (session.CommitResult{}):
+		run.res.ToolCommit = tRes.DispositionCommit
+	case tRes.InvocationCommit != (session.CommitResult{}):
+		run.res.ToolCommit = tRes.InvocationCommit
 	}
-	return r.closeRun(run, session.RunEndedCompleted, nil, nil)
+	switch {
+	case errors.Is(err, session.ErrAcceptanceUnknown):
+		return false, true, err
+	case r.handle.Context().Err() != nil:
+		// Never write a synthetic ending under lost ownership.
+		return false, false, cmp.Or(err, r.handle.Context().Err())
+	case tRes.InvocationCommit.ReloadRequired || tRes.DispositionCommit.ReloadRequired || errors.Is(err, session.ErrReloadRequired):
+		run.res.ReloadRequired = true
+		return false, false, err
+	case tRes.Stage == toolexec.StageCaptureFailed:
+		run.toolCall = nil
+		return halt(r.closeRunBulk(run, session.RunEndedCaptureFailed, toolexec.ErrCaptureFailed))
+	case tRes.Stage == toolexec.StageCompleted:
+		run.res.ToolCalls++
+		run.toolCall = nil
+		run.pendingCalls = run.pendingCalls[1:]
+		if err == nil {
+			return true, false, nil
+		}
+		if cause := run.ctx.Err(); cause != nil {
+			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, run.pendingCalls))
+		}
+		return halt(r.closeRun(run, session.RunEndedError, err, nil, run.pendingCalls))
+	case errors.Is(err, resourcegroup.ErrGroupShuttingDown):
+		run.toolCall = nil
+		return false, false, err
+	}
+	// The call stopped before its disposition was accepted.
+	return r.closeUnsettledToolCall(run, tRes, err)
+}
+
+// closeUnsettledToolCall ends the run after pendingCalls[0] stopped without an
+// accepted disposition, settling it as indeterminate when Execute was entered
+// and as not invoked otherwise.
+func (r *SessionRuntime) closeUnsettledToolCall(run *Run, tRes toolexec.Result, err error) (cont, paused bool, closeErr error) {
+	run.toolCall = nil
+	cur, invoked, uninvoked := run.pendingCalls[0], (*session.RequestedCallID)(nil), run.pendingCalls
+	if tRes.Invoked {
+		invoked, uninvoked = &cur, run.pendingCalls[1:]
+	}
+	if cause := run.ctx.Err(); cause != nil {
+		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, invoked, uninvoked))
+	}
+	return halt(r.closeRun(run, session.RunEndedError, err, invoked, uninvoked))
 }
 
 // rejectedForLimits reports a batch rejected for limits before any storage
@@ -704,19 +971,42 @@ func rejectedForLimits(res session.CommitResult, err error) bool {
 	return err != nil && !errors.Is(err, session.ErrAcceptanceUnknown) && res.Proposal == (history.CommitRef{}) && errors.Is(err, codec.ErrLimitExceeded)
 }
 
-// closeRun commits the run's ordinary ending, first settling calls as not
-// invoked (provisional stub until #2892). If the ordinary batch is rejected for
-// limits before any append, it falls back to the minimal bulk RunEndedLimit
-// ending that may use reserved closeout room. primary is the run's error once
-// the closeout is accepted (or the limit error when primary is nil and the
-// fallback runs).
-func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, calls []session.RequestedCallID) (bool, error) {
+// beginCloseout transitions run into its closeout phase, recording the
+// driver-owned state that survives a paused closeout for RetryCommit, and
+// returns the run's accepted RunID.
+func (r *SessionRuntime) beginCloseout(run *Run, reason session.RunEndedReason, primary error) session.RunID {
+	run.closingOut = true
 	run.res.Stage, run.endReason, run.primaryErr = RunStageCloseout, reason, primary
 	r.enterRunStage(run, RunStageCloseout)
-	runID := run.res.RunID
+	return run.acceptedRun()
+}
+
+// closeRun commits the run's ordinary ending, first settling the unsettled
+// calls it is given: invoked (an invoked call whose disposition was not
+// accepted, or nil) as indeterminate with omitted output, and each of
+// uninvoked as not invoked, using the cancelled reasons for RunEndedInterrupted
+// and the other reasons otherwise. Callers never pass settled calls. If the
+// ordinary batch is rejected for limits before any append, it falls back to the
+// minimal bulk RunEndedLimit ending that may use reserved closeout room and
+// derives the same settlement. primary is the run's error once the closeout is
+// accepted (or the limit error when primary is nil and the fallback runs).
+func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked *session.RequestedCallID, uninvoked []session.RequestedCallID) (bool, error) {
+	runID := r.beginCloseout(run, reason, primary)
+	indeterminate, notInvokedReason := session.ToolIndeterminateOther, session.ToolNotInvokedOther
+	if reason == session.RunEndedInterrupted {
+		indeterminate, notInvokedReason = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
+	}
 	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
-		for _, call := range calls {
-			if err := b.AddToolDisposition(call, session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable}}); err != nil {
+		if invoked != nil {
+			if err := b.AddToolDisposition(*invoked, session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
+				Reason: indeterminate,
+				Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
+			}}); err != nil {
+				return err
+			}
+		}
+		for _, call := range uninvoked {
+			if err := b.AddToolDisposition(call, session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: notInvokedReason}}); err != nil {
 				return err
 			}
 		}
@@ -732,14 +1022,25 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	return r.afterCloseout(run, res, err)
 }
 
+// closeRunBulk commits the minimal bulk ending, which derives indeterminate
+// for invoked unsettled calls and not invoked for the rest. reason must be
+// RunEndedLimit or RunEndedCaptureFailed; primary is the run's error once the
+// closeout is accepted.
+func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
+	runID := r.beginCloseout(run, reason, primary)
+	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
+		return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true})
+	})
+	return r.afterCloseout(run, res, err)
+}
+
 // closeCaptureFailed ends a run whose outcome was not capturable. It tries,
 // in order, the evidence with pending usage, the evidence alone, and the
 // minimal bulk ending that may use reserved closeout room, falling back only
 // when a batch was rejected for limits before any append.
 func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool, error) {
-	run.res.Stage, run.endReason, run.primaryErr = RunStageCloseout, session.RunEndedCaptureFailed, modelexec.ErrCaptureFailed
-	r.enterRunStage(run, RunStageCloseout)
-	runID, request := run.res.RunID, run.res.RequestID
+	runID := r.beginCloseout(run, session.RunEndedCaptureFailed, modelexec.ErrCaptureFailed)
+	request := run.res.RequestID
 	purpose := run.input.UsagePurpose
 	var (
 		res        session.CommitResult

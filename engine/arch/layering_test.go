@@ -158,11 +158,23 @@ var coreImportRules = []coreImportRule{
 		desc:            "model execution may import codec, history references, passive Session, request construction and its format, and the session gate, never the session runtime, residency, adapters or provider SDKs",
 	},
 	{
+		pkg: modulePrefix + "engine/kernel/toolexec",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec":       true,
+			modulePrefix + "engine/kernel/history":     true,
+			modulePrefix + "engine/kernel/session":     true,
+			modulePrefix + "engine/kernel/sessiongate": true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "tool execution may import codec, history references, passive Session, and the session gate, never model execution, request construction, residency, the session runtime, or adapters",
+	},
+	{
 		pkg: modulePrefix + "engine/kernel/sessionruntime",
 		allowedCore: map[string]bool{
 			modulePrefix + "engine/kernel/codec":               true,
 			modulePrefix + "engine/kernel/history":             true,
 			modulePrefix + "engine/kernel/modelexec":           true,
+			modulePrefix + "engine/kernel/toolexec":            true,
 			modulePrefix + "engine/kernel/modelrequest":        true,
 			modulePrefix + "engine/kernel/modelrequest/format": true,
 			modulePrefix + "engine/kernel/session":             true,
@@ -171,7 +183,7 @@ var coreImportRules = []coreImportRule{
 			modulePrefix + "engine/kernel/resourcegroup":       true,
 			modulePrefix + "engine/kernel/resourcegroup/id":    true,
 		},
-		desc: "session runtime may import codec, history, passive Session, request construction and its format, the session gate, model execution, generic residency and identity leaves, never adapters, provider SDKs or legacy aggregate",
+		desc: "session runtime may import codec, history, passive Session, request construction and its format, the session gate, model and tool execution, generic residency and identity leaves, never adapters, provider SDKs or legacy aggregate",
 	},
 	{
 		pkg: modulePrefix + "engine/kernel/history/format",

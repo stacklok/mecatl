@@ -990,7 +990,14 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 	opts := sessionruntime.SubscribeOptions{Buffer: 32}
 	_, a := subscribe(t, p.rt, opts)
 	_, b := subscribe(t, p.rt, opts)
-	run := startRun(t, p.rt, userRun("hello"))
+	// A one-step limit ends runs whose response requests tools after Turn 1,
+	// so results keep their requested calls without scripting more turns.
+	oneStep := func(text string) sessionruntime.RunInput {
+		in := userRun(text)
+		in.MaxModelSteps = 1
+		return in
+	}
+	run := startRun(t, p.rt, oneStep("hello"))
 	for _, s := range []*sessionruntime.Subscription{a, b} {
 		requireEvents(t, s, runStart...)
 	}
@@ -1022,7 +1029,7 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 
 	sc.finish(t, modelexec.Outcome{Response: richResponse()}, nil)
 	res, err := run.Wait(context.Background())
-	if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || len(res.RequestedCalls) != 3 {
+	if err != nil || res.EndReason != session.RunEndedLimit || len(res.RequestedCalls) != 3 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	endA := requireEvents(t, a, runResolved...)[4].RunEnded
@@ -1051,7 +1058,7 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 
 	// A paused result is detached per subscriber too.
 	p.store.setHook(nth(3, lostAckAppend)) // the closeout's ack is lost
-	pausing := startRun(t, p.rt, userRun("third"))
+	pausing := startRun(t, p.rt, oneStep("third"))
 	sc.finish(t, modelexec.Outcome{Response: richResponse()}, nil)
 	res, err = pausing.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || res.Stage != sessionruntime.RunStageCloseout || len(res.RequestedCalls) != 3 {
@@ -1068,8 +1075,8 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 		t.Fatalf("Status() RequestedCalls = %v, want %v", st.Result.RequestedCalls, res.RequestedCalls)
 	}
 	p.store.setHook(nil)
-	if _, err := retryWait(t, pausing); !errors.Is(err, sessionruntime.ErrToolsNotImplemented) {
-		t.Fatalf("retried run = %v", err)
+	if res, err := retryWait(t, pausing); err != nil || res.EndReason != session.RunEndedLimit {
+		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	for _, s := range []*sessionruntime.Subscription{a, b} {
 		requireEvents(t, s, stage(sessionruntime.RunStageCloseout), committed, ended)
