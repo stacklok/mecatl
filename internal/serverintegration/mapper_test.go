@@ -3,7 +3,6 @@ package serverintegration
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +59,7 @@ func TestRoutingDecisionRealProducerRelayReloadDebugger(t *testing.T) {
 	root := session.New("routing-e2e", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
 	root.Owner = &session.Principal{Issuer: "issuer", Subject: "owner", GrantType: session.GrantTypeUser}
 	run := parent.Run(t.Context(), root, env, agent.RunRequest{Text: "delegate"})
-	recorder := server.NewRunEventRecorder(t.Context(), recorderService(log, port.NopDiagnostics{}), root.ID)
+	recorder := server.NewRunEventRecorder(t.Context(), recorderService(t, log, port.NopDiagnostics{}), root.ID)
 	var produced *session.RoutingDecision
 	var eventTypes []session.EventType
 	var toolResult string
@@ -94,8 +93,10 @@ func TestRoutingDecisionRealProducerRelayReloadDebugger(t *testing.T) {
 // recorderService builds the Service a RunEventRecorder appends through, with
 // the given event log and diagnostics. The server tests' helper sets these two
 // fields on a bare Service value, which a test outside the package cannot do;
-// this one builds a real Service with an otherwise empty configuration.
-func recorderService(log port.EventLog, diag port.Diagnostics) *server.Service {
+// this one builds a real Service with an otherwise empty configuration, closed
+// when the test ends.
+func recorderService(t *testing.T, log port.EventLog, diag port.Diagnostics) *server.Service {
+	t.Helper()
 	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: agent.NewEngine(agent.Deps{
 			LLM: mockllm.New(), Catalog: tool.NewCatalog(),
@@ -106,7 +107,8 @@ func recorderService(log port.EventLog, diag port.Diagnostics) *server.Service {
 		Diagnostics: diag,
 	})
 	if err != nil {
-		panic(fmt.Sprintf("recorderService: %v", err))
+		t.Fatalf("recorderService: %v", err)
 	}
+	t.Cleanup(svc.Close)
 	return svc
 }

@@ -2,8 +2,6 @@ package serverintegration
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 
@@ -17,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
@@ -234,34 +231,7 @@ func capsFromCreate(t *testing.T, svc *server.Service) *mecatlv1.ServerCapabilit
 	return resp.GetCapabilities()
 }
 
-// fakeProvider is an offline mcp.Provider stub: canned resources/prompts keyed
-// by server name, with injectable errors for the read/get paths. It is the only
-// MCP dependency the inspection RPC tests need — no SDK, no network.
-type fakeProvider struct {
-	resources map[string][]mcp.Resource // server -> resources ("" key = the union answer)
-	prompts   map[string][]mcp.Prompt
-	readFn    func(srv, uri string) (mcp.ResourceContents, error)
-	getFn     func(srv, name string, args map[string]string) (mcp.PromptResult, error)
-}
-
-func (f *fakeProvider) ListResources(_ context.Context, srv string) ([]mcp.Resource, error) {
-	return f.resources[srv], nil
-}
-
-func (f *fakeProvider) ReadResource(_ context.Context, srv, uri string) (mcp.ResourceContents, error) {
-	return f.readFn(srv, uri)
-}
-
-func (f *fakeProvider) ListPrompts(_ context.Context, srv string) ([]mcp.Prompt, error) {
-	return f.prompts[srv], nil
-}
-
-func (f *fakeProvider) GetPrompt(_ context.Context, srv, name string, args map[string]string) (mcp.PromptResult, error) {
-	return f.getFn(srv, name, args)
-}
-
-// CallTool is unused by the inspection RPC tests; it returns a sentinel error
-// so an accidental call surfaces clearly rather than reporting a phantom result.
-func (fakeProvider) CallTool(_ context.Context, srv, name string, _ json.RawMessage) (mcp.CallResult, error) {
-	return mcp.CallResult{}, fmt.Errorf("%w: %q.%q", mcp.ErrUnknownServer, srv, name)
-}
+// fakeProvider is a non-nil server.MCPProvider: buildCapsService sets it only so
+// the capability echo reports MCP inspection as wired. No test calls a method
+// on it; the embedded nil interface would panic if one did.
+type fakeProvider struct{ server.MCPProvider }
