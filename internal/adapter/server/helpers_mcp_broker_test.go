@@ -74,24 +74,15 @@ func (s *successorBrokerStore) Create(ctx context.Context, sess *session.Session
 	return s.Store.Create(ctx, sess)
 }
 
+// connectorStoreSpy counts the session loads of a connector status request.
 type connectorStoreSpy struct {
 	port.SessionStore
-	saves int
 	loads int
-	fail  bool
 }
 
 func (s *connectorStoreSpy) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	s.loads++
 	return s.SessionStore.Load(ctx, id)
-}
-
-func (s *connectorStoreSpy) Save(ctx context.Context, sess *session.Session) error {
-	s.saves++
-	if s.fail {
-		return errors.New("injected aggregate save failure")
-	}
-	return s.SessionStore.Save(ctx, sess)
 }
 
 type enrollmentTool struct {
