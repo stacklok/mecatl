@@ -99,7 +99,7 @@ func testClosureFromGoList(output string) (reached []closureEntry, dirs []string
 func testClosureProblems(added, stale []closureEntry) []string {
 	var problems []string
 	for _, e := range added {
-		problems = append(problems, fmt.Sprintf("the server tests reach root-module package %s, which %s does not list. The server tests must build in a module of their own (#3195), so remove the import, or move the test that needs it to the root integration package; if it is unavoidable for now, add the line by hand and say why in the PR (-update never adds)", e.name, serverTestClosureFile))
+		problems = append(problems, fmt.Sprintf("the server tests reach root-module package %s, which %s does not list. The server tests must build in a module of their own (#3195), so remove the import, move the test that needs it to internal/serverintegration, or replace the import with a module-side fake. Adding the line by hand does not help: a package the server's non-test build does not reach is rejected too (-update never adds)", e.name, serverTestClosureFile))
 	}
 	for _, e := range stale {
 		problems = append(problems, fmt.Sprintf("%s lists %s, which the server tests no longer reach; delete the line (go test ./internal/apicheck -run TestServerTestImportClosure -update does it)", serverTestClosureFile, e.name))
@@ -112,16 +112,7 @@ func testClosureProblems(added, stale []closureEntry) []string {
 // are none, because such a package would stay in the root module at the cut and
 // the server's tests could not build in a module of their own.
 func testOnlyClosureLines(allowed, nonTest []closureEntry) []closureEntry {
-	reached := make(map[string]bool, len(nonTest))
-	for _, e := range nonTest {
-		reached[e.key()] = true
-	}
-	var testOnly []closureEntry
-	for _, e := range allowed {
-		if !reached[e.key()] {
-			testOnly = append(testOnly, e)
-		}
-	}
+	testOnly, _ := compareClosure(nonTest, allowed)
 	return testOnly
 }
 
@@ -140,13 +131,13 @@ func serverTestClosure(t *testing.T) []closureEntry {
 	repo := repoRoot(t)
 	cmd := checkoutGoCommand(repo, repo, "list", "-test", "-deps",
 		"-f", "{{if and (not .Standard) .Module}}{{.Module.Path}}\t{{.ImportPath}}\t{{.Dir}}{{end}}",
-		"./internal/adapter/server")
+		"./internal/adapter/server/...")
 	cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -test -deps ./internal/adapter/server: %v\n%s", err, stderr.String())
+		t.Fatalf("go list -test -deps ./internal/adapter/server/...: %v\n%s", err, stderr.String())
 	}
 	reached, dirs := testClosureFromGoList(string(output))
 	for _, dir := range dirs {
@@ -297,7 +288,7 @@ func TestTestClosureProblems(t *testing.T) {
 	stale := closureEntry{kind: kindRepo, name: "internal/adapter/skills"}
 	got := testClosureProblems([]closureEntry{added}, []closureEntry{stale})
 	if len(got) != 2 ||
-		!strings.Contains(got[0], "reach root-module package internal/adapter/osfs") || !strings.Contains(got[0], "add the line by hand") ||
+		!strings.Contains(got[0], "reach root-module package internal/adapter/osfs") || !strings.Contains(got[0], "internal/serverintegration") ||
 		!strings.Contains(got[1], "lists internal/adapter/skills") || !strings.Contains(got[1], "delete the line") {
 		t.Fatalf("problems = %q", got)
 	}
