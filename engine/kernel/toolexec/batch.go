@@ -3,6 +3,7 @@ package toolexec
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -94,10 +95,22 @@ type waveSpec struct {
 // workerResult carries one worker goroutine's Executor.Execute return back to
 // the coordinator goroutine after the worker releases its Admission.
 type workerResult struct {
-	idx int
-	out Outcome
+	idx         int
+	out         Outcome
+	err         error
+	ctxCanceled bool // sampled from adm.Context().Err() != nil before Admission.Release and worker waveCancel
+}
+
+// siblingExecuteError wraps a parallel worker's Executor.Execute error when
+// passed to waveCancel so running siblings observe cancellation immediately
+// during blocked storage appends and the coordinator preserves the failing
+// worker's error even if a canceled sibling reaches doneCh first.
+type siblingExecuteError struct {
 	err error
 }
+
+func (e siblingExecuteError) Error() string { return e.err.Error() }
+func (e siblingExecuteError) Unwrap() error { return e.err }
 
 // Batch drives a response's requested tool calls through a Gate using
 // read-parallel / mutate-serial wave scheduling. Obtain it from NewBatch; the
@@ -105,20 +118,25 @@ type workerResult struct {
 // RetryCommit must be serialized by the caller.
 //
 // A single coordinator goroutine (the caller's goroutine) owns all Classify,
-// Prepare, Snapshot, Commit, Retry, and Admit calls, while worker goroutines
-// run only Executor.Execute for multi-call ConcurrencyParallelRead waves. Each
-// worker releases its sessiongate.Admission before sending its result to a
-// buffered channel so ready outcomes commit independently without blocking
-// sibling workers and inFlight == 0 guarantees zero active Admissions remain.
+// Prepare, Snapshot, Commit, Retry, and Admit calls plus storage submission
+// and unresolved pause state, while worker goroutines run only Executor.Execute
+// for multi-call ConcurrencyParallelRead waves. Each worker releases its
+// sessiongate.Admission (and on execution or capture failure cancels the active
+// wave context) before sending its detached result to a wave-sized buffered
+// channel so ready outcomes are collected without waiting on storage, running
+// siblings observe failure or cancellation during blocked appends, and
+// inFlight == 0 guarantees zero active Admissions remain. Collected outcomes
+// never imply storage acceptance or authorize dependent waves until their
+// ToolDisposition commits are accepted.
 //
 // Batch never retries storage automatically, never re-runs Prepare or Execute
 // after a paused commit, and never ends the run.
 //
-// Provisional: Prepare and storage commits serialize on the coordinator
-// goroutine (deeper storage-wait responsiveness is #2894), read waves are
-// unbounded beyond codec.Limits (using a 1-call bridge wave above 4096 calls),
-// and per-call states cover only synchronous/worker execution (revisit for
-// hooks/asks #2670 and parkable tools #3292).
+// Provisional: Executor.Prepare remains sequential on the coordinator
+// goroutine, read waves are unbounded beyond codec.Limits (using a 1-call
+// bridge wave above 4096 calls), and per-call states cover only
+// synchronous/worker execution (revisit for hooks/asks #2670 and parkable
+// tools #3292).
 type Batch struct {
 	gate   *sessiongate.Gate
 	exec   Executor
@@ -129,15 +147,17 @@ type Batch struct {
 	waves []waveSpec
 
 	// Active wave execution state; survives ErrAcceptanceUnknown pauses.
-	waveIdx    int
-	nextLaunch int
-	inFlight   int
-	doneCh     chan workerResult
-	execOpCtx  context.Context
-	retryOpCtx context.Context // non-nil only during RetryCommit when opCtx != execOpCtx
-	stopRetry  func() bool     // detaches retryOpCtx AfterFunc for the active wave
-	waveCtx    context.Context
-	waveCancel context.CancelCauseFunc
+	waveIdx              int
+	nextLaunch           int
+	inFlight             int
+	doneCh               chan workerResult
+	execOpCtx            context.Context
+	retryOpCtx           context.Context // non-nil only during RetryCommit when opCtx != execOpCtx
+	retryCancelErr       error           // sticky error when an active RetryCommit's distinct opCtx canceled waveCtx
+	stopRetry            func() bool     // detaches retryOpCtx AfterFunc for the active wave
+	waveCtx              context.Context
+	waveCancel           context.CancelCauseFunc
+	siblingCaptureFailed atomic.Bool // set by a parallel worker before waveCancel on invalid Outcome; reset in startWave
 
 	// Paused commit state (valid only when state == statePaused).
 	pausedKind pauseKind
@@ -291,7 +311,10 @@ func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
 // scheduling or draining from the paused point without re-preparing or
 // re-invoking any call. When opCtx differs from Execute's opCtx, cancellation
 // of opCtx is linked additively to the active wave context for the duration of
-// this call without replacing Execute's sticky opCtx.
+// this call without replacing Execute's sticky opCtx: if opCtx is already
+// canceled on entry or cancels while RetryCommit is active, that cancellation
+// stays sticky for the rest of the Batch (including across further pauses),
+// whereas canceling opCtx after RetryCommit returns has no effect.
 //
 // It returns sessiongate.ErrNoPendingCommit when not paused. A retry refused
 // with sessiongate.ErrBusy, or another session.ErrAcceptanceUnknown, stays
@@ -311,7 +334,10 @@ func (b *Batch) RetryCommit(opCtx context.Context) (BatchResult, error) {
 		b.retryOpCtx = opCtx
 		b.attachRetryCtx()
 		defer func() {
-			b.detachRetryCtx()
+			stopped := b.detachRetryCtx()
+			if b.state == statePaused && (!stopped || opCtx.Err() != nil) {
+				b.stopForRetryCtx(opCtx)
+			}
 			b.retryOpCtx = nil
 		}()
 	}
@@ -434,6 +460,7 @@ func (b *Batch) startWave() {
 	wave := b.waves[b.waveIdx]
 	b.nextLaunch = wave.start
 	b.inFlight = 0
+	b.siblingCaptureFailed.Store(false)
 	if wave.end-wave.start > 1 {
 		b.doneCh = make(chan workerResult, wave.end-wave.start)
 	} else {
@@ -451,20 +478,40 @@ func (b *Batch) attachRetryCtx() {
 		return
 	}
 	retryCtx := b.retryOpCtx
-	cancel := b.waveCancel
 	if retryCtx.Err() != nil {
-		cancel(context.Cause(retryCtx))
+		b.stopForRetryCtx(retryCtx)
 		return
 	}
+	cancel := b.waveCancel
 	b.stopRetry = context.AfterFunc(retryCtx, func() { cancel(context.Cause(retryCtx)) })
 }
 
-// detachRetryCtx unregisters the current wave's retryOpCtx AfterFunc, if any.
-func (b *Batch) detachRetryCtx() {
-	if b.stopRetry != nil {
-		b.stopRetry()
-		b.stopRetry = nil
+// stopForRetryCtx records a distinct RetryCommit opCtx cancellation as sticky
+// for the remainder of the Batch and cancels the active wave synchronously.
+func (b *Batch) stopForRetryCtx(retryCtx context.Context) {
+	retryErr := retryCtx.Err()
+	if retryErr == nil {
+		return
 	}
+	if b.waveCancel != nil {
+		b.waveCancel(context.Cause(retryCtx))
+	}
+	if b.retryCancelErr == nil {
+		b.retryCancelErr = retryErr
+	}
+	b.beginStop(retryErr, false)
+}
+
+// detachRetryCtx unregisters the current wave's retryOpCtx AfterFunc, if any.
+// It returns false when a registered AfterFunc could not be prevented from
+// running.
+func (b *Batch) detachRetryCtx() bool {
+	if b.stopRetry == nil {
+		return true
+	}
+	stopped := b.stopRetry()
+	b.stopRetry = nil
+	return stopped
 }
 
 // closeWave releases waveCtx resources after all workers of the wave exited.
@@ -477,16 +524,60 @@ func (b *Batch) closeWave() {
 	b.doneCh = nil
 }
 
-// opCtxErr returns Execute's sticky opCtx error or, if distinct, the current
-// call's opCtx error.
+// opCtxErr returns Execute's sticky opCtx error, the current call's distinct
+// opCtx error, or a sticky cancellation recorded when an earlier RetryCommit
+// opCtx canceled the active wave.
 func (b *Batch) opCtxErr(opCtx context.Context) error {
 	if err := b.execOpCtx.Err(); err != nil {
 		return err
 	}
 	if opCtx != nil && opCtx != b.execOpCtx {
-		return opCtx.Err()
+		if err := opCtx.Err(); err != nil {
+			return err
+		}
+	}
+	return b.retryCancelErr
+}
+
+// siblingFailure returns the wrapped Execute error if a parallel worker in the
+// active wave canceled waveCtx with siblingExecuteError, or nil otherwise.
+func (b *Batch) siblingFailure() error {
+	if sib, ok := errors.AsType[siblingExecuteError](context.Cause(b.waveCtx)); ok {
+		return sib.err
 	}
 	return nil
+}
+
+// stopIfSiblingFailed transitions b into capture-failed or stopping mode if a
+// parallel worker in the active wave already signaled a failure.
+func (b *Batch) stopIfSiblingFailed() bool {
+	if b.siblingCaptureFailed.Load() {
+		b.beginCaptureFailed()
+		return true
+	}
+	if sibErr := b.siblingFailure(); sibErr != nil {
+		b.beginStop(sibErr, false)
+		return true
+	}
+	return false
+}
+
+// stopIfWaveCanceled transitions b into capture-failed or stopping mode if a
+// parallel worker failed or the caller's operation context was canceled.
+func (b *Batch) stopIfWaveCanceled(opCtx context.Context) bool {
+	if b.siblingCaptureFailed.Load() {
+		b.beginCaptureFailed()
+		return true
+	}
+	if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+		b.beginStop(ctxErr, false)
+		return true
+	}
+	if sibErr := b.siblingFailure(); sibErr != nil {
+		b.beginStop(sibErr, false)
+		return true
+	}
+	return false
 }
 
 // finalErr returns the error reported when the Batch terminates in stopping
@@ -601,8 +692,7 @@ func (b *Batch) driveCurrentWave(opCtx context.Context) (paused bool, pauseErr e
 		if b.stopping {
 			break
 		}
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-			b.beginStop(ctxErr, false)
+		if b.stopIfWaveCanceled(opCtx) {
 			break
 		}
 		if p, err := b.launchCall(opCtx, b.nextLaunch); p {
@@ -638,8 +728,7 @@ func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseEr
 	})
 	b.nextLaunch = idx + 1
 	if err != nil {
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-			b.beginStop(ctxErr, false)
+		if b.stopIfWaveCanceled(opCtx) {
 			return false, nil
 		}
 		b.beginStop(err, false)
@@ -647,6 +736,9 @@ func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseEr
 	}
 	if !prep.valid() {
 		b.beginCaptureFailed()
+		return false, nil
+	}
+	if b.stopIfSiblingFailed() {
 		return false, nil
 	}
 	if prep.NotInvoked != nil {
@@ -690,17 +782,32 @@ func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pau
 		b.stopGate(err, false)
 		return false, nil
 	}
-	// Propagate any already-canceled opCtx synchronously into waveCtx before
-	// Admit so Gate still checks ownership/shutdown precedence first while
-	// observing opCtx cancellation without waiting for AfterFunc scheduling.
-	if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+	// Propagate any already-canceled opCtx or sibling capture failure
+	// synchronously into waveCtx before Admit so Gate still checks
+	// ownership/shutdown precedence first without waiting for AfterFunc or
+	// worker scheduling.
+	if b.siblingCaptureFailed.Load() {
+		b.waveCancel(ErrCaptureFailed)
+	} else if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
 		b.waveCancel(ctxErr)
 	}
 	adm, err := b.gate.Admit(b.waveCtx)
 	if err != nil {
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil && (errors.Is(err, ctxErr) || errors.Is(err, b.waveCtx.Err())) {
-			b.beginStop(ctxErr, false)
-			return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedCancelled))
+		if errors.Is(err, b.waveCtx.Err()) {
+			if b.siblingCaptureFailed.Load() {
+				b.beginCaptureFailed()
+				return false, nil
+			}
+			if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+				b.beginStop(ctxErr, false)
+				return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedCancelled))
+			}
+			if sibErr := b.siblingFailure(); sibErr != nil {
+				b.beginStop(sibErr, false)
+				// Reserve ToolNotInvokedCancelled for caller cancellation; a
+				// sibling Execute failure settles an unadmitted invocation as Other.
+				return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedOther))
+			}
 		}
 		b.stopGate(err, false)
 		return false, nil
@@ -708,23 +815,33 @@ func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pau
 
 	b.calls[idx].state = callInvoked
 	if b.doneCh == nil {
-		out, execErr := b.runAdmitted(adm, view)
-		return b.handleWorkerResult(opCtx, workerResult{idx: idx, out: out, err: execErr})
+		out, ctxCanceled, execErr := b.runAdmitted(adm, view)
+		return b.handleWorkerResult(opCtx, workerResult{idx: idx, out: out, err: execErr, ctxCanceled: ctxCanceled})
 	}
 	b.inFlight++
 	doneCh := b.doneCh
+	waveCancel := b.waveCancel
 	go func(idx int, adm *sessiongate.Admission, view session.ToolInvocationView) {
-		out, execErr := b.runAdmitted(adm, view) // adm.Release() completes before doneCh send
-		doneCh <- workerResult{idx: idx, out: out, err: execErr}
+		out, ctxCanceled, execErr := b.runAdmitted(adm, view) // adm.Release() completes before waveCancel and doneCh send
+		if execErr != nil {
+			waveCancel(siblingExecuteError{err: execErr})
+		} else if !validOutcome(out) {
+			b.siblingCaptureFailed.Store(true)
+			waveCancel(ErrCaptureFailed)
+		}
+		doneCh <- workerResult{idx: idx, out: out, err: execErr, ctxCanceled: ctxCanceled}
 	}(idx, adm, view)
 	return false, nil
 }
 
-// runAdmitted executes one admitted call under adm, releasing adm as soon as
-// Execute returns or panics (before any channel send or disposition commit).
-func (b *Batch) runAdmitted(adm *sessiongate.Admission, view session.ToolInvocationView) (Outcome, error) {
+// runAdmitted executes one admitted call under adm, sampling adm.Context().Err()
+// before releasing adm (and before any worker-side waveCancel) so the
+// coordinator can distinguish an originally failing call from a sibling canceled
+// by waveCancel or opCtx.
+func (b *Batch) runAdmitted(adm *sessiongate.Admission, view session.ToolInvocationView) (Outcome, bool, error) {
 	defer adm.Release()
-	return b.exec.Execute(adm.Context(), ExecuteInput{Invocation: view, Limits: b.limits})
+	out, err := b.exec.Execute(adm.Context(), ExecuteInput{Invocation: view, Limits: b.limits})
+	return out, adm.Context().Err() != nil, err
 }
 
 // handleWorkerResult commits or records one finished worker's outcome.
@@ -733,12 +850,19 @@ func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paus
 	if b.noCommits {
 		return false, nil
 	}
+	if b.siblingCaptureFailed.Load() {
+		b.beginCaptureFailed()
+		return false, nil
+	}
 	if wr.err != nil {
 		reason := session.ToolIndeterminateOther
-		if b.waveCtx.Err() != nil {
-			reason = session.ToolIndeterminateCancelled
-		}
 		primary := wr.err
+		if wr.ctxCanceled {
+			reason = session.ToolIndeterminateCancelled
+			if sibErr := b.siblingFailure(); sibErr != nil {
+				primary = sibErr
+			}
+		}
 		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
 			reason = session.ToolIndeterminateCancelled
 			primary = ctxErr

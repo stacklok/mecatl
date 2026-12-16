@@ -428,16 +428,18 @@ func (run *Run) RetryCommit() error {
 }
 
 // Cancel explicitly stops this run, distinct from canceling a Wait or
-// releasing group ownership: it cancels the run's operation context, which
-// refuses further execution admission and signals admitted invocation. The
-// driver then records the run as interrupted where its stage allows; a paused
-// run does so on RetryCommit. Cancel claims no rollback, rejected acceptance, or
-// cessation of external effects, never releases the lease, and never blocks.
-// It is idempotent while the run is running or paused. It returns, in order
-// of precedence, resourcegroup.ErrGroupShuttingDown after Shutdown, the
-// ownership context's error after lease loss, and ErrRunEnded once the run is
-// done; it never affects another run. A nil or zero receiver returns
-// resourcegroup.ErrInvalid.
+// releasing group ownership: it cancels the run's operation context without
+// waiting on in-flight storage appends, which refuses further execution
+// admission and signals admitted invocation immediately while leaving any
+// in-flight storage append bounded by group ownership, CommitTimeout, and
+// expired Shutdown drain. The driver then records the run as interrupted where
+// its stage allows; a paused run does so on RetryCommit. Cancel claims no
+// rollback, rejected acceptance, or cessation of external effects, never
+// releases the lease, and never blocks. It is idempotent while the run is
+// running or paused. It returns, in order of precedence,
+// resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership context's
+// error after lease loss, and ErrRunEnded once the run is done; it never
+// affects another run. A nil or zero receiver returns resourcegroup.ErrInvalid.
 func (run *Run) Cancel() error {
 	if !run.valid() {
 		return resourcegroup.ErrInvalid
@@ -557,9 +559,7 @@ func (run *Run) absorb(m modelexec.Result) {
 //   - After group ownership is lost nothing more is written: the run stops
 //     with the error that observed the loss, leaving it active in history.
 //
-// Provisional: tool calls execute sequentially; concurrent read-only
-// execution and mutation barriers are deferred (#2893). No steering is
-// selected.
+// Provisional: no steering is selected.
 //
 // StartRun fails before any work on a nil or zero receiver
 // (resourcegroup.ErrInvalid), a nil Config.Invoker (ErrNoInvoker), invalid

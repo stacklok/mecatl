@@ -27,8 +27,19 @@
 // execution serialize above the gate); they pin the Session against Reload
 // (ErrBusy) and hold up Shutdown's drain until released.
 //
+// Gate keeps its internal control lock short and never holds it across
+// authoring, Reload, storage I/O, OnCommit, or admitted execution. While a
+// storage append is in flight, Snapshot, Admission.Release, caller opCtx
+// cancellation propagation to Admission.Context, and Shutdown's immediate
+// admission cancellation all proceed without waiting on storage, while
+// competing Commit, Retry, and Admit fail fast with ErrBusy. Once paused on
+// ErrAcceptanceUnknown, competing Commit and Admit return ErrPendingCommit
+// until Retry resolves the retained frozen batch (enforcing at most one
+// unresolved append batch per history). Reload likewise refuses while an append
+// is unresolved, reporting ErrNotReloadRequired whenever no reload is required.
+//
 // Provisional: queueing, steering, and commit-slot admission fairness remain
-// absent; revisit them when storage-wait responsiveness (#2894) or queued
-// input is designed. Multiple concurrent Admissions are used by toolexec.Batch
-// for overlapping read-only tool waves while serializing commits above the gate.
+// absent; revisit them when queued input or steering is designed. Multiple
+// concurrent Admissions are used by toolexec.Batch for overlapping read-only
+// tool waves while serializing commits above the gate.
 package sessiongate
