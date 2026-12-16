@@ -1380,6 +1380,17 @@ linters:
           deny:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest
               desc: 'MCP broker test support; production code never imports it'
+        # servertest and its brokerfake sub-package are fixtures for the
+        # session server's tests; only test files import them (#3195).
+        internal-adapter-server-servertest-importers:
+          list-mode: lax
+          files:
+            - $all
+            - '!$test'
+            - '!**/internal/adapter/server/servertest/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/internal/adapter/server/servertest
+              desc: 'session server test fixtures; production code never imports them'
         # Only the file that applies the test seam and mcpbrokertest may name
         # its value, so no production code can build a non-zero
         # mcpbroker.TestSeam.
