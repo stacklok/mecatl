@@ -9,13 +9,14 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
+	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
 // Config supplies the typed dependencies for constructing one SessionRuntime.
 // It is copied by Create and Load; shared state captured by Session.Now, Clock,
-// and Invoker remains caller-owned and must support concurrent use across
-// runtimes. A resident hit in Load returns the existing runtime without
-// applying a different Config.
+// Invoker, and ToolExecutor remains caller-owned and must support concurrent
+// use across runtimes. A resident hit in Load returns the existing runtime
+// without applying a different Config.
 type Config struct {
 	// Session supplies passive Session policy, writer identity, and optional clock.
 	Session session.Config
@@ -31,13 +32,21 @@ type Config struct {
 	// replacing its configured Invoker. Invoke runs on the runtime's driver
 	// goroutine; panics are not recovered and crash the process.
 	Invoker modelexec.Invoker
+	// ToolExecutor optionally prepares and executes the tool calls a run's
+	// model responses request, one call at a time. As with Invoker, a
+	// resident runtime returned by Load keeps its configured ToolExecutor.
+	// Its methods run on the runtime's driver goroutine; panics are not
+	// recovered and crash the process. When nil, each requested call is
+	// settled as session.ToolNotInvokedUnavailable and the run continues to
+	// its next model turn.
+	ToolExecutor toolexec.Executor
 }
 
 // Validate checks both policies, the required writer identity, Clock, and
 // CommitTimeout without I/O, clock sampling, ID allocation, or calling injected
-// code. A nil Session.Now is allowed, as in session.Config, and so is a nil
-// Invoker. Invalid policies propagate their own errors; a zero
-// Session.InstanceID returns session.ErrInvalidConfig; a nil Clock or
+// code. A nil Session.Now is allowed, as in session.Config, and so are a nil
+// Invoker and a nil ToolExecutor. Invalid policies propagate their own errors;
+// a zero Session.InstanceID returns session.ErrInvalidConfig; a nil Clock or
 // non-positive CommitTimeout returns sessiongate.ErrInvalid.
 func (c Config) Validate() error {
 	if err := c.Session.Policy.Validate(); err != nil {

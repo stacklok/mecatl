@@ -15,9 +15,4 @@ var (
 	// could not queue a structural event within SubscribeOptions.Buffer. The
 	// subscription has been dropped; resubscribe to resynchronize.
 	ErrSubscriberLagged = errors.New("session runtime subscriber lagged")
-	// ErrToolsNotImplemented is the provisional primary error of a run whose
-	// accepted model response requested tool calls and that was not canceled:
-	// each call is settled as not invoked (unavailable) and the run ends with
-	// session.RunEndedError. Real tool execution replaces this stub (#2892).
-	ErrToolsNotImplemented = errors.New("session runtime tool execution not implemented")
 )

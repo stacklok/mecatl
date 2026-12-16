@@ -349,6 +349,20 @@ linters:
           deny:
             - pkg: os
               desc: 'model execution boundary must not access host state'
+        core-kernel-toolexec:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/toolexec/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+          deny:
+            - pkg: os
+              desc: 'tool execution boundary must not access host state'
         core-kernel-sessionruntime:
           list-mode: strict
           files:
@@ -359,6 +373,7 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/codec$
             - github.com/stacklok/mecatl/engine/kernel/history$
             - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/toolexec$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
             - github.com/stacklok/mecatl/engine/kernel/sessiongate$

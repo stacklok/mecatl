@@ -524,14 +524,16 @@ func TestRunCancelDuringOutcomeCommitInterrupts(t *testing.T) {
 			}
 			s := p.loaded(t, p.sid)
 			requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
-			requireUnavailable(t, s, res.RequestedCalls)
+			// Cancellation, not unavailability, is the honest reason.
+			requireNotInvoked(t, s, res.RequestedCalls, session.ToolNotInvokedCancelled)
 			mustIdle(t, p.rt)
 		})
 	}
 }
 
-// requireUnavailable checks that exactly calls were settled as unavailable.
-func requireUnavailable(t *testing.T, s session.Snapshot, calls []session.RequestedCallID) {
+// requireNotInvoked checks that exactly calls, in order, were settled as not
+// invoked with reason.
+func requireNotInvoked(t *testing.T, s session.Snapshot, calls []session.RequestedCallID, reason session.ToolNotInvokedReason) {
 	t.Helper()
 	var got []session.RequestedCallID
 	for r := range s.Records() {
@@ -540,8 +542,8 @@ func requireUnavailable(t *testing.T, s session.Snapshot, calls []session.Reques
 			continue
 		}
 		n, ok := d.NotInvoked()
-		if !ok || n.Reason() != session.ToolNotInvokedUnavailable {
-			t.Fatalf("disposition %v is not unavailable", d.CallID())
+		if !ok || n.Reason() != reason {
+			t.Fatalf("disposition %v is not %q", d.CallID(), reason)
 		}
 		got = append(got, d.CallID())
 	}
@@ -550,7 +552,7 @@ func requireUnavailable(t *testing.T, s session.Snapshot, calls []session.Reques
 	}
 }
 
-func TestRunStubToolSettlement(t *testing.T) {
+func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 	inv := &invoker{}
 	inv.fn = func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
 		if inv.calls.Load() == 1 {
@@ -558,14 +560,39 @@ func TestRunStubToolSettlement(t *testing.T) {
 		}
 		return modelexec.Outcome{Response: textResponse("done")}, nil
 	}
-	p := newPrepared(t, inv, nil)
+	p := newPrepared(t, inv, nil) // Config.ToolExecutor is nil
 	res, err := runWait(p.rt, userRun("hello"))
-	if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.EndReason != session.RunEndedError || res.Stage != sessionruntime.RunStageCompleted || len(res.RequestedCalls) != 3 {
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
+		res.ModelSteps != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
-	requireEnded(t, s, res.RunID, session.RunEndedError)
-	requireUnavailable(t, s, res.RequestedCalls)
+	requireEnded(t, s, res.RunID, session.RunEndedCompleted)
+	var calls []session.RequestedCallID
+	for r := range s.Records() {
+		if v, ok := r.ModelResponse(); ok {
+			for c := range v.Calls() {
+				calls = append(calls, c.ID())
+			}
+		}
+		if _, ok := r.ToolInvocation(); ok {
+			t.Fatal("unavailable call recorded an invocation")
+		}
+	}
+	requireNotInvoked(t, s, calls, session.ToolNotInvokedUnavailable)
+	// The second turn's request carries the three unavailable results in
+	// response order.
+	req, _ := inv.last()
+	results := toolResults(req)
+	if len(results) != 3 {
+		t.Fatalf("turn 2 tool results = %+v", results)
+	}
+	for i, id := range []string{"call-a", "call-b", "call-c"} {
+		if r := results[i]; r.ProviderCallID != id || r.Outcome != modelrequestformat.ToolOutcomeNotInvoked ||
+			!strings.Contains(partsText(r.Parts), "Requested tool was unavailable") {
+			t.Fatalf("turn 2 result %d = %+v", i, r)
+		}
+	}
 	// The Session is idle: the next run proceeds normally.
 	if res, err := runWait(p.rt, userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("next Run() = %+v, %v", res, err)
@@ -581,7 +608,11 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 		return modelexec.Outcome{Response: resp, Usage: usage}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	run := startRun(t, p.rt, userRun("hello"))
+	// One model step keeps the run to Turn 1, so the retried outcome's calls
+	// close the run under the step limit and only Turn 1 could be invoked.
+	in := userRun("hello")
+	in.MaxModelSteps = 1
+	run := startRun(t, p.rt, in)
 	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageOutcomeCommit || !paused.Invoked ||
 		paused.OutcomeCommit.Proposal == (history.CommitRef{}) || paused.EndReason != "" {
@@ -600,11 +631,14 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	usage.Raw.Data[0] = 'X'
 	p.store.setHook(nil)
 	res, err := retryWait(t, run)
-	if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.EndReason != session.RunEndedError || inv.calls.Load() != 1 ||
-		res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) {
+	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.ModelSteps != 1 || res.ToolCalls != 0 ||
+		res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) || len(res.RequestedCalls) != 3 {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	for _, s := range []session.Snapshot{p.snapshot(t), p.loaded(t, p.sid)} {
+		if end := requireEnded(t, s, res.RunID, session.RunEndedLimit); !end.BulkToolCloseout() {
+			t.Fatal("step-limit ending is not a bulk tool closeout")
+		}
 		requireResponse(t, s, res.RequestID, wantResp)
 		if !lastUsage(t, s).Report().MutableClone().Equal(wantUsage) {
 			t.Fatal("accepted usage mutated")
@@ -970,9 +1004,20 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		}
 	})
 	t.Run("tool dispositions exceed MaxRecordsPerCommit", func(t *testing.T) {
+		var p *prepared
 		inv := &invoker{}
 		inv.fn = func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
 			if inv.calls.Load() == 1 {
+				// Cancel once the outcome is appended, so the interrupted
+				// closeout must settle all three calls in its own batch.
+				p.store.setHook(afterAppend(func() {
+					p.store.setHook(nil)
+					if run, ok := p.rt.ActiveRun(); !ok {
+						t.Error("no active run during outcome commit")
+					} else if err := run.Cancel(); err != nil {
+						t.Errorf("Cancel() = %v", err)
+					}
+				}))
 				return modelexec.Outcome{Response: richResponse()}, nil
 			}
 			return modelexec.Outcome{Response: textResponse("recovered")}, nil
@@ -980,10 +1025,10 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		// MaxRecordsPerCommit = 3 admits RunInput{}'s 2-record request commit
 		// (StartRun + ModelRequest) and 1-record response, but rejects closeRun's
 		// 4-record batch (3 ToolDispositions + 1 RunEnded), triggering bulk fallback.
-		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.MaxRecordsPerCommit = 3 })
+		p = newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.MaxRecordsPerCommit = 3 })
 		beforeAppends := p.store.appends.Load()
 		res, err := runWait(p.rt, sessionruntime.RunInput{})
-		if !errors.Is(err, sessionruntime.ErrToolsNotImplemented) || res.Stage != sessionruntime.RunStageCompleted ||
+		if !errors.Is(err, context.Canceled) || res.Stage != sessionruntime.RunStageCompleted || inv.calls.Load() != 1 ||
 			res.EndReason != session.RunEndedLimit || !res.CloseoutCommit.Accepted || len(res.RequestedCalls) != 3 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
