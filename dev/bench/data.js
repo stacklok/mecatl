@@ -468266,6 +468266,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797418705177,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c18938629890f4201e7cc9142c576322a27d079e",
+          "message": "fix(sdk): force semver 7.8.6 for API Extractor (GHSA-rfgr-cjwv-66j6) (#3333)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T14:33:51+01:00",
+          "tree_id": "0c8dc548272838b7e19952d81d3d49a57e53a9ce",
+          "url": "https://github.com/stacklok/mecatl/commit/c18938629890f4201e7cc9142c576322a27d079e"
+        },
+        "date": 1797428785024,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -674625,6 +674659,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797428778857,
+  "lastUpdate": 1797428786346,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
