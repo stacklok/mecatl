@@ -208,14 +208,16 @@ func newAffinityReplica(t *testing.T, name string, c *affinityCluster, clock *aw
 		t.Fatalf("new service %s: %v", name, err)
 	}
 	r.svc = svc
-	t.Cleanup(svc.Close)
 	r.http = httptest.NewServer(server.NewHTTPHandler(svc))
 	t.Cleanup(r.http.Close)
 	client, closeGRPC := dialGRPC(t, svc)
 	r.grpc = client
 	t.Cleanup(closeGRPC)
-	// Registered last, so it runs first: a test that fails while a run is held
-	// opens the gate, and the HTTP server and the Service can then shut down.
+	// Cleanups run last-registered first. A test that fails while a run is live
+	// (held in the tool or parked on an ask) opens the gate, then closes the
+	// Service, which cancels the run, so the HTTP server's Close does not wait
+	// on an open prompt stream.
+	t.Cleanup(svc.Close)
 	t.Cleanup(r.gate.open)
 	return r
 }
