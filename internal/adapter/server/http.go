@@ -1279,7 +1279,7 @@ func (h *HTTPHandler) relayEventsSSE(w http.ResponseWriter, r *http.Request, id 
 	logCtx := context.WithoutCancel(r.Context())
 	recorder := NewRunEventRecorder(logCtx, h.svc, id)
 	// The stream's last event is appended before the lease goes: an append is
-	// refused once Config.ReleaseWhenIdle has released it.
+	// refused once Config.LeaseReleaseWhenIdle has released it.
 	defer func() {
 		recorder.Close()
 		h.svc.releaseLeaseIfSettled(id)

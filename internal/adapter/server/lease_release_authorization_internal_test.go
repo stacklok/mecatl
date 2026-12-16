@@ -62,9 +62,9 @@ func (l *releaseTallyLease) free(t *testing.T, id session.SessionID) bool {
 	return true
 }
 
-// releaseWhenIdleFixture builds the lifecycle fixture with a lease and
-// ReleaseWhenIdle in its Config, and takes the lease as run entry does.
-func releaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, factory AuthorizationTimerFactory, tweak ...func(*Config)) (lifecycleFixture, *releaseTallyLease, session.SessionID) {
+// leaseReleaseWhenIdleFixture builds the lifecycle fixture with a lease and
+// LeaseReleaseWhenIdle in its Config, and takes the lease as run entry does.
+func leaseReleaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, factory AuthorizationTimerFactory, tweak ...func(*Config)) (lifecycleFixture, *releaseTallyLease, session.SessionID) {
 	t.Helper()
 	lease := newReleaseTallyLease()
 	lifecycleConfigHook = func(cfg *Config) {
@@ -72,7 +72,7 @@ func releaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatus, at
 		cfg.LeaseOwner = "idle-owner"
 		cfg.LeaseTTL = time.Hour
 		cfg.LeaseRenewInterval = time.Hour
-		cfg.ReleaseWhenIdle = true
+		cfg.LeaseReleaseWhenIdle = true
 		for _, one := range tweak {
 			one(cfg)
 		}
@@ -91,7 +91,7 @@ func releaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatus, at
 // through FinishRun, as its relay does.
 func parkedForAuthorization(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, factory AuthorizationTimerFactory, tweak ...func(*Config)) (lifecycleFixture, *releaseTallyLease, session.SessionID) {
 	t.Helper()
-	f, lease, id := releaseWhenIdleFixture(t, status, attachErr, now, factory, tweak...)
+	f, lease, id := leaseReleaseWhenIdleFixture(t, status, attachErr, now, factory, tweak...)
 	parkingTool := &lifecycleParkingTool{lifecycleTool: &lifecycleTool{}, authorization: f.pending.Authorization}
 	catalog := tool.NewCatalog()
 	catalog.MustRegister(parkingTool)
@@ -161,11 +161,11 @@ func (r *timerRecorder) factory(_ time.Duration, fn func()) AuthorizationTimer {
 	return timer
 }
 
-// TestReleaseWhenIdleKeepsLeaseWhileParkedForAuthorization: a run parked for
+// TestLeaseReleaseWhenIdleKeepsLeaseWhileParkedForAuthorization: a run parked for
 // external authorization keeps the lease until the authorization is resolved or
 // expires. When it expires or is granted, the continuation that settles it
 // releases.
-func TestReleaseWhenIdleKeepsLeaseWhileParkedForAuthorization(t *testing.T) {
+func TestLeaseReleaseWhenIdleKeepsLeaseWhileParkedForAuthorization(t *testing.T) {
 	t.Run("expires", func(t *testing.T) {
 		clock, timers := newExpiryClock(), newTimerRecorder()
 		f, lease, id := parkedForAuthorization(t, session.AuthorizationPending, nil, clock.Now, timers.factory)
@@ -209,11 +209,11 @@ func TestReleaseWhenIdleKeepsLeaseWhileParkedForAuthorization(t *testing.T) {
 	})
 }
 
-// TestReleaseWhenIdleReleasesWhenAuthorizationResolvesWithoutRun: an
+// TestLeaseReleaseWhenIdleReleasesWhenAuthorizationResolvesWithoutRun: an
 // authorization that resolves without a continuation run leaves nothing to
 // release the lease the parked run kept, so the control or expiry that resolved
 // it does, and forgets the expiry timer.
-func TestReleaseWhenIdleReleasesWhenAuthorizationResolvesWithoutRun(t *testing.T) {
+func TestLeaseReleaseWhenIdleReleasesWhenAuthorizationResolvesWithoutRun(t *testing.T) {
 	assertReleased := func(t *testing.T, f lifecycleFixture, lease *releaseTallyLease, id session.SessionID, timer *manualAuthorizationTimer) {
 		t.Helper()
 		if got := lease.releases.Load(); got != 1 {
@@ -289,11 +289,11 @@ func TestReleaseWhenIdleReleasesWhenAuthorizationResolvesWithoutRun(t *testing.T
 	})
 }
 
-// TestReleaseWhenIdleKeepsLeaseWhileAuthorizationExpiryArmed: the helper itself
+// TestLeaseReleaseWhenIdleKeepsLeaseWhileAuthorizationExpiryArmed: the helper itself
 // keeps the lease of a session whose authorization expiry is armed, whoever
 // calls it, and releases once the expiry is gone.
-func TestReleaseWhenIdleKeepsLeaseWhileAuthorizationExpiryArmed(t *testing.T) {
-	f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
+func TestLeaseReleaseWhenIdleKeepsLeaseWhileAuthorizationExpiryArmed(t *testing.T) {
+	f, lease, id := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
 	f.svc.scheduleAuthorizationExpiry(id, f.pending, true)
 
 	f.svc.releaseLeaseIfSettled(id)
@@ -325,14 +325,14 @@ func finishedRun(t *testing.T, f lifecycleFixture, id session.SessionID) (*agent
 	return run, st
 }
 
-// TestReleaseWhenIdleFinishExactPlanRunWithoutContinuationReleases: a plan run
+// TestLeaseReleaseWhenIdleFinishExactPlanRunWithoutContinuationReleases: a plan run
 // that holds a reserved continuation but ends at any stop other than
 // plan_approved starts no proceed run, so finishExactPlanRun releases the lease
 // itself and does not hand the entry lock to a continuation worker. The reserved
 // continuation is built by hand: no real flow ends a run with a reservation at
 // another stop deterministically.
-func TestReleaseWhenIdleFinishExactPlanRunWithoutContinuationReleases(t *testing.T) {
-	f, lease, _ := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, nil)
+func TestLeaseReleaseWhenIdleFinishExactPlanRunWithoutContinuationReleases(t *testing.T) {
+	f, lease, _ := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, nil)
 	id := session.SessionID("plan-finish-session")
 	if err := f.svc.acquireLease(t.Context(), id); err != nil {
 		t.Fatal(err)
@@ -359,10 +359,10 @@ func TestReleaseWhenIdleFinishExactPlanRunWithoutContinuationReleases(t *testing
 	}
 }
 
-// TestReleaseWhenIdleKeepsLeaseOfSessionWithLiveRun: the helper never releases
+// TestLeaseReleaseWhenIdleKeepsLeaseOfSessionWithLiveRun: the helper never releases
 // the lease under a run that is registered, whoever calls it.
-func TestReleaseWhenIdleKeepsLeaseOfSessionWithLiveRun(t *testing.T) {
-	f, lease, _ := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, nil)
+func TestLeaseReleaseWhenIdleKeepsLeaseOfSessionWithLiveRun(t *testing.T) {
+	f, lease, _ := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, nil)
 	id := session.SessionID("live-session")
 	if err := f.svc.acquireLease(t.Context(), id); err != nil {
 		t.Fatal(err)
@@ -382,12 +382,12 @@ func TestReleaseWhenIdleKeepsLeaseOfSessionWithLiveRun(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleControlsThatSettleNothingDoNotPinLease: a control takes the
+// TestLeaseReleaseWhenIdleControlsThatSettleNothingDoNotPinLease: a control takes the
 // lease before it knows what it will find. A late or replayed decision, a broker
 // or status error and a poll of an authorization that is still pending settle
 // nothing, and on a replica that parks nothing they must not leave the lease
 // held with no run and no timer.
-func TestReleaseWhenIdleControlsThatSettleNothingDoNotPinLease(t *testing.T) {
+func TestLeaseReleaseWhenIdleControlsThatSettleNothingDoNotPinLease(t *testing.T) {
 	staleControl := func(_ lifecycleFixture, id session.SessionID) MCPAuthorizationControl {
 		return MCPAuthorizationControl{SessionID: id, AuthorizationID: "authorization:stale"}
 	}
@@ -432,7 +432,7 @@ func TestReleaseWhenIdleControlsThatSettleNothingDoNotPinLease(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, tc.attachErr, newExpiryClock().Now, newTimerRecorder().factory)
+			f, lease, id := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, tc.attachErr, newExpiryClock().Now, newTimerRecorder().factory)
 			f.attach.statusErr = tc.statusErr
 			// This replica holds nothing for the session: it gave its lease up.
 			f.svc.releaseLease(id)
@@ -472,10 +472,10 @@ func (s *forgetOnLoadStore) Load(ctx context.Context, id session.SessionID) (*se
 	return s.SessionStore.Load(ctx, id)
 }
 
-// TestReleaseWhenIdleExpiryFailureAfterTimerForgottenReleases: an expiry that
+// TestLeaseReleaseWhenIdleExpiryFailureAfterTimerForgottenReleases: an expiry that
 // fails after something else forgot its timer neither retries (the retry sees
 // another entry registered) nor may keep the lease.
-func TestReleaseWhenIdleExpiryFailureAfterTimerForgottenReleases(t *testing.T) {
+func TestLeaseReleaseWhenIdleExpiryFailureAfterTimerForgottenReleases(t *testing.T) {
 	clock, timers := newExpiryClock(), newTimerRecorder()
 	store := &forgetOnLoadStore{}
 	f, lease, id := parkedForAuthorization(t, session.AuthorizationPending, nil, clock.Now, timers.factory, func(cfg *Config) {
@@ -496,11 +496,11 @@ func TestReleaseWhenIdleExpiryFailureAfterTimerForgottenReleases(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleSkippedExpiryReleases: a parked run whose session has no
+// TestLeaseReleaseWhenIdleSkippedExpiryReleases: a parked run whose session has no
 // pending authorization to time out holds nothing here and arms no timer, so it
 // gives the lease back.
-func TestReleaseWhenIdleSkippedExpiryReleases(t *testing.T) {
-	f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
+func TestLeaseReleaseWhenIdleSkippedExpiryReleases(t *testing.T) {
+	f, lease, id := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
 	f.svc.scheduleAuthorizationExpiry(id, session.PendingAuthorization{}, false)
 	if got := lease.releases.Load(); got != 1 {
 		t.Fatalf("lease releases = %d, want 1", got)

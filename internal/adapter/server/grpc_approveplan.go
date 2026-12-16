@@ -46,7 +46,7 @@ func (h *HarnessServer) ApprovePlan(req *mecatlv1.ApprovePlanRequest, stream mec
 	logCtx := context.WithoutCancel(ctx)
 	recorder := NewRunEventRecorder(logCtx, h.svc, session.SessionID(req.GetSessionId()))
 	// The stream's last event is appended before the lease goes: an append is
-	// refused once Config.ReleaseWhenIdle has released it.
+	// refused once Config.LeaseReleaseWhenIdle has released it.
 	defer func() {
 		recorder.Close()
 		h.svc.releaseLeaseIfSettled(session.SessionID(req.GetSessionId()))

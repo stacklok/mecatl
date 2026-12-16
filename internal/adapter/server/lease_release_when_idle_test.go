@@ -25,7 +25,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
-// These tests cover Config.ReleaseWhenIdle: two Services (replicas) share one
+// These tests cover Config.LeaseReleaseWhenIdle: two Services (replicas) share one
 // store and one lease backend, as mecak8s replicas do, and a fake clock drives
 // the lease TTL.
 
@@ -235,7 +235,7 @@ func newIdleReplica(t *testing.T, owner string, store port.SessionStore, lease p
 		LeaseRenewInterval: o.renew,
 		MutationCapability: capability,
 		Now:                clock.Now,
-		ReleaseWhenIdle:    o.release,
+		LeaseReleaseWhenIdle:    o.release,
 	}
 	if o.mutate != nil {
 		o.mutate(&cfg)
@@ -320,10 +320,10 @@ func idleMessages(t *testing.T, store port.SessionStore, id session.SessionID) [
 	return out
 }
 
-// TestReleaseWhenIdleOffHoldsLeaseAfterRun: the default keeps today's behaviour.
+// TestLeaseReleaseWhenIdleOffHoldsLeaseAfterRun: the default keeps today's behaviour.
 // The lease stays with the replica that ran the turn, so the other replica is
 // refused until it goes away.
-func TestReleaseWhenIdleOffHoldsLeaseAfterRun(t *testing.T) {
+func TestLeaseReleaseWhenIdleOffHoldsLeaseAfterRun(t *testing.T) {
 	c := newIdleCluster(t, idleOff, idleOff)
 	id := idleCreate(t, c.a)
 	idleTurn(t, c.a, id, "first")
@@ -342,10 +342,10 @@ func TestReleaseWhenIdleOffHoldsLeaseAfterRun(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleHandsSessionOverBetweenTurns: with the option on, B takes
+// TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns: with the option on, B takes
 // the session as soon as A's run has settled, with no clock advance, and the
 // session's identity survives A -> B -> A.
-func TestReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
+func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 	c := newIdleCluster(t,
 		idleOptions{release: true, llm: mockllm.New(mockllm.TextTurn("reply one"), mockllm.TextTurn("reply three"))},
 		idleOptions{release: true, llm: mockllm.New(mockllm.TextTurn("reply two"))})
@@ -399,9 +399,9 @@ func TestReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 	waitIdleReleases(t, c.lease, 3)
 }
 
-// TestReleaseWhenIdleHoldsAndRenewsWhileRunLive: while a run is live the lease is
+// TestLeaseReleaseWhenIdleHoldsAndRenewsWhileRunLive: while a run is live the lease is
 // held and renewed, however far the clock moves, so the other replica is refused.
-func TestReleaseWhenIdleHoldsAndRenewsWhileRunLive(t *testing.T) {
+func TestLeaseReleaseWhenIdleHoldsAndRenewsWhileRunLive(t *testing.T) {
 	gate := newIdleGateProvider("slow reply")
 	c := newIdleCluster(t, idleOptions{release: true, llm: gate, renew: 2 * time.Millisecond}, idleOn)
 	id := idleCreate(t, c.a)
@@ -440,10 +440,10 @@ func TestReleaseWhenIdleHoldsAndRenewsWhileRunLive(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleReleasesAfterTerminalSave: a replica never releases a lease
+// TestLeaseReleaseWhenIdleReleasesAfterTerminalSave: a replica never releases a lease
 // for a snapshot it has not written. The engine has no store of its own here, so
 // the terminal snapshot is saved by the service's relay, over HTTP.
-func TestReleaseWhenIdleReleasesAfterTerminalSave(t *testing.T) {
+func TestLeaseReleaseWhenIdleReleasesAfterTerminalSave(t *testing.T) {
 	clock := newIdleClock()
 	store := &idleStore{Store: memstore.New()}
 	lease := newIdleLease(memlease.New(clock, idleTTL))
@@ -474,9 +474,9 @@ func TestReleaseWhenIdleReleasesAfterTerminalSave(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleReleasesEveryTerminal: failed and cancelled runs give the
+// TestLeaseReleaseWhenIdleReleasesEveryTerminal: failed and cancelled runs give the
 // lease back like completed ones.
-func TestReleaseWhenIdleReleasesEveryTerminal(t *testing.T) {
+func TestLeaseReleaseWhenIdleReleasesEveryTerminal(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		c := newIdleCluster(t, idleOptions{release: true, llm: mockllm.New(mockllm.ErrorTurn(errors.New("provider down")))}, idleOn)
 		id := idleCreate(t, c.a)
@@ -528,10 +528,10 @@ func assertIdleReleased(t *testing.T, c *idleCluster, id session.SessionID) {
 	}
 }
 
-// TestReleaseWhenIdleRefusesLateSaveFromReleasingReplica: after the release, a
+// TestLeaseReleaseWhenIdleRefusesLateSaveFromReleasingReplica: after the release, a
 // save through the replica's guarded store is refused and never reaches the
 // store, so a replica cannot write over its successor.
-func TestReleaseWhenIdleRefusesLateSaveFromReleasingReplica(t *testing.T) {
+func TestLeaseReleaseWhenIdleRefusesLateSaveFromReleasingReplica(t *testing.T) {
 	c := newIdleCluster(t, idleOn, idleOn)
 	ctx := context.Background()
 	id := idleCreate(t, c.a)
@@ -551,10 +551,10 @@ func TestReleaseWhenIdleRefusesLateSaveFromReleasingReplica(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleReclaimsEngineAndRebuildsFromStore: the release is lease
+// TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore: the release is lease
 // only. The idle bound then reclaims the engine A kept, and a later turn on A
 // rebuilds it and sees what B wrote in between.
-func TestReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
+func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	var built atomic.Int32
 	withFactory := func(cfg *server.Config) {
 		cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
@@ -613,10 +613,10 @@ func TestReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleNoDoubleRelease: after the run has settled nothing is held,
+// TestLeaseReleaseWhenIdleNoDoubleRelease: after the run has settled nothing is held,
 // and closing the session, draining and closing the service release nothing a
 // second time.
-func TestReleaseWhenIdleNoDoubleRelease(t *testing.T) {
+func TestLeaseReleaseWhenIdleNoDoubleRelease(t *testing.T) {
 	c := newIdleCluster(t, idleOn, idleOn)
 	id := idleCreate(t, c.a)
 	idleTurn(t, c.a, id, "first")
@@ -639,11 +639,11 @@ func TestReleaseWhenIdleNoDoubleRelease(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleScheduleEventAndCloseAfterRelease: a fire closes its
+// TestLeaseReleaseWhenIdleScheduleEventAndCloseAfterRelease: a fire closes its
 // session and the scheduler reports the outcome afterwards. With the lease
 // released at settle, EmitScheduleEvent takes a scoped lease for its append and
 // gives it back, and CloseSession returns cleanly without releasing twice.
-func TestReleaseWhenIdleScheduleEventAndCloseAfterRelease(t *testing.T) {
+func TestLeaseReleaseWhenIdleScheduleEventAndCloseAfterRelease(t *testing.T) {
 	events := memstore.NewEventLog()
 	withLog := idleOptions{release: true, mutate: func(cfg *server.Config) { cfg.EventLog = events }}
 	c := newIdleCluster(t, withLog, withLog)
@@ -678,11 +678,11 @@ func TestReleaseWhenIdleScheduleEventAndCloseAfterRelease(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleSecondReplicaResumesSettledAwaitingRun: a run parked on an
+// TestLeaseReleaseWhenIdleSecondReplicaResumesSettledAwaitingRun: a run parked on an
 // ordinary approval ask settles into StateAwaiting (the only way it does so is a
 // shutdown), the lease is not left behind, and a second replica resumes the
 // approval by taking the lease itself.
-func TestReleaseWhenIdleSecondReplicaResumesSettledAwaitingRun(t *testing.T) {
+func TestLeaseReleaseWhenIdleSecondReplicaResumesSettledAwaitingRun(t *testing.T) {
 	var ranOnA, ranOnB atomic.Int64
 	askTurns := func() port.LLMProvider {
 		return mockllm.New(mockllm.ToolCallTurn(call("w1", "Write", `{"path":"a.go"}`)), mockllm.TextTurn("never from the stale owner"))
@@ -760,9 +760,9 @@ func TestReleaseWhenIdleSecondReplicaResumesSettledAwaitingRun(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleConcurrentPromptsOnBothReplicas: concurrent prompts for one
+// TestLeaseReleaseWhenIdleConcurrentPromptsOnBothReplicas: concurrent prompts for one
 // session on both replicas run one at a time and lose no update.
-func TestReleaseWhenIdleConcurrentPromptsOnBothReplicas(t *testing.T) {
+func TestLeaseReleaseWhenIdleConcurrentPromptsOnBothReplicas(t *testing.T) {
 	counting := &idleCountingProvider{}
 	c := newIdleCluster(t, idleOptions{release: true, llm: counting}, idleOptions{release: true, llm: counting})
 	id := idleCreate(t, c.a)

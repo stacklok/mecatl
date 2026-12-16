@@ -687,7 +687,7 @@ func (h *HarnessServer) Converse(stream mecatlv1.HarnessService_ConverseServer) 
 		pushErr(h.relayRun(rl, run))
 		// Terminal persistence is owned by RunEventRecorder.Observe(EvResult).
 		// Flush any buffered tail before the run settles: settling can release the
-		// session lease (Config.ReleaseWhenIdle), after which an append is refused.
+		// session lease (Config.LeaseReleaseWhenIdle), after which an append is refused.
 		rl.recorder.Close()
 		// The terminal original must leave the registry before a steer already
 		// being routed can reopen the session. Finish it before sealing the
@@ -1834,7 +1834,7 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	}
 	recorder.Observe(result.Event)
 	// Flush the recorder before the run settles: settling can release the session
-	// lease (Config.ReleaseWhenIdle), after which an append is refused.
+	// lease (Config.LeaseReleaseWhenIdle), after which an append is refused.
 	defer func() {
 		recorder.Close()
 		h.svc.FinishRun(id, result.Run)

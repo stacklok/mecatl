@@ -1143,7 +1143,11 @@ type Config struct {
 	// value defaults to defaultLeaseTTL. Ignored when SessionLease is nil.
 	LeaseTTL time.Duration
 
-	// ReleaseWhenIdle releases a session's lease as soon as its run has settled:
+	// LeaseRenewInterval is how often the renewer refreshes a held lease. A
+	// non-positive value defaults to LeaseTTL/3. Ignored when SessionLease is nil.
+	LeaseRenewInterval time.Duration
+
+	// LeaseReleaseWhenIdle releases a session's lease as soon as its run has settled:
 	// after the run's terminal snapshot is saved and the run has left the registry.
 	// While a run is live the lease is held and renewed as before. The default,
 	// false, holds the lease for as long as the session stays loaded on this
@@ -1169,11 +1173,7 @@ type Config struct {
 	// process-local, so a client watching one replica does not see the events of a
 	// run on another; the durable watch (the event log) is the cross-replica path.
 	// Ignored when SessionLease is nil.
-	ReleaseWhenIdle bool
-
-	// LeaseRenewInterval is how often the renewer refreshes a held lease. A
-	// non-positive value defaults to LeaseTTL/3. Ignored when SessionLease is nil.
-	LeaseRenewInterval time.Duration
+	LeaseReleaseWhenIdle bool
 
 	// Scheduler is the OPTIONAL in-process scheduled-tasks tick loop (issue #189).
 	// When wired, NewService stores it on the Service so Close drains it
@@ -1403,7 +1403,7 @@ type Service struct {
 	// autoApproveContinuations counts, per session, headless auto-approve
 	// continuations that will start a proceed run after the plan run settles. It
 	// is guarded by mu and only read by FinishRun, to keep the lease across the
-	// two runs (Config.ReleaseWhenIdle).
+	// two runs (Config.LeaseReleaseWhenIdle).
 	autoApproveContinuations map[session.SessionID]int
 	// beforeAuthorizationContinuationStart is an inert test synchronization seam.
 	// It is configured before serving and runs while the continuation handoff lock
@@ -7174,7 +7174,7 @@ func (s *Service) relayDetachedControlRun(ctx context.Context, id session.Sessio
 		s.relayEvent(ctx, id, ev, true, recorder)
 	}
 	// Flush the buffered tail before the run settles: settling can release the
-	// session lease (Config.ReleaseWhenIdle), after which an append is refused.
+	// session lease (Config.LeaseReleaseWhenIdle), after which an append is refused.
 	recorder.Close()
 	s.finishRelayRun(relayCtx, id, run)
 }
@@ -8898,7 +8898,7 @@ type approvePlanRelayKey struct{}
 
 // withApprovePlanRelay marks ctx for ApprovePlan: the caller appends the stream
 // to the durable log and calls releaseLeaseIfSettled once it has drained it. The
-// lease (Config.ReleaseWhenIdle) cannot go before the last append, because an
+// lease (Config.LeaseReleaseWhenIdle) cannot go before the last append, because an
 // append is refused without it.
 func withApprovePlanRelay(ctx context.Context) context.Context {
 	return context.WithValue(ctx, approvePlanRelayKey{}, true)
@@ -8906,7 +8906,7 @@ func withApprovePlanRelay(ctx context.Context) context.Context {
 
 // approvePlan runs the plan-approval resume and its continuation. With
 // consumerReleases set the caller, which appends the stream's events to the
-// durable log, releases the session lease (Config.ReleaseWhenIdle) itself once
+// durable log, releases the session lease (Config.LeaseReleaseWhenIdle) itself once
 // it has appended the last one: the lease cannot go before that, because an
 // append is refused without it. Without it the goroutine releases when the last
 // run settles, for a caller that records nothing.
@@ -9901,7 +9901,7 @@ func (s *Service) mutationLeaseContext(parent context.Context, id session.Sessio
 // HOLD-FOR-SESSION-LIFE is the default and is deliberate: once Acquire succeeds
 // the lease is kept even if the caller's subsequent run-launch
 // (engineAndEnvironmentFor) fails — it is released by CloseSession / shutdown
-// (releaseLease), and a failed admission leaves it held. Config.ReleaseWhenIdle
+// (releaseLease), and a failed admission leaves it held. Config.LeaseReleaseWhenIdle
 // adds one more release point: releaseLeaseIfSettled, called once a run has
 // settled (terminal snapshot saved, run out of the registry). It never runs
 // between the two runs of an accepted plan approval, so the lease a continuation
@@ -10229,7 +10229,7 @@ func (s *Service) releaseLease(id session.SessionID) {
 	}
 }
 
-// releaseLeaseIfSettled is the Config.ReleaseWhenIdle policy: it gives up the
+// releaseLeaseIfSettled is the Config.LeaseReleaseWhenIdle policy: it gives up the
 // session lease once a run has settled. The caller has saved the run's terminal
 // snapshot and removed it from the registry (removeRunState), in that order, so a
 // replica never releases a lease for a snapshot it has not written. It is not
@@ -10241,7 +10241,7 @@ func (s *Service) releaseLease(id session.SessionID) {
 // run of the same session that has passed acquireLease but has not registered
 // yet. Callers that already hold the lock use releaseLeaseIfSettledLocked.
 func (s *Service) releaseLeaseIfSettled(id session.SessionID) {
-	if !s.cfg.ReleaseWhenIdle || s.cfg.SessionLease == nil {
+	if !s.cfg.LeaseReleaseWhenIdle || s.cfg.SessionLease == nil {
 		return
 	}
 	unlock := s.runEntryMu.lock(id)
@@ -10254,7 +10254,7 @@ func (s *Service) releaseLeaseIfSettled(id session.SessionID) {
 // when the session still has a live run, or a run parked for external
 // authorization (its expiry timer needs the session to stay this process's).
 func (s *Service) releaseLeaseIfSettledLocked(id session.SessionID) {
-	if !s.cfg.ReleaseWhenIdle || s.cfg.SessionLease == nil {
+	if !s.cfg.LeaseReleaseWhenIdle || s.cfg.SessionLease == nil {
 		return
 	}
 	s.mu.Lock()
@@ -10943,7 +10943,7 @@ func (s *Service) FinishRun(id session.SessionID, run *agent.Run) {
 // finishRun is FinishRun for a caller that knows a proceed run follows this one
 // (keepLease): the lease is then kept for it, as it is for a headless
 // auto-approve continuation, whose caller cannot say so and marks the session
-// instead. Any other settled run releases the lease under Config.ReleaseWhenIdle.
+// instead. Any other settled run releases the lease under Config.LeaseReleaseWhenIdle.
 //
 // A plan run that settles at StopPlanApproved with nothing following, because
 // the client sends its own prompt or a durable approval is resumed elsewhere,

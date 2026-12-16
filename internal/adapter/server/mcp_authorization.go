@@ -20,7 +20,7 @@ type MCPAuthorizationControl struct {
 	SessionID       session.SessionID
 	AuthorizationID string
 
-	// releaseByCaller leaves the Config.ReleaseWhenIdle release of a control that
+	// releaseByCaller leaves the Config.LeaseReleaseWhenIdle release of a control that
 	// resolved with no continuation to the caller, which appends the control's
 	// status event first: an append is refused once the lease is released. The
 	// caller then calls releaseResolvedAuthorization. A control that returns an
@@ -255,7 +255,7 @@ func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.Session
 	return s.applyAuthorizationStatusLocked(ctx, sess, pending, status)
 }
 
-// releaseResolvedAuthorizationLocked is the Config.ReleaseWhenIdle policy for the
+// releaseResolvedAuthorizationLocked is the Config.LeaseReleaseWhenIdle policy for the
 // end of an authorization control or expiry, which took the lease through
 // acquireLease before it knew what the control would find. A continuation run
 // that it started releases the lease when it settles. An authorization that
@@ -268,7 +268,7 @@ func (s *Service) CancelMCPAuthorization(ctx context.Context, id session.Session
 // replica stays safe, and gives it up otherwise. The caller holds runEntryMu for
 // id; entry is the expiry entry the caller is running for, or nil.
 func (s *Service) releaseResolvedAuthorizationLocked(id session.SessionID, entry *authorizationExpiry, result *MCPAuthorizationResult, err *error) {
-	if !s.cfg.ReleaseWhenIdle || result.Run != nil {
+	if !s.cfg.LeaseReleaseWhenIdle || result.Run != nil {
 		return
 	}
 	if *err == nil && result.Status != session.AuthorizationPending {
@@ -282,7 +282,7 @@ func (s *Service) releaseResolvedAuthorizationLocked(id session.SessionID, entry
 // that asked a control to leave the release to it (releaseByCaller) and holds no
 // lock. It is called only for a control that returned a result.
 func (s *Service) releaseResolvedAuthorization(id session.SessionID, result *MCPAuthorizationResult, err *error) {
-	if !s.cfg.ReleaseWhenIdle {
+	if !s.cfg.LeaseReleaseWhenIdle {
 		return
 	}
 	unlock := s.runEntryMu.lock(id)
@@ -1104,7 +1104,7 @@ func (s *Service) retryAuthorizationExpiry(id session.SessionID, authorizationID
 		// Nothing local will act on this authorization again; the stored session
 		// stays pending for whichever replica rechecks or cancels it, so give the
 		// lease back. The caller holds runEntryMu.
-		if s.cfg.ReleaseWhenIdle {
+		if s.cfg.LeaseReleaseWhenIdle {
 			s.forgetAuthorizationExpiryAndRelease(id, entry)
 		}
 		return
@@ -1146,7 +1146,7 @@ func (s *Service) drainAuthorizationContinuation(id session.SessionID, run *agen
 		s.PublishSessionEvent(id, ev)
 	}
 	// Flush the buffered tail before the run settles: a release of the session
-	// lease (Config.ReleaseWhenIdle) would refuse a later append.
+	// lease (Config.LeaseReleaseWhenIdle) would refuse a later append.
 	recorder.Close()
 	s.FinishRun(id, run)
 }

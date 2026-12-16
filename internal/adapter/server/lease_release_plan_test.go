@@ -69,7 +69,7 @@ type planOptions struct {
 	mutate   func(*server.Config)
 }
 
-// newPlanReplica builds one service with ReleaseWhenIdle on, a plan-capable
+// newPlanReplica builds one service with LeaseReleaseWhenIdle on, a plan-capable
 // engine and a lease that records its calls.
 func newPlanReplica(t *testing.T, llm port.LLMProvider, o planOptions) *planReplica {
 	t.Helper()
@@ -86,7 +86,7 @@ func newPlanReplica(t *testing.T, llm port.LLMProvider, o planOptions) *planRepl
 	cfg := server.Config{
 		Engine: eng, Store: store, EventLog: events,
 		SessionLease: lease, LeaseOwner: "plan-replica", LeaseTTL: time.Hour, LeaseRenewInterval: 30 * time.Minute,
-		Now: clock.Now, ReleaseWhenIdle: true, PlanModeAutoApprove: o.headless,
+		Now: clock.Now, LeaseReleaseWhenIdle: true, PlanModeAutoApprove: o.headless,
 	}
 	if o.mutate != nil {
 		o.mutate(&cfg)
@@ -156,11 +156,11 @@ func waitPlanReleases(t *testing.T, r *planReplica, want int) {
 	waitIdleReleases(t, r.lease, want)
 }
 
-// TestReleaseWhenIdleKeepsLeaseAcrossPlanContinuation: an accepted plan approval
+// TestLeaseReleaseWhenIdleKeepsLeaseAcrossPlanContinuation: an accepted plan approval
 // is two runs for one turn. The lease is not released between them, so another
 // replica cannot win it and fail the proceed run; the proceed run's own settle
 // releases.
-func TestReleaseWhenIdleKeepsLeaseAcrossPlanContinuation(t *testing.T) {
+func TestLeaseReleaseWhenIdleKeepsLeaseAcrossPlanContinuation(t *testing.T) {
 	llm := newPlanGateProvider(1, mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{})
 	id, run, askID := startPlanRun(t, r, true)
@@ -197,12 +197,12 @@ func TestReleaseWhenIdleKeepsLeaseAcrossPlanContinuation(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation: a plan run that
+// TestLeaseReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation: a plan run that
 // is denied or cancelled has no reserved continuation, so it leaves through
 // FinishRun, which releases. (The branch of finishExactPlanRun for a reserved
 // continuation that ends at another stop is covered by the internal test next to
 // the authorization ones.)
-func TestReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation(t *testing.T) {
+func TestLeaseReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation(t *testing.T) {
 	t.Run("denied", func(t *testing.T) {
 		llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)))
 		r := newPlanReplica(t, llm, planOptions{})
@@ -227,10 +227,10 @@ func TestReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation(t *testing.T)
 	})
 }
 
-// TestReleaseWhenIdleReleasesWhenPlanContinuationFailsToStart: when the proceed
+// TestLeaseReleaseWhenIdleReleasesWhenPlanContinuationFailsToStart: when the proceed
 // run cannot start, nothing is left to release the lease the plan run kept, so
 // the failure does.
-func TestReleaseWhenIdleReleasesWhenPlanContinuationFailsToStart(t *testing.T) {
+func TestLeaseReleaseWhenIdleReleasesWhenPlanContinuationFailsToStart(t *testing.T) {
 	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("never runs"))
 	r := newPlanReplica(t, llm, planOptions{mutate: refuseDefaultMode})
 	id, run, askID := startPlanRun(t, r, true)
@@ -257,10 +257,10 @@ func assertPlanReleased(t *testing.T, r *planReplica, id session.SessionID) {
 	}
 }
 
-// TestReleaseWhenIdleClientDrivenPlanApprovalReleases: a plan approval that the
+// TestLeaseReleaseWhenIdleClientDrivenPlanApprovalReleases: a plan approval that the
 // client continues with its own prompt (the run is not server-owned) releases
 // like any other run, so that prompt can be served by any replica.
-func TestReleaseWhenIdleClientDrivenPlanApprovalReleases(t *testing.T) {
+func TestLeaseReleaseWhenIdleClientDrivenPlanApprovalReleases(t *testing.T) {
 	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{})
 	id, run, askID := startPlanRun(t, r, false)
@@ -274,11 +274,11 @@ func TestReleaseWhenIdleClientDrivenPlanApprovalReleases(t *testing.T) {
 	assertPlanReleased(t, r, id)
 }
 
-// TestReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending: a plan run
+// TestLeaseReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending: a plan run
 // that settles at plan_approved while a headless auto-approve continuation is
 // pending keeps the lease for it, whichever of the settle and the continuation's
 // start comes first. The mark is set by hand to fix the order.
-func TestReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending(t *testing.T) {
+func TestLeaseReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending(t *testing.T) {
 	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{})
 	id, run, askID := startPlanRun(t, r, false)
@@ -296,9 +296,9 @@ func TestReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending(t *testing
 	}
 }
 
-// TestReleaseWhenIdleLegacyApprovePlan: the ApprovePlan RPC runs the resumed plan
+// TestLeaseReleaseWhenIdleLegacyApprovePlan: the ApprovePlan RPC runs the resumed plan
 // run and then starts the proceed run itself.
-func TestReleaseWhenIdleLegacyApprovePlan(t *testing.T) {
+func TestLeaseReleaseWhenIdleLegacyApprovePlan(t *testing.T) {
 	t.Run("keeps the lease across the two runs", func(t *testing.T) {
 		llm := newPlanGateProvider(0, mockllm.TextTurn("executed"))
 		r := newPlanReplica(t, llm, planOptions{})
@@ -395,11 +395,11 @@ func converseHeadlessPlan(t *testing.T, r *planReplica) session.SessionID {
 	return sess.ID
 }
 
-// TestReleaseWhenIdleHeadlessAutoApprove: the plan run settles at plan_approved
+// TestLeaseReleaseWhenIdleHeadlessAutoApprove: the plan run settles at plan_approved
 // through the ordinary relay, and a goroutine starts the proceed run later, so
 // the settle cannot know it follows. The lease is kept for it; the proceed run's
 // settle releases, and a proceed run that fails to start releases.
-func TestReleaseWhenIdleHeadlessAutoApprove(t *testing.T) {
+func TestLeaseReleaseWhenIdleHeadlessAutoApprove(t *testing.T) {
 	t.Run("keeps the lease for the proceed run", func(t *testing.T) {
 		llm := newPlanGateProvider(1, mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 		r := newPlanReplica(t, llm, planOptions{headless: true})
@@ -426,10 +426,10 @@ func TestReleaseWhenIdleHeadlessAutoApprove(t *testing.T) {
 	})
 }
 
-// TestReleaseWhenIdleAnotherReplicaResumesDurableApproval: an approval parked in
+// TestLeaseReleaseWhenIdleAnotherReplicaResumesDurableApproval: an approval parked in
 // StateAwaiting needs no lease to survive: a replica that holds none resumes it
 // by taking the lease itself, and gives it back when the turn is done.
-func TestReleaseWhenIdleAnotherReplicaResumesDurableApproval(t *testing.T) {
+func TestLeaseReleaseWhenIdleAnotherReplicaResumesDurableApproval(t *testing.T) {
 	llm := mockllm.New(mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{})
 	parked := parkedPlanSession(t, r, "durable-approval")
@@ -457,14 +457,14 @@ func (l *resultCountingLog) Append(ctx context.Context, id session.SessionID, ev
 	return err
 }
 
-// TestReleaseWhenIdleApprovePlanRelaysRecordTerminalEvents: the relay that
+// TestLeaseReleaseWhenIdleApprovePlanRelaysRecordTerminalEvents: the relay that
 // serves ApprovePlan appends the stream's events to the durable log after the
 // service has produced them, and an append is refused once the lease is gone. The
 // lease is therefore released only after the relay has appended the last event:
 // the terminal result of a denied plan and of a proceed run are both in the log.
 // The lease's release waits for those results, so a release that came before the
 // appends fails the test.
-func TestReleaseWhenIdleApprovePlanRelaysRecordTerminalEvents(t *testing.T) {
+func TestLeaseReleaseWhenIdleApprovePlanRelaysRecordTerminalEvents(t *testing.T) {
 	type transport struct {
 		name string
 		run  func(t *testing.T, r *planReplica, id session.SessionID, mode mecatlv1.PermissionMode, httpMode string)
@@ -530,10 +530,10 @@ func TestReleaseWhenIdleApprovePlanRelaysRecordTerminalEvents(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleHeadlessContinuationDoesNotLeakItsMark: a headless
+// TestLeaseReleaseWhenIdleHeadlessContinuationDoesNotLeakItsMark: a headless
 // auto-approve continuation clears its mark when it ends, so the next plan
 // approval on the same session that the client continues releases at its settle.
-func TestReleaseWhenIdleHeadlessContinuationDoesNotLeakItsMark(t *testing.T) {
+func TestLeaseReleaseWhenIdleHeadlessContinuationDoesNotLeakItsMark(t *testing.T) {
 	llm := mockllm.New(
 		mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"),
 		mockllm.ToolCallTurn(call("c2", "PresentPlan", `{"plan":"two"}`)), mockllm.TextTurn("again"))
@@ -559,10 +559,10 @@ func TestReleaseWhenIdleHeadlessContinuationDoesNotLeakItsMark(t *testing.T) {
 	waitPlanReleases(t, r, releasedSoFar+1)
 }
 
-// TestReleaseWhenIdleFailedAutoApproveVerdictDoesNotLeakItsMark: an auto-approve
+// TestLeaseReleaseWhenIdleFailedAutoApproveVerdictDoesNotLeakItsMark: an auto-approve
 // whose verdict is refused starts no continuation and clears its mark, so the
 // client's own approval of the plan on that session releases at its settle.
-func TestReleaseWhenIdleFailedAutoApproveVerdictDoesNotLeakItsMark(t *testing.T) {
+func TestLeaseReleaseWhenIdleFailedAutoApproveVerdictDoesNotLeakItsMark(t *testing.T) {
 	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{headless: true})
 	id, run, askID := startPlanRun(t, r, false)
@@ -580,11 +580,11 @@ func TestReleaseWhenIdleFailedAutoApproveVerdictDoesNotLeakItsMark(t *testing.T)
 	assertPlanReleased(t, r, id)
 }
 
-// TestReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents: a headless
+// TestLeaseReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents: a headless
 // auto-approve of a plan parked by a process that is gone resumes it through
 // ApprovePlan and drains the stream into the durable log itself. The lease goes
 // only after that drain has appended the last event.
-func TestReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents(t *testing.T) {
+func TestLeaseReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents(t *testing.T) {
 	log := &resultCountingLog{EventLog: memstore.NewEventLog()}
 	r := newPlanReplica(t, mockllm.New(mockllm.TextTurn("executed")), planOptions{headless: true, mutate: func(cfg *server.Config) { cfg.EventLog = log }})
 	parked := parkedPlanSession(t, r, "cross-process-auto-approve")
@@ -605,12 +605,12 @@ func TestReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents(t *testing.
 
 // An exact plan continuation that gives up the run-entry lock to wait for its
 // executor, and is then superseded, releases the lease the plan run kept for it.
-func TestReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *testing.T) {
+func TestLeaseReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *testing.T) {
 	provider := newReplacingRunProvider()
 	llm := mockllm.New(mockllm.TextTurn("executed"))
 	lease := newIdleLease(memlease.New(newIdleClock(), idleTTL))
 	svc, parked, log := parkedPlanContinuation(t, provider, llm, "replacing-lease", func(cfg *server.Config) {
-		cfg.SessionLease, cfg.LeaseOwner, cfg.ReleaseWhenIdle = lease, "replica-a", true
+		cfg.SessionLease, cfg.LeaseOwner, cfg.LeaseReleaseWhenIdle = lease, "replica-a", true
 	})
 	live, unsubscribe, err := svc.Subscribe(t.Context(), parked.ID)
 	if err != nil {

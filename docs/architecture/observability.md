@@ -130,7 +130,7 @@ The server acquires the lease at run entry, after the same-process per-session
 lock, for new prompts and for approvals that resume a parked run. A Service-owned
 goroutine renews it. By default it is held for the session's life in this process,
 not per run, so no competitor takes the session between turns;
-`Config.ReleaseWhenIdle` releases it when a run settles instead, and keeps it
+`Config.LeaseReleaseWhenIdle` releases it when a run settles instead, and keeps it
 across a plan approval and while a run is parked for authorization.
 
 - A live competing owner refuses the run with `ErrSessionLeasedElsewhere` (gRPC

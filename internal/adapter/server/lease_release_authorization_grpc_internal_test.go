@@ -12,11 +12,11 @@ import (
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-// TestReleaseWhenIdleGRPCControlRecordsStatusBeforeReleasing pins the order for a
+// TestLeaseReleaseWhenIdleGRPCControlRecordsStatusBeforeReleasing pins the order for a
 // control that resolves the authorization without a continuation: the relay
 // appends the authoritative status event, and only then does the lease go. With
 // the lease released first, that append is refused and logs a warning.
-func TestReleaseWhenIdleGRPCControlRecordsStatusBeforeReleasing(t *testing.T) {
+func TestLeaseReleaseWhenIdleGRPCControlRecordsStatusBeforeReleasing(t *testing.T) {
 	// The broker has lost the transaction, so either control settles it as
 	// interrupted and starts no continuation.
 	for name, run := range map[string]func(h *HarnessServer, id session.SessionID, authorizationID string) error{
@@ -54,10 +54,10 @@ func TestReleaseWhenIdleGRPCControlRecordsStatusBeforeReleasing(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleGRPCControlThatSettlesNothingReleases covers the controls
+// TestLeaseReleaseWhenIdleGRPCControlThatSettlesNothingReleases covers the controls
 // the gRPC handlers leave the release of to themselves: a refused control and a
 // poll that finds the authorization still pending must not pin the lease.
-func TestReleaseWhenIdleGRPCControlThatSettlesNothingReleases(t *testing.T) {
+func TestLeaseReleaseWhenIdleGRPCControlThatSettlesNothingReleases(t *testing.T) {
 	for name, tc := range map[string]struct {
 		authorizationID func(lifecycleFixture) string
 		wantErr         bool
@@ -70,7 +70,7 @@ func TestReleaseWhenIdleGRPCControlThatSettlesNothingReleases(t *testing.T) {
 				continue // a cancel of a live authorization settles it
 			}
 			t.Run(name+" "+verb, func(t *testing.T) {
-				f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
+				f, lease, id := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
 				// This replica holds nothing for the session: it gave its lease up
 				// and the control takes it again.
 				f.svc.releaseLease(id)
@@ -96,12 +96,12 @@ func TestReleaseWhenIdleGRPCControlThatSettlesNothingReleases(t *testing.T) {
 	}
 }
 
-// TestReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease pins that a caller who
+// TestLeaseReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease pins that a caller who
 // does not own the session cannot make this replica drop a lease it holds: the
 // owner check refuses the control before it takes the lock or the lease, so
 // nothing is released for it.
-func TestReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease(t *testing.T) {
-	f, lease, id := releaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
+func TestLeaseReleaseWhenIdleGRPCControlFromANonOwnerKeepsTheLease(t *testing.T) {
+	f, lease, id := leaseReleaseWhenIdleFixture(t, session.AuthorizationPending, nil, newExpiryClock().Now, newTimerRecorder().factory)
 	alice := &session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
 	bob := &session.Principal{Issuer: alice.Issuer, Subject: "bob", GrantType: session.GrantTypeUser}
 	sess, err := f.store.Load(t.Context(), id)
