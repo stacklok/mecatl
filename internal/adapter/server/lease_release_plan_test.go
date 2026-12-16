@@ -199,7 +199,7 @@ func TestLeaseReleaseWhenIdleKeepsLeaseAcrossPlanContinuation(t *testing.T) {
 }
 
 // TestLeaseReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation: a plan run that
-// is denied or cancelled has no reserved continuation, so it leaves through
+// is denied, cancelled or fails has no reserved continuation, so it leaves through
 // FinishRun, which releases. (The branch of finishExactPlanRun for a reserved
 // continuation that ends at another stop is covered by the internal test next to
 // the authorization ones.)
@@ -225,6 +225,26 @@ func TestLeaseReleaseWhenIdleReleasesPlanRunWithoutReservedContinuation(t *testi
 		drainApprovedEvents(t, run.Events())
 		r.svc.FinishRun(id, run)
 		assertPlanReleased(t, r, id)
+	})
+	t.Run("failed", func(t *testing.T) {
+		llm := mockllm.New(mockllm.ErrorTurn(errors.New("provider down")))
+		r := newPlanReplica(t, llm, planOptions{})
+		sess, err := r.svc.CreateSession(t.Context(), session.ModePlan, session.Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := r.svc.StartInteractiveRunContentWithPlanContinuation(context.Background(), sess.ID, "make a plan", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if evs := drainApprovedEvents(t, run.Events()); !hasResultWithStop(evs, session.StopError) {
+			t.Fatalf("failed plan stops = %v, want error", stopReasonsOf(evs))
+		}
+		r.svc.FinishRun(sess.ID, run)
+		assertPlanReleased(t, r, sess.ID)
+		if n := planFailureEvents(t, r.log, sess.ID); n != 0 {
+			t.Fatalf("plan.continuation_failed events = %d, want 0", n)
+		}
 	})
 }
 

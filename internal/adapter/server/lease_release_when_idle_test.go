@@ -559,10 +559,11 @@ func TestLeaseReleaseWhenIdleReleasesAfterTerminalSave(t *testing.T) {
 }
 
 // TestLeaseReleaseWhenIdleReleasesEveryTerminal: failed and cancelled runs give the
-// lease back like completed ones.
+// lease back like completed ones, and only after their terminal snapshot is saved.
 func TestLeaseReleaseWhenIdleReleasesEveryTerminal(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		c := newIdleCluster(t, idleOptions{release: true, llm: mockllm.New(mockllm.ErrorTurn(errors.New("provider down")))}, idleOn)
+		requireReleaseAfterTerminalSave(t, c)
 		id := idleCreate(t, c.a)
 		run, err := c.a.svc.StartRun(context.Background(), id, "go")
 		if err != nil {
@@ -583,6 +584,7 @@ func TestLeaseReleaseWhenIdleReleasesEveryTerminal(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		gate := newIdleGateProvider("never")
 		c := newIdleCluster(t, idleOptions{release: true, llm: gate}, idleOn)
+		requireReleaseAfterTerminalSave(t, c)
 		id := idleCreate(t, c.a)
 		run, err := c.a.svc.StartRun(context.Background(), id, "go")
 		if err != nil {
@@ -602,6 +604,19 @@ func TestLeaseReleaseWhenIdleReleasesEveryTerminal(t *testing.T) {
 		}
 		assertIdleReleased(t, c, id)
 	})
+}
+
+// requireReleaseAfterTerminalSave fails the test if a release reaches the lease
+// backend before the run's terminal snapshot has been saved.
+func requireReleaseAfterTerminalSave(t *testing.T, c *idleCluster) {
+	t.Helper()
+	c.lease.mu.Lock()
+	defer c.lease.mu.Unlock()
+	c.lease.beforeRelease = func(index int) {
+		if _, terminal := c.store.counts(); terminal < index {
+			t.Errorf("release %d reached the lease backend after %d terminal saves: released before the terminal snapshot was saved", index, terminal)
+		}
+	}
 }
 
 func assertIdleReleased(t *testing.T, c *idleCluster, id session.SessionID) {
