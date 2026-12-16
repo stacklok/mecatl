@@ -467908,6 +467908,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797417961586,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a3889a9676062c86f47fc41ed31f90f762587cf1",
+          "message": "test(server): resolve the checkout through one helper (#3285)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T11:33:03+01:00",
+          "tree_id": "6c359fdc6382035f27b4e14703764f2fbf7f96ac",
+          "url": "https://github.com/stacklok/mecatl/commit/a3889a9676062c86f47fc41ed31f90f762587cf1"
+        },
+        "date": 1797418705177,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -674114,6 +674148,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797418701135,
+  "lastUpdate": 1797418705949,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
