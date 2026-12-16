@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -38,7 +37,7 @@ type sdkScenario7Step struct {
 func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario7RepoRoot(t)
+	root := repoRoot(t)
 	workflow := readSDKScenario7Workflow(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
 	matrixJob, ok := workflow.Jobs["sdk"]
 	if !ok {
@@ -108,7 +107,7 @@ func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 func TestSDKTypescriptRelease_Scenario7_CompatibilityGateSeparation(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario7RepoRoot(t)
+	root := repoRoot(t)
 	sdkRoot := filepath.Join(root, "sdk", "typescript")
 	configs, err := filepath.Glob(filepath.Join(sdkRoot, "api-extractor*.json"))
 	if err != nil {
@@ -188,7 +187,7 @@ func TestSDKTypescriptRelease_Scenario7_CompatibilityGateSeparation(t *testing.T
 func TestTypeScriptSDKDeno_Scenario1_RuntimeMatrix(t *testing.T) {
 	t.Parallel()
 
-	root := sdkScenario7RepoRoot(t)
+	root := repoRoot(t)
 	ci := readSDKScenario7Workflow(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
 	job, ok := ci.Jobs["sdk-deno"]
 	if !ok {
@@ -242,15 +241,6 @@ func TestTypeScriptSDKDeno_Scenario1_RuntimeMatrix(t *testing.T) {
 			t.Errorf("SDK Taskfile does not wire %q into the Deno gate", required)
 		}
 	}
-}
-
-func sdkScenario7RepoRoot(t *testing.T) string {
-	t.Helper()
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate repository root")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", ".."))
 }
 
 func readSDKScenario7Workflow(t *testing.T, path string) sdkScenario7Workflow {

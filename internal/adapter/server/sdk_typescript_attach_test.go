@@ -137,12 +137,12 @@ func sdkTypescriptAttachParityPaths(t *testing.T) attachParityPaths {
 	t.Helper()
 	base := sdkTypescriptEventParityPaths(t)
 	serverDir := filepath.Dir(base.grpcSource)
-	repoRoot := filepath.Join(serverDir, "..", "..", "..")
+	root := repoRoot(t)
 	return attachParityPaths{
 		eventSource:   base.eventSource,
 		featureSource: filepath.Join(serverDir, "features.go"),
 		grpcSource:    base.grpcSource,
-		watchManifest: filepath.Join(repoRoot, "sdk", "typescript", "src", "watch.ts"),
+		watchManifest: filepath.Join(root, "sdk", "typescript", "src", "watch.ts"),
 		watchSource:   filepath.Join(serverDir, "watch.go"),
 	}
 }

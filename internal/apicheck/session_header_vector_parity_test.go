@@ -1,4 +1,4 @@
-package server_test
+package apicheck
 
 import (
 	"bytes"
@@ -8,16 +8,17 @@ import (
 )
 
 func TestSessionHeaderVectorCopiesMatchCanonical(t *testing.T) {
-	canonicalPath := filepath.Join("..", "..", "..", "testdata", "session_header_values.json")
+	repo := repoRoot(t)
+	canonicalPath := filepath.Join(repo, "testdata", "session_header_values.json")
 	canonical, err := os.ReadFile(canonicalPath)
 	if err != nil {
 		t.Fatalf("read canonical session-header vectors: %v", err)
 	}
 	for _, path := range []string{
-		filepath.Join("..", "..", "..", "contracts", "sessionaffinity", "testdata", "session_header_values.json"),
-		filepath.Join("..", "..", "..", "provider", "anthropic", "testdata", "session_header_values.json"),
-		filepath.Join("..", "..", "..", "provider", "openai", "testdata", "session_header_values.json"),
-		filepath.Join("..", "..", "..", "provider", "openaichat", "testdata", "session_header_values.json"),
+		filepath.Join(repo, "contracts", "sessionaffinity", "testdata", "session_header_values.json"),
+		filepath.Join(repo, "provider", "anthropic", "testdata", "session_header_values.json"),
+		filepath.Join(repo, "provider", "openai", "testdata", "session_header_values.json"),
+		filepath.Join(repo, "provider", "openaichat", "testdata", "session_header_values.json"),
 	} {
 		got, readErr := os.ReadFile(path)
 		if readErr != nil {

@@ -897,7 +897,7 @@ func TestSDKServerEnablers_Scenario9_SingleMCPValidationPath(t *testing.T) {
 // goFilesIn returns the non-test .go files of a repo-relative package dir.
 func goFilesIn(t *testing.T, pkg string) []string {
 	t.Helper()
-	dir := filepath.Join("..", "..", "..", pkg)
+	dir := filepath.Join(repoRoot(t), pkg)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)

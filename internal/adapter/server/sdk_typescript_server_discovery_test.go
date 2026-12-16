@@ -3,21 +3,15 @@ package server
 import (
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"testing"
 )
 
 func TestSDKServerDiscovery_Scenario4_ConstantRegistryParity(t *testing.T) {
 	t.Parallel()
 
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate server-discovery parity test source")
-	}
-	serverDir := filepath.Dir(filename)
-	repoRoot := filepath.Join(serverDir, "..", "..", "..")
-	typescript := readParitySource(t, filepath.Join(repoRoot, "sdk", "typescript", "src", "server.ts"))
-	deploymentSource := readParitySource(t, filepath.Join(repoRoot, "cmd", "mecated", "deploymentid.go"))
+	root := repoRoot(t)
+	typescript := readParitySource(t, filepath.Join(root, "sdk", "typescript", "src", "server.ts"))
+	deploymentSource := readParitySource(t, filepath.Join(root, "cmd", "mecated", "deploymentid.go"))
 	typescriptDeploymentLimit := singleSourceValue(
 		t,
 		typescript,
@@ -52,7 +46,7 @@ func TestSDKServerDiscovery_Scenario4_ConstantRegistryParity(t *testing.T) {
 		regexp.MustCompile(`(?m)^  [A-Za-z][A-Za-z0-9]*: "([a-z]+)",$`),
 		"TypeScript server postures",
 	)
-	postureSource := readParitySource(t, filepath.Join(repoRoot, "internal", "app", "posture.go"))
+	postureSource := readParitySource(t, filepath.Join(root, "internal", "app", "posture.go"))
 	wirePostures := sourceCaptureSet(
 		t,
 		sourceBetween(t, postureSource, "func (p Posture) String() string {", "\n}"),
