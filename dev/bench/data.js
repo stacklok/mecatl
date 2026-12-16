@@ -520996,6 +520996,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797442173977,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e0a4a5905b89301801d8ea8869f1dcdb2a2f74bb",
+          "message": "feat(agent): allow Subagent, Parallel, and Team tools to specify reasoning effort (#3282)",
+          "timestamp": "2026-12-16T18:41:28+01:00",
+          "tree_id": "584c85547447aa563ee42e23bd2a1cfecc0bf803",
+          "url": "https://github.com/stacklok/mecatl/commit/e0a4a5905b89301801d8ea8869f1dcdb2a2f74bb"
+        },
+        "date": 1797443675803,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -677214,6 +677253,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797443671731,
+  "lastUpdate": 1797443676620,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
