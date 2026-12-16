@@ -21,6 +21,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/remoteenv"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // remoteSessionWithRef persists a session carrying a non-in-tree EnvironmentRef
@@ -239,7 +240,7 @@ func newEnvTestServiceWithFactory(t *testing.T, resolver func(context.Context, s
 		Model:   "test-model",
 	})
 	store := memstore.New()
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: shared,
 		Store:  store,
 
@@ -434,7 +435,7 @@ func newEnvTestServiceWithLLM(t *testing.T, resolver func(context.Context, sessi
 		Model:   "test-model",
 	})
 	store := memstore.New()
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: shared,
 		Store:  store,
 

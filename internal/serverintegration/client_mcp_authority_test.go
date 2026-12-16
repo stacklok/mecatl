@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // clientMCPServiceWithRealAuthority is clientMCPServiceUnreachable's sibling,
@@ -72,7 +73,7 @@ func clientMCPServiceWithRealAuthority(t *testing.T, llm *mockllm.Provider) *ser
 				Engine: agent.NewEngine(agent.Deps{
 					LLM:                llm,
 					Catalog:            cat,
-					Policy:             permpolicy.NewPolicy(allowRules(), permstore.New()),
+					Policy:             permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), permstore.New()),
 					Model:              "test-model",
 					AuthorityEvaluator: localauthority.New(),
 				}),
@@ -82,7 +83,7 @@ func clientMCPServiceWithRealAuthority(t *testing.T, llm *mockllm.Provider) *ser
 			}, nil
 		},
 	}
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestMountedClientMCPToolsAreAuthorized(t *testing.T) {
 		mockllm.TextTurn("used the client server"),
 	)
 	svc := clientMCPServiceWithRealAuthority(t, llm)
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

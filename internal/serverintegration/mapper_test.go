@@ -18,6 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 	"github.com/stacklok/mecatl/internal/adapter/sessiondebug"
 )
 
@@ -95,7 +96,7 @@ func TestRoutingDecisionRealProducerRelayReloadDebugger(t *testing.T) {
 // fields on a bare Service value, which a test outside the package cannot do;
 // this one builds a real Service with an otherwise empty configuration.
 func recorderService(log port.EventLog, diag port.Diagnostics) *server.Service {
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: agent.NewEngine(agent.Deps{
 			LLM: mockllm.New(), Catalog: tool.NewCatalog(),
 			Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "test-model",

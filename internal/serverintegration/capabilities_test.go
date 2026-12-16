@@ -20,6 +20,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
 )
 
@@ -212,7 +213,7 @@ func buildCapsService(
 	if teams {
 		cfg.MemberEngine = stubMemberEngine
 	}
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -222,7 +223,7 @@ func buildCapsService(
 // capsFromCreate reads the canonical deployment-wide compatibility projection.
 func capsFromCreate(t *testing.T, svc *server.Service) *mecatlv1.ServerCapabilities {
 	t.Helper()
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

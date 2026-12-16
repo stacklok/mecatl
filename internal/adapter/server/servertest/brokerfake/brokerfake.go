@@ -8,9 +8,10 @@
 // white-box tests and the root integration package can both use it, and it
 // moves with the server when the server leaves the root module. Like
 // servertest, it is for tests only and not covered by the module's
-// compatibility promise. internal/serverintegration runs one table of
-// lifecycle steps against this fake and against the real broker runtime, so
-// the two cannot drift apart unnoticed.
+// compatibility promise; only test files may import it (depguard).
+// internal/serverintegration runs one table of lifecycle steps against this
+// fake and against the real broker runtime, so the two cannot drift apart
+// unnoticed.
 package brokerfake
 
 import (
@@ -27,18 +28,18 @@ import (
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-// ErrEnrollmentUnsupported is what an Attachment answers to
+// errEnrollmentUnsupported is what an attachment answers to
 // BeginWorkspaceEnrollment: like a broker runtime compiled with no enrollment
 // backends, it has nothing to enrol.
-var ErrEnrollmentUnsupported = errors.New("brokerfake: workspace enrollment is unsupported")
+var errEnrollmentUnsupported = errors.New("brokerfake: workspace enrollment is unsupported")
 
 // Compile-time proof that the fake implements the MCP broker contract the
 // server's Config.MCPBroker takes, including the optional completed-enrollment
 // report the Service type-asserts.
 var (
 	_ brokercontract.Service                       = (*Runtime)(nil)
-	_ brokercontract.Attachment                    = (*Attachment)(nil)
-	_ brokercontract.CompletedEnrollmentAttachment = (*Attachment)(nil)
+	_ brokercontract.Attachment                    = (*attachment)(nil)
+	_ brokercontract.CompletedEnrollmentAttachment = (*attachment)(nil)
 )
 
 // Caller answers a call to one of the fake's tools.
@@ -59,8 +60,9 @@ type Route struct {
 // binding per incarnation and per runtime, a private creation that a peer
 // attachment publishes and that Abort rolls back, handles that Close
 // independently and join their calls in flight, DeleteSession that
-// invalidates every handle of the incarnation and cancels its calls, and
-// Close that ends the runtime and every logical session.
+// invalidates every handle of the incarnation, cancels its calls and joins
+// them, and Close that ends the runtime and every logical session without
+// waiting.
 type Runtime struct {
 	routes []Route
 	caller Caller
@@ -74,24 +76,33 @@ type Runtime struct {
 	sessions map[session.SessionID]*logicalSession
 }
 
+// logicalSession is one incarnation of a logical session. Its fields after
+// generation are guarded by the runtime's mu.
 type logicalSession struct {
-	id          session.SessionID
-	generation  int
-	provisional bool
-	deleted     bool
+	id         session.SessionID
+	generation int
 	// ctx is the parent of every call's context under this incarnation;
 	// deletion cancels it, as the real runtime cancels its operations.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// ops counts the tool calls in flight under this incarnation, guarded by
-	// the runtime's mu; DeleteSession joins them.
-	ops sync.WaitGroup
+
+	provisional bool
+	deleted     bool
+	// calls counts the tool calls in flight under this incarnation; drained
+	// is closed when it falls back to zero. DeleteSession joins them.
+	calls   int
+	drained chan struct{}
 }
 
-// New returns a fake runtime serving routes, whose calls caller answers. The
-// caller's context is cancelled when the call's incarnation is deleted.
+// New returns a fake runtime serving copies of routes, whose calls caller
+// answers. The caller's context is cancelled when the call's incarnation is
+// deleted.
 func New(routes []Route, caller Caller) *Runtime {
-	return &Runtime{routes: routes, caller: caller, instance: instances.Add(1), sessions: make(map[session.SessionID]*logicalSession)}
+	owned := slices.Clone(routes)
+	for i := range owned {
+		owned[i].Spec.Schema = slices.Clone(owned[i].Spec.Schema)
+	}
+	return &Runtime{routes: owned, caller: caller, instance: instances.Add(1), sessions: make(map[session.SessionID]*logicalSession)}
 }
 
 // instances numbers the fake runtimes of this process.
@@ -132,10 +143,11 @@ func (r *Runtime) AttachSession(ctx context.Context, id session.SessionID) (brok
 		// A peer's observation publishes a provisional creation.
 		logical.provisional = false
 	}
-	return &Attachment{runtime: r, logical: logical, creator: !exists}, outcome, nil
+	return &attachment{runtime: r, logical: logical, creator: !exists}, outcome, nil
 }
 
-// DeleteSession implements brokercontract.Service.
+// DeleteSession implements brokercontract.Service: it ends the incarnation,
+// cancels its calls in flight and waits for them, or for ctx.
 func (r *Runtime) DeleteSession(ctx context.Context, id session.SessionID) (brokercontract.DeleteOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -155,28 +167,28 @@ func (r *Runtime) DeleteSession(ctx context.Context, id session.SessionID) (brok
 	}
 	logical.markDeleted()
 	delete(r.sessions, id)
+	drained := logical.drained
 	r.mu.Unlock()
-	return brokercontract.DeleteDeleted, join(ctx, &logical.ops)
+	return brokercontract.DeleteDeleted, waitDrained(ctx, drained)
 }
 
-// join waits for group, or returns ctx's error first.
-func join(ctx context.Context, group *sync.WaitGroup) error {
-	done := make(chan struct{})
-	go func() {
-		group.Wait()
-		close(done)
-	}()
+// waitDrained waits until drained is closed, or returns ctx's error first. A
+// nil channel means nothing was in flight. It starts no goroutine.
+func waitDrained(ctx context.Context, drained <-chan struct{}) error {
+	if drained == nil {
+		return nil
+	}
 	select {
-	case <-done:
+	case <-drained:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-// Close ends the runtime: every logical session is deleted and later
-// attachments are refused. Like a bare broker runtime it does not wait for
-// calls in flight.
+// Close ends the runtime: every logical session is deleted, its calls are
+// cancelled, and later attachments are refused. Like a bare broker runtime it
+// does not wait for calls in flight.
 func (r *Runtime) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -199,15 +211,14 @@ func (l *logicalSession) markDeleted() {
 	l.cancel()
 }
 
-// available reports whether logical is still this runtime's live incarnation.
-func (r *Runtime) available(logical *logicalSession) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// liveLocked reports whether logical is still this runtime's live
+// incarnation; the runtime's mu is held.
+func (r *Runtime) liveLocked(logical *logicalSession) bool {
 	return !r.closed && !logical.deleted && r.sessions[logical.id] == logical
 }
 
-// Attachment is the handle Runtime.AttachSession returns.
-type Attachment struct {
+// attachment is the handle Runtime.AttachSession returns.
+type attachment struct {
 	runtime *Runtime
 	logical *logicalSession
 	creator bool
@@ -215,15 +226,20 @@ type Attachment struct {
 	mu      sync.Mutex
 	closed  bool
 	settled bool
-	// ops counts the tool calls in flight through this handle; Close and
-	// Abort join them.
-	ops sync.WaitGroup
+	// calls counts the tool calls in flight through this handle; drained is
+	// closed when it falls back to zero. Close and Abort join them.
+	calls   int
+	drained chan struct{}
 }
 
-// begin registers a tool call through this handle, refused once the handle
-// is closed or its incarnation is gone. The returned context ends with
-// parent or with the incarnation; the returned func ends the call.
-func (a *Attachment) begin(parent context.Context) (context.Context, func(), error) {
+// begin registers a tool call through this handle. It is refused when parent
+// is already done, the handle is closed or its incarnation is gone. The
+// returned context ends with parent or with the incarnation; the returned
+// func ends the call.
+func (a *attachment) begin(parent context.Context) (context.Context, func(), error) {
+	if err := parent.Err(); err != nil {
+		return nil, nil, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
@@ -232,25 +248,46 @@ func (a *Attachment) begin(parent context.Context) (context.Context, func(), err
 	r := a.runtime
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || a.logical.deleted || r.sessions[a.logical.id] != a.logical {
+	if !r.liveLocked(a.logical) {
 		return nil, nil, brokercontract.ErrStateUnavailable
 	}
-	a.ops.Add(1)
-	a.logical.ops.Add(1)
+	if a.calls == 0 {
+		a.drained = make(chan struct{})
+	}
+	a.calls++
 	logical := a.logical
+	if logical.calls == 0 {
+		logical.drained = make(chan struct{})
+	}
+	logical.calls++
 	ctx, cancel := context.WithCancel(logical.ctx)
 	stop := context.AfterFunc(parent, cancel)
+	var once sync.Once
 	return ctx, func() {
-		stop()
-		cancel()
-		logical.ops.Done()
-		a.ops.Done()
+		once.Do(func() {
+			stop()
+			cancel()
+			r.mu.Lock()
+			logical.calls--
+			if logical.calls == 0 {
+				close(logical.drained)
+				logical.drained = nil
+			}
+			r.mu.Unlock()
+			a.mu.Lock()
+			a.calls--
+			if a.calls == 0 {
+				close(a.drained)
+				a.drained = nil
+			}
+			a.mu.Unlock()
+		})
 	}, nil
 }
 
 // Commit publishes a private creation; on a reattached handle it only checks
 // the incarnation is still live. It is idempotent.
-func (a *Attachment) Commit(ctx context.Context) error {
+func (a *attachment) Commit(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -264,7 +301,7 @@ func (a *Attachment) Commit(ctx context.Context) error {
 	}
 	r := a.runtime
 	r.mu.Lock()
-	live := !r.closed && !a.logical.deleted && r.sessions[a.logical.id] == a.logical
+	live := r.liveLocked(a.logical)
 	if live && a.creator {
 		a.logical.provisional = false
 	}
@@ -276,8 +313,9 @@ func (a *Attachment) Commit(ctx context.Context) error {
 	return nil
 }
 
-// Abort closes the handle and rolls back a creation no peer has observed.
-func (a *Attachment) Abort(ctx context.Context) error {
+// Abort closes the handle, rolls back a creation no peer has observed
+// (cancelling its calls), and joins the calls in flight through it.
+func (a *attachment) Abort(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -289,6 +327,7 @@ func (a *Attachment) Abort(ctx context.Context) error {
 	rollback := a.creator && !a.settled
 	a.closed = true
 	a.settled = true
+	drained := a.drained
 	if rollback {
 		r := a.runtime
 		r.mu.Lock()
@@ -299,16 +338,16 @@ func (a *Attachment) Abort(ctx context.Context) error {
 		r.mu.Unlock()
 	}
 	a.mu.Unlock()
-	return join(ctx, &a.ops)
+	return waitDrained(ctx, drained)
 }
 
 // Binding is the opaque identity of this logical-session incarnation.
-func (a *Attachment) Binding() session.ExternalBinding {
+func (a *attachment) Binding() session.ExternalBinding {
 	return session.ExternalBinding(fmt.Sprintf("fake-broker-%d.%d", a.runtime.instance, a.logical.generation))
 }
 
 // Tools returns the static catalogue, bound to this handle.
-func (a *Attachment) Tools() []tool.Tool {
+func (a *attachment) Tools() []tool.Tool {
 	tools := make([]tool.Tool, 0, len(a.runtime.routes))
 	for _, route := range a.runtime.routes {
 		tools = append(tools, &sessionTool{attachment: a, route: route})
@@ -317,11 +356,11 @@ func (a *Attachment) Tools() []tool.Tool {
 }
 
 // CallMcpWithQueryTool returns nil: the fake has no query routes.
-func (*Attachment) CallMcpWithQueryTool() tool.Tool { return nil }
+func (*attachment) CallMcpWithQueryTool() tool.Tool { return nil }
 
 // Close releases this handle only, joining the calls already in flight
 // through it; a second call reports CloseAlreadyClosed.
-func (a *Attachment) Close(ctx context.Context) (brokercontract.CloseOutcome, error) {
+func (a *attachment) Close(ctx context.Context) (brokercontract.CloseOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -331,59 +370,61 @@ func (a *Attachment) Close(ctx context.Context) (brokercontract.CloseOutcome, er
 		return brokercontract.CloseAlreadyClosed, nil
 	}
 	a.closed = true
+	drained := a.drained
 	a.mu.Unlock()
-	return brokercontract.CloseClosed, join(ctx, &a.ops)
+	return brokercontract.CloseClosed, waitDrained(ctx, drained)
 }
 
 // operational reports the error an operation through this handle meets, if any.
-func (a *Attachment) operational() error {
+func (a *attachment) operational() error {
 	a.mu.Lock()
-	closed := a.closed
-	a.mu.Unlock()
-	if closed {
+	defer a.mu.Unlock()
+	if a.closed {
 		return brokercontract.ErrAttachmentClosed
 	}
-	if !a.runtime.available(a.logical) {
+	r := a.runtime
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.liveLocked(a.logical) {
 		return brokercontract.ErrStateUnavailable
 	}
 	return nil
 }
 
-// PrepareGrantedAuthorization finds no pending authorization: the fake's
-// routes need none.
-func (a *Attachment) PrepareGrantedAuthorization(context.Context, session.PendingAuthorization) (brokercontract.GrantedAuthorization, error) {
-	if err := a.operational(); err != nil {
-		return brokercontract.GrantedAuthorization{}, err
+// unknownAuthorization is the answer of every authorization method: the
+// fake's routes need no authorization, so no transaction exists.
+func (a *attachment) unknownAuthorization(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return brokercontract.GrantedAuthorization{}, brokercontract.ErrAuthorizationNotFound
+	if err := a.operational(); err != nil {
+		return err
+	}
+	return brokercontract.ErrAuthorizationNotFound
+}
+
+// PrepareGrantedAuthorization finds no granted authorization.
+func (a *attachment) PrepareGrantedAuthorization(ctx context.Context, _ session.PendingAuthorization) (brokercontract.GrantedAuthorization, error) {
+	return brokercontract.GrantedAuthorization{}, a.unknownAuthorization(ctx)
 }
 
 // PresentAuthorization reports the authorization as unknown to this session.
-func (a *Attachment) PresentAuthorization(context.Context, session.ExternalAuthorization) (string, error) {
-	if err := a.operational(); err != nil {
-		return "", err
-	}
-	return "", brokercontract.ErrAuthorizationNotFound
+func (a *attachment) PresentAuthorization(ctx context.Context, _ session.ExternalAuthorization) (string, error) {
+	return "", a.unknownAuthorization(ctx)
 }
 
 // AuthorizationStatus reports the authorization as unknown to this session.
-func (a *Attachment) AuthorizationStatus(context.Context, session.ExternalAuthorization) (session.AuthorizationStatus, error) {
-	if err := a.operational(); err != nil {
-		return "", err
-	}
-	return "", brokercontract.ErrAuthorizationNotFound
+func (a *attachment) AuthorizationStatus(ctx context.Context, _ session.ExternalAuthorization) (session.AuthorizationStatus, error) {
+	return "", a.unknownAuthorization(ctx)
 }
 
 // CancelAuthorization reports the authorization as unknown to this session.
-func (a *Attachment) CancelAuthorization(context.Context, session.ExternalAuthorization) (brokercontract.CancelOutcome, error) {
-	if err := a.operational(); err != nil {
-		return "", err
-	}
-	return "", brokercontract.ErrAuthorizationNotFound
+func (a *attachment) CancelAuthorization(ctx context.Context, _ session.ExternalAuthorization) (brokercontract.CancelOutcome, error) {
+	return "", a.unknownAuthorization(ctx)
 }
 
 // ResetWorkspaceEnrollment has no completed enrollment to withdraw.
-func (a *Attachment) ResetWorkspaceEnrollment(ctx context.Context) error {
+func (a *attachment) ResetWorkspaceEnrollment(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -391,50 +432,50 @@ func (a *Attachment) ResetWorkspaceEnrollment(ctx context.Context) error {
 }
 
 // BeginWorkspaceEnrollment is unsupported: the fake has no enrollment backend.
-func (a *Attachment) BeginWorkspaceEnrollment(ctx context.Context) (brokercontract.WorkspaceEnrollmentPresentation, error) {
+func (a *attachment) BeginWorkspaceEnrollment(ctx context.Context) (brokercontract.WorkspaceEnrollmentPresentation, error) {
 	if err := ctx.Err(); err != nil {
 		return brokercontract.WorkspaceEnrollmentPresentation{}, err
 	}
 	if err := a.operational(); err != nil {
 		return brokercontract.WorkspaceEnrollmentPresentation{}, err
 	}
-	return brokercontract.WorkspaceEnrollmentPresentation{}, ErrEnrollmentUnsupported
+	return brokercontract.WorkspaceEnrollmentPresentation{}, errEnrollmentUnsupported
 }
 
 // ObserveWorkspaceEnrollment finds no transaction under ref: like the real
 // runtime, it reports the enrollment's state as lost.
-func (a *Attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef) (brokercontract.WorkspaceEnrollmentResult, error) {
-	return a.unknownEnrollment(ctx, ref, brokercontract.ErrStateUnavailable)
+func (a *attachment) ObserveWorkspaceEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef) (brokercontract.WorkspaceEnrollmentResult, error) {
+	return brokercontract.WorkspaceEnrollmentResult{}, a.unknownEnrollment(ctx, ref, brokercontract.ErrStateUnavailable)
 }
 
 // CancelWorkspaceEnrollment finds no transaction under ref to cancel.
-func (a *Attachment) CancelWorkspaceEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef) (brokercontract.WorkspaceEnrollmentResult, error) {
-	return a.unknownEnrollment(ctx, ref, brokercontract.ErrAuthorizationNotFound)
+func (a *attachment) CancelWorkspaceEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef) (brokercontract.WorkspaceEnrollmentResult, error) {
+	return brokercontract.WorkspaceEnrollmentResult{}, a.unknownEnrollment(ctx, ref, brokercontract.ErrAuthorizationNotFound)
 }
 
-func (a *Attachment) unknownEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef, unknown error) (brokercontract.WorkspaceEnrollmentResult, error) {
+func (a *attachment) unknownEnrollment(ctx context.Context, ref brokercontract.WorkspaceEnrollmentRef, unknown error) error {
 	if err := ctx.Err(); err != nil {
-		return brokercontract.WorkspaceEnrollmentResult{}, err
+		return err
 	}
 	if err := a.operational(); err != nil {
-		return brokercontract.WorkspaceEnrollmentResult{}, err
+		return err
 	}
 	if !ref.Valid() {
-		return brokercontract.WorkspaceEnrollmentResult{}, errors.New("brokerfake: invalid workspace enrollment reference")
+		return errors.New("brokerfake: invalid workspace enrollment reference")
 	}
-	return brokercontract.WorkspaceEnrollmentResult{}, unknown
+	return unknown
 }
 
 // CompletedWorkspaceCatalogue implements
 // brokercontract.CompletedEnrollmentAttachment: the fake never completes an
 // enrollment.
-func (*Attachment) CompletedWorkspaceCatalogue() (brokercontract.WorkspaceCatalogue, bool) {
+func (*attachment) CompletedWorkspaceCatalogue() (brokercontract.WorkspaceCatalogue, bool) {
 	return nil, false
 }
 
 // sessionTool is one catalogue route bound to an attachment.
 type sessionTool struct {
-	attachment *Attachment
+	attachment *attachment
 	route      Route
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 )
 
@@ -129,7 +130,7 @@ func TestSessionLoadObservability_Scenario1_BoundedWarningAndMetric(t *testing.T
 func newLoadObservabilityService(t *testing.T, store port.SessionStore, diag port.Diagnostics, metric func(port.SessionLoadFailureClass)) *server.Service {
 	t.Helper()
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Store: store})
-	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, OwnershipEnforced: true, Diagnostics: diag, SessionLoadFailureMetric: metric})
+	svc, err := servertest.NewPlacementTestService(server.Config{Engine: eng, Store: store, OwnershipEnforced: true, Diagnostics: diag, SessionLoadFailureMetric: metric})
 	if err != nil {
 		t.Fatal(err)
 	}
