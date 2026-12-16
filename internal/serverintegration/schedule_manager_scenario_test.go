@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // TestScheduleSharedCatalog_Scenario1_FireNowStatesPreserved pins AC1.4:
@@ -132,7 +133,7 @@ func newDelegatingScheduleService(t *testing.T, store port.SessionStore, now tim
 		Diagnostics:         port.NopDiagnostics{},
 		ScheduleManager:     extra.ScheduleManager,
 	}
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
