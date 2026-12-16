@@ -521393,6 +521393,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797443675803,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5deab4b1fba9beaff6364fe8a255dd81c0ef5d84",
+          "message": "feat(server): release the session lease when a run settles (#3207)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T23:01:20+01:00",
+          "tree_id": "20c6a83f83f768b636ccb885b47e48934e3bb022",
+          "url": "https://github.com/stacklok/mecatl/commit/5deab4b1fba9beaff6364fe8a255dd81c0ef5d84"
+        },
+        "date": 1797459230785,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -677725,6 +677764,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797459225802,
+  "lastUpdate": 1797459231724,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
