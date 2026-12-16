@@ -1242,7 +1242,10 @@ func TestToolCycleLeaseLossWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := receive(t, done)
-	if !errors.Is(out.err, context.Canceled) || out.res.Stage != sessionruntime.RunStageTools || out.res.EndReason != "" || out.res.ToolCalls != 0 || exec.prepares.Load() != 1 || inv.calls.Load() != 1 {
+	// Involuntary lease loss cancels ownership and concurrently shuts down the
+	// gate, so the post-Execute disposition commit can observe either error.
+	lostErr := errors.Is(out.err, context.Canceled) || errors.Is(out.err, resourcegroup.ErrGroupShuttingDown)
+	if !lostErr || out.res.Stage != sessionruntime.RunStageTools || out.res.EndReason != "" || out.res.ToolCalls != 0 || exec.prepares.Load() != 1 || inv.calls.Load() != 1 {
 		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
 	if p.store.appends.Load() != appends {
