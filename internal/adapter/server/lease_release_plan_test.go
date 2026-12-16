@@ -8,6 +8,7 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -277,13 +278,14 @@ func TestLeaseReleaseWhenIdleClientDrivenPlanApprovalReleases(t *testing.T) {
 // TestLeaseReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending: a plan run
 // that settles at plan_approved while a headless auto-approve continuation is
 // pending keeps the lease for it, whichever of the settle and the continuation's
-// start comes first. The mark is set by hand to fix the order.
+// start comes first, and releases it when the hold ends with no proceed run.
+// The hold is taken by hand to fix the order.
 func TestLeaseReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending(t *testing.T) {
 	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
 	r := newPlanReplica(t, llm, planOptions{})
 	id, run, askID := startPlanRun(t, r, false)
-	unmark := r.svc.MarkAutoApproveContinuationForTest(id)
-	defer unmark()
+	endHold := r.svc.HoldLeaseForTest(id)
+	defer endHold()
 	if _, err := r.svc.ApproveRun(t.Context(), id, askID, session.VerdictAllowOnce, run.RunID()); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +296,8 @@ func TestLeaseReleaseWhenIdleKeepsLeaseWhileAutoApproveContinuationPending(t *te
 	if _, releases, _ := r.lease.counts(); releases != 0 || r.lease.free(t, id) {
 		t.Fatalf("the plan run released the lease (releases=%d) with an auto-approve continuation pending", releases)
 	}
+	endHold()
+	assertPlanReleased(t, r, id)
 }
 
 // TestLeaseReleaseWhenIdleLegacyApprovePlan: the ApprovePlan RPC runs the resumed plan
@@ -362,6 +366,13 @@ func converseHeadlessPlan(t *testing.T, r *planReplica) session.SessionID {
 	if err != nil {
 		t.Fatal(err)
 	}
+	converseHeadlessPlanIn(t, r, sess.ID)
+	return sess.ID
+}
+
+// converseHeadlessPlanIn is converseHeadlessPlan for a session the test created.
+func converseHeadlessPlanIn(t *testing.T, r *planReplica, id session.SessionID) {
+	t.Helper()
 	client, closeClient := dialGRPC(t, r.svc)
 	t.Cleanup(closeClient)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -370,7 +381,7 @@ func converseHeadlessPlan(t *testing.T, r *planReplica) session.SessionID {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&mecatlv1.ConverseRequest{Kind: &mecatlv1.ConverseRequest_Prompt{Prompt: &mecatlv1.Prompt{SessionId: string(sess.ID), Text: "make a plan"}}}); err != nil {
+	if err := stream.Send(&mecatlv1.ConverseRequest{Kind: &mecatlv1.ConverseRequest_Prompt{Prompt: &mecatlv1.Prompt{SessionId: string(id), Text: "make a plan"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := stream.CloseSend(); err != nil {
@@ -392,7 +403,6 @@ func converseHeadlessPlan(t *testing.T, r *planReplica) session.SessionID {
 	if !approved {
 		t.Fatal("headless auto-approve did not end the plan run at plan_approved")
 	}
-	return sess.ID
 }
 
 // TestLeaseReleaseWhenIdleHeadlessAutoApprove: the plan run settles at plan_approved
@@ -604,7 +614,8 @@ func TestLeaseReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents(t *tes
 }
 
 // An exact plan continuation that gives up the run-entry lock to wait for its
-// executor, and is then superseded, releases the lease the plan run kept for it.
+// executor holds the lease through the wait, against a release asked for
+// meanwhile, and releases it once it is superseded.
 func TestLeaseReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *testing.T) {
 	provider := newReplacingRunProvider()
 	llm := mockllm.New(mockllm.TextTurn("executed"))
@@ -625,6 +636,11 @@ func TestLeaseReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *tes
 	if lease.free(t, parked.ID) {
 		t.Fatal("the lease was released while the continuation waited for its executor")
 	}
+	// No run is registered during the wait and the entry lock is free.
+	svc.ReleaseLeaseIfSettledForTest(parked.ID)
+	if lease.free(t, parked.ID) {
+		t.Fatal("a release asked for during the executor wait dropped the continuation's lease")
+	}
 	err = promptly(t, "SetMode", func() error {
 		_, err := svc.SetMode(context.Background(), parked.ID, session.ModePlan)
 		return err
@@ -636,11 +652,107 @@ func TestLeaseReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *tes
 	for ev := receive(t, live, "event"); ev.Type != session.EvPlanContinuationFailed; {
 		ev = receive(t, live, "continuation failure")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !lease.free(t, parked.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("the lease is still held after the superseded continuation failed")
+	if !eventually(5*time.Second, func() bool { return lease.free(t, parked.ID) }) {
+		t.Fatal("the lease is still held after the superseded continuation failed")
+	}
+}
+
+// TestLeaseReleaseWhenIdleApprovePlanHoldsLeaseBetweenRuns: between the resumed
+// plan run and the proceed run of ApprovePlan no run is registered and the entry
+// lock is free. A duplicate ApprovePlan, or any release asked for there, must
+// not drop the lease the proceed run needs.
+func TestLeaseReleaseWhenIdleApprovePlanHoldsLeaseBetweenRuns(t *testing.T) {
+	llm := mockllm.New(mockllm.TextTurn("executed"))
+	r := newPlanReplica(t, llm, planOptions{})
+	parked := parkedPlanSession(t, r, "approve-plan-gap")
+	var registered, duplicateApproved, freed bool
+	r.svc.SetBeforeApprovePlanContinuationStartForTest(func() {
+		_, registered = r.svc.LookupRun(parked.ID)
+		_, err := r.svc.ApprovePlan(context.Background(), parked.ID, session.ModeDefault, "")
+		duplicateApproved = err == nil
+		r.svc.ReleaseLeaseIfSettledForTest(parked.ID)
+		freed = r.lease.free(t, parked.ID)
+	})
+	events, err := r.svc.ApprovePlan(t.Context(), parked.ID, session.ModeDefault, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := drainApprovedEvents(t, events)
+	if registered {
+		t.Fatal("precondition: the resumed plan run was still registered between the two runs")
+	}
+	if duplicateApproved {
+		t.Fatal("a duplicate ApprovePlan between the two runs was accepted")
+	}
+	if freed {
+		t.Fatal("a release asked for between the two runs of ApprovePlan dropped the lease")
+	}
+	if !hasResultWithStop(evs, session.StopPlanApproved) || !hasResultWithStop(evs, session.StopEndTurn) {
+		t.Fatalf("ApprovePlan stops = %v, want plan_approved then end_turn", stopReasonsOf(evs))
+	}
+	assertPlanReleased(t, r, parked.ID)
+}
+
+// TestLeaseReleaseWhenIdleApprovePlanRecordsBeforeReleasing: ApprovePlan appends
+// its stream to the durable log itself, so a caller that only drains the channel
+// (an embedding host, with no recorder) still finds every event in the log, and
+// none twice, after the lease has gone.
+func TestLeaseReleaseWhenIdleApprovePlanRecordsBeforeReleasing(t *testing.T) {
+	llm := mockllm.New(mockllm.TextTurn("executed"))
+	r := newPlanReplica(t, llm, planOptions{})
+	parked := parkedPlanSession(t, r, "approve-plan-records")
+	events, err := r.svc.ApprovePlan(t.Context(), parked.ID, session.ModeDefault, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := drainApprovedEvents(t, events)
+	assertPlanReleased(t, r, parked.ID)
+	var stops []session.StopReason
+	for ev, err := range r.log.Read(context.Background(), parked.ID) {
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		if ev.Type == session.EvResult && ev.Result != nil {
+			stops = append(stops, ev.Result.Stop)
+		}
+	}
+	want := []session.StopReason{session.StopPlanApproved, session.StopEndTurn}
+	if !slices.Equal(stops, want) {
+		t.Fatalf("result events in the durable log = %v, want %v (stream stops %v)", stops, want, stopReasonsOf(evs))
+	}
+}
+
+// TestLeaseReleaseWhenIdleHeadlessAutoApproveHoldsLeaseBetweenRuns: while the
+// headless auto-approve continuation waits to start the proceed run, the plan
+// run has left the registry. A release asked for there must not drop the lease.
+func TestLeaseReleaseWhenIdleHeadlessAutoApproveHoldsLeaseBetweenRuns(t *testing.T) {
+	llm := mockllm.New(mockllm.ToolCallTurn(call("c1", "PresentPlan", `{"plan":"one"}`)), mockllm.TextTurn("executed"))
+	r := newPlanReplica(t, llm, planOptions{headless: true})
+	var sessionID atomic.Pointer[session.SessionID]
+	var settled, freed atomic.Bool
+	r.svc.SetBeforeAutoApproveContinuationStartForTest(func() {
+		id := *sessionID.Load()
+		settled.Store(eventually(5*time.Second, func() bool {
+			_, live := r.svc.LookupRun(id)
+			return !live
+		}))
+		r.svc.ReleaseLeaseIfSettledForTest(id)
+		freed.Store(r.lease.free(t, id))
+	})
+	sess, err := r.svc.CreateSession(t.Context(), session.ModePlan, session.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID.Store(&sess.ID)
+	converseHeadlessPlanIn(t, r, sess.ID)
+	waitPlanReleases(t, r, 1)
+	if !settled.Load() {
+		t.Fatal("precondition: the plan run was still registered when the proceed run was about to start")
+	}
+	if freed.Load() {
+		t.Fatal("a release asked for between the plan run and the auto-approved proceed run dropped the lease")
+	}
+	if llm.Calls() != 2 {
+		t.Fatalf("model calls = %d, want 2 (the plan and the proceed run)", llm.Calls())
 	}
 }

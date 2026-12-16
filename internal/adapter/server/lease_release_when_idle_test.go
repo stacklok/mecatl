@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -227,15 +228,15 @@ func newIdleReplica(t *testing.T, owner string, store port.SessionStore, lease p
 		deps.Store = capability.GuardStore(store)
 	}
 	cfg := server.Config{
-		Engine:             agent.NewEngine(deps),
-		Store:              store,
-		SessionLease:       lease,
-		LeaseOwner:         owner,
-		LeaseTTL:           idleTTL,
-		LeaseRenewInterval: o.renew,
-		MutationCapability: capability,
-		Now:                clock.Now,
-		LeaseReleaseWhenIdle:    o.release,
+		Engine:               agent.NewEngine(deps),
+		Store:                store,
+		SessionLease:         lease,
+		LeaseOwner:           owner,
+		LeaseTTL:             idleTTL,
+		LeaseRenewInterval:   o.renew,
+		MutationCapability:   capability,
+		Now:                  clock.Now,
+		LeaseReleaseWhenIdle: o.release,
 	}
 	if o.mutate != nil {
 		o.mutate(&cfg)
@@ -382,7 +383,7 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 
 	want := []string{"user:first", "assistant:reply one", "user:second", "assistant:reply two", "user:third", "assistant:reply three"}
 	got := idleMessages(t, c.store, id)
-	if strings.Join(got, "|") != strings.Join(want, "|") {
+	if !slices.Equal(got, want) {
 		t.Fatalf("transcript = %q, want %q", got, want)
 	}
 	for name, sess := range map[string]*session.Session{"after B adopted it": afterB, "after A adopted it back": afterA} {

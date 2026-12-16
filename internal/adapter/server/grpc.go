@@ -1736,12 +1736,15 @@ func (h *HarnessServer) RecheckMcpAuthorization(stream grpc.BidiStreamingServer[
 		return err
 	}
 	runCtx := context.WithoutCancel(stream.Context())
-	// The relay appends the status event before the lease goes.
-	result, err := h.svc.RecheckMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
+	// The relay appends the control's status after the control returns: hold the
+	// lease until then, so a release the control asks for waits for the append.
+	hold := h.svc.holdLease(id)
+	defer hold.end()
+	result, err := h.svc.RecheckMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId()})
 	if err != nil {
 		return toStatus(err)
 	}
-	return h.relayMCPAuthorizationControl(stream.Context(), id, result,
+	return h.relayMCPAuthorizationControl(stream.Context(), id, result, hold,
 		func(ev *mecatlv1.Event) error {
 			return stream.Send(&mecatlv1.RecheckMcpAuthorizationResponse{Event: ev})
 		},
@@ -1780,12 +1783,15 @@ func (h *HarnessServer) CancelMcpAuthorization(stream grpc.BidiStreamingServer[m
 		return err
 	}
 	runCtx := context.WithoutCancel(stream.Context())
-	// The relay appends the status event before the lease goes.
-	result, err := h.svc.CancelMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId(), releaseByCaller: true})
+	// The relay appends the control's status after the control returns: hold the
+	// lease until then, so a release the control asks for waits for the append.
+	hold := h.svc.holdLease(id)
+	defer hold.end()
+	result, err := h.svc.CancelMCPAuthorization(runCtx, id, MCPAuthorizationControl{SessionID: id, AuthorizationID: first.GetAuthorizationId()})
 	if err != nil {
 		return toStatus(err)
 	}
-	return h.relayMCPAuthorizationControl(stream.Context(), id, result,
+	return h.relayMCPAuthorizationControl(stream.Context(), id, result, hold,
 		func(ev *mecatlv1.Event) error {
 			return stream.Send(&mecatlv1.CancelMcpAuthorizationResponse{Event: ev})
 		},
@@ -1813,8 +1819,12 @@ type authorizationControlFrame struct {
 	cancel   *mecatlv1.Cancel
 }
 
+// hold is the lease hold the caller took before the control; the relay ends it
+// once the control's status is appended, and the caller ends it again (a no-op)
+// on every other path.
+//
 //nolint:gocyclo // relays a live continuation while racing control frames and cancellation; inherent.
-func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id session.SessionID, result MCPAuthorizationResult, send func(*mecatlv1.Event) error, recv func() (authorizationControlFrame, error)) error {
+func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id session.SessionID, result MCPAuthorizationResult, hold *leaseHold, send func(*mecatlv1.Event) error, recv func() (authorizationControlFrame, error)) error {
 	logCtx := context.WithoutCancel(ctx)
 	recorder := NewRunEventRecorder(logCtx, h.svc, id)
 	defer recorder.Close()
@@ -1825,11 +1835,10 @@ func (h *HarnessServer) relayMCPAuthorizationControl(ctx context.Context, id ses
 	if result.Run == nil {
 		// No continuation follows, so this event is the control's whole durable
 		// result, and the log may hold it already: record it only if it is missing.
-		// With it appended, nothing is left to settle and the lease can go before
-		// the client reads it.
 		h.svc.recordAuthorizationStatusOnce(logCtx, id, result.Event)
-		var noErr error
-		h.svc.releaseResolvedAuthorization(id, &result, &noErr)
+		// With it appended, a release the control asked for can run before the
+		// client reads it.
+		hold.end()
 		return send(toProto(result.Event))
 	}
 	recorder.Observe(result.Event)

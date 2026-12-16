@@ -36,32 +36,21 @@ func (h *HarnessServer) ApprovePlan(req *mecatlv1.ApprovePlanRequest, stream mec
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 
-	events, err := h.svc.ApprovePlan(withApprovePlanRelay(ctx), session.SessionID(req.GetSessionId()), modeFromProto(req.GetTargetMode()), req.GetNote())
+	events, err := h.svc.ApprovePlan(ctx, session.SessionID(req.GetSessionId()), modeFromProto(req.GetTargetMode()), req.GetNote())
 	if err != nil {
 		return toStatus(err)
 	}
-	// appendEvent uses a cancel-detached ctx so a dead client never stops the
-	// durable log (it must record the post-disconnect tail, including the terminal
-	// EvResult) — the same discipline as the Converse relay.
-	logCtx := context.WithoutCancel(ctx)
-	recorder := NewRunEventRecorder(logCtx, h.svc, session.SessionID(req.GetSessionId()))
-	// The stream's last event is appended before the lease goes: an append is
-	// refused once Config.LeaseReleaseWhenIdle has released it.
-	defer func() {
-		recorder.Close()
-		h.svc.releaseLeaseIfSettled(session.SessionID(req.GetSessionId()))
-	}()
+	// ApprovePlan appends every event to the durable log itself, before sending
+	// it here, so this relay records nothing.
 	var sendErr error
 	for ev := range events {
 		if sendErr != nil {
-			// drain-to-discard: the client is gone. Still append to the durable
-			// log, but skip Persist / the client send.
-			recorder.Observe(ev)
+			// drain-to-discard: the client is gone. Skip Persist / the client send.
 			continue
 		}
 		// autoApprove=false: this path IS the plan-approval resolution — running
 		// the auto-approve observer inside it would recurse.
-		if !h.svc.relayEvent(ctx, session.SessionID(req.GetSessionId()), ev, false, recorder) {
+		if !h.svc.relayEvent(ctx, session.SessionID(req.GetSessionId()), ev, false, nil) {
 			continue // log-only event: consumed by the durable log, not relayed to the client wire
 		}
 		if e := stream.Send(toProto(ev)); e != nil {

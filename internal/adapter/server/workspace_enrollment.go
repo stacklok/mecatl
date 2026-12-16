@@ -20,12 +20,16 @@ type WorkspaceEnrollmentProjection struct {
 }
 
 // ConnectWorkspaceServices begins or observes the one pre-prompt enrollment bundle.
+// It starts no run, so under Config.LeaseReleaseWhenIdle it gives back a lease
+// that it took itself.
 func (s *Service) ConnectWorkspaceServices(ctx context.Context, id session.SessionID) (WorkspaceEnrollmentProjection, error) {
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
+	defer s.releaseControlLeaseLocked(id, took)
 	return s.connectWorkspaceServicesLocked(ctx, id)
 }
 
@@ -246,13 +250,17 @@ func (s *Service) recordObservedWorkspaceEnrollment(ctx context.Context, sess *s
 // replacement, holding runEntryMu continuously across both so no prompt can
 // enter between the cancellation and the replacement begin (a single
 // acquire-then-release pair per call, rather than composing the two public
-// methods, each of which independently acquires and releases the lock).
+// methods, each of which independently acquires and releases the lock). It
+// starts no run, so under Config.LeaseReleaseWhenIdle it gives back a lease that
+// it took itself.
 func (s *Service) RetryWorkspaceEnrollment(ctx context.Context, id session.SessionID, enrollmentID session.WorkspaceEnrollmentID) (WorkspaceEnrollmentProjection, error) {
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
+	defer s.releaseControlLeaseLocked(id, took)
 	if _, err := s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID, enrollmentRetry); err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
@@ -260,12 +268,16 @@ func (s *Service) RetryWorkspaceEnrollment(ctx context.Context, id session.Sessi
 }
 
 // CancelWorkspaceEnrollment cancels one exact bundle and clears its prompt gate.
+// It starts no run, so under Config.LeaseReleaseWhenIdle it gives back a lease
+// that it took itself.
 func (s *Service) CancelWorkspaceEnrollment(ctx context.Context, id session.SessionID, enrollmentID session.WorkspaceEnrollmentID) (WorkspaceEnrollmentProjection, error) {
 	unlock := s.runEntryMu.lock(id)
 	defer unlock()
-	if err := s.acquireLease(ctx, id); err != nil {
+	took, err := s.acquireControlLease(ctx, id)
+	if err != nil {
 		return WorkspaceEnrollmentProjection{}, err
 	}
+	defer s.releaseControlLeaseLocked(id, took)
 	return s.cancelWorkspaceEnrollmentLocked(ctx, id, enrollmentID, enrollmentCancel)
 }
 

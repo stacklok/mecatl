@@ -295,14 +295,21 @@ func (s *Service) finishExactPlanRun(ctx context.Context, id session.SessionID, 
 	s.mu.Unlock()
 	s.completeRelay(ctx, id, run)
 	stop, stopped := st.sess.RecordedStopReason()
+	proceeds := stopped && stop == session.StopPlanApproved
+	// A plan-approved stop holds the lease for its proceed run, from before the
+	// plan run leaves the registry until the proceed run is registered or fails
+	// to start, including while it waits for its executor without the entry lock.
+	var hold *leaseHold
+	if proceeds {
+		hold = s.holdLease(id)
+	}
 	// The old relay has drained. Join native renewal and release its claim before
 	// retiring the operation pin or admitting the reserved continuation. Keep the
 	// entry lock across provider I/O, but never the global registry mutex.
 	s.teardownExecution(st)
 	s.removeRunState(id, st)
-	if !stopped || stop != session.StopPlanApproved {
-		// No proceed run follows: this is the end of the turn. The lease is kept
-		// only for a plan-approved stop, whose continuation releases it.
+	if !proceeds {
+		// No proceed run follows: this is the end of the turn.
 		s.releaseLeaseIfSettledLocked(id)
 		continuation.release(s)
 		entryUnlock()
@@ -313,11 +320,11 @@ func (s *Service) finishExactPlanRun(ctx context.Context, id session.SessionID, 
 	// competing prompt stays behind this exact continuation even after the old
 	// stream has closed, unless the continuation releases the lock to wait for
 	// its executor; Close joins the worker through detachedControlWG.
-	go s.startExactPlanContinuation(id, continuation, entryUnlock)
+	go s.startExactPlanContinuation(id, continuation, entryUnlock, hold)
 	return true
 }
 
-func (s *Service) startExactPlanContinuation(id session.SessionID, continuation *planContinuation, entryUnlock func()) {
+func (s *Service) startExactPlanContinuation(id session.SessionID, continuation *planContinuation, entryUnlock func(), hold *leaseHold) {
 	unlockOnce := sync.OnceFunc(entryUnlock)
 	defer continuation.release(s)
 	defer unlockOnce()
@@ -347,19 +354,19 @@ func (s *Service) startExactPlanContinuation(id session.SessionID, continuation 
 	if err != nil {
 		s.recordPlanContinuationFailure(continuation.ctx, id, continuation)
 		// The run that would have released the lease the plan run kept never
-		// existed. The entry lock is still held unless the continuation gave it
-		// up to wait for its executor; then the release takes it again.
-		if relock {
-			s.releaseLeaseIfSettled(id)
-		} else {
-			s.releaseLeaseIfSettledLocked(id)
-		}
+		// existed. Release it with the entry lock, which the continuation gave up
+		// if it waited for its executor.
+		unlockOnce()
+		hold.end()
+		s.releaseLeaseIfSettled(id)
 		// Admission errors may contain provider or user content. Keep the durable
 		// event correlation-only and diagnose through the bounded error taxonomy.
 		s.cfg.Diagnostics.Log(continuation.ctx, port.LevelWarn, "accepted plan continuation failed to start", "session", string(id), "error_code", classifyError(err).Code)
 		return
 	}
 	unlockOnce()
+	// The proceed run is registered and keeps the lease itself.
+	hold.end()
 	s.relayDetachedControlRun(continuation.ctx, id, proceed)
 }
 

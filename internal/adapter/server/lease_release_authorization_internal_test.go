@@ -67,7 +67,7 @@ func (l *releaseTallyLease) free(t *testing.T, id session.SessionID) bool {
 func leaseReleaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, factory AuthorizationTimerFactory, tweak ...func(*Config)) (lifecycleFixture, *releaseTallyLease, session.SessionID) {
 	t.Helper()
 	lease := newReleaseTallyLease()
-	lifecycleConfigHook = func(cfg *Config) {
+	f := newLifecycleFixture(t, status, attachErr, now, factory, func(cfg *Config) {
 		cfg.SessionLease = lease
 		cfg.LeaseOwner = "idle-owner"
 		cfg.LeaseTTL = time.Hour
@@ -76,9 +76,7 @@ func leaseReleaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatu
 		for _, one := range tweak {
 			one(cfg)
 		}
-	}
-	t.Cleanup(func() { lifecycleConfigHook = nil })
-	f := newLifecycleFixture(t, status, attachErr, now, factory)
+	})
 	t.Cleanup(f.svc.Close)
 	id := session.SessionID("authorization-session")
 	if err := f.svc.acquireLease(t.Context(), id); err != nil {
@@ -92,22 +90,7 @@ func leaseReleaseWhenIdleFixture(t *testing.T, status session.AuthorizationStatu
 func parkedForAuthorization(t *testing.T, status session.AuthorizationStatus, attachErr error, now func() time.Time, factory AuthorizationTimerFactory, tweak ...func(*Config)) (lifecycleFixture, *releaseTallyLease, session.SessionID) {
 	t.Helper()
 	f, lease, id := leaseReleaseWhenIdleFixture(t, status, attachErr, now, factory, tweak...)
-	parkingTool := &lifecycleParkingTool{lifecycleTool: &lifecycleTool{}, authorization: f.pending.Authorization}
-	catalog := tool.NewCatalog()
-	catalog.MustRegister(parkingTool)
-	parkingEngine := agent.NewEngine(agent.Deps{
-		LLM:     mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("parking-call", parkingTool.Spec().Name, json.RawMessage(`{}`)))),
-		Catalog: catalog, Policy: lifecycleAllowPolicy{}, Store: f.store, Model: "mock",
-	})
-	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/repo", Revision: "in-tree-v1"}
-	parkingSession := session.New("parking-session", session.ModeDefault, ref, session.Limits{}, time.Unix(0, 0))
-	parkingEnv := tool.MustEnvironment(ref, memfs.NewWorkspace("/repo"), memledger.New(), nil)
-	parkingRun := parkingEngine.Run(t.Context(), parkingSession, parkingEnv, agent.RunRequest{Text: "park", CanPresentAuthorization: true})
-	for range parkingRun.Events() {
-	}
-	if parkingRun.Outcome() != agent.RunOutcomeAuthorizationPending {
-		t.Fatalf("parking outcome = %q", parkingRun.Outcome())
-	}
+	parkingRun, parkingSession := parkingRunFor(t, f)
 	f.svc.mu.Lock()
 	f.svc.runs[id] = &runState{run: parkingRun, sess: parkingSession, settled: make(chan struct{})}
 	f.svc.mu.Unlock()
@@ -124,6 +107,29 @@ func parkedForAuthorization(t *testing.T, status session.AuthorizationStatus, at
 		t.Fatal("precondition: the parked run should have armed its authorization expiry")
 	}
 	return f, lease, id
+}
+
+// parkingRunFor runs a turn that parks on the fixture's authorization and
+// returns the finished run, the way its relay holds it just before FinishRun.
+func parkingRunFor(t *testing.T, f lifecycleFixture) (*agent.Run, *session.Session) {
+	t.Helper()
+	parkingTool := &lifecycleParkingTool{lifecycleTool: &lifecycleTool{}, authorization: f.pending.Authorization}
+	catalog := tool.NewCatalog()
+	catalog.MustRegister(parkingTool)
+	parkingEngine := agent.NewEngine(agent.Deps{
+		LLM:     mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("parking-call", parkingTool.Spec().Name, json.RawMessage(`{}`)))),
+		Catalog: catalog, Policy: lifecycleAllowPolicy{}, Store: f.store, Model: "mock",
+	})
+	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/repo", Revision: "in-tree-v1"}
+	parkingSession := session.New("parking-session", session.ModeDefault, ref, session.Limits{}, time.Unix(0, 0))
+	parkingEnv := tool.MustEnvironment(ref, memfs.NewWorkspace("/repo"), memledger.New(), nil)
+	parkingRun := parkingEngine.Run(t.Context(), parkingSession, parkingEnv, agent.RunRequest{Text: "park", CanPresentAuthorization: true})
+	for range parkingRun.Events() {
+	}
+	if parkingRun.Outcome() != agent.RunOutcomeAuthorizationPending {
+		t.Fatalf("parking outcome = %q", parkingRun.Outcome())
+	}
+	return parkingRun, parkingSession
 }
 
 func authorizationExpiryArmed(svc *Service, id session.SessionID) bool {
