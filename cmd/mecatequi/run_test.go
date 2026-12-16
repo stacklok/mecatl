@@ -285,7 +285,7 @@ func (p scriptedPlacementProvider) Reattach(_ context.Context, req server.Placem
 
 // scriptedService builds a real server.Service over a SCRIPTED mockllm provider — the
 // adversarial-test seam (app.Build's canned mock cannot be scripted). It mirrors the
-// construction in internal/adapter/server/budget_test.go. extraTools are registered
+// construction in session/server/budget_test.go. extraTools are registered
 // into the catalog (e.g. a real Write tool); workspaces, when non-nil, overrides the
 // default memfs factory (e.g. an osfs factory for a real-FS diff test).
 func scriptedService(t *testing.T, extraTools []tool.Tool, workspaces func(string) tool.Workspace, turns ...mockllm.Turn) *server.Service {

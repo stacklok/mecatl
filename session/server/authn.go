@@ -529,7 +529,7 @@ func (a *Authenticator) identify(ctx context.Context, bearer string, present boo
 //     presenting mecatl:internal as its issuer, or the system grant, is
 //     byte-identical to a syscaller-stamped harness goroutine at every consumer
 //     — including the isolation track (#368), which will read it to decide.
-//     Only internal/syscaller mints those, and it never goes through this edge.
+//     Only session/syscaller mints those, and it never goes through this edge.
 func admissiblePrincipal(p *session.Principal) bool {
 	switch {
 	case p == nil, p.Issuer == "", p.Subject == "":

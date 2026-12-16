@@ -16,7 +16,7 @@ import (
 // ACTIVE" fact naming the plan slot + the resolved model (logSlotConfigFacts).
 //
 // COVERAGE NOTE: the authoritative end-to-end for the plan↔execute FLIP is the OFFLINE
-// twin TestModeFlipEndToEndModelObserved (internal/adapter/server), which uses the
+// twin TestModeFlipEndToEndModelObserved (session/server), which uses the
 // mockllm request observer to assert the provider saw the session model on turn 1 and
 // the plan model on turn 2 across a real SetMode. The live harness driver currently
 // exposes no SetMode primitive (RunOpts carries no Mode field and the driver issues no

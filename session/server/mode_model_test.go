@@ -748,7 +748,7 @@ func TestModeRebuildCrossSessionConcurrentNoRace(t *testing.T) {
 }
 
 // TestEngineAndWorkspaceForResolutionMatrix is the explicit decision-table test for
-// Service.engineAndEnvironmentFor (internal/adapter/server/service.go). It names and
+// Service.engineAndEnvironmentFor (session/server/service.go). It names and
 // pins every resolution branch so a regression changes an assertion rather than
 // silently disappearing into incidental coverage.
 //

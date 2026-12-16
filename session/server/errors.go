@@ -178,7 +178,7 @@ var (
 	// (distinct from ErrNoActiveRun's "known session, no live run" — here the
 	// session may well be live, just not awaiting a plan ask).
 	ErrNotAwaitingPlan = errors.New("server: session is not awaiting a plan approval")
-	// Schedule-surface sentinels (internal/adapter/server/schedule.go). Defined
+	// Schedule-surface sentinels (session/server/schedule.go). Defined
 	// here so toStatus/writeServiceError map them in the one error-classification
 	// chokepoint alongside the team/session sentinels.
 	// ErrNoScheduleStore signals that no ScheduleStore is available — the

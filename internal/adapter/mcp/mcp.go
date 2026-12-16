@@ -49,7 +49,7 @@ import (
 
 // ErrUnknownServer is returned (wrapped) by the Provider routing methods when a
 // caller names a server that is not connected. It is the value defined in the leaf
-// package internal/mcpapi, so errors.Is matches either name.
+// package session/mcpapi, so errors.Is matches either name.
 var ErrUnknownServer = mcpapi.ErrUnknownServer
 
 // defaultConnectTimeout bounds the initialize handshake and initial tool

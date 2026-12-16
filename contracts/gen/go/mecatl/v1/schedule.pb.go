@@ -10,7 +10,7 @@
 // for the scheduler lifecycle), and the same `buf.validate.field` annotation
 // posture (authored for documentation + future runtime enforcement; v1 enforces
 // the required-field checks in the Go server adapter, see
-// internal/adapter/server).
+// session/server).
 //
 // The value objects mirror engine/port/schedule.go (ScheduleSpec /
 // ScheduleState / Schedule / ScheduleFire / TriggerSpec /

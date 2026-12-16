@@ -21,7 +21,7 @@ import (
 // blockingFireProvider streams nothing until its ctx is cancelled, then ends the
 // stream with StopCancelled — so a fire run on it stays live (StateRunning) until
 // something cancels it (here Service.Close's run.Cancel). It mirrors the
-// blockingProvider seam in internal/adapter/server/lease_test.go but lives in the
+// blockingProvider seam in session/server/lease_test.go but lives in the
 // app package so the fire-cancel test can drive makeFireFunc without crossing the
 // package boundary.
 type blockingFireProvider struct{}

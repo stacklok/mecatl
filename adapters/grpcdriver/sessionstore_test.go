@@ -24,7 +24,7 @@ import (
 
 // startBufconnServer stands up an in-memory gRPC server (services registered
 // by register) and returns its listener. No real sockets: the fixture mirrors
-// internal/adapter/server's bufconn tests, tearing itself down via t.Cleanup
+// session/server's bufconn tests, tearing itself down via t.Cleanup
 // (gs.Stop + lis.Close). It mounts the server with the protocol's REQUIRED
 // minimum snapshot capacity (grpc.MaxRecvMsgSize(MaxSnapshotBytes)) — the
 // same posture a conforming driver must take (see server.go) — so the

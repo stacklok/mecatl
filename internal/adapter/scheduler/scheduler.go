@@ -11,8 +11,8 @@
 //     `port.ScheduleStore.RecordFire`.
 //
 // It is STORAGE-AGNOSTIC: like the run-entry lease renewer on
-// `internal/adapter/server.Service`, the loop NEVER imports `engine/agent` or
-// `internal/adapter/server`. The FireFunc seam is how composition injects the
+// `session/server.Service`, the loop NEVER imports `engine/agent` or
+// `session/server`. The FireFunc seam is how composition injects the
 // run-entry funnel (Service.CreateSessionWithProfile + Service.StartRunContent
 // with subagent-grade RunRequest). A unit test supplies a stub
 // FireFunc that records fires.
@@ -208,7 +208,7 @@ type Config struct {
 	// leader-lease/isPriorFireLive seam it already has), but the SETTLE
 	// (session-load + cancel + RecordFire) needs Service methods the scheduler
 	// package must not import (the layering rule: the scheduler is
-	// storage-agnostic and must NOT import internal/adapter/server). So the
+	// storage-agnostic and must NOT import session/server). So the
 	// reconcile callback is composition-injected, mirroring Fire/
 	// DeliverFireResult/DeliverFireStarted.
 	//
@@ -1953,7 +1953,7 @@ func (s *Scheduler) misfireGraceWindow() time.Duration {
 // recommended default for infra schedules, avoiding the 1–3am DST danger zone).
 // An invalid name is logged once (INFO) and the schedule fires in UTC.
 //
-// The create-seam (internal/adapter/server) computes the first NextFireAt for a
+// The create-seam (session/server) computes the first NextFireAt for a
 // cron schedule via the SAME loader, cronparse.LoadLocation (DRY — one tz
 // loader, not a mirror).
 func scheduleLocation(tz string) *time.Location {

@@ -9800,7 +9800,7 @@ func (s *Service) acquireScopedLease(id session.SessionID, acquire func() error)
 // refused even when no successor ever actually took the lease over).
 //
 // SettleIfStale is different: its caller is authorized as the system
-// stale-reconciler (staleReconcileAuthorized, internal/adapter/server/
+// stale-reconciler (staleReconcileAuthorized, session/server/
 // stale_maintenance.go), reachable only from the composition-level sweep
 // goroutine (internal/app/session_reconcile.go) — never from a gRPC/HTTP
 // request, since admissiblePrincipal (authn.go) rejects any externally

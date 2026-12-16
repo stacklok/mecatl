@@ -13,14 +13,14 @@ import (
 // root-module type, and its table are in internal/serverintegration (#3195);
 // server.ValidateClassifiedNames validates each entry there.
 
-// systemAccessTable classifies each internal/syscaller.Root's explicit
+// systemAccessTable classifies each session/syscaller.Root's explicit
 // shared-infrastructure scope: the NARROW operation set
 // that root's system principal may perform. A system principal is NEVER a
 // universal ownership bypass — every other caller-owned boundary (GetSession,
 // GetSchedule, …) denies it exactly like any other non-matching identity
 // (TestCallerSeparation_Scenario4_SystemPrincipalIsNotUniversalBypass).
 //
-// Adding a new internal/syscaller.Root requires an entry here or
+// Adding a new session/syscaller.Root requires an entry here or
 // TestInvariant_owned_access_is_classified fails, naming the root.
 var systemAccessTable = map[syscaller.Root]ClassificationEntry{
 	syscaller.RootChildGC: {
@@ -53,7 +53,7 @@ var systemAccessTable = map[syscaller.Root]ClassificationEntry{
 	},
 }
 
-// ClassifySystemBoundaries walks every registered internal/syscaller.Root
+// ClassifySystemBoundaries walks every registered session/syscaller.Root
 // (the explicit shared-infrastructure system-principal scopes).
 func ClassifySystemBoundaries() []error {
 	table := make(map[string]ClassificationEntry, len(systemAccessTable))

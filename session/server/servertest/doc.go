@@ -1,4 +1,4 @@
-// Package servertest holds test fixtures for internal/adapter/server, like
+// Package servertest holds test fixtures for session/server, like
 // net/http/httptest does for net/http: a placement provider and a service
 // constructor that bind sessions to an in-memory workspace, the in-memory gRPC
 // dial helpers, and a contract-level fake of the MCP broker. The brokerfake

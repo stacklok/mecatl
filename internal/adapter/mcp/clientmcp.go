@@ -35,7 +35,7 @@ const ClientConnectTimeout = 10 * time.Second
 // re-classifying the entry themselves — the classification happens here, once.
 var ErrClientServerRejected = errors.New("mcp: client MCP server rejected")
 
-// ClientServer is defined in the leaf package internal/mcpapi so the session server can
+// ClientServer is defined in the leaf package session/mcpapi so the session server can
 // name it without importing this adapter. The alias names the identical type; see there
 // for the shared-classifier rationale.
 type ClientServer = mcpapi.ClientServer

@@ -11,7 +11,7 @@ import (
 // the test when there is none; it never skips, because a skipped guard on the wire
 // contract would pass vacuously.
 //
-// A copy of the server tests' helper (internal/adapter/server/helpers_repo_root_test.go).
+// A copy of the server tests' helper (session/server/helpers_repo_root_test.go).
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	start, err := os.Getwd()

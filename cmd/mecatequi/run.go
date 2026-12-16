@@ -135,7 +135,7 @@ type runOutcome struct {
 // It creates a session, starts the run, and ranges run.Events() ONCE — writing the
 // human-readable render of each event to w AND capturing the event for the durable
 // log. We capture from the channel rather than wiring Config.EventLog DELIBERATELY:
-// EventLog.Append is RELAY-ONLY (it fires in internal/adapter/server's grpc.go/http.go
+// EventLog.Append is RELAY-ONLY (it fires in session/server's grpc.go/http.go
 // relays), and the embedded in-process drive has NO relay — so wiring Config.EventLog
 // would produce an EMPTY log. mecatequi IS the relay here. The events from
 // run.Events() are already redacted (the stream is the redaction boundary), so we

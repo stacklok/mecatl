@@ -162,7 +162,7 @@ func TestDefaultLiveOnlyModelSelfCorrectsAtUse(t *testing.T) {
 		t.Fatalf("session-engine factory called %d times for a default session, want 0 (resolve-at-use needs no rehydration)", *factoryCalls)
 	}
 	// The DIRECT shared-engine Engine.ContextWindow() self-correction is asserted in
-	// internal/adapter/server/resolved_model_test.go (registry-reachable) and at the
+	// session/server/resolved_model_test.go (registry-reachable) and at the
 	// engine level in engine/agent (the resolve-at-use non-freeze guard).
 }
 

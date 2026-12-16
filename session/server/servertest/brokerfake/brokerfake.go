@@ -1,7 +1,7 @@
 // Package brokerfake is a contract fake of the MCP broker runtime
 // (internal/adapter/mcpbroker.Runtime) for the session server's tests: a static
 // catalogue with no connector, storage, authorization or enrollment backend,
-// behind the lifecycle rules of the internal/mcpbroker contract that the
+// behind the lifecycle rules of the session/mcpbroker contract that the
 // server relies on.
 //
 // It imports neither the server nor the broker adapter, so the server's

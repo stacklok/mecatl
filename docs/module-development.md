@@ -25,7 +25,7 @@ through [module publication](module-publication.md). Unreleased revisions can
 use sibling APIs that are not available at their declared published versions.
 
 `task test:server-consumer` shows that skew for the session server. It builds
-`internal/adapter/server` and its closure in a throwaway module that selects
+`session/server` and its closure in a throwaway module that selects
 `engine` and `agentdef` from the module proxy, never from the checkout, and
 replaces only sibling modules whose pinned version has no tag yet. It fails when
 the server uses an API that is not in the published version of `engine`, or of

@@ -1179,7 +1179,7 @@ type Config struct {
 	// MaxAllowedMode is the server ceiling: the most-permissive mode a session on
 	// this server is allowed to enter. SetMode rejects a mode above this ceiling.
 	// It is set by foldPermissionMode from the permission-mode token. Empty means
-	// no ceiling (all modes reachable). See internal/adapter/server/service.go SetMode.
+	// no ceiling (all modes reachable). See session/server/service.go SetMode.
 	MaxAllowedMode session.PermissionMode
 	// permissionModeName is the token the operator chose, for messages. Set by
 	// foldPermissionMode; empty when only the deprecated surface was used.

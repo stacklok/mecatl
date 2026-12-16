@@ -9,7 +9,7 @@
 // wired app.Config.OwnershipEnforced at all (fixed in cmd/mecak8s/flags.go), and
 // CreateSchedule's collision guard leaked cross-tenant existence via a
 // distinguishing error before the schedule store key was owner-namespaced (fixed
-// in internal/adapter/server/schedule_manager.go). Both fixes are exercised here.
+// in session/server/schedule_manager.go). Both fixes are exercised here.
 //
 // Session-level isolation (list scoping, foreign-prompt refusal, actor-vs-owner
 // on the still-allowed path) is pinned by the FLIPPED Story 3/4 specs in
