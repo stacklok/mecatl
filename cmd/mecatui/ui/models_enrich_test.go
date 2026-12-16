@@ -404,7 +404,7 @@ func TestCarryoverHandoffFailure(t *testing.T) {
 	// carryover create). Prime the picker so the cursor is on gpt-5-mini.
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
 	m.modelCatalog.models = sampleModels().models
-	mm, _, handled := m.chooseModel(sel, "")
+	mm, _, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "")
 	m = mm.(Model)
 	if !handled {
 		t.Fatal("chooseModel should be handled for a same-provider candidate")

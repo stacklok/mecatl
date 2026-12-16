@@ -142,7 +142,7 @@ func TestModelsPickOnSameProviderSwitchesInPlace(t *testing.T) {
 	m.conv.addUser("kept turn")
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
-	mm, cmd, handled := m.chooseModel(sel, "GPT-5 mini")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "GPT-5 mini")
 	m = mm.(Model)
 	if !handled || m.phase != phaseConnecting || m.pendingModelSwitchNote != "" {
 		t.Fatalf("state = handled:%v phase:%v note:%q, want an in-flight in-place switch with no fork note", handled, m.phase, m.pendingModelSwitchNote)
@@ -172,7 +172,7 @@ func TestModelsPickOnOtherProviderStillForks(t *testing.T) {
 	loader.conv = conv
 	m.caps = inPlaceCaps()
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
 	m = mm.(Model)
 	m = feedModelSwitchBusiness(t, m, cmd)
 
@@ -192,7 +192,7 @@ func TestModelsPickForksOnServerWithoutTheFeature(t *testing.T) {
 	m, conv := newModelSwitchHandoff(t, loader)
 	loader.conv = conv
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = mm.(Model)
 	m = feedModelSwitchBusiness(t, m, cmd)
 
@@ -259,7 +259,7 @@ func TestInPlaceRefusalForAgentBoundSessionForks(t *testing.T) {
 		conv := m.deps.Session.(*fakeConv)
 		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
 
-		mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 		m = feedCmd(t, mm.(Model), cmd)
 
 		conv.mu.Lock()
@@ -323,7 +323,7 @@ func TestStaleResolvedModelRefetchIsDroppedAfterAnInPlaceSwitch(t *testing.T) {
 		t.Fatalf("precondition: the refetch replied %+v, want a ResolvedModelMsg for gpt-5", stale)
 	}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedCmd(t, mm.(Model), cmd)
 	if m.resolvedSessionModel.ModelID != "gpt-5-mini" {
 		t.Fatalf("precondition: the switch left model %q, want gpt-5-mini", m.resolvedSessionModel.ModelID)
@@ -351,7 +351,7 @@ func TestModelsPickKeepsTheSessionsEffortInTheSavedSelection(t *testing.T) {
 	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high", RequestedReasoningEffort: "high"}
 	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high", RequestedReasoningEffort: "high", ContextWindow: 128000}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedCmd(t, mm.(Model), cmd)
 
 	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}

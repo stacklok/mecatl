@@ -43,26 +43,27 @@ const (
 // While open, requestToken belongs to this surface: it accepts only its own list
 // response so results from earlier picker instances cannot reach the root reducer.
 type modelsState struct {
-	view             modelsView
-	requestToken     uint64
-	catalog          modelCatalog
-	resolved         client.ResolvedModel
-	provenance       string
-	loading          bool
-	err              error
-	filtered         []client.ModelInfo
-	includeDefault   bool
-	filter           textinput.Model
-	list             *bounded.List
-	desiredEffort    string                     // staged wire effort for model rows ("", "auto", "low".."max")
-	effortTouched    bool                       // true once the operator explicitly changed effort on a model row
-	defaultRowEffort string                     // staged wire effort on "Server default" (starts "" = full reset)
-	rowBudget        int                        // view cache, refreshed from Render geometry
-	hitItems         map[HitID]string           // view cache: collision-safe model ID, replaced by every Render frame
-	hitEfforts       map[HitID]modelsEffortHit  // view cache: clickable effort tier pills, replaced by every Render frame
-	hitControls      map[HitID]modelsControlHit // view cache: footer action buttons
-	deps             surfaceDeps
-	intent           surfaceIntent
+	view              modelsView
+	requestToken      uint64
+	catalog           modelCatalog
+	resolved          client.ResolvedModel
+	provenance        string
+	loading           bool
+	err               error
+	filtered          []client.ModelInfo
+	includeDefault    bool
+	filter            textinput.Model
+	list              *bounded.List
+	desiredEffort     string                     // staged wire effort for model rows ("", "auto", "low".."max")
+	effortTouched     bool                       // true once the operator explicitly changed effort on a model row
+	defaultRowEffort  string                     // staged wire effort on "Server default" (starts "" = full reset)
+	defaultRowTouched bool                       // true once the operator explicitly changed effort on "Server default"
+	rowBudget         int                        // view cache, refreshed from Render geometry
+	hitItems          map[HitID]string           // view cache: collision-safe model ID, replaced by every Render frame
+	hitEfforts        map[HitID]modelsEffortHit  // view cache: clickable effort tier pills, replaced by every Render frame
+	hitControls       map[HitID]modelsControlHit // view cache: footer action buttons
+	deps              surfaceDeps
+	intent            surfaceIntent
 }
 
 type modelsCatalogIntent struct{ msg client.ModelsMsg }
@@ -70,9 +71,8 @@ type modelsCatalogIntent struct{ msg client.ModelsMsg }
 func (modelsCatalogIntent) isSurfaceIntent() {}
 
 type modelsSelectIntent struct {
-	change          client.ModelChange
-	label           string
-	nonConfigurable bool
+	change client.ModelChange
+	label  string
 }
 
 func (modelsSelectIntent) isSurfaceIntent() {}
@@ -106,14 +106,13 @@ type modelsEffortPill struct {
 }
 
 type modelsEffortPanel struct {
-	visible      bool
-	configurable bool
-	tiers        []string
-	activeTier   string
-	activeWire   string
-	caption      string
-	warning      bool
-	steppedDown  bool
+	visible     bool
+	tiers       []string
+	activeTier  string
+	activeWire  string
+	caption     string
+	warning     bool
+	steppedDown bool
 }
 
 func (s *modelsState) rowCount() int {
@@ -157,10 +156,9 @@ const serverDefaultEffortCaption = "clears model and effort overrides (inherits 
 
 func fullEffortPanel() modelsEffortPanel {
 	return modelsEffortPanel{
-		visible:      true,
-		configurable: true,
-		tiers:        effortTiers,
-		activeTier:   effortDefault,
+		visible:    true,
+		tiers:      effortTiers,
+		activeTier: effortDefault,
 	}
 }
 
@@ -179,19 +177,25 @@ func (s *modelsState) defaultRowEffortPanel() modelsEffortPanel {
 		caption = "server default model · explicit effort override"
 	}
 	return modelsEffortPanel{
-		visible:      true,
-		configurable: true,
-		tiers:        effortTiers,
-		activeTier:   effortLabel(wire),
-		activeWire:   wire,
-		caption:      caption,
+		visible:    true,
+		tiers:      effortTiers,
+		activeTier: effortLabel(wire),
+		activeWire: wire,
+		caption:    caption,
 	}
 }
 
 func (s *modelsState) modelEffortCaption(chosen client.ModelInfo, choices effortChoices, effective string, steppedDown bool) (string, bool) {
 	switch {
 	case steppedDown:
-		return "current " + terminaltext.SanitizeSingleLine(s.desiredEffort) + " unsupported here — will use " + effortLabel(effective), true
+		if choices.note == effortNoLevels {
+			return effortNoLevels + "; requests use the provider default", true
+		}
+		sent := "the provider default"
+		if effective != "" && effective != effortAuto {
+			sent = effortLabel(effective)
+		}
+		return "This model doesn't accept " + terminaltext.SanitizeSingleLine(s.desiredEffort) + "; requests use " + sent, true
 	case choices.note != "":
 		return choices.note, choices.warning
 	case effective == "":
@@ -221,29 +225,22 @@ func (s *modelsState) effortPanel() modelsEffortPanel {
 		return modelsEffortPanel{}
 	}
 	choices := effortChoicesForModel(s.deps.caps, chosen, true, "", "")
-	if s.deps.caps.ModelEffortLevels && chosen.EffortLevelsKnown && len(choices.tiers) == 2 {
-		if s.desiredEffort != "" {
-			return modelsEffortPanel{visible: true, caption: "this model has no effort levels — override will be cleared", warning: true}
-		}
-		return modelsEffortPanel{visible: true, caption: "this model has no effort levels"}
-	}
 	effective, steppedDown := stepDownEffortForTiers(choices.tiers, s.desiredEffort)
 	caption, warning := s.modelEffortCaption(chosen, choices, effective, steppedDown)
 	return modelsEffortPanel{
-		visible:      true,
-		configurable: true,
-		tiers:        choices.tiers,
-		activeTier:   effortLabel(effective),
-		activeWire:   effective,
-		caption:      caption,
-		warning:      warning,
-		steppedDown:  steppedDown,
+		visible:     true,
+		tiers:       choices.tiers,
+		activeTier:  effortLabel(effective),
+		activeWire:  effective,
+		caption:     caption,
+		warning:     warning,
+		steppedDown: steppedDown,
 	}
 }
 
 func (s *modelsState) cycleEffort(delta int) {
 	panel := s.effortPanel()
-	if !panel.visible || !panel.configurable || len(panel.tiers) == 0 {
+	if !panel.visible || len(panel.tiers) == 0 {
 		return
 	}
 	idx := slices.Index(panel.tiers, panel.activeTier)
@@ -255,12 +252,13 @@ func (s *modelsState) cycleEffort(delta int) {
 
 func (s *modelsState) setEffortTier(tier string) {
 	panel := s.effortPanel()
-	if !panel.visible || !panel.configurable || !slices.Contains(panel.tiers, tier) {
+	if !panel.visible || !slices.Contains(panel.tiers, tier) {
 		return
 	}
 	wire := effortWireValue(tier)
 	if s.isDefaultChosen() {
 		s.defaultRowEffort = wire
+		s.defaultRowTouched = true
 	} else {
 		s.desiredEffort = wire
 		s.effortTouched = true
@@ -281,13 +279,12 @@ func (s *modelsState) selectModel() bool {
 	}
 	chosen, _ := s.chosen()
 	change := client.ModelChange{ProviderID: chosen.ProviderID, ModelID: chosen.ID}
-	if !panel.configurable || s.effortTouched || panel.steppedDown {
+	if s.effortTouched {
 		change.ReasoningEffort = new(panel.activeWire)
 	}
 	s.intent = modelsSelectIntent{
-		change:          change,
-		label:           modelLabel(chosen),
-		nonConfigurable: !panel.configurable,
+		change: change,
+		label:  modelLabel(chosen),
 	}
 	return true
 }
@@ -343,6 +340,9 @@ func (s *modelsState) modalMaxOuterWidth() int {
 			width = max(width, ansi.StringWidth(fullEffortLines[0]))
 		}
 		width = max(width, ansi.StringWidth(serverDefaultEffortCaption))
+		if s.deps.caps.ModelEffortLevels && s.desiredEffort != "" {
+			width = max(width, ansi.StringWidth(effortNoLevels+"; requests use the provider default"))
+		}
 		if s.deps.caps.ModelEffortLevels && slices.ContainsFunc(s.catalog.models, func(mi client.ModelInfo) bool { return !mi.EffortLevelsKnown }) {
 			width = max(width, ansi.StringWidth(effortUnknownLevels))
 		}
@@ -459,6 +459,16 @@ func (s *modelsState) renderRows(width, height int, prefix, suffix []string, con
 
 func (s *modelsState) setGlobalDefaultIntent() {
 	if s.isDefaultChosen() {
+		if s.defaultRowTouched && s.defaultRowEffort != "" {
+			sel := client.ModelSelection{ReasoningEffort: s.defaultRowEffort}
+			if s.catalog.globalDefault != sel {
+				s.intent = modelsGlobalDefaultIntent{
+					selection: sel,
+					label:     formatLabelWithEffort(serverDefaultLabel, s.defaultRowEffort),
+				}
+				return
+			}
+		}
 		s.intent = modelsGlobalDefaultIntent{}
 		return
 	}
@@ -467,8 +477,8 @@ func (s *modelsState) setGlobalDefaultIntent() {
 		return
 	}
 	effort := ""
-	if panel := s.effortPanel(); panel.configurable {
-		effort = panel.activeWire
+	if s.effortTouched {
+		effort = s.effortPanel().activeWire
 	}
 	sel := client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID, ReasoningEffort: effort}
 	if !s.catalog.globalDefault.IsZero() && s.catalog.globalDefault.Matches(chosen) &&
@@ -670,6 +680,9 @@ func modelsBoundedItems(catalog modelCatalog, models []client.ModelInfo, include
 		if catalog.active.ProviderID == "" && catalog.active.ModelID == "" {
 			cells[0] = "●"
 		}
+		if !catalog.globalDefault.IsZero() && catalog.globalDefault.ProviderID == "" && catalog.globalDefault.ModelID == "" {
+			cells[1] = "★"
+		}
 		items = append(items, bounded.ListItem{
 			ID:          serverDefaultRowID,
 			Text:        serverDefaultRowText,
@@ -690,9 +703,6 @@ func (s *modelsState) renderEffortControls(panel modelsEffortPanel, width int) (
 	th := s.deps.theme
 	const prefixText = "Effort: "
 	prefix := th.Style("muted").Render(prefixText)
-	if !panel.configurable {
-		return []string{prefix + th.Style("muted").Render("none (not configurable for this model)")}, nil
-	}
 	lines := []string{prefix}
 	x := ansi.StringWidth(prefixText)
 	pills := make([]modelsEffortPill, 0, len(panel.tiers))

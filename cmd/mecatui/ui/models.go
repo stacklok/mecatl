@@ -69,22 +69,6 @@ func selectionFromModelChange(change client.ModelChange) client.ModelSelection {
 	return sel
 }
 
-// chooseModel applies a surface selection through the existing restart or
-// in-place switch path. A selection with empty ProviderID and ModelID resets
-// the active session and workspace override back to the server default (and
-// clears any effort override when ReasoningEffort is empty, or applies an
-// explicit effort override on the server-default model).
-func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, tea.Cmd, bool) {
-	if sel.ProviderID == "" && sel.ModelID == "" {
-		return m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new(sel.ReasoningEffort)}, label, false)
-	}
-	change := client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}
-	if sel.ReasoningEffort != "" {
-		change.ReasoningEffort = new(sel.ReasoningEffort)
-	}
-	return m.chooseModelChange(change, label, false)
-}
-
 // chooseModelChange applies a combined (model, reasoning effort) ModelChange
 // atomically in one RPC (SetModel in place, carryover ForkSession, or fresh
 // CreateSession). It follows client.ModelChange's contract: ResetModel resets
@@ -93,9 +77,7 @@ func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, 
 // ReasoningEffort. change.ReasoningEffort is a tri-state: nil preserves the
 // session's authoritative effort override, &"" clears the effort override back
 // to server/alias default, and a non-empty pointer sets that concrete tier.
-// nonConfigurable suppresses the "(default effort)" label suffix when clearing
-// effort because the target model accepts no configurable effort tiers.
-func (m Model) chooseModelChange(change client.ModelChange, label string, nonConfigurable bool) (tea.Model, tea.Cmd, bool) {
+func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.Model, tea.Cmd, bool) {
 	if change.ResetModel {
 		effort := ""
 		if change.ReasoningEffort != nil {
@@ -117,7 +99,7 @@ func (m Model) chooseModelChange(change client.ModelChange, label string, nonCon
 	if change.ReasoningEffort != nil {
 		if *change.ReasoningEffort != "" {
 			displayLabel = formatLabelWithEffort(label, *change.ReasoningEffort)
-		} else if !nonConfigurable {
+		} else {
 			displayLabel += " (default effort)"
 		}
 	}

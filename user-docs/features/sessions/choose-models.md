@@ -26,19 +26,21 @@ For the rest of the terminal workflow, see [Use mecatui](/mecatui/index.md).
 
 When the connected server advertises model selection, type `/models` in
 `mecatui`. As you highlight a model, `/models` shows its supported
-reasoning-effort tiers (or indicates when the model has no configurable effort
-tiers) and applies the selected model and effort together in one switch. If your
-current effort exceeds what the highlighted model accepts, `/models` previews
-and applies the highest supported tier below it; switching to a model with no
-configurable effort tiers clears any saved effort override.
+reasoning-effort tiers (or notes when the model has no effort levels, matching
+`/effort`) and applies the selected model and effort together in one switch. If
+you switch models without changing the effort tier, your requested effort
+override is preserved and the server steps it down (or uses the provider default
+on models with no effort levels) per request; `/models` previews the tier that
+requests will use.
 
 Choose **Server default** with **default** effort to clear both model and effort
 overrides back to the server's configured default (including any
 `models.default` alias effort), or pick a specific effort tier on **Server
 default** to override effort without pinning a model. Press **Ctrl+G** on a
-model row to save that model and effort as the global default for new
-workspaces, or press **Ctrl+G** on **Server default** (or on the matching
-starred row) to clear the global default.
+model row to save that model as the global default for new workspaces (including
+the staged effort only when you explicitly changed it), or press **Ctrl+G** on
+**Server default** to clear the global default (or save an effort-only global
+default when you explicitly staged one).
 
 When the model belongs to the session's own provider and the server advertises
 `session_model_switch`, the server changes the model of the same session

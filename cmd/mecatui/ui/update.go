@@ -2654,7 +2654,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		mm, cmd, stopSurfaceDispatch := m.applyModelsCatalog(intent.msg)
 		return mm, cmd, true, stopSurfaceDispatch
 	case modelsSelectIntent:
-		mm, cmd, _ := m.chooseModelChange(intent.change, intent.label, intent.nonConfigurable)
+		mm, cmd, _ := m.chooseModelChange(intent.change, intent.label)
 		return mm, cmd, true, false
 	case modelsGlobalDefaultIntent:
 		mm, cmd := m.setGlobalDefault(intent.selection, intent.label)

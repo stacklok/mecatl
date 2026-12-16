@@ -100,20 +100,24 @@ func TestModelsEffortSupportedTiersAndNonConfigurableIndicator(t *testing.T) {
 		t.Fatalf("explicit GPT-5 row on a Server default session must not claim inherited alias tier:\n%s", out)
 	}
 
-	// Row 3: text-embed (known no configurable effort tiers).
+	// Row 3: text-embed (known no effort levels — agrees with /effort: [default, auto] + effortNoLevels).
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	out = stripANSIstr(m.View().Content)
-	if !strings.Contains(out, "Effort: none (not configurable for this model)") {
-		t.Fatalf("non-configurable model missing indicator:\n%s", out)
+	if !strings.Contains(out, "Effort: [default] auto") || strings.Contains(out, "auto low") {
+		t.Fatalf("no-levels model should offer only [default, auto]:\n%s", out)
 	}
-	if !strings.Contains(out, "this model has no effort levels") {
-		t.Fatalf("non-configurable model missing caption:\n%s", out)
+	if !strings.Contains(out, effortNoLevels) {
+		t.Fatalf("no-levels model missing effortNoLevels caption:\n%s", out)
 	}
-	// Cycling effort on a non-configurable model is a clean no-op.
+	// Cycling effort on a no-levels model toggles only between default and auto.
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := modelsSurface(t, m).effortPanel(); got.configurable || got.activeWire != "" {
-		t.Fatalf("tab mutated non-configurable model panel: %+v", got)
+	if got := modelsSurface(t, m).effortPanel(); got.activeTier != effortAuto {
+		t.Fatalf("tab on no-levels model = %+v, want auto", got)
+	}
+	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := modelsSurface(t, m).effortPanel(); got.activeTier != effortDefault {
+		t.Fatalf("second tab on no-levels model = %+v, want default", got)
 	}
 
 	// Row 5: Unknown Effort (EffortLevelsKnown == false).
@@ -431,8 +435,7 @@ func TestModelsEffortAgentBoundFallbackAndFailureRollback(t *testing.T) {
 		conv.caps = effortLevelsCaps()
 		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "source"`)
 
-		high := "high"
-		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: &high}, "GPT-5 mini", false)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("high")}, "GPT-5 mini")
 		m = mm.(Model)
 		batch := runCmd(cmd).(tea.BatchMsg)
 		mm, fallbackCmd := m.Update(runCmd(batch[0]))
@@ -459,7 +462,7 @@ func TestModelsEffortAgentBoundFallbackAndFailureRollback(t *testing.T) {
 		conv.caps = effortLevelsCaps()
 		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "source"`)
 
-		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("")}, "GPT-5 mini", false)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("")}, "GPT-5 mini")
 		m = mm.(Model)
 		batch := runCmd(cmd).(tea.BatchMsg)
 		mm, fallbackCmd := m.Update(runCmd(batch[0]))
@@ -481,7 +484,7 @@ func TestModelsEffortAgentBoundFallbackAndFailureRollback(t *testing.T) {
 		conv := m.deps.Session.(*fakeConv)
 		conv.setModelErr = errors.New("backend unavailable")
 
-		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("high")}, "GPT-5 mini", false)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("high")}, "GPT-5 mini")
 		m = feedCmd(t, mm.(Model), cmd)
 		if len(conv.setModelCalls) != 1 || conv.carryoverCalls() != 0 || store.saves != 0 || m.createModelSelection != initial || m.modelCatalog.active != initial {
 			t.Fatalf("SetModel failure mutated state: setModel=%d carryover=%d saves=%d create=%+v active=%+v",
@@ -497,7 +500,7 @@ func TestModelsEffortAgentBoundFallbackAndFailureRollback(t *testing.T) {
 		m2.createModelSelection = initial
 		m2.modelCatalog.active = initial
 		conv2.createErr = errors.New("temporary fork error")
-		mm, cmd, _ = m2.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: new("")}, "Claude", false)
+		mm, cmd, _ = m2.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: new("")}, "Claude")
 		m2 = feedModelSwitchBusiness(t, mm.(Model), cmd)
 		if conv2.carryoverCalls() != 1 || len(conv2.setModelCalls) != 0 || store.saves != 0 || m2.createModelSelection != initial || m2.modelCatalog.active != initial {
 			t.Fatalf("carryover failure mutated state: carryover=%d setModel=%d saves=%d create=%+v active=%+v",
@@ -561,20 +564,22 @@ func TestModelsEffortAdoptedAndUntouchedThroughSurface(t *testing.T) {
 		m = feedCmd(t, mm.(Model), cmd)
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // GPT-5 (max -> xhigh)
 		out := stripANSIstr(m.View().Content)
-		if !strings.Contains(out, "[xhigh]") || !strings.Contains(out, "current max unsupported here — will use xhigh") {
-			t.Fatalf("pre-reset adopted session should seed RequestedReasoningEffort and step down:\n%s", out)
+		if !strings.Contains(out, "[xhigh]") || !strings.Contains(out, "This model doesn't accept max; requests use xhigh") {
+			t.Fatalf("pre-reset adopted session should seed RequestedReasoningEffort and preview step-down:\n%s", out)
 		}
 	})
 }
 
-// TestModelsEffortUnsupportedTierStepsDownAndNonConfigurableClears proves that
-// when the session's current effort exceeds a candidate model's supported tiers:
-//   - /models previews the stepped-down tier with a warning caption;
-//   - browsing past a non-configurable model does not clobber desiredEffort;
-//   - pressing Enter applies the displayed stepped-down tier (WYSIWYG);
-//   - pressing Enter on a non-configurable model clears the stale effort override
-//     without printing "(default effort)" in the status receipt.
-func TestModelsEffortUnsupportedTierStepsDownAndNonConfigurableClears(t *testing.T) {
+// TestModelsEffortUnsupportedTierStepsDownLosslessly proves that when the
+// session's current effort exceeds a candidate model's supported tiers:
+//   - /models previews the stepped-down tier with /effort's "requests use ..." wording;
+//   - browsing past a no-levels model does not clobber desiredEffort;
+//   - pressing Enter without touching effort sends ReasoningEffort == nil so the
+//     server preserves the requested override losslessly (both on stepped-down
+//     models and on no-levels models);
+//   - explicitly touching effort (cycling/clicking) before Enter DOES send the
+//     explicit effort (or explicit default clear).
+func TestModelsEffortUnsupportedTierStepsDownLosslessly(t *testing.T) {
 	store := &fakeStore{}
 	initial := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "max"}
 	m := newModelsModel(t, effortSampleModels(), store, effortLevelsCaps(), initial)
@@ -584,23 +589,28 @@ func TestModelsEffortUnsupportedTierStepsDownAndNonConfigurableClears(t *testing
 		OverrideProviderID: "openrouter", OverrideModelID: "anthropic/claude", OverrideReasoningEffort: "max",
 	}
 	conv := m.deps.Session.(*fakeConv)
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "gpt-5",
+		ReasoningEffort: "xhigh", RequestedReasoningEffort: "max",
+		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "max",
+	}
 
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 
-	// Row 1: GPT-5 accepts up to xhigh -> steps down max -> xhigh.
+	// Row 1: GPT-5 accepts up to xhigh -> previews xhigh with /effort wording.
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	out := stripANSIstr(m.View().Content)
-	if !strings.Contains(out, "[xhigh]") || !strings.Contains(out, "current max unsupported here — will use xhigh") {
+	if !strings.Contains(out, "[xhigh]") || !strings.Contains(out, "This model doesn't accept max; requests use xhigh") {
 		t.Fatalf("expected step-down preview to xhigh:\n%s", out)
 	}
 
-	// Row 3: text-embed has no effort levels -> warns override will be cleared.
+	// Row 3: text-embed has no effort levels -> previews provider default without claiming override will be cleared.
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	out = stripANSIstr(m.View().Content)
-	if !strings.Contains(out, "override will be cleared") {
-		t.Fatalf("expected override-will-be-cleared caption on text-embed:\n%s", out)
+	if !strings.Contains(out, effortNoLevels+"; requests use the provider default") {
+		t.Fatalf("expected no-levels lossless preview caption on text-embed:\n%s", out)
 	}
 
 	// Row 4: Claude supports max -> desiredEffort "max" survived browsing past text-embed!
@@ -609,23 +619,28 @@ func TestModelsEffortUnsupportedTierStepsDownAndNonConfigurableClears(t *testing
 		t.Fatalf("browsing past text-embed clobbered desiredEffort: got %q, want max", got)
 	}
 
-	// Go back up to GPT-5 (row 1) and press Enter -> applies stepped-down xhigh atomically.
+	// Go back up to GPT-5 (row 1) and press Enter WITHOUT touching effort -> sends
+	// ReasoningEffort == nil so server and models.yaml preserve "max" losslessly.
 	for range 3 {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = feedCmd(t, mm.(Model), cmd)
-	xhigh := "xhigh"
-	wantChange := client.ModelChange{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: &xhigh}
-	if len(conv.setModelCalls) != 1 || !reflect.DeepEqual(conv.setModelCalls[0].change, wantChange) {
-		t.Fatalf("SetModel calls = %+v, want stepped-down %+v", conv.setModelCalls, wantChange)
+	wantUntouched := client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}
+	if len(conv.setModelCalls) != 1 || !reflect.DeepEqual(conv.setModelCalls[0].change, wantUntouched) {
+		t.Fatalf("untouched SetModel calls = %+v, want nil effort %+v", conv.setModelCalls, wantUntouched)
 	}
-	wantSel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "xhigh"}
-	if store.lastSel != wantSel || m.createModelSelection != wantSel {
-		t.Fatalf("saved=%+v create=%+v, want %+v", store.lastSel, m.createModelSelection, wantSel)
+	wantPreserved := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "max"}
+	if store.lastSel != wantPreserved || m.createModelSelection != wantPreserved {
+		t.Fatalf("saved=%+v create=%+v, want preserved %+v", store.lastSel, m.createModelSelection, wantPreserved)
 	}
 
-	// Reopen /models and pick text-embed (row 3) -> clears xhigh override cleanly without "(default effort)".
+	// Reopen /models and pick text-embed (row 3) untouched -> still sends nil effort, preserving "max".
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "text-embed",
+		RequestedReasoningEffort: "max",
+		OverrideProviderID:       "openai", OverrideModelID: "text-embed", OverrideReasoningEffort: "max",
+	}
 	mm, cmd = m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 	for range 3 {
@@ -633,17 +648,37 @@ func TestModelsEffortUnsupportedTierStepsDownAndNonConfigurableClears(t *testing
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = feedCmd(t, mm.(Model), cmd)
-	empty := ""
-	wantEmbedChange := client.ModelChange{ProviderID: "openai", ModelID: "text-embed", ReasoningEffort: &empty}
-	if len(conv.setModelCalls) != 2 || !reflect.DeepEqual(conv.setModelCalls[1].change, wantEmbedChange) {
-		t.Fatalf("SetModel[1] = %+v, want %+v", conv.setModelCalls[1].change, wantEmbedChange)
+	wantEmbedUntouched := client.ModelChange{ProviderID: "openai", ModelID: "text-embed"}
+	if len(conv.setModelCalls) != 2 || !reflect.DeepEqual(conv.setModelCalls[1].change, wantEmbedUntouched) {
+		t.Fatalf("untouched text-embed SetModel[1] = %+v, want nil effort %+v", conv.setModelCalls[1].change, wantEmbedUntouched)
 	}
-	wantEmbedSel := client.ModelSelection{ProviderID: "openai", ModelID: "text-embed"}
-	if store.lastSel != wantEmbedSel || m.createModelSelection != wantEmbedSel {
-		t.Fatalf("saved=%+v create=%+v, want %+v", store.lastSel, m.createModelSelection, wantEmbedSel)
+	wantEmbedPreserved := client.ModelSelection{ProviderID: "openai", ModelID: "text-embed", ReasoningEffort: "max"}
+	if store.lastSel != wantEmbedPreserved || m.createModelSelection != wantEmbedPreserved {
+		t.Fatalf("saved=%+v create=%+v, want preserved %+v", store.lastSel, m.createModelSelection, wantEmbedPreserved)
 	}
-	if status := stripANSIstr(m.statusMsg); strings.Contains(status, "(default effort)") {
-		t.Fatalf("non-configurable model status should not print '(default effort)': %q", status)
+
+	// Reopen /models on text-embed and EXPLICITLY click "default" -> clears the override.
+	m.deps.NoAltScreen = false
+	conv.setModelResolved = client.ResolvedModel{
+		ProviderID: "openai", ModelID: "text-embed",
+		OverrideProviderID: "openai", OverrideModelID: "text-embed",
+	}
+	mm, cmd = m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	for range 3 {
+		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	_ = m.View()
+	m, _ = clickFrameHit(m, modelsEffortPillHit(t, m, effortDefault), false)
+	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = feedCmd(t, mm.(Model), cmd)
+	wantEmbedClear := client.ModelChange{ProviderID: "openai", ModelID: "text-embed", ReasoningEffort: new("")}
+	if len(conv.setModelCalls) != 3 || !reflect.DeepEqual(conv.setModelCalls[2].change, wantEmbedClear) {
+		t.Fatalf("touched text-embed SetModel[2] = %+v, want explicit clear %+v", conv.setModelCalls[2].change, wantEmbedClear)
+	}
+	wantEmbedCleared := client.ModelSelection{ProviderID: "openai", ModelID: "text-embed"}
+	if store.lastSel != wantEmbedCleared || m.createModelSelection != wantEmbedCleared {
+		t.Fatalf("saved=%+v create=%+v, want cleared %+v", store.lastSel, m.createModelSelection, wantEmbedCleared)
 	}
 }
 
@@ -758,7 +793,7 @@ func TestModelsServerDefaultResetClearsBothModelAndEffort(t *testing.T) {
 		conv.setModelErr = st.Err()
 		conv.caps = effortLevelsCaps()
 
-		mm, cmd, _ := m.chooseModel(client.ModelSelection{ReasoningEffort: "high"}, serverDefaultLabel)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("high")}, serverDefaultLabel)
 		m = mm.(Model)
 		batch := runCmd(cmd).(tea.BatchMsg)
 		mm, fallbackCmd := m.Update(runCmd(batch[0]))
@@ -788,7 +823,7 @@ func TestModelsServerDefaultResetClearsBothModelAndEffort(t *testing.T) {
 		m.createModelSelection = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}
 		m.modelCatalog.active = m.createModelSelection
 
-		mm, cmd, _ := m.chooseModel(client.ModelSelection{}, serverDefaultLabel)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, serverDefaultLabel)
 		m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 		wantChange := client.ModelChange{ResetModel: true, ReasoningEffort: new("")}
@@ -848,7 +883,7 @@ func TestModelsServerDefaultResetClearsBothModelAndEffort(t *testing.T) {
 		m := newModelsModel(t, effortSampleModels(), store, inPlaceCaps(), client.ModelSelection{})
 		conv := m.deps.Session.(*fakeConv)
 
-		mm, cmd, _ := m.chooseModel(client.ModelSelection{ReasoningEffort: "high"}, serverDefaultLabel)
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("high")}, serverDefaultLabel)
 		m = feedCmd(t, mm.(Model), cmd)
 
 		high := "high"
@@ -860,7 +895,7 @@ func TestModelsServerDefaultResetClearsBothModelAndEffort(t *testing.T) {
 		}
 
 		// (b) "high" -> "" on inPlaceCaps() clears effort in place via SetModel without restarting.
-		mm, cmd, _ = m.chooseModel(client.ModelSelection{}, serverDefaultLabel)
+		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, serverDefaultLabel)
 		m = feedCmd(t, mm.(Model), cmd)
 		empty := ""
 		if len(conv.setModelCalls) != 2 || !reflect.DeepEqual(conv.setModelCalls[1].change, client.ModelChange{ReasoningEffort: &empty}) {
@@ -875,7 +910,7 @@ func TestModelsServerDefaultResetClearsBothModelAndEffort(t *testing.T) {
 		storeOld := &fakeStore{}
 		mOld := newModelsModel(t, effortSampleModels(), storeOld, modelsCaps(), client.ModelSelection{ReasoningEffort: "high"})
 		convOld := mOld.deps.Session.(*fakeConv)
-		mm, cmd, _ = mOld.chooseModel(client.ModelSelection{}, serverDefaultLabel)
+		mm, cmd, _ = mOld.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, serverDefaultLabel)
 		mOld = feedCmd(t, mm.(Model), cmd)
 		if convOld.createCount != 0 || !storeOld.lastSel.IsZero() || !strings.Contains(stripANSIstr(mOld.statusMsg), "saved effort override cleared") {
 			t.Fatalf("older server clear: creates=%d saved=%+v status=%q", convOld.createCount, storeOld.lastSel, stripANSIstr(mOld.statusMsg))
@@ -1100,7 +1135,7 @@ func TestModelsEffortGlobalDefaultSyncsEffortAndProvenance(t *testing.T) {
 		t.Fatalf("provenance = %q, want (workspace default) when effort is saved on workspace default", prov)
 	}
 
-	// Untouched starred row with different session effort still toggles OFF on first ctrl+g.
+	// Untouched non-starred row (even when session has "high" effort) saves model-only.
 	m.closeModal()
 	m.createModelSelection = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
 	m.modelCatalog.active = m.createModelSelection
@@ -1109,6 +1144,22 @@ func TestModelsEffortGlobalDefaultSyncsEffortAndProvenance(t *testing.T) {
 		ReasoningEffort: "high", RequestedReasoningEffort: "high",
 		OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "high",
 	}
+	mm, cmd = m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // GPT-5
+	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // GPT-5 mini (untouched)
+	if got := modelsSurface(t, m).effortPanel().activeTier; got != "high" {
+		t.Fatalf("precondition failed: untouched row activeTier = %q, want high", got)
+	}
+	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+	m = feedCmd(t, mm.(Model), cmd)
+	wantModelOnly := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
+	if m.modelCatalog.globalDefault != wantModelOnly {
+		t.Fatalf("ctrl+g on untouched non-starred row leaked session effort: got %+v, want %+v", m.modelCatalog.globalDefault, wantModelOnly)
+	}
+
+	// Untouched starred row with different session effort still toggles OFF on first ctrl+g.
+	m.closeModal()
 	m.modelCatalog.globalDefault = client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
 	m.deps.GlobalDefault = m.modelCatalog.globalDefault
 	mm, cmd = m.runModels()
@@ -1125,13 +1176,27 @@ func TestModelsEffortGlobalDefaultSyncsEffortAndProvenance(t *testing.T) {
 		t.Fatalf("ctrl+g on untouched starred row overwrote instead of clearing: %+v", m.modelCatalog.globalDefault)
 	}
 
-	// ctrl+g on non-configurable text-embed saves empty effort even when desiredEffort is "high".
-	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyUp}) // text-embed
+	// Server default row with explicitly staged effort saves effort-only global default and marks ★;
+	// pressing ctrl+g again toggles it off.
+	m.closeModal()
+	mm, cmd = m.runModels()
+	m = feedCmd(t, mm.(Model), cmd)
+	for range 4 {
+		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // high on Server default
+	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
 	m = feedCmd(t, mm.(Model), cmd)
-	wantEmbed := client.ModelSelection{ProviderID: "openai", ModelID: "text-embed"}
-	if m.modelCatalog.globalDefault != wantEmbed {
-		t.Fatalf("non-configurable global default = %+v, want %+v", m.modelCatalog.globalDefault, wantEmbed)
+	wantServerDefaultHigh := client.ModelSelection{ReasoningEffort: "high"}
+	if m.modelCatalog.globalDefault != wantServerDefaultHigh {
+		t.Fatalf("ctrl+g on Server default with staged high = %+v, want %+v", m.modelCatalog.globalDefault, wantServerDefaultHigh)
+	}
+	if out := stripANSIstr(m.View().Content); !strings.Contains(out, "★") {
+		t.Fatalf("Server default row should display ★ when effort-only global default is set:\n%s", out)
+	}
+	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+	m = feedCmd(t, mm.(Model), cmd)
+	if !m.modelCatalog.globalDefault.IsZero() {
+		t.Fatalf("second ctrl+g on Server default did not toggle global default off: %+v", m.modelCatalog.globalDefault)
 	}
 }
 
@@ -1149,11 +1214,11 @@ func TestChooseModelChangeEmptyModelWithoutResetSwitchesEffortOnly(t *testing.T)
 	}
 	conv := m.deps.Session.(*fakeConv)
 
-	if _, cmd, handled := m.chooseModelChange(client.ModelChange{}, "", false); handled || cmd != nil {
+	if _, cmd, handled := m.chooseModelChange(client.ModelChange{}, ""); handled || cmd != nil {
 		t.Fatalf("empty ModelChange without ResetModel or effort should be no-op: handled=%v cmd=%v", handled, cmd)
 	}
 
-	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ReasoningEffort: new("high")}, "", false)
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ReasoningEffort: new("high")}, "")
 	if !handled || cmd == nil {
 		t.Fatal("effort-only ModelChange did not dispatch")
 	}

@@ -129,8 +129,8 @@ var surfaceToken = regexp.MustCompile(`^(?:surface|surfaceDeps|session[A-Za-z0-9
 // It is stricter than surfaceFileHomes so moving a symbol between those homes is an
 // explicit architecture decision rather than an accidental broad allowlist.
 var modelsSymbolHomes = map[string]string{
-	"openModels":  "models.go",
-	"chooseModel": "models.go", "modelSwitchNote": "models.go", "restartOnModel": "models.go", "restartOnModelCmd": "models.go",
+	"openModels":        "models.go",
+	"chooseModelChange": "models.go", "modelSwitchNote": "models.go", "restartOnModel": "models.go", "restartOnModelCmd": "models.go",
 	"restartOnModelWithCarryover": "models.go", "carryoverCmd": "models.go", "switchEffort": "models.go", "switchEffortCmd": "models.go",
 	"restartFailedMsg": "models.go", "modelSelLabel": "models.go", "saveSelectionCmd": "models.go", "selectionSavedMsg": "models.go",
 	"setGlobalDefault": "models.go", "saveGlobalDefaultCmd": "models.go",

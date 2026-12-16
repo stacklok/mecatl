@@ -98,7 +98,7 @@ func TestModelsResetToServerDefaultCrossProviderFallsBackToFork(t *testing.T) {
 	}
 	conv.setModelErr = st.Err()
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = mm.(Model)
 	// First command is switchInPlace (SetModel), whose provider-change refusal triggers
 	// the fork fallback returning the carryover batch.
@@ -129,7 +129,7 @@ func TestModelsResetToServerDefaultOlderServerRestarts(t *testing.T) {
 	m := newModelsModel(t, sampleModels(), store, inPlaceCaps(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"})
 	conv := m.deps.Session.(*fakeConv)
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 	if len(conv.setModelCalls) != 0 {
@@ -384,7 +384,7 @@ func TestResumedSessionModelSwitchPrefersSnapshotEffortOverStaleWorkspace(t *tes
 		OverrideProviderID: "openai", OverrideModelID: "gpt-5-mini", OverrideReasoningEffort: "high",
 	}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedCmd(t, mm.(Model), cmd)
 
 	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}
@@ -409,7 +409,7 @@ func TestResumedSessionResetClearsBothModelAndEffort(t *testing.T) {
 		ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "medium", RequestedReasoningEffort: "medium",
 	}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = feedCmd(t, mm.(Model), cmd)
 
 	if len(conv.setModelCalls) != 1 {
@@ -489,7 +489,7 @@ func TestModelsResetOnServerDefaultSessionKeepsConversationOnOlderServer(t *test
 	conv := m.deps.Session.(*fakeConv)
 	id := m.sessionID
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = mm.(Model)
 	if msg, ok := runCmd(cmd).(selectionSavedMsg); !ok || msg.err != nil {
 		t.Fatalf("command result = %T, want a clean selectionSavedMsg", msg)
@@ -540,7 +540,7 @@ func TestModelsResetRestartsWhenReconcileClearedLivePickOnOlderServer(t *testing
 	// new session id must not re-enable the shortcut.
 	m.sessionID = id + "-successor"
 
-	mm, _, _ = m.chooseModel(client.ModelSelection{}, "server default")
+	mm, _, _ = m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = mm.(Model)
 	if m.phase != phaseConnecting {
 		t.Fatalf("phase = %v (status %q), want a restart onto a fresh session, not the already-on-default shortcut (session %q)", m.phase, m.statusMsg, id)
@@ -563,7 +563,7 @@ func TestModelsResetRestartsAfterEffortChangeOnResumedSessionOnOlderServer(t *te
 		t.Fatal("sessionSelectionAdopted should clear after the effort change")
 	}
 
-	mm, _, _ = m.chooseModel(client.ModelSelection{}, "server default")
+	mm, _, _ = m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = mm.(Model)
 	if m.phase != phaseConnecting {
 		t.Fatalf("phase = %v (status %q), want a restart, not the already-on-default shortcut", m.phase, m.statusMsg)
@@ -608,7 +608,7 @@ func TestPlanModeModelSwitchDoesNotLeakSlotEffortIntoWorkspace(t *testing.T) {
 		OverrideReasoningEffort:  "", // inherited from models.slots.plan, not a session override
 	}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedCmd(t, mm.(Model), cmd)
 
 	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
@@ -868,9 +868,9 @@ func TestCarryoverModelSwitchPreservesExplicitEffort(t *testing.T) {
 			conv.caps = tc.caps
 
 			pick := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
-			mm, cmd, handled := m.chooseModel(pick, "Claude")
+			mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: pick.ProviderID, ModelID: pick.ModelID}, "Claude")
 			if !handled {
-				t.Fatal("chooseModel was not handled")
+				t.Fatal("chooseModelChange was not handled")
 			}
 			// Commit-on-ready: pre-RPC state and store are untouched until modelSwitchReadyMsg.
 			if store.saves != 0 {
@@ -917,7 +917,7 @@ func TestCarryoverModelSwitchFailurePreservesSourceState(t *testing.T) {
 	conv.createErr = errors.New("temporary fork error")
 
 	pick := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
-	mm, cmd, _ := m.chooseModel(pick, "Claude")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: pick.ProviderID, ModelID: pick.ModelID}, "Claude")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 	if !m.sessionSelectionAdopted || m.createModelSelection != initial || m.modelCatalog.active != initial || store.saves != 0 {
@@ -932,7 +932,7 @@ func TestCarryoverModelSwitchFailurePreservesSourceState(t *testing.T) {
 		ProviderID: "openrouter", ModelID: "anthropic/claude",
 		ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
 	}
-	mm, cmd, _ = m.chooseModel(pick, "Claude")
+	mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: pick.ProviderID, ModelID: pick.ModelID}, "Claude")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 	want := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
@@ -974,7 +974,7 @@ func TestModelsResetCarryoverClearsAdoptedEffort(t *testing.T) {
 		ReasoningEffort: "high", RequestedReasoningEffort: "high", OverrideReasoningEffort: "high",
 	}
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{}, "server default")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, "server default")
 	m = mm.(Model)
 	batch := runCmd(cmd).(tea.BatchMsg)
 	mm, fallbackCmd := m.Update(runCmd(batch[0]))
@@ -1044,7 +1044,7 @@ func TestAgentBoundModelSwitchFallbackPreservesEffort(t *testing.T) {
 			}
 			conv.caps = resetCaps()
 
-			mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+			mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 			m = mm.(Model)
 			batch := runCmd(cmd).(tea.BatchMsg)
 			mm, fallbackCmd := m.Update(runCmd(batch[0]))
@@ -1073,9 +1073,9 @@ func TestNoSessionModelSwitchPreservesSavedEffort(t *testing.T) {
 		m.sessionID = ""
 		conv := m.deps.Session.(*fakeConv)
 
-		mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+		mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
 		if !handled {
-			t.Fatal("chooseModel was not handled")
+			t.Fatal("chooseModelChange was not handled")
 		}
 		m = feedCmd(t, mm.(Model), cmd)
 
@@ -1093,9 +1093,9 @@ func TestNoSessionModelSwitchPreservesSavedEffort(t *testing.T) {
 		m.sessionSelectionAdopted = true
 		conv := m.deps.Session.(*fakeConv)
 
-		mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+		mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
 		if !handled {
-			t.Fatal("chooseModel was not handled")
+			t.Fatal("chooseModelChange was not handled")
 		}
 		m = feedCmd(t, mm.(Model), cmd)
 
@@ -1156,9 +1156,9 @@ func TestInPlaceModelSwitchOnOlderServerWithoutResetPreservesLocalEffort(t *test
 			conv := m.deps.Session.(*fakeConv)
 			conv.setModelResolved = tc.snapshot
 
-			mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+			mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 			if !handled {
-				t.Fatal("chooseModel was not handled")
+				t.Fatal("chooseModelChange was not handled")
 			}
 			m = feedCmd(t, mm.(Model), cmd)
 
