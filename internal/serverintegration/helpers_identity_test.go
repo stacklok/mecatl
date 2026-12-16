@@ -22,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/conformance"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // These helpers are copies of the server tests' helpers of the same names,
@@ -68,7 +69,7 @@ func newIdentityBrokerService(t *testing.T, broker identitybroker.Service, llm *
 	for _, f := range configure {
 		f(&cfg)
 	}
-	svc, err := newPlacementTestService(cfg)
+	svc, err := servertest.NewPlacementTestService(cfg)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}

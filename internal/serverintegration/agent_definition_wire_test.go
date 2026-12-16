@@ -22,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 func TestAgentDefinitionCreateTransportParity(t *testing.T) {
@@ -45,7 +46,7 @@ func TestAgentDefinitionCreateTransportParity(t *testing.T) {
 				var calls atomic.Int32
 				eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "shared-model"})
 				store := memstore.New()
-				svc, err := newPlacementTestService(server.Config{
+				svc, err := servertest.NewPlacementTestService(server.Config{
 					Engine: eng, Store: store, ClientMCPOnCreate: true, ClientMCPPartition: partitionClientMCP,
 					DefaultResolvedModel: server.ResolvedModel{ProviderID: "default-provider", ModelID: "default-model"},
 					AgentDefSessionEngine: func(_ context.Context, sel server.ProviderSelector, _ server.SessionProfile, mode session.PermissionMode, _ session.Limits, name string, _ []tool.Tool) (server.SessionEngineResult, error) {
@@ -71,12 +72,12 @@ func TestAgentDefinitionCreateTransportParity(t *testing.T) {
 				auth := server.NewAuthenticator(server.SecurityConfig{AuthToken: "test-token"})
 				var response *mecatlv1.CreateSessionResponse
 				if transport == "grpc" {
-					client, cleanup := dialGRPCSecure(t, svc, auth)
+					client, cleanup := servertest.DialGRPCSecure(t, svc, auth)
 					defer cleanup()
 					if _, err := client.CreateSession(t.Context(), tc.request); status.Code(err) != codes.Unauthenticated {
 						t.Fatalf("unauthenticated create: %v", err)
 					}
-					response, err = client.CreateSession(bearerCtx(t.Context(), "test-token"), tc.request)
+					response, err = client.CreateSession(servertest.BearerCtx(t.Context(), "test-token"), tc.request)
 					if status.Code(err) != tc.wantCode {
 						t.Fatalf("create code = %v, want %v: %v", status.Code(err), tc.wantCode, err)
 					}

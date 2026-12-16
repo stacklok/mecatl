@@ -25,12 +25,12 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/governance"
-	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -227,17 +227,25 @@ type multiUpstreamFixture struct {
 	service *server.Service
 	gateway *httptest.Server
 	session *session.Session
-	// sessions is the Config.Store the fixture hands to its Service, and
-	// config the whole Config, so a test reads and wraps them without
+	// sessions is the Config.Store and brokers the Config.MCPBroker the
+	// fixture hands to its Service, so a test reads and counts them without
 	// reaching into the Service.
 	sessions *fixtureSessionStore
-	config   server.Config
+	brokers  *attachCountingBroker
+	// ctx is the context the fixture creates its session and connects with.
+	ctx context.Context
 
 	mu              sync.Mutex
 	catalogueBuilds [][]tool.Tool
 	failBuilds      int
 }
 
+// newMultiUpstreamFixture serves one session over a real ToolHive broker
+// process with two OAuth upstreams. Its Service always has the broker
+// process as its connector inspector. Given a context, as the connector
+// status tests give their owner's, the fixture creates and connects its
+// session with it and enforces ownership, which connector inspection
+// requires.
 func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Context) *multiUpstreamFixture {
 	t.Helper()
 	f := &multiUpstreamFixture{t: t, issuerA: newMultiUpstreamOIDC(t, "backend-a"), issuerB: newMultiUpstreamOIDC(t, "backend-b"), mcpA: newMultiUpstreamMCP(t, "backend-a"), mcpB: newMultiUpstreamMCP(t, "backend-b"), store: newMultiUpstreamTokenStore()}
@@ -264,10 +272,16 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 	}
 
 	f.sessions = &fixtureSessionStore{Store: memstore.New()}
-	f.config = server.Config{
+	f.brokers = &attachCountingBroker{Service: process.Runtime}
+	f.ctx = t.Context()
+	if len(contexts) != 0 {
+		f.ctx = contexts[0]
+	}
+	svc, err := server.NewService(server.Config{
 		Engine: brokerEngineResult().Engine, Store: f.sessions,
-		PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test", NewID: func() session.SessionID { return "broker-e2e" },
-		MCPBroker: process.Runtime, WorkspaceEnrollment: true,
+		PlacementProvider: servertest.PlacementProvider{Root: "/workspace"}, PlacementScope: "test", NewID: func() session.SessionID { return "broker-e2e" },
+		MCPBroker: f.brokers, WorkspaceEnrollment: true,
+		MCPConnectorInspector: process.Runtime, OwnershipEnforced: len(contexts) != 0,
 		RootAuthority: func(session.SessionKind) session.Authority {
 			return session.Authority{CapabilitySet: governance.CapabilitySet{Tools: []string{"mcp__backend-a__whoami", "mcp__backend-b__whoami"}}, Provenance: "broker-e2e-test"}
 		},
@@ -285,18 +299,13 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 				NonBrokerRegistrationKeys: []string{"Read"},
 			}, nil
 		},
-	}
-	svc, err := server.NewService(f.config)
+	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
 	f.service = svc
 	t.Cleanup(svc.Close)
-	ctx := t.Context()
-	if len(contexts) != 0 {
-		ctx = contexts[0]
-	}
-	f.session, err = svc.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	f.session, err = svc.CreateSession(f.ctx, session.ModeDefault, session.Limits{})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -306,45 +315,38 @@ func newMultiUpstreamFixture(t *testing.T, rejectB bool, contexts ...context.Con
 	return f
 }
 
-// fixtureSessionStore is the fixture's session store: a memstore whose saves
-// fail once failSaves is set, as the Service's store swapped for a failing one
-// would.
+// fixtureSessionStore is the fixture's session store: a memstore that counts
+// its saves, and whose saves fail once failSaves is set, as the Service's
+// store swapped for a failing one would.
 type fixtureSessionStore struct {
 	*memstore.Store
+	saves     atomic.Int64
 	failSaves atomic.Bool
 }
 
 func (s *fixtureSessionStore) Save(ctx context.Context, sess *session.Session) error {
+	s.saves.Add(1)
 	if s.failSaves.Load() {
 		return errors.New("injected aggregate save failure")
 	}
 	return s.Store.Save(ctx, sess)
 }
 
-// inspectionService returns a second Service over the fixture's config, its
-// session store and its broker process, with connector inspection wired:
-// ownership enforced, the broker process as the inspector, and store and
-// broker replaced by the test's spies. It stands in for setting those fields
-// on the fixture's live Service, which a test outside the server's package
-// cannot do. Inspection reads only the store and the inspector.
-func (f *multiUpstreamFixture) inspectionService(store port.SessionStore, broker brokercontract.Service) *server.Service {
-	f.t.Helper()
-	cfg := f.config
-	cfg.OwnershipEnforced = true
-	cfg.MCPConnectorInspector = f.process.Runtime
-	cfg.Store = store
-	cfg.MCPBroker = broker
-	svc, err := server.NewService(cfg)
-	if err != nil {
-		f.t.Fatalf("NewService for inspection: %v", err)
-	}
-	f.t.Cleanup(svc.Close)
-	return svc
+// attachCountingBroker is the fixture's Config.MCPBroker: the broker process,
+// counting the attachments the Service asks for.
+type attachCountingBroker struct {
+	brokercontract.Service
+	attaches atomic.Int64
+}
+
+func (b *attachCountingBroker) AttachSession(ctx context.Context, id session.SessionID) (brokercontract.Attachment, brokercontract.AttachOutcome, error) {
+	b.attaches.Add(1)
+	return b.Service.AttachSession(ctx, id)
 }
 
 func (f *multiUpstreamFixture) start() server.WorkspaceEnrollmentProjection {
 	f.t.Helper()
-	started, err := f.service.ConnectWorkspaceServices(f.t.Context(), f.session.ID)
+	started, err := f.service.ConnectWorkspaceServices(f.ctx, f.session.ID)
 	if err != nil {
 		f.t.Fatalf("ConnectWorkspaceServices start: %v", err)
 	}
@@ -383,7 +385,7 @@ func (f *multiUpstreamFixture) drive(presentation string) int {
 
 func (f *multiUpstreamFixture) connect() (server.WorkspaceEnrollmentProjection, []tool.Tool) {
 	f.t.Helper()
-	connected, err := f.service.ConnectWorkspaceServices(f.t.Context(), f.session.ID)
+	connected, err := f.service.ConnectWorkspaceServices(f.ctx, f.session.ID)
 	if err != nil {
 		f.t.Fatalf("ConnectWorkspaceServices observe: %v", err)
 	}
