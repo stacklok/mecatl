@@ -38,24 +38,16 @@
 // inside the Executor and never cross this package or enter durable history.
 //
 // In Batch, a single coordinator goroutine (the caller's goroutine) owns all
-// Classify, Prepare, Snapshot, Commit, Retry, and Admit calls as well as
-// storage submission and unresolved pause state, while worker goroutines run
-// only Executor.Execute for multi-call read waves. While a storage append is
-// blocked or paused on ErrAcceptanceUnknown, already-admitted workers still
-// receive caller cancellation immediately, complete Execute, release their
-// Admissions, and buffer detached outcomes in the wave channel without waiting
-// on storage; a failing worker also cancels the wave context immediately after
-// releasing its Admission so siblings observe cancellation during blocked
-// appends and newly accepted invocations are refused before Execute. Buffered
-// outcome collection is transient in-memory state: it never implies storage
-// acceptance, advances Snapshot, starts a second unresolved append, or
-// authorizes dependent waves. Storage attempts remain bounded by the gate's
-// ownership context, Config.CommitTimeout, and expired Shutdown drain rather
-// than a caller wait context.
+// Classify, Prepare, Snapshot, Commit, Retry, and Admit calls while worker
+// goroutines run only Executor.Execute for multi-call read waves. Blocked or
+// paused storage appends do not block cancellation signaling or collection of
+// already-admitted worker outcomes, though collected outcomes remain transient
+// until their ToolDisposition commits are accepted and never authorize
+// dependent waves. Storage attempts are bounded by the gate's ownership context
+// and commit timeout rather than a caller wait context.
 //
 // Provisional: Executor.Prepare remains sequential on Batch's coordinator
-// goroutine (revisit when hooks/asks #2670 add richer approval flows); live
-// tool progress, spill seams, and parkable long-running tools (#3292) remain
-// deferred. Revisit the Executor contract and Stage vocabulary when those
-// slices are designed.
+// goroutine; hooks/asks, live tool progress, spill seams, and parkable
+// long-running tools remain deferred. Revisit the Executor contract and Stage
+// vocabulary when those slices are designed.
 package toolexec

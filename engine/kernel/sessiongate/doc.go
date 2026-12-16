@@ -25,18 +25,9 @@
 // background work that outlives a call or turn should not hold an Admission.
 // Held admissions do not occupy the commit slot (callers needing exclusive
 // execution serialize above the gate); they pin the Session against Reload
-// (ErrBusy) and hold up Shutdown's drain until released.
-//
-// Gate keeps its internal control lock short and never holds it across
-// authoring, Reload, storage I/O, OnCommit, or admitted execution. While a
-// storage append is in flight, Snapshot, Admission.Release, caller opCtx
-// cancellation propagation to Admission.Context, and Shutdown's immediate
-// admission cancellation all proceed without waiting on storage, while
-// competing Commit, Retry, and Admit fail fast with ErrBusy. Once paused on
-// ErrAcceptanceUnknown, competing Commit and Admit return ErrPendingCommit
-// until Retry resolves the retained frozen batch (enforcing at most one
-// unresolved append batch per history). Reload likewise refuses while an append
-// is unresolved, reporting ErrNotReloadRequired whenever no reload is required.
+// (ErrBusy) and hold up Shutdown's drain until released. In-flight storage
+// appends never block Snapshot, Admission.Release, or cancellation and Shutdown
+// signaling to Admission.Context.
 //
 // Provisional: queueing, steering, and commit-slot admission fairness remain
 // absent; revisit them when queued input or steering is designed. Multiple
