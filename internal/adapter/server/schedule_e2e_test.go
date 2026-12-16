@@ -579,17 +579,3 @@ func containsFire(fires []*mecatlv1.ScheduleFire, id string) bool {
 	}
 	return false
 }
-
-// eventually polls f every 20ms until it returns true or the deadline elapses.
-// It mirrors internal/app.eventually (which is package-app-private) so this
-// in-package-server_test e2e can poll the async fire's session to terminal.
-func eventually(deadline time.Duration, f func() bool) bool {
-	deadlineAt := time.Now().Add(deadline)
-	for time.Now().Before(deadlineAt) {
-		if f() {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return f()
-}

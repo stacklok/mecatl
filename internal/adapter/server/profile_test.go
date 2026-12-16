@@ -23,23 +23,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
-// profileRecordingFactory returns a SessionEngineFactory that records the
-// profile it was called with and serves a fresh per-session engine replying
-// with reply.
-func profileRecordingFactory(reply string, got *atomic.Value, calls *atomic.Int32) server.SessionEngineFactory {
-	return func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
-		calls.Add(1)
-		got.Store(profile)
-		eng := agent.NewEngine(agent.Deps{
-			LLM:     mockllm.New(mockllm.TextTurn(reply)),
-			Catalog: tool.NewCatalog(),
-			Policy:  permpolicy.NewPolicy(nil, nil),
-			Model:   "test-model",
-		})
-		return server.SessionEngineResult{Engine: eng, Close: func() error { return nil }}, nil
-	}
-}
-
 // TestParseSessionProfile pins the wire grammar: "" and "no-fs" parse; anything
 // else is a loud ErrInvalidArgument naming the value.
 func TestParseSessionProfile(t *testing.T) {

@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -222,25 +221,12 @@ func postCreate(t *testing.T, srv *httptest.Server, body any) (int, []byte) {
 	return resp.StatusCode, out
 }
 
-// The one header value used across these tests. It is deliberately a distinctive
-// literal so a leak into a log, an event, or an error is unmistakable.
-const secretHeaderValue = "Bearer zzz-scenario9-secret-token-zzz"
-
 func httpMCPEntry() map[string]any {
 	return map[string]any{
 		"name":    "notes",
 		"url":     "https://mcp.example/mcp",
 		"type":    "http",
 		"headers": map[string]string{"Authorization": secretHeaderValue},
-	}
-}
-
-func protoMCPEntry() *mecatlv1.McpServerSpec {
-	return &mecatlv1.McpServerSpec{
-		Name:    "notes",
-		Url:     "https://mcp.example/mcp",
-		Type:    "http",
-		Headers: map[string]string{"Authorization": secretHeaderValue},
 	}
 }
 
@@ -928,20 +914,6 @@ func goFilesIn(t *testing.T, pkg string) []string {
 		t.Fatalf("no non-test Go files found under %s: the scan would pass vacuously", dir)
 	}
 	return out
-}
-
-// errorCodeOf extracts the stable ErrorInfo.Reason a typed server error carries,
-// which is the DISAMBIGUATOR a client switches on: the coarse gRPC status alone
-// cannot separate a scoped deployment refusal from version skew.
-func errorCodeOf(t *testing.T, st *status.Status) string {
-	t.Helper()
-	for _, d := range st.Details() {
-		if info, ok := d.(*errdetails.ErrorInfo); ok {
-			return info.GetReason()
-		}
-	}
-	t.Fatalf("no ErrorInfo detail on the status: %v", st.Proto())
-	return ""
 }
 
 func parseGo(t *testing.T, file string) *ast.File {

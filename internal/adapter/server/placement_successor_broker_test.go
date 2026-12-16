@@ -13,20 +13,6 @@ import (
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-// successorBrokerStore fails only the successor publication, after the source
-// has been created successfully.
-type successorBrokerStore struct {
-	*memstore.Store
-	failCreate bool
-}
-
-func (s *successorBrokerStore) Create(ctx context.Context, sess *session.Session) error {
-	if s.failCreate {
-		return errors.New("injected successor persistence failure")
-	}
-	return s.Store.Create(ctx, sess)
-}
-
 func newBrokerSuccessorService(t *testing.T, store port.SessionStore, ids ...session.SessionID) *Service {
 	t.Helper()
 	runtime := testBrokerRuntime(t)
