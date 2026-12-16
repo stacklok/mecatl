@@ -100,6 +100,15 @@ expires. The `mecak8s` binary and its chart have no setting that releases the
 lease between turns; applications that embed the server can choose that, as
 described in [SessionLease](/building/go/extension-points/session-lease.md#lease-lifecycle).
 
+Steer, cancel, and cancel-steer act only on the pod that runs the run, because
+Mecatl keeps live runs in memory and does not forward controls between pods.
+While a run is live, route these controls by `X-Mecatl-Session-ID` to that pod.
+Another pod answers `409 stale_run_control`, or `409 no_active_run` for a cancel
+while the run waits on an ask, and leaves the run unchanged. Retry the control
+through affinity instead of sending a new prompt. The
+[run controls across replicas](https://github.com/stacklok/mecatl/blob/main/docs/architecture/deployment-and-hardening.md#run-controls-across-replicas)
+section of the architecture docs lists each answer.
+
 Outbound model requests also carry `X-Mecatl-Root-Session-ID`. The root field
 stays constant across a main run's subagents, Parallel branches, team members,
 and delegated-model routing, while `X-Mecatl-Session-ID` identifies the active
