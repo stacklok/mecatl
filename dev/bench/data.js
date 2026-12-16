@@ -470056,6 +470056,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797442169213,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e0a4a5905b89301801d8ea8869f1dcdb2a2f74bb",
+          "message": "feat(agent): allow Subagent, Parallel, and Team tools to specify reasoning effort (#3282)",
+          "timestamp": "2026-12-16T18:41:28+01:00",
+          "tree_id": "584c85547447aa563ee42e23bd2a1cfecc0bf803",
+          "url": "https://github.com/stacklok/mecatl/commit/e0a4a5905b89301801d8ea8869f1dcdb2a2f74bb"
+        },
+        "date": 1797443670905,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -677180,6 +677214,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797443666974,
+  "lastUpdate": 1797443671731,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
