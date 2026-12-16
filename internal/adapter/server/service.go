@@ -9708,14 +9708,7 @@ func (s *Service) autoApproveContinuation(ctx context.Context, id session.Sessio
 			if reason, ok := sess.RecordedStopReason(); !ok || reason != session.StopPlanApproved {
 				return
 			}
-			// Wait for the plan run to leave the registry too: its relay's
-			// FinishRun asks for the release this hold defers. Starting the
-			// proceed run before that point would let a failed start end the
-			// hold with no release pending, while the plan run's late FinishRun
-			// no longer matches a registered run and releases nothing.
-			if _, live := s.LookupRun(id); !live {
-				break
-			}
+			break
 		}
 		if time.Now().After(deadline) {
 			s.cfg.Diagnostics.Log(logCtx, port.LevelWarn,
@@ -9738,6 +9731,12 @@ func (s *Service) autoApproveContinuation(ctx context.Context, id session.Sessio
 		s.cfg.Diagnostics.Log(logCtx, port.LevelWarn,
 			"plan_mode_auto_approve: continuation run failed to start",
 			"session", string(id), "err", cerr.Error())
+		// The plan run's relay may not have called FinishRun yet, so no release
+		// may be pending on the hold, and a late FinishRun can find its run no
+		// longer registered and release nothing. End the hold and ask for the
+		// release here; it is a no-op while a run is still registered.
+		hold.end()
+		s.releaseLeaseIfSettled(id)
 		return
 	}
 	// The proceed run is registered and keeps the lease itself; its settle
