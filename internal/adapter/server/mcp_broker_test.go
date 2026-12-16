@@ -17,14 +17,16 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest/brokerfake"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-// testBrokerRuntime serves the one-tool calendar catalogue from the module-side
-// broker fake; every call answers "ok".
-func testBrokerRuntime(t *testing.T) *brokerRuntimeFake {
+// testBrokerRuntime serves the one-tool calendar catalogue from the broker
+// fake; every call answers "ok". internal/serverintegration checks the fake
+// against the real broker runtime built the same way.
+func testBrokerRuntime(t *testing.T) *brokerfake.Runtime {
 	t.Helper()
-	return newBrokerRuntimeFake(calendarBrokerRoutes(), func(context.Context, session.SessionID, string, session.ToolCall) (session.ToolResult, error) {
+	return brokerfake.New(brokerfake.CalendarRoutes(), func(context.Context, session.SessionID, string, session.ToolCall) (session.ToolResult, error) {
 		return session.NewToolResult("call", "ok"), nil
 	})
 }
@@ -237,7 +239,7 @@ func (s orderedDeleteStore) Delete(ctx context.Context, id session.SessionID) er
 	return s.prunable.Delete(ctx, id)
 }
 
-func newFlakyDeleteService(t *testing.T, id session.SessionID) (*Service, *brokerRuntimeFake, *memstore.Store, *[]string) {
+func newFlakyDeleteService(t *testing.T, id session.SessionID) (*Service, *brokerfake.Runtime, *memstore.Store, *[]string) {
 	t.Helper()
 	runtime := testBrokerRuntime(t)
 	base := memstore.New()
@@ -420,7 +422,7 @@ func TestMCPBrokerAttachRollbackSerializesAgainstReattachCommit(t *testing.T) {
 func TestMCPBrokerCloseSerializesAgainstEngineRebuild(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	runtime := newBrokerRuntimeFake(calendarBrokerRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
+	runtime := brokerfake.New(brokerfake.CalendarRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
 		close(entered)
 		<-release
 		return session.NewToolResult(call.ID, "ok"), nil
@@ -503,7 +505,7 @@ func TestMCPBrokerServiceShutdownBoundsAttachmentDrain(t *testing.T) {
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	runtime := newBrokerRuntimeFake(calendarBrokerRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
+	runtime := brokerfake.New(brokerfake.CalendarRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
 		close(entered)
 		<-release
 		return session.NewToolResult(call.ID, "ok"), nil
