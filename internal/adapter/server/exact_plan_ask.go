@@ -347,8 +347,13 @@ func (s *Service) startExactPlanContinuation(id session.SessionID, continuation 
 	if err != nil {
 		s.recordPlanContinuationFailure(continuation.ctx, id, continuation)
 		// The run that would have released the lease the plan run kept never
-		// existed. unlockOnce is still pending, so the entry lock is held.
-		s.releaseLeaseIfSettledLocked(id)
+		// existed. The entry lock is still held unless the continuation gave it
+		// up to wait for its executor; then the release takes it again.
+		if relock {
+			s.releaseLeaseIfSettled(id)
+		} else {
+			s.releaseLeaseIfSettledLocked(id)
+		}
 		// Admission errors may contain provider or user content. Keep the durable
 		// event correlation-only and diagnose through the bounded error taxonomy.
 		s.cfg.Diagnostics.Log(continuation.ctx, port.LevelWarn, "accepted plan continuation failed to start", "session", string(id), "error_code", classifyError(err).Code)

@@ -602,3 +602,45 @@ func TestReleaseWhenIdleCrossProcessAutoApproveRecordsTerminalEvents(t *testing.
 		t.Fatalf("result events in the durable log = %d, want 2 (plan_approved and the proceed run's end_turn)", got)
 	}
 }
+
+// An exact plan continuation that gives up the run-entry lock to wait for its
+// executor, and is then superseded, releases the lease the plan run kept for it.
+func TestReleaseWhenIdlePlanContinuationSupersededDuringExecutorWait(t *testing.T) {
+	provider := newReplacingRunProvider()
+	llm := mockllm.New(mockllm.TextTurn("executed"))
+	lease := newIdleLease(memlease.New(newIdleClock(), idleTTL))
+	svc, parked, log := parkedPlanContinuation(t, provider, llm, "replacing-lease", func(cfg *server.Config) {
+		cfg.SessionLease, cfg.LeaseOwner, cfg.ReleaseWhenIdle = lease, "replica-a", true
+	})
+	live, unsubscribe, err := svc.Subscribe(t.Context(), parked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
+	entered, gate := make(chan struct{}, 1), make(chan struct{})
+	provider.awaitHook = gatedAwait(entered, gate)
+	provider.refusals.Store(1)
+	close(log.release)
+	receive(t, entered, "continuation wait")
+	if lease.free(t, parked.ID) {
+		t.Fatal("the lease was released while the continuation waited for its executor")
+	}
+	err = promptly(t, "SetMode", func() error {
+		_, err := svc.SetMode(context.Background(), parked.ID, session.ModePlan)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	for ev := receive(t, live, "event"); ev.Type != session.EvPlanContinuationFailed; {
+		ev = receive(t, live, "continuation failure")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !lease.free(t, parked.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the lease is still held after the superseded continuation failed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
