@@ -29,6 +29,7 @@ import (
 	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest"
 )
 
 // auditSecret is planted in every bearer; no record may hold it.
@@ -115,9 +116,9 @@ var (
 func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 	buf := &auditBuffer{}
 	rec := apiaudit.New(auditsink.New(buf, auditsink.Origin{}), apiaudit.Origin{}, nil)
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: agent.NewEngine(agent.Deps{
-			LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(allowRules(), nil), Model: "test-model",
+			LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "test-model",
 		}),
 		Store:             memstore.New(),
 		EventLog:          memstore.NewEventLog(),
@@ -132,10 +133,10 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 		Validator: auditValidator{auditBearer("alice"): auditAlice, auditBearer("bob"): auditBob},
 		Audit:     rec,
 	})
-	client, cleanup := dialGRPCSecure(t, svc, auth)
+	client, cleanup := servertest.DialGRPCSecure(t, svc, auth)
 	defer cleanup()
 
-	alice := bearerCtx(t.Context(), auditBearer("alice"))
+	alice := servertest.BearerCtx(t.Context(), auditBearer("alice"))
 	created, err := client.CreateSession(alice, &mecatlv1.CreateSessionRequest{})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -144,12 +145,12 @@ func TestMecak8sRecordsRequestsAndOwnershipChecks(t *testing.T) {
 	if _, err := client.GetSession(alice, &mecatlv1.GetSessionRequest{SessionId: id}); err != nil {
 		t.Fatalf("Alice's GetSession: %v", err)
 	}
-	if _, err := client.GetSession(bearerCtx(t.Context(), auditBearer("bob")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.NotFound {
+	if _, err := client.GetSession(servertest.BearerCtx(t.Context(), auditBearer("bob")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.NotFound {
 		t.Fatalf("Bob's GetSession = %v, want NotFound", err)
 	}
 	// A bearer the validator refuses, though its claims decode: the record
 	// must name no one from them.
-	if _, err := client.GetSession(bearerCtx(t.Context(), auditBearer("mallory")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.Unauthenticated {
+	if _, err := client.GetSession(servertest.BearerCtx(t.Context(), auditBearer("mallory")), &mecatlv1.GetSessionRequest{SessionId: id}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("refused GetSession = %v, want Unauthenticated", err)
 	}
 	// A stream's ownership check names the stream's request.

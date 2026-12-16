@@ -1,7 +1,6 @@
 package serverintegration
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
@@ -9,23 +8,11 @@ import (
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-type connectorBrokerSpy struct {
-	brokercontract.Service
-	attaches int
-}
-
-func (s *connectorBrokerSpy) AttachSession(ctx context.Context, id session.SessionID) (brokercontract.Attachment, brokercontract.AttachOutcome, error) {
-	s.attaches++
-	return s.Service.AttachSession(ctx, id)
-}
-
 func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brokercontract.EnrollmentState, catalogue brokercontract.CatalogueState) {
 	t.Helper()
 	ctx := session.WithPrincipal(t.Context(), connectorOwner())
-	spy := &connectorStoreSpy{SessionStore: f.sessions}
-	brokerSpy := &connectorBrokerSpy{Service: f.config.MCPBroker}
-	inspector := f.inspectionService(spy, brokerSpy)
-	before, err := spy.Load(ctx, f.session.ID)
+	saves, attaches := f.sessions.saves.Load(), f.brokers.attaches.Load()
+	before, err := f.sessions.Load(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +28,7 @@ func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brok
 	builds := len(f.catalogueBuilds)
 	f.mu.Unlock()
 	for range 3 {
-		inventory, err := inspector.ListSessionMcpConnectors(ctx, f.session.ID)
+		inventory, err := f.service.ListSessionMcpConnectors(ctx, f.session.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,14 +45,14 @@ func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brok
 			}
 		}
 	}
-	after, err := spy.Load(ctx, f.session.ID)
+	after, err := f.sessions.Load(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if brokerSpy.attaches != 0 {
+	if f.brokers.attaches.Load() != attaches {
 		t.Fatal("inspection attached or created broker state")
 	}
-	if spy.saves != 0 || !reflect.DeepEqual(before, after) {
+	if f.sessions.saves.Load() != saves || !reflect.DeepEqual(before, after) {
 		t.Fatal("inspection changed persisted session")
 	}
 	gotA, gotCallsA := f.mcpA.snapshot()
@@ -121,23 +108,23 @@ func TestBrokerMCPStatus_Scenario1_PersistedPendingGate(t *testing.T) {
 		t.Fatalf("cancelled terminal broker attempt = %#v, %v", cancelled, err)
 	}
 
-	store := &connectorStoreSpy{SessionStore: f.sessions}
-	inventory, err := f.inspectionService(store, f.config.MCPBroker).ListSessionMcpConnectors(ctx, f.session.ID)
+	saves := f.sessions.saves.Load()
+	inventory, err := f.service.ListSessionMcpConnectors(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if inventory.EnrollmentState != "not_started" {
 		t.Fatalf("enrollment state = %q, want no active broker enrollment", inventory.EnrollmentState)
 	}
-	after, err := store.Load(ctx, f.session.ID)
+	after, err := f.sessions.Load(ctx, f.session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := after.PendingWorkspaceEnrollment(); !ok || string(got.ID) != string(started.Ref.ID) {
 		t.Fatalf("persisted pending gate = %+v, %v; want enrollment %q", got, ok, started.Ref.ID)
 	}
-	if store.saves != 0 {
-		t.Fatalf("inspection saved or settled persisted enrollment %d times", store.saves)
+	if got := f.sessions.saves.Load() - saves; got != 0 {
+		t.Fatalf("inspection saved or settled persisted enrollment %d times", got)
 	}
 }
 
@@ -154,7 +141,7 @@ func TestBrokerMCPStatus_Scenario1_PublicationBeforeSessionCommit(t *testing.T) 
 			} else {
 				f.sessions.failSaves.Store(true)
 			}
-			if _, err := f.service.ConnectWorkspaceServices(t.Context(), f.session.ID); err == nil {
+			if _, err := f.service.ConnectWorkspaceServices(f.ctx, f.session.ID); err == nil {
 				t.Fatal("injected failure did not fire")
 			}
 			pending, err := f.sessions.Load(t.Context(), f.session.ID)
