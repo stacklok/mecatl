@@ -517820,6 +517820,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797390012667,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5fd376c6a40e84aa83779bd880b55bf9c16bf5ff",
+          "message": "test(server): move shared test helpers into helper files (#3284)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T10:44:01+01:00",
+          "tree_id": "801fe1f5cb437909273fee005250c5f9121690ec",
+          "url": "https://github.com/stacklok/mecatl/commit/5fd376c6a40e84aa83779bd880b55bf9c16bf5ff"
+        },
+        "date": 1797414991003,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -673126,6 +673165,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797414984932,
+  "lastUpdate": 1797414991973,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
