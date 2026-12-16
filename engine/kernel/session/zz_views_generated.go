@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 6fd52722eaeff50a89f773d8a6d63ab60edf7b4668ec16305cd38d6745fbb9ce.
+// Selected view layouts, source policy and documentation fingerprint: 2cd9b00eaf9d9cbab47e33f41167f355b61d6f35e3d5b657863b31f224a028ab.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):

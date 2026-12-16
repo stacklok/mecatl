@@ -10,7 +10,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 )
 
-// state is the Call's call-sequencing state.
+// state is a Call or Batch's call-sequencing state.
 type state int
 
 const (
@@ -269,19 +269,18 @@ func (c *Call) commitInvocation(opCtx context.Context, inv session.ToolInvocatio
 // clean acceptance, proceeds to admission.
 func (c *Call) afterInvocationCommit(opCtx context.Context, res session.CommitResult, err error) (Result, error) {
 	c.res.InvocationCommit = res
-	preAppend := err != nil && res.Proposal == (history.CommitRef{})
-	switch {
-	case errors.Is(err, session.ErrAcceptanceUnknown):
+	switch classifyInvocationCommit(res, err) {
+	case commitPaused:
 		return c.pause(err)
-	case preAppend && errors.Is(err, codec.ErrLimitExceeded):
+	case commitPreparationLimit:
 		// Nothing ran and nothing was appended, so the model loop can continue
 		// with a known non-invocation that retains no Executor text.
 		return c.commitDisposition(notInvoked(session.ToolNotInvokedPreparationFailed))
-	case preAppend && errors.Is(err, codec.ErrInvalidData):
+	case commitCaptureFailed:
 		return c.captureFailed()
-	case err != nil:
+	case commitError:
 		return c.finish(err)
-	case res.ReloadRequired:
+	case commitReloadRequired:
 		return c.finish(session.ErrReloadRequired)
 	}
 	return c.admitAndExecute(opCtx)
@@ -291,7 +290,7 @@ func (c *Call) afterInvocationCommit(opCtx context.Context, res session.CommitRe
 // and calls Executor.Execute once, then commits the resulting disposition.
 func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 	c.enterStage(StageAdmission)
-	view, err := c.acceptedInvocation()
+	view, err := acceptedInvocation(c.gate, c.callID, c.invPrevHead, c.res.InvocationCommit.Head)
 	if err != nil {
 		return c.finish(err)
 	}
@@ -312,10 +311,7 @@ func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 		if ctxErr := opCtx.Err(); ctxErr != nil {
 			reason, c.primaryErr = session.ToolIndeterminateCancelled, ctxErr
 		}
-		return c.commitDisposition(session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
-			Reason: reason,
-			Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
-		}})
+		return c.commitDisposition(indeterminate(reason))
 	}
 	if !validOutcome(out) {
 		return c.captureFailed()
@@ -324,19 +320,19 @@ func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 }
 
 // acceptedInvocation returns the Session-owned accepted ToolInvocation for
-// the call, scanning only the commits after invPrevHead. A gate that shut
-// down or lost ownership reports that error, as Admit would.
-func (c *Call) acceptedInvocation() (session.ToolInvocationView, error) {
-	snap, err := c.gate.Snapshot()
+// callID, scanning only the commits in (prevHead, commitHead]. A gate that
+// shut down or lost ownership reports that error, as Admit would.
+func acceptedInvocation(gate *sessiongate.Gate, callID session.RequestedCallID, prevHead, commitHead history.CommitRef) (session.ToolInvocationView, error) {
+	snap, err := gate.Snapshot()
 	if err != nil {
 		return session.ToolInvocationView{}, err
 	}
-	records, err := snap.RecordsBetween(c.invPrevHead, c.res.InvocationCommit.Head)
+	records, err := snap.RecordsBetween(prevHead, commitHead)
 	if err != nil {
 		return session.ToolInvocationView{}, err
 	}
 	for r := range records {
-		if v, ok := r.ToolInvocation(); ok && v.CallID() == c.callID {
+		if v, ok := r.ToolInvocation(); ok && v.CallID() == callID {
 			return v, nil
 		}
 	}
@@ -374,18 +370,70 @@ func (c *Call) commitDisposition(d session.ToolDisposition) (Result, error) {
 // failure.
 func (c *Call) afterDispositionCommit(res session.CommitResult, err error) (Result, error) {
 	c.res.DispositionCommit = res
-	switch {
-	case errors.Is(err, session.ErrAcceptanceUnknown):
+	switch classifyDispositionCommit(res, err) {
+	case commitPaused:
 		return c.pause(err)
-	case err != nil && res.Proposal == (history.CommitRef{}) && (errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, codec.ErrInvalidData)):
+	case commitCaptureFailed:
 		return c.captureFailed()
-	case err != nil:
+	case commitError:
 		return c.finish(err)
-	case res.ReloadRequired:
+	case commitReloadRequired:
 		return c.finish(session.ErrReloadRequired)
 	}
 	c.enterStage(StageCompleted)
 	return c.finish(c.primaryErr)
+}
+
+// commitOutcome classifies the result of a ToolInvocation or ToolDisposition
+// commit attempt identically for Call and Batch.
+type commitOutcome int
+
+const (
+	commitAccepted commitOutcome = iota
+	commitPaused
+	commitPreparationLimit
+	commitCaptureFailed
+	commitReloadRequired
+	commitError
+)
+
+// classifyInvocationCommit maps a ToolInvocation commit attempt to its shared
+// lifecycle outcome.
+func classifyInvocationCommit(res session.CommitResult, err error) commitOutcome {
+	preAppend := err != nil && res.Proposal == (history.CommitRef{})
+	switch {
+	case errors.Is(err, session.ErrAcceptanceUnknown):
+		return commitPaused
+	case preAppend && errors.Is(err, codec.ErrLimitExceeded):
+		return commitPreparationLimit
+	case preAppend && errors.Is(err, codec.ErrInvalidData):
+		return commitCaptureFailed
+	case err != nil:
+		return commitError
+	case res.ReloadRequired:
+		return commitReloadRequired
+	default:
+		return commitAccepted
+	}
+}
+
+// classifyDispositionCommit maps a ToolDisposition commit attempt to its
+// shared lifecycle outcome. Output is never stripped to fit: a pre-append
+// limit or data rejection is always a capture failure.
+func classifyDispositionCommit(res session.CommitResult, err error) commitOutcome {
+	preAppend := err != nil && res.Proposal == (history.CommitRef{})
+	switch {
+	case errors.Is(err, session.ErrAcceptanceUnknown):
+		return commitPaused
+	case preAppend && (errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, codec.ErrInvalidData)):
+		return commitCaptureFailed
+	case err != nil:
+		return commitError
+	case res.ReloadRequired:
+		return commitReloadRequired
+	default:
+		return commitAccepted
+	}
 }
 
 // captureFailed ends the Call without retaining error or payload text.
@@ -407,7 +455,16 @@ func (c *Call) notifyStage(s Stage) {
 	}
 }
 
-// notInvoked returns a Call-authored known non-invocation without diagnostic.
+// notInvoked returns a package-authored known non-invocation without diagnostic.
 func notInvoked(reason session.ToolNotInvokedReason) session.ToolDisposition {
 	return session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: reason}}
+}
+
+// indeterminate returns a package-authored indeterminate disposition with
+// omitted output and no diagnostic.
+func indeterminate(reason session.ToolIndeterminateReason) session.ToolDisposition {
+	return session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
+		Reason: reason,
+		Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
+	}}
 }

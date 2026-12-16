@@ -81,6 +81,10 @@ type toolExec struct {
 	execute            func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error)
 }
 
+func (*toolExec) Classify(toolexec.ClassifyInput) toolexec.Concurrency {
+	return toolexec.ConcurrencySerial
+}
+
 func (e *toolExec) Prepare(ctx context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
 	e.prepares.Add(1)
 	if e.prepare != nil {

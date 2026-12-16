@@ -1,38 +1,52 @@
-// Package toolexec executes one commit-gated tool call against a Session
-// hosted behind a sessiongate.Gate.
+// Package toolexec executes commit-gated tool calls against a Session hosted
+// behind a sessiongate.Gate.
 //
-// A Call runs its lifecycle phases in order, each at most once:
+// It provides two drivers over the same Executor contract and per-call
+// lifecycle rules:
 //
-//  1. Prerequisite check and Prepare: verifies that the RequestedCallID belongs
+//   - Call executes one requested tool call synchronously on the caller's
+//     goroutine without starting goroutines.
+//   - Batch executes a response's requested tool calls in read-parallel /
+//     mutate-serial waves using Executor.Classify, recording
+//     immediate-barrier ToolInvocation.Prerequisites and committing ready read
+//     dispositions independently while sibling reads remain in flight.
+//
+// Each requested call runs its lifecycle phases in order, each at most once:
+//
+//  1. Membership check and Prepare: verifies that the RequestedCallID belongs
 //     to the active run's latest accepted ModelResponse and is still unsettled,
 //     then calls Executor.Prepare to produce either effective ToolInvocation
 //     intent or a pre-invocation NotInvoked disposition.
 //  2. Invocation commit: commits the effective ToolInvocation (plus any
-//     caller-supplied Prerequisite call IDs) to the Session through the gate.
-//     A valid invocation that exceeds payload limits before external execution
-//     settles as ToolNotInvokedPreparationFailed so the caller's loop can
-//     continue.
+//     Prerequisite call IDs) to the Session through the gate. A valid
+//     invocation that exceeds payload limits before external execution settles
+//     as ToolNotInvokedPreparationFailed so the caller's loop can continue.
 //  3. Final admission and execution: only after ToolInvocation is accepted
-//     without reload does the Call acquire a sessiongate.Admission and invoke
+//     without reload does the driver acquire a sessiongate.Admission and invoke
 //     Executor.Execute at most once under the admission's context. The admission
 //     is released as soon as Execute returns, before any disposition commit.
 //  4. Disposition capture: commits the resulting ToolDisposition (Returned,
 //     NotInvoked, or Indeterminate) with strictly released output and optional
 //     scrubbed Diagnostic.
 //
-// Call never retries storage automatically, never re-runs Prepare or Execute
-// after a paused commit, never settles other sibling calls, and never ends the
-// run. A commit whose acceptance is unknown pauses the Call until an explicit
-// RetryCommit resubmits the gate's frozen batch. Unreleased raw tool output must
-// remain memory-only inside the Executor and never cross this package or enter
-// durable history.
+// Neither Call nor Batch retries storage automatically, re-runs Prepare or
+// Execute after a paused commit, or ends the run. A commit whose acceptance is
+// unknown pauses the driver until an explicit RetryCommit resubmits the gate's
+// frozen batch; in Batch, already-admitted sibling read workers continue
+// running while paused, release their Admissions on return, and buffer their
+// outcomes for RetryCommit. Unreleased raw tool output must remain memory-only
+// inside the Executor and never cross this package or enter durable history.
 //
-// Call is synchronous and caller-serialized: it starts no goroutines and owns
-// no subscribers, and storage attempts are bounded by the gate's ownership
-// context and commit timeout rather than a caller wait context.
+// In Batch, a single coordinator goroutine (the caller's goroutine) owns all
+// Classify, Prepare, Snapshot, Commit, Retry, and Admit calls while worker
+// goroutines run only Executor.Execute for multi-call read waves. Because
+// Prepare and storage commits serialize on that coordinator goroutine, a slow
+// Prepare or a blocked storage append delays committing ready sibling outcomes
+// until it returns (deeper storage-wait responsiveness is tracked in #2894).
+// Storage attempts are bounded by the gate's ownership context and commit
+// timeout rather than a caller wait context.
 //
-// Provisional: this package is the single-call tool execution slice for #2892.
-// Revisit the Executor contract, Stage vocabulary, and spill/progress seams
-// when concurrent tool scheduling (#2893), hooks/asks, or live tool progress
-// are designed.
+// Provisional: hooks/asks, live tool progress, spill seams, and parkable
+// long-running tools remain deferred; revisit the Executor contract and Stage
+// vocabulary when those slices are designed.
 package toolexec
