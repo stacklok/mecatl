@@ -470414,6 +470414,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797443670905,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5deab4b1fba9beaff6364fe8a255dd81c0ef5d84",
+          "message": "feat(server): release the session lease when a run settles (#3207)\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T23:01:20+01:00",
+          "tree_id": "20c6a83f83f768b636ccb885b47e48934e3bb022",
+          "url": "https://github.com/stacklok/mecatl/commit/5deab4b1fba9beaff6364fe8a255dd81c0ef5d84"
+        },
+        "date": 1797459224834,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -677691,6 +677725,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797459219596,
+  "lastUpdate": 1797459225802,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
