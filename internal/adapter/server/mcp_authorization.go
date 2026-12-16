@@ -59,8 +59,12 @@ func brokerStateLost(err error) bool {
 }
 
 type authorizationExpiry struct {
-	timer   AuthorizationTimer
-	retries int
+	// authorizationID is the pending authorization the timer was armed for.
+	// stopAuthorizationExpiryFor stops the timer only for that authorization, so
+	// resolving one authorization cannot disarm the timer of a newer one.
+	authorizationID string
+	timer           AuthorizationTimer
+	retries         int
 }
 
 // MCPAuthorizationPresentation returns a live browser URL only after owner
@@ -415,7 +419,7 @@ func (s *Service) continueGrantedAuthorizationLocked(ctx context.Context, sess *
 		_ = sess.RestoreAuthorizationClaim(claimed)
 		return MCPAuthorizationResult{}, fmt.Errorf("%w: persist authorization claim", ErrInternal)
 	}
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, pending.Authorization.ID)
 	// A lazy bundle grant changes the attachment's model-visible metadata, but the
 	// parked session engine still owns its pre-authorization catalog. Publish the
 	// declared-only authenticated snapshot and rebuild from that exact snapshot
@@ -566,7 +570,7 @@ func (s *Service) registerAndStartGrantedAuthorization(ctx context.Context, sess
 			"session", string(sess.ID), "transition", string(transition))
 		return fmt.Errorf("%w: start authorization continuation: %s", ErrInternal, transition)
 	}
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, claimed.Authorization.ID)
 	s.cfg.Diagnostics.Log(ctx, port.LevelDebug, "MCP authorization: granted continuation started", "session", string(sess.ID))
 	return nil
 }
@@ -636,7 +640,7 @@ func (s *Service) resolveAuthorizationWithFailureLocked(ctx context.Context, ses
 			}
 		}
 	}()
-	s.stopAuthorizationExpiry(sess.ID)
+	s.stopAuthorizationExpiryFor(sess.ID, pending.Authorization.ID)
 	if !allowContinuation {
 		if err := s.appendAuthorizationResolution(ctx, sess.ID, pending, results, status); err != nil {
 			return MCPAuthorizationResult{}, fmt.Errorf("%w: persist terminal authorization lifecycle", ErrInternal)
@@ -986,7 +990,7 @@ func (s *Service) scheduleAuthorizationExpiryHolding(id session.SessionID, pendi
 	if delay < 0 {
 		delay = 0
 	}
-	entry := &authorizationExpiry{}
+	entry := &authorizationExpiry{authorizationID: pending.Authorization.ID}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -1010,12 +1014,25 @@ func (s *Service) scheduleAuthorizationExpiryHolding(id session.SessionID, pendi
 	}
 }
 
+// stopAuthorizationExpiry stops the session's expiry timer, whatever it was
+// armed for. Session-wide teardown (close, lease loss, registration repair)
+// uses it; resolving one authorization uses stopAuthorizationExpiryFor.
 func (s *Service) stopAuthorizationExpiry(id session.SessionID) {
+	s.stopAuthorizationExpiryFor(id, "")
+}
+
+// stopAuthorizationExpiryFor stops the session's expiry timer only when it was
+// armed for authorizationID ("" matches any).
+func (s *Service) stopAuthorizationExpiryFor(id session.SessionID, authorizationID string) {
 	s.mu.Lock()
 	entry := s.authorizationExpiry[id]
+	if entry == nil || (authorizationID != "" && entry.authorizationID != authorizationID) {
+		s.mu.Unlock()
+		return
+	}
 	delete(s.authorizationExpiry, id)
 	s.mu.Unlock()
-	if entry != nil && entry.timer != nil {
+	if entry.timer != nil {
 		entry.timer.Stop()
 	}
 }
