@@ -46,6 +46,8 @@ type idleLease struct {
 	renews   int
 	// beforeRelease runs before every Release reaches the backend.
 	beforeRelease func(releaseIndex int)
+	// granted records every successful Acquire, in order.
+	granted []port.Lease
 }
 
 func newIdleLease(inner port.SessionLease) *idleLease {
@@ -57,9 +59,21 @@ func (l *idleLease) Acquire(ctx context.Context, id session.SessionID, owner str
 	if err == nil {
 		l.mu.Lock()
 		l.acquires++
+		l.granted = append(l.granted, got)
 		l.mu.Unlock()
 	}
 	return got, err
+}
+
+// lastGranted returns the most recent successful Acquire.
+func (l *idleLease) lastGranted(t *testing.T) port.Lease {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.granted) == 0 {
+		t.Fatal("no lease was granted")
+	}
+	return l.granted[len(l.granted)-1]
 }
 
 func (l *idleLease) Renew(ctx context.Context, held port.Lease) (port.Lease, error) {
@@ -299,7 +313,13 @@ func idleCreate(t *testing.T, r *idleReplica) session.SessionID {
 // idleTurn runs one prompt to its end on r, the way a wire relay does.
 func idleTurn(t *testing.T, r *idleReplica, id session.SessionID, text string) string {
 	t.Helper()
-	run, err := r.svc.StartRun(context.Background(), id, text)
+	return idleTurnAs(t, context.Background(), r, id, text)
+}
+
+// idleTurnAs is idleTurn with the caller's context, which can carry a principal.
+func idleTurnAs(t *testing.T, ctx context.Context, r *idleReplica, id session.SessionID, text string) string {
+	t.Helper()
+	run, err := r.svc.StartRun(ctx, id, text)
 	if err != nil {
 		t.Fatalf("StartRun on %s: %v", r.owner, err)
 	}
@@ -351,13 +371,25 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 		idleOptions{release: true, llm: mockllm.New(mockllm.TextTurn("reply one"), mockllm.TextTurn("reply three"))},
 		idleOptions{release: true, llm: mockllm.New(mockllm.TextTurn("reply two"))})
 	ctx := context.Background()
-	id := idleCreate(t, c.a)
+	owner := &session.Principal{Issuer: "https://issuer.example.com", Subject: "alice"}
+	as := session.WithPrincipal(ctx, owner)
+	createdSess, err := c.a.svc.CreateSession(as, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	id := createdSess.ID
 	created, err := c.store.Load(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if created.Owner == nil || created.Owner.Subject != owner.Subject || created.Owner.Issuer != owner.Issuer {
+		t.Fatalf("created owner = %+v, want %+v", created.Owner, owner)
+	}
+	if created.Incarnation() == "" {
+		t.Fatal("created session has no incarnation")
+	}
 
-	idleTurn(t, c.a, id, "first")
+	idleTurnAs(t, as, c.a, id, "first")
 	waitIdleReleases(t, c.lease, 1)
 	if !c.lease.free(t, id) {
 		t.Fatal("lease is still held after A's run settled")
@@ -366,14 +398,18 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 		t.Fatalf("A ActiveRuns after settle = %d, want 0", got)
 	}
 
-	if got := idleTurn(t, c.b, id, "second"); got != "reply two" {
+	afterFirst, err := c.store.Load(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idleTurnAs(t, as, c.b, id, "second"); got != "reply two" {
 		t.Fatalf("B reply = %q", got)
 	}
 	afterB, err := c.store.Load(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := idleTurn(t, c.a, id, "third"); got != "reply three" {
+	if got := idleTurnAs(t, as, c.a, id, "third"); got != "reply three" {
 		t.Fatalf("A reply = %q", got)
 	}
 	afterA, err := c.store.Load(ctx, id)
@@ -393,8 +429,16 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 		if sess.ID != created.ID || sess.Mode != created.Mode || sess.EnvironmentRef != created.EnvironmentRef {
 			t.Errorf("session identity changed %s: %+v vs %+v", name, sess, created)
 		}
-		if (sess.Owner == nil) != (created.Owner == nil) || (sess.Owner != nil && *sess.Owner != *created.Owner) {
-			t.Errorf("owner changed %s", name)
+		if sess.Owner == nil || *sess.Owner != *created.Owner {
+			t.Errorf("owner changed %s: %+v, want %+v", name, sess.Owner, created.Owner)
+		}
+	}
+	// Counters are per run (a new prompt resets them): each replica saves the
+	// totals of its own one-model-call turn, with nothing left over from the
+	// previous holder's run.
+	for name, sess := range map[string]*session.Session{"A's first turn": afterFirst, "B's turn": afterB, "A's turn after B": afterA} {
+		if want := (session.Counters{Turns: 1}); sess.Counters != want {
+			t.Errorf("counters after %s = %+v, want %+v", name, sess.Counters, want)
 		}
 	}
 	waitIdleReleases(t, c.lease, 3)
@@ -402,6 +446,45 @@ func TestLeaseReleaseWhenIdleHandsSessionOverBetweenTurns(t *testing.T) {
 
 // TestLeaseReleaseWhenIdleHoldsAndRenewsWhileRunLive: while a run is live the lease is
 // held and renewed, however far the clock moves, so the other replica is refused.
+// TestLeaseReleaseWhenIdleCrashedHolderIsTakenOverAfterTTL (#3193 AC 7): when
+// the holder dies mid-run it never releases or renews. Another replica is
+// refused until the lease TTL has passed, then takes the session over with a
+// strictly higher fencing token, and the session keeps its incarnation. The dead
+// holder is emulated by a lease acquired under A's owner that nothing renews.
+func TestLeaseReleaseWhenIdleCrashedHolderIsTakenOverAfterTTL(t *testing.T) {
+	c := newIdleCluster(t, idleOn, idleOptions{release: true, llm: mockllm.New(mockllm.TextTurn("taken over"))})
+	ctx := context.Background()
+	id := idleCreate(t, c.a)
+	created, err := c.store.Load(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead, err := c.lease.Acquire(ctx, id, "replica-a")
+	if err != nil {
+		t.Fatalf("acquire for the dead holder: %v", err)
+	}
+
+	if _, err := c.b.svc.StartRun(ctx, id, "too early"); !errors.Is(err, server.ErrSessionLeasedElsewhere) {
+		t.Fatalf("StartRun on B before the TTL = %v, want ErrSessionLeasedElsewhere", err)
+	}
+
+	c.clock.advance(idleTTL + time.Second)
+	if got := idleTurn(t, c.b, id, "after the TTL"); got != "taken over" {
+		t.Fatalf("B reply after the TTL = %q", got)
+	}
+	taken := c.lease.lastGranted(t)
+	if taken.Owner != "replica-b" || taken.Token <= dead.Token {
+		t.Fatalf("takeover lease = owner %q token %d, want replica-b with a token above the dead holder's %d", taken.Owner, taken.Token, dead.Token)
+	}
+	after, err := c.store.Load(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Incarnation() != created.Incarnation() {
+		t.Fatalf("incarnation after takeover = %q, want %q", after.Incarnation(), created.Incarnation())
+	}
+}
+
 func TestLeaseReleaseWhenIdleHoldsAndRenewsWhileRunLive(t *testing.T) {
 	gate := newIdleGateProvider("slow reply")
 	c := newIdleCluster(t, idleOptions{release: true, llm: gate, renew: 2 * time.Millisecond}, idleOn)
@@ -557,12 +640,24 @@ func TestLeaseReleaseWhenIdleRefusesLateSaveFromReleasingReplica(t *testing.T) {
 // rebuilds it and sees what B wrote in between.
 func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	var built atomic.Int32
+	var (
+		mu         sync.Mutex
+		buildModes []session.PermissionMode
+	)
+	requests := &idleRecordingProvider{}
+	// The per-session engines save through the cluster's shared store, set once
+	// the cluster exists; the factory runs only after that.
+	var shared port.SessionStore
 	withFactory := func(cfg *server.Config) {
-		cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 			built.Add(1)
+			mu.Lock()
+			buildModes = append(buildModes, mode)
+			mu.Unlock()
 			eng := agent.NewEngine(agent.Deps{
-				LLM:     mockllm.New(mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok")),
+				LLM:     requests,
 				Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "per-session",
+				Store:   shared,
 			})
 			return server.SessionEngineResult{Engine: eng, Close: func() error { return nil }}, nil
 		}
@@ -571,6 +666,7 @@ func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	}
 	withEngines := idleOptions{release: true, mutate: withFactory}
 	c := newIdleCluster(t, withEngines, withEngines)
+	shared = c.store
 	selector := server.ProviderSelector{ProviderID: "openrouter", ModelID: "m"}
 	ctx := context.Background()
 
@@ -589,6 +685,7 @@ func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	if _, err := c.b.svc.SetMode(ctx, id, session.ModeAccept); err != nil {
 		t.Fatalf("SetMode on B: %v", err)
 	}
+	idleTurn(t, c.b, id, "from B")
 
 	// Past the idle bound, the next engine registration on A reclaims the engine
 	// of a session A no longer owns.
@@ -605,13 +702,48 @@ func TestLeaseReleaseWhenIdleReclaimsEngineAndRebuildsFromStore(t *testing.T) {
 	if built.Load() == builtBefore {
 		t.Fatal("A did not rebuild the engine for the next turn")
 	}
-	got, err := c.a.svc.GetSession(ctx, id)
-	if err != nil {
-		t.Fatal(err)
+	// The rebuilt engine itself observed B's writes: the factory got B's mode,
+	// and A's model request carries B's turn in its history.
+	mu.Lock()
+	lastMode := buildModes[len(buildModes)-1]
+	mu.Unlock()
+	if lastMode != session.ModeAccept {
+		t.Fatalf("mode passed to A's rebuilt engine = %q, want what B wrote (%q)", lastMode, session.ModeAccept)
 	}
-	if got.Mode != session.ModeAccept {
-		t.Fatalf("mode after A rebuilt = %q, want what B wrote (%q)", got.Mode, session.ModeAccept)
+	if last := requests.last(); !slices.Contains(last, "user:from B") || !slices.Contains(last, "user:again") {
+		t.Fatalf("A's model request after the rebuild = %q, want B's turn and A's new prompt", last)
 	}
+}
+
+// idleRecordingProvider answers every turn with "ok" and records the history of
+// each request as role:text lines.
+type idleRecordingProvider struct {
+	mu       sync.Mutex
+	requests [][]string
+}
+
+func (p *idleRecordingProvider) Stream(ctx context.Context, req port.LLMRequest) (iter.Seq2[port.Chunk, error], error) {
+	var lines []string
+	for _, m := range req.Messages {
+		lines = append(lines, string(m.Role)+":"+m.Text)
+	}
+	p.mu.Lock()
+	p.requests = append(p.requests, lines)
+	p.mu.Unlock()
+	return mockllm.New(mockllm.TextTurn("ok")).Stream(ctx, req)
+}
+
+func (*idleRecordingProvider) Capabilities() port.ProviderCapabilities {
+	return port.ProviderCapabilities{}
+}
+
+func (p *idleRecordingProvider) last() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.requests) == 0 {
+		return nil
+	}
+	return p.requests[len(p.requests)-1]
 }
 
 // TestLeaseReleaseWhenIdleNoDoubleRelease: after the run has settled nothing is held,
