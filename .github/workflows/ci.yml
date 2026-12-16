@@ -1100,6 +1100,14 @@ jobs:
         continue-on-error: true
         run: task test:server-consumer
 
+      # The server's test packages must build in a module of their own (#3195):
+      # this builds them with GOWORK=off in a throwaway module that holds only the
+      # server and the root packages that move with it at the cut, and requires
+      # only the sibling modules the session module may require. Replace it with
+      # the session module's standalone build when the cut lands (#3196).
+      - name: Build the session server's tests without the root module
+        run: task test:server-tests-standalone
+
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd
       # build/test closure of those jobs. Fails if a new import drags one in. Runs
