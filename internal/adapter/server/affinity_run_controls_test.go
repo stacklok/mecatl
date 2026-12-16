@@ -490,6 +490,11 @@ func TestAffinityRunControlsOnOtherReplica(t *testing.T) {
 				}
 			}
 
+			// The HTTP watch route on B follows the same log.
+			if !affinityHTTPWatchSees(t, c.b, id, string(session.EvToolCall)) {
+				t.Fatal("HTTP watch on B ended before A's tool call")
+			}
+
 			// Let the run go on. Only A's steer reaches the next model request.
 			c.a.gate.open()
 			events := awaitAffinity(t, done, "A's run to end")
@@ -517,12 +522,62 @@ func TestAffinityRunControlsOnOtherReplica(t *testing.T) {
 					t.Fatalf("transcript carries %q, a steer sent to B", text)
 				}
 			}
-			// The HTTP replay on B reads the same log and holds A's terminal result.
+			// The HTTP and gRPC replays on B read the same log and hold A's terminal
+			// result.
 			replay := affinityGetEvents(t, c.b, id)
 			if got := affinityStop(replay); got != string(session.StopEndTurn) {
 				t.Fatalf("HTTP events replay on B ends with stop %q, want A's %q", got, session.StopEndTurn)
 			}
+			replayStream, err := c.b.grpc.StreamSessionEvents(ctx, &mecatlv1.StreamSessionEventsRequest{SessionId: string(id)})
+			if err != nil {
+				t.Fatalf("StreamSessionEvents on B: %v", err)
+			}
+			var grpcReplay []*mecatlv1.Event
+			for {
+				ev, err := replayStream.Recv()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatalf("StreamSessionEvents on B: %v", err)
+				}
+				grpcReplay = append(grpcReplay, ev)
+			}
+			if got := affinityStop(grpcReplay); got != string(session.StopEndTurn) {
+				t.Fatalf("gRPC events replay on B ends with stop %q, want A's %q", got, session.StopEndTurn)
+			}
 		})
+	}
+}
+
+// affinityHTTPWatchSees follows GET /watch on r until an event of type want
+// arrives, and reports whether it did before the stream ended or timed out.
+func affinityHTTPWatchSees(t *testing.T, r *affinityReplica, id session.SessionID, want string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), affinityWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.http.URL+"/v1/sessions/"+string(id)+"/watch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(sessionaffinity.HeaderName, string(id))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET watch on %s: %v", r.name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET watch on %s: HTTP %d", r.name, resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if strings.Contains(line, `"type":"`+want+`"`) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
 	}
 }
 
@@ -739,5 +794,44 @@ func TestAffinityLiveStreamIsProcessLocal(t *testing.T) {
 	}
 	if got := awaitAffinity(t, onA, "the second event on A's live stream"); got != "from A again" && got != "from A" {
 		t.Fatalf("live stream on A received %q, want A's own events", got)
+	}
+}
+
+// TestAffinityUnqualifiedSteerFollowsTheLease: Service.Steer without a run id,
+// the routing call behind a Converse steer frame, promotes the steer into a new
+// run on a replica with no run of its own only when the lease is free. After A's
+// run has settled, B refuses it while A keeps the lease (ReleaseWhenIdle off) and
+// runs it once A has released the lease (on).
+func TestAffinityUnqualifiedSteerFollowsTheLease(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		name := "release-when-idle-off"
+		if release {
+			name = "release-when-idle-on"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := newAffinityCluster(t, affinityOptions{release: release})
+			id, _ := settleOneRunOnA(t, c)
+			c.b.gate.open() // B's promoted run passes straight through the Hold tool
+
+			_, promoted, run, err := c.b.svc.Steer(context.Background(), id, "steer via B", nil, "", "")
+			if !release {
+				if !errors.Is(err, server.ErrSessionLeasedElsewhere) || promoted || run != nil {
+					t.Fatalf("Service.Steer on B with A holding the lease = (promoted %v, run %v, %v), want ErrSessionLeasedElsewhere", promoted, run != nil, err)
+				}
+				return
+			}
+			if err != nil || !promoted || run == nil {
+				t.Fatalf("Service.Steer on B with the lease free = (promoted %v, run %v, %v), want a promoted run", promoted, run != nil, err)
+			}
+			stop := make(chan session.StopReason, 1)
+			go func() { stop <- drainForResult(t, run) }()
+			if got := awaitAffinity(t, stop, "B's promoted run to end"); got != session.StopEndTurn {
+				t.Fatalf("B's promoted run stop = %q, want %q", got, session.StopEndTurn)
+			}
+			c.b.svc.FinishRun(id, run)
+			if got, want := transcriptUserTexts(t, c.store, id), []string{"first", "steer via B"}; !slices.Equal(got, want) {
+				t.Fatalf("transcript user texts = %q, want %q", got, want)
+			}
+		})
 	}
 }
