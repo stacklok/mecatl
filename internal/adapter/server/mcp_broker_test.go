@@ -17,27 +17,18 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
-	adapterbroker "github.com/stacklok/mecatl/internal/adapter/mcpbroker"
-	"github.com/stacklok/mecatl/internal/adapter/permconfig"
+	"github.com/stacklok/mecatl/internal/adapter/server/servertest/brokerfake"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
-func testBrokerRuntime(t *testing.T) *adapterbroker.Runtime {
+// testBrokerRuntime serves the one-tool calendar catalogue from the broker
+// fake; every call answers "ok". internal/serverintegration checks the fake
+// against the real broker runtime built the same way.
+func testBrokerRuntime(t *testing.T) *brokerfake.Runtime {
 	t.Helper()
-	declaration := mcpauthority.BrokerConfig{Routes: []permconfig.MCPServerProfile{{Name: "calendar", Auth: permconfig.MCPAuthProfile{Mode: "none"}}}}
-	discovered := []adapterbroker.ToolDefinition{{Backend: "calendar", Name: "mcp__calendar__list", Schema: json.RawMessage(`{"type":"object"}`), ReadOnly: true}}
-	catalogue, err := adapterbroker.Compile(declaration, discovered, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime, err := adapterbroker.New(catalogue, func(context.Context, adapterbroker.SessionRef, string, session.ToolCall) (session.ToolResult, error) {
+	return brokerfake.New(brokerfake.CalendarRoutes(), func(context.Context, session.SessionID, string, session.ToolCall) (session.ToolResult, error) {
 		return session.NewToolResult("call", "ok"), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runtime
 }
 
 func brokerEngineResultWithTools(tools []tool.Tool) SessionEngineResult {
@@ -248,7 +239,7 @@ func (s orderedDeleteStore) Delete(ctx context.Context, id session.SessionID) er
 	return s.prunable.Delete(ctx, id)
 }
 
-func newFlakyDeleteService(t *testing.T, id session.SessionID) (*Service, *adapterbroker.Runtime, *memstore.Store, *[]string) {
+func newFlakyDeleteService(t *testing.T, id session.SessionID) (*Service, *brokerfake.Runtime, *memstore.Store, *[]string) {
 	t.Helper()
 	runtime := testBrokerRuntime(t)
 	base := memstore.New()
@@ -429,22 +420,13 @@ func TestMCPBrokerAttachRollbackSerializesAgainstReattachCommit(t *testing.T) {
 }
 
 func TestMCPBrokerCloseSerializesAgainstEngineRebuild(t *testing.T) {
-	declaration := mcpauthority.BrokerConfig{Routes: []permconfig.MCPServerProfile{{Name: "calendar", Auth: permconfig.MCPAuthProfile{Mode: "none"}}}}
-	discovered := []adapterbroker.ToolDefinition{{Backend: "calendar", Name: "mcp__calendar__list", Schema: json.RawMessage(`{"type":"object"}`), ReadOnly: true}}
-	catalogue, err := adapterbroker.Compile(declaration, discovered, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	runtime, err := adapterbroker.New(catalogue, func(_ context.Context, _ adapterbroker.SessionRef, _ string, call session.ToolCall) (session.ToolResult, error) {
+	runtime := brokerfake.New(brokerfake.CalendarRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
 		close(entered)
 		<-release
 		return session.NewToolResult(call.ID, "ok"), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer runtime.Close()
 	var factoryCalls atomic.Int32
 	var wrapper tool.Tool
@@ -521,21 +503,13 @@ func TestMCPBrokerServiceShutdownBoundsAttachmentDrain(t *testing.T) {
 	engineCloseTimeout = 25 * time.Millisecond
 	defer func() { engineCloseTimeout = oldTimeout }()
 
-	declaration := mcpauthority.BrokerConfig{Routes: []permconfig.MCPServerProfile{{Name: "calendar", Auth: permconfig.MCPAuthProfile{Mode: "none"}}}}
-	catalogue, err := adapterbroker.Compile(declaration, []adapterbroker.ToolDefinition{{Backend: "calendar", Name: "mcp__calendar__list", Schema: json.RawMessage(`{"type":"object"}`), ReadOnly: true}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	runtime, err := adapterbroker.New(catalogue, func(_ context.Context, _ adapterbroker.SessionRef, _ string, call session.ToolCall) (session.ToolResult, error) {
+	runtime := brokerfake.New(brokerfake.CalendarRoutes(), func(_ context.Context, _ session.SessionID, _ string, call session.ToolCall) (session.ToolResult, error) {
 		close(entered)
 		<-release
 		return session.NewToolResult(call.ID, "ok"), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	var wrapper tool.Tool
 	service, err := NewService(Config{
 		Engine: brokerEngineResult().Engine, Store: memstore.New(), Diagnostics: port.NopDiagnostics{},

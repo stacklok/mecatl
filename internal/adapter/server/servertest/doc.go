@@ -1,7 +1,9 @@
 // Package servertest holds test fixtures for internal/adapter/server, like
 // net/http/httptest does for net/http: a placement provider and a service
 // constructor that bind sessions to an in-memory workspace, the in-memory gRPC
-// dial helpers, and a contract-level fake of the MCP broker.
+// dial helpers, and a contract-level fake of the MCP broker. The brokerfake
+// sub-package holds a fake of the broker runtime with a tool catalogue, which
+// does not import the server, so the server's white-box tests can use it too.
 //
 // The fixtures are shared by the server's own tests and by the integration tests
 // that live in other packages, so they have exported names. Nothing here is a

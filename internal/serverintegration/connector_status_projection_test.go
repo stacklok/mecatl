@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"encoding/json"
@@ -7,13 +7,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
+	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
 func brokerConnectorWireProjection(t *testing.T) {
@@ -28,12 +28,11 @@ func brokerConnectorWireProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = process.Close() })
-	svc, _ := connectorService(t, connectorOwner())
-	svc.cfg.MCPConnectorInspector = process.Runtime
+	svc := connectorServiceWithInspector(t, connectorOwner(), process.Runtime)
 	// No matching broker incarnation: configured names remain visible, but no
 	// stale success or private binding may be projected from the stored session.
 	ctx := session.WithPrincipal(t.Context(), connectorOwner())
-	out, err := NewHarnessServer(svc).ListSessionMcpConnectors(ctx, &mecatlv1.ListSessionMcpConnectorsRequest{SessionId: "connector-session"})
+	out, err := server.NewHarnessServer(svc).ListSessionMcpConnectors(ctx, &mecatlv1.ListSessionMcpConnectorsRequest{SessionId: "connector-session"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +49,7 @@ func brokerConnectorWireProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	NewHTTPHandler(svc).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/sessions/connector-session/mcp/connectors", nil))
+	server.NewHTTPHandler(svc).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/sessions/connector-session/mcp/connectors", nil))
 	if rec.Code != 200 {
 		t.Fatalf("HTTP %d", rec.Code)
 	}
@@ -68,17 +67,12 @@ func brokerConnectorWireProjection(t *testing.T) {
 	if !proto.Equal(out, &httpOut) {
 		t.Fatal("wire projections differ")
 	}
-	// The mechanical proto boundary still repairs a custom producer's bytes.
-	inventory, err := svc.ListSessionMcpConnectors(ctx, "connector-session")
-	if err != nil {
-		t.Fatal(err)
-	}
-	inventory.Connectors[0].Name = "bad\xffname"
-	repaired := toProtoConnectorInventory(inventory)
-	if !utf8.ValidString(repaired.Connectors[0].Name) {
-		t.Fatal("invalid UTF-8 reached protobuf")
-	}
-	if _, err := proto.Marshal(repaired); err != nil {
-		t.Fatal(err)
-	}
+}
+
+// TestBrokerMCPStatus_Scenario2_Redaction is the half of the server test of
+// the same name that needs the real broker process: the bounded wire
+// projection of its connector inventory. The server's half keeps the redacted
+// inspector error and the proto boundary's UTF-8 repair.
+func TestBrokerMCPStatus_Scenario2_Redaction(t *testing.T) {
+	t.Run("bounded broker wire projection", brokerConnectorWireProjection)
 }

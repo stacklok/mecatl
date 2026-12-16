@@ -18,18 +18,11 @@ repo     internal/syscaller
 #
 # Reached by the tests only:
 repo     cmd/mecatui/client
-repo     internal/adapter/apiaudit
 repo     internal/adapter/credentialstore
 repo     internal/adapter/gitenv
 repo     internal/adapter/llmendpoint
 repo     internal/adapter/mcp
 repo     internal/adapter/mcp/jq
-repo     internal/adapter/mcpauthority
-repo     internal/adapter/mcpbroker
-repo     internal/adapter/mcpbroker/credentialenvelope
-repo     internal/adapter/mcpbroker/internal/testseam
-repo     internal/adapter/mcpbroker/sealedauthstorage
-repo     internal/adapter/mcpsecretfile
 repo     internal/adapter/memory
 repo     internal/adapter/microvm
 repo     internal/adapter/permconfig
