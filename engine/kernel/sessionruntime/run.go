@@ -36,12 +36,12 @@ const (
 	// where a run stops when its accepted outcome could not be closed out
 	// because group ownership ended.
 	RunStageOutcomeCommit
-	// RunStageTools covers the sequential preparation, invocation, and
-	// disposition commits of the tool calls an accepted model response
-	// requested. It is coarse: individual calls are observed through their
-	// committed ToolInvocation and ToolDisposition records. Stopping here
-	// means a tool commit paused, failed, or required reload, or ownership
-	// ended.
+	// RunStageTools covers the preparation, invocation, and disposition commits
+	// of the tool calls an accepted model response requested (scheduled in
+	// read-parallel / mutate-serial waves by toolexec.Batch). It is coarse:
+	// individual calls are observed through their committed ToolInvocation and
+	// ToolDisposition records. Stopping here means a tool commit paused, failed,
+	// or required reload, or ownership ended.
 	RunStageTools
 	// RunStageCaptureFailed means the outcome was not capturable and the
 	// capture-failure closeout was not attempted because ownership ended.
@@ -300,7 +300,7 @@ type Run struct {
 	acceptedRunID     session.RunID
 	acceptedRequestID session.ModelRequestID
 
-	// Driver state. RetryCommit routes from closingOut, toolCall, and it, in
+	// Driver state. RetryCommit routes from closingOut, toolBatch, and it, in
 	// that order, never from res.Stage.
 	res          RunResult
 	pendingUsage *session.UsageReport
@@ -309,11 +309,14 @@ type Run struct {
 	// turnRequestCounted reports that the current turn's accepted request was
 	// counted in res.ModelSteps, so retried later commits never recount it.
 	turnRequestCounted bool
-	// pendingCalls are the current response's unsettled calls in response
-	// order; while toolCall is non-nil it is executing pendingCalls[0].
+	// pendingCalls holds the current response's unsettled calls in response
+	// order between afterOutcome and toolBatch creation.
 	pendingCalls []session.RequestedCallID
-	// toolCall is the executing or paused tool call, or nil.
-	toolCall *toolexec.Call
+	// toolBatch is the executing or paused response tool batch, or nil.
+	toolBatch *toolexec.Batch
+	// batchSettled is the cumulative settled count already absorbed from
+	// toolBatch into res.ToolCalls across pauses.
+	batchSettled int
 	// closingOut reports that the run entered its closeout, so a paused
 	// closeout resubmits the gate's frozen batch.
 	closingOut bool
@@ -506,12 +509,13 @@ func (run *Run) absorb(m modelexec.Result) {
 // each turn wins final admission, invokes Config.Invoker at most once
 // (streaming its Progress to subscriptions), and commits its outcome with
 // best-effort usage. When an accepted response requests tool calls, the
-// driver enters RunStageTools and executes them one at a time, in response
-// order, through Config.ToolExecutor (each with its own invocation and
-// disposition commits, via toolexec.Call), then commits the next turn's
-// ModelRequest. The run is closed out when a response requests no tools or
-// the run stops. Observe it with Run.Wait, Run.Status, or Subscribe; stop it
-// with Run.Cancel.
+// driver enters RunStageTools and executes them through Config.ToolExecutor
+// via toolexec.Batch (overlapping adjacent ConcurrencyParallelRead calls and
+// committing ready dispositions independently while enforcing serial barriers
+// and durable immediate-barrier Prerequisites), then commits the next turn's
+// ModelRequest once every requested call has settled. The run
+// is closed out when a response requests no tools or the run stops. Observe it
+// with Run.Wait, Run.Status, or Subscribe; stop it with Run.Cancel.
 //
 // Outcomes, as reported by Run.Wait:
 //   - A first request commit failing before append starts no run; a later
@@ -621,6 +625,11 @@ func (r *SessionRuntime) toolExecutor() toolexec.Executor {
 // unavailableToolExecutor settles every call as ToolNotInvokedUnavailable
 // before invocation, so a runtime without a ToolExecutor continues its run.
 type unavailableToolExecutor struct{}
+
+// Classify serializes unavailable calls as barriers.
+func (unavailableToolExecutor) Classify(toolexec.ClassifyInput) toolexec.Concurrency {
+	return toolexec.ConcurrencySerial
+}
 
 // Prepare reports the call as not invoked because no executor is available.
 func (unavailableToolExecutor) Prepare(context.Context, toolexec.PrepareInput) (toolexec.Preparation, error) {
@@ -752,7 +761,8 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	} else {
 		run.state = RunStateDone
 		run.input, run.it, run.pendingUsage = RunInput{}, nil, nil
-		run.toolCall, run.pendingCalls, run.closingOut, run.turnRequestCounted = nil, nil, false, false
+		run.dropBatch()
+		run.pendingCalls, run.closingOut, run.turnRequestCounted = nil, false, false
 		run.cancel()
 		r.mode, r.run, r.provisional = modeIdle, nil, nil
 		r.publishLocked(Event{Kind: EventRunEnded, RunEnded: &RunEndedEvent{
@@ -774,7 +784,7 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 		return r.afterCloseout(run, res, err)
 	}
 	resumeModel := retry
-	if retry && run.toolCall != nil {
+	if retry && run.toolBatch != nil {
 		cont, paused, err := r.driveTools(run)
 		if !cont {
 			return paused, err
@@ -863,106 +873,101 @@ func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, pause
 	return true, false, nil
 }
 
-// driveTools executes pendingCalls one at a time in response order, resuming
-// a paused toolCall first, and then prepares the next model turn. It
-// continues (cont) only once every call settled and the next turn's
-// Interaction is in run.it; otherwise the run stopped or paused with the
-// reported result.
+// driveTools executes the current response's requested tool calls through
+// toolexec.Batch, resuming a paused toolBatch first, and then prepares the
+// next model turn. It continues (cont) only once every call settled and the
+// next turn's Interaction is in run.it; otherwise the run stopped or paused
+// with the reported result.
 func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 	run.res.Stage = RunStageTools
 	r.enterRunStage(run, RunStageTools)
-	for len(run.pendingCalls) > 0 {
-		if cont, paused, err = r.driveToolCall(run); !cont {
-			return false, paused, err
-		}
-	}
-	if cause := run.ctx.Err(); cause != nil {
-		// Never commit a request the canceled run would not invoke.
-		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
-	}
-	r.mu.Lock()
-	run.acceptedRequestID = session.ModelRequestID{}
-	r.mu.Unlock()
-	run.turnRequestCounted = false
-	it, err := r.newInteraction(run, nil)
-	if err != nil {
-		return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
-	}
-	run.it = it
-	return true, false, nil
-}
 
-// driveToolCall executes pendingCalls[0], or resumes a paused toolCall, and
-// advances pendingCalls on clean acceptance. An invoked call left unsettled is
-// closed out as indeterminate, never as not invoked.
-func (r *SessionRuntime) driveToolCall(run *Run) (cont, paused bool, err error) {
-	var tRes toolexec.Result
-	if run.toolCall == nil {
+	var bRes toolexec.BatchResult
+	if run.toolBatch == nil {
 		if cause := run.ctx.Err(); cause != nil {
-			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, run.pendingCalls))
+			uninvoked := run.pendingCalls
+			run.pendingCalls = nil
+			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, uninvoked))
 		}
-		call, newErr := toolexec.New(r.gate, r.toolExecutor(), toolexec.StepInput{
-			CallID: run.pendingCalls[0],
+		batch, newErr := toolexec.NewBatch(r.gate, r.toolExecutor(), toolexec.BatchInput{
+			Calls:  run.pendingCalls,
 			Limits: r.cfg.Session.Policy.PayloadLimits,
 		})
 		if newErr != nil {
-			return halt(r.closeRun(run, session.RunEndedError, newErr, nil, run.pendingCalls))
+			uninvoked := run.pendingCalls
+			run.pendingCalls = nil
+			return halt(r.closeRun(run, session.RunEndedError, newErr, nil, uninvoked))
 		}
-		run.toolCall = call
-		tRes, err = call.Execute(run.ctx)
+		run.toolBatch = batch
+		run.batchSettled = 0
+		run.pendingCalls = nil
+		bRes, err = batch.Execute(run.ctx)
 	} else {
-		tRes, err = run.toolCall.RetryCommit(run.ctx)
+		bRes, err = run.toolBatch.RetryCommit(run.ctx)
 	}
-	switch {
-	case tRes.Stage == toolexec.StageDispositionCommit || tRes.Stage == toolexec.StageCompleted || tRes.DispositionCommit != (session.CommitResult{}):
-		run.res.ToolCommit = tRes.DispositionCommit
-	case tRes.InvocationCommit != (session.CommitResult{}):
-		run.res.ToolCommit = tRes.InvocationCommit
+
+	if bRes.LastCommit != (session.CommitResult{}) {
+		run.res.ToolCommit = bRes.LastCommit
 	}
+	if delta := bRes.Settled - run.batchSettled; delta > 0 {
+		run.res.ToolCalls += delta
+		run.batchSettled = bRes.Settled
+	}
+
 	switch {
 	case errors.Is(err, session.ErrAcceptanceUnknown):
 		return false, true, err
 	case r.handle.Context().Err() != nil:
 		// Never write a synthetic ending under lost ownership.
+		run.dropBatch()
 		return false, false, cmp.Or(err, r.handle.Context().Err())
-	case tRes.InvocationCommit.ReloadRequired || tRes.DispositionCommit.ReloadRequired || errors.Is(err, session.ErrReloadRequired):
+	case bRes.ReloadRequired || errors.Is(err, session.ErrReloadRequired):
 		run.res.ReloadRequired = true
+		run.dropBatch()
 		return false, false, err
-	case tRes.Stage == toolexec.StageCaptureFailed:
-		run.toolCall = nil
+	case errors.Is(err, toolexec.ErrCaptureFailed):
+		run.dropBatch()
 		return halt(r.closeRunBulk(run, session.RunEndedCaptureFailed, toolexec.ErrCaptureFailed))
-	case tRes.Stage == toolexec.StageCompleted:
-		run.res.ToolCalls++
-		run.toolCall = nil
-		run.pendingCalls = run.pendingCalls[1:]
-		if err == nil {
-			return true, false, nil
-		}
+	case err == nil:
+		run.dropBatch()
 		if cause := run.ctx.Err(); cause != nil {
-			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, run.pendingCalls))
+			// Never commit a request the canceled run would not invoke.
+			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
 		}
-		return halt(r.closeRun(run, session.RunEndedError, err, nil, run.pendingCalls))
+		r.mu.Lock()
+		run.acceptedRequestID = session.ModelRequestID{}
+		r.mu.Unlock()
+		run.turnRequestCounted = false
+		it, err := r.newInteraction(run, nil)
+		if err != nil {
+			return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
+		}
+		run.it = it
+		return true, false, nil
 	case errors.Is(err, resourcegroup.ErrGroupShuttingDown):
-		run.toolCall = nil
+		run.dropBatch()
 		return false, false, err
+	default:
+		return r.closeUnsettledToolBatch(run, bRes, err)
 	}
-	// The call stopped before its disposition was accepted.
-	return r.closeUnsettledToolCall(run, tRes, err)
 }
 
-// closeUnsettledToolCall ends the run after pendingCalls[0] stopped without an
-// accepted disposition, settling it as indeterminate when Execute was entered
-// and as not invoked otherwise.
-func (r *SessionRuntime) closeUnsettledToolCall(run *Run, tRes toolexec.Result, err error) (cont, paused bool, closeErr error) {
-	run.toolCall = nil
-	cur, invoked, uninvoked := run.pendingCalls[0], (*session.RequestedCallID)(nil), run.pendingCalls
-	if tRes.Invoked {
-		invoked, uninvoked = &cur, run.pendingCalls[1:]
-	}
+// dropBatch clears the active tool batch and its settled counter together so
+// they never drift across terminal transitions.
+func (run *Run) dropBatch() {
+	run.toolBatch = nil
+	run.batchSettled = 0
+}
+
+// closeUnsettledToolBatch ends the run after toolBatch stopped with unsettled
+// calls, settling each call in UnsettledInvoked as indeterminate and each call
+// in UnsettledUninvoked as not invoked.
+func (r *SessionRuntime) closeUnsettledToolBatch(run *Run, bRes toolexec.BatchResult, err error) (cont, paused bool, closeErr error) {
+	run.dropBatch()
 	if cause := run.ctx.Err(); cause != nil {
-		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, invoked, uninvoked))
+		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 	}
-	return halt(r.closeRun(run, session.RunEndedError, err, invoked, uninvoked))
+	return halt(r.closeRun(run, session.RunEndedError, err, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 }
 
 // rejectedForLimits reports a batch rejected for limits before any storage
@@ -982,32 +987,38 @@ func (r *SessionRuntime) beginCloseout(run *Run, reason session.RunEndedReason, 
 }
 
 // closeRun commits the run's ordinary ending, first settling the unsettled
-// calls it is given: invoked (an invoked call whose disposition was not
-// accepted, or nil) as indeterminate with omitted output, and each of
-// uninvoked as not invoked, using the cancelled reasons for RunEndedInterrupted
-// and the other reasons otherwise. Callers never pass settled calls. If the
-// ordinary batch is rejected for limits before any append, it falls back to the
-// minimal bulk RunEndedLimit ending that may use reserved closeout room and
-// derives the same settlement. primary is the run's error once the closeout is
-// accepted (or the limit error when primary is nil and the fallback runs).
-func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked *session.RequestedCallID, uninvoked []session.RequestedCallID) (bool, error) {
+// calls it is given in response order: each of invoked (invoked calls whose
+// disposition was not accepted) as indeterminate with omitted output, and each
+// of uninvoked as not invoked, using the cancelled reasons for
+// RunEndedInterrupted and the other reasons otherwise. Both slices must be
+// disjoint and sorted in response order; callers never pass settled calls. If
+// the ordinary batch is rejected for limits before any append, it falls back
+// to the minimal bulk RunEndedLimit ending that may use reserved closeout room
+// and derives the same settlement. primary is the run's error once the
+// closeout is accepted (or the limit error when primary is nil and the
+// fallback runs).
+func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	indeterminate, notInvokedReason := session.ToolIndeterminateOther, session.ToolNotInvokedOther
 	if reason == session.RunEndedInterrupted {
 		indeterminate, notInvokedReason = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
 	}
 	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
-		if invoked != nil {
-			if err := b.AddToolDisposition(*invoked, session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
-				Reason: indeterminate,
-				Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
-			}}); err != nil {
-				return err
-			}
-		}
-		for _, call := range uninvoked {
-			if err := b.AddToolDisposition(call, session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: notInvokedReason}}); err != nil {
-				return err
+		i, j := 0, 0
+		for i < len(invoked) || j < len(uninvoked) {
+			if j >= len(uninvoked) || (i < len(invoked) && invoked[i].RequestRelative() < uninvoked[j].RequestRelative()) {
+				if err := b.AddToolDisposition(invoked[i], session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
+					Reason: indeterminate,
+					Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
+				}}); err != nil {
+					return err
+				}
+				i++
+			} else {
+				if err := b.AddToolDisposition(uninvoked[j], session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: notInvokedReason}}); err != nil {
+					return err
+				}
+				j++
 			}
 		}
 		return b.AddRunEnded(runID, session.RunEnded{Reason: reason})
