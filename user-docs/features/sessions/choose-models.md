@@ -346,12 +346,14 @@ Effort resolves in this order:
   `models.router.categories`, `models.subagent`, an agent definition's `model`,
   or an explicit tool-call selector) runs at that target's alias `effort`, or
   `auto` when omitted, overriding parent `/effort`. An explicit tool-call
-  `reasoning_effort` (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`) on
-  `Subagent`, `Parallel`, or `Team` overrides inherited, specialist, alias, and
-  router-category effort, and can be set without overriding `model`. Every newly
-  created child persists its initial effort; resuming a subagent keeps that
-  effort unless the `resume` call sets `reasoning_effort`, which updates and
-  persists the new effort on the child session.
+  `reasoning_effort` (`inherit`, `auto`, `low`, `medium`, `high`, `xhigh`, or
+  `max`) on `Subagent`, `Parallel`, or `Team` overrides inherited, specialist,
+  alias, and router-category effort (`inherit` is a no-op equivalent to
+  omitting; `auto` resets back to the provider default), and can be set without
+  overriding `model`. Every newly created child persists its initial effort;
+  resuming a subagent keeps that effort unless the `resume` call sets an
+  explicit `reasoning_effort`, which updates and persists the new effort on the
+  child session.
 - **Housekeeping slots:** an alias with an explicit `effort` runs that slot at
   that effort (through `effort_levels`); an alias without `effort` or with
   `effort: auto` sends no effort.
@@ -479,10 +481,10 @@ or display name of a result. Punctuation has no special query syntax.
 
 Each provider model row contains the exact `provider_id` plus `model_id`
 selection handle and the same safe metadata as `ListModels`, including
-`effort_levels_known` and, when known, `effort_levels` (an empty list means the
-model accepts no effort tier; omitted when unknown). Equal model IDs under
-different providers remain separate. Router-category rows omit `effort_levels`
-and `effort_levels_known` so they do not disclose their configured target. Output
+`effort_levels` when known (an empty list means the model accepts no effort
+tier; omitted when unknown). Equal model IDs under different providers remain
+separate. Router-category rows omit `effort_levels` so they do not disclose
+their configured target. Output
 defaults to 20 entries and is capped at 50 entries and 32 KiB. When
 `next_cursor` is present, call the tool again with only that value as `cursor`.
 A changed inventory invalidates the cursor, so restart without it. The tool does

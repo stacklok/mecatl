@@ -9284,7 +9284,7 @@ func planApprovalAvailable(cfg Config) bool {
 	return cfg.Interactive || cfg.PlanModeAutoApprove
 }
 
-const agentModelDiscoveryPostureNote = "Use DiscoverModels before making a justified explicit choice of delegation provider or model, and check its effort_levels and effort_levels_known fields when pairing a model with reasoning_effort. Omit delegation provider and model selectors by default so inherited/default selection and automatic routing apply; set them only when the user requests a selection or a concrete task capability justifies it. Use returned exact provider/model pairs only with delegation surfaces that explicitly accept both. model-router rows are delegation categories rather than session-selection targets. DiscoverModels is read-only and cannot switch the current session."
+const agentModelDiscoveryPostureNote = "Use DiscoverModels before making a justified explicit choice of delegation provider or model; when already inspecting a model row, its effort_levels field shows whether the model supports effort (empty list means no effort tiers; unsupported tiers step down automatically). Omit delegation provider and model selectors by default so inherited/default selection and automatic routing apply; set them only when the user requests a selection or a concrete task capability justifies it. Use returned exact provider/model pairs only with delegation surfaces that explicitly accept both. model-router rows are delegation categories rather than session-selection targets. DiscoverModels is read-only and cannot switch the current session."
 
 func applyAgentModelDiscoveryPosture(pc prompt.Config, catalog *tool.Catalog) prompt.Config {
 	if catalog == nil {

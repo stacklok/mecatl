@@ -111,7 +111,7 @@ func (memForker) Fork(_ context.Context, env tool.Environment, _ string) (tool.E
 }
 
 func TestDelegationEffortVocabularyMatchesApp(t *testing.T) {
-	want := append([]string{effortAuto}, effortVocabulary...)
+	want := append([]string{"inherit", effortAuto}, effortVocabulary...)
 	extractEnum := func(name string, raw json.RawMessage) []string {
 		t.Helper()
 		var prop struct {
@@ -386,6 +386,35 @@ func TestDelegationReasoningEffortSpecialistsTeamAndNoFS(t *testing.T) {
 	if !strings.Contains(res.Content, "openai:high") {
 		t.Fatalf("no-FS subagent expected openai:high step-down, got %q", res.Content)
 	}
+
+	// 4. Real writable explorer composition (mode:"read-write" without agent) and writable resume
+	// exercise buildWritableSubagentTargetEngineFactory through effortProvider.
+	res, err = subTool.Execute(ctx,
+		session.NewToolCall("call-rw-explorer", "Subagent", json.RawMessage(`{"prompt":"edit","mode":"read-write","reasoning_effort":"max"}`)),
+		memEnvironment("/ws"))
+	if err != nil || res.IsError {
+		t.Fatalf("writable explorer standalone effort failed: res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Content, "openai:high") {
+		t.Fatalf("writable explorer expected stepped-down openai:high, got %q", res.Content)
+	}
+	rwSess, err := store.Load(ctx, "subagent-call-rw-explorer")
+	if err != nil || rwSess.ReasoningEffort != "max" {
+		t.Fatalf("writable explorer persisted ReasoningEffort = %q (err=%v), want max", rwSess.ReasoningEffort, err)
+	}
+	res, err = subTool.Execute(ctx,
+		session.NewToolCall("call-rw-resume", "Subagent", json.RawMessage(`{"prompt":"finish","mode":"read-write","resume":"subagent-call-rw-explorer","reasoning_effort":"low"}`)),
+		memEnvironment("/ws"))
+	if err != nil || res.IsError {
+		t.Fatalf("writable explorer resume effort failed: res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Content, "openai:low") {
+		t.Fatalf("writable explorer resume expected openai:low, got %q", res.Content)
+	}
+	rwSess, err = store.Load(ctx, "subagent-call-rw-explorer")
+	if err != nil || rwSess.ReasoningEffort != "low" {
+		t.Fatalf("writable explorer resumed ReasoningEffort = %q (err=%v), want low", rwSess.ReasoningEffort, err)
+	}
 }
 
 func TestDelegationReasoningEffortParallelCompositionAndJudge(t *testing.T) {
@@ -500,12 +529,15 @@ func TestDelegationReasoningEffortSystemPromptThroughRealFactory(t *testing.T) {
 		t.Fatalf("StablePrefix without DiscoverModels missing delegation reasoning_effort guidance")
 	}
 
-	// With DiscoverModels: StablePrefix also mentions effort_levels / effort_levels_known.
+	// With DiscoverModels: StablePrefix also mentions effort_levels (and omits effort_levels_known).
 	withDiscovery := capture(catalogAssets{modelInventory: newTestModelInventory([]*mecatlv1.ModelInfo{{ProviderId: providerOpenAI, Id: model, EffortLevels: []string{"low", "high"}, EffortLevelsKnown: true}})})
-	for _, want := range []string{"reasoning_effort", "effort_levels", "effort_levels_known"} {
+	for _, want := range []string{"reasoning_effort", "effort_levels"} {
 		if !strings.Contains(withDiscovery.StablePrefix, want) {
 			t.Errorf("StablePrefix with DiscoverModels missing %q", want)
 		}
+	}
+	if strings.Contains(withDiscovery.StablePrefix, "effort_levels_known") {
+		t.Errorf("StablePrefix with DiscoverModels should not mention dropped effort_levels_known")
 	}
 
 	// Also prove through buildIsolated() with fully isolated XDG/UserModelDir state.

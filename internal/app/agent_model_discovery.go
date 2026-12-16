@@ -65,15 +65,14 @@ type agentModelDiscoveryArgs struct {
 }
 
 type agentModelDiscoveryModel struct {
-	ProviderID        string    `json:"provider_id"`
-	ModelID           string    `json:"model_id"`
-	DisplayName       string    `json:"display_name"`
-	Description       string    `json:"description,omitempty"`
-	Image             bool      `json:"image"`
-	Reasoning         bool      `json:"reasoning"`
-	ContextLimit      int64     `json:"context_limit"`
-	EffortLevels      *[]string `json:"effort_levels,omitempty"`
-	EffortLevelsKnown *bool     `json:"effort_levels_known,omitempty"`
+	ProviderID   string    `json:"provider_id"`
+	ModelID      string    `json:"model_id"`
+	DisplayName  string    `json:"display_name"`
+	Description  string    `json:"description,omitempty"`
+	Image        bool      `json:"image"`
+	Reasoning    bool      `json:"reasoning"`
+	ContextLimit int64     `json:"context_limit"`
+	EffortLevels *[]string `json:"effort_levels,omitempty"`
 }
 
 type agentModelDiscoveryProvider struct {
@@ -107,7 +106,7 @@ func newAgentModelDiscoveryTool(inventory server.ModelInventory, routerCategorie
 func (agentModelDiscoveryTool) Spec() tool.ToolSpec {
 	return tool.ToolSpec{
 		Name: agentModelDiscoveryToolName,
-		Description: "Find exact provider/model pairs and model-router delegation categories in the bounded resolved inventory. Provider model rows include effort_levels_known and, when known, effort_levels (empty list means the model accepts no effort tier; omitted when unknown) for choosing delegation reasoning_effort. Router-category rows use provider_id model-router, include an operator description, omit effort_levels metadata, and are delegation categories rather than session-selection targets. " +
+		Description: "Find exact provider/model pairs and model-router delegation categories in the bounded resolved inventory. Provider model rows include effort_levels when known (empty list means the model accepts no effort tier; omitted when unknown) for choosing delegation reasoning_effort. Router-category rows use provider_id model-router, include an operator description, omit effort_levels, and are delegation categories rather than session-selection targets. " +
 			"Omit provider_id to search all selectable providers; an unfiltered first call also returns providers with model counts. provider_id and model_id are exact filters. query is a literal search split with strings.Fields and lowercased with strings.ToLower; every term must match one safe field, including descriptions. " +
 			"limit defaults to 20 and is at most 50. Pass next_cursor back as cursor by itself to continue; if inventory changed, restart without a cursor. Results are bounded to 32 KiB. " +
 			"This read-only tool never probes providers, never selects a model, and never changes the current session.",
@@ -252,13 +251,11 @@ func discoveryProjection(models []*mecatlv1.ModelInfo, routerCategories []permco
 		if model == nil || model.GetProviderId() == "" || model.GetId() == "" {
 			continue
 		}
-		known := model.GetEffortLevelsKnown()
 		row := agentModelDiscoveryModel{
 			ProviderID: model.GetProviderId(), ModelID: model.GetId(), DisplayName: model.GetDisplayName(),
 			Image: model.GetImage(), Reasoning: model.GetReasoning(), ContextLimit: model.GetContextLimit(),
-			EffortLevelsKnown: &known,
 		}
-		if known {
+		if model.GetEffortLevelsKnown() {
 			rawLevels := model.GetEffortLevels()
 			levels := make([]string, len(rawLevels))
 			copy(levels, rawLevels)
@@ -288,8 +285,8 @@ func discoveryProjection(models []*mecatlv1.ModelInfo, routerCategories []permco
 		if projection[a].ContextLimit != projection[b].ContextLimit {
 			return projection[a].ContextLimit < projection[b].ContextLimit
 		}
-		aKnown := projection[a].EffortLevelsKnown != nil && *projection[a].EffortLevelsKnown
-		bKnown := projection[b].EffortLevelsKnown != nil && *projection[b].EffortLevelsKnown
+		aKnown := projection[a].EffortLevels != nil
+		bKnown := projection[b].EffortLevels != nil
 		if aKnown != bKnown {
 			return !aKnown
 		}

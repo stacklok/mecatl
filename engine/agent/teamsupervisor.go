@@ -281,7 +281,9 @@ type MemberBuild struct {
 // (Target.Model == "" with Target.ReasoningEffort != ""), spec.Selector carries
 // the complete target and evidence to the same factory. A defined member without
 // an explicit model selector keeps its own model, applying any effort override
-// from spec.Selector.Target.ReasoningEffort.
+// from spec.Selector.Target.ReasoningEffort. A factory that cannot honor an
+// explicit reasoning_effort override fails closed by returning a nil Engine
+// (consistent with Subagent and Parallel target factories).
 type MemberEngine func(spec MemberSpec, routedModel string) MemberBuild
 
 // Supervisor orchestrates one agent team. Build it with NewSupervisor, enrol
@@ -891,13 +893,6 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		}
 		s.team.RemoveMember(spec.Name)
 		return fmt.Errorf("%w for %q", ErrNilEngine, spec.Name)
-	}
-	if explicitEffort != "" && strings.TrimSpace(eng.ReasoningEffort()) != explicitEffort {
-		if build.Close != nil {
-			_ = build.Close()
-		}
-		s.team.RemoveMember(spec.Name)
-		return fmt.Errorf("per-member `reasoning_effort` override %q is not supported by member factory for %q", explicitEffort, spec.Name)
 	}
 	if !hasModelSelector {
 		routeAccepted := strings.TrimSpace(routedModel) == "" ||

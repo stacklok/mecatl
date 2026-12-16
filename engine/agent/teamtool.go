@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -53,7 +54,8 @@ const maxTeamPreview = 200
 // Target.ReasoningEffort != ""), spec.Selector carries the full target and its
 // evidence to the same factory. A defined member without an explicit model
 // selector keeps its own model while honoring any effort override on
-// spec.Selector.Target.ReasoningEffort.
+// spec.Selector.Target.ReasoningEffort. Returning a nil Engine fails closed
+// when an explicit override cannot be applied.
 type TeamMemberEngineFactory func(t *team.Team, spec MemberSpec, routedModel string) MemberBuild
 
 // TeamMemberArg is one roster entry the model supplies in a Team call. It maps
@@ -119,7 +121,7 @@ var teamSchema = json.RawMessage(`{
           "agent": {"type": "string", "description": "Optional configured specialist definition for this member."},
           "provider": {"type": "string", "description": "Optional provider id for this member's model selector. Requires model."},
           "model": {"type": "string", "description": "Optional model selector for this member. Omit provider and model to retain current routing."},
-          "reasoning_effort": {"type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"], "description": "Optional reasoning effort level for this member ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. Combinable with agent, model, or automatic routing."}
+          "reasoning_effort": {"type": "string", "enum": ["inherit", "auto", "low", "medium", "high", "xhigh", "max"], "description": "Optional reasoning effort level for this member. 'inherit' (default, same as omitting) keeps the inherited, specialist, alias, or routed effort; 'auto' overrides a pinned effort back to the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically (or omitted if the model accepts no effort tiers). Combinable with agent, model, or automatic routing."}
         },
         "required": ["name", "role"]
       }
@@ -557,7 +559,7 @@ func (t *TeamTool) resolveMemberSelectors(members []TeamMemberArg) ([]MemberSpec
 		}
 		effort, effortOK := normalizeDelegationReasoningEffort(members[i].ReasoningEffort)
 		if !effortOK {
-			return nil, fmt.Errorf("%s", delegationEffortError(fmt.Sprintf("member %q", specs[i].Name), members[i].ReasoningEffort))
+			return nil, errors.New(delegationEffortError(fmt.Sprintf("member %q", specs[i].Name), members[i].ReasoningEffort))
 		}
 		provider := strings.TrimSpace(members[i].Provider)
 		model := strings.TrimSpace(members[i].Model)

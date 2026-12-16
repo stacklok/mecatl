@@ -15,22 +15,13 @@ API snapshots live in [`engine/api/`](./api/).
 - **Call-level delegation reasoning effort**: adds the optional
   `ReasoningEffort` field (`json:"reasoning_effort,omitempty"`) to
   `agent.TeamMemberArg`, plus `reasoning_effort` tool parameters on `Subagent`,
-  `Parallel`, and `Team` accepting the neutral effort vocabulary (`auto`, `low`,
-  `medium`, `high`, `xhigh`, `max`), standalone or combined with `model`,
-  `agent`, `mode:"read-write"`, `fork`, and `resume` (persisting on resumed
-  child sessions via `Session.SetModelSelection`). Resuming a legacy child
-  session that has a persisted `ReasoningEffort` without a persisted
-  provider/model binding now also rebuilds the child engine at that persisted
-  effort when a factory is wired, rather than ignoring it. Explicit call-level
-  effort overrides alias and router category effort, keeps automatic routing
-  active when `model` is omitted, and fails closed when a deployment cannot
-  apply it. Named-specialist factories (`WithAgentModelEngineFactory`,
-  `WithAgentWritableModelEngineFactory`) and team member factories
-  (`MemberEngine`, `TeamMemberEngineFactory`) may now receive effort-only
-  targets (`Model == ""` with `ReasoningEffort != ""`) meaning "keep the
-  target's resolved provider/model and override only its reasoning effort"
-  (embedders implementing these factories should handle empty `Model` values
-  when `ReasoningEffort` is set). Added (minor).
+  `Parallel`, and `Team` accepting the neutral effort vocabulary (`inherit`,
+  `auto`, `low`, `medium`, `high`, `xhigh`, `max`, where `inherit` is a no-op
+  equivalent to omitting), standalone or combined with `model`, `agent`,
+  `mode:"read-write"`, `fork`, and `resume`. Explicit call-level effort
+  overrides alias and router category effort, keeps automatic routing active
+  when `model` is omitted, and fails closed when a deployment cannot apply it
+  (factory returns `(nil, false)` or nil `Engine`). Added (minor).
 
 - **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
   string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and
@@ -696,6 +687,23 @@ API snapshots live in [`engine/api/`](./api/).
 - **`port.SessionLease.Renew` doc comment narrowed (issue #1333)** — clarifies that bare expiry of the caller's own owner/token, with nothing else having taken the lease over, is not by itself one of the definitive-loss conditions `ErrLeaseHeld` documents; loss is specifically a holder or token change. An implementation that can prove no one else could have raced it (e.g. a single-host backend re-checking its own durable record under its stable transition lock) may reclaim instead of declaring loss — `internal/adapter/flocklease.Lease.Renew` now does exactly this. This narrows, never widens, when `ErrLeaseHeld` may be returned, so it is a documentation clarification, not a contract change; no exported signature changed. No `task api:update` needed.
 
 ### Changed
+
+- **Effort-only delegation factory inputs and resumed-child effort handling**:
+  named-specialist factories (`WithAgentModelEngineFactory`,
+  `WithAgentWritableModelEngineFactory`) and team member factories
+  (`MemberEngine`, `TeamMemberEngineFactory`) may now receive effort-only
+  targets (`Model == ""` with `ReasoningEffort != ""`) meaning "keep the
+  target's resolved provider/model and override only its reasoning effort", and
+  the engine may construct effort-only `ResolvedModelSelector` values on
+  `MemberSpec.Selector` (embedders implementing these factories should handle
+  empty `Model` values when `ReasoningEffort` is set, and return `(nil, false)`
+  or a nil `Engine` to fail closed if unsupported). On `Subagent` `resume`, an
+  explicit `reasoning_effort` updates and persists the child session's effort
+  via `Session.SetModelSelection`, and resuming a legacy provider-less child
+  session that has a persisted `ReasoningEffort` now rebuilds the child engine
+  on the current default target at that persisted effort when a factory is
+  wired (falling back to the prebuilt engine if the factory declines and no
+  explicit `reasoning_effort` was requested). Changed (breaking, pre-v1 minor).
 
 - **Only an in-flight fire's own record settles its slot**:
   `ScheduleStore.RecordFire` now settles a schedule's state only when no fire

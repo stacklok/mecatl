@@ -58,7 +58,7 @@ Shell.
 |`agent`|Use a [named specialist definition](/features/agent-behavior/named-agents.md).|
 |`provider`|Select an exact provider together with `model`, or use `model-router` with an exact discovered category. Omit it to preserve inherited/operator routing.|
 |`model`|Use a literal model on the inherited provider or a configured alias. A provider-aware alias carries its pair.|
-|`reasoning_effort`|Set reasoning effort (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`) standalone or with `model`, `agent`, `mode: "read-write"`, `fork`, or `resume`. Omit by default to keep inherited, alias, or routed effort.|
+|`reasoning_effort`|Set reasoning effort (`inherit`, `auto`, `low`, `medium`, `high`, `xhigh`, or `max`) standalone or with `model`, `agent`, `mode: "read-write"`, `fork`, or `resume`. Omit (or pass `inherit`) by default to keep inherited, specialist, alias, routed, or resumed effort; `auto` resets to the provider default.|
 |`max_turns`, `max_tool_calls`|Tighten the configured limits.|
 |`max_run_tokens`|Tighten the child's cumulative token limit. Values below 25,000 are raised to that floor.|
 |`timeout_ms`|Set a wall-clock deadline.|

@@ -591,8 +591,8 @@ var subagentSchema = json.RawMessage(`{
     },
     "reasoning_effort": {
       "type": "string",
-      "enum": ["auto", "low", "medium", "high", "xhigh", "max"],
-      "description": "Optional reasoning effort level for THIS subagent ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. Combinable with model, agent, mode:'read-write', fork, and resume (updates and persists on resumed subagents)."
+      "enum": ["inherit", "auto", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort level for THIS subagent. 'inherit' (default, same as omitting) keeps the inherited, specialist, alias, routed, or resumed effort; 'auto' overrides a pinned effort back to the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically (or omitted if the model accepts no effort tiers). Combinable with model, agent, mode:'read-write', fork, and resume (updates and persists on resumed subagents)."
     },
     "max_run_tokens": {
       "type": "integer",
@@ -2573,6 +2573,10 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 			factory = t.writableEngineFactory
 		}
 		if providerID != "" || args.ReasoningEffort != "" || (persistedEffort != "" && factory != nil) {
+			// Legacy provider-less children that persisted a ReasoningEffort rebuild
+			// on the current default target so their effort is not silently lost; if
+			// the factory declines and no explicit override was requested, fall back
+			// gracefully to the prebuilt engine rather than breaking resume.
 			effort := cmp.Or(args.ReasoningEffort, persistedEffort)
 			target := ModelTarget{Provider: providerID, Model: modelID, ReasoningEffort: effort}
 			if providerID == "" {

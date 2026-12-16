@@ -66,12 +66,13 @@ automatic routing with their prompt, tools, skills, limits, and authority preser
 default before inheriting the parent target; a provider-aware alias preserves its pair.
 
 `Subagent`, `Parallel`, and `Team` (per member) also accept optional `reasoning_effort`
-(`auto`, `low`, `medium`, `high`, `xhigh`, `max`) standalone or alongside `provider`/`model`.
-Explicit `reasoning_effort` overrides inherited, specialist, alias, and router-category effort,
+(`inherit`, `auto`, `low`, `medium`, `high`, `xhigh`, `max`) standalone or alongside `provider`/`model`.
+`inherit` is a no-op equivalent to omitting the parameter. Explicit `reasoning_effort` overrides
+inherited, specialist, alias, and router-category effort (`auto` resets back to provider default),
 keeps automatic routing active when `model` is omitted, applies to branches only on `Parallel`,
 works on `fork` and `resume` (updating and persisting `Session.ReasoningEffort` on resumed children),
-and enforces per-model `effort_levels` / step-down rules uniformly in composition through
-`effortProvider`.
+and enforces per-model `effort_levels` / step-down (or omission when `effort_levels` is empty)
+uniformly in composition through `effortProvider`.
 
 Parallel applies one optional pair to every branch, while its judge stays on the parent
 model. Team members select their own pairs; the whole roster is validated before adding

@@ -100,8 +100,8 @@ var parallelSchema = json.RawMessage(`{
     },
     "reasoning_effort": {
       "type": "string",
-      "enum": ["auto", "low", "medium", "high", "xhigh", "max"],
-      "description": "Optional reasoning effort level applied to every branch ('auto' pins the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically if the target model does not support it). Omit by default to keep inherited, alias, or routed effort. When model is omitted, per-branch automatic routing still runs with this effort overriding the routed target's effort. Applies to branches only, not the join='judge'/'best' judge."
+      "enum": ["inherit", "auto", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort level applied to every branch. 'inherit' (default, same as omitting) keeps the inherited, alias, or routed effort; 'auto' overrides a pinned effort back to the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically (or omitted if the model accepts no effort tiers). When model is omitted, per-branch automatic routing still runs with an explicit effort overriding the routed target's effort. Applies to branches only, not the join='judge'/'best' judge."
     }
   },
   "required": ["tasks"]

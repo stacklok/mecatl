@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestDelegationToolSchemasExposeReasoningEffortEnum(t *testing.T) {
-	wantEnum := []string{"auto", "low", "medium", "high", "xhigh", "max"}
+	wantEnum := []string{"inherit", "auto", "low", "medium", "high", "xhigh", "max"}
 
 	checkProp := func(name string, raw json.RawMessage) {
 		t.Helper()
@@ -89,7 +90,7 @@ func TestDelegationReasoningEffortValidationRejectsInvalidTokens(t *testing.T) {
 	for _, bad := range invalid {
 		subArgs, _ := json.Marshal(subagentArgs{Prompt: "work", ReasoningEffort: bad})
 		res, err := st.Execute(t.Context(), session.NewToolCall("sub-bad", "Subagent", subArgs), memEnv("/ws"))
-		if err != nil || !res.IsError || !strings.Contains(res.Content, "invalid reasoning_effort") || !strings.Contains(res.Content, "auto, low, medium, high, xhigh, max") {
+		if err != nil || !res.IsError || !strings.Contains(res.Content, "invalid reasoning_effort") || !strings.Contains(res.Content, "inherit, auto, low, medium, high, xhigh, max") {
 			t.Fatalf("Subagent(%q) = (%+v, %v), want invalid reasoning_effort error", bad, res, err)
 		}
 
@@ -795,38 +796,72 @@ func TestTeamReasoningEffortStandaloneRoutedPrecedenceAndFailClosed(t *testing.T
 		t.Fatalf("team named specialist provider-bearing + effort must fail: res=%+v err=%v", res, err)
 	}
 
-	// 4. Supervisor.AddMember fails closed BEFORE forking workspace and removes member from team when factory ignores reasoning_effort.
+	// 4. Supervisor.AddMember fails closed BEFORE forking workspace and removes member from team when factory declines reasoning_effort (returns nil Engine).
 	forkCalled := false
 	countingForker := forkerFunc(func(_ context.Context, env tool.Environment, _ string) (tool.Environment, func() error, string, error) {
 		forkCalled = true
 		return env, func() error { return nil }, "", nil
 	})
 	tm := team.New("sup-fail")
-	sup := NewSupervisor(tm, memEnv(t.TempDir()), func(MemberSpec, string) MemberBuild {
-		return MemberBuild{Engine: NewEngine(Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: allowAllInt(), Model: "static"})}
+	sup := NewSupervisor(tm, memEnv(t.TempDir()), func(_ MemberSpec, _ string) MemberBuild {
+		return MemberBuild{}
 	}, WithForker(countingForker))
 	if err := sup.AddMember(t.Context(), MemberSpec{
 		Name: "lead", Lead: true, Mutating: true, InitialPrompt: "go",
 		Selector: &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: "high"}},
-	}); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
-		t.Fatalf("Supervisor.AddMember must reject unapplied reasoning_effort, got %v", err)
+	}); !errors.Is(err, ErrNilEngine) {
+		t.Fatalf("Supervisor.AddMember must fail closed with ErrNilEngine when factory declines, got %v", err)
 	}
 	if forkCalled {
-		t.Fatal("Supervisor.AddMember must reject unapplied reasoning_effort before invoking forker")
+		t.Fatal("Supervisor.AddMember must reject declined factory before invoking forker")
 	}
 	if len(tm.Members()) != 0 {
 		t.Fatalf("rejected member must be removed from team.Team, got %+v", tm.Members())
 	}
 
-	// 5. Fail-closed at TeamTool when static factory ignores spec.Selector.Target.ReasoningEffort.
-	staticTeam := NewTeamTool(func(_ *team.Team, _ MemberSpec, _ string) MemberBuild {
-		return MemberBuild{Engine: NewEngine(Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: allowAllInt(), Model: "static"})}
+	// 5. Fail-closed at TeamTool when factory declines effort-only override by returning a nil Engine.
+	decliningTeam := NewTeamTool(func(_ *team.Team, spec MemberSpec, _ string) MemberBuild {
+		if spec.Selector != nil && spec.Selector.Target.ReasoningEffort != "" {
+			return MemberBuild{}
+		}
+		return MemberBuild{Engine: markerEngineWithEffort("static", "")}
 	}).(*TeamTool)
-	res, err = staticTeam.Execute(t.Context(),
+	res, err = decliningTeam.Execute(t.Context(),
 		session.NewToolCall("team-fail", "Team", json.RawMessage(`{"goal":"g","members":[{"name":"lead","role":"r","reasoning_effort":"high"}]}`)),
 		memEnv(t.TempDir()))
-	if err != nil || !res.IsError || !strings.Contains(res.Content, "reasoning_effort") {
-		t.Fatalf("team static factory must fail closed on reasoning_effort: res=%+v err=%v", res, err)
+	if err != nil || !res.IsError || !strings.Contains(res.Content, ErrNilEngine.Error()) {
+		t.Fatalf("team declining factory must fail closed on reasoning_effort: res=%+v err=%v", res, err)
+	}
+
+	// 6. Regression (0dfa2f0): effort-only selector + declined automatic route + empty build.Provider
+	// must NOT stamp the declined routed provider onto the member session.
+	supStore := memstore.New()
+	tm2 := team.New("sup-decline-prov")
+	sup2 := NewSupervisor(tm2, memEnv(t.TempDir()), func(spec MemberSpec, routedModel string) MemberBuild {
+		if routedModel != "" {
+			return MemberBuild{}
+		}
+		return MemberBuild{Engine: markerEngineWithEffort("fallback-m", spec.Selector.Target.ReasoningEffort)}
+	}, WithMemberStore(supStore), WithMemberSessionPrefix(TeamSessionPrefix+"sup-decline-prov"), withParentCaps(parentCaps{
+		routeDecision: func(context.Context, string) modelRoutingResult {
+			return modelRoutingResult{category: "deep", provider: "routed-prov", model: "routed-m", reasoningEffort: "max", ok: true}
+		},
+	}))
+	if err := sup2.AddMember(t.Context(), MemberSpec{
+		Name: "lead", Lead: true, InitialPrompt: "go",
+		Selector: &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: "low"}},
+	}); err != nil {
+		t.Fatalf("AddMember declined route with effort-only selector: %v", err)
+	}
+	memberSess, err := supStore.Load(t.Context(), MemberSessionID("sup-decline-prov", "lead"))
+	if err != nil {
+		t.Fatalf("load member session: %v", err)
+	}
+	if memberSess.ProviderID != "" {
+		t.Fatalf("declined route with empty build.Provider must not stamp routed provider, got %q", memberSess.ProviderID)
+	}
+	if memberSess.ReasoningEffort != "low" {
+		t.Fatalf("effort-only member ReasoningEffort = %q, want low", memberSess.ReasoningEffort)
 	}
 }
 
@@ -969,5 +1004,163 @@ func TestSubagentRoutableSpecialistAndResolverlessModelEffort(t *testing.T) {
 		})
 	if err != nil || res.IsError || len(specTargets) != 2 || specTargets[1] != (ModelTarget{ReasoningEffort: "xhigh"}) {
 		t.Fatalf("routable specialist decline fallback: res=%+v err=%v targets=%+v", res, err, specTargets)
+	}
+}
+
+func TestDelegationReasoningEffortInheritNoOp(t *testing.T) {
+	store := memstore.New()
+	var subFacCalls int
+	st := NewSubagentTool(markerEngineWithEffort("DEFAULT", "medium"),
+		WithSubagentProvider("parent"),
+		WithSubagentStore(store),
+		WithSubagentSelectorResolver(func(_, _ string) (ResolvedModelSelector, error) {
+			return ResolvedModelSelector{
+				Target:         ModelTarget{Provider: "anthropic", Model: "claude-opus", ReasoningEffort: "max"},
+				ActualProvider: "anthropic",
+			}, nil
+		}),
+		WithSubagentEngineFactory(func(target ModelTarget) (*Engine, bool) {
+			subFacCalls++
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
+		}),
+	).(*SubagentTool)
+
+	// 1. Standalone Subagent with "inherit" does not call factory and keeps default engine effort.
+	res, err := st.Execute(t.Context(), session.NewToolCall("inh-sub", "Subagent", json.RawMessage(`{"prompt":"x","reasoning_effort":"inherit"}`)), memEnv("/ws"))
+	if err != nil || res.IsError || subFacCalls != 0 {
+		t.Fatalf("Subagent standalone inherit: res=%+v err=%v facCalls=%d", res, err, subFacCalls)
+	}
+	sess, err := store.Load(t.Context(), "subagent-inh-sub")
+	if err != nil || sess.ReasoningEffort != "medium" {
+		t.Fatalf("Subagent standalone inherit persisted=%q (err=%v), want medium", sess.ReasoningEffort, err)
+	}
+
+	// 2. Subagent with alias + "inherit" preserves alias effort ("max"), unlike "auto".
+	res, err = st.Execute(t.Context(), session.NewToolCall("inh-alias", "Subagent", json.RawMessage(`{"prompt":"x","model":"deep","reasoning_effort":"inherit"}`)), memEnv("/ws"))
+	if err != nil || res.IsError {
+		t.Fatalf("Subagent alias inherit: res=%+v err=%v", res, err)
+	}
+	sess, err = store.Load(t.Context(), "subagent-inh-alias")
+	if err != nil || sess.ReasoningEffort != "max" {
+		t.Fatalf("Subagent alias inherit persisted=%q (err=%v), want max", sess.ReasoningEffort, err)
+	}
+
+	// 3. Resume with "inherit" preserves the resumed child's persisted effort ("max").
+	res, err = st.Execute(t.Context(), session.NewToolCall("inh-resume", "Subagent", json.RawMessage(`{"prompt":"more","resume":"subagent-inh-alias","reasoning_effort":"inherit"}`)), memEnv("/ws"))
+	if err != nil || res.IsError {
+		t.Fatalf("Subagent resume inherit: res=%+v err=%v", res, err)
+	}
+	sess, err = store.Load(t.Context(), "subagent-inh-alias")
+	if err != nil || sess.ReasoningEffort != "max" {
+		t.Fatalf("Subagent resume inherit persisted=%q (err=%v), want max", sess.ReasoningEffort, err)
+	}
+
+	// 4. Parallel with "inherit" preserves routed effort without overriding.
+	var parSeen ModelTarget
+	pt := NewParallelTool(markerEngineWithEffort("DEFAULT", "medium"), routerForker{},
+		WithParallelProvider("parent"),
+		WithParallelEngineFactory(func(target ModelTarget) (*Engine, bool) {
+			parSeen = target
+			return markerEngineWithEffort(target.Model, target.ReasoningEffort), true
+		}),
+	).(*ParallelTool)
+	res, err = pt.ExecuteWithParent(t.Context(),
+		session.NewToolCall("inh-par", "Parallel", json.RawMessage(`{"tasks":["t1"],"reasoning_effort":"inherit"}`)),
+		memEnv("/ws"), nil,
+		parentCaps{
+			routeDecision: func(context.Context, string) modelRoutingResult {
+				return modelRoutingResult{category: "deep", provider: "anthropic", model: "opus", reasoningEffort: "high", ok: true}
+			},
+		})
+	if err != nil || res.IsError || parSeen != (ModelTarget{Provider: "anthropic", Model: "opus", ReasoningEffort: "high"}) {
+		t.Fatalf("Parallel inherit routed target = %+v (res=%+v err=%v), want high", parSeen, res, err)
+	}
+
+	// 5. Team member with "inherit" leaves spec.Selector nil when no model/route is set.
+	var tmSpec MemberSpec
+	tt := NewTeamTool(func(_ *team.Team, spec MemberSpec, _ string) MemberBuild {
+		tmSpec = spec
+		return MemberBuild{Engine: markerEngineWithEffort("DEFAULT", "medium"), Provider: "parent"}
+	}).(*TeamTool)
+	res, err = tt.Execute(t.Context(),
+		session.NewToolCall("inh-team", "Team", json.RawMessage(`{"goal":"g","members":[{"name":"lead","role":"r","reasoning_effort":"inherit"}]}`)),
+		memEnv(t.TempDir()))
+	if err != nil || res.IsError || tmSpec.Selector != nil {
+		t.Fatalf("Team inherit spec.Selector = %+v (res=%+v err=%v), want nil", tmSpec.Selector, res, err)
+	}
+}
+
+func TestDelegationReasoningEffortFactoryDeclinePaths(t *testing.T) {
+	store := memstore.New()
+	now := markerEngineWithEffort("DEFAULT", "auto").now()
+
+	// Seed three resumable child sessions:
+	// 1) bound (provider+model+effort)
+	boundID := session.SessionID("subagent-decline-bound")
+	boundSess := newChildSessionInEnvironment(boundID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, now)
+	boundSess.ProviderID = "parent"
+	boundSess.ModelID = "DEFAULT"
+	boundSess.ReasoningEffort = "low"
+	if err := store.Save(t.Context(), boundSess); err != nil {
+		t.Fatalf("save bound session: %v", err)
+	}
+	// 2) legacy provider-less with no persisted effort
+	legacyPlainID := session.SessionID("subagent-decline-legacy-plain")
+	legacyPlain := newChildSessionInEnvironment(legacyPlainID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, now)
+	if err := store.Save(t.Context(), legacyPlain); err != nil {
+		t.Fatalf("save legacy plain session: %v", err)
+	}
+	// 3) legacy provider-less WITH persisted effort
+	legacyEffortID := session.SessionID("subagent-decline-legacy-effort")
+	legacyEffort := newChildSessionInEnvironment(legacyEffortID, session.ModeDefault, memEnv("/ws"), session.Limits{MaxTurns: 5}, now)
+	legacyEffort.ReasoningEffort = "high"
+	if err := store.Save(t.Context(), legacyEffort); err != nil {
+		t.Fatalf("save legacy effort session: %v", err)
+	}
+
+	decliningSub := NewSubagentTool(markerEngineWithEffort("DEFAULT", "auto"),
+		WithSubagentProvider("parent"),
+		WithSubagentStore(store),
+		WithWritableChildEngine(markerEngineWithEffort("DEFAULT-RW", "auto")),
+		WithSubagentEngineFactory(func(ModelTarget) (*Engine, bool) { return nil, false }),
+		WithWritableEngineFactory(func(ModelTarget) (*Engine, bool) { return nil, false }),
+	).(*SubagentTool)
+
+	for _, tc := range []struct {
+		name, args, wantSubstr string
+	}{
+		{"ro_standalone", `{"prompt":"x","reasoning_effort":"low"}`, "failed to apply `reasoning_effort`"},
+		{"rw_standalone", `{"prompt":"x","mode":"read-write","reasoning_effort":"low"}`, "failed to apply `reasoning_effort`"},
+		{"resume_bound_effort", `{"prompt":"x","resume":"subagent-decline-bound","reasoning_effort":"max"}`, "unknown or unavailable"},
+		{"resume_legacy_explicit_effort", `{"prompt":"x","resume":"subagent-decline-legacy-plain","reasoning_effort":"max"}`, "failed to apply `reasoning_effort`"},
+		{"resume_rw_legacy_explicit_effort", `{"prompt":"x","mode":"read-write","resume":"subagent-decline-legacy-plain","reasoning_effort":"max"}`, "failed to apply `reasoning_effort`"},
+	} {
+		res, err := decliningSub.ExecuteWithParent(t.Context(),
+			session.NewToolCall(session.ToolCallID("dec-"+tc.name), "Subagent", json.RawMessage(tc.args)),
+			memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+		if err != nil || !res.IsError || !strings.Contains(res.Content, tc.wantSubstr) {
+			t.Fatalf("%s factory decline = (%+v, %v), want error containing %q", tc.name, res, err, tc.wantSubstr)
+		}
+	}
+
+	// Legacy provider-less session with persisted ReasoningEffort and NO explicit args.ReasoningEffort:
+	// factory decline falls back gracefully to the prebuilt engine rather than failing resume.
+	res, err := decliningSub.ExecuteWithParent(t.Context(),
+		session.NewToolCall("dec-legacy-fallback", "Subagent", json.RawMessage(`{"prompt":"x","resume":"subagent-decline-legacy-effort"}`)),
+		memEnv("/ws"), nil, parentCaps{children: newChildRunRegistry()})
+	if err != nil || res.IsError {
+		t.Fatalf("legacy persisted-effort factory decline should fall back gracefully: res=%+v err=%v", res, err)
+	}
+
+	// Parallel standalone reasoning_effort fails closed when engineFactory declines (returns nil, false).
+	decliningPar := NewParallelTool(markerEngineWithEffort("DEFAULT", "auto"), routerForker{},
+		WithParallelProvider("parent"),
+		WithParallelEngineFactory(func(ModelTarget) (*Engine, bool) { return nil, false }),
+	).(*ParallelTool)
+	res, err = decliningPar.Execute(t.Context(),
+		session.NewToolCall("dec-par", "Parallel", json.RawMessage(`{"tasks":["a"],"reasoning_effort":"high"}`)),
+		memEnv("/ws"))
+	if err != nil || !res.IsError || !strings.Contains(res.Content, "failed to apply `reasoning_effort`") {
+		t.Fatalf("Parallel factory decline = (%+v, %v), want failed to apply reasoning_effort error", res, err)
 	}
 }

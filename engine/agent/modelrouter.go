@@ -45,12 +45,12 @@ func validDelegationSelectorValue(value string) bool {
 	return true
 }
 
-const delegationReasoningEffortValidValues = "auto, low, medium, high, xhigh, max"
+const delegationReasoningEffortValidValues = "inherit, auto, low, medium, high, xhigh, max"
 
 // normalizeDelegationReasoningEffort validates and canonicalizes a model-supplied
-// reasoning_effort tool argument. Empty string means omitted ("", true). Valid
-// neutral tokens are trimmed and lowercased into {"auto", "low", "medium",
-// "high", "xhigh", "max"}. Any other value returns ("", false).
+// reasoning_effort tool argument. Empty string and "inherit" mean omitted ("", true).
+// Valid explicit neutral tokens are trimmed and lowercased into {"auto", "low",
+// "medium", "high", "xhigh", "max"}. Any other value returns ("", false).
 func normalizeDelegationReasoningEffort(raw string) (string, bool) {
 	if raw == "" {
 		return "", true
@@ -60,6 +60,8 @@ func normalizeDelegationReasoningEffort(raw string) (string, bool) {
 	}
 	norm := strings.ToLower(strings.TrimSpace(raw))
 	switch norm {
+	case "inherit":
+		return "", true
 	case "auto", "low", "medium", "high", "xhigh", "max":
 		return norm, true
 	default:
@@ -76,11 +78,12 @@ func delegationEffortError(prefix, raw string) string {
 }
 
 // ResolvedModelSelector is composition's validated interpretation of one explicit
-// delegation selector. ProviderBearing distinguishes a contextual bare model from
-// a selector that explicitly carries provider intent (including pair aliases).
-// On Team member specs, a selector may be effort-only (Target.Model == "" with
-// Target.ReasoningEffort != ""), preserving automatic routing or the member's
-// own resolved model while overriding its reasoning effort.
+// delegation selector, or an engine-constructed effort-only selector for Team
+// member specs. ProviderBearing distinguishes a contextual bare model from a
+// selector that explicitly carries provider intent (including pair aliases).
+// On Team member specs, the engine may construct an effort-only selector
+// (Target.Model == "" with Target.ReasoningEffort != ""), preserving automatic
+// routing or the member's own resolved model while overriding its reasoning effort.
 type ResolvedModelSelector struct {
 	Target                 ModelTarget
 	ActualProvider         string

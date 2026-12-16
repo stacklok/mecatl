@@ -245,16 +245,18 @@ reject `provider` and `model`; `resume` keeps the original child's actual
 provider and model.
 
 Subagent, Parallel, and Team member specs also accept an optional
-`reasoning_effort` (`auto`, `low`, `medium`, `high`, `xhigh`, or `max`), either
-standalone or combined with `provider` and `model`. Leave `reasoning_effort`
-unset by default to keep inherited, specialist, alias, or routed effort. When
-set, `reasoning_effort` overrides any authored alias or router-category effort,
+`reasoning_effort` (`inherit`, `auto`, `low`, `medium`, `high`, `xhigh`, or
+`max`), either standalone or combined with `provider` and `model`. Leave
+`reasoning_effort` unset (or pass `inherit`) by default to keep inherited,
+specialist, alias, or routed effort. When set to an explicit tier,
+`reasoning_effort` overrides any authored alias or router-category effort,
 including `auto` to reset back to the provider default, and still follows
-per-model `effort_levels` step-down rules. Setting `reasoning_effort` without
-`model` keeps automatic routing active and applies the requested effort to the
-routed or default target. It also works with named specialists (read-only and
-direct-write when the definition has no inline MCP servers), `fork`, and
-`resume` (updating and persisting the child session's effort). See
+per-model `effort_levels` step-down (or omission when `effort_levels` is empty).
+Setting an explicit `reasoning_effort` without `model` keeps automatic routing
+active and applies the requested effort to the routed or default target. It also
+works with named specialists (read-only and direct-write when the definition has
+no inline MCP servers), `fork`, and `resume` (updating and persisting the child
+session's effort). See
 [Choose models](./choose-models.md#configure-reasoning-effort) for effort
 precedence and `effort_levels`.
 
