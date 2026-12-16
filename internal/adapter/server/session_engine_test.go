@@ -14,7 +14,6 @@ import (
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
 )
 
@@ -51,7 +50,7 @@ func TestCreateSessionWithMCPEmptySpecsSharedEngine(t *testing.T) {
 func TestCreateSessionWithMCPNilFactory(t *testing.T) {
 	svc := newMCPService(t, "shared", nil) // no SessionEngine
 	_, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 		t.Fatalf("want ErrInvalidArgument for specs without a factory, got %v", err)
 	}
@@ -76,7 +75,7 @@ func TestStartRunRoutesToPerSessionEngine(t *testing.T) {
 	svc := newMCPService(t, "shared reply", factory)
 
 	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("CreateSessionWithMCP: %v", err)
 	}
@@ -150,7 +149,7 @@ func TestEndSessionEvictsLearnedAndTearsDown(t *testing.T) {
 	}
 
 	sess, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("CreateSessionWithMCP: %v", err)
 	}
@@ -190,11 +189,11 @@ func TestServiceCloseTearsDownSessionEngines(t *testing.T) {
 	}
 	svc := newMCPService(t, "shared", factory)
 	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "a", URL: "https://a.test/mcp"}}); err != nil {
+		[]server.MCPServerSpec{testMCPSpec{Name: "a", URL: "https://a.test/mcp"}}); err != nil {
 		t.Fatalf("create a: %v", err)
 	}
 	if _, err := svc.CreateSessionWithMCP(context.Background(), session.ModeDefault, session.Limits{},
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "b", URL: "https://b.test/mcp"}}); err != nil {
+		[]server.MCPServerSpec{testMCPSpec{Name: "b", URL: "https://b.test/mcp"}}); err != nil {
 		t.Fatalf("create b: %v", err)
 	}
 	svc.Close()
@@ -245,7 +244,7 @@ func TestLoadSessionWithMCPNilFactory(t *testing.T) {
 	svc, store := newMCPServiceStore(t, "shared", nil) // no SessionEngine
 	id := persistCompleted(t, store)
 	_, err := svc.LoadSessionWithMCP(context.Background(), id,
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if err == nil || !errors.Is(err, server.ErrInvalidArgument) {
 		t.Fatalf("want ErrInvalidArgument for specs without a factory, got %v", err)
 	}
@@ -272,7 +271,7 @@ func TestLoadSessionWithMCPRoutesToPerSessionEngine(t *testing.T) {
 	id := persistCompleted(t, store)
 
 	sess, err := svc.LoadSessionWithMCP(context.Background(), id,
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if err != nil {
 		t.Fatalf("LoadSessionWithMCP: %v", err)
 	}
@@ -306,7 +305,7 @@ func TestLoadSessionWithMCPUnknownIDNotFound(t *testing.T) {
 	}
 	svc := newMCPService(t, "shared", factory)
 	_, err := svc.LoadSessionWithMCP(context.Background(), "never-created",
-		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}})
+		[]server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}})
 	if !errors.Is(err, server.ErrNotFound) {
 		t.Fatalf("LoadSessionWithMCP unknown id = %v, want ErrNotFound", err)
 	}
@@ -339,7 +338,7 @@ func TestLoadSessionWithMCPReloadReplacesAndClosesPrior(t *testing.T) {
 	svc, store := newMCPServiceStore(t, "shared", factory)
 	id := persistCompleted(t, store)
 
-	specs := []server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://example.test/mcp"}}
+	specs := []server.MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://example.test/mcp"}}
 	if _, err := svc.LoadSessionWithMCP(context.Background(), id, specs); err != nil {
 		t.Fatalf("first LoadSessionWithMCP: %v", err)
 	}

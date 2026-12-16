@@ -17,22 +17,3 @@ repo     internal/sessionretention
 repo     internal/syscaller
 #
 # Reached by the tests only:
-repo     cmd/mecatui/client
-repo     internal/adapter/credentialstore
-repo     internal/adapter/gitenv
-repo     internal/adapter/llmendpoint
-repo     internal/adapter/mcp
-repo     internal/adapter/mcp/jq
-repo     internal/adapter/memory
-repo     internal/adapter/microvm
-repo     internal/adapter/permconfig
-repo     internal/adapter/privatefile
-repo     internal/adapter/procgroup
-repo     internal/adapter/remoteenv
-repo     internal/adapter/sessiondebug
-repo     internal/adapter/skills
-repo     internal/adapter/telemetry
-repo     internal/adapter/toolkit
-repo     internal/adapter/xdgconfig
-repo     internal/adapter/yamldiag
-repo     mcp/oauthlogin

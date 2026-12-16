@@ -1,6 +1,6 @@
 //go:build unix
 
-package server
+package serverintegration
 
 import (
 	"context"

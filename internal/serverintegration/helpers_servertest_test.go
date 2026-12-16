@@ -10,6 +10,7 @@ import (
 // tests use, as the server's own helpers_servertest_test.go names them.
 var (
 	newPlacementTestService = servertest.NewPlacementTestService
+	dialGRPC                = servertest.DialGRPC
 	dialGRPCSecure          = servertest.DialGRPCSecure
 	bearerCtx               = servertest.BearerCtx
 )
@@ -19,3 +20,7 @@ var (
 func allowRules() []governance.Rule {
 	return permpolicy.AllowAllFloorRules()
 }
+
+// testPlacementProvider binds every session to an in-memory workspace, "/ws" unless
+// its Root says otherwise.
+type testPlacementProvider = servertest.PlacementProvider

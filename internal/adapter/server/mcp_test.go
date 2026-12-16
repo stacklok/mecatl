@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -18,89 +17,83 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/internal/mcpapi"
 )
 
-// fakeProvider is an offline mcp.Provider stub: canned resources/prompts keyed
+// fakeProvider is an offline server.MCPProvider stub: canned resources/prompts keyed
 // by server name, with injectable errors for the read/get paths. It is the only
 // MCP dependency the inspection RPC tests need — no SDK, no network.
 type fakeProvider struct {
-	resources map[string][]mcp.Resource // server -> resources ("" key = the union answer)
-	prompts   map[string][]mcp.Prompt
-	readFn    func(srv, uri string) (mcp.ResourceContents, error)
-	getFn     func(srv, name string, args map[string]string) (mcp.PromptResult, error)
+	resources map[string][]mcpapi.Resource // server -> resources ("" key = the union answer)
+	prompts   map[string][]mcpapi.Prompt
+	readFn    func(srv, uri string) (mcpapi.ResourceContents, error)
+	getFn     func(srv, name string, args map[string]string) (mcpapi.PromptResult, error)
 }
 
-func (f *fakeProvider) ListResources(_ context.Context, srv string) ([]mcp.Resource, error) {
+func (f *fakeProvider) ListResources(_ context.Context, srv string) ([]mcpapi.Resource, error) {
 	return f.resources[srv], nil
 }
 
-func (f *fakeProvider) ReadResource(_ context.Context, srv, uri string) (mcp.ResourceContents, error) {
+func (f *fakeProvider) ReadResource(_ context.Context, srv, uri string) (mcpapi.ResourceContents, error) {
 	return f.readFn(srv, uri)
 }
 
-func (f *fakeProvider) ListPrompts(_ context.Context, srv string) ([]mcp.Prompt, error) {
+func (f *fakeProvider) ListPrompts(_ context.Context, srv string) ([]mcpapi.Prompt, error) {
 	return f.prompts[srv], nil
 }
 
-func (f *fakeProvider) GetPrompt(_ context.Context, srv, name string, args map[string]string) (mcp.PromptResult, error) {
+func (f *fakeProvider) GetPrompt(_ context.Context, srv, name string, args map[string]string) (mcpapi.PromptResult, error) {
 	return f.getFn(srv, name, args)
-}
-
-// CallTool is unused by the inspection RPC tests; it returns a sentinel error
-// so an accidental call surfaces clearly rather than reporting a phantom result.
-func (fakeProvider) CallTool(_ context.Context, srv, name string, _ json.RawMessage) (mcp.CallResult, error) {
-	return mcp.CallResult{}, fmt.Errorf("%w: %q.%q", mcp.ErrUnknownServer, srv, name)
 }
 
 // cannedProvider returns a fakeProvider with two servers, per-server and union
 // resource/prompt snapshots, and read/get funcs covering happy + error cases.
 func cannedProvider() *fakeProvider {
-	all := []mcp.Resource{
+	all := []mcpapi.Resource{
 		{Server: "alpha", URI: "file:///a.txt", Name: "a", Title: "A", Description: "first", MIMEType: "text/plain", Size: 3, ReadOnly: true},
 		{Server: "beta", URI: "file:///b.bin", Name: "b", MIMEType: "application/octet-stream", Size: 4, ReadOnly: true},
 	}
-	allPrompts := []mcp.Prompt{
-		{Server: "alpha", Name: "greet", Title: "Greet", Description: "say hi", Arguments: []mcp.PromptArgument{{Name: "who", Required: true}}},
+	allPrompts := []mcpapi.Prompt{
+		{Server: "alpha", Name: "greet", Title: "Greet", Description: "say hi", Arguments: []mcpapi.PromptArgument{{Name: "who", Required: true}}},
 		{Server: "beta", Name: "bye", Description: "say bye"},
 	}
 	return &fakeProvider{
-		resources: map[string][]mcp.Resource{
+		resources: map[string][]mcpapi.Resource{
 			"":      all,
 			"alpha": {all[0]},
 		},
-		prompts: map[string][]mcp.Prompt{
+		prompts: map[string][]mcpapi.Prompt{
 			"":      allPrompts,
 			"alpha": {allPrompts[0]},
 		},
-		readFn: func(srv, uri string) (mcp.ResourceContents, error) {
+		readFn: func(srv, uri string) (mcpapi.ResourceContents, error) {
 			switch {
 			case srv != "alpha" && srv != "beta":
 				// Unknown server name: a client error, reported as the routing
 				// sentinel a real *Manager.byName would return.
-				return mcp.ResourceContents{}, fmt.Errorf("%w: %q", mcp.ErrUnknownServer, srv)
+				return mcpapi.ResourceContents{}, fmt.Errorf("%w: %q", mcpapi.ErrUnknownServer, srv)
 			case srv == "alpha" && uri == "file:///a.txt":
-				return mcp.ResourceContents{URI: uri, MIMEType: "text/plain", Text: "hi"}, nil
+				return mcpapi.ResourceContents{URI: uri, MIMEType: "text/plain", Text: "hi"}, nil
 			case srv == "beta" && uri == "file:///b.bin":
-				return mcp.ResourceContents{URI: uri, MIMEType: "application/octet-stream", Blob: []byte{0x00, 0x01, 0x02}}, nil
+				return mcpapi.ResourceContents{URI: uri, MIMEType: "application/octet-stream", Blob: []byte{0x00, 0x01, 0x02}}, nil
 			default:
 				// Known server, unknown/failed read: a downstream fault, not a
 				// client error.
-				return mcp.ResourceContents{}, errors.New("unknown resource")
+				return mcpapi.ResourceContents{}, errors.New("unknown resource")
 			}
 		},
-		getFn: func(srv, name string, args map[string]string) (mcp.PromptResult, error) {
+		getFn: func(srv, name string, args map[string]string) (mcpapi.PromptResult, error) {
 			if srv != "alpha" && srv != "beta" {
-				return mcp.PromptResult{}, fmt.Errorf("%w: %q", mcp.ErrUnknownServer, srv)
+				return mcpapi.PromptResult{}, fmt.Errorf("%w: %q", mcpapi.ErrUnknownServer, srv)
 			}
 			if name == "greet" {
 				if _, ok := args["who"]; !ok {
-					return mcp.PromptResult{}, errors.New("missing required argument: who")
+					return mcpapi.PromptResult{}, errors.New("missing required argument: who")
 				}
-				return mcp.PromptResult{Description: "greeting", Messages: []mcp.PromptMessage{{Role: "user", Text: "hi " + args["who"]}}}, nil
+				return mcpapi.PromptResult{Description: "greeting", Messages: []mcpapi.PromptMessage{{Role: "user", Text: "hi " + args["who"]}}}, nil
 			}
-			return mcp.PromptResult{}, errors.New("unknown prompt")
+			return mcpapi.PromptResult{}, errors.New("unknown prompt")
 		},
 	}
 }
@@ -119,7 +112,7 @@ func cannedSources() []server.MCPSourceInfo {
 
 // mcpService builds a server.Service wired with a (possibly nil) provider and
 // inventory; the engine/store/workspace are real offline stubs.
-func mcpService(t *testing.T, provider mcp.Provider, sources []server.MCPSourceInfo) *server.Service {
+func mcpService(t *testing.T, provider server.MCPProvider, sources []server.MCPSourceInfo) *server.Service {
 	t.Helper()
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     mockllm.New(),

@@ -25,8 +25,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/memory"
 	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 )
 
@@ -218,7 +216,7 @@ func TestAuthenticatedMCPMetadataReplacement_Scenario2_RebuildsParkedContinuatio
 // specs (recorded at creation/load, s.clientMCPSpecs) through instead.
 func TestAuthenticatedMCPMetadataReplacement_RebuildPreservesClientMCPSpecs(t *testing.T) {
 	f := newLifecycleFixture(t, session.AuthorizationGranted, nil, time.Now, nil)
-	clientSpecs := []MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://docs.example/mcp"}}
+	clientSpecs := []MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://docs.example/mcp"}}
 	f.svc.mu.Lock()
 	f.svc.clientMCPSpecs["authorization-session"] = clientSpecs
 	f.svc.mu.Unlock()
@@ -1309,7 +1307,7 @@ func TestMCPAuthorizationPreparedRegistrationCancellationRestoresClaim(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := engine.PrepareAuthorizationContinuation(memory.WithWorkspace(ctx, governanceRoot), loaded, env, claimed, resolution)
+	prepared, err := engine.PrepareAuthorizationContinuation(f.svc.rootedRunContext(ctx, loaded, governanceRoot), loaded, env, claimed, resolution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,19 +1,16 @@
 package server
 
 import (
-	"reflect"
-
-	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/syscaller"
 )
 
-// This file holds the classification guards for the two surfaces that live
-// outside package server (memory.CallerStore and syscaller.Root). They are
-// test-only on purpose: the guards reflect over types of other internal
-// packages, and keeping them in the non-test build would make the server
-// package import those packages for the sake of a test. The Service surface
-// guard (ClassifyServiceBoundaries) and the shared comparison helpers stay in
-// classification.go.
+// This file holds the classification guard for syscaller.Root, a surface that
+// lives outside package server. It is test-only on purpose: the guard reflects
+// over a type of another internal package, and keeping it in the non-test build
+// would make the server package import that package for the sake of a test. The
+// Service surface guard (ClassifyServiceBoundaries) and the shared comparison
+// helpers stay in classification.go. The guard for memory.CallerStore, a
+// root-module type, is in internal/serverintegration (#3195).
 
 // callerStoreAccessTable classifies memory.CallerStore's exported methods —
 // the "cache/index" boundary (the local backing
@@ -24,6 +21,11 @@ import (
 // required), never silently namespaced to a shared/default bucket.
 // callerStoreScopedRationale is shared by every CallerStore method.
 // It is factored out so the repeated literal doesn't trip goconst.
+//
+// The guard that compares this table with memory.CallerStore, a root-module
+// type, is in internal/serverintegration with its own copy of the table; keep
+// the two in step. This copy stays for the rationale check of
+// TestCallerSeparation_Scenario5_ExemptionsAreExplicitAndNarrow.
 const callerStoreScopedRationale = "scoped() derives the namespace from the context principal on every call"
 
 var callerStoreAccessTable = map[string]ClassificationEntry{
@@ -77,16 +79,6 @@ var systemAccessTable = map[syscaller.Root]ClassificationEntry{
 	},
 }
 
-// ClassifyCallerStoreBoundaries walks every exported memory.CallerStore
-// method (the cache/index boundary for caller-partitioned memory).
-func ClassifyCallerStoreBoundaries() []error {
-	t := reflect.TypeOf(&memory.CallerStore{})
-	names := exportedMethodNames(t)
-	errs := classifyNames("memory.CallerStore", callerStoreAccessTable, names).Errors()
-	errs = append(errs, requireCallerOwnedContext("memory.CallerStore", t, callerStoreAccessTable)...)
-	return errs
-}
-
 // ClassifySystemBoundaries walks every registered internal/syscaller.Root
 // (the explicit shared-infrastructure system-principal scopes).
 func ClassifySystemBoundaries() []error {
@@ -107,7 +99,6 @@ func ClassifySystemBoundaries() []error {
 func ClassifyAllBoundaries() []error {
 	var errs []error
 	errs = append(errs, ClassifyServiceBoundaries()...)
-	errs = append(errs, ClassifyCallerStoreBoundaries()...)
 	errs = append(errs, ClassifySystemBoundaries()...)
 	return errs
 }
