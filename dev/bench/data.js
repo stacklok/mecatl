@@ -466834,6 +466834,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797367498391,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ffff0ac06bf1a798a7f3955830c0201930a4af50",
+          "message": "feat(kernel): add commit-gated tool execution and multi-turn model-tool cycle (#2892) (#3291)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-15T18:46:43-08:00",
+          "tree_id": "0e3f5d9c9bc5b6b382347b3296d196962fb74acc",
+          "url": "https://github.com/stacklok/mecatl/commit/ffff0ac06bf1a798a7f3955830c0201930a4af50"
+        },
+        "date": 1797390006622,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -672581,6 +672615,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797390002451,
+  "lastUpdate": 1797390007766,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
