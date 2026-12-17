@@ -1116,10 +1116,12 @@ jobs:
 
       # An outside host builds and runs a session service from the session
       # module alone (#3196): the reference host in session/testdata/consumer,
-      # in a throwaway module outside github.com/stacklok/ with GOWORK=off,
-      # against the engine, contracts and identitybroker versions session/go.mod
-      # pins from the module proxy. It fails on version skew, on a root-module or
-      # forbidden module in the closure, and when the program does not print PASS.
+      # in a throwaway module outside github.com/stacklok/ with GOWORK=off. The
+      # repository modules come from the checkout, so a PR that adds an engine or
+      # contracts API and uses it in the server stays green; the published-pins
+      # run (SIBLINGS=published) belongs to the session module's publication. It
+      # fails on a root-module or forbidden module in the closure, and when the
+      # program does not print PASS.
       - name: Run the session module's reference host
         run: task test:session-consumer
 

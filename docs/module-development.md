@@ -36,14 +36,18 @@ session module builds with `GOWORK=off` against published pins.
 
 `task test:session-consumer` proves the session module from an outside host. It
 copies `session/testdata/consumer/main.go`, a reference host, into a throwaway
-module whose path is not under `github.com/stacklok/`, with `GOWORK=off`. Only the
-untagged session module comes from the checkout; `engine`, `contracts` and
-`identitybroker` come from the module proxy at the versions `session/go.mod` pins.
-It fails when one of them is selected at another version or replaced, when the
-module graph holds the root module or the build closure holds a forbidden module,
-and when the program, which serves gRPC and HTTP and drives a session through
-create, prompt, steer, cancel, `SetModel` and delete, does not print `PASS`. The
-CI step in the Build job fails the job.
+module whose path is not under `github.com/stacklok/`, with `GOWORK=off`. It fails
+when the module graph holds the root module or the build closure holds a forbidden
+module, and when the program, which serves gRPC and HTTP and drives a session
+through create, prompt, steer, cancel, `SetModel` and delete, does not print
+`PASS`. By default (`SIBLINGS=checkout`, the CI step, which fails the Build job)
+`engine`, `contracts` and `identitybroker` come from the checkout, so a change that
+adds an engine API and uses it in the server needs no release first.
+`task test:session-consumer SIBLINGS=published` takes them from the module proxy at
+the versions `session/go.mod` pins and also fails when one is selected at another
+version or replaced; run it when publishing the session module, after the
+publication run has raised those pins to the versions it publishes in the same
+batch.
 
 ## Develop and validate a cross-module change
 

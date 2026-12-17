@@ -19,9 +19,11 @@ Harness API without the root module. It is experimental and not tagged yet
 - `task server:closure` prints what `session/server` reaches in this repository.
 - `task test:session-consumer` builds and runs `testdata/consumer/main.go`, the
   reference host, from a throwaway module outside `github.com/stacklok/` with
-  `GOWORK=off`: `session` from the checkout, every sibling at the version
-  `session/go.mod` pins. Its last line is `PASS`. A change to what a host must set
-  or implement updates that program and the Go doc of `NewService`.
+  `GOWORK=off`: `session` and, by default (CI), the other repository modules from
+  the checkout; `SIBLINGS=published` takes every sibling at the version
+  `session/go.mod` pins from the proxy, for publication. Its last line is `PASS`.
+  A change to what a host must set or implement updates that program and the Go
+  doc of `NewService`.
 
 ## The module never imports the root
 

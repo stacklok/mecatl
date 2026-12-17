@@ -3,19 +3,29 @@
 # module, as an outside service: a throwaway module whose path is not under
 # github.com/stacklok/ (so it cannot import internal/ packages), with GOWORK=off.
 # The session module comes from the checkout through a replace, because it has no
-# tag yet (#3197); every other module, the engine included, comes from the module
-# proxy at the version session/go.mod pins.
+# tag yet (#3197).
+#
+# SESSION_CONSUMER_SIBLINGS picks where the other repository modules come from:
+# - checkout (the default, and what CI runs): every repository module in the
+#   host's graph (engine, contracts, identitybroker, agentdef) is replaced with the
+#   checkout, as server-tests-standalone.sh does. A pull request that adds an
+#   engine or contracts API and uses it in the server stays green; the skew against
+#   the published versions is caught at publication.
+# - published: every repository module session/go.mod pins comes from the module
+#   proxy at that version and is never replaced. Run it when publishing the session
+#   module (#3197): the publication run first raises session/go.mod's pins to the
+#   engine and contracts versions it publishes in the same batch.
 #
 # Fails when:
-# - a repository module the session module requires (engine, contracts,
-#   identitybroker) is selected at another version than session/go.mod pins, or is
-#   replaced;
+# - (published) a repository module the session module requires is selected at
+#   another version than session/go.mod pins, or is replaced;
 # - the module graph holds the root module, or the build closure holds a forbidden
 #   module (the root module, ngrok, gopsutil, k8s.io, redis, the MCP SDK, toolhive,
 #   toolhive-core);
 # - the program does not build or vet, or its last output line is not PASS.
 #
-# Needs network access to the Go module proxy.
+# Needs network access to the Go module proxy (third-party modules, and the
+# repository modules in published mode).
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -37,6 +47,14 @@ trap 'rm -rf "$dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export GOWORK=off GOFLAGS=
+siblings=${SESSION_CONSUMER_SIBLINGS:-checkout}
+case "$siblings" in
+checkout | published) ;;
+*)
+	echo "session consumer: SESSION_CONSUMER_SIBLINGS must be checkout or published, not $siblings" >&2
+	exit 2
+	;;
+esac
 
 # The repository modules session/go.mod requires, as "path version", single-line
 # or block form, indirect or not. Each producer writes a file first: POSIX sh has
@@ -79,16 +97,44 @@ if go list -m "$prefix" >/dev/null 2>&1; then
 	exit 1
 fi
 
-# Every repository module the session module pins is selected at that version and
-# taken from the proxy, never replaced.
-while read -r module required; do
-	selected=$(go list -m -f '{{.Version}}{{with .Replace}} => {{.Path}}{{end}}' "$module")
-	echo "session consumer: selected $module $selected (session/go.mod: $required)" >&2
-	if [ "$selected" != "$required" ]; then
-		echo "session consumer: the host selected $module $selected; session/go.mod requires $required" >&2
+if [ "$siblings" = published ]; then
+	# Every repository module the session module pins is selected at that version
+	# and taken from the proxy, never replaced.
+	while read -r module required; do
+		selected=$(go list -m -f '{{.Version}}{{with .Replace}} => {{.Path}}{{end}}' "$module")
+		echo "session consumer: selected $module $selected (session/go.mod: $required)" >&2
+		if [ "$selected" != "$required" ]; then
+			echo "session consumer: the host selected $module $selected; session/go.mod requires $required" >&2
+			exit 1
+		fi
+	done <"$dir/pins"
+else
+	# Replace every repository module in the graph with the checkout. Replacing one
+	# can bring in another (engine brings agentdef), so repeat until nothing changes.
+	pass=0
+	while :; do
+		pass=$((pass + 1))
+		go list -m -f '{{.Path}}{{if .Replace}} replaced{{end}}' all >"$dir/graph-siblings"
+		awk -v p="$prefix/" -v s="$prefix/session" 'index($1, p) == 1 && $1 != s && $2 != "replaced" { print $1 }' \
+			"$dir/graph-siblings" >"$dir/to-replace"
+		[ -s "$dir/to-replace" ] || break
+		if [ "$pass" -gt 5 ]; then
+			echo "session consumer: replacing the repository modules with the checkout did not settle" >&2
+			exit 1
+		fi
+		while read -r module; do
+			go mod edit -replace="$module=$root/${module#"$prefix"/}"
+		done <"$dir/to-replace"
+		go mod tidy
+	done
+	go list -m -f '{{.Path}}{{with .Replace}} => {{.Path}}{{end}}' all >"$dir/replaced"
+	grep "^$prefix/.* => " "$dir/replaced" | sed 's/^/session consumer: checkout /' >&2 || true
+	# The root module must still not be in the module graph after the replacements.
+	if go list -m "$prefix" >/dev/null 2>&1; then
+		echo "session consumer: the host's module graph holds the root module $prefix" >&2
 		exit 1
 	fi
-done <"$dir/pins"
+fi
 
 go build ./...
 go vet ./...
