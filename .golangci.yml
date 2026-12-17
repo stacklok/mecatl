@@ -1150,7 +1150,6 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/identitybroker$
             - github.com/stacklok/mecatl/identitybroker/contract$
           deny:
             - pkg: log

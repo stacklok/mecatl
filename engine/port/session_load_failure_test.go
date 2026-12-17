@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -71,6 +72,11 @@ func TestSessionLoadFailureClassificationIsClosedAndPortOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) == 0 {
+		// Outside the monorepo (the engine module on its own) there is no session
+		// module to scan; inside it, an empty directory means the server moved.
+		if _, statErr := os.Stat(filepath.Join("..", "..", "go.work")); os.IsNotExist(statErr) {
+			t.Skipf("no workspace root above the engine module, so no %s to scan", root)
+		}
 		t.Fatalf("no Go files in %s: the server moved or the checkout is incomplete, and the scan would pass without checking anything", root)
 	}
 	for _, name := range files {

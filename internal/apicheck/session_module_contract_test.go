@@ -19,9 +19,10 @@ import (
 // sibling tags it pins are published.
 
 const (
-	sessionModule          = serverClosureSession
-	sessionMCPBroker       = sessionModule + "/mcpbroker"
-	sessionAgentCredential = sessionModule + "/agentcredential"
+	sessionModule           = serverClosureSession
+	sessionMCPBroker        = sessionModule + "/mcpbroker"
+	sessionAgentCredential  = sessionModule + "/agentcredential"
+	sessionAffinityContract = contractsModule + "/sessionaffinity"
 )
 
 // rootRequirement reports whether mod requires the root module.
@@ -95,6 +96,13 @@ func TestSessionModuleReachesNoRootPackage(t *testing.T) {
 	if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
 		t.Fatalf("read session/go.mod: %v", err)
 	}
+	// A package directory added under session/ and an edit of go.work change the
+	// closure without touching a file read above; read both so a cached PASS does
+	// not outlive them.
+	if _, err := os.ReadDir(dir); err != nil {
+		t.Fatalf("read the session/ directory: %v", err)
+	}
+	readSources(t, repo)
 	if found := rootPackages(pairs.String()); len(found) > 0 {
 		t.Fatalf("the session module, tests included, reaches root-module packages %v; the module must build without the root module (move the code into the module, or the test to internal/serverintegration)", found)
 	}
@@ -140,17 +148,18 @@ func TestSessionModuleGuardsRejectTheRoot(t *testing.T) {
 }
 
 // mcpBrokerContractAllowed reports whether a package of this repository may be in
-// the closure of session/mcpbroker: the engine, the contracts module, the agent
-// credential holder, the identity broker contract and the package itself.
+// the closure of session/mcpbroker: the engine, the session affinity contract of
+// the contracts module, the agent credential holder, the identity broker contract
+// and the package itself.
 // Packages of other modules are outside this check.
 func mcpBrokerContractAllowed(modulePath, importPath string) bool {
 	if modulePath != mecatlModulePrefix && !strings.HasPrefix(modulePath, mecatlModulePrefix+"/") {
 		return true
 	}
 	switch {
-	case modulePath == serverClosureEngine, modulePath == contractsModule:
+	case modulePath == serverClosureEngine:
 		return true
-	case importPath == sessionMCPBroker, importPath == sessionAgentCredential, importPath == identityBrokerContract:
+	case importPath == sessionAffinityContract, importPath == sessionMCPBroker, importPath == sessionAgentCredential, importPath == identityBrokerContract:
 		return true
 	}
 	return false
@@ -173,35 +182,21 @@ func mcpBrokerContractViolations(output string) []string {
 
 // TestSessionMCPBrokerContractClosure is acceptance criterion 8 of #3196: the MCP
 // broker contract (session/mcpbroker, continuity.go included) reaches no package of
-// this repository outside the engine, the contracts module, the agent credential
-// holder and the identity broker contract, so the root's MCP broker adapter and
+// this repository outside the engine, the session affinity contract, the agent
+// credential holder and the identity broker contract, so the root's MCP broker adapter and
 // outside hosts can implement it without the rest of the session module.
 func TestSessionMCPBrokerContractClosure(t *testing.T) {
 	repo := repoRoot(t)
-	cmd := checkoutGoCommand(repo, filepath.Join(repo, "session"), "list", "-deps",
-		"-f", "{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}", "./mcpbroker")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list -deps ./mcpbroker in session/: %v\n%s", err, stderr.String())
-	}
+	paths, modules := closureImportPaths(t, filepath.Join(repo, "session"), "./mcpbroker")
 	var pairs strings.Builder
-	for line := range strings.SplitSeq(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			continue
-		}
-		if fields[0] == mecatlModulePrefix || strings.HasPrefix(fields[0], mecatlModulePrefix+"/") {
-			readSources(t, fields[2])
-		}
-		pairs.WriteString(fields[0] + " " + fields[1] + "\n")
+	for _, importPath := range paths {
+		pairs.WriteString(modules[importPath] + " " + importPath + "\n")
 	}
 	if !strings.Contains(pairs.String(), " "+sessionMCPBroker+"\n") {
 		t.Fatalf("go list -deps ./mcpbroker did not list %s; the guard would pass vacuously", sessionMCPBroker)
 	}
 	if found := mcpBrokerContractViolations(pairs.String()); len(found) > 0 {
-		t.Fatalf("session/mcpbroker reaches %v; the MCP broker contract may reach only engine/*, the contracts module, %s and %s", found, sessionAgentCredential, identityBrokerContract)
+		t.Fatalf("session/mcpbroker reaches %v; the MCP broker contract may reach only engine/*, %s, %s and %s", found, sessionAffinityContract, sessionAgentCredential, identityBrokerContract)
 	}
 }
 
@@ -212,7 +207,7 @@ func TestSessionMCPBrokerContractRejectsOtherPackages(t *testing.T) {
 	allowed := sessionModule + " " + sessionMCPBroker + "\n" +
 		sessionModule + " " + sessionAgentCredential + "\n" +
 		serverClosureEngine + " " + serverClosureEngine + "/port\n" +
-		contractsModule + " " + contractsModule + "/sessionaffinity\n" +
+		contractsModule + " " + sessionAffinityContract + "\n" +
 		identityBrokerRoot + " " + identityBrokerContract + "\n" +
 		"google.golang.org/grpc google.golang.org/grpc\n"
 	if got := mcpBrokerContractViolations(allowed); len(got) != 0 {
@@ -222,6 +217,7 @@ func TestSessionMCPBrokerContractRejectsOtherPackages(t *testing.T) {
 		"another session package":   sessionModule + " " + sessionModule + "/server",
 		"a root package":            mecatlModulePrefix + " " + mecatlModulePrefix + "/internal/adapter/mcpbroker",
 		"the identity broker root":  identityBrokerRoot + " " + identityBrokerRoot,
+		"another contracts package": contractsModule + " " + contractsModule + "/gen/go/mecatl/v1",
 		"another repository module": mecatlModulePrefix + "/adapters " + mecatlModulePrefix + "/adapters/jsonlstore",
 	} {
 		t.Run(name, func(t *testing.T) {

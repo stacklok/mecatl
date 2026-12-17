@@ -139,6 +139,11 @@ func serverTestClosure(t *testing.T) []closureEntry {
 		t.Fatalf("go list -test -deps ./session/server/...: %v\n%s", err, stderr.String())
 	}
 	reached, dirs := testClosureFromGoList(string(output))
+	if len(dirs) == 0 {
+		// With the allowlist empty, a query that lists nothing would pass the ratchet
+		// without checking anything.
+		t.Fatalf("go list -test -deps ./session/server/... listed no package of this repository; the ratchet would pass vacuously")
+	}
 	for _, dir := range dirs {
 		readSources(t, dir)
 	}

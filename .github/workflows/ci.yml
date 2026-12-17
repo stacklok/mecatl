@@ -1825,8 +1825,10 @@ jobs:
           set -o pipefail
           cd contracts && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
-      # The session module is published for outside hosts of the Harness API: they
-      # get its own pins, not the versions the root's graph selects.
+      # The session module is published for outside hosts of the Harness API. go.work
+      # is active here, so this scan sees the workspace-selected versions, not
+      # session/go.mod's own pins; it moves to GOWORK=off once the sibling tags exist
+      # (#3197).
       - name: govulncheck (session module — strict, no allowlist)
         shell: bash
         run: |

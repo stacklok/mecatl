@@ -63,6 +63,23 @@ replace_siblings() {
 		esac
 	done <"$dir/graph"
 }
+
+# The direct requirements go.mod declares, one path per line, sorted, written to
+# "$dir/$1". GOFLAGS=-mod=mod lets go vet and go test -c add a missing requirement to
+# the copy's go.mod and carry on, which would hide a module session/go.mod does not
+# declare; the snapshot before the build and the one after it expose that. Indirect
+# requirements are left out, so the siblings the graph brings in do not trip it. The
+# file is written first for the same pipefail reason as above.
+direct_requires() {
+	go mod edit -print >"$dir/$1.mod"
+	awk '
+		/^require \(/ { block = 1; next }
+		block && /^\)/ { block = 0; next }
+		block && !/\/\/ indirect/ { print $1 }
+		!block && /^require / && !/\/\/ indirect/ { print $2 }
+	' "$dir/$1.mod" | sort >"$dir/$1"
+}
+direct_requires direct-before
 replace_siblings
 
 hint="the session module's packages or tests need a module session/go.mod does not declare, or one it may not require (run task deps:sync, or move the test that needs a root package to internal/serverintegration)"
@@ -74,7 +91,13 @@ if ! go test -count=1 -c -o "$dir/bin/" ./...; then
 	echo "session standalone (checkout siblings): the test build failed; $hint" >&2
 	exit 1
 fi
-# The build may have added requirements; check the graph again.
+# The build may have added requirements; check the declared direct ones and the
+# graph again.
+direct_requires direct-after
+if [ -n "$(comm -13 "$dir/direct-before" "$dir/direct-after")" ]; then
+	echo "the build added requirements to the copy's go.mod that session/go.mod does not declare: $(comm -13 "$dir/direct-before" "$dir/direct-after" | tr '\n' ' '); $hint" >&2
+	exit 1
+fi
 replace_siblings
 
 modules=$(grep -c . "$dir/graph" || true)
