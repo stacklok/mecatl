@@ -33,11 +33,11 @@ func (v ToolOutcome) Validate() error {
 }
 
 // ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local correlation; assignment shares parts and Clone detaches them.
+// response-local positional correlation; assignment shares parts and Clone detaches them.
 //
 //dtogen:validate validateLocal
 type ToolResult struct {
-	// ProviderCallID is required nonempty exact UTF-8 from the original call.
+	// ProviderCallID is exact UTF-8 from the original call, empty when absent.
 	ProviderCallID string `cbor:"i"`
 	// Outcome is required and closed; it is independent of rendered notices.
 	Outcome ToolOutcome `cbor:"o"`
@@ -59,8 +59,8 @@ func (v ToolResult) Validate() error {
 
 // validateLocal checks ID syntax after bounded child traversal.
 func (v ToolResult) validateLocal() error {
-	if v.ProviderCallID == "" || !utf8.ValidString(v.ProviderCallID) {
-		return errors.New("result requires a nonempty UTF-8 provider call ID")
+	if !utf8.ValidString(v.ProviderCallID) {
+		return errors.New("result provider call ID must be UTF-8")
 	}
 	return nil
 }

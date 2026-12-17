@@ -239,7 +239,7 @@ This is a reconstruction requirement, not a promise that a provider cache entry 
 - Preserve tool-argument object-key order, including nested objects. Do not decode retained arguments into unordered maps and re-encode them merely to normalize JSON.
 - Preserve whitespace inside string values exactly; it is content, not JSON formatting.
 - Preserve historical message and tool-call/result order, text, provider pairing tokens, provider item IDs, and opaque replay payloads under the relevant provider contract.
-- Restore retained canonical IDs and provider bindings rather than minting replacements on load. Where replay-free history requires fallback pairing tokens, derive them deterministically from retained identities and occurrence context.
+- Restore retained canonical IDs and provider bindings rather than minting replacements on load. Preserve empty provider call IDs verbatim in session history and logical model requests (paired positionally in requested-call order) and reject duplicate nonempty provider call IDs within the same response at capture; where a target provider wire protocol requires nonempty fallback pairing tokens for replay-free history, the provider adapter derives them deterministically from retained identities and occurrence context.
 - Check rebuilt system prompts, tool definitions and their order, model settings, cache-key configuration, and cache-breakpoint placement separately. Reload must not introduce incidental changes; deliberate configuration, context, or provider changes are not equivalent-input reloads.
 
 Logical-input fidelity does not impose raw HTTP byte equality, and successful JSON parsing does not establish cache equivalence.

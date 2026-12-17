@@ -216,4 +216,59 @@ func TestModelInteractionIdentityWireComponents(t *testing.T) {
 	}
 }
 
+func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
+	valid := format.ModelResponse{
+		RunID:     1,
+		RequestID: 1,
+		Terminal:  format.ResponseTerminalNormal,
+		Items: []format.ResponseItem{
+			{Call: &format.RequestedCall{ProviderCallID: ""}},
+			{Call: &format.RequestedCall{ProviderCallID: "id-a"}},
+			{Call: &format.RequestedCall{ProviderCallID: ""}},
+			{Call: &format.RequestedCall{ProviderCallID: "id-b"}},
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid multiple empty + distinct nonempty: %v", err)
+	}
+	wire, err := codec.Encode(valid, limits())
+	if err != nil {
+		t.Fatalf("encode valid: %v", err)
+	}
+	got, err := codec.Decode[format.ModelResponse](wire, limits())
+	if err != nil || !got.Equal(valid) {
+		t.Fatalf("roundtrip valid: %v", err)
+	}
+
+	dup := format.ModelResponse{
+		RunID:     1,
+		RequestID: 1,
+		Terminal:  format.ResponseTerminalNormal,
+		Items: []format.ResponseItem{
+			{Call: &format.RequestedCall{ProviderCallID: "dup"}},
+			{Call: &format.RequestedCall{ProviderCallID: ""}},
+			{Call: &format.RequestedCall{ProviderCallID: "dup"}},
+		},
+	}
+	if err := dup.Validate(); err == nil {
+		t.Fatal("Validate accepted duplicate nonempty provider call ID")
+	}
+	if wire, err := codec.Encode(dup, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
+		t.Fatalf("encode duplicate: %v", err)
+	}
+	dupWire := dup.AppendCBOR(nil)
+	if decoded, err := codec.Decode[format.ModelResponse](dupWire, limits()); !errors.Is(err, codec.ErrInvalidData) || !reflect.DeepEqual(decoded, format.ModelResponse{}) {
+		t.Fatalf("decode duplicate: %v", err)
+	}
+	receiver := valid.Clone()
+	before := receiver.Clone()
+	reader, err := codec.NewReader(dupWire, limits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.ReadCBOR(&reader, 0, math.MaxInt); !errors.Is(err, codec.ErrInvalidData) || !receiver.Equal(before) {
+		t.Fatalf("ReadCBOR duplicate changed receiver: %v", err)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }

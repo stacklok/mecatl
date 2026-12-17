@@ -31,7 +31,8 @@ type RequestV1 struct {
 	Tools []sessionformat.ToolDefinition `cbor:"t"`
 	// Conversation preserves chronological effective messages. Every call requires
 	// exactly one result, in requested-call order before the next user/assistant
-	// message. Provider IDs may be reused by different assistant responses.
+	// message, paired positionally with matching ProviderCallID (including empty
+	// IDs). Nonempty provider IDs may be reused by different assistant responses.
 	Conversation []ConversationItem `cbor:"c"`
 }
 

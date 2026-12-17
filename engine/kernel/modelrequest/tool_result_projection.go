@@ -12,9 +12,7 @@ import (
 
 // toolResult correlates through kernel occurrence identity, never through the
 // provider's reusable ID. Explicit facts take priority over bulk closeout.
-// providerCallID is the resolved response-unique pairing token matching the
-// assistant ToolCall projected for call.
-func (s *chronologicalSelection) toolResult(call session.RequestedCallView, providerCallID string) (*format.ToolResult, error) {
+func (s *chronologicalSelection) toolResult(call session.RequestedCallView) (*format.ToolResult, error) {
 	outcome := format.ToolOutcomeNotInvoked
 	status := "Tool was not invoked"
 	var output session.ToolOutputView
@@ -59,7 +57,7 @@ func (s *chronologicalSelection) toolResult(call session.RequestedCallView, prov
 			capture = "Tool output is incomplete."
 		}
 	}
-	out := &format.ToolResult{ProviderCallID: providerCallID, Outcome: outcome}
+	out := &format.ToolResult{ProviderCallID: call.ProviderCallID(), Outcome: outcome}
 	for _, notice := range []string{status, capture} {
 		if notice != "" {
 			out.Parts = append(out.Parts, textPart(notice))

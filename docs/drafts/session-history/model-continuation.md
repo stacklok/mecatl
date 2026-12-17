@@ -79,7 +79,9 @@ A client can see authorized canonical conversation without receiving this privat
 For unchanged history/effective configuration and a compatible provider codec, reload preserves the cache-relevant historical representation.
 Decoded JSON semantic equality is insufficient.
 Preserve nested tool-argument key order, whitespace inside strings, historical message/tool-call/result ordering, canonical identities, provider pairing tokens, item IDs, and opaque replay payloads.
-Restore retained bindings instead of minting replacements; replay-free fallback pairing tokens (`call_r<run>_q<req>_c<call>`, disambiguated on collision) are deterministic from retained occurrence identity when a response contains missing or duplicate provider call IDs.
+Restore retained bindings instead of minting replacements.
+Empty provider call IDs are preserved verbatim in session history and logical model requests (where calls and results pair positionally in requested-call order), while duplicate nonempty provider call IDs within the same model response are rejected at capture; cross-response reuse remains valid.
+When a target provider wire protocol requires nonempty call IDs for replay-free history, the provider adapter derives deterministic wire-valid fallback tokens from retained identities and occurrence context.
 Separately check rebuilt prompts, tool declaration order, model settings, cache-key configuration, and breakpoint placement.
 Deliberate configuration/provider/context changes are not equivalent-input reloads.
 
@@ -107,7 +109,7 @@ In the kernel's `chronological` v1 constructor, unmatched `ModelResponse.Private
 
 This is the detailed validation boundary, not a requirement to obtain a cache hit in a live provider test.
 Compare the real storage round trip and actual provider request construction using fresh adapters, not just a serializer or hand-built object.
-Exercise full replay and checkpoint-plus-suffix, stored replay and replay-free fallback pairing.
+Exercise full replay and checkpoint-plus-suffix, stored replay and adapter-level replay-free fallback pairing.
 Nested nonlexicographic keys and string whitespace must survive; deliberately reorder keys or change string content as negative controls.
 Provider-specific comparisons can allow established formatting/escaping equivalences, but [tested route tolerances](session-commit-history-prior-art.md#provider-cache-stability-across-session-reload) do not authorize arbitrary normalization or paid live requests in offline tests.
 Successful parsing does not establish cache equivalence.

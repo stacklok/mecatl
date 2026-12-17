@@ -18,7 +18,7 @@ func TestAssistantItemUnion(t *testing.T) {
 			v.Refusal = &format.ContentBlock{}
 		}
 		if mask&4 != 0 {
-			v.Call = &format.ToolCall{ProviderCallID: "id"}
+			v.Call = &format.ToolCall{}
 		}
 		valid := mask == 1 || mask == 2 || mask == 4
 		wire, err := codec.Encode(v, limits())
@@ -38,5 +38,43 @@ func TestAssistantItemUnion(t *testing.T) {
 				t.Fatalf("mask %d decoded: %v", mask, err)
 			}
 		}
+	}
+}
+
+func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
+	valid := format.AssistantMessage{
+		Items: []format.AssistantItem{
+			{Call: &format.ToolCall{ProviderCallID: ""}},
+			{Call: &format.ToolCall{ProviderCallID: "id-a"}},
+			{Call: &format.ToolCall{ProviderCallID: ""}},
+			{Call: &format.ToolCall{ProviderCallID: "id-b"}},
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid assistant message: %v", err)
+	}
+	wire, err := codec.Encode(valid, limits())
+	if err != nil {
+		t.Fatalf("encode valid: %v", err)
+	}
+	decoded, err := codec.Decode[format.AssistantMessage](wire, limits())
+	if err != nil || !decoded.Equal(valid) {
+		t.Fatalf("roundtrip valid: %v", err)
+	}
+
+	dup := format.AssistantMessage{
+		Items: []format.AssistantItem{
+			{Call: &format.ToolCall{ProviderCallID: "dup"}},
+			{Call: &format.ToolCall{ProviderCallID: "dup"}},
+		},
+	}
+	if err := dup.Validate(); err == nil {
+		t.Fatal("Validate accepted duplicate nonempty provider call ID")
+	}
+	if wire, err := codec.Encode(dup, limits()); wire != nil || !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("encode duplicate: %v", err)
+	}
+	if _, err := codec.Decode[format.AssistantMessage](dup.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("decode duplicate: %v", err)
 	}
 }

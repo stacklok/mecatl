@@ -16,7 +16,7 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 	run := batchRun(t, b)
 	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
 	submitBatch(t, s, b)
-	providerIDs := []string{" exact provider/尾 \n", "duplicate", "duplicate", ""}
+	providerIDs := []string{" exact provider/尾 \n", "", "", "reused-across-responses"}
 	reasons := []session.ToolNotInvokedReason{session.ToolNotInvokedUserDenied, session.ToolNotInvokedUnavailable, session.ToolNotInvokedInfrastructureFailed, session.ToolNotInvokedPolicyRejected}
 	var requests []session.ModelRequestID
 	var responses []int
@@ -25,10 +25,18 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 		request := addInteractionRequest(t, s, run, nil, nil)
 		requests = append(requests, request)
 		b = beginBatch(t, s)
-		// Invalid UTF-8 is rejected, but missing/duplicate provider IDs and malformed
-		// names/arguments are observations retained independently of kernel IDs.
+		// Invalid UTF-8 and response-local duplicate nonempty provider IDs are
+		// rejected; empty provider IDs (including multiple in one response),
+		// cross-response reuse, and malformed names/arguments are retained
+		// observations independent of kernel IDs.
 		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "\xff"}}}}); !errors.Is(err, codec.ErrInvalidData) {
 			t.Fatalf("invalid provider ID: %v", err)
+		}
+		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
+			{Call: &session.RequestedCall{ProviderCallID: "duplicate"}},
+			{Call: &session.RequestedCall{ProviderCallID: "duplicate"}},
+		}}); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("duplicate nonempty provider ID: %v", err)
 		}
 		response := session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: richContent()}}}}
 		for _, id := range providerIDs {

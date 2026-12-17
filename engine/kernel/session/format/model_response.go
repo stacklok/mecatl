@@ -42,17 +42,20 @@ const (
 )
 
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
+// provider IDs, empty names and invalid or empty JSON are valid retained
+// observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 //dtogen:validate Validate
 //dtogen:include
 type RequestedCall struct {
-	// ProviderCallID is exact UTF-8 adapter output. Empty and response-local
-	// duplicate IDs are retained observations, not valid reconstruction guarantees.
-	// It is independent of the kernel requested-call occurrence identity.
+	// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
+	// providers without call IDs); duplicate nonempty IDs within one ModelResponse
+	// are rejected as malformed provider output, while cross-response reuse remains
+	// valid. It is independent of the kernel requested-call occurrence identity.
 	ProviderCallID string `cbor:"i"`
 	// Name is UTF-8 adapter output. It may be empty or unknown to the session.
 	Name string `cbor:"n"`
@@ -162,7 +165,8 @@ type ModelResponse struct {
 	// and open; any UTF-8 string is allowed. Nil omits key p; non-nil empty is retained.
 	ProviderStopReason *string `cbor:"p,omitempty"`
 	// Items preserve complete response order, including content/call interleaving.
-	// Nil and empty are equivalent empty responses; codec traversal validates items.
+	// Nil and empty are equivalent empty responses; codec traversal validates items
+	// and rejects duplicate nonempty RequestedCall.ProviderCallIDs within this response.
 	Items []ResponseItem `cbor:"i"`
 	// Evidence is optional diagnostic observation. Nil omits it; traversal validates
 	// only its local UTF-8 contract, not disclosure safety or remote effects.
@@ -172,12 +176,10 @@ type ModelResponse struct {
 	Private *OpaqueProviderData `cbor:"x,omitempty"`
 }
 
-// Validate checks persisted identity, terminal shape and all retained children.
-// It does not establish acceptance or disclosure safety.
+// Validate checks persisted identity, terminal shape, response-local nonempty
+// provider call ID uniqueness, and all retained children. It does not establish
+// acceptance or disclosure safety.
 func (v ModelResponse) Validate() error {
-	if err := v.validateLocal(); err != nil {
-		return err
-	}
 	for _, item := range v.Items {
 		if err := item.Validate(); err != nil {
 			return err
@@ -189,12 +191,15 @@ func (v ModelResponse) Validate() error {
 		}
 	}
 	if v.Private != nil {
-		return v.Private.Validate()
+		if err := v.Private.Validate(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return v.validateLocal()
 }
 
-// validateLocal checks immediate fields after bounded traversal validates children.
+// validateLocal checks immediate fields and response-local nonempty provider
+// call ID uniqueness after bounded traversal validates children.
 func (v ModelResponse) validateLocal() error {
 	if v.RunID == 0 || v.RequestID == 0 {
 		return errors.New("response requires positive run and request ordinals")
@@ -206,6 +211,19 @@ func (v ModelResponse) validateLocal() error {
 	}
 	if v.ProviderStopReason != nil && !utf8.ValidString(*v.ProviderStopReason) {
 		return errors.New("provider stop reason must be UTF-8")
+	}
+	var seen map[string]struct{}
+	for _, item := range v.Items {
+		if item.Call == nil || item.Call.ProviderCallID == "" {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{})
+		}
+		if _, ok := seen[item.Call.ProviderCallID]; ok {
+			return errors.New("duplicate response provider call ID")
+		}
+		seen[item.Call.ProviderCallID] = struct{}{}
 	}
 	return nil
 }

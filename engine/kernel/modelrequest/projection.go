@@ -1,7 +1,6 @@
 package modelrequest
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
@@ -105,21 +104,18 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 			}
 		}
 		if response, ok := r.ModelResponse(); ok {
-			callIDs := resolveResponseCallIDs(response)
-			assistant, err := s.assistant(response, callIDs)
+			assistant, err := s.assistant(response)
 			if err != nil {
 				return nil, err
 			}
 			if len(assistant.Items) != 0 || assistant.Private != nil {
 				out = append(out, format.ConversationItem{Assistant: assistant})
 			}
-			callIndex := 0
 			for call := range response.Calls() {
-				result, err := s.toolResult(call, callIDs[callIndex])
+				result, err := s.toolResult(call)
 				if err != nil {
 					return nil, err
 				}
-				callIndex++
 				out = append(out, format.ConversationItem{ToolResult: result})
 			}
 		}
@@ -127,60 +123,12 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 	return out, nil
 }
 
-// resolveResponseCallIDs assigns each requested call in v a nonempty,
-// response-unique pairing token without mutating stored history. Retained
-// nonempty ProviderCallIDs are preserved on first occurrence; missing or
-// duplicate entries receive deterministic fallback tokens of the form
-// "call_r<run>_q<req>_c<call>" (suffixed "_1", "_2", ... on collision) derived
-// from the call's canonical occurrence identity (Run, Request, Call) that cannot
-// collide with any retained or previously assigned token in the same response.
-// It scans v.Items() once in O(items) time.
-func resolveResponseCallIDs(v session.ModelResponseView) []string {
-	var calls []session.RequestedCallView
-	var reserved map[string]bool
-	for call := range v.Calls() {
-		calls = append(calls, call)
-		if raw := call.ProviderCallID(); raw != "" {
-			if reserved == nil {
-				reserved = make(map[string]bool)
-			}
-			reserved[raw] = true
-		}
-	}
-	if len(calls) == 0 {
-		return nil
-	}
-	ids := make([]string, len(calls))
-	used := make(map[string]bool, len(calls))
-	for i, call := range calls {
-		raw := call.ProviderCallID()
-		if raw != "" && !used[raw] {
-			used[raw] = true
-			ids[i] = raw
-			continue
-		}
-		id := call.ID()
-		base := "call_r" + strconv.FormatUint(id.RequestID().RunID().SessionRelative(), 10) +
-			"_q" + strconv.FormatUint(id.RequestID().RunRelative(), 10) +
-			"_c" + strconv.FormatUint(id.RequestRelative(), 10)
-		candidate := base
-		for suffix := 1; reserved[candidate] || used[candidate]; suffix++ {
-			candidate = base + "_" + strconv.Itoa(suffix)
-		}
-		used[candidate] = true
-		ids[i] = candidate
-	}
-	return ids
-}
-
-func (s *chronologicalSelection) assistant(v session.ModelResponseView, callIDs []string) (*format.AssistantMessage, error) {
+func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format.AssistantMessage, error) {
 	out := &format.AssistantMessage{}
-	callIndex := 0
 	for i := 0; i < v.Items().Len(); i++ {
 		item := v.Items().At(i)
 		if call, ok := item.Call(); ok {
-			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: callIDs[callIndex], Name: call.Name(), Arguments: call.Arguments().Copy()}})
-			callIndex++
+			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}})
 			continue
 		}
 		content, ok := item.Content()
